@@ -130,11 +130,11 @@ export function ToggleButton({ todo }: { todo: Todo }) {
 ```
 
 ```graphql
-mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
+mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
-`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `nogql print <mutation>` says which and why). It selects what other queries read of them (`text`). `optimistic` has the
+`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `nogql print <mutation>` says which and why). It selects what other queries read of them where that spares them a request (a page holding the todo by id). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
 for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
@@ -227,7 +227,7 @@ query useInboxPagesQuery($offset: Int, $status: Status) {
   todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) { id ...InboxRow_todo }
 }
 fragment InboxRow_todo on Todo { id status text }
-mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
+mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the first page's), then

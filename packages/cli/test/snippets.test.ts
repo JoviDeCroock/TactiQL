@@ -33,8 +33,9 @@ afterAll(() => {
 /**
  * What the samples need beyond the example's schema: the subscription sample in the
  * guide subscribes to the todos of one list, and the lists sample to a todo's comments added and
- * deleted, the optimistic samples call a mutation
- * that returns a payload wrapper and one that returns a scalar, and the patch samples write
+ * deleted, the optimistic samples call a mutation that returns a payload wrapper and one that
+ * returns a scalar, the cache's sample one that returns a union and one that returns a `Node`,
+ * and the patch samples write
  * counts no mutation returns (a user's `todoCount`; the root's `openCount` is the example's),
  * and the pagination samples read the list of a board, which has no id, and a chat's
  * messages, read from their end (`last`, `before`, `hasPreviousPage`, `startCursor`); the
@@ -47,7 +48,8 @@ function snippetSchema(): string {
     .replace('  todoAdded: Todo!', '  todoAdded(listId: ID): Todo!\n  commentAdded(todo: ID!): Comment!\n  commentDeleted(todo: ID!): ID!')
     .replace(
       '  deleteTodo(id: ID!): Boolean!\n',
-      '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n',
+      '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n' +
+        '  retitleTodo(id: ID!, text: String!): RetitleResult!\n  pin(id: ID!): Node\n',
     )
     .replace('  avatar(size: Int!): String!\n', '  avatar(size: Int!): String!\n  todoCount: Int!\n');
   if (!extended.includes('todoAdded(listId') || !extended.includes('commentAdded') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount')) {
@@ -68,6 +70,7 @@ function snippetSchema(): string {
     .replace('type Mutation {\n', 'type Mutation {\n  addLabelsToLabelable(input: LabelsInput!): LabelsPayload\n  removeLabelsFromLabelable(input: LabelsInput!): LabelsPayload\n');
   if (!labels.includes('repository(owner') || !labels.includes('addLabelsToLabelable')) throw new Error('The example schema changed: update snippetSchema()');
   return `${labels}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
+    'type ValidationError {\n  message: String!\n}\nunion RetitleResult = Todo | ValidationError\n' +
     'type Board {\n  name: String!\n  todoPages(first: Int!, after: String): TodoConnection!\n}\n' +
     'type Message {\n  id: ID!\n  text: String!\n}\ntype MessageEdge {\n  cursor: String!\n  node: Message!\n}\n' +
     'type MessageConnection {\n  edges: [MessageEdge!]!\n  pageInfo: PageInfo!\n}\n' +

@@ -117,7 +117,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)
     for (let i = 0; i < 100 && container.querySelector('#timeline')!.textContent !== 'openedstatus CLOSED'; i++) await wait(5);
     await wait(50);
     const sent = log.filter((entry) => entry.outcome === 'network');
-    expect(sent.map(lineOf)[0]).toBe('mutation setStatus');
+    expect(sent.map(lineOf)[0]).toBe('mutation setStatus (call)');
     // Asked again, by name, with the rule that asked.
     expect(Object.fromEntries(sent.slice(1).map((entry) => [entry.operation, entry.cause?.rule]))).toEqual({
       // `nogql print`'s words (decision F of QA9): the entry as the compiler wrote it, a link with where it is from.

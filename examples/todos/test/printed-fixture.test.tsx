@@ -27,21 +27,21 @@ const fixture = {
         cursor: 'cursor',
         node: {
           id: '3',
-          author: { id: '3', avatar: 'avatar', name: 'name' },
+          author: { id: '2', avatar: 'avatar', name: 'name' },
           status: 'OPEN',
           text: 'text',
         },
       }],
       pageInfo: { endCursor: 'endCursor', hasNextPage: true },
     }),
-    viewer: { avatar: 'avatar', id: '4', name: 'name' },
+    viewer: { avatar: 'avatar', id: '3', name: 'name' },
   },
   mutation: {
     deleteTodo: false,
     // one answer for every text; per value: addTodo: ({ text }) => (text === 'text' ? { ... } : { ... })
-    addTodo: ({ text }) => ({ author: { id: '1' }, id: '1', status: 'OPEN', text }),
+    addTodo: ({ text }) => ({ id: '1' }),
     // one answer for every id; per value: toggleTodo: ({ id }) => (id === '2' ? { ... } : { ... })
-    toggleTodo: ({ id }) => ({ author: { id: '2' }, id, status: 'OPEN', text: 'text' }),
+    toggleTodo: ({ id }) => ({ author: { id: '1' }, id, status: 'OPEN', text: 'text' }),
   },
 } satisfies ClientFixture;
 // (end of what it prints)

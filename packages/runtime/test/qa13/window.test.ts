@@ -42,11 +42,24 @@ const renameTodo = {
 
 const quiet = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** What the page shows, on the server and in the browser: the todo `id` (none: the reader is gone), under the page's own Suspense. */
+/** `mutation.renameTodo({ id, text })` selecting the part's field too (as later-server.test.ts's): in the window, every cache asks the page's query again for it. */
+const renameWithComments = {
+  ...renameTodo,
+  document: 'mutation RenameTodoMutation($id: ID!, $text: String!) { renameTodo(id: $id, text: $text) { __typename id text comments(first: 20) { __typename body id } } }',
+} as const;
+
+/**
+ * What the page shows, on the server and in the browser: the todo `id` (none: the reader is gone),
+ * under the page's own Suspense; in the browser, a second reader of a todo after it (`reading.second`).
+ */
 const pageTree = (client: import('@urql/core').Client, id: string | undefined) =>
-  under(client, [id ? createElement(Suspense, { key: 'page', fallback: 'loading page;' }, createElement(TodoPage, { id, options: reading.options })) : null, createElement(Mutator, { key: 'mutator' })]);
-/** The options of the page's `startQuery` in the browser (a server renders without: a poll is the browser's). */
-const reading: { options?: object } = {};
+  under(client, [
+    id ? createElement(Suspense, { key: 'page', fallback: 'loading page;' }, createElement(TodoPage, { id, options: reading.options })) : null,
+    createElement(Mutator, { key: 'mutator' }),
+    ...(reading.second ? [createElement('section', { key: 'second' }, createElement(Suspense, { fallback: 'loading second;' }, createElement(TodoPage, { id: reading.second })))] : []),
+  ]);
+/** The options of the page's `startQuery` in the browser (a server renders without: a poll is the browser's), and a second reader's todo. */
+const reading: { options?: object; second?: string } = {};
 
 const GRAPHCACHE = ['Graphcache', 'Graphcache, afterCacheExchange()'];
 const ALL = ['document cache', ...GRAPHCACHE];
@@ -241,6 +254,64 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
     await quiet();
     expect({ fallbacks: fallbacks - before, requests: sentTo(server) }).toEqual({ fallbacks: 0, requests: ['TodoPageQuery {"id":"t1"}', 'TodoPageQuery {"id":"t1"}'] });
+  });
+
+  // A second reader that mounts while the query's ask for a mutation is on its way waits on that
+  // ask (`waits` in reasons.ts) before `stillComing` in hydration.ts could hand it the server's
+  // first part: that answer is newer than the rest, which then takes nothing back and asks nothing.
+  it("a mutation's ask on its way in the window, the rest still coming, a second reader mounts: it waits on that ask (one request in all), both show its answer, and the rest takes nothing back, asks nothing, says nothing", async () => {
+    const { server, container, show, restCame, loaded } = await hydrateShell();
+    const held = gate();
+    // The query's requests, as the client sends them: the server counts one only once it is let through.
+    const asked: string[] = [];
+    const original = server.fetch;
+    server.fetch = async (input, init) => {
+      const body = JSON.parse(String(init?.body)) as { operationName?: string; variables?: object };
+      if (body.operationName === 'TodoPageQuery') {
+        asked.push(`${body.operationName} ${JSON.stringify(body.variables)}`);
+        await held.promise;
+      }
+      return original(input, init);
+    };
+    server.todos[0]!.comments = [{ id: 'c9', body: 'fresh' }];
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await React.act(async () => void (await seen.mutate!(renameWithComments, 'renameTodo', { id: 't1', text: 'renamed' })));
+      await until(() => expect(asked).toEqual(['TodoPageQuery {"id":"t1"}']));
+      reading.second = 't1';
+      await show('t1');
+      await React.act(async () => void (await quiet()));
+      const page = () => container.querySelector('article')?.textContent;
+      const second = () => container.querySelector('section')?.textContent;
+      // Waiting on the mutation's ask: its own fallback, or what the first reader shows (urql hands
+      // a query's results out by key), and no request of its own.
+      expect({ second: [page(), 'loading second;'].includes(second()), asked }).toEqual({ second: true, asked: ['TodoPageQuery {"id":"t1"}'] });
+      await React.act(async () => held.release());
+      await until(() => expect({ page: page(), second: second() }).toEqual({ page: 'renamed;viewer me;fresh', second: 'renamed;viewer me;fresh' }));
+      const from = seen.texts.length;
+      await restCame();
+      await loaded();
+      await React.act(async () => void (await quiet(300)));
+      expect({
+        page: page(),
+        second: second(),
+        shownSince: seen.texts.slice(from).filter((text) => text !== 'renamed'),
+        asked,
+        requests: sentTo(server),
+        said: nogqlLines(said),
+      }).toEqual({
+        page: 'renamed;viewer me;fresh',
+        second: 'renamed;viewer me;fresh',
+        shownSince: [],
+        asked: ['TodoPageQuery {"id":"t1"}'],
+        requests: ['RenameTodoMutation {"id":"t1","text":"renamed"}', 'TodoPageQuery {"id":"t1"}'],
+        said: [],
+      });
+    } finally {
+      held.release();
+      said.mockRestore();
+      reading.second = undefined;
+    }
   });
 
   it('the reader gone before the rest, back after it: the part at once, nothing asked', async () => {

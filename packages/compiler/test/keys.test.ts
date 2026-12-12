@@ -163,23 +163,12 @@ describe('key fields and typenames', () => {
       "mutation mutations_onSubmit_addTodoMutation($text: String!, $first: Int) {
         addTodo(done: false, text: $text) {
           __typename
-          author {
-            __typename
-            id
-          }
           comments_115ad97c: comments(first: $first) {
             __typename
-            author {
-              __typename
-              id
-            }
-            body
             id
           }
-          done
           id
           tags
-          text
           ...TodoItem_todo
         }
       }

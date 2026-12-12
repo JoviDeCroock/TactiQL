@@ -64,7 +64,7 @@ it('renders the first page; the log says what each step sent', async () => {
   await connect(client).mutation.toggleTodo({ id: 't0' });
   expect(log.sent).toEqual([
     'page TodoScreen_feedPagesQuery (mount)',
-    'mutation toggleTodo',
+    'mutation toggleTodo (call)',
   ]);
 });
 ```

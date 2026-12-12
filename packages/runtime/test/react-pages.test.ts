@@ -12,7 +12,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
   Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
 }
 
-const { Component, Suspense, StrictMode, startTransition, createElement, createContext, useContext, useState } = await import('react');
+const { Component, Suspense, StrictMode, startTransition, createElement, createContext, useContext, useEffect, useLayoutEffect, useState } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const bindings = await import('../src/react.ts');
 
@@ -47,6 +47,7 @@ const view: View = {
   },
   text: () => container?.textContent ?? '',
   hooks: { createContext, useContext, useState } as never,
+  effects: { useLayoutEffect: useLayoutEffect as never, useEffect: useEffect as never },
   unmount() {
     root?.unmount();
     root = undefined;

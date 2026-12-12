@@ -6,4 +6,6 @@ PageQuery   src/Page.tsx:4
   persisted id  6c18d37f5a1c → 6ba4ab55faec
 
 Add_addTodoMutation (mutation)   src/Add.tsx:5
-  ~ PageQuery is asked again after it: when it holds the todo: reads Todo.comments(first:) (was patched)
+  ~ PageQuery is asked again after it: when it holds the todo: reads Todo.comments(first:), reads Todo.text (was patched)
+  - text   in addTodo(text: "x")
+  persisted id  54dfb0e75906 → 1230720abd89

@@ -66,7 +66,7 @@ it('logs what a click sends, and why, on the mock client', async () => {
   for (let i = 0; i < 50 && !mutation()?.skipped; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
   // The mutation only: its result has every field the query reads of the todo, so urql's
   // document cache does not ask the query again, and the mutation's entry says so.
-  expect(sent()).toEqual(['mutation toggleTodo']);
+  expect(sent()).toEqual(['mutation toggleTodo (call)']);
   expect(mutation()).toMatchObject({
     operation: 'toggleTodo',
     variables: { id: 't1' },

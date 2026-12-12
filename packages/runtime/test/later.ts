@@ -872,7 +872,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         // a mutation of its types (the result cannot patch a field the part has not brought yet), and
         // that answer shows once complete. It is sent as the mutation settles, beside the first load's
         // response still coming (ledger.ts, rule 2): whichever of the two answers last is from before the other.
-        await until(() => expect(log.sent).toEqual([expect.stringMatching(/^query TodoPageQuery \(mount\)/), 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(mutation: renameTodo\) after \d+/)]));
+        await until(() => expect(log.sent).toEqual([expect.stringMatching(/^query TodoPageQuery \(mount\)/), 'mutation renameTodo (call)', expect.stringMatching(/^query TodoPageQuery \(mutation: renameTodo\) after \d+/)]));
         log.stop();
       });
 
@@ -894,9 +894,66 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         await until(() => expect(server.requests.filter((request) => request.operation === 'TodoPageQuery').length - before).toBe(1));
         await until(() => expect(settled).toBe('resolved'));
         await until(() => expect(view.text()).toBe('renamed;viewer me;hello'));
-        expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'mutation renameTodo', expect.stringMatching(/^query TodoPageQuery \(refetch\)/)]);
+        expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'mutation renameTodo (call)', expect.stringMatching(/^query TodoPageQuery \(refetch\)/)]);
         comments.release();
         log.stop();
+      });
+
+      // A page whose render commits from the cache, its part in, while a mutation's result is on
+      // its way: urql subscribes in an effect after the commit, and the result can land in
+      // between. urql's document cache lets go of the page as it asks it again: it is asked once,
+      // for the mutation, whether the result lands as the page commits or once it is subscribed.
+      (documentCache ? it : it.skip)('a page with its part that commits while a mutation\'s result is on its way is asked once for it, before urql subscribes or after', async () => {
+        const effects = view.effects!;
+        function Gate({ window, release, order }: { window: boolean; release: () => void; order: string[] }) {
+          effects.useLayoutEffect(() => {
+            order.push('commit');
+            if (window) release();
+          }, []);
+          effects.useEffect(() => {
+            order.push('effects');
+            if (!window) release();
+          }, []);
+          return null;
+        }
+        const run = async (window: boolean) => {
+          reset();
+          const server = createDeferServer();
+          const client = clientOf(server);
+          const log = requestLog(client);
+          view.render(page(client));
+          await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+          const mutate = shown.mutate!;
+          // Another page of the app: the cache keeps the page's result, both parts in.
+          view.render(h(bindings.Provider, { value: client }, h('p', null, 'elsewhere')));
+          await until(() => expect(view.text()).toBe('elsewhere'));
+          const result = gate();
+          const order: string[] = [];
+          const sent = server.requests.length;
+          server.late = (number) => (number === sent ? result.promise : undefined);
+          log.clear();
+          const done = mutate(renameTodo, 'renameTodo', { id: 't1', text: 'renamed' }).then(() => void order.push('answered'));
+          await until(() => expect(server.requests).toHaveLength(sent + 1));
+          view.render(
+            h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(TodoPage, { id: 't1' }), h(Gate, { window, release: result.release, order }))),
+          );
+          await done;
+          await until(() => expect(order).toContain('effects'));
+          await until(() => expect(view.text()).toBe('renamed;viewer me;hello'));
+          await task();
+          const outcome = { order, text: view.text(), asked: server.requests.slice(sent + 1).map((request) => request.operation), sent: log.sent.map((line) => line.replace(/ after \d+$/, '')) };
+          log.stop();
+          view.unmount();
+          return outcome;
+        };
+        const early = await run(true);
+        const late = await run(false);
+        expect(early.order).toEqual(['commit', 'answered', 'effects']);
+        expect(late.order).toEqual(['commit', 'effects', 'answered']);
+        const { order: _early, ...inWindow } = early;
+        const { order: _late, ...after } = late;
+        expect(inWindow).toEqual(after);
+        expect(after).toEqual({ text: 'renamed;viewer me;hello', asked: ['TodoPageQuery'], sent: ['mutation renameTodo (call)', 'query TodoPageQuery (mutation: renameTodo)'] });
       });
 
       it('a value no query handed out (an inserted row, a fixture) renders through <Later> at once when it has the part\'s fields', async () => {

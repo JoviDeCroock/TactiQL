@@ -47,7 +47,7 @@ import {
 import type { Compiler, LinkedOperation, ModuleDependencies } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { afterMutation, feedNote, insertReasons, patchAsks, patchReaches, removeReasons } from './refetch-rule.ts';
+import { feedNote, insertReasons, patchAsks, patchReaches, removeReasons } from './refetch-rule.ts';
 import { askedOnce, droppedGuard } from './guard-notes.ts';
 import { keyedSitesIn, type KeyedSite } from './why.ts';
 import { retryLine } from './later.ts';
@@ -373,7 +373,7 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
   const reasons = new Map<string, string[]>();
   const patched = new Set<string>();
   const add = (query: string, reason: string) => reasons.set(query, [...new Set([...(reasons.get(query) ?? []), reason])]);
-  const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
+  const { rows } = compiler.afterMutation(operation, queries);
   // A call's `refetch` decides in place of the cache's rule (an insert's list is asked whatever it says).
   // An insert asks its own list (below), not what the cache's rule would: `refetch` decides those.
   const ruled = refetch.kind === 'none' || refetch.kind === 'unknown';

@@ -100,6 +100,65 @@ function isList(type: GraphQLOutputType): boolean {
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 export const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 
+/**
+ * Whether the result carries what an entry of `reads` reads of its object: a field in the
+ * result's `fields` that the patch writes (no arguments, not a list of objects nor an object
+ * without keys), or a list it writes whole (`whole`, see `wholeLists`). An object without keys
+ * (`address{}`) is not: the result may carry less of it than a query reads.
+ */
+const carriedWhole = (entity: ResultEntities[string], type: string, entry: string, whole: ReadonlySet<string>): boolean => {
+  const field = fieldOfEntry(entry);
+  if (!entity.fields.includes(field)) return false;
+  return !unpatched(entry) || (entry === `${field}[]` && whole.has(`${type}.${field}`));
+};
+
+/**
+ * The lists a mutation's result carries whole, as `Type.field` (`Issue.reactionGroups`): a field
+ * of a keyed object in its `fields` (the compiler lists one there only when every query reads no
+ * more of its items than the result selects) whose items, at any depth, have no key fields. The
+ * patch writes it as it is, in place of a query's (the run time's `wholeList`). `only`: the types
+ * without keys the result has only inside such lists, which it writes with them.
+ */
+export function wholeLists(schema: SchemaModel, document: string, entities: ResultEntities | undefined): { lists: string[]; only: string[] } {
+  const { operation, collect } = selectionsOf(schema, document);
+  if (!entities || operation?.operation !== 'mutation' || !schema.mutationType) return { lists: [], only: [] };
+  const lists = new Set<string>();
+  const inside = new Set<string>();
+  const outside = new Set<string>();
+  // Whether a keyed type is selected anywhere below (the patch then writes the list by key, not whole).
+  const keyedBelow = (owner: string, sets: readonly (SelectionSetNode | undefined)[], seen: Set<string>): boolean => {
+    for (const nodes of collect(sets, owner).values()) {
+      const field = schema.field(owner, nodes[0]!.name.value);
+      if (!field) continue;
+      for (const type of schema.possibleTypes(getNamedType(field.type).name)) {
+        if (entities[type]?.keys.length) return true;
+        if (seen.has(type)) continue;
+        if (keyedBelow(type, nodes.map((node) => node.selectionSet), new Set([...seen, type]))) return true;
+      }
+    }
+    return false;
+  };
+  const visit = (owner: string, sets: readonly (SelectionSetNode | undefined)[], whole: boolean, depth: number) => {
+    if (depth > 32) return;
+    for (const nodes of collect(sets, owner).values()) {
+      const node = nodes[0]!;
+      const field = schema.field(owner, node.name.value);
+      if (!field) continue;
+      const children = nodes.map((each) => each.selectionSet);
+      const named = getNamedType(field.type).name;
+      const list = !whole && !node.alias && !node.arguments?.length && !!entities[owner]?.keys.length && entities[owner]!.fields.includes(node.name.value) &&
+        isList(field.type) && schema.isComposite(named) && !keyedBelow(owner, [{ kind: Kind.SELECTION_SET, selections: nodes }], new Set());
+      if (list) lists.add(`${owner}.${node.name.value}`);
+      for (const type of schema.possibleTypes(named)) {
+        if (!entities[type]?.keys.length) (whole || list ? inside : outside).add(type);
+        visit(type, children, whole || list, depth + 1);
+      }
+    }
+  };
+  visit(schema.mutationType, [operation.selectionSet], false, 0);
+  return { lists: sorted(lists), only: sorted([...inside].filter((type) => !outside.has(type))) };
+}
+
 /** The field an entry of `reads` names. */
 export const fieldOfEntry = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)![0];
 
@@ -139,21 +198,40 @@ function selectionsOf(schema: SchemaModel, document: string) {
 
 /** The first keyed objects on selected paths through a mutation's unkeyed payloads and lists. */
 export function mutationResultTypes(schema: SchemaModel, document: string, entities: ResultEntities): string[] {
+  return resultTypesOf(schema, document, entities).all;
+}
+
+/**
+ * Of `mutationResultTypes`, those the result returns only where an interface or union can be
+ * one of them (`addComment { subject }`, a `Node`): in the result only when its data has one,
+ * as a type reached through a link (`when the result names a User`).
+ */
+export function abstractResultTypes(schema: SchemaModel, document: string, entities: ResultEntities): string[] {
+  const { all, concrete } = resultTypesOf(schema, document, entities);
+  return all.filter((type) => !concrete.includes(type));
+}
+
+function resultTypesOf(schema: SchemaModel, document: string, entities: ResultEntities): { all: string[]; concrete: string[] } {
   const { operation, collect } = selectionsOf(schema, document);
-  if (operation?.operation !== 'mutation' || !schema.mutationType) return [];
+  if (operation?.operation !== 'mutation' || !schema.mutationType) return { all: [], concrete: [] };
   const types = new Set<string>();
-  const visit = (owner: string, sets: readonly (SelectionSetNode | undefined)[]) => {
+  const concrete = new Set<string>();
+  const visit = (owner: string, sets: readonly (SelectionSetNode | undefined)[], certain: boolean) => {
     for (const nodes of collect(sets, owner).values()) {
       const field = schema.field(owner, nodes[0]!.name.value);
       if (!field) continue;
-      for (const type of schema.possibleTypes(getNamedType(field.type).name)) {
-        if (entities[type]?.keys.length) types.add(type);
-        else visit(type, nodes.map((node) => node.selectionSet));
+      const named = getNamedType(field.type).name;
+      const one = certain && !schema.isAbstract(named);
+      for (const type of schema.possibleTypes(named)) {
+        if (entities[type]?.keys.length) {
+          types.add(type);
+          if (one) concrete.add(type);
+        } else visit(type, nodes.map((node) => node.selectionSet), one);
       }
     }
   };
-  visit(schema.mutationType, [operation.selectionSet]);
-  return sorted(types);
+  visit(schema.mutationType, [operation.selectionSet], true);
+  return { all: sorted(types), concrete: sorted(concrete) };
 }
 
 /**
@@ -441,9 +519,11 @@ export interface AfterMutation {
    */
   readonly onlyLinked?: readonly string[];
   /**
-   * Patched: links of the objects it holds that the result can move to an object it carries
-   * only the key of (`Ticket.assignee`, when the result selects `assignee { id }`): the run
-   * time asks again when it does.
+   * Patched: links of the objects it holds that the result can set, over another object or
+   * over null, to an object it carries less of than the query reads there (`Ticket.assignee`,
+   * when the result selects `assignee { id }`): the run time asks again when it does.
+   * (Set to the object the query already has there, or over null to one the result carries
+   * whole, the patch shows it.)
    */
   readonly unlessMoved?: readonly string[];
   /**
@@ -452,7 +532,16 @@ export interface AfterMutation {
    * ones it is paged by (`pagedBy`), which no `stableUnder` makes stable.
    */
   readonly feed?: { readonly stableUnder: readonly string[]; readonly declared?: FeedStable | undefined } | { readonly pagedBy: readonly string[] };
+  /**
+   * Asked: types the result returns only where an interface or union can be one, of which the
+   * query reads only fields the result could carry for it, as it does where the mutation's
+   * code narrows to that type (see `forTheCache` in link.ts): narrowed, it would be updated.
+   */
+  readonly narrow?: readonly string[];
 }
+
+/** The cache the project runs on: urql's document cache, or Graphcache (a normalized one). */
+export type MutationCache = 'document' | 'graphcache';
 
 /** A feed's `stableUnder` as its `startPages()` call writes it (`none`: it has none); unset where the compiler cannot read it. */
 export type FeedStable = readonly string[] | 'none';
@@ -509,16 +598,20 @@ export function afterMutation(
   queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined; readonly stableUnder?: FeedStable | undefined }[],
   directResultTypes: readonly string[] = [],
   namedTypes: readonly string[] = [],
+  abstractTypes: readonly string[] = [],
+  itemFields: (query: string, type: string) => readonly string[] | undefined = () => undefined,
+  whole: { readonly lists: readonly string[]; readonly only: readonly string[] } = { lists: [], only: [] },
 ): AfterMutation[] {
   const onlyLinked = (type: string, entity: ResultEntities[string]): boolean =>
     !directResultTypes.includes(type) && entity.fields.every((name) => entity.keys.includes(name));
+  const wholeSet = new Set(whole.lists);
   // The result's own types: the call's options add theirs to `entities` (an insert's parent
   // object), which the result does not return, and the run time goes by the result's data.
   const returned = Object.entries(entities ?? {}).filter(([type, entity]) => typenames.includes(type) && entity.keys.length && countsAsReturned(type, entity));
   // Without a keyed object the rule does not apply: every query of its types is asked again, as before.
   if (!returned.length) return [];
-  // The patch writes nothing of an object without key fields: a query that can hold its type is asked again.
-  const unkeyed = typenames.filter((type) => !entities?.[type]?.keys.length);
+  // The patch writes nothing of an object without key fields (but inside a list it writes whole): a query that can hold its type is asked again.
+  const unkeyed = typenames.filter((type) => !entities?.[type]?.keys.length && !whole.only.includes(type));
   const out: AfterMutation[] = [];
   for (const query of queries) {
     if (![...returned.map(([type]) => type), ...unkeyed].some((type) => query.typenames.includes(type))) continue;
@@ -531,7 +624,8 @@ export function afterMutation(
       // A type the mutation does not return itself (`assignee`'s Member) is in the result only
       // when its data has one: urql's document cache asks by the types it finds there.
       // One every result names (a non-null link of what it returns) is there whatever the data.
-      const named = directResultTypes.length && !directResultTypes.includes(type) && !namedTypes.includes(type) ? { when: resultNames(type) } : {};
+      // So is one it returns only where an interface or union can be one (`subject: Node`).
+      const named = directResultTypes.length && (!directResultTypes.includes(type) || abstractTypes.includes(type)) && !namedTypes.includes(type) ? { when: resultNames(type) } : {};
       if (!places) {
         why.push({ rule: `returns ${type}`, type, ...named });
         continue;
@@ -550,15 +644,15 @@ export function afterMutation(
       if (!read || onlyLinked(type, entity)) continue;
       const when = `when it holds ${theObject(type)}`;
       for (const entry of sorted(read)) {
-        if (unpatched(entry) || !entity.fields.includes(fieldOfEntry(entry))) why.push({ rule: `reads ${type}.${entry}`, when, type });
+        if (!carriedWhole(entity, type, entry, wholeSet)) why.push({ rule: `reads ${type}.${entry}`, when, type });
       }
     }
     if (!why.length) {
-      // A link the result moves to an object it has only the key of shows nothing of that object.
+      // A link the result sets to an object it carries less of than the query reads there shows what it lacks.
       const moved = places ? returned.flatMap(([type, entity]) => onlyLinked(type, entity) ? [] : [...(places.links.get(type) ?? [])]
         .filter(([field, targets]) => entity.fields.includes(field) && targets.some((target) => {
           const read = places.reads.get(target);
-          return !!read?.size && (!entities?.[target] || [...read].some((entry) => unpatched(entry) || !entities[target]!.fields.includes(fieldOfEntry(entry))));
+          return !!read?.size && (!entities?.[target] || [...read].some((entry) => !carriedWhole(entities[target]!, target, entry, wholeSet)));
         }))
         .map(([field]) => `${type}.${field}`)) : [];
       out.push({ query: query.name, outcome: 'patched', why, ...(moved.length ? { unlessMoved: sorted(new Set(moved)) } : {}) });
@@ -569,7 +663,59 @@ export function afterMutation(
     const always = why.filter((each) => !each.when?.startsWith('when it holds'));
     const linked = [...new Set(always.map((each) => each.type))];
     const onlyLinks = linked.length > 0 && linked.every((type) => !!entities?.[type] && onlyLinked(type, entities[type]));
-    out.push({ query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...feedOf(query.pagedBy, why, entities, onlyLinked, query.stableUnder) });
+    const narrow = why.every((each) => each.when) ? sorted(new Set(why.filter((each) => abstractTypes.includes(each.type)).map((each) => each.type)))
+      .filter((type) => why.filter((each) => each.type === type).every((each) => each.when?.startsWith('when it holds') && each.rule.startsWith(`reads ${type}.`) && !unpatched(each.rule.slice(`reads ${type}.`.length)))) : [];
+    out.push({
+      query: query.name, outcome: 'asked', why, ...(onlyLinks ? { onlyLinked: linked } : {}), ...(narrow.length ? { narrow } : {}),
+      ...feedOf(query.pagedBy, why, entities, onlyLinked, query.stableUnder, (type) => itemFields(query.name, type)),
+    });
+  }
+  return out;
+}
+
+/**
+ * The rule with Graphcache, a normalized cache (`heldStale` in the runtime's rule): it writes
+ * what the result carries of an object into every query that holds it, and keeps the old value
+ * of each field it does not carry. A query that can hold a type of the result and selects a field
+ * of it the result does not carry (`selections`: what the query selects on the type, wherever it
+ * holds one) is asked again when it holds the object; otherwise it is updated from the result.
+ * Lists and links are the cache's own: it asks a query whose data it no longer has whole.
+ */
+export function afterMutationGraphcache(
+  entities: ResultEntities | undefined,
+  typenames: readonly string[],
+  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined }[],
+  directResultTypes: readonly string[],
+  abstractTypes: readonly string[],
+  selections: (query: string, type: string) => readonly string[] | undefined,
+  whole: { readonly lists: readonly string[] } = { lists: [] },
+): AfterMutation[] {
+  const onlyLinked = (type: string, entity: ResultEntities[string]): boolean =>
+    !directResultTypes.includes(type) && entity.fields.every((name) => entity.keys.includes(name));
+  const wholeSet = new Set(whole.lists);
+  const returned = Object.entries(entities ?? {}).filter(([type, entity]) => typenames.includes(type) && entity.keys.length && countsAsReturned(type, entity));
+  const out: AfterMutation[] = [];
+  for (const query of queries) {
+    const held = returned.filter(([type]) => query.typenames.includes(type));
+    if (!held.length) continue;
+    const why: { rule: string; when: string; type: string }[] = [];
+    for (const [type, entity] of held) {
+      // A root field that takes the key and other arguments can stop matching the object: the cache keeps the link.
+      for (const field of sorted(query.places?.open.get(type)?.filtered ?? [])) why.push({ rule: `${field} may stop matching`, when: `when it holds ${theObject(type)}`, type });
+      // A nested key-only link identifies its target: the cache writes nothing of it.
+      if (onlyLinked(type, entity)) continue;
+      for (const entry of selections(query.name, type) ?? []) {
+        if (!carriedWhole(entity, type, entry, wholeSet)) why.push({ rule: `reads ${type}.${entry}`, when: `when it holds ${theObject(type)}`, type });
+      }
+    }
+    if (!why.length) {
+      out.push({ query: query.name, outcome: 'patched', why });
+      continue;
+    }
+    // Narrowed in the code, the result would carry the fields it can for these types (see `forTheCache` in link.ts).
+    const narrow = sorted(new Set(why.map((each) => each.type))).filter((type) => abstractTypes.includes(type) &&
+      why.filter((each) => each.type === type).every((each) => !unpatched(each.rule.slice(`reads ${type}.`.length))));
+    out.push({ query: query.name, outcome: 'asked', why, ...(narrow.length ? { narrow } : {}) });
   }
   return out;
 }
@@ -584,6 +730,7 @@ function feedOf(
   entities: ResultEntities | undefined,
   onlyLinked: (type: string, entity: ResultEntities[string]) => boolean,
   declared?: FeedStable | undefined,
+  itemFields: (type: string) => readonly string[] | undefined = () => undefined,
 ): Pick<AfterMutation, 'feed'> {
   if (!pagedBy) return {};
   const items = new Set(why.filter((reason) => reason.rule === `list of ${reason.type}`).map((reason) => reason.type));
@@ -600,19 +747,118 @@ function feedOf(
     // An item the result carries only the key of (named, or returned with only its key) is asked as before.
     if (!entity || entity.fields.every((name) => entity.keys.includes(name))) return {};
     for (const field of entity.fields) if (!entity.keys.includes(field)) fields.add(field);
+    // Without a stableUnder the result carries none of what the feed shows of its items; with
+    // one, it would (see `carriedFields`), and they would have to be stable too.
+    if (declared === 'none') for (const field of itemFields(type) ?? []) if (!entity.keys.includes(field)) fields.add(field);
   }
   const paged = sorted([...fields].filter((field) => pagedBy.includes(field)));
   return { feed: paged.length ? { pagedBy: paged } : { stableUnder: sorted(fields), ...(declared ? { declared } : {}) } };
 }
 
+/**
+ * What a mutation's result carries for other queries with urql's document cache, by type: for
+ * each query the rule asks again only because the result lacks fields it reads of an object it
+ * holds by key (`reads Todo.text` when it holds the todo), those fields. None for a query asked
+ * again whatever the result carries (a list of the type, a link from an object not reached by
+ * key), nor of a type it reads with arguments or as a list there (asked when it holds that
+ * object all the same). Carried, they leave that query alone, or asked only on a condition of
+ * the data (`when the result names a User`).
+ */
+export function carriedFields(
+  rows: readonly AfterMutation[],
+  itemFields: (query: string, type: string) => readonly string[] | undefined = () => undefined,
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const carry = (type: string, field: string) => {
+    let fields = out.get(type);
+    if (!fields) out.set(type, (fields = new Set()));
+    fields.add(field);
+  };
+  for (const row of rows) {
+    // A feed asked for its list alone, which its `stableUnder` can leave alone: only where the
+    // result carries every field it shows of the items it holds (see `stays` in the runtime).
+    if (row.outcome === 'asked' && row.feed && 'stableUnder' in row.feed && row.feed.declared !== 'none') {
+      const items = [...new Set(row.why.filter((reason) => reason.rule === `list of ${reason.type}`).map((reason) => reason.type))];
+      const fields = items.map((type) => itemFields(row.query, type));
+      if (fields.every((each) => each !== undefined)) items.forEach((type, index) => fields[index]!.forEach((field) => carry(type, field)));
+      continue;
+    }
+    if (row.outcome !== 'asked' || row.why.some((reason) => !reason.when)) continue;
+    const entries = row.why
+      .filter((reason) => reason.when?.startsWith('when it holds') && reason.rule.startsWith(`reads ${reason.type}.`))
+      .map((reason) => ({ type: reason.type, entry: reason.rule.slice(`reads ${reason.type}.`.length) }));
+    const stuck = new Set(entries.filter(({ entry }) => unpatched(entry)).map(({ type }) => type));
+    for (const { type, entry } of entries) if (!stuck.has(type)) carry(type, fieldOfEntry(entry));
+  }
+  return out;
+}
+
+/**
+ * What a query selects on objects of `type`, wherever it holds one (a list's items too), key
+ * fields and `__typename` aside, in the words of `reads`: `text`, `timeline(first:)` (a field with
+ * arguments), `comments[]` (a list of objects), `address{}` (an object without key fields).
+ * Undefined for a document without an operation.
+ */
+export function selectionsOn(schema: SchemaModel, document: string, type: string, keyFieldsOf: (type: string) => readonly string[]): string[] | undefined {
+  const { operation, collect } = selectionsOf(schema, document);
+  const root = schema.schema.getQueryType();
+  if (!operation || !root) return undefined;
+  const out = new Set<string>();
+  const seen = new Set<string>();
+  const walk = (owner: string, sets: readonly (SelectionSetNode | undefined)[], depth: number) => {
+    if (depth > 64) return;
+    for (const nodes of collect(sets, owner).values()) {
+      const name = nodes[0]!.name.value;
+      const field = schema.field(owner, name);
+      if (!field || name.startsWith('__')) continue;
+      const named = getNamedType(field.type).name;
+      const composite = !!schema.type(named) && !isScalarLike(schema, named);
+      if (owner === type && !keyFieldsOf(type).includes(name)) {
+        const args = sorted(new Set(nodes.flatMap((node) => node.arguments?.map((argument) => argument.name.value) ?? [])));
+        // An alias is the compiler's, for a field read with arguments: the run time sees the alias.
+        const aliased = nodes.some((node) => (node.alias?.value ?? name) !== name);
+        out.add(args.length || aliased ? `${name}(${args.map((arg) => `${arg}:`).join('')})`
+          : composite && isList(field.type) ? `${name}[]`
+            : composite && !keyFieldsOf(named).length ? `${name}{}`
+              : name);
+      }
+      if (!composite) continue;
+      for (const each of schema.possibleTypes(named)) {
+        const at = `${depth}:${each}:${name}`;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        walk(each, nodes.map((node) => node.selectionSet), depth + 1);
+      }
+    }
+  };
+  walk(root.name, [operation.selectionSet], 0);
+  return sorted(out);
+}
+
+/**
+ * The fields a query selects on objects of `type`, as the result would have to carry them for
+ * a feed to keep its items (key fields and `__typename` aside); none where one of them is a
+ * field the result's patch never writes (with arguments, a list of objects, an object without
+ * key fields).
+ */
+export function selectedOn(schema: SchemaModel, document: string, type: string, keyFieldsOf: (type: string) => readonly string[]): string[] | undefined {
+  const all = selectionsOn(schema, document, type, keyFieldsOf);
+  return all?.some(unpatched) ? undefined : all;
+}
+
+const isScalarLike = (schema: SchemaModel, name: string): boolean => {
+  const type = schema.type(name);
+  return !!type && !isObjectType(type) && !isAbstractType(type);
+};
+
 /** The lines `nogql print <mutation>` prints after the document. */
-export function afterMutationLines(field: string, rows: readonly AfterMutation[], others: number): string[] {
+export function afterMutationLines(field: string, rows: readonly AfterMutation[], others: number, cache: MutationCache = 'document'): string[] {
   if (!rows.length) return [];
-  const lines = [`# after ${field}, with urql's document cache (mounted queries):`];
+  const lines = [`# after ${field}, with ${cache === 'graphcache' ? 'Graphcache' : "urql's document cache"} (mounted queries):`];
   for (const row of rows) {
     if (row.outcome === 'patched') {
-      const unless = row.unlessMoved ? ` (asked again when the result moves ${row.unlessMoved.join(' or ')} to an object it has only the key of)` : '';
-      lines.push(`#   ${row.query}: patched${unless}`);
+      const unless = row.unlessMoved ? ` (asked again when the result sets ${row.unlessMoved.join(' or ')} to another object than it has, carrying less of it than the query reads)` : '';
+      lines.push(`#   ${row.query}: updated from the result${unless}`);
       continue;
     }
     // One line per query: the reasons that always hold first, then each condition with its reasons.
@@ -627,6 +873,11 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
     lines.push(`#   ${row.query}: asked again${parts[0]!.startsWith('when ') ? ' ' : ': '}${parts.join('; ')}${feed}`);
   }
   if (others) lines.push(`#   (${others} other quer${others === 1 ? 'y holds' : 'ies hold'} none of its types: never asked again)`);
+  const narrowed = rows.filter((row) => row.narrow);
+  if (narrowed.length) {
+    lines.push(`# an interface or union in the result carries what other queries read only of the types the code narrows it to:`);
+    for (const row of narrowed) lines.push(`#   ${row.query}: updated from the result where the code narrows what ${field} returns to ${row.narrow!.join(' or ')} (\`if (x.__typename === '${row.narrow![0]}')\`)`);
+  }
   const notes = rows.filter((row) => row.onlyLinked);
   if (notes.length) {
     lines.push('# note, about a possible future rule where links in a result do not count as returned:');
@@ -1016,6 +1267,8 @@ export interface LaterMount {
   readonly fields: readonly string[];
   /** The call inserts into a list: the queries that can hold what it inserts. */
   readonly inserts?: true;
+  /** Of `types`, those the result names by key alone (`subject { id }` of an interface): `nogql print` counts them when there are many. */
+  readonly keyOnly?: readonly string[];
 }
 
 /**
@@ -1031,14 +1284,26 @@ export function laterMount(entities: ResultEntities | undefined, call: PatchCall
   for (const type of [...(call.removes ?? []), ...(call.removesFromFeed ?? [])]) types.add(type);
   if (call.refetch?.kind === 'types') for (const type of call.refetch.types) types.add(type);
   const fields = reaches.filter((reach) => reach.queries.length && !types.has(reach.field.split('.')[0]!)).map((reach) => reach.field);
-  return types.size || fields.length || call.inserts ? { types: sorted(types), fields: sorted(fields), ...(call.inserts ? { inserts: true as const } : {}) } : undefined;
+  const keyOnly = [...types].filter((type) => entities?.[type]?.fields.every((name) => entities[type]!.keys.includes(name)));
+  return types.size || fields.length || call.inserts
+    ? { types: sorted(types), fields: sorted(fields), ...(call.inserts ? { inserts: true as const } : {}), ...(keyOnly.length ? { keyOnly: sorted(keyOnly) } : {}) }
+    : undefined;
 }
 
-/** `nogql print`'s line for `laterMount`. */
+/** More types than this that a result names by key alone are counted in `nogql print`, not named. */
+const NAMED_BY_KEY = 5;
+
+/**
+ * `nogql print`'s line for `laterMount`. Types the result names by key alone are counted when
+ * there are more than a few (`subject: Node` of GitHub's `addComment` names hundreds).
+ */
 export function laterMountLine(later: LaterMount | undefined): string[] {
   if (!later) return [];
+  const counted = (later.keyOnly?.length ?? 0) > NAMED_BY_KEY ? new Set(later.keyOnly) : undefined;
+  const named = counted ? later.types.filter((type) => !counted.has(type)) : later.types;
+  const byKey = counted ? `any of ${counted.size} types the result names by key alone (nogql print --json lists them)` : '';
   const what = [
-    ...(later.types.length ? [`can hold ${later.types.join(' or ')}`] : []),
+    ...(later.types.length ? [`can hold ${[...named, ...(byKey ? [byKey] : [])].join(' or ')}`] : []),
     ...(later.fields.length ? [`reads ${later.fields.join(' or ')}`] : []),
     ...(later.inserts ? ['can hold what it inserts'] : []),
   ].join(', or ');
@@ -1060,6 +1325,8 @@ export interface MutationAsk {
  * list of types the queries that can hold one; one the compiler cannot read "may". An insert
  * asks again whatever `refetch` says; the patch asks the queries that show a field it writes
  * (`patchAsks`). "yes" where any reason asks, "may" where one might, else "no".
+ * `rule`: the cache's rule as the project's cache has it, where the caller computed it (with
+ * Graphcache, `afterMutationGraphcache`: a query the rule does not name is asked by none of it).
  */
 export function mutationAsks(
   call: PatchCall & {
@@ -1067,14 +1334,19 @@ export function mutationAsks(
     readonly typenames: readonly string[];
     readonly directResultTypes?: readonly string[] | undefined;
     readonly namedResultTypes?: readonly string[] | undefined;
+    readonly abstractResultTypes?: readonly string[] | undefined;
   },
   queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly pagedBy?: readonly string[] | undefined; readonly document?: string | undefined }[],
   reaches: readonly PatchReach[] = [],
+  rule?: { readonly cache: MutationCache; readonly rows: readonly AfterMutation[] },
 ): MutationAsk[] {
   const refetch = call.refetch ?? { kind: 'none' as const };
   const inserting = insertsAsk(call);
   // An insert asks its own list, not what the cache's rule would: `refetch` decides those.
-  const rows = refetch.kind === 'none' || refetch.kind === 'unknown' ? afterMutation(call.entities, call.typenames, queries, call.directResultTypes, call.namedResultTypes) : [];
+  const rows = refetch.kind === 'none' || refetch.kind === 'unknown'
+    ? rule?.rows ?? afterMutation(call.entities, call.typenames, queries, call.directResultTypes, call.namedResultTypes, call.abstractResultTypes)
+    : [];
+  const byType = rule?.cache !== 'graphcache';
   const typenamesOf = (name: string) => queries.find((query) => query.name === name)?.typenames ?? [];
   return queries.map((query) => {
     const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
@@ -1090,8 +1362,8 @@ export function mutationAsks(
             why: why.when ? `${why.rule} (${why.when})` : feed ? `${why.rule} (${feed.text})` : why.rule,
           }))
         // In the request log's words (`Ticket.assignee changed`).
-        : (row.unlessMoved ?? []).map((link) => ({ asked: 'may' as const, why: `${link} changed (when the result moves it to an object it has only the key of)` }))
-      : !rows.length && query.typenames.some((type) => call.typenames.includes(type))
+        : (row.unlessMoved ?? []).map((link) => ({ asked: 'may' as const, why: `${link} changed (when the result sets it to another object than it has, carrying less of it than the query reads)` }))
+      : byType && !rows.length && query.typenames.some((type) => call.typenames.includes(type))
         ? [{ asked: 'yes' as const, why: `it can hold ${query.typenames.filter((type) => call.typenames.includes(type)).join(', ')}` }]
         : [];
     // `remove`: a query that holds the removed object is asked again, by the runtime's words.

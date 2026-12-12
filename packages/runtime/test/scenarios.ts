@@ -44,6 +44,8 @@ export interface View {
    * device does); `release()` paints and lets frames run as before.
    */
   frames?(): { paint(): void; release(): void };
+  /** The framework's `useLayoutEffect` (runs as the render commits) and `useEffect` (after, where urql's hooks subscribe). */
+  effects?: { useLayoutEffect(effect: () => void, deps: readonly unknown[]): void; useEffect(effect: () => void, deps: readonly unknown[]): void };
   /** `createContext`, `useContext` and `useState` of the framework. */
   hooks?: { createContext(value: unknown): unknown; useContext(context: unknown): unknown; useState<T>(value: T): [T, (value: T) => void] };
 }
@@ -1011,6 +1013,69 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     expect(view.text()).toBe('t1!,t2!,t3!,t4! +');
     view.unmount();
   });
+  // A feed whose render commits while a mutation's result is on its way: urql subscribes to its
+  // pages in an effect after the commit, and the result can land in between. urql's document
+  // cache lets go of the pages as it asks them again; they are asked once, for the mutation,
+  // whether the result lands as the feed commits or once its pages are subscribed.
+  it('a feed that commits while a mutation\'s result is on its way asks its pages once for it, before urql subscribes or after', async () => {
+    const effects = view.effects!;
+    const feedName = (through === 'previous' ? mirror(feedQuery) : feedQuery).name;
+    let rename!: () => Promise<unknown>;
+    function Renamer() {
+      const mutation = startMutation();
+      rename = () => mutation(renameMutation, 'renameTodo', { id: 't1', text: 'renamed' });
+      return null;
+    }
+    /** Lets the held result go as the feed commits (`window`), or once the effects ran. */
+    function Gate({ window, release, order }: { window: boolean; release: () => void; order: string[] }) {
+      effects.useLayoutEffect(() => {
+        order.push('commit');
+        if (window) release();
+      }, []);
+      effects.useEffect(() => {
+        order.push('effects');
+        if (!window) release();
+      }, []);
+      return null;
+    }
+    const run = async (window: boolean) => {
+      const server = createServer();
+      const client = server.client();
+      const log = requestLog(client);
+      // Page one in the cache: shown, then let go of (another page of the app).
+      view.render(app(client, [h(Feed, { key: 'feed' }), h(Renamer, { key: 'renamer' })]));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      view.render(app(client, [h(Renamer, { key: 'renamer' })]));
+      await until(() => expect(view.text()).toBe(''));
+      const result = gate();
+      const order: string[] = [];
+      const sent = server.requests.length;
+      server.hold = (number) => (number === sent + 1 ? result.promise : undefined);
+      log.clear();
+      const done = rename().then(() => void order.push('answered'));
+      await until(() => expect(server.requests).toHaveLength(sent + 1));
+      // The server answers 5 ms after a request arrives at the earliest: past that, the held answer goes as the gate lets it.
+      await sleep(10);
+      view.render(app(client, [h(Feed, { key: 'again' }), h(Gate, { key: 'gate', window, release: result.release, order }), h(Renamer, { key: 'renamer' })]));
+      await done;
+      await until(() => expect(order).toContain('effects'));
+      await until(() => expect(view.text()).toBe('renamed,t2 +'));
+      await sleep(30);
+      const outcome = { order, text: view.text(), asked: server.requests.slice(sent + 1).map((request) => request.operation), sent: log.sent.map((line) => line.replace(/ after \d+$/, '')) };
+      log.stop();
+      view.unmount();
+      return outcome;
+    };
+    const early = await run(true);
+    const late = await run(false);
+    expect(early.order).toEqual(['commit', 'answered', 'effects']);
+    expect(late.order).toEqual(['commit', 'effects', 'answered']);
+    const { order: _early, ...inWindow } = early;
+    const { order: _late, ...after } = late;
+    expect(inWindow).toEqual(after);
+    expect(after).toEqual({ text: 'renamed,t2 +', asked: [feedName], sent: ['mutation renameTodo (call)', `page ${feedName} (mutation: renameTodo)`] });
+  });
+
   // A refresh's pages settle only with answers to requests sent after the client's last
   // mutation event as of the refresh (see ledger.ts): a refresh on its way, a mutation that
   // settles, a refresh again, and the answers arrive oldest first. The screen ends on the

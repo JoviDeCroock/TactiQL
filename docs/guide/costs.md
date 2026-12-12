@@ -71,12 +71,13 @@ query TodoPanelQuery($id: ID!) { todo_ddac779b: todo(id: $id) { comments_6b375b7
 query TodoChooserQuery { todos_7c969688: todos(limit: 50) { id text } }
 ```
 
-With `mutationResults: 'shared'` (the default) a read on one screen changes a mutation's
-response and its persisted id; `nogql diff` names the read:
+With `mutationResults: 'shared'` (the default) a read on a screen the mutation's result
+leaves alone (one that holds the object by its key) changes the mutation's response and its
+persisted id; `nogql diff` names the read:
 
 ```
 Add_addTodoMutation (mutation)   src/Add.tsx:5
-  + done   in the response: src/List.tsx:5 reads Todo.done (mutationResults: 'shared')
+  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')
   persisted id  54dfb0e75906 → abb70a4d1f63
 ```
 

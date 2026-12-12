@@ -3,7 +3,6 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   applyFixes,
-  afterMutation,
   mutationAsks,
   laterMount,
   laterMountLine,
@@ -1223,8 +1222,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   const afterOf = (operation: LinkedOperation) => {
     if (operation.kind !== 'mutation') return undefined;
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
-    return rows.length ? { rows, others: queries.length - rows.length } : undefined;
+    const { cache, rows } = compiler.afterMutation(operation, queries);
+    return rows.length ? { cache, rows, others: queries.length - rows.length } : undefined;
   };
   // The types a query of the project can hold, by its name: what `refetch: ['Type']` asks.
   const typenamesOf = (name: string) => {
@@ -1255,15 +1254,15 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           ...context.operation(operation, compiler),
           // A query: the keyed types it can hold, open to other objects or anchored by its arguments.
           ...(operation.places ? compactPlaces(operation.places) : {}),
-          // A mutation: what urql's document cache asks again after it, per query that can hold its types.
-          ...(after ? { afterMutation: { cache: 'document', queries: after.rows, others: after.others } } : {}),
+          // A mutation: what the project's cache asks again after it, per query that can hold its types.
+          ...(after ? { afterMutation: { cache: after.cache, queries: after.rows, others: after.others } } : {}),
           // A mutation call's `refetch` as the compiler reads it, and its `patch`: the fields it
           // writes, the queries that read each, and whether each is asked again.
           ...(operation.refetch ? { refetch: operation.refetch } : {}),
           // The types of the objects its `remove` takes out of lists: a query that holds one is asked again.
           ...(operation.removes ? { removes: operation.removes } : {}),
-          // A mutation: per query of the project, whether it is asked again once the call succeeds (urql's document cache).
-          ...(operation.kind === 'mutation' ? { asks: mutationAsks(operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), patchOf(operation) ?? []) } : {}),
+          // A mutation: per query of the project, whether it is asked again once the call succeeds (the project's cache).
+          ...(operation.kind === 'mutation' ? { asks: mutationAsks(operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), patchOf(operation) ?? [], compiler.afterMutation(operation, queries)) } : {}),
           ...(operation.patch ? { patch: patchOf(operation)!.map((reach) => ({ ...reach, asks: patchAsks(reach, operation, typenamesOf) })) } : {}),
           // A mutation: what makes a cached result from before it older (a query that mounts later with one asks once).
           ...(laterOf(operation) ? { laterMount: laterOf(operation) } : {}),
@@ -1348,7 +1347,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const events = operation.kind === 'subscription' ? eventLines(mutationField, operation) : [];
     // A query with parts: what a `<Later>`'s retry of each asks.
     const retries = (operation.retries ?? []).map((way) => `# ${retryLine(way)}\n`).join('');
-    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') + removed +
+    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others, after.cache).join('\n')}\n` : '') + removed +
       events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
