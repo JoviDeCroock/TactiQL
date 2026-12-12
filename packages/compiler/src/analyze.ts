@@ -380,6 +380,11 @@ export type Returned =
       readonly on: string;
       /** The whole of what `startQuery(definition, arg)` returned, which `refetch()` takes. */
       readonly whole?: true | undefined;
+      /**
+       * One of several types no GraphQL type covers at the same place (`on ? closeIssue() :
+       * reopenIssue()`): each has a consumer fragment of its own, named with its type.
+       */
+      readonly split?: true | undefined;
     }
   /** A function it makes (`return (text) => mutation.addTodo({ text })`): what calling it returns. */
   | { readonly kind: 'function'; readonly returns: readonly Returned[] }
@@ -442,6 +447,10 @@ export const consumerName = (base: string, path: readonly string[]): string =>
   path.length
     ? `${base}_${path.map((segment) => (segment === CALLED ? 'result' : segment === COMPUTED ? 'key' : graphqlName(segment))).join('_')}`
     : base;
+
+/** The consumer fragment of one of several types no GraphQL type covers at a member path (`on`), or of all of them. */
+export const consumerNameOn = (base: string, path: readonly string[], on: string | false | undefined): string =>
+  on ? `${consumerName(base, path)}_${graphqlName(on)}` : consumerName(base, path);
 
 /** Where selections made on a value end up. */
 interface Target {
@@ -17502,23 +17511,32 @@ export class ModuleAnalysis {
 
   /** Fills in the type each member path of the function's own query data is on. */
   private withQueryTypes(fn: FnNode, name: string, items: readonly Returned[], path: readonly string[]): Returned[] {
-    return items.map((item): Returned => {
-      if (item.kind === 'function') return { kind: 'function', returns: this.withQueryTypes(fn, name, item.returns, [...path, CALLED]) };
+    return items.flatMap((item): Returned[] => {
+      if (item.kind === 'function') return [{ kind: 'function', returns: this.withQueryTypes(fn, name, item.returns, [...path, CALLED]) }];
       if (item.kind === 'object') {
         const members = new Map<string, readonly Returned[]>();
         for (const [member, nested] of item.members) members.set(member, this.withQueryTypes(fn, name, nested, [...path, member]));
-        return item.list ? { kind: 'object', members, list: true } : { kind: 'object', members };
+        return [item.list ? { kind: 'object', members, list: true } : { kind: 'object', members }];
       }
-      if (item.kind !== 'query') return item;
-      const own = this.ownReturns.get(keyOf(fn))?.get(path.join('.'));
-      const typenames = [...new Set(own?.targets.flatMap((target) => this.schema.possibleTypes(target.set.type)) ?? [])].sort();
-      const on = own?.targets.every((target) => target.set.type === own.targets[0]!.set.type)
-        ? own.targets[0]!.set.type
-        : this.schema.typeConditionFor(typenames);
-      if (!on) return { kind: 'opaque', why: `"${name}" returns data of types no GraphQL type covers` };
-      const whole = !!own?.targets.length && own.targets.every((target) => this.wholeResults.has(target.root as FragmentIR) && target.set === target.root.set);
-      return whole ? { kind: 'query', on, whole } : { kind: 'query', on };
+      if (item.kind !== 'query') return [item];
+      const targets = this.ownReturns.get(keyOf(fn))?.get(path.join('.'))?.targets ?? [];
+      const on = this.ownTypeOf(targets);
+      // Several types no GraphQL type covers (the arms of `on ? closeIssue() : reopenIssue()`): a fragment for each.
+      if (!on && targets.length) return [...new Set(targets.map((target) => target.set.type))].sort().map((type) => ({ kind: 'query', on: type, split: true }));
+      if (!on) return [{ kind: 'opaque', why: `"${name}" returns data of types no GraphQL type covers` }];
+      const whole = targets.length > 0 && targets.every((target) => this.wholeResults.has(target.root as FragmentIR) && target.set === target.root.set);
+      return [whole ? { kind: 'query', on, whole } : { kind: 'query', on }];
     });
+  }
+
+  /**
+   * The type a function's own query data at one member path is on: its targets' type, or one
+   * that covers them all (an interface, a union); undefined when none covers them, and then
+   * each type has a consumer fragment of its own (see `consumerNameOn`).
+   */
+  private ownTypeOf(targets: readonly Target[]): string | undefined {
+    if (targets.length && targets.every((target) => target.set.type === targets[0]!.set.type)) return targets[0]!.set.type;
+    return this.schema.typeConditionFor([...new Set(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))].sort());
   }
 
   private summarize(fn: FnNode, name: string, nodes: readonly Ast.Node[], path: readonly string[], depth: number): Returned[] {
@@ -17726,7 +17744,7 @@ export class ModuleAnalysis {
         return returned.lost ? { targets: EMPTY.targets, why: returned.why, lost: returned.lost } : { targets: EMPTY.targets, why: returned.why };
       case 'query': {
         // (A tag that returns data of its own query: only a call by name gets its consumer fragment.)
-        const consumer = call.kind === this.kind.CallExpression ? this.consumerFragment(call as Ast.CallExpression, fn, path, returned.on) : undefined;
+        const consumer = call.kind === this.kind.CallExpression ? this.consumerFragment(call as Ast.CallExpression, fn, path, returned.on, returned.split) : undefined;
         if (consumer && returned.whole) this.wholeResults.add(consumer);
         if (consumer) return { targets: [{ set: consumer.set, root: consumer }] };
         const name = this.functionName(fn) ?? 'the function';
@@ -17991,11 +18009,11 @@ export class ModuleAnalysis {
     return (this.bases = bases);
   }
 
-  /** The fragment a direct call reads what `fn` returns at a member path through. */
-  private consumerFragment(call: Ast.CallExpression, fn: FnNode, path: readonly string[], on: string): FragmentIR | undefined {
+  /** The fragment a direct call reads what `fn` returns at a member path through (`split`: one of several types, see `Returned`). */
+  private consumerFragment(call: Ast.CallExpression, fn: FnNode, path: readonly string[], on: string, split?: true): FragmentIR | undefined {
     const base = this.consumerBase(call, fn);
     if (!base) return undefined;
-    const name = consumerName(base, path);
+    const name = consumerNameOn(base, path, split && on);
     let fragment = this.fragments.get(name);
     if (fragment && !this.consumers.has(fragment)) {
       this.report('error', codes.duplicateName, call,
@@ -18033,7 +18051,7 @@ export class ModuleAnalysis {
     for (const call of candidates) {
       const use = this.definitionUse(call);
       if (use) {
-        if (use.kind !== 'preload' && use.kind !== 'live' && use.fn) this.visitQueryReturns(this.host.summaryFor(use.fn), [], (path, on) => this.consumerFragment(call, use.fn!, path, on));
+        if (use.kind !== 'preload' && use.kind !== 'live' && use.fn) this.visitQueryReturns(this.host.summaryFor(use.fn), [], (path, on, split) => this.consumerFragment(call, use.fn!, path, on, split));
         continue;
       }
       // The types only spare asking for a callee's summary. Of an object (a function made by a factory, say), asking
@@ -18048,7 +18066,7 @@ export class ModuleAnalysis {
       for (const fn of callees) {
         const visit = (items: readonly Returned[], path: readonly string[]) => {
           for (const item of items) {
-            if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on);
+            if (item.kind === 'query') this.consumerFragment(call, fn, path, item.on, item.split);
             else if (item.kind === 'object') for (const [name, nested] of item.members) visit(nested, [...path, name]);
             else if (item.kind === 'function') visit(item.returns, [...path, CALLED]);
           }
@@ -18059,9 +18077,9 @@ export class ModuleAnalysis {
   }
 
   /** Every member path of a summary that holds the function's own query data. */
-  private visitQueryReturns(items: readonly Returned[], path: readonly string[], found: (path: readonly string[], on: string) => void): void {
+  private visitQueryReturns(items: readonly Returned[], path: readonly string[], found: (path: readonly string[], on: string, split?: true) => void): void {
     for (const item of items) {
-      if (item.kind === 'query') found(path, item.on);
+      if (item.kind === 'query') found(path, item.on, item.split);
       else if (item.kind === 'object') for (const [name, nested] of item.members) this.visitQueryReturns(nested, [...path, name], found);
       else if (item.kind === 'function') this.visitQueryReturns(item.returns, [...path, CALLED], found);
     }
@@ -18114,11 +18132,13 @@ export class ModuleAnalysis {
     const consumers = this.host.consumersOf(fn);
     for (const { path, targets, site } of own.values()) {
       const start = site.getStart(this.sourceFile);
+      // Several types no GraphQL type covers: each spreads the fragment of its type (see `withQueryTypes`).
+      const split = !this.ownTypeOf(targets);
       for (const target of targets) {
         // Writes in the function after its query starts, before it returns the data, come before what callers read.
         const writes = consumers.length ? this.writesBefore(site, target.root) : [];
         for (const consumer of consumers) {
-          const name = consumerName(consumer.base, path);
+          const name = consumerNameOn(consumer.base, path, split && target.set.type);
           const key = `${consumer.file}#${name}`;
           if (!target.set.spreads.has(key)) {
             target.set.spreads.set(key, {
