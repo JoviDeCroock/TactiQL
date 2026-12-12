@@ -173,6 +173,37 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 
 ### A list read from its end: `{ previous }`
 
+A feed takes `insert` and `remove` as other lists do ([Lists](mutations.md#lists-remove-and-insert)),
+named by the feed:
+
+```tsx
+// src/EditableTodos.tsx
+import { startMutation, startPages, temporaryId } from './graphql';
+
+export function EditableTodos() {
+  const feed = startPages(
+    (query, after: string | null = null) => query.todoPages({ first: 10, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  const mutation = startMutation();
+  // The server puts a new todo first: nothing to ask again.
+  const add = (text: string) =>
+    mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text }, at: 'start' }, refetch: false });
+  return (
+    <ul>
+      {feed.pages.flatMap((page) => page.edges).map(({ node: todo }) => (
+        <li key={todo.id}>
+          {todo.text} <button onClick={() => mutation.deleteTodo({ id: todo.id }, { remove: { from: feed, value: todo } })}>Delete</button>
+        </li>
+      ))}
+      <li>
+        <button onClick={() => add('Another one')}>Add</button>
+      </li>
+    </ul>
+  );
+}
+```
+
 A chat, a log, an activity list opens at its newest entries, and the reader scrolls up for
 older ones. In place of the second function, `{ previous }` gives the parameter of the page
 *before* a page:
@@ -475,6 +506,20 @@ query BoardScreen_BoardTodos_feedPagesQuery($after: String, $name: String!) {
     todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } }
   }
 }
+```
+
+Where a board is read by its name everywhere, the config says so, and later pages read it
+again by its key instead of walking the path:
+
+```ts
+// tactiql.config.ts
+import { defineConfig } from '@tactiql/compiler';
+
+export default defineConfig({
+  schema: 'schema.graphql',
+  keys: { Board: ['name'] },
+  refetch: { Board: 'board' },
+});
 ```
 
 ## Queries outside components

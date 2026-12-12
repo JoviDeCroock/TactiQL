@@ -29,63 +29,7 @@ const FORM = /^\{?\s*(context|optimistic|patch|refetch|remove|insert|into|from|v
 const NOT_OPTIONS = new Set(['refetch: retry', "refetch: ['Ticket'] names Ticket", '{ value: Row }']);
 
 /** The forms no compiled block shows yet, by file. */
-const NOT_SHOWN: Record<string, readonly string[]> = {
-  'docs/guide/adopting.md': [
-    "{ refetch: ['Todo'] }",
-    "refetch: false",
-  ],
-  'docs/guide/costs.md': [
-    "refetch: false",
-    "refetch: ['Type']",
-    "refetch: { Board: 'board' }",
-  ],
-  'docs/guide/definitions.md': [
-    "insert: { into: shown }",
-    "remove: { from: shown }",
-  ],
-  'docs/guide/errors.md': [
-    "edge: { starredAt }",
-    "refetch: { Type: 'field' }",
-    "at: 'start'",
-    "refetch: { Board: 'board' }",
-    "refetch: false",
-    "refetch: ['Comment']",
-    "remove: true",
-    "refetch: ['Label']",
-  ],
-  'docs/guide/mutations.md': [
-    "refetch: false",
-    "insert: { into, value, at }",
-    "at: 'start'",
-    "into: data.messages",
-    "into: current.data.value!",
-    "refetch: []",
-    "refetch: ['User']",
-    "insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer, edge: { starredAt: new Date().toISOString() } }",
-    "refetch: ['Comment']",
-    "refetch: ['Label']",
-    "remove: true",
-    "refetch: ['Todo']",
-    "refetch: ['Type']",
-  ],
-  'docs/guide/pagination.md': [
-    "refetch: false",
-    "at: 'start'",
-    "refetch: { Board: 'board' }",
-    "remove: { from: feed }",
-  ],
-  'docs/guide/queries.md': [
-    "insert: { into: feed }",
-    "refetch: false",
-    "insert: { into }",
-  ],
-  'docs/guide/server.md': [
-    "{ refetch: ['Todo'] }",
-  ],
-  'docs/guide/testing.md': [
-    "refetch: false",
-  ],
-};
+const NOT_SHOWN: Record<string, readonly string[]> = {};
 
 // A tolerant reader of values: enough of TypeScript's expression syntax to tell an object, an
 // array, a string, a boolean or another expression apart, and an object's keys.
@@ -309,7 +253,7 @@ it('finds the option forms the prose of the README and the guide names', () => {
       "docs/guide/adopting.md: insert: { into: feed, value }",
       "docs/guide/adopting.md: remove: issue",
       "docs/guide/costs.md: refetch: false",
-      "docs/guide/costs.md: refetch: ['Type']",
+      "docs/guide/costs.md: refetch: ['User']",
       "docs/guide/costs.md: refetch: { Board: 'board' }",
       "docs/guide/definitions.md: insert: { into: shown }",
       "docs/guide/definitions.md: remove: { from: shown }",
@@ -317,10 +261,9 @@ it('finds the option forms the prose of the README and the guide names', () => {
       "docs/guide/errors.md: { __typename: 'Todo', id, ...fields }",
       "docs/guide/errors.md: { __typename: 'Todo', id }",
       "docs/guide/errors.md: edge: { starredAt }",
-      "docs/guide/errors.md: refetch: { Type: 'field' }",
+      "docs/guide/errors.md: refetch: { Board: 'board' }",
       "docs/guide/errors.md: at: 'end'",
       "docs/guide/errors.md: at: 'start'",
-      "docs/guide/errors.md: refetch: { Board: 'board' }",
       "docs/guide/errors.md: refetch: false",
       "docs/guide/errors.md: value: label",
       "docs/guide/errors.md: refetch: ['Comment']",
@@ -340,7 +283,7 @@ it('finds the option forms the prose of the README and the guide names', () => {
       "docs/guide/mutations.md: at: 'start'",
       "docs/guide/mutations.md: into: feed",
       "docs/guide/mutations.md: into: timeline",
-      "docs/guide/mutations.md: into: data.messages",
+      "docs/guide/mutations.md: into: data.todos",
       "docs/guide/mutations.md: into: current.data.value!",
       "docs/guide/mutations.md: into: labels",
       "docs/guide/mutations.md: value: label",
@@ -357,7 +300,6 @@ it('finds the option forms the prose of the README and the guide names', () => {
       "docs/guide/mutations.md: remove: comment",
       "docs/guide/mutations.md: remove: { from: feed }",
       "docs/guide/mutations.md: refetch: ['Todo']",
-      "docs/guide/mutations.md: refetch: ['Type']",
       "docs/guide/pagination.md: insert: { into: feed }",
       "docs/guide/pagination.md: at: 'end'",
       "docs/guide/pagination.md: refetch: false",

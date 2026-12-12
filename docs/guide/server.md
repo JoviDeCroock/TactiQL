@@ -192,7 +192,7 @@ fragment Author_todo on Todo { author { id name } id }
   config's key fields given as `{ keyFields, keys }`). A `QueryBoundary` in a server component
   takes a node as its `fallback`: a function cannot be passed to a client component.
 
-```ts fragment
+```tsx
 // src/app/actions.ts
 'use server';
 import { revalidatePath } from 'next/cache';
@@ -204,18 +204,42 @@ export async function toggle(id: string) {
   return { __typename: todo.__typename, id: todo.id, status: todo.status };
 }
 
-// in a client component: const api = connect(useClient());
-// <button onClick={async () => api.accept(await toggle(id))}>Toggle</button>
+// src/app/ToggleButton.tsx
+'use client';
+import { useClient } from 'urql';
+import { connect } from '../graphql';
+import { toggle } from './actions';
+
+export function ToggleButton({ id }: { id: string }) {
+  const api = connect(useClient());
+  return <button onClick={async () => api.accept(await toggle(id))}>Toggle</button>;
+}
+```
+
+With `{ refetch }`, `accept` also asks again the queries that can hold those types:
+
+```tsx
+// src/AcceptToggle.tsx
+'use client';
+import { useClient } from 'urql';
+import { connect, type Todo } from './graphql';
+
+export function AcceptToggle({ todo, toggle }: { todo: Todo; toggle: (id: string) => Promise<unknown> }) {
+  const api = connect(useClient());
+  return <button onClick={async () => api.accept(await toggle(todo.id), { refetch: ['Todo'] })}>{todo.status}</button>;
+}
 ```
 
 ### Signed-in apps
 
 Data that depends on who is signed in comes from an api made per request from the
 visitor's session, flagged as theirs. Pages that are the same for everyone come from an
-api with the server's own credentials, never flagged. Keep the two apart:
+api with the server's own credentials, never flagged. Keep the two apart. In your app the
+visitor's `getApi` is the one `src/api.ts` exports, now async (`await getApi()`); here it has a
+file of its own beside that one:
 
-```ts fragment
-// src/api.ts
+```ts
+// src/visitor-api.ts
 import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { connect } from './graphql';
@@ -235,7 +259,11 @@ export const getApi = cache(async () => {
   });
 });
 
-// src/service-api.ts: the server's own, for pages that are the same for every visitor (no flag, no cookies()).
+// src/service-api.ts
+import { cache } from 'react';
+import { connect } from './graphql';
+
+/** The server's own, for pages that are the same for every visitor (no flag, no cookies()). */
 export const getServiceApi = cache(() =>
   connect({ url: process.env.API_URL!, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } } }),
 );
@@ -342,6 +370,24 @@ export const getServiceApi = cache(() =>
   again with options it had before after others (per request, with each visitor's; a hot
   reload makes it again with new options, which is not said). What else the options vary by (a `fetch` of your own reading
   the request) it cannot see.
+
+An api of public data, made once on purpose:
+
+```ts
+// src/public-api.ts
+import { connect } from './graphql';
+
+export const publicApi = connect({ url: 'http://localhost:4000/graphql', shared: true });
+```
+
+Without `shared`, the same api is TACTIQL1186:
+
+```ts error TACTIQL1186
+// src/public-api.ts
+import { connect } from './graphql';
+
+export const publicApi = connect({ url: 'http://localhost:4000/graphql' });
+```
 
 **Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the
 static shell and `'use cache'`) are the same for every visitor: their api is the

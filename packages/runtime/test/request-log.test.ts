@@ -3,6 +3,7 @@
  * `cache`; a response with neither data nor errors is `failed`, as the call that made it
  * fails; `after` names only an entry the log still has.
  */
+import { readFileSync } from 'node:fs';
 import { Client, cacheExchange, fetchExchange, gql } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { pipe, subscribe } from 'wonka';
@@ -90,14 +91,59 @@ describe('requestLog()', () => {
     }
   });
 
-  it("says call on a preload's line, as on every call of the code but a mutation", async () => {
+  it("says call on a preload's line, as on every call of the code but a mutation, also where the cache had it", async () => {
     const client = mockClientOf(table, { query: { viewer: () => ({ id: '1', name: 'Ada' }) } });
     const api = connect(client);
     const log = requestLog(client);
     await api.preload(viewer);
     await api.fetch(viewer, { requestPolicy: 'network-only' });
     expect(log.sent).toEqual(['query ViewerQuery (call: preload)', 'query ViewerQuery (call)']);
+    log.clear();
+    await api.preload(viewer);
+    expect(log.lines).toEqual(['query ViewerQuery (call: preload) [cache]']);
     log.stop();
+  });
+
+  it("says call for each call the testing guide's table names in its call row, for a watch started again too; mount for a live query", async () => {
+    const guide = readFileSync(new URL('../../../docs/guide/testing.md', import.meta.url), 'utf8');
+    const row = guide.split('\n').find((line) => line.startsWith('| `call` |'))!;
+    const named = [...row.matchAll(/`api\.(\w+)`/g)].map((name) => name[1]!);
+    const client = mockClientOf({ ...table, roots: { ...table.roots, subscription: 'Subscription' }, types: { ...table.types, Subscription: { renamed: 'User' } } }, {
+      query: { viewer: () => ({ id: '1', name: 'Ada' }) },
+      subscription: { renamed: async function* () { yield { id: '1', name: 'Grace' }; } },
+    });
+    const api = connect(client);
+    const renamed = { kind: 'subscription' as const, id: 'renamed', name: 'Renamed', document: 'subscription Renamed { renamed { __typename id name } }', typenames: ['User'] };
+    const network = { requestPolicy: 'network-only' } as const;
+    const calls: Record<string, () => Promise<unknown>> = {
+      fetch: () => api.fetch(viewer, network),
+      query: () => api.query(viewer.artifact, viewer.variables, viewer.read, network),
+      preload: () => api.preload(viewer),
+      subscription: async () => { for await (const _ of api.subscription(renamed, 'renamed')); },
+      watch: async () => {
+        const first = api.watch(viewer, () => undefined);
+        await until(() => expect(log.sent.at(-1)).toBe('query ViewerQuery (call)'));
+        first();
+        const again = api.watch(viewer, () => undefined);
+        await until(() => expect(log.lines.at(-1)).toBe('query ViewerQuery (call) [cache]'));
+        again();
+      },
+    };
+    expect(named.toSorted()).toEqual(Object.keys(calls).toSorted());
+    const log = requestLog(client);
+    for (const name of named) await calls[name]!();
+    expect(log.map((entry) => entry.reason), log.lines.join('\n')).toEqual(Array(log.length).fill('call'));
+    expect(log.lines).toContain('query ViewerQuery (call: preload) [cache]');
+    log.clear();
+    const live = connectSignals(client).live(viewer);
+    const stop = effect(() => void live.data.value);
+    try {
+      await until(() => expect(live.data.peek()).toEqual({ __typename: 'User', id: '1', name: 'Ada' }));
+      expect(log.map((entry) => entry.reason)).toEqual(Array(log.length).fill('mount'));
+    } finally {
+      stop();
+      log.stop();
+    }
   });
 
   it('says what was sent, and why, in one read (sent); every entry with what answered it (lines); lines() throws', async () => {

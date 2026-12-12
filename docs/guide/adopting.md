@@ -96,7 +96,7 @@ how the cache learns about a mutation.
   holds that `Todo` by key, with every field it reads in the result, is patched instead
   ([the cache](mutations.md#the-cache)). `tactiql print` lists each operation's
   `# typenames`. A mutation that returns a scalar (`deleteTodo: Boolean`) names what it
-  changed: `{ remove: todo }`, or `{ refetch: ['Todo'] }`; `refetch: false` sends
+  changed: `{ remove: todo }`, or `{ refetch: ['Todo'] }` ([Lists](mutations.md#lists-remove-and-insert)); `refetch: false` sends
   nothing more. For anything else, `refetch(query)` where the query starts, and
   `optimistic` and `insert` for what should show before the server answers.
 - **Graphcache keeps working**: every selection has its key fields, so a mutation result
@@ -123,7 +123,7 @@ how the cache learns about a mutation.
   effect after the screen's render commits, and a result that lands in between finds no
   reader of the screen's query: urql's document cache lets go of that query's result and
   asks nothing. tactiql counts the screen as mounted from its commit, so the outcome does not
-  depend on when the result lands: a query the refetch rule (or `refetch: false`) leaves
+  depend on when the result lands: a query the refetch rule (or `refetch: false`, [Lists](mutations.md#lists-remove-and-insert)) leaves
   alone keeps what the screen shows, and one the rule asks again is sent once, for the
   mutation (the request log's reason `mutation`), not as a new `mount`. Keeping it takes
   `afterCacheExchange()`, which answers the hook's read with what the screen shows and lets
@@ -195,6 +195,22 @@ how the cache learns about a mutation.
   few seconds later or when such an answer comes. `tactiql init` writes the line into a client it makes, and names the file
   of a Graphcache client of yours that lacks it.
 
+A Graphcache client, with the options `tactiql codegen` writes and the exchange after the cache:
+
+```ts
+// src/client.ts
+import { afterCacheExchange } from '@tactiql/runtime';
+import { cacheExchange } from '@urql/exchange-graphcache';
+import { Client, fetchExchange } from 'urql';
+import { graphcache } from './graphql.cache';
+
+const updates = {}; // your Graphcache updates, as before
+export const client = new Client({
+  url: '/graphql',
+  exchanges: [cacheExchange({ ...graphcache, updates }), afterCacheExchange(), fetchExchange],
+});
+```
+
 ## Coming from Apollo Client
 
 TactiQL runs on urql, not on Apollo Client. A screen you move over runs on a urql client of its
@@ -216,17 +232,28 @@ export const api = connect({
 });
 ```
 
+```tsx
+// src/TactiqlScreens.tsx
+import { Provider } from '@tactiql/runtime/react';
+import type { ReactNode } from 'react';
+import { api } from './tactiql';
+
+/** The client of the TactiQL screens below it. */
+export function TactiqlScreens({ children }: { children: ReactNode }) {
+  return <Provider value={api.client}>{children}</Provider>;
+}
+```
+
 ```tsx fragment
 // src/main.tsx
 import { ApolloProvider } from '@apollo/client';
-import { Provider } from '@tactiql/runtime/react';
-import { api } from './tactiql';
+import { TactiqlScreens } from './TactiqlScreens';
 
 root.render(
   <ApolloProvider client={apolloClient}>
-    <Provider value={api.client}>
+    <TactiqlScreens>
       <App />
-    </Provider>
+    </TactiqlScreens>
   </ApolloProvider>,
 );
 ```
@@ -273,7 +300,7 @@ one), as with Apollo's `useSuspenseQuery`.
   `api.accept(result)`. Every TactiQL query that shows an object of the result (found by
   `__typename`, which Apollo adds, and `id`) shows its new fields; `{ refetch: ['Todo'] }`
   also asks again the TactiQL queries that can hold a `Todo` in a list, for an object added or
-  removed. Without that, TactiQL screens show what they had until they fetch again.
+  removed ([Server components](server.md#server-components)). Without that, TactiQL screens show what they had until they fetch again.
 - **A TactiQL mutation, Apollo screens**: Apollo learns nothing of it. Ask Apollo's queries
   that show what it changed again, `apolloClient.refetchQueries({ include: ['TodoList'] })`,
   or write its result into Apollo's cache with `cache.writeFragment` (it has `__typename` and
@@ -314,7 +341,7 @@ one), as with Apollo's `useSuspenseQuery`.
 | `fetchPolicy` | `requestPolicy`: `'cache-first'`, `'cache-and-network'` or `'network-only'` ([Request policies](queries.md#request-policies)); `no-cache`, `cache-only` and `standby` have no counterpart |
 | `pollInterval` | `pollInterval` ([Polling](queries.md#polling)) |
 | `refetch()` of `useQuery` | `refetch(query)` ([Refetching](queries.md#refetching)) |
-| `refetchQueries` on a mutation | Mostly nothing: the queries that can hold the mutation's type in a list ask again by themselves; `{ refetch: ['Todo'] }` names other types ([the cache](mutations.md#the-cache)) |
+| `refetchQueries` on a mutation | Mostly nothing: the queries that can hold the mutation's type in a list ask again by themselves; `{ refetch: ['Todo'] }` names other types ([the cache](mutations.md#the-cache), [Lists](mutations.md#lists-remove-and-insert)) |
 | `previousData` | `keepPrevious: true` and `isStale(query)` ([Keeping data on screen](queries.md#keeping-data-on-screen)) |
 | `fetchMore` with `relayStylePagination()` or `offsetLimitPagination()` | `startPages()` ([Pagination](pagination.md#pagination)) |
 | `useLazyQuery`, `client.query()` | `await api.fetch(definition, arg)` or `await api.query((query) => ...)` ([Queries outside components](definitions.md#queries-outside-components)) |

@@ -1145,7 +1145,9 @@ export function connect(client: Client | ConnectOptions): Api {
       rememberPreload(client, compiled.artifact, key, variables);
       // After a failure the cache is not read (see `readCache`): it may hold an older result.
       const failedBefore = !!networkErrors.get(client)?.has(key);
-      const cached = readCache(client, query, variables, context);
+      const why = { reason: 'call', cause: { name: compiled.artifact.name }, detail: 'preload' } as const;
+      // Its read of the cache is the call's too: the log says `(call: preload) [cache]` when it finds it.
+      const cached = because(why, () => readCache(client, query, variables, context));
       // What a cache has of the query in part is not in the cache (see `cachePartial`), nor the first
       // payloads of a response in parts it kept (`hasNext`: a stream torn down midway, see parts.ts).
       if (cached && cached.data != null && !cached.error && !cachePartial(cached) && !cached.hasNext) {
@@ -1159,7 +1161,7 @@ export function connect(client: Client | ConnectOptions): Api {
       // On a server that streams, an operation with parts is in with its first part (see `firstPartResult`).
       const inParts = !!compiled.artifact.parts?.length && streams(client);
       if (inParts) followParts(client);
-      const request = (inParts ? firstPartResult : firstResult)(because({ reason: 'call', cause: { name: compiled.artifact.name }, detail: 'preload' }, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal, () => true)
+      const request = (inParts ? firstPartResult : firstResult)(because(why, () => client.query(query, variables, { ...context, requestPolicy: 'network-only' })), signal, () => true)
         .then(
           // A result with any error is not kept as a preload: the render asks again, whatever
           // its policy, and follows the first-load rule (a failure throws to its boundary).

@@ -97,7 +97,7 @@ later, in part TodoPage_Comments`), `retry` (what a `<Later>`'s retry of a part 
 TodoPage_Comments: a retry asks the part alone, by todo(id:): TodoPage_Comments_retry · id
 …`, or the whole query and why; a new query says it on its `new request` line, and the part's
 own operation is not a new request of its own), `patched`, `left-alone` (a query a call's `refetch: false` or
-`refetch: ['Type']` no longer asks), `unpatch` (a call that no longer writes a field),
+`refetch: ['User']` no longer asks: [Lists](mutations.md#lists-remove-and-insert)), `unpatch` (a call that no longer writes a field),
 `removed-field`, `removed-operation`. A changed persisted id is said once per operation.
 
 - **The file.** One per config, a `.graphql` file with comments: every operation as it is
@@ -323,7 +323,7 @@ note once, on the save that brings it; a one-off build prints none. The note nam
 guard before `startQuery()`; have the part read its object again by its key, `const more =
 startQuery(todo)` in the component (a request of its own, sent only where it is shown: [The same
 object again, by its key](definitions.md#the-same-object-again-by-its-key)), or the config line its type needs
-for that (`refetch: { Board: 'board' }`); or keep it with `// tactiql-ignore TACTIQL1342` on the line
+for that (`refetch: { Board: 'board' }`, [as for a board](pagination.md#a-list-that-belongs-to-something)); or keep it with `// tactiql-ignore TACTIQL1342` on the line
 before (or `diagnostics: { TACTIQL1342: 'off' }` in the config for the whole project). A component
 given only its object's key fields is not noted: it fetches nothing the guard would save.
 

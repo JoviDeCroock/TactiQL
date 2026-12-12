@@ -230,7 +230,7 @@ event handler or an effect re-renders the component, which starts the query agai
 the new value; setting it while rendering, before the read, is the stale write of the rule
 above (TACTIQL1004).
 
-```tsx fragment
+```tsx
 // src/TodoSearch.tsx
 import { useSignal } from '@preact/signals';
 import { startQuery } from './graphql';
@@ -246,6 +246,12 @@ export function TodoSearch() {
       {todos.map((todo) => <p key={todo.id}>{todo.text} {details.value && todo.status}</p>)}  {/* @include(if: $details) */}
     </div>
   );
+}
+```
+
+```graphql
+query TodoSearchQuery($limit: Int, $details: Boolean!) {
+  todos_10fafee0: todos(limit: $limit) { id status @include(if: $details) text }
 }
 ```
 
@@ -418,7 +424,7 @@ query ViewerProviderQuery { viewer { id name } }
   hook of the project that returns that: what a reader reads of the items of `feed.pages`
   joins the pages operation of each provider's feed (and the parent's query, for a feed
   under an object), `hasMore`, `loading`, `error`, `loadMore()` and `refetch(feed)` select
-  nothing, and `insert: { into: feed }` in a reader is checked against what the readers of
+  nothing, and `insert: { into: feed }` ([a feed edited](pagination.md#pagination)) in a reader is checked against what the readers of
   every provider's feed read.
 - Editing a reader recompiles the modules of the providers' queries (hot reload included).
 
@@ -538,7 +544,7 @@ The result patches every query that shows the todo, and the mutation selects wha
 queries read of it where that spares them a request (a page that holds the todo by its id:
 `text` would be added for it). Lists refresh because the compiler puts every type a query can
 return into urql's `additionalTypenames`: after a mutation that returns a `Todo`, every query
-that can return a `Todo` refetches (`refetch: false` for none). A mutation that fails
+that can return a `Todo` refetches (`refetch: false` for none, [Lists](mutations.md#lists-remove-and-insert)). A mutation that fails
 refetches nothing. See [the cache](mutations.md#the-cache). `optimistic` shows the new status before the
 server answers; through a payload wrapper or for a mutation that returns a scalar, and to
 add to or remove from lists, see [Optimistic updates](mutations.md#optimistic-updates).
@@ -1052,7 +1058,7 @@ and pass the value, or give one of them its own query. The causes:
   is one TACTIQL1012 instead, which says the value is not passed by name there and shows
   `<Inner size={size} />`;
 - a read in a helper function the value is passed to (`avatarOf(user, size)`);
-- a field named in `insert: { into }`, or a feed's page (`startPages(user, …)`);
+- a field named in `insert: { into }` ([Lists](mutations.md#lists-remove-and-insert)), or a feed's page (`startPages(user, …)`);
 - a read of data that is not only the component's (one expression over its own and another
   root's data), which keys of its site would rename too;
 - values set inside two different children (`<One />` and `<Two />` each rendering
