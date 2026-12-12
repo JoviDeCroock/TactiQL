@@ -922,9 +922,9 @@ query TodoDataGridQuery { todos_eae30699: todos(limit: 20) { id text } }
 - A function at a member the library types `any` (AG Grid's `cellRenderer`) is read by its
   parameter's type. Untyped there, it is TACTIQL1352: type the parameter by the row
   (`(params: ICellRendererParams<Todo>) => ...`).
-- Columns that arrive as a prop or a parameter, or a function written in another module, are
-  TACTIQL1055: write the list in a `const` of the module that renders the grid, and the function
-  in it.
+- Columns that arrive as a prop or a parameter are TACTIQL1352: write the list in a `const` of the
+  module that renders the grid. A function written in another module is TACTIQL1055: write it in
+  that module too.
 - Props spread from a parameter (`<AgGridReact {...props} />`) are TACTIQL1007: pass the rows
   explicitly after the spread.
 
