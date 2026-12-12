@@ -290,6 +290,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     return Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
   };
 
+  /** The documents of a module, whatever it reports, by operation name. */
+  const reportedDocuments = (name: string): Record<string, string> =>
+    Object.fromEntries(compile(name).operations.map((operation) => [operation.name, operation.document]));
+
   /**
    * Compiles a module of plain TypeScript (no JSX, no imports but `../graphql`) and calls
    * one of its functions, with the development guard on the data it reads and the
@@ -3200,9 +3204,57 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(exported(name)).toHaveLength(22);
     });
 
-  it('says a function another call makes, generic in its own parameter, cannot be followed where rows go (ramda prop, library sweep G)', () => {
-    // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` on ramda's types selected no text and said nothing.
-    expect(errors('byReferenceMade.ts')).toEqual(['6:17 TACTIQL1055', '10:30 TACTIQL1055']);
+  it('selects what a function another call makes says by its type it reads, where rows go (ramda and remeda prop, library sweep G)', () => {
+    // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` selected no text and said nothing (then TACTIQL1055).
+    const name = 'byReferenceMade.ts';
+    expect(errors(name)).toEqual(['20:17 TACTIQL1055']);
+    const docs = reportedDocuments(name);
+    expect(['SortByProp', 'IndexByProp', 'SortRowsByProp'].filter((fn) => !/\btext\b/.test(docs[`byReferenceMade_${fn}Query`] ?? ''))).toEqual([]);
+  });
+
+  it('says a library function that lists every key of schema data reads it whole, by its declaration (library sweep B8)', () => {
+    // Was: ramda's keys, values and toPairs, lodash's mapValues and forOwn selected nothing and said nothing.
+    const name = 'libraryEnumerators.ts';
+    expect(errors(name)).toEqual(['7:15 TACTIQL1351', '11:17 TACTIQL1351', '15:18 TACTIQL1351', '19:22 TACTIQL1351', '24:12 TACTIQL1351']);
+    const docs = reportedDocuments(name);
+    expect(['Clone', 'Pick'].filter((fn) => !/\btext\b/.test(docs[`libraryEnumerators_${fn}Query`] ?? ''))).toEqual([]);
+    expect(docs.libraryEnumerators_GetQuery).toMatch(/author \{[^}]*\bname\b/);
+  });
+
+  it('follows a library copy of schema data typed by a type the library computes from it (merge, mergeRight, set)', () => {
+    // Was: ramda's mergeRight, remeda's merge and set, es-toolkit's merge selected nothing of what was read of the copy and said nothing.
+    const name = 'libraryCopies.ts';
+    expect(errors(name)).toEqual(['25:22 TACTIQL1351', '35:19 TACTIQL1352']);
+    const docs = reportedDocuments(name);
+    expect(['MergeRight', 'Merge', 'MergeLater', 'SetField', 'PickValues'].filter((fn) => !/\btext\b/.test(docs[`libraryCopies_${fn}Query`] ?? ''))).toEqual([]);
+  });
+
+  it('selects a key a library names through a type parameter constrained to an item of the data (ramda pluck, library sweep R3)', () => {
+    // Was: `pluck('text', todos)` selected no text and said nothing.
+    expect(errors('libraryTied.ts')).toEqual([]);
+    expect(documents('libraryTied.ts').libraryTied_PluckQuery).toMatch(/\btext\b/);
+  });
+
+  it('says schema data spread into an object handed to a library typed any reads any field, as the data itself does (library sweep B5)', () => {
+    // Was: `isEqual({ ...todo }, {})` said nothing, where `isEqual(todo, {})` was TACTIQL1352.
+    expect(errors('librarySpread.ts')).toEqual(['6:25 TACTIQL1352', '10:20 TACTIQL1352']);
+  });
+
+  it('selects the key the call that made a curried function names, where the data is handed to it later (ramda and remeda prop, library sweep R1/M9)', () => {
+    // Was: `prop('text')(todo)` selected no text, and `sortBy(prop('text'))(todos)` said nothing.
+    const name = 'libraryCurried.ts';
+    expect(errors(name)).toEqual(['17:37 TACTIQL1013']);
+    const docs = reportedDocuments(name);
+    expect(['RamdaProp', 'RemedaProp'].filter((fn) => !/\btext\b/.test(docs[`libraryCurried_${fn}Query`] ?? ''))).toEqual([]);
+  });
+
+  it('follows a function written in a list handed to a library call as called with the data beside it (remeda sortBy, library sweep M2)', () => {
+    // Was: the reads were selected, and each also gave TACTIQL1001 ("where todo comes from").
+    const name = 'libraryCallbackList.ts';
+    expect(errors(name)).toEqual(['15:59 TACTIQL1160']);
+    const docs = reportedDocuments(name);
+    expect(docs.libraryCallbackList_PairQuery).toMatch(/\btext\b/);
+    expect(['text', 'done'].filter((field) => !new RegExp(`\\b${field}\\b`).test(docs.libraryCallbackList_TwoPairsQuery ?? ''))).toEqual([]);
   });
 
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {

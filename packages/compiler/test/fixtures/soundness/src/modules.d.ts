@@ -192,6 +192,35 @@ declare module 'row-grid' {
 declare module 'ramda' {
   type Ord = number | string | boolean | Date;
   export function sortBy<T>(fn: (a: T) => Ord, list: readonly T[]): T[];
+  export function sortBy<T>(fn: (a: T) => Ord): (list: readonly T[]) => T[];
   export function indexBy<T, K extends string | number = string>(fn: (a: T) => K, list: readonly T[]): { [key in K]: T };
   export function prop<K extends PropertyKey>(prop: K): <U extends { [P in K]?: unknown }>(obj: U) => U[K];
+  type ValueOfUnion<T> = T extends infer U ? U[keyof U] : never;
+  export function keys<T extends object>(x: T): Array<keyof T>;
+  export function values<T extends object>(obj: T): ValueOfUnion<T>[];
+  export function toPairs<O extends object>(obj: O): Array<{ [key in keyof O]: [key, O[key]] }[keyof O]>;
+  export function clone<T>(value: T): T;
+  export function pick<U, Keys extends keyof U>(names: readonly Keys[], obj: U): Pick<U, Keys>;
+  type Assign<L, R> = { [K in keyof L | keyof R]: K extends keyof R ? R[K] : K extends keyof L ? L[K] : never };
+  export function mergeRight<L extends object, R extends object>(l: L, r: R): Assign<L, R>;
+  export function pluck<
+    K extends keyof U,
+    U extends C[keyof C extends string ? keyof C : number],
+    C extends { [k: string]: Record<string, any> } | ReadonlyArray<Record<string, any> | readonly any[]>,
+  >(prop: K, collection: C): keyof C extends string ? { [CK in keyof C]: C[CK] extends Record<K, any> ? C[CK][K] : never } : Array<U[K]>;
+}
+declare module 'remeda' {
+  type KeysOfUnion<T> = T extends T ? keyof T : never;
+  type SortProjection<T> = (x: T) => unknown;
+  type SortRule<T> = SortProjection<T> | readonly [projector: SortProjection<T>, direction: 'asc' | 'desc'];
+  export function sortBy<T>(data: readonly T[], ...rules: readonly SortRule<T>[]): T[];
+  export function prop<T, Key extends KeysOfUnion<T>>(key: Key): (data: T) => T[Key];
+  type Merge<T, S> = Omit<T, keyof S> & S;
+  export function merge<T, Source>(data: T, source: Source): Merge<T, Source>;
+  export function merge<Source>(source: Source): <T>(data: T) => Merge<T, Source>;
+  export function set<T, K extends keyof T>(data: T, key: K, value: T[K]): { [P in keyof T]: T[P] };
+  export function pick<T extends object, const Keys extends readonly (keyof T)[]>(data: T, keys: Keys): { [P in Keys[number]]: T[P] };
+}
+declare module 'any-copy' {
+  export function mergeAll<T extends object, S extends object>(target: T, source: S): Record<string, T[keyof T] | S[keyof S]>;
 }

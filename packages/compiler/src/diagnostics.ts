@@ -3973,6 +3973,16 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'copy-the-fields',
+        when: 'A library makes a copy of the data typed so that no field of it is tied to the data (a computed type the checker reduces to an index signature)',
+        title: 'Hand it an object of the fields that are read of the copy',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && merge(todo, { seen: true }).text;",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && merge({ text: todo.text }, { seen: true }).text;",
+        setup: 'declare function merge<T extends object, S extends object>(target: T, source: S): Record<string, T[keyof T] | S[keyof S]>;\n' +
+          'export function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'rows-for-the-children',
         when: "A chart's children read its data by keys their own types do not tie to it (recharts' <Bar dataKey>)",
         title: 'Hand the chart plain rows of the fields its children read',

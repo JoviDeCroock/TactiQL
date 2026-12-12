@@ -1688,6 +1688,8 @@ export class ModuleAnalysis {
   private notReads = new Set<string>();
   /** What `libraryKeys` said of a key or a field read by key, once. */
   private readonly reportedKeys = new Set<string>();
+  /** What `libraryCopy` found of a call, once. */
+  private readonly copies = new Map<string, readonly string[] | 'unrelated' | undefined>();
   /** The accesses `reportAddedMember` reported, once each. */
   private readonly reportedAdded = new Set<string>();
   /** The calls `calleeBodies` is finding the functions of, with those found so far (a call that comes back to itself). */
@@ -2811,7 +2813,8 @@ export class ModuleAnalysis {
         if (!path.length) own = [...(this.objectProperties(literal) ?? [])].filter(([other]) => other !== name).map(([, value]) => value);
         path.unshift(name);
         node = literal;
-      } else if (parent.kind === k.ArrayLiteralExpression && path.length) {
+      } else if (parent.kind === k.ArrayLiteralExpression && (path.length || (!!parent.parent && this.isCallLike(parent.parent)))) {
+        // (Or an element of a list handed to a call itself: remeda's `sortBy(todos, [(todo) => todo.text, 'desc'])`.)
         path.unshift(ELEMENT);
         node = parent;
       } else if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
@@ -16224,6 +16227,9 @@ export class ModuleAnalysis {
     const box = !!receiver && (() => {
       const type = this.withoutNullish(this.typeAt(receiver));
       if (this.facts.direct(type).length || this.facts.isList(type) || !this.heldTypenames(type).length) return false;
+      // (Nor a copy a library computes of the data, `mergeRight(todo, extra).text`: its keys are the data's.)
+      const copied = this.skipOuter(receiver);
+      if (copied.kind === this.kind.CallExpression && Array.isArray(this.libraryCopy(copied as Ast.CallExpression))) return false;
       const property = this.facts.propertySymbol(type, name);
       return !property?.declarations.some((handle) => handle.path === this.host.generatedPath);
     })();
@@ -18321,7 +18327,13 @@ export class ModuleAnalysis {
    * the result can hold.
    */
   private libraryResult(call: Ast.CallExpression | Ast.NewExpression, receiver: Ast.Node | undefined): Value {
-    const typenames = this.heldTypenames(this.typeAt(call));
+    let typenames = this.heldTypenames(this.typeAt(call));
+    // A copy the library computes of the data (`mergeRight(todo, extra)`): the data's type, beside what it holds in its
+    // fields (its author).
+    if (call.kind === this.kind.CallExpression) {
+      const copy = this.libraryCopy(call as Ast.CallExpression);
+      if (Array.isArray(copy)) typenames = [...new Set([...typenames, ...copy])];
+    }
     if (!typenames.length) return this.genericResult(call, receiver) ?? EMPTY;
     const passed = this.returnSources(call.arguments ?? []);
     if (typeof passed === 'string') return { targets: EMPTY.targets, why: passed };
@@ -23646,6 +23658,16 @@ export class ModuleAnalysis {
       fns.push(...binders.fns);
       unknown ??= binders.unknown ?? (binders.overflow ? expression : undefined);
     }
+    // A function another call made, whose type names what it reads (`prop('text')`): those fields, and nothing to say.
+    // One that names a field the data lacks is not followed so: TACTIQL1055 below.
+    if (unknown && !fns.length && same(this.skipOuter(unknown), this.skipOuter(expression))) {
+      const reads = this.madeReads(expression);
+      const typenames = [...new Set(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
+      if (reads && reads.every((name) => typenames.some((typename) => !!this.schema.field(typename, name)))) {
+        for (const name of reads) this.selectPath(targets, typenames, [name], expression, this.calleeText(node));
+        return;
+      }
+    }
     if (unknown) {
       const label = this.text(expression);
       const local = unknown.getSourceFile().fileName === this.file;
@@ -23668,6 +23690,45 @@ export class ModuleAnalysis {
       }
       this.followHanded(node, input, fn, entry, targets, expression);
     }
+  }
+
+  /**
+   * For `spreadPicked`: the fields a function another call made says by its type that it reads of what it is called
+   * with. Generic in its own parameter, constrained to an object of them (ramda's `prop('text')`, typed
+   * `<U extends { text?: unknown }>(obj: U) => U['text']`); or its parameter is a type parameter of the call that made it,
+   * and that call names a key of it (remeda's `prop<T, Key extends KeysOfUnion<T>>(key: Key): (data: T) => ...`).
+   * Undefined when its type says nothing of what it reads.
+   */
+  private madeReads(expression: Ast.Node): readonly string[] | undefined {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const made = this.skipOuter(expression);
+    if (made.kind !== k.CallExpression || !this.isExternalCall(made as Ast.CallExpression)) return undefined;
+    const call = made as Ast.CallExpression;
+    const signatures = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(call)));
+    if (signatures.length !== 1 || !signatures[0]!.parameters.length) return undefined;
+    const parameter = this.facts.parameterType(signatures[0]!, 0);
+    if (parameter.isTypeParameter()) {
+      const constraint = parameter.getConstraint();
+      if (!constraint || !(constraint.flags & TypeFlags.Object) || this.checker.getIndexInfosOfType(constraint).length) return undefined;
+      const names = this.checker.getPropertiesOfType(constraint).map((property) => property.name);
+      return names.length ? names : undefined;
+    }
+    const maker = this.signatureOf(call);
+    if (this.checker.isUnknownSignature(maker) || !maker.declaration || !isExternalPath(maker.declaration.path)) return undefined;
+    const resolved = maker.declaration.resolve();
+    if (!resolved) return undefined;
+    const declared = this.facts.declaredSignature(resolved);
+    const result = this.facts.callSignaturesOf(this.withoutNullish(this.checker.getReturnTypeOfSignature(declared)));
+    const tied = new Set((declared.typeParameters ?? []).filter((own) =>
+      result.some((each) => each.parameters.length > 0 && this.typeMentions(this.facts.parameterType(each, 0), own, 0))));
+    if (!tied.size) return undefined;
+    const names: string[] = [];
+    call.arguments.forEach((argument, index) => {
+      const key = index < declared.parameters.length ? this.literalKey(this.skipOuter(argument)) : undefined;
+      if (key !== undefined && this.keyPosition(this.facts.parameterType(declared, index), tied, 0)) names.push(key);
+    });
+    return names.length ? names : undefined;
   }
 
   /**
@@ -26720,6 +26781,9 @@ export class ModuleAnalysis {
     const valueOf = () => resolved ??= this.resolve(input.expression);
     const given = this.withoutNullish(this.typeAt(input.expression));
     const expected = this.expectedAt(context, input.index, undefined, input.expression);
+    // Spread into an object written in a call to a library whose type lets it read anything (`isEqual({ ...todo }, {})`):
+    // every field the data has is handed, as the data itself would be (`libraryReadsAnything`).
+    if (!context.fn && expected && this.libraryReadsAnything(input, context, expected)) return;
     const wanted = expected && !this.isLoose(expected) ? this.withoutNullish(this.constraintOf(expected)) : undefined;
     // Only the properties its type has are passed; the type checker sees to the rest.
     for (const property of this.checker.getPropertiesOfType(given)) {
@@ -27174,9 +27238,14 @@ export class ModuleAnalysis {
   private wholePart(value: Ast.Node): string[] | undefined {
     if (value.kind !== this.kind.CallExpression) return undefined;
     const type = this.withoutNullish(this.typeAt(value));
-    const typenames = this.partOfSchemaType(type);
+    let typenames = this.partOfSchemaType(type);
+    // A copy the library computes (`merge(todo, extra)`, remeda's `pick(todo, ['text'])`): the data's fields it has, beside
+    // what the other arguments add (`extra`'s).
+    const copy = typenames.length ? undefined : this.libraryCopy(value as Ast.CallExpression);
+    if (Array.isArray(copy)) typenames = [...copy];
     if (!typenames.length) return undefined;
-    const names = this.checker.getPropertiesOfType(type).map((property) => property.name).filter((name) => name !== '__typename');
+    const names = this.checker.getPropertiesOfType(type).map((property) => property.name).filter((name) => name !== '__typename' &&
+      (!copy || typenames.every((typename) => !!this.schema.field(typename, name))));
     const leaves = names.every((name) => typenames.every((typename) => {
       const field = this.schema.field(typename, name);
       return !!field && !field.args.length && !isCompositeType(getNamedType(field.type));
@@ -27273,6 +27342,7 @@ export class ModuleAnalysis {
     for (const node of calls) {
       if (node.kind !== k.CallExpression) continue;
       const call = node as Ast.CallExpression;
+      if (this.libraryCopy(call) === 'unrelated') this.unrelatedCopy(call);
       const callee = this.skipOuter(call.expression);
       let reader: string | undefined;
       let lists = false;
@@ -27295,6 +27365,12 @@ export class ModuleAnalysis {
           if (!fresh) [reader, handed] = ['Object.assign()', call.arguments.slice(1)];
         }
       }
+      // A library function whose declaration derives its result from every key of what it is handed (`keys<T>(x: T):
+      // Array<keyof T>`, `values`, `toPairs`, `mapValues<T, K extends keyof T, V>(object: T, ...): Record<K, V>`).
+      if (!reader && this.isExternalCall(call)) {
+        const at = call.arguments.findIndex((_, index) => this.enumeratesArgument(call, index));
+        if (at >= 0) [reader, lists, handed] = [`${this.calleeText(call)}()`, true, [call.arguments[at]!]];
+      }
       if (!reader) continue;
       // (Said already of the call or a value around it: `JSON.parse(JSON.stringify(todo)) as Todo` is TACTIQL1001.)
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= call.getStart(this.sourceFile) && diagnostic.end >= call.end)) continue;
@@ -27314,6 +27390,152 @@ export class ModuleAnalysis {
       node.forEachChild(visit);
     };
     this.sourceFile.forEachChild(visit);
+  }
+
+  /**
+   * For `checkWholeReads`: whether a library call's declaration derives its result from every key of the argument at
+   * `index`, by its shape (`keys`, `values`, `toPairs`, `entries`, `mapValues`): the argument fills a type parameter `T`
+   * that no other parameter names, and only functions are handed beside it (a key, a path or a list of keys binds which
+   * are read: `pick(todo, ['text'])`, `get(todo, 'a.b')`); a function handed beside it is called with each key or value
+   * (`forOwn`, `findKey`), or the declared result is built from `T` (`Array<keyof T>`,
+   * `ValueOfUnion<T>[]`, a type mapped over `keyof T`) but is not `T` or a list of it; and the result the call gets holds
+   * none of the argument's own types (`clone(todo)`, `merge(todo, extra)`, `groupBy`'s record of rows are copies,
+   * followed where they are read; a function returned is called later).
+   */
+  private enumeratesArgument(call: Ast.CallExpression, index: number): boolean {
+    const argument = call.arguments[index];
+    if (!argument || argument.kind === this.kind.SpreadElement) return false;
+    // (A function another call returns, `prop('text')(todo)`: what it reads is in the call that made it.)
+    if (this.skipOuter(call.expression).kind === this.kind.CallExpression) return false;
+    const signature = this.signatureOf(call);
+    if (this.checker.isUnknownSignature(signature)) return false;
+    const declaration = signature.declaration;
+    if (!declaration || !isExternalPath(declaration.path)) return false;
+    const resolved = declaration.resolve();
+    if (!resolved) return false;
+    const declared = this.facts.declaredSignature(resolved);
+    const parameters = declared.typeParameters ?? [];
+    if (!parameters.length || index >= declared.parameters.length) return false;
+    const filled = parameters.filter((parameter) => this.typeMentions(this.facts.parameterType(declared, index), parameter, 0));
+    if (!filled.length) return false;
+    // `keyof T`, `T[keyof T]`: one key of the argument, or the value at one.
+    const keyed = (type: Sync.Type) => this.unionMembers([type]).some((member) => filled.some((parameter) =>
+      (member.isIndexType() && this.typeMentions(member.getTarget(), parameter, 0)) ||
+      (member.isIndexedAccessType() && this.typeMentions(member.getObjectType(), parameter, 0) && member.getIndexType().isIndexType())));
+    let iterated = false;
+    for (let other = 0; other < declared.parameters.length; other++) {
+      if (other === index) continue;
+      const type = this.withoutNullish(this.facts.parameterType(declared, other));
+      const callable = this.facts.callSignaturesOf(type);
+      if (callable.length) {
+        // A function called with each key or value (`forOwn(todo, iteratee)`, `findKey(todo, predicate)`).
+        iterated ||= !!call.arguments[other] && callable.some((each) =>
+          each.parameters.some((_, at) => keyed(this.withoutNullish(this.facts.parameterType(each, at)))));
+        continue;
+      }
+      // A value handed beside it may name what is read, typed by `T` or not (`get(todo, 'author.name')`).
+      if (call.arguments[other]) return false;
+      // (Through a type parameter's constraint too: `prop<K extends keyof U, U>(key: K, obj: U)`.)
+      if (filled.some((parameter) => this.typeMentions(type, parameter, 0))) return false;
+    }
+    // (A function made of it, `fn.bind(todo)`: what it reads is in the function's body.)
+    if (this.facts.callSignaturesOf(this.withoutNullish(this.checker.getReturnTypeOfSignature(signature))).length) return false;
+    if (iterated) return true;
+    const result = this.checker.getReturnTypeOfSignature(declared);
+    if (this.facts.callSignaturesOf(this.withoutNullish(result)).length) return false;
+    if (!filled.some((parameter) => this.typeMentions(result, parameter, 0))) return false;
+    // Built from `T` itself, not its keys (`T`, `T[]`, `T | undefined`): the data, followed where it is read.
+    if (this.unionMembers([this.withoutNullish(result)]).some((member) => filled.includes(member.id) ||
+      (this.facts.isList(member) && this.facts.typeArguments(member).some((item) => filled.includes(item.id))))) return false;
+    // The rows themselves, or a copy of them (`groupBy`'s record, `merge(todo, extra)`): followed where they are read. Data
+    // the argument holds in its fields is not a copy of it (`values(todo)` lists its author with its text).
+    const own = this.facts.carried(this.withoutNullish(this.checker.getTypeAtLocation(argument)));
+    const got = this.withoutNullish(this.checker.getReturnTypeOfSignature(signature));
+    return ![...this.heldTypenames(got), ...this.facts.carried(got)].some((name) => own.includes(name));
+  }
+
+  /**
+   * A library's copy of schema data whose type the library computes from the data's (`merge(todo, { done: true })`,
+   * ramda's `mergeRight`, remeda's `set(todo, 'done', true)`, typed `Merge<T, S>`, `O.Assign<L, [R]>`, a mapped type):
+   * the declared result is built from a type parameter that an argument of one schema type fills, and the result the
+   * call gets is an object whose properties are fields of that type, at least one, or properties of what the call is
+   * handed beside it. Its fields are the argument's, read where they are read (`libraryResult`), and listing or
+   * serializing it reads every one (`wholePart`). `'unrelated'` where the result is built from the data but the
+   * checker reduces it to `any` or to an index signature, so nothing ties what is read of it to the data's fields
+   * (TACTIQL1352 at the call, see `checkWholeReads`). Undefined for any other call. The data itself or a list of it
+   * (`clone`, `sortBy`), `Pick<T, K>` and `Omit<T, K>` are `heldTypenames`'.
+   */
+  private libraryCopy(call: Ast.CallExpression): readonly string[] | 'unrelated' | undefined {
+    if (this.copies.has(keyOf(call))) return this.copies.get(keyOf(call));
+    const found = this.libraryCopyUncached(call);
+    this.copies.set(keyOf(call), found);
+    return found;
+  }
+
+  /**
+   * TACTIQL1352 for a library call whose result is built from schema data's type but typed so nothing ties it to the
+   * data's fields (see `libraryCopy`): what is read of the result is not followed. Not where an error is already said
+   * of the call.
+   */
+  private unrelatedCopy(call: Ast.CallExpression): void {
+    const argument = call.arguments.find((each) => each.kind !== this.kind.SpreadElement && this.facts.direct(this.withoutNullish(this.typeAt(each))).length);
+    if (!argument) return;
+    // (Nor where one is said of the call: `get(todo, key)` with a key known only when it runs, TACTIQL1013.)
+    const start = call.getStart(this.sourceFile);
+    if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start < call.end && diagnostic.end > start)) return;
+    const typenames = this.facts.direct(this.withoutNullish(this.typeAt(argument)));
+    const text = this.shortText(argument);
+    const operand = this.isPlainOperand(this.skipOuter(argument)) ? text : `(${text})`;
+    const fields = this.fieldsToShow(typenames);
+    const callee = this.calleeText(call);
+    this.report('error', codes.libraryAny, argument,
+      `"${text}" is ${typenames.join(' | ')} data handed to "${callee}", whose result is built from it but typed ` +
+        `${this.checker.typeToString(this.withoutNullish(this.checker.getReturnTypeOfSignature(this.signatureOf(call))))}, which ties no field ` +
+        'of it to the data: the compiler cannot see which fields are read of the result, and a field read would be missing at run time. ' +
+        `Hand it the fields that are read of the copy as a plain object: { ${fields.map((field) => `${field}: ${operand}.${field}`).join(', ')} }.`,
+      { recipe: 'copy-the-fields' });
+  }
+
+  private libraryCopyUncached(call: Ast.CallExpression): readonly string[] | 'unrelated' | undefined {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    // (Asked of the arguments first: most calls are handed no schema object.)
+    const data = call.arguments.map((argument) => argument.kind === k.SpreadElement ? [] : this.facts.direct(this.withoutNullish(this.typeAt(argument))));
+    if (!data.some((typenames) => typenames.length) || !this.isExternalCall(call)) return undefined;
+    const signature = this.signatureOf(call);
+    if (this.checker.isUnknownSignature(signature)) return undefined;
+    const declaration = signature.declaration;
+    if (!declaration || !isExternalPath(declaration.path)) return undefined;
+    const resolved = declaration.resolve();
+    if (!resolved) return undefined;
+    const declared = this.facts.declaredSignature(resolved);
+    const parameters = declared.typeParameters ?? [];
+    if (!parameters.length) return undefined;
+    const result = this.checker.getReturnTypeOfSignature(declared);
+    if (this.facts.callSignaturesOf(this.withoutNullish(result)).length) return undefined;
+    const got = this.withoutNullish(this.checker.getReturnTypeOfSignature(signature));
+    if (this.facts.isList(got) || this.facts.callSignaturesOf(got).length || this.facts.direct(got).length) return undefined;
+    for (let index = 0; index < call.arguments.length && index < declared.parameters.length; index++) {
+      const typenames = data[index]!;
+      if (!typenames.length) continue;
+      const filled = parameters.filter((parameter) => this.typeMentions(this.facts.parameterType(declared, index), parameter, 0));
+      if (!filled.some((parameter) => this.typeMentions(result, parameter, 0))) continue;
+      if (got.flags & TypeFlags.Any) return 'unrelated';
+      if (!(got.flags & (TypeFlags.Object | TypeFlags.Intersection))) continue;
+      const properties = this.checker.getPropertiesOfType(got);
+      if (!properties.length) return this.checker.getIndexInfosOfType(got).length ? 'unrelated' : undefined;
+      if (properties.length > 64) continue;
+      // (And what the call that made a curried one was handed: `merge({ seen: true })(todo)`.)
+      const maker = this.skipOuter(call.expression);
+      const beside = maker.kind === k.CallExpression ? (maker as Ast.CallExpression).arguments : [];
+      const others = [...call.arguments.filter((other, at) => at !== index), ...beside]
+        .filter((other) => other.kind !== k.SpreadElement).map((other) => this.typeAt(other));
+      const field = (name: string) => typenames.every((typename) => !!this.schema.field(typename, name));
+      const names = properties.map((property) => property.name).filter((name) => name !== '__typename');
+      if (!names.some(field)) continue;
+      if (names.every((name) => field(name) || others.some((other) => !!this.checker.getPropertyOfType(this.withoutNullish(other), name)))) return typenames;
+    }
+    return undefined;
   }
 
   /**
@@ -27451,17 +27673,33 @@ export class ModuleAnalysis {
     // returned, typed by an alias or interface over that call's type parameter (`LodashSortBy1x1<T>`). The call that made
     // it names the keys: in the call, or a const of this module it is held in. One made where the data is not (another
     // module, a parameter, a composition of such calls) is refused by name (`curriedRefused`).
+    // ramda's and remeda's (`prop('text')(todo)`, `pluck('text')(todos)`): the function is the declared result of the
+    // function that made it (`prop<T, Key extends KeysOfUnion<T>>(key: Key): (data: T) => ...`), generic in that one's
+    // type parameters or in its own (`<U extends { [P in K]?: unknown }>(obj: U) => U[K]`); followed so where the call
+    // that made it names keys itself, and refused where its keys are in functions other calls made (`sortBy(prop('text'))`).
     let curried: Ast.CallExpression | undefined;
-    if (!parameters.length && node.kind === k.CallExpression) {
+    let byAlias = false;
+    if (node.kind === k.CallExpression) {
       const source = this.curriedSource((node as Ast.CallExpression).expression, 0);
       const owner = declaration.parent;
-      const ownerParameters = owner && (owner.kind === k.TypeAliasDeclaration || owner.kind === k.InterfaceDeclaration)
-        ? (owner as Ast.InterfaceDeclaration).typeParameters ?? [] : [];
-      if (source?.call && ownerParameters.length && !this.composedKeys(source.call).length) {
-        parameters = ownerParameters.map((parameter) => this.checker.getTypeAtLocation(parameter).id);
-        curried = source.call;
-      } else if (source?.call || (source?.from && ownerParameters.length)) {
-        return this.curriedRefused(input, node as Ast.CallExpression, source);
+      const alias = !!owner && (owner.kind === k.TypeAliasDeclaration || owner.kind === k.InterfaceDeclaration);
+      const made = !!owner && (owner.kind === k.FunctionDeclaration || owner.kind === k.MethodSignature || owner.kind === k.MethodDeclaration) &&
+        same((owner as Ast.SignatureDeclaration).type, declaration);
+      const ownerParameters = alias || made ? (owner as Ast.InterfaceDeclaration).typeParameters ?? [] : [];
+      const composed = source?.call ? this.composedKeys(source.call).length > 0 : false;
+      const named = !!source?.call && source.call.arguments.some((argument) => {
+        const value = this.skipOuter(argument);
+        return this.literalKey(value) !== undefined || (value.kind === k.ArrayLiteralExpression &&
+          (value as Ast.ArrayLiteralExpression).elements.length > 0 && (value as Ast.ArrayLiteralExpression).elements.every((element) => this.literalKey(element) !== undefined));
+      });
+      if (!parameters.length || (made && (named || composed))) {
+        if (source?.call && ownerParameters.length && !composed && (alias || named)) {
+          parameters = [...parameters, ...ownerParameters.map((parameter) => this.checker.getTypeAtLocation(parameter).id)];
+          curried = source.call;
+          byAlias = alias;
+        } else if ((source?.call && (!made || composed)) || (source?.from && ownerParameters.length)) {
+          return this.curriedRefused(input, node as Ast.CallExpression, source);
+        }
       }
     }
     if (!parameters.length) return false;
@@ -27482,7 +27720,7 @@ export class ModuleAnalysis {
     if (!targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
     if (!targets.length || !typenames.length) return false;
     // A curried function's own parameter may also take an object (`List<T> | object` of lodash/fp): only a list is its `T`'s.
-    if (curried && !this.facts.isList(this.withoutNullish(this.typeAt(input.expression)))) return false;
+    if (curried && byAlias && !this.facts.isList(this.withoutNullish(this.typeAt(input.expression)))) return false;
     // The type parameters a string names a field of the data through: `T`'s own, and those a type alias takes with one
     // of them (`GetFieldType<TObject, TPath>` in what `_.get` returns ties `TPath` to `TObject`).
     const tied = new Set<number>(own);
@@ -27500,10 +27738,33 @@ export class ModuleAnalysis {
     };
     collect(this.checker.getReturnTypeOfSignature(declared), 0);
     for (let index = 0; index < declared.parameters.length; index++) collect(this.facts.parameterType(declared, index), 0);
-    for (let round = 0; round < 2; round++) {
+    // And those constrained to an item of one (`U extends C[keyof C]` of ramda's `pluck<K extends keyof U, U, C>(prop: K,
+    // collection: C)`), or to one itself: a key of `U` is a key of the data's items.
+    const declaredParameters = new Map<number, Sync.TypeParameter>();
+    const gather = (type: Sync.Type | undefined, depth: number): void => {
+      if (!type || depth > 6) return;
+      if (type.isTypeParameter()) {
+        if (declaredParameters.has(type.id)) return;
+        if (parameters.includes(type.id)) declaredParameters.set(type.id, type);
+        gather(type.getConstraint(), depth + 1);
+      } else if (type.isIndexType()) gather(type.getTarget(), depth + 1);
+      else if (type.isIndexedAccessType()) {
+        gather(type.getObjectType(), depth + 1);
+        gather(type.getIndexType(), depth + 1);
+      } else if (type.flags & this.host.backend.sync.TypeFlags.UnionOrIntersection) {
+        for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) gather(member, depth + 1);
+      }
+    };
+    for (let index = 0; index < declared.parameters.length; index++) gather(this.facts.parameterType(declared, index), 0);
+    for (let round = 0; round < 3; round++) {
       for (const args of aliased) {
         if (!args.some((arg) => tied.has(arg.id))) continue;
         for (const arg of args) if (parameters.includes(arg.id)) tied.add(arg.id);
+      }
+      for (const [id, parameter] of declaredParameters) {
+        const constraint = parameter.getConstraint();
+        if (!constraint || tied.has(id)) continue;
+        if (tied.has(constraint.id) || (constraint.isIndexedAccessType() && tied.has(constraint.getObjectType().id))) tied.add(id);
       }
     }
     // Each field path a key names, with the argument of the call that names it: the read is recorded there, so `why` and
@@ -28056,7 +28317,8 @@ export class ModuleAnalysis {
   private libraryReadsAnything(input: Input, context: SinkContext, expected: Sync.Type): boolean {
     const k = this.kind;
     const node = context.node;
-    if (input.spread || !this.readsAnything(expected, 0)) return false;
+    // (Spread into an object written in the call, `isEqual({ ...todo }, {})`, it hands every field it has, as itself would.)
+    if ((input.spread && (!this.isCallLike(node) || input.name !== undefined)) || !this.readsAnything(expected, 0)) return false;
     const carried = this.heldData(this.typeAt(input.expression), 0);
     // A live query's signal handed on is TACTIQL1148's (`checkSignalSites`).
     if (!carried.length || this.isSignalType(this.typeAt(input.expression))) return false;
@@ -28122,7 +28384,7 @@ export class ModuleAnalysis {
         ? `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
         : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? text : `(${text})`}.${field}`).join(', ')} }`;
     this.report('error', codes.libraryAny, input.expression,
-      `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
+      `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data ${input.spread ? 'spread into an object ' : ''}handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
         'cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
         `Hand it the fields it needs as a plain object: ${fix}.`,
       { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
@@ -28255,6 +28517,9 @@ export class ModuleAnalysis {
     if (type.isIndexedAccessType()) return next(type.getObjectType());
     if (type.isTypeParameter()) return next(type.getConstraint());
     if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
+    // `T extends unknown ? keyof T : never`, `{ [K in keyof T]: [K, T[K]] }`.
+    if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);
+    if (type.isMappedType()) return next(type.getConstraintType()) || next(type.getTemplateType());
     return false;
   }
 
