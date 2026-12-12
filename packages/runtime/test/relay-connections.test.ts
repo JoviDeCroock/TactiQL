@@ -37,7 +37,7 @@ const scratch = join(here, '.scratch', `relay-connections-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
 const scalars = { DateTime: 'string' };
-const PAGES = ['LabelsByConnection', 'LabelsByNodes', 'LabelsByEdges', 'LabelsCounted'] as const;
+const PAGES = ['LabelsByConnection', 'LabelsByNodes', 'LabelsByEdges', 'LabelsCounted', 'LabelsQuiet'] as const;
 
 /** The fixture compiled by tsrs, the pages and the generated modules written as an app's build would. */
 async function compile(out: string) {
@@ -251,6 +251,15 @@ describe('an insert into a Relay connection, as GitHub declares one', () => {
       expect(held).toEqual({ shows: 'bug docs ui | bug docs ui | 2 labels, after cursor:L2', asked: ['LabelsCounted_addLabelsToLabelableMutation'] });
       expect(after).toEqual({ shows: 'bug docs ui | bug docs ui | 3 labels, after cursor:L3', asked: ['LabelsCounted_addLabelsToLabelableMutation', 'LabelsCountedQuery'] });
       expect(server.issue(2)).toBe('bug docs ui');
+    });
+
+    it(`${cacheName}: an existing label (query data) with refetch: false shows at once and asks nothing again, whatever the result has`, async () => {
+      const { before, held, after, server } = await run(exchanges(), 'LabelsQuiet', add('ui'));
+      expect(before).toBe('bug | bug docs ui');
+      expect(held).toEqual({ shows: 'ui bug | bug docs ui', asked: ['LabelsQuiet_addLabelsToLabelableMutation'] });
+      // The result has the issue, no label: the row is the server's label already, and stays where the insert put it.
+      expect(after).toEqual({ shows: 'ui bug | bug docs ui', asked: ['LabelsQuiet_addLabelsToLabelableMutation'] });
+      expect(server.issue(1)).toBe('bug ui');
     });
 
     it(`${cacheName}: a remove with refetch: false from a list whose count a page reads is asked again`, async () => {

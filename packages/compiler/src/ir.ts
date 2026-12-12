@@ -551,6 +551,12 @@ export interface InsertCheck {
   /** The value as written: one object, or one per arm of a conditional. */
   readonly values: readonly WrittenObject[];
   /**
+   * Every arm of the value is query data (`value: label`): an object the server has already, so
+   * no result has to take its place, and `refetch: false` holds whatever the mutation returns.
+   * The runtime is told so by `existing: true` beside the value.
+   */
+  readonly existing?: true | undefined;
+  /**
    * `insert` of a subscription: each event's object goes into the list, so the subscription
    * selects what the list's items read of it. `field`: the payload's field that is the object,
    * undefined where the event is the object.

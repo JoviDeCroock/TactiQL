@@ -516,7 +516,8 @@ export function TodoLines({ limit }: { limit: number }) {
   says where the server's list has the object when it is elsewhere (a filter, another
   order): leave `refetch: false` out there. The list is asked anyway where nothing can take
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
-  count: NOGQL1360, a warning), and where an insert `at: 'end'` goes into a list its
+  count: NOGQL1360, a warning; an object read from a query as the value, like a label the
+  repository has, is the server's already and needs none), and where an insert `at: 'end'` goes into a list its
   `first` bounds that shows all of it (its next answer would not have the row). An insert
   at the end of a `{ previous }` feed asks nothing again without it
   ([pagination](pagination.md#a-list-read-from-its-end--previous-)). `nogql print` says which

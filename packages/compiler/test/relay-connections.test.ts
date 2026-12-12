@@ -34,7 +34,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     // The insert (twice: query data, a literal) and the remove name the same list, through `?.nodes` / `?.edges`.
     const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
     expect(code!.split(`{ insert: { into: ${list}, value: `).length - 1).toBe(2);
-    expect(code).toContain(`{ insert: { into: ${list}, value: label } }`);
+    // Query data as the value: the server's object already (existing), which no result has to replace.
+    expect(code).toContain(`{ insert: { into: ${list}, value: label, existing: true } }`);
     expect(code).toContain(`{ remove: { from: ${list}, value: label } }`);
     expect(code).not.toContain('?.nodes, value');
     expect(code).not.toContain('?.edges, value');
@@ -53,9 +54,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
   it('asks the list a page reads the count of beside its rows whatever refetch says (NOGQL1363), and prints why', () => {
     const { diagnostics, operations } = transform('LabelsCounted');
     expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
-      'NOGQL1363[leave-refetch] 21', 'NOGQL1360[return-object] 28', 'NOGQL1363[leave-refetch] 28',
+      'NOGQL1363[leave-refetch] 21', 'NOGQL1363[leave-refetch] 28',
     ]);
-    expect(diagnostics[2]!.message).toBe(
+    expect(diagnostics[1]!.message).toBe(
       'addLabelsToLabelable() inserts into issue.labels({ first: 5 })?.edges with refetch: false, but LabelsCountedQuery (LabelsCounted.tsx:16) reads ' +
         "LabelConnection.totalCount beside its rows, which the inserted row changes and the client cannot write (it shows the server's totalCount until " +
         'the server answers): the list is asked again once the mutation succeeds, whatever refetch says. Leave refetch: false out (it asks the same), ' +
@@ -84,6 +85,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
       '# after removeLabelsFromLabelable: refetch: false, so no query is asked again but where the list the call removes from is asked:',
       `#   Issue.labels: asked again: ${why.replace('inserted', 'removed')} (NOGQL1363)`,
     ]);
+  });
+
+  it('takes query data as the value for the server\'s object: refetch: false holds whatever the mutation returns (no NOGQL1360)', () => {
+    const { diagnostics, code, operations } = transform('LabelsQuiet');
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain('value: label, existing: true }, refetch: false');
+    const insert = operations.find((operation) => operation.name === 'LabelsQuiet_addLabelsToLabelableMutation') as LinkedOperation;
+    expect(insert.insertsInto).toEqual([{ list: 'Issue.labels', type: 'Label', quiet: expect.any(String) }]);
+    expect(mutationAsks(insert, operations.filter((operation) => operation.kind === 'query')).filter((ask) => ask.asked !== 'no')).toEqual([]);
   });
 
   it('refuses an insert into the edges of a connection whose edges have a field of their own, and says what works', () => {

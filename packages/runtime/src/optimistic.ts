@@ -198,6 +198,8 @@ interface Inserted {
   readonly promised: boolean;
   /** At the end of a `{ previous }` feed paged by cursor: quiet whatever the result has (see `FeedInfo.appends`). */
   readonly appended: boolean;
+  /** The value is query data (`value: label`, the compiler says so): the server's object already, which needs none in the result to stay quiet. */
+  readonly existing?: true | undefined;
   /** A subscription event's object (`subscription.field(args, { insert })`): the server's, asked nothing. */
   readonly event?: true | undefined;
   /** A list bounded by `first` that shows that many items: an item at its end is past it, and the list is asked. */
@@ -2761,7 +2763,8 @@ export interface Request {
   /** Objects the result does not return, written with their type and key fields (`artifact.patch` says how to find them). */
   readonly patch?: unknown;
   readonly remove?: unknown;
-  readonly insert?: { readonly into?: unknown; readonly value?: unknown; readonly at?: 'start' | 'end' } | undefined;
+  /** `existing: true`: the compiler found the value is query data, an object the server has already (see `Inserted.existing`). */
+  readonly insert?: { readonly into?: unknown; readonly value?: unknown; readonly at?: 'start' | 'end'; readonly existing?: unknown } | undefined;
   readonly refetch?: false | readonly string[] | undefined;
   /** A subscription event's insert or remove: the server's word, asked nothing (see `event`). */
   readonly event?: true | undefined;
@@ -3027,6 +3030,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         // Not where a page reads what the row changes and the client cannot write (the connection's count, its cursors).
         quiet: (at === 'end' && !!shows?.appends) || (request.refetch === false && full === undefined && !artifact.counted?.insert),
         appended: at === 'end' && !!shows?.appends,
+        ...(insert!.existing === true ? { existing: true as const } : {}),
         promised: request.refetch === false,
         full,
         ...(request.event ? { event: true as const } : {}),
@@ -3254,7 +3258,8 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       const carried = resultEntities(overlay, artifact, value, data);
       if (overlay.patched.size) uncarry(store, overlay, carried);
       // `refetch: false`: a result without an object of the list's type to take the value's place leaves the row a literal, so the list is asked.
-      for (const inserted of overlay.inserts) if (inserted.promised && inserted.quiet && !inserted.appended && !carries(inserted, value, artifact.entities)) inserted.quiet = false;
+      // An existing object (query data as the value) is the server's already: it needs no result to replace it.
+      for (const inserted of overlay.inserts) if (inserted.promised && inserted.quiet && !inserted.appended && !inserted.existing && !carries(inserted, value, artifact.entities)) inserted.quiet = false;
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);

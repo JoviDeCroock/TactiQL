@@ -1505,8 +1505,11 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   if (event && check) host.insertCheck(check);
   if (!value) return;
   const written = insertValue(host, value, element, where, entities);
+  // Query data in every arm: the server's object already, which no result has to replace (see `InsertCheck.existing`).
+  const existing = !!written?.length && written.every((each) => each.whole);
+  if (existing) host.edit(value.end, value.end, ', existing: true');
   // Reported where it is wrong: what it writes is checked against the list only once it is right.
-  if (written && check) host.insertCheck(Object.assign(check, { values: written }));
+  if (written && check) host.insertCheck(Object.assign(check, { values: written }, existing ? { existing: true as const } : {}));
 }
 
 /** What `readList` found: the type of the list's items, and the list to check the value against (none where it is reported). */

@@ -2538,7 +2538,8 @@ const entries = {
       'and the row stays where insert.at put it until the list is next asked. That object is what the mutation\'s field returns, ' +
       'or a field of it that is not a list (a payload\'s todo). A mutation that returns none of the list\'s type (a Boolean, a ' +
       'count, a list of them) leaves nothing to put there, and a row that would stay as the optimistic value wrote it, with its ' +
-      'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so.',
+      'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so. ' +
+      'A value that is query data (value: label, an object read from a query) is the server\'s object already and needs none: no warning.',
     recipes: [
       {
         id: 'return-object',

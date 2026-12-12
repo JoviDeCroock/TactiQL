@@ -3595,7 +3595,8 @@ export class Compiler implements AnalysisHost {
       const first = definition?.selectionSet.selections.find((each) => each.kind === Kind.FIELD);
       const field = first?.kind === Kind.FIELD ? first.name.value : undefined;
       for (const check of operation.inserts ?? []) {
-        if (carries(check.type) || !check.at || !analysis || (check.feed && check.previous && check.place === 'end')) continue;
+        // An object the server has already (query data as the value) needs none in the result.
+        if (check.existing || carries(check.type) || !check.at || !analysis || (check.feed && check.previous && check.place === 'end')) continue;
         const returns = field && this.schema.mutationType ? this.schema.field(this.schema.mutationType, field)?.type : undefined;
         // A mutation that returns an object of the type, or a payload with one (a field of it that is no list).
         const returnsType = (type: GraphQLOutputType) => {
@@ -3696,7 +3697,7 @@ export class Compiler implements AnalysisHost {
       ...(operation.inserts?.length
         ? {
           insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names,
-            operation.refetch?.kind === 'false' ? (check) => carries(check.type) : undefined, (check) => check.feed && this.pagesByCursor(check.feed), insertedPlaces, counted),
+            operation.refetch?.kind === 'false' ? (check) => !!check.existing || carries(check.type) : undefined, (check) => check.feed && this.pagesByCursor(check.feed), insertedPlaces, counted),
         }
         : {}),
       ...(insertedPlaces && Object.keys(insertedPlaces).length ? { inserted: insertedPlaces } : {}),
