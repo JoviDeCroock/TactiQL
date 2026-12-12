@@ -14,7 +14,8 @@
  * - `otherQueries`: other queries show it on that type (`mutationResults: 'shared'`);
  * - `feed`: the first page of a nested feed, sent with its parent (`first page of ...`);
  * - `entity`: how a feed's pages query finds its entity again (`node(id:)`, the key fields);
- * - `optimistic`: an optimistic value or a list insert writes it.
+ * - `optimistic`: an optimistic value or a list insert writes it; with `list`, a subscription's
+ *   `insert` puts each event's object into that list, whose rows read it (`selected for ...`).
  * - `siteKey`: its response key is one a JSX site has of its own, because another site (or the
  *   component itself) reads the same field on that object with other arguments.
  *
@@ -38,6 +39,7 @@ export const BECAUSE_NOTES: readonly { note: RegExp; kind: BecauseKind }[] = [
   { note: /^first page of (\w+)$/, kind: 'feed' },
   { note: /^how (\w+) finds its entity$/, kind: 'entity' },
   { note: /^in an optimistic value$/, kind: 'optimistic' },
+  { note: /^selected for (?!the cache$)(.+)$/, kind: 'optimistic' },
   { note: /^own key of the site at (\S+?)(?=:? |$)/, kind: 'siteKey' },
 ];
 
@@ -74,7 +76,9 @@ export type FieldBecause =
   | { kind: 'entity'; feed: string }
   /** The site's own key: a JSX site reading another value of a fragment argument on the same object. */
   | { kind: 'siteKey'; site: string }
-  | { kind: Exclude<BecauseKind, 'read' | 'structural' | 'feed' | 'entity' | 'siteKey'> };
+  /** `list`: a subscription's `insert` puts each event's object into that list (as written), whose rows read the field. */
+  | { kind: 'optimistic'; list?: string }
+  | { kind: Exclude<BecauseKind, 'read' | 'structural' | 'feed' | 'entity' | 'siteKey' | 'optimistic'> };
 
 export interface FieldRow {
   /** Response keys from the operation's data to the field. */
@@ -244,6 +248,7 @@ export function becauseOfNote(note: string): FieldBecause {
     if (!match) continue;
     if (kind === 'feed' || kind === 'entity') return { kind, feed: match[1]! };
     if (kind === 'siteKey') return { kind, site: match[1]! };
+    if (kind === 'optimistic' && match[1] !== undefined) return { kind, list: match[1] };
     return { kind } as FieldBecause;
   }
   throw new Error(`nogql: no kind for the note "${note}": add it to BECAUSE_NOTES (fields.ts).`);
@@ -403,7 +408,7 @@ function labelOf(entry: FieldBecause): string | undefined {
     case 'entity':
       return `how ${entry.feed} finds its entity`;
     case 'optimistic':
-      return 'in an optimistic value';
+      return entry.list === undefined ? 'in an optimistic value' : `selected for ${entry.list}`;
     case 'siteKey':
       return `own key of the site at ${entry.site}`;
     default:

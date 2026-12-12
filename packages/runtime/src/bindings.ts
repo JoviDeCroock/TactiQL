@@ -53,13 +53,14 @@ import {
   type CompiledFeedDefinition,
   networkAnswer,
 } from './client.ts';
-import { isRestored, streams } from './hydration.ts';
+import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
 import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
 import { followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
+import { currentRender } from '@nogql/runtime/request';
 import * as optimism from './optimistic.ts';
 import { createPages, type PageCallback, type PagesThen, type PageVariables } from './pages.ts';
 
@@ -349,6 +350,8 @@ interface Stream {
    * variables: an event of this stream arriving before its cleanup is not theirs.
    */
   refetch: readonly string[] | undefined;
+  /** Its `insert` and `remove`, given as `refetch` is, and the overlay of each list its events went into (see `event`). */
+  lists: optimism.EventLists;
 }
 
 /** What a call site has received: from which stream, and whether anything yet. */
@@ -1017,11 +1020,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     site.field = field;
     site.reducer = reducer;
     const refetch = options?.refetch;
+    const insert = options?.insert;
+    const remove = options?.remove;
     const [state, setState] = hooks.useState<Received>(() => NOTHING_RECEIVED);
 
     hooks.useEffect(() => {
       if (pause) return () => {};
-      const stream: Stream = { client, key: request.key, context, refetch };
+      const stream: Stream = { client, key: request.key, context, refetch, lists: { insert, remove, overlays: new Map() } };
       site.open = stream;
       let previous: OperationResult | undefined;
       // Logged `mount` (reasons.ts): the component subscribes because it rendered; one the code
@@ -1035,7 +1040,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         previous = result;
         // Its objects patch what is on screen, as a mutation's result does.
         if (!answer.error) {
-          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch));
+          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch, stream.lists));
         }
         setState((current) => {
           if (site.open !== stream) return current;
@@ -1054,9 +1059,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // A commit that shows the open stream (the same variables) gives it this render's option.
     useLayoutEffect(() => {
       const open = site.open;
-      if (open && open.client === client && open.key === request.key && open.context === context) open.refetch = refetch;
+      if (open && open.client === client && open.key === request.key && open.context === context) {
+        open.refetch = refetch;
+        open.lists.insert = insert;
+        open.lists.remove = remove;
+      }
       return () => {};
-    }, [site, client, request.key, context, refetch]);
+    }, [site, client, request.key, context, refetch, insert, remove]);
 
     // Until the effect opens the stream for what this render asks for, what was
     // received belongs to another stream (other variables, or before a pause).
@@ -1098,6 +1107,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           'this Preact render uses (api.fetch and api.preload there would answer with a first part).',
       );
     }
+    // A part that failed is its `<Later>`'s wherever the `<Later>` can show it in place: in the
+    // browser, and on React's server, which renders the fallback inside the `Suspense` (a server
+    // has no error boundaries) also when it renders the complete result. The page stays. Not in
+    // a render whose output serves other visitors (a prerender, a `'use cache'` scope): a cache
+    // keeps no failure, so the query fails there as before.
+    const partsOwnErrors = parts || (!!artifact.parts?.length && !!hooks.streamsOnServer && !sharedRender(currentRender()));
     // Seen from its first payload on (what Graphcache says of `hasNext` is not enough, see parts.ts).
     if (parts) followParts(client);
     const skipped = skippedBy(artifact, variables);
@@ -1242,6 +1257,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           loading: (key) => site.loading || !!running.get(client)?.has(key),
           // `keepPrevious`: the request on screen loads while the previous arguments' data shows.
           replacing: () => (site.request && site.shown && site.request.key !== site.shown.key ? [site.request.key] : []),
+          // A response still arriving in parts (`<Later>`): an event's insert waits for its list there.
+          coming: () => (site.shown?.open ? [site.shown.key] : []),
           changed: () => {
             const shown = site.shown;
             if (shown && optimism.patch(client, shown.key, shown.data, artifact.nullable) !== site.handed) site.update();
@@ -1299,7 +1316,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const had = site.good?.key === key ? site.good : site.shown?.key === key ? site.shown : undefined;
     // A first load that fails throws to the error boundary; with `partial`, one with data shows it.
     // An operation with parts: the errors its parts brought are their `<Later>`'s, not the page's (parts.ts).
-    const own = (failed: { error?: CombinedError | undefined }) => (parts ? pageError(failed.error) : failed.error);
+    const own = (failed: { error?: CombinedError | undefined }) => (partsOwnErrors ? pageError(failed.error) : failed.error);
     const fails = (failed: { error?: CombinedError | undefined; data?: unknown }) => !!own(failed) && (failed.data == null || !partial);
     /** Errors under a part: its `<Later>`'s on a first load, a failure of any later answer (see below). */
     const partsFailed = (failed: { error?: CombinedError | undefined }) => !!failed.error?.graphQLErrors.some(isPartError);
@@ -1480,7 +1497,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     markStale(value, stale);
     // The objects the parts arrive on, for `<Later>`: retrying asks the request again, as `refetch` does.
     // A `<Later>` that retries asks the request again, as `refetch` does (`refetch: retry`).
-    if (parts && request) {
+    if (partsOwnErrors && request) {
       // Sent at once: the part's response ended, and an ask still on its way for the key is no answer
       // to wait for (Graphcache asks again by itself while its cache lacks a deferred field, and its
       // loop guard can drop that ask).

@@ -10,7 +10,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { painted } from './preact-frames.ts';
-import { temporaryId, toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
+import { afterCacheExchange, temporaryId, toDocument, unguarded, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
 import { overlayCount } from '../src/optimistic.ts';
 import { connect, type CompiledDefinition } from '../src/client.ts';
@@ -1271,6 +1271,48 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
   }
 
+  // The same with the answers of the queries asked again held: each result asks the query
+  // again ("writes Todo.done"), and the later request is answered first. The earlier one's
+  // answer comes after it and is dropped (superseded, not shown); it is not on its way any
+  // more, and the overlay goes once the request from after both edits answered.
+  it("lets two overlapping edits' overlay go on Graphcache when the later re-ask is answered first", async () => {
+    const server = createServer();
+    const values = [true, false];
+    const answers = values.map(gate);
+    const reasks = [gate(), gate()];
+    let asked = 0;
+    let mutating = false;
+    const which = (request: Request) => (request.operation === 'SetDoneMutation' ? values.indexOf(request.variables.done as boolean) : -1);
+    server.hold = (request) => answers[which(request)]?.promise ?? (mutating && request.operation === 'TodosQuery' ? reasks[asked++]?.promise : undefined);
+    const client = start(server.client(graphcache(), afterCacheExchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    const log = requestLog(client);
+    await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
+    mutating = true;
+    const todos = () => server.requests.filter((request) => request.operation === 'TodosQuery').length;
+    const replies = values.map((done) => seen.mutate(setDoneMutation, 'setDone', { id: 't1', done }, { optimistic: { id: 't1', done } }));
+    try {
+      await until(() => expect(server.ran).toHaveLength(2));
+      answers[0]!.release();
+      await replies[0];
+      // The first result's request is on the server, held.
+      await until(() => expect(todos()).toBe(2));
+      answers[1]!.release();
+      await replies[1];
+      // The second result's too.
+      await until(() => expect(todos()).toBe(3));
+      reasks[1]!.release();
+      // The later one's answer is in; then the earlier one's, which is dropped.
+      await until(() => expect(log.some((entry) => entry.operation === 'TodosQuery' && entry.reason === 'mutation' && entry.outcome === 'network')).toBe(true));
+      reasks[0]!.release();
+      await until(() => expect(log.some((entry) => entry.outcome === 'superseded')).toBe(true));
+      await until(() => expect(plain(client), log.lines.join(' | ')).toBe(true));
+      expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
+    } finally {
+      for (const { release } of [...answers, ...reasks]) release();
+      await Promise.allSettled(replies);
+    }
+  });
+
   it('matches objects by every part of a composite key, without coercing numbers and strings', async () => {
     const server = createServer();
     Object.assign(server.todos[0]!, { board: 'a', serial: 7 });
@@ -1742,14 +1784,19 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
           expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation']);
         });
 
-        it(`${cacheName}, ${options}: made, its object takes the value's place and the list is asked`, async () => {
+        // Made: the default asks the list to confirm the row; refetch: false leaves it at the start,
+        // the payload's todo in the value's place (the list is next asked by a refetch, a poll, ...).
+        it(`${cacheName}, ${options}: made, its object takes the value's place and the list is ${refetch === false ? 'not asked' : 'asked'}`, async () => {
           const server = createServer();
           start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
           await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o'));
           const from = server.requests.length;
           await seen.mutate(create, 'createTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id: temporaryId(), done: false } }, ...(refetch === false ? { refetch } : {}) });
           await until(() => expect(text()).toBe('t6:o t1:o t2:o t3:o t4:o t5:o'));
-          await until(() => expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation', 'TodosQuery']));
+          if (refetch === false) {
+            await sleep(30);
+            expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation']);
+          } else await until(() => expect(server.requests.slice(from).map((request) => request.operation)).toEqual(['CreateMutation', 'TodosQuery']));
         });
       }
     }
@@ -2269,7 +2316,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         const id = temporaryId();
         start(server.client(), h(Related, { key: 'related', limit }), h(Mutator, { key: 'mutator' }));
         await until(() => expect(text()).toBe(`list:${before ? ` ${before}` : ''}`));
-        const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, related, links } }, refetch: false });
+        const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'Todo', id, related, links } }, refetch: [] });
         try {
           await until(() => expect(text()).toBe(`list: ${id}:${shows}${before ? ` ${before}` : ''}`));
         } finally {
@@ -2307,7 +2354,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
         await until(() => expect(text()).toBe(`mentions:${before}`));
         const into = { feed: mentions, type: 'Related' };
         const calls = [
-          seen.mutate(addMention, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'User', id: temporaryId(), name: 'Ann' } }, refetch: false }),
+          seen.mutate(addMention, 'addTodo', { text: 'new' }, { insert: { into, value: { __typename: 'User', id: temporaryId(), name: 'Ann' } }, refetch: [] }),
           ...(rows.length ? [seen.mutate(removeTodo, 'deleteTodo', { id: 'g1' }, { remove: { from: into, value: { __typename: 'Team', id: 'g1' } }, refetch: false })] : []),
         ];
         try {
@@ -2381,7 +2428,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
         insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: held, links: [] } },
-        refetch: false,
+        refetch: [],
       });
       try {
         await sleep(30);
@@ -2405,7 +2452,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
         insert: { into, value: { __typename: 'Todo', id: temporaryId(), related: { __typename: 'User', id: 'u2' }, links: [] } },
-        refetch: false,
+        refetch: [],
       });
       try {
         await sleep(30);
