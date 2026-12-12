@@ -10,7 +10,7 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_pr
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
 import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
@@ -2008,11 +2008,21 @@ function traced(file: string): Traced[] {
   return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Traced) : [];
 }
 
-/** Each worker that compiled has written the snapshot after its last loader call. */
+/**
+ * Each worker that compiled one of the example's modules has written the snapshot after its last
+ * such call. A call on a file outside the project (NoGQL's own packages' `dist`, which Turbopack
+ * runs the loader on too) compiles nothing and schedules no write: a worker whose last call was
+ * one of those wrote after the module before it, or never compiled the project at all.
+ */
 function wroteAfterCompiling(lines: Traced[]): boolean {
-  const last = new Map<number, Traced>();
-  for (const line of lines) last.set(line.pid, line);
-  return lines.some((line) => 'file' in line) && [...last.values()].every((line) => 'snapshot' in line);
+  const project = (file: string) => file.startsWith(root + sep) && !file.includes(`${sep}node_modules${sep}`);
+  const pending = new Map<number, boolean>();
+  for (const line of lines) {
+    if ('file' in line) {
+      if (project(line.file)) pending.set(line.pid, true);
+    } else if (pending.has(line.pid)) pending.set(line.pid, false);
+  }
+  return pending.size > 0 && [...pending.values()].every((open) => !open);
 }
 
 async function log(server: Server): Promise<Logged[]> {
