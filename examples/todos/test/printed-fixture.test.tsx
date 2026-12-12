@@ -4,6 +4,7 @@
  * first line says: the screen shows the fixture's rows, and "Load more" loads the page after them, which ends the feed.
  */
 import { Provider } from '@tactiql/runtime/react';
+import { requestLog } from '@tactiql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';
@@ -22,7 +23,7 @@ async function until(done: () => boolean) {
 // import { mockClient, type ClientFixture } from './graphql.testing';
 const fixture = {
   query: {
-    todoPages: ({ after }) => (after ? { edges: [], pageInfo: { endCursor: null, hasNextPage: false } } : {
+    todoPages: ({ after }) => (after != null ? { edges: [], pageInfo: { endCursor: null, hasNextPage: false } } : {
       edges: [{
         cursor: 'cursor',
         node: {
@@ -49,13 +50,20 @@ const fixture = {
 it('shows the printed fixture\'s rows, and "Load more" ends', async () => {
   const container = document.createElement('div');
   const root = createRoot(container);
-  await act(async () => root.render(<Provider value={mockClient(fixture)}><Suspense fallback="loading"><AllTodos /></Suspense></Provider>));
+  const client = mockClient(fixture);
+  const log = requestLog(client);
+  await act(async () => root.render(<Provider value={client}><Suspense fallback="loading"><AllTodos /></Suspense></Provider>));
   await until(() => container.querySelectorAll('li').length > 0);
+  // Page one has the rows, on the one page request mounting sends (beside the viewer's query).
+  const pages = () => log.sent.filter((line) => line.startsWith('page '));
+  expect(pages(), log.lines.join('\n')).toEqual(['page feeds_allTodosPagesQuery (mount)']);
   const more = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Load more');
   // The first page says a next one exists; the next has no rows and ends the feed.
   expect(more()).toBeDefined();
   await act(async () => more()!.click());
   await until(() => !more());
+  expect(pages(), log.lines.join('\n')).toHaveLength(2);
   expect(container.querySelectorAll('li').length).toBeGreaterThan(0);
+  log.stop();
   await act(async () => root.unmount());
 });

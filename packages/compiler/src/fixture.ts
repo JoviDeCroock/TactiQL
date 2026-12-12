@@ -63,11 +63,23 @@ type Value =
  * `page`, the one a feed's page function changes, with the value of its first page as the
  * page function's default writes it (undefined without one).
  */
+/**
+ * The argument a feed's page function changes: the argument (`input`), the path a test reads
+ * the page's value at (`input.skip`, `options?.skip` where the argument may be null), the other
+ * paths the same value is sent at (a parameter written into two arguments), and its first page's value.
+ */
+interface Page {
+  arg: string;
+  path: string;
+  also: string[];
+  first: string | undefined;
+}
+
 interface FieldArgs {
   params: Map<string, string>;
   /** The arguments that cannot be null: a field of the same name takes their value. */
   required: Set<string>;
-  page?: { arg: string; first: string | undefined };
+  page?: Page;
 }
 
 export interface Fixture {
@@ -637,12 +649,23 @@ function printFunction(value: Value & { kind: 'object' }, args: FieldArgs, inden
     const body = print(plain, indent, echo);
     return `${head} ${body.startsWith('{') ? `(${body})` : body}`;
   }
-  const { arg, first } = args.page;
-  const later = first === undefined || first === 'null' || first === 'undefined' || first === '0' || first === "''" ? arg : `${arg} != null && ${arg} !== ${first}`;
-  const next = first !== undefined && /^\d+$/.test(first) ? String(Number(first) + 1) : undefined;
+  const { path, also, first } = args.page;
+  // A later page is any value but the first page's: compared with it, not by truthiness (a
+  // 1-based `page = 1`, an `offset = 10` or an `after = 'start'` is truthy on page one too).
+  // A first value the test cannot name (a constant of the module, an expression) is said in a comment.
+  const absent = first === undefined || first === 'null' || first === 'undefined';
+  const literal = !absent && /^(-?\d+(\.\d+)?|'[^'\\]*'|"[^"\\]*"|true|false)$/.test(first);
+  const later = literal ? `${path} != null && ${path} !== ${first}` : `${path} != null`;
+  const next = literal && /^\d+$/.test(first) ? String(Number(first) + 1) : undefined;
   const firstPage = print(pageOf(plain, 'first', next), indent, echo);
   const lastPage = print(pageOf(plain, 'last'), indent, echo);
-  return `${head} (${later} ? ${lastPage} : ${firstPage})`;
+  // The page function writes one value into each: testing one tests them all.
+  const notes = [
+    ...(also.length ? [`the page is ${path} (${also.join(', ')} the same value)`] : []),
+    ...(!absent && !literal ? [`page one sends ${first}: compare ${path} with its value`] : []),
+  ];
+  const note = notes.length ? `/* ${notes.join('; ')} */ ` : '';
+  return `${head} ${note}(${later} ? ${lastPage} : ${firstPage})`;
 }
 
 /** A feed's first page (more after it, or before it) or its last (no rows, nothing past it), read off the fixture's value. */
@@ -653,7 +676,10 @@ function pageOf(value: Value, which: 'first' | 'last', next?: string): Value {
   }
   const fields = new Map<string, Value>();
   for (const [key, field] of value.fields) {
-    if (field.kind === 'leaf' && field.boolean && /^has(Next|More|Previous)/i.test(key)) fields.set(key, { ...field, text: which === 'first' ? 'true' : 'false' });
+    // The count of every page's rows, as a page function may read it (`skip + 12 < page.totalItems`):
+    // the one row page one prints, so the pages the fixture prints are all there are.
+    if (field.kind === 'leaf' && !field.list && /^\d+$/.test(field.text) && /^(total|count|totalCount|totalItems|totalResults|totalSize)$/i.test(key)) fields.set(key, { ...field, text: '1' });
+    else if (field.kind === 'leaf' && field.boolean && /^has(Next|More|Previous)/i.test(key)) fields.set(key, { ...field, text: which === 'first' ? 'true' : 'false' });
     else if (field.kind === 'leaf' && /^(next|nextPage|nextCursor|endCursor|previous|previousPage|previousCursor|startCursor)$/i.test(key) && !field.list) {
       fields.set(key, which === 'last' && field.nullable ? { ...field, text: 'null' } : next !== undefined && /^(next|previous)/i.test(key) && !/^'/.test(field.text) ? { ...field, text: next } : field);
     } else if (field.kind === 'object' && !field.args) fields.set(key, pageOf(field, which, next));
@@ -692,7 +718,11 @@ function argumentsOf(
     const variables = node ? variablesIn(node.value) : [];
     if (!variables.length) continue;
     const paged = variables.find((variable) => context.pageVariables?.has(variable));
-    if (paged !== undefined && !page) page = { arg: definition.name, first: context.pageVariables!.get(paged) };
+    if (paged !== undefined && node) {
+      const path = pathTo(node.value, definition.type, paged, definition.name);
+      if (!page) page = { arg: definition.name, path: path ?? definition.name, also: [], first: context.pageVariables!.get(paged) };
+      else if (path && path !== page.path && !page.also.includes(path)) page = { ...page, also: [...page.also, path] };
+    }
     if (!params.has(definition.name)) params.set(definition.name, sampleTest(definition.name, definition.type));
     if (isNonNullType(definition.type) && node?.value.kind === Kind.VARIABLE) required.add(definition.name);
   }
@@ -701,6 +731,30 @@ function argumentsOf(
   const order = definitions.map((definition) => definition.name);
   const sorted = new Map([...params].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)));
   return { params: sorted, required, ...(page ? { page } : {}) };
+}
+
+/**
+ * Where an argument's value holds a variable, as a test of the argument reads it: the argument
+ * itself, `input.skip`, `options?.skip` (the argument may be null), `where?.and?.[0]?.cursor`.
+ */
+function pathTo(node: ValueNode, type: GraphQLInputType, variable: string, at: string): string | undefined {
+  if (node.kind === Kind.VARIABLE) return node.name.value === variable ? at : undefined;
+  const step = isNonNullType(type) ? '.' : '?.';
+  const nullable = getNullableType(type);
+  if (node.kind === Kind.OBJECT && isInputObjectType(nullable)) {
+    for (const field of node.fields) {
+      const definition = nullable.getFields()[field.name.value];
+      const found = definition && pathTo(field.value, definition.type, variable, `${at}${step}${field.name.value}`);
+      if (found) return found;
+    }
+  }
+  if (node.kind === Kind.LIST && isListType(nullable)) {
+    for (const [index, item] of node.values.entries()) {
+      const found = pathTo(item, nullable.ofType, variable, `${at}${step === '.' ? '' : '?.'}[${index}]`);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 /** A test of an argument against a sample value of its type: `id === '2'`, `filter?.name === 'name'`. */
