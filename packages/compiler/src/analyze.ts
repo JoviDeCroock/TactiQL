@@ -28788,7 +28788,7 @@ export class ModuleAnalysis {
     // A list of anything (`useEffect(..., [feed])`'s dependencies) reads only identities; a list of `any` in sight
     // (`const steps: readonly any[] = todo.steps`) is read untyped (TACTIQL1160).
     if (this.isLooseList(expected)) {
-      if (unseen === undefined && this.anyStands(expected, this.typeAt(expression)) && this.carriedAt(expression).length && !this.quietPlace(expression)) this.anyInside(expression);
+      if (unseen === undefined && this.anyStands(expected, this.typeAt(expression)) && this.carriedAt(expression).length && !this.anyQuietPlace(expression)) this.anyInside(expression);
       return;
     }
     if (this.carriedAt(expression).length) {
@@ -29079,7 +29079,7 @@ export class ModuleAnalysis {
    * A place whose type says nothing the code wrote: `satisfies` checks a type and leaves the value's own; a destructuring
    * without annotation (`const [todo] = await Promise.all(...)`) gives its initializer a type of `any`s from its pattern.
    */
-  private quietPlace(node: Ast.Node): boolean {
+  private anyQuietPlace(node: Ast.Node): boolean {
     const k = this.kind;
     let at = node;
     while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.AwaitExpression)) at = at.parent;
@@ -29205,7 +29205,7 @@ export class ModuleAnalysis {
     // Not `getNonNullableType`: that turns a type parameter into `T & {}`.
     const type = this.constraintOf(expected);
     // `any` below the type of the place (`Promise<any>`, `{ labels: any }`): the data there is read untyped (TACTIQL1160).
-    if (depth > 0 && unseen === undefined && type.flags & TypeFlags.Any && targets.length && !this.quietPlace(site)) {
+    if (depth > 0 && unseen === undefined && type.flags & TypeFlags.Any && targets.length && !this.anyQuietPlace(site)) {
       this.anyInside(site);
       return;
     }
@@ -29262,7 +29262,7 @@ export class ModuleAnalysis {
       if (source && this.facts.direct(source).length) this.serialized.push({ expression: site, targets, keyed: true });
       // The items of a list read through index values typed `any` (`todo.steps as Partial<any>`): TACTIQL1160.
       else if (unseen === undefined && source && this.facts.isList(this.withoutNullish(source)) && indexes.some((info) => this.anyStands(info.valueType)) &&
-        !this.quietPlace(site)) this.anyInside(site);
+        !this.anyQuietPlace(site)) this.anyInside(site);
       return;
     }
     for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1);
