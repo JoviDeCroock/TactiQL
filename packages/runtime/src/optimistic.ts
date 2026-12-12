@@ -747,6 +747,30 @@ function nameOfDocument(document: DocumentNode): string | undefined {
 const stores = new WeakMap<Client, Store>();
 let sequence = 0;
 
+/** The paths `unshaped` has warned of, by the query's document: once each. */
+const warnedUnshaped = new WeakMap<object, Set<string>>();
+const warnedNowhere = new Set<string>();
+
+/**
+ * A written value the query cannot show for want of its shape: where the data has null or an
+ * empty list there is nothing to build it to but the query's artifact (`nullable`), and that has
+ * none. Said in development, once per query and path, so a missing shape is never a write that
+ * silently does not show.
+ */
+function unshaped(document: DocumentNode | undefined, path: string, what: string): void {
+  if (process.env.NODE_ENV === 'production') return;
+  let warned = document ? warnedUnshaped.get(document) : warnedNowhere;
+  if (!warned) warnedUnshaped.set(document!, (warned = new Set()));
+  if (warned.has(path)) return;
+  warned.add(path);
+  const query = document ? nameOfDocument(document) : undefined;
+  console.warn(
+    `tactiql: an optimistic value is not shown at ${path} in ${query ?? 'a query'}: the query has ${what} there, and its artifact has ` +
+      'no shape to build the written value to (nullable). The query shows the server\'s value once the mutation returns. ' +
+      'This is a bug in tactiql: please report it with the query.',
+  );
+}
+
 function storeOf(client: Client): Store {
   let store = stores.get(client);
   if (!store) {
@@ -1388,6 +1412,8 @@ function apply(
   variables?: Asked,
 ): unknown {
   const at = (path: string, name: string) => (path ? `${path}.${name}` : name);
+  // The query's document, which names it where a written value cannot show (`unshaped`).
+  const document = variables?.document;
 
   const removedItem = (item: unknown): boolean => {
     if (!isObject(item)) return false;
@@ -1516,6 +1542,7 @@ function apply(
         const sample = Array.isArray(current) ? current.find((each) => isObject(each) && (member === undefined || each.__typename === member)) : undefined;
         const shaped = member !== undefined && isObject(shapes?.[`${typed}|${member}`]) ? `${typed}|${member}` : typed;
         const form = isObject(sample) ? sample : shapes?.[shaped];
+        if (!isObject(form)) unshaped(document, typed, 'an empty list');
         const built = isObject(form) ? fitObject(item, form, path, isObject(sample) ? typed : shaped, beside?.[index], missed) : undefined;
         if (built === undefined) return undefined;
         out.push(built);
@@ -1524,6 +1551,7 @@ function apply(
     }
     if (isObject(value)) {
       const form = isObject(current) ? current : shapes?.[typed];
+      if (!isObject(form)) unshaped(document, typed, 'null');
       return isObject(form) ? fitObject(value, form, path, typed, written, missed) : undefined;
     }
     return value;
@@ -1911,7 +1939,10 @@ function apply(
   const point = (field: Ref, current: unknown, path: string, typed = path): unknown => {
     const target = field.entity;
     const form: Readonly<Record<string, unknown>> | undefined = isObject(current) ? current : current === null ? shapes?.[typed] : undefined;
-    if (!form) return current;
+    if (!form) {
+      if (current === null) unshaped(document, typed, 'null');
+      return current;
+    }
     if (isObject(current) && entityOf(current, typenames) === target) return visit(current, path, undefined, typed);
     const built = build(target, form, path, typed);
     if (built === undefined) return form === current ? visit(current, path, undefined, typed) : current;
@@ -1965,7 +1996,10 @@ function apply(
           const shaped = at(typed, name);
           const nested = template[name];
           const form: Readonly<Record<string, unknown>> | undefined = isObject(nested) ? nested : nested === null ? shapes?.[shaped] : undefined;
-          if (!form) return undefined;
+          if (!form) {
+            if (nested === null) unshaped(document, shaped, 'null');
+            return undefined;
+          }
           const child = isObject(nested) && entityOf(nested, typenames) === field.entity ? visit(nested, where, undefined, shaped) : build(field.entity, form, where, shaped);
           if (child === undefined) return undefined;
           out[name] = child;

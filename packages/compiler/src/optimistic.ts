@@ -1492,7 +1492,10 @@ export function nullableShapes(
           const shape = members.length && members.every((member) => keyFieldsOf(member).length) ? byMember(named.name, fields) : undefined;
           if (shape) shapes[at] = shape;
         }
-        if ((list && (keyed || !path)) || items || (!list && keyed && path)) {
+        // A root field of one, where a feed's later pages read their parent (`node(id:)`, the
+        // config's `refetch` field, a path through a union): the lists below each member, as
+        // below an item, so an optimistic value is built where such a page has none.
+        if ((list && (keyed || !path)) || items || (!list && (keyed || !path))) {
           for (const possible of schema.possibleTypes(named.name)) {
             const object = schema.schema.getType(possible);
             if (!isObjectType(object)) continue;

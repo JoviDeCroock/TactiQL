@@ -27,9 +27,10 @@ export function fixtureTsconfig(jsxImportSource: Framework) {
 
 /**
  * Compiles `files` (under src/) against `sdl` and imports `entry` from the output; a diagnostic of a code in `allowed` is no error.
- * `inspect` is given the compiler before it closes, and the project's directory.
+ * `inspect` is given the compiler before it closes, and the project's directory. `edit` changes a compiled module before it is
+ * written (an artifact as an older compiler wrote it).
  */
-export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}, allowed: readonly string[] = [], inspect?: (compiler: Compiler, root: string) => void) {
+export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}, allowed: readonly string[] = [], inspect?: (compiler: Compiler, root: string) => void, edit?: (file: string, code: string) => string) {
   const root = join(scratch, `${name}-${framework}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
@@ -54,7 +55,7 @@ export async function build(name: string, framework: Framework, sdl: string, fil
       const errors = said.filter((line) => !/TACTIQL1349/.test(line) && !allowed.some((code) => line.includes(` ${code} `)));
       notes.push(...said);
       if (errors.length) throw new Error(errors.join('\n'));
-      const code = result?.code ?? readFileSync(path, 'utf8');
+      const code = result?.code === undefined ? readFileSync(path, 'utf8') : edit ? edit(file, result.code) : result.code;
       if (result) compiled[file] = code;
       const pointed = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, 'src', file), pointed);
