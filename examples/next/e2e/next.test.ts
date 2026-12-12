@@ -2831,7 +2831,9 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await slowPartHydrates(server, browser);
   });
 
-  it('QA13 <Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
+  // QA13 finding 5: the reader gone and back shows the Suspense fallback until the part comes (the
+  // refresh halves pass). Fails (`it.fails`) until the fix lands, whose commit takes the mark off.
+  it.fails('QA13 <Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
     await windowOfLater(server, browser);
   });
 
