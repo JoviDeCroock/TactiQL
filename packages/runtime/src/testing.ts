@@ -353,19 +353,19 @@ export interface RequestLog extends Array<RequestEntry> {
  * render sent it with data (`<Hydrate>`, a streamed part's script: this tab sent nothing); `network`
  * otherwise.
  */
-function outcomeOf(result: OperationResult): NonNullable<RequestEntry['outcome']> {
+function outcomeOf(result: OperationResult, server = isSentByServer(result)): NonNullable<RequestEntry['outcome']> {
   const data = typeof result.data === 'object' && result.data !== null;
   const cacheOnly = result.operation.context.requestPolicy === 'cache-only';
   if (!data && (result.error || !cacheOnly)) return 'failed';
-  if (isSentByServer(result)) return 'cache';
+  if (server) return 'cache';
   // A read of the cache that lacks fields (`partial`) and is not stale: Graphcache hands one out as still coming when its cache lacks a deferred part.
   const read = result.operation.context.meta?.cacheOutcome;
   return cacheOnly || read === 'hit' || read === 'partial' ? 'cache' : 'network';
 }
 
 /** An answer from the network: data or an error the cache did not read (whichever operation carries it). */
-function fromNetwork(result: OperationResult): boolean {
-  if (isSentByServer(result)) return false;
+function fromNetwork(result: OperationResult, server = isSentByServer(result)): boolean {
+  if (server) return false;
   const read = result.operation.context.meta?.cacheOutcome;
   return (typeof result.data === 'object' && result.data !== null || !!result.error) && read !== 'hit' && read !== 'partial';
 }
@@ -407,6 +407,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
    * passes the exchanges, before the log hears of the operation.
    */
   const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
+  /** Of those, the ones a server's render sent (their entry's `detail` says so). */
+  const earlyFromServer = new Set<number>();
   let next = 0;
   /**
    * Printing: the entries not printed yet, in order. One is printed once its reason can no
@@ -433,11 +435,14 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     partLines.push(line);
     print?.(line);
   };
+  /** Keys a server's render sent a result of (`payload.sent`, or seen below the cache), until the client hands it out. */
+  const sentNext = new Set<number>();
   const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
   const stopListening = listen(client, {
     payload(operation, payload) {
-      // What a server's render sent (hydration.ts): no request of this tab, so no entry's parts.
-      if (payload.sent) return;
+      // What a server's render sent (hydration.ts): no request of this tab, so no entry's parts;
+      // the result the client hands out next for the key is it (a cache passes it on as its own).
+      if (payload.sent) return void (operation.kind === 'query' && sentNext.add(operation.key));
       const tag = tagOf(operation);
       const entry = tag && !cleared.has(tag.id) ? byId.get(tag.id) : undefined;
       if (!entry) return;
@@ -479,16 +484,17 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (entry) (entry.skipped ??= []).push({ operation, variables, rule });
     },
     result(result) {
+      const server = isSentByServer(result) || (result.operation.kind === 'query' && sentNext.delete(result.operation.key));
       const tag = tagOf(result.operation);
       // A `cache-and-network` operation's answer from the cache comes stale: the cache asks the
       // network again, as an entry of its own (reason `stale`). Other stale answers repeat one: a
       // stale hit of Graphcache (a re-ask after a mutation) goes on to the network under its own entry.
       const cached = result.stale && result.operation.context.requestPolicy === 'cache-and-network';
       if (!tag || (result.stale && !cached) || cleared.has(tag.id)) return;
-      const outcome = cached ? 'cache' : outcomeOf(result);
+      const outcome = cached ? 'cache' : outcomeOf(result, server);
       const entry = byId.get(tag.id);
       const key = result.operation.kind === 'query' ? result.operation.key : undefined;
-      const network = key !== undefined && fromNetwork(result);
+      const network = key !== undefined && fromNetwork(result, server);
       /** The cache's earlier asks of the key that heard nothing: the answer passing now took their place. */
       const replaced = (before: number, detail: string) => {
         for (const earlier of byId.values()) {
@@ -515,7 +521,10 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       // An answer that still comes for an operation urql let go of (it carries that operation)
       // makes it a request after all.
       if (!entry) {
-        if (!early.has(tag.id)) early.set(tag.id, outcome);
+        if (!early.has(tag.id)) {
+          early.set(tag.id, outcome);
+          if (server) earlyFromServer.add(tag.id);
+        }
       } else if (!entry.outcome || entry.outcome === 'cancelled') {
         // The cache's own ask of a key whose request was on its way (see `RequestTag.reasked`):
         // that request is the one the network answered; this one got what the cache wrote.
@@ -526,7 +535,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           entry.outcome = 'cache';
           (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}answered by #${sent.id}'s request`;
           if (print) settle(sent);
-        } else if (isSentByServer(result)) {
+        } else if (server) {
           // What a server's render sent reached an operation that went out: its own answer settles it.
           if (wentOut.has(entry)) return;
           entry.outcome = outcome;
@@ -564,6 +573,9 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     // A network answer below the cache, with the operation of its own request: Graphcache hands
     // it out under the latest operation of the key, which may be a read of the cache.
     answered(result) {
+      // What a server's render sent passes below the cache too: no request. A cache may hand it
+      // out under an operation of its own: the next result of the key the client gives is it.
+      if (isSentByServer(result)) return void (result.operation.kind === 'query' && sentNext.add(result.operation.key));
       const tag = tagOf(result.operation);
       const entry = tag && !cleared.has(tag.id) ? latest(tag.id) : undefined;
       if (!entry || !wentOut.has(entry)) return;
@@ -660,6 +672,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     if (answered) {
       entry.outcome = answered;
       early.delete(tag.id);
+      if (earlyFromServer.delete(tag.id)) (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}sent by the server's render`;
     }
     byId.set(tag.id, entry);
     if (operation.kind === 'query') keyOf.set(entry, operation.key);
@@ -692,6 +705,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const id of byId.keys()) cleared.add(id);
       byId.clear();
       early.clear();
+      earlyFromServer.clear();
       partLines.splice(0);
     } },
     stop: { value: () => {
