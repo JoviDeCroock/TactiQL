@@ -115,3 +115,28 @@ export function IsArrayUnknown() {
   const todos: unknown = startQuery().todos({ limit: 2 });
   return Array.isArray(todos) ? todos.map((todo) => String(todo.text)) : [];
 }
+
+// Any at or below a member of an object type the data is put in: the member it sits under says any.
+type Tree = { children: Tree[]; value: any };
+export function BoxItems() {
+  const box: { items: readonly any[] } = { items: startQuery().todos({ limit: 2 }) };
+  return box.items.map((todo) => String(todo.text));
+}
+export function BoxArgument() {
+  const box = identity<{ items: readonly any[] }>({ items: startQuery().todos({ limit: 2 }) });
+  return box.items.map((todo) => String(todo.text));
+}
+export function NestedArgument() {
+  const nested = identity<{ a: { b: any } }>({ a: { b: startQuery().todos({ limit: 2 }) } });
+  return nested.a.b.map((todo: { text: string }) => todo.text);
+}
+export function TreeArgument() {
+  const tree = identity<Tree>({ children: [], value: startQuery().todos({ limit: 2 }) });
+  return tree.value.map((todo: { text: string }) => todo.text);
+}
+// Read by name through an index signature: TACTIQL1013 alone, not TACTIQL1160 too.
+export function IndexArgument() {
+  const [first] = startQuery().todos({ limit: 2 });
+  const record = identity<{ [key: string]: any }>(first!);
+  return [String(record.text)];
+}

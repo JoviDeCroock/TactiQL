@@ -28788,7 +28788,7 @@ export class ModuleAnalysis {
     // A list of anything (`useEffect(..., [feed])`'s dependencies) reads only identities; a list of `any` in sight
     // (`const steps: readonly any[] = todo.steps`) is read untyped (TACTIQL1160).
     if (this.isLooseList(expected)) {
-      if (unseen === undefined && this.anyStands(expected) && this.carriedAt(expression).length && !this.quietPlace(expression)) this.anyInside(expression);
+      if (unseen === undefined && this.anyStands(expected, this.typeAt(expression)) && this.carriedAt(expression).length && !this.quietPlace(expression)) this.anyInside(expression);
       return;
     }
     if (this.carriedAt(expression).length) {
@@ -29021,19 +29021,46 @@ export class ModuleAnalysis {
   /** Types that give no typed reads: nothing needs to be selected for them. */
   /** A list of loosely typed items (`readonly unknown[]`, a hook's dependency list): nothing in it can be read either. */
   /**
-   * Whether `any` stands in a type at the place of what is put there, or below it through lists, tuples and type arguments
-   * (`readonly any[]`, `[any]`, `Promise<any>`, `Map<string, any>`; an alias is the type it names). What is read of schema
-   * data through it is read untyped (TACTIQL1160). `unknown` is not: it is read only after a narrowing or a cast, the place then.
+   * Whether `any` stands in a type at the place of what is put there, or below it through lists, tuples, type arguments
+   * and the members of an object type (`readonly any[]`, `[any]`, `Promise<any>`, `Map<string, any>`, `{ items: any[] }`;
+   * an alias is the type it names). What is read of schema data through it is read untyped (TACTIQL1160). `unknown` is not:
+   * it is read only after a narrowing or a cast, the place then.
+   *
+   * Members are the data's places only in an object type of the project: not those of a library type (Promise's `then`,
+   * an array's methods: their type arguments and elements are followed instead) or of the generated module (a scalar
+   * typed `any` is what the schema says), not a method or a member typed as a function (what it is given is another
+   * place, followed where it is called), and not an index signature (`{ [k: string]: any }` reads by name: TACTIQL1013).
+   * Given `source`, the type of what is put there, only the members it has and holds schema data in are followed (a
+   * scalar under `any` loses no field; a member the data does not have holds none of it).
    */
-  private anyStands(type: Sync.Type, depth = 0): boolean {
-    const { TypeFlags, ObjectFlags } = this.host.backend.sync;
+  private anyStands(type: Sync.Type, source?: Sync.Type, seen = new Set<Sync.Type>(), depth = 0): boolean {
+    const { TypeFlags, ObjectFlags, SymbolFlags, SignatureKind, IndexKind } = this.host.backend.sync;
     if (type.flags & TypeFlags.Any) return true;
-    if (depth > 4) return false;
+    if (depth > 6 || seen.has(type)) return false;
+    seen.add(type);
     if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
-      return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.anyStands(member, depth + 1));
+      return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.anyStands(member, source, seen, depth + 1));
     }
-    return !!(type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) &&
-      this.dataArguments(type).some((argument) => this.anyStands(argument, depth + 1));
+    if (!(type.flags & TypeFlags.Object)) return false;
+    const flags = (type as Sync.ObjectType).objectFlags;
+    if (flags & ObjectFlags.Reference) {
+      const list = this.facts.isList(type);
+      const item = list && source ? this.checker.getIndexTypeOfType(this.withoutNullish(source), IndexKind.Number) : undefined;
+      if (this.dataArguments(type).some((argument) => this.anyStands(argument, item, seen, depth + 1))) return true;
+      if (list) return false;
+    }
+    const declarations = type.getSymbol()?.declarations ?? [];
+    if (!(flags & ObjectFlags.Mapped) && declarations.some((declaration) => isExternalPath(declaration.path) || declaration.path === this.host.generatedPath)) return false;
+    const properties = this.checker.getPropertiesOfType(type).filter((property) => !(property.flags & SymbolFlags.Method));
+    const types = this.facts.typesOfSymbols(properties);
+    return properties.some((property, index) => {
+      const at = types[index]!;
+      if (this.checker.getSignaturesOfType(this.withoutNullish(at), SignatureKind.Call).length) return false;
+      if (!source) return this.anyStands(at, undefined, seen, depth + 1);
+      const own = this.facts.propertySymbol(this.withoutNullish(source), property.name);
+      const below = own && this.facts.typesOfSymbols([own])[0];
+      return !!below && this.holdsDeep(below, 0) && this.anyStands(at, below, seen, depth + 1);
+    });
   }
 
   /**
@@ -29625,7 +29652,10 @@ export class ModuleAnalysis {
       if (!args.length) continue;
       const callee = this.skipOuter(call.expression);
       if (call.typeArguments?.some((argument) => this.anyStands(this.typeAt(argument)))) {
-        const input = args.map(holding).find(Boolean);
+        // An argument holding schema data whose own type the type arguments write with any at or below where it holds it
+        // (`useState<{ todo: Todo; extra: any }>({ todo, extra: 1 })` keeps no data under any).
+        const under = args.find((argument) => !!holding(argument) && call.typeArguments!.some((written) => this.anyStands(this.typeAt(written), this.typeAt(argument))));
+        const input = under && holding(under);
         if (!input || covered(call)) continue;
         const written = call.typeArguments.map((argument) => this.text(argument)).join(', ');
         this.report('error', codes.typedAny, call,
