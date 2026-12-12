@@ -1305,15 +1305,33 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
   // What a `<Later>`'s retry sends changed: a part asked another way, or a retry operation that
   // came or went with its part (persisted with the query). A part that came or went and whose
   // retry asks the whole query sends nothing new: its `later` change says it.
-  const retriesBefore = new Map((before.retries ?? []).map((line) => [retryLabel(line), line]));
-  const retriesAfter = new Set((after.retries ?? []).map(retryLabel));
-  for (const line of after.retries ?? []) {
-    const was = retriesBefore.get(retryLabel(line));
-    if (was === line || (!was && !retriedAlone(line))) continue;
-    changes.push({ kind: 'retry', retries: [line], ...(was ? { before: was } : {}) });
+  // One label can be at several places (a part rendered under two objects), each with its own
+  // line: a label's lines are compared as a whole, and only the ones the other side lacks differ.
+  const byLabel = (lines: readonly string[]) => {
+    const out = new Map<string, string[]>();
+    for (const line of lines) out.set(retryLabel(line), [...(out.get(retryLabel(line)) ?? []), line]);
+    return out;
+  };
+  const retriesBefore = byLabel(before.retries ?? []);
+  const retriesAfter = byLabel(after.retries ?? []);
+  for (const [label, lines] of retriesAfter) {
+    const was = [...(retriesBefore.get(label) ?? [])];
+    const added = lines.filter((line) => {
+      const at = was.indexOf(line);
+      if (at >= 0) was.splice(at, 1);
+      return at < 0;
+    });
+    for (const line of added) {
+      const previous = was.shift() ?? retriesBefore.get(label)?.[0];
+      if (!previous && !retriedAlone(line)) continue;
+      changes.push({ kind: 'retry', retries: [line], ...(previous ? { before: previous } : {}) });
+    }
+    // A place of the label that went, whose part was retried alone: its retry operation went with it.
+    for (const gone of was.filter(retriedAlone)) changes.push({ kind: 'retry', retries: [`<Later> ${label}: no part now`], before: gone });
   }
-  for (const [label, was] of retriesBefore) {
-    if (!retriesAfter.has(label) && retriedAlone(was)) changes.push({ kind: 'retry', retries: [`<Later> ${label}: no part now`], before: was });
+  for (const [label, lines] of retriesBefore) {
+    const was = lines.find(retriedAlone);
+    if (!retriesAfter.has(label) && was) changes.push({ kind: 'retry', retries: [`<Later> ${label}: no part now`], before: was });
   }
   const was = outcome(before.after);
   const is = outcome(after.after);
