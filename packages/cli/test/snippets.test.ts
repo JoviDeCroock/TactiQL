@@ -193,7 +193,8 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
 function printDocuments(dir: string, sources: string[]) {
   const print = JSON.parse(run(dir, process.execPath, bin, 'print', ...sources, '--json').stdout);
   const printed = new Map<string, string>();
-  for (const operation of print.operations) for (const [name, text] of definitions(operation.document)) printed.set(name, text);
+  // A feed read again by its parent's path is listed with `sent: false` and has no document.
+  for (const operation of print.operations) if (operation.document) for (const [name, text] of definitions(operation.document)) printed.set(name, text);
   // A fragment as its operations send it (what callbacks read merged in), or as written when none includes it.
   for (const fragment of print.fragments) {
     for (const [name, text] of definitions(fragment.sent[0]?.document ?? fragment.document)) printed.set(name, text);

@@ -277,6 +277,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     ]);
     expect(flat(shared.document).match(/@defer/g)).toHaveLength(1);
     expect(result.code).toContain('$parts={[{ label: "shared_SlowRow_Comments", of: todo, has: [["comments_253c1bf9","*","body"],["comments_253c1bf9","*","id"]] }]}');
+    // nogql diff takes the label's three retry lines (two by a todo, one in each item) as one list:
+    // the snapshot against itself is no change, and one place asked another way is one.
+    const text = renderSnapshot(snapshotOf(compiler, [shared]));
+    expect(diffSnapshots(parseSnapshot(text), parseSnapshot(text)).operations).toEqual([]);
+    const inList = '# <Later> shared_SlowRow_Comments: a retry asks the whole query: the part is in each item of todos\n';
+    expect(text).toContain(inList);
+    const moved = text.replace(inList, '# <Later> shared_SlowRow_Comments: a retry asks the whole query: the part cannot be asked alone\n');
+    expect(diffSnapshots(parseSnapshot(text), parseSnapshot(moved)).operations.flatMap(({ changes }) => changes)).toEqual([{
+      kind: 'retry',
+      retries: ['<Later> shared_SlowRow_Comments: a retry asks the whole query: the part cannot be asked alone'],
+      before: '<Later> shared_SlowRow_Comments: a retry asks the whole query: the part is in each item of todos',
+    }]);
   });
 
   it('what pending and fallback render comes with the first part; a pending inside another <Later> with its part (QA10 #7)', () => {

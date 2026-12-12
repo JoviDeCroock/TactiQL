@@ -64,16 +64,14 @@ describe('key fields and typenames', () => {
     `);
   });
 
-  it('adds id to inline fragments only when the enclosing type does not have it', () => {
+  it('adds id to inline fragments only when the enclosing type does not have it; a fragment that would only repeat its key is left out', () => {
+    // describeNode reads node.id of a Comment: the Node's own `id` fetches it, and the artifact still lists Comment (typenames, reads).
+    expect(operations('abstract.ts').find((operation) => operation.name === 'abstract_describeNodeQuery')!.typenames).toEqual(['Comment', 'Todo', 'User']);
     expect(operations('abstract.ts').map((operation) => operation.document).join('\n')).toMatchInlineSnapshot(`
       "query abstract_describeNodeQuery($id: ID!) {
         node_ddac779b: node(id: $id) {
           __typename
           id
-          ... on Comment {
-            __typename
-            id
-          }
           ... on Todo {
             __typename
             text

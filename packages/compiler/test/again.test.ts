@@ -39,7 +39,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(result.diagnostics).toEqual([]);
     expect(documents('details')).toMatchObject({
       details_DetailsQuery:
-        'query details_DetailsQuery($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename id ... on Todo { __typename author { __typename id name } id } } }',
+        'query details_DetailsQuery($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename id ... on Todo { __typename author { __typename id name } } } }',
       // Reads of todo itself stay in the parent's fragment.
       details_PageQuery: 'query details_PageQuery($id: ID!) { todo_ddac779b: todo(id: $id) { __typename id ...details_Details_todo } } fragment details_Details_todo on Todo { __typename id text }',
     });
@@ -70,14 +70,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(messages[3]).toEqual(['given-object', expect.stringContaining('Pass schema data Picked was given')]);
     // startQuery(more.author): the first answer's object, asked again once it is in.
     expect(documents('refused').refused_TwiceQuery2).toBe(
-      'query refused_TwiceQuery2($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename id ... on User { __typename id name } } }');
+      'query refused_TwiceQuery2($id: ID!, $keyed: Boolean!) { node_ddac779b: node(id: $id) @include(if: $keyed) { __typename id ... on User { __typename name } } }');
   });
 
   it('a component per row reads its item again; rows of a feed too', () => {
     expect(noted('feed').filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
     expect(documents('feed')).toMatchObject({
       feed_Feed_feedPagesQuery: expect.stringContaining('node { __typename id text ...feed_Author_todo } } pageInfo'),
-      feed_AuthorQuery: expect.stringContaining('node_ddac779b: node(id: $id) @include(if: $keyed) { __typename id ... on Todo { __typename author { __typename id name } id } }'),
+      feed_AuthorQuery: expect.stringContaining('node_ddac779b: node(id: $id) @include(if: $keyed) { __typename id ... on Todo { __typename author { __typename id name } } }'),
     });
   });
 

@@ -17,7 +17,7 @@ const requests: [operation: string, variables: Record<string, unknown>][] = [
 ];
 
 const printed = JSON.parse(execFileSync('pnpm', ['exec', 'nogql', 'print', '--json'], { encoding: 'utf8' })) as {
-  operations: { name: string; document: string }[];
+  operations: { name: string; document?: string }[];
 };
 const documents = new Map(printed.operations.map((operation) => [operation.name, operation.document]));
 
