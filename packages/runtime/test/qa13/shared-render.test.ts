@@ -10,6 +10,7 @@ import { createDeferServer, gate } from '../incremental.ts';
 const scope: { now?: { kind: 'request' | 'private' | 'prerender' | 'cache' } } = {};
 vi.mock('@nogql/runtime/request', () => ({
   currentRender: () => scope.now,
+  requestSignal: () => undefined,
   rendersInStream: false,
   afterResponse: () => false,
 }));

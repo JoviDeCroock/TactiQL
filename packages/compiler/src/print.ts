@@ -110,6 +110,32 @@ function withKeyFragments(set: SelectionSet, options: SetOptions): Map<string, S
 }
 
 /**
+ * An inline fragment's set without the fields its enclosing set selects the same way: a field
+ * without a selection under the same response key, with the same arguments and `@include`. The
+ * enclosing set fetches it for every type it can be, so the fragment adds nothing by writing it
+ * again (`... on Bot { __typename id }` where a `Node` selects `__typename id`, for each of 300
+ * types). A field with a selection stays: what it selects below may differ by type.
+ */
+function withoutRepeats(inline: SelectionSet, fields: ReadonlyMap<string, FieldNode>): SelectionSet {
+  let own: Map<string, FieldNode> | undefined;
+  for (const [key, field] of inline.fields) {
+    const same = fields.get(key);
+    if (field.set || !same || same.set || same.name !== field.name || same.include !== field.include) continue;
+    if (printArguments(same.args) !== printArguments(field.args)) continue;
+    (own ??= new Map(inline.fields)).delete(key);
+  }
+  return own ? { ...inline, fields: own } : inline;
+}
+
+/**
+ * Whether inline fragments print the fields they repeat (`NOGQL_PRINT_REPEATS=1`): the documents
+ * as they were, which the test that every document fetches what it did compares against.
+ */
+function printRepeats(): boolean {
+  return typeof process === 'object' && process.env.NOGQL_PRINT_REPEATS === '1';
+}
+
+/**
  * Prints selections in a canonical order (fields, inline fragments, then spreads, each
  * sorted) so that the same set of reads always produces the same document and hash,
  * no matter in which order the code reads them.
@@ -145,19 +171,18 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
     lines.push(line);
   }
 
+  // A set that prints `__typename` (every set below the root) leaves out of its inline fragments the fields they only repeat.
+  const typenamed = options.typename || fields.has('__typename');
   for (const [type, inline] of byKey(withKeyFragments(set, options))) {
     if (isEmpty(inline)) continue;
     // An inline fragment inherits the key fields its enclosing set selects; at an
     // operation's root there are none to add. `__typename` too, as urql adds it to every
     // selection set below the root: its formatting then leaves the document as it is.
-    const inner = printSelections(inline, indent + '  ', {
-      typename: true,
-      include: options.include,
-      inline: true,
-      keys: options.keys && keys,
-      print: options.print,
-    });
-    lines.push(`${indent}... on ${type} {\n${inner}\n${indent}}`);
+    const inner: SetOptions = { typename: true, include: options.include, inline: true, keys: options.keys && keys, print: options.print };
+    const own = typenamed && !printRepeats() ? withoutRepeats(inline, fields) : inline;
+    // A fragment left with nothing to select but `__typename` is not printed; one whose type's key fields the set lacks still is.
+    if (isEmpty(own) && !withKeys(own, inner).fields.size) continue;
+    lines.push(`${indent}... on ${type} {\n${printSelections(own, indent + '  ', inner)}\n${indent}}`);
   }
 
   for (const [, spread] of byKey(set.spreads)) {

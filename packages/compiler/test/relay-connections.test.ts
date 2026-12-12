@@ -34,7 +34,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     // The insert (twice: query data, a literal) and the remove name the same list, through `?.nodes` / `?.edges`.
     const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
     expect(code!.split(`{ insert: { into: ${list}, value: `).length - 1).toBe(2);
-    expect(code).toContain(`{ insert: { into: ${list}, value: label } }`);
+    // Query data as the value: the server's object already (existing), which no result has to replace.
+    expect(code).toContain(`{ insert: { into: ${list}, value: label, existing: true } }`);
     expect(code).toContain(`{ remove: { from: ${list}, value: label } }`);
     expect(code).not.toContain('?.nodes, value');
     expect(code).not.toContain('?.edges, value');
@@ -53,9 +54,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
   it('asks the list a page reads the count of beside its rows whatever refetch says (NOGQL1363), and prints why', () => {
     const { diagnostics, operations } = transform('LabelsCounted');
     expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
-      'NOGQL1363[leave-refetch] 21', 'NOGQL1360[return-object] 28', 'NOGQL1363[leave-refetch] 28',
+      'NOGQL1363[leave-refetch] 21', 'NOGQL1363[leave-refetch] 28',
     ]);
-    expect(diagnostics[2]!.message).toBe(
+    expect(diagnostics[1]!.message).toBe(
       'addLabelsToLabelable() inserts into issue.labels({ first: 5 })?.edges with refetch: false, but LabelsCountedQuery (LabelsCounted.tsx:16) reads ' +
         "LabelConnection.totalCount beside its rows, which the inserted row changes and the client cannot write (it shows the server's totalCount until " +
         'the server answers): the list is asked again once the mutation succeeds, whatever refetch says. Leave refetch: false out (it asks the same), ' +
@@ -71,6 +72,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
       '# after addLabelsToLabelable: refetch: false, so no query is asked again but where the list the call inserts into is asked:',
       `#   Issue.labels: asked again: ${why} (NOGQL1363)`,
     ]);
+    // The insert's list is a connection with arguments (labels(first: 5)), held through its edges: print names the query that holds it.
+    expect(mutationAsks(insert, operations.filter((operation) => operation.kind === 'query'))).toEqual([{
+      query: 'LabelsCountedQuery', asked: 'may', why: ['inserts into Issue.labels (when it holds the Issue the call inserts into)'],
+    }]);
     // With refetch: false only the list the remove takes from is asked: where the query holds the issue.
     const queries = operations.filter((operation) => operation.kind === 'query');
     expect(mutationAsks(remove, queries)).toEqual([{
@@ -82,12 +87,87 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     ]);
   });
 
+  it('takes query data as the value for the server\'s object: refetch: false holds whatever the mutation returns (no NOGQL1360)', () => {
+    const { diagnostics, code, operations } = transform('LabelsQuiet');
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain('value: label, existing: true }, refetch: false');
+    const insert = operations.find((operation) => operation.name === 'LabelsQuiet_addLabelsToLabelableMutation') as LinkedOperation;
+    expect(insert.insertsInto).toEqual([{ list: 'Issue.labels', type: 'Label', quiet: expect.any(String) }]);
+    expect(mutationAsks(insert, operations.filter((operation) => operation.kind === 'query')).filter((ask) => ask.asked !== 'no')).toEqual([]);
+  });
+
+  it('follows a const that holds the list, or the nodes a destructuring took of the connection, to its read', () => {
+    const { diagnostics, code } = transform('LabelsLocal');
+    expect(diagnostics).toEqual([]);
+    const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
+    expect(code).toContain(`{ insert: { into: ${list}, value: label, existing: true } }`);
+    expect(code).toContain(`{ remove: { from: ${list}, value: label } }`);
+    // The declarations stay reads of the page's query.
+    expect(code).toContain('const labels = issue.labels_d9e13e3d?.nodes ?? [];');
+    expect(code).toContain('const { nodes } = issue.labels_d9e13e3d ?? { nodes: [] };');
+  });
+
+  it('refuses a let, a parameter, a read on no name and arguments that are not literals, naming the declaration', () => {
+    const { diagnostics } = transform('LabelsLocalErrors');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}: ${diagnostic.message}`)).toEqual([
+      'NOGQL1127[derived] 17: "list" is not a list the compiler can follow, so addLabelsToLabelable() cannot insert into it: "list" is a parameter ' +
+        '(line 16, "list: readonly (Label | null)[]"): which list it is depends on each caller. Write the list\'s read at the option itself, in the ' +
+        'function that reads it (like into: issue.labels({ first: 10 })?.nodes).',
+      'NOGQL1127[derived] 23: "shown" is not a list the compiler can follow, so addLabelsToLabelable() cannot insert into it: "shown" is declared with ' +
+        'let or var (line 12, "let shown = issue.labels({ first: 10 })?.nodes ?? []"), and assigned again at line 13: it can hold another list by the ' +
+        'time the call runs. Write the read at the option itself (into: issue.labels({ first: 10 })?.nodes), or declare "shown" with const, assigned the list\'s read once.',
+      'NOGQL1127[derived] 24: "deep" holds repository?.issue({ number: 1 })?.labels({ first: 10 })?.nodes (line 14, "const deep = repository?.issue({ ' +
+        'number: 1 })?.labels({ f..."), but "repository?.issue({ number: 1 })", the object "labels" is read on there, is no name the call can use again, ' +
+        'so addLabelsToLabelable() cannot insert into it. Write the read at the option itself (into: repository?.issue({ number: 1 })?.labels({ first: 10 })?.nodes).',
+      'NOGQL1127[derived] 25: "sized" holds issue.labels({ first })?.nodes (line 15, "const sized = issue.labels({ first })?.nodes ?? []"), but the ' +
+        'arguments of "labels" there are not literals or constants, so addLabelsToLabelable() cannot insert into it. Write the read at the option itself (into: issue.labels({ first })?.nodes).',
+    ]);
+  });
+
+  it('puts each event into the list, takes each out of that list alone, and warns where a page reads the count beside the rows (NOGQL1364)', () => {
+    const live = transform('LabelsLive');
+    expect(live.diagnostics).toEqual([]);
+    const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
+    expect(live.code).toContain(`{ insert: { into: ${list}, at: 'end' } }`);
+    expect(live.code).toContain(`{ remove: { from: ${list} } }`);
+    const removes = live.operations.find((operation) => operation.name === 'LabelsLive_IssueLabelsLive_labelRemovedSubscription') as LinkedOperation;
+    expect(removes.removesFromLists).toEqual([{ list: 'Issue.labels', type: 'Label' }]);
+    // The count stays the one from before the events: named, with the two ways out; refetch: ['Label'] asks it on each event.
+    expect(found('LabelsLiveCounted')).toEqual(['NOGQL1364[refetch-each-event] warning 14', 'NOGQL1364[refetch-each-event] warning 15']);
+    expect(transform('LabelsLiveCounted').diagnostics[0]!.message).toBe(
+      "labelAdded() puts each event's object into issue.labels({ first: 20 })?.nodes, but LabelsLiveCounted_CountedLabels_issue (LabelsLiveCounted.tsx:19) " +
+        'reads LabelConnection.totalCount beside its rows, which each event changes and the client cannot write: an event asks nothing again, so the page ' +
+        'shows the totalCount from before the events until the list is next asked (a refetch, a poll, new variables). Refetch the list on each event ' +
+        "(refetch: ['Label']), or read totalCount where no list the events change shows it.",
+    );
+  });
+
   it('refuses an insert into the edges of a connection whose edges have a field of their own, and says what works', () => {
     expect(found('Stargazers')).toEqual(['NOGQL1129[edge] error 14']);
     expect(transform('Stargazers').diagnostics[0]!.message).toBe(
       'StargazersQuery (Stargazers.tsx:13) reads "starredAt" on each edge of repository.stargazers({ first: 5 }).edges, which the insert of addStar() has no value for: ' +
-        "it writes the edge's node, and the rest of an edge (StargazerEdge.starredAt) is the server's. The row cannot show until the server answers. " +
-        'Leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.',
+        "it writes the edge's node, and the rest of an edge (StargazerEdge.starredAt) is not in the value. The row cannot show until the server answers. " +
+        "Give the edge's fields with the insert (insert: { into, value, edge: { starredAt: … } }), or leave insert out: the list is asked again once the " +
+        'mutation succeeds, and shows the row with its edge as the server has it.',
+    );
+  });
+
+  it('takes the fields of an edge\'s own from insert.edge, checked against those the list\'s edges are read with', () => {
+    const { diagnostics, code } = transform('StargazersEdge');
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain("value: viewer, existing: true, edge: { starredAt: '2026-12-12T09:00:00Z' } }");
+    // By line: the edge left without a field is found once the project is linked, after the others.
+    const errors = [...transform('StargazersEdgeErrors').diagnostics].sort((a, b) => a.line - b.line);
+    expect(errors.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
+      'NOGQL1129[edge] 13', 'NOGQL1129[edge] 14', 'NOGQL1129[literal] 15',
+    ]);
+    expect(errors[0]!.message).toBe(
+      'StargazersQuery (Stargazers.tsx:13) reads "starredAt" on each edge of repository.stargazers({ first: 5 }).edges, which insert.edge of addStar() ({}) ' +
+        'does not give: the row cannot show until the server answers. Add "starredAt" to edge (edge: { starredAt: … }).',
+    );
+    expect(errors[1]!.message).toBe(
+      'insert.edge of addStar() gives "cursor", which the edge has already: its node is the value, and its cursor is its neighbour\'s until the server ' +
+        "answers. Leave them out of edge: it gives the fields of the edge's own (starredAt).",
     );
   });
 

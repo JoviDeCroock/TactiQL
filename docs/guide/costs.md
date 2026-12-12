@@ -71,12 +71,13 @@ query TodoPanelQuery($id: ID!) { todo_ddac779b: todo(id: $id) { comments_6b375b7
 query TodoChooserQuery { todos_7c969688: todos(limit: 50) { id text } }
 ```
 
-With `mutationResults: 'shared'` (the default) a read on one screen changes a mutation's
-response and its persisted id; `nogql diff` names the read:
+With `mutationResults: 'shared'` (the default) a read on a screen the mutation's result
+leaves alone (one that holds the object by its key) changes the mutation's response and its
+persisted id; `nogql diff` names the read:
 
 ```
 Add_addTodoMutation (mutation)   src/Add.tsx:5
-  + done   in the response: src/List.tsx:5 reads Todo.done (mutationResults: 'shared')
+  + done   in the response: src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')
   persisted id  54dfb0e75906 → abb70a4d1f63
 ```
 
@@ -260,7 +261,9 @@ name), through `Object.values`/`Object.entries`, `filter`, `slice`, `find`, a sp
 list, mapped out (`todoColumns.map((column) => column.cell)`), or handed to a function of the
 project that calls it. A call with data of a function the compiler cannot follow to every
 function it may be is NOGQL1055, never a call of the first one: a function a call returns, one a
-`Map` holds, `.call`/`.apply`, a callback a function of the project calls with the items.
+`Map` holds, a callback a function of the project calls with the items. A function of the project
+run through `.call()`, `.apply()` with a list written out, or `.bind()` whose result is only called
+is followed as the call it is; data handed as `this` is NOGQL1055.
 
 ### Assumptions
 

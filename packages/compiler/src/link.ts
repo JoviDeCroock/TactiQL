@@ -1558,8 +1558,11 @@ class OperationLink {
    * arguments that other queries of the project select on its type (an object field with
    * its key fields only). Fields added are noted for `nogql print`. Returns whether any was.
    *
-   * An interface or union is selected per type it can be (`... on Todo { id text }`): the
-   * key fields of each, and what queries select on each. A field two of those types return
+   * An interface or union is selected per type it can be: the key fields of each where the
+   * interface does not have them (`... on Bot { id }`), and what queries select only on the
+   * types the code narrowed to (`... on Todo { id text }`). Which fields are what queries
+   * select is the host's to say (`sharedFields`): with urql's document cache, those that
+   * leave a query alone after the mutation (see `Compiler.link`). A field two of those types return
    * differently (`Todo.author: User`, `Comment.author: User!`) cannot be selected under one
    * name, which GraphQL rejects: it is left out where it would be added, for every type, and
    * a field the caller reads itself always stays.
@@ -1585,6 +1588,10 @@ class OperationLink {
       const type = schema.getType(name);
       return isObjectType(type) ? type : undefined;
     };
+    // The types the code narrowed to at an interface or union: what it wrote `... on Todo` for.
+    // Only those carry what other queries read (see below); the rest get their keys.
+    const narrowed = new Set<SelectionSet>();
+    for (const field of root.fields.values()) if (field.set) walkSelectionSets(field.set, (set) => { for (const inline of set.inline.values()) narrowed.add(inline); });
     /** An interface or union set: a set per type it can be that has key fields, with those the set does not select. */
     const concrete = (set: SelectionSet) => {
       const type = schema.getType(set.type);
@@ -1595,7 +1602,7 @@ class OperationLink {
         if (!keys.length) continue;
         let inline = set.inline.get(possible.name);
         const missing = keys.filter((key) => !inherited.includes(key) && !inline?.fields.has(key));
-        if (!inline && !missing.length && !shared) continue;
+        if (!inline && !missing.length) continue;
         if (!inline) set.inline.set(possible.name, (inline = createSelectionSet(possible.name)));
         for (const key of missing) add(inline, key, undefined, 'selected for the cache');
       }
@@ -1635,7 +1642,9 @@ class OperationLink {
     for (const set of sets) {
       if (!keysOf(set.type).length) continue;
       const type = schema.getType(set.type);
-      if (!isObjectType(type) && !isInterfaceType(type)) continue;
+      // At an interface or union, only the types the code narrowed to: the document does not
+      // depend on what every screen reads of every type a `Node` can be.
+      if (!isObjectType(type) || (parents.has(set) && !narrowed.has(set))) continue;
       const fields = type.getFields();
       const names = new Set(readsOf(set.type));
       // What queries select on an interface the object implements is selected on it too.

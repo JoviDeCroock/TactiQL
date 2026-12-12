@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 import { useDeferredValue as defer, useMemo as remember, useState as keep } from './hooks';
 
-// A hook imported under another name is still the hook: state is not traced.
+// A hook imported under another name is still the hook: state given the query's data here is followed.
 export function AliasedState(show: boolean) {
   const q = startQuery();
   const [saved] = keep(q.todo({ id: '1' }));

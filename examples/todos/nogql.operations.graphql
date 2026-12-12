@@ -12,29 +12,19 @@ mutation AllTodos_deleteTodoMutation($id: ID!) {
 }
 # after this mutation: feeds_allTodosPagesQuery: asked again: when it holds the todo the call removes: Todo removed
 
-# AllTodos_onSubmit_addTodoMutation · mutation · src/AllTodos.tsx › AllTodos › onSubmit · id d43c5367f12b
+# AllTodos_onSubmit_addTodoMutation · mutation · src/AllTodos.tsx › AllTodos › onSubmit · id 9b912f50009a
 mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
-    #@ for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
-    author {  # for other queries
-      id  # key
-    }
-    #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos and 3 more
-    id  # key · for other queries
-    #@ for other queries (Todo.status): src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList and 1 more
-    status  # for other queries
-    #@ for other queries (Todo.text): src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos, src/TodoDetails.tsx › TodoDetails and 4 more
-    text  # for other queries
+    id  # key
   }
 }
-# after this mutation: SearchQuery: asked again: list of Todo, list of User
-# after this mutation: TeamQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Todo
+# after this mutation: SearchQuery: asked again: list of Todo
+# after this mutation: TeamQuery: asked again: list of Todo
 # after this mutation: TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Comment, Query, Todo
+# after this mutation: TodoListQuery: asked again: list of Todo
 # after this mutation: details_todoDetailsQuery: asked again: list of Todo
-# after this mutation: feeds_allTodosPagesQuery: asked again: unless its stableUnder names author, status, text: list of Todo, inserts into the feed, when the result names another User than it holds: link to User from Todo
+# after this mutation: feeds_allTodosPagesQuery: asked again: list of Todo, inserts into the feed
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
-# after this mutation: useViewerQuery: asked again: when the result names another User than it holds: link to User from Query
 
 # LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id 25386f605708
 subscription LatestTodo_todoAddedSubscription {
@@ -109,12 +99,11 @@ query TeamQuery {
   }
 }
 
-# TodoDetails_AuthorTodos_feedPagesQuery · query · src/TodoDetails.tsx › AuthorTodos · id 41a76332e02e
+# TodoDetails_AuthorTodos_feedPagesQuery · query · src/TodoDetails.tsx › AuthorTodos · id e688c05dd3b6
 query TodoDetails_AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   node(id: $id) {  # how TodoDetails_AuthorTodos_feedPagesQuery finds its entity
     id  # key
     ... on User {
-      id  # key · how TodoDetails_AuthorTodos_feedPagesQuery finds its entity
       #@ read at src/TodoDetails.tsx › AuthorTodos › feed
       todoPages(after: $after, first: 2) {
         #@ read at src/TodoDetails.tsx › AuthorTodos
@@ -227,22 +216,16 @@ mutation TodoList_markDoneMutation($ids: [ID!]!) {
 # after this mutation: details_todoDetailsQuery: asked again: patch writes Todo.status
 # after this mutation: feeds_allTodosPagesQuery: asked again: patch writes Todo.status
 
-# TodoList_onSubmit_addTodoMutation · mutation · src/TodoList.tsx › TodoList › onSubmit · id 246de2866b82
+# TodoList_onSubmit_addTodoMutation · mutation · src/TodoList.tsx › TodoList › onSubmit · id 631803f16733
 mutation TodoList_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
     #@ read at src/TodoList.tsx › TodoList › onSubmit
     author {
-      #@ for other queries (User.id): src/AllTodos.tsx › AllTodos › onSubmit, src/Search.tsx › Search, src/Team.tsx › Team and 4 more
-      id  # key · for other queries
+      id  # key
       #@ read at src/TodoList.tsx › TodoList › onSubmit
       name
-      #@ for other queries (User.status): src/Team.tsx › Team
-      status  # for other queries
     }
-    #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos and 3 more
-    id  # key · for other queries
-    #@ for other queries (Todo.status): src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList and 1 more
-    status  # for other queries
+    id  # key
     #@ read at src/TodoList.tsx › TodoList › onSubmit
     text
   }

@@ -56,7 +56,7 @@ describe('requestLog()', () => {
       await until(() => expect(log.map(lineOf)).toEqual(['query ViewerQuery (call)']));
       log.clear();
       await api.mutation(rename, 'rename', {}, { refetch: ['User'] });
-      await until(() => expect(log.sent).toEqual(['mutation rename', 'query ViewerQuery (mutation: rename) after 1']));
+      await until(() => expect(log.sent).toEqual(['mutation rename (call)', 'query ViewerQuery (mutation: rename) after 1']));
       expect(log.map((entry) => entry.id)).toEqual([1, 2]);
     } finally {
       stop();

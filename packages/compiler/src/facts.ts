@@ -1,4 +1,4 @@
-import type { Backend, Sync } from './backend.ts';
+import type { Ast, Backend, Sync } from './backend.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
 
@@ -38,6 +38,9 @@ export class TypeFacts {
   private readonly schema: SchemaModel;
   /** Canonical path key of the generated schema module. */
   private readonly generatedPath: string;
+  private declaredSignatures = new WeakMap<Ast.Node, Sync.Signature>();
+  private propertyTypes = new Map<string, Sync.Type | undefined>();
+  private propertySymbols = new Map<string, Sync.Symbol | undefined>();
   private callSignatures = new Map<number, readonly Sync.Signature[]>();
   private argumentsByType = new Map<number, readonly Sync.Type[]>();
   private childrenByType = new Map<number, readonly Sync.Type[]>();
@@ -46,7 +49,7 @@ export class TypeFacts {
   private carriedNames = new Map<number, readonly string[]>();
   private held = new Map<number, readonly Sync.Type[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
-  private lists = new Map<number, boolean>();
+  private arrays = new Map<number, boolean>();
   private symbolTypes = new WeakMap<Sync.Symbol, Sync.Type>();
   private parameterTypes = new Map<number, Map<number, Sync.Type>>();
   private aliases = new WeakMap<Sync.Symbol, Sync.Symbol>();
@@ -63,19 +66,101 @@ export class TypeFacts {
     this.generatedPath = generatedPath;
   }
 
+  /** The checker's array test is remote. Its tuple test reads a flag on the type. */
+  isArray(type: Sync.Type): boolean {
+    let array = this.arrays.get(type.id);
+    if (array === undefined) {
+      array = this.checker.isArrayType(type);
+      this.arrays.set(type.id, array);
+    }
+    return array;
+  }
+
   /**
    * Whether a type is an array or tuple type, also intersected with a function (a list
    * field whose arguments are optional, `$Field<readonly Comment[], ...>`).
    */
   isList(type: Sync.Type): boolean {
-    let list = this.lists.get(type.id);
-    if (list === undefined) {
-      list = type.flags & this.backend.sync.TypeFlags.Intersection
-        ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.isList(member))
-        : this.checker.isArrayType(type) || this.checker.isTupleType(type);
-      this.lists.set(type.id, list);
+    return type.flags & this.backend.sync.TypeFlags.Intersection
+      ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.isList(member))
+      : this.isArray(type) || this.checker.isTupleType(type);
+  }
+
+  /** A declaration has one signature in this snapshot. Instantiations still belong to individual calls. */
+  declaredSignature(node: Ast.Node): Sync.Signature {
+    let signature = this.declaredSignatures.get(node);
+    if (!signature) {
+      signature = this.checker.getSignatureFromDeclaration(node);
+      this.declaredSignatures.set(node, signature);
     }
-    return list;
+    return signature;
+  }
+
+  /** Ask about the instantiated receiver, including lookups that find no such property. */
+  propertyType(type: Sync.Type, name: string): Sync.Type | undefined {
+    const key = `${type.id}:${name}`;
+    if (!this.propertyTypes.has(key)) this.propertyTypes.set(key, this.checker.getTypeOfPropertyOfType(type, name));
+    return this.propertyTypes.get(key);
+  }
+
+  /**
+   * bindHeldCallbacks inspects every property of the parameter, including optional
+   * callbacks. Let the checker answer one round per step (property, union members,
+   * signatures, parameters) across all of them. The analysis still uses the normal
+   * lookups, including for constraints and intersections.
+   */
+  prefetchCallbacks(type: Sync.Type, properties: readonly Sync.Symbol[]): void {
+    if (properties.length < 2) return;
+    const missing = properties.filter(({ name }) => !this.propertyTypes.has(`${type.id}:${name}`));
+    if (missing.length < 2) return;
+    try {
+      this.api.batch(...missing.map(({ name }) => this.prefetchCallback(type, name)));
+    } catch {
+      // As with aliases, ask individually for any answers the batch did not supply.
+    }
+  }
+
+  private *prefetchCallback(type: Sync.Type, name: string) {
+    const property = yield* this.checker.getTypeOfPropertyOfType.gen(type, name);
+    this.propertyTypes.set(`${type.id}:${name}`, property);
+    if (!property) return;
+    const { TypeFlags, all } = this.backend.sync;
+    const members = property.flags & TypeFlags.Union ? yield* (property as Sync.UnionOrIntersectionType).getTypes.gen() : [property];
+    const objects = members.filter((member) => member.flags & TypeFlags.Object);
+    if (!objects.length) return;
+    const [signatures] = yield* all(
+      all(...objects.map((member) => member.getCallSignatures.gen())),
+      all(...objects.map((member) => member.getSymbol.gen())),
+    );
+    const missing = signatures.flat().flatMap((signature) => signature.parameters.flatMap((_, index) =>
+      this.parameterTypes.get(signature.id)?.has(index) ? [] : [{ signature, index }]));
+    if (!missing.length) return;
+    const parameters = yield* all(...missing.map(({ signature, index }) => this.checker.getParameterType.gen(signature, index)));
+    missing.forEach(({ signature, index }, i) => this.parametersOf(signature).set(index, parameters[i]!));
+  }
+
+  propertySymbol(type: Sync.Type, name: string): Sync.Symbol | undefined {
+    const key = `${type.id}:${name}`;
+    if (!this.propertySymbols.has(key)) this.propertySymbols.set(key, this.checker.getPropertyOfType(type, name));
+    return this.propertySymbols.get(key);
+  }
+
+  /**
+   * An object passed to a call may be schema data, a callback or a list. The checker
+   * API keeps symbols and call signatures on the type. Only isArrayType needs our cache.
+   */
+  prefetchInputs(inputs: readonly Sync.Type[]): void {
+    const objects = [...new Set(inputs)].filter((type) => type.flags & this.backend.sync.TypeFlags.Object);
+    if (!objects.length) return;
+    this.api.batch(
+      ...objects.map((type) => type.getSymbol.gen()),
+      ...objects.map((type) => type.getCallSignatures.gen()),
+      ...objects.filter((type) => !this.arrays.has(type.id)).map((type) => this.prefetchArray(type)),
+    );
+  }
+
+  private *prefetchArray(type: Sync.Type) {
+    this.arrays.set(type.id, yield* this.checker.isArrayType.gen(type));
   }
 
   /** Call signatures of a function type, or of each function in a union (`ReactNode | ((item: T) => ReactNode)`). */
@@ -99,9 +184,14 @@ export class TypeFacts {
     return symbols.map((symbol) => this.symbolTypes.get(symbol)!);
   }
 
-  parameterType(signature: Sync.Signature, index: number): Sync.Type {
+  private parametersOf(signature: Sync.Signature): Map<number, Sync.Type> {
     let parameters = this.parameterTypes.get(signature.id);
     if (!parameters) this.parameterTypes.set(signature.id, parameters = new Map());
+    return parameters;
+  }
+
+  parameterType(signature: Sync.Signature, index: number): Sync.Type {
+    const parameters = this.parametersOf(signature);
     let type = parameters.get(index);
     if (!type) {
       type = this.checker.getParameterType(signature, index);
@@ -328,10 +418,34 @@ export class TypeFacts {
       !declaration.path.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(declaration.path) && declaration.path !== this.generatedPath);
   }
 
-  private typeArguments(type: Sync.Type): readonly Sync.Type[] {
+  typeArguments(type: Sync.Type): readonly Sync.Type[] {
     let args = this.argumentsByType.get(type.id);
     if (!args) this.argumentsByType.set(type.id, (args = this.checker.getTypeArguments(type as Sync.TypeReference)));
     return args;
+  }
+
+  /** Each return summary asks what the result carries. Warm the checker's
+   * symbol and union caches together before the summaries follow their reads. */
+  prefetchReturns(types: readonly Sync.Type[]): void {
+    if (types.length < 2) return;
+    const { TypeFlags } = this.backend.sync;
+    const pending = [...new Set(types)].filter((type) => !this.directNames.has(type.id));
+    if (pending.length < 2) return;
+    try {
+      this.api.batch(
+        ...pending.filter((type) => type.flags & TypeFlags.Object).map((type) => type.getSymbol.gen()),
+        ...pending.filter((type) => type.flags & (TypeFlags.Union | TypeFlags.Intersection))
+          .map((type) => (type as Sync.UnionOrIntersectionType).getTypes.gen()),
+      );
+    } catch {
+      // direct asks for any missing symbols and members as it reaches them.
+    }
+  }
+
+  /** A record can hold data under named properties and index signatures. The
+   * checker caches both on the type, including an empty answer for either one. */
+  recordMembers(type: Sync.Type) {
+    return this.api.batch(type.getProperties.gen(), type.getIndexInfos.gen());
   }
 
   /** The next types in a search for schema data in containers. Only the immediate
@@ -345,8 +459,8 @@ export class TypeFacts {
     if (flags & ObjectFlags.Reference) children.push(...this.typeArguments(type));
     const lookInside = !(flags & ObjectFlags.Reference) || (!this.isList(type) && !!(flags & ObjectFlags.Anonymous));
     if (lookInside && !this.callSignaturesOf(type).length) {
-      for (const info of this.checker.getIndexInfosOfType(type)) children.push(info.valueType);
-      const properties = this.checker.getPropertiesOfType(type);
+      const [properties, indexes] = this.recordMembers(type);
+      for (const info of indexes) children.push(info.valueType);
       if (properties.length && properties.length <= 64) children.push(...this.typesOfSymbols(properties));
     }
     this.childrenByType.set(type.id, children);
@@ -363,9 +477,9 @@ export class TypeFacts {
     const known = this.held.get(type.id);
     if (known) return known;
     const out: Sync.Type[] = [];
-    const properties = this.checker.getPropertiesOfType(type);
+    const [properties, indexes] = this.recordMembers(type);
     const types: (Sync.Type | undefined)[] = properties.length ? [...this.typesOfSymbols(properties)] : [];
-    for (const info of this.checker.getIndexInfosOfType(type)) types.push(info.valueType);
+    for (const info of indexes) types.push(info.valueType);
     for (const member of types) {
       if (!member) continue;
       const signatures = this.checker.getSignaturesOfType(member, this.backend.sync.SignatureKind.Call);

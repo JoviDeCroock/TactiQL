@@ -3375,7 +3375,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       // A context made with createContext() at module level is followed (see context/): its reads go to its providers.
       '16:66 NOGQL1001',
     ]);
-    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`""selected" keeps a Todo across renders (useState), so where it is read the compiler cannot tell which query's data it holds, or whether that query has changed since. Keep the id instead (setSelected(todo.id)), and look the todo up in the query's current data: todos.find((todo) => todo.id === selectedId). It is read or set in 1 other place (listed as related), which this fixes too."`);
+    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`""selected" keeps a Todo across renders (useState), and "setSelected" is handed on at state.tsx:16:98 (\`setSelected\`), where what it sets is out of sight. State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "selected" is fetched like a read of that data. Set it only here, or keep the id instead (setSelected(todo.id)) and look the todo up in the query's current data: todos.find((todo) => todo.id === selectedId). It is read or set in 1 other place (listed as related), which this fixes too."`);
     expect(diagnostics.map((diagnostic) => /across renders \((use\w+)\)/.exec(diagnostic.message)?.[1])).toEqual([
       'useState',
       'useRef',
@@ -3628,6 +3628,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message('NOGQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
     // Pages kept in state point to startPages().
     expect(message('NOGQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
+    expect(message('NOGQL1001')).toContain('which is not data of a query the compiler follows here');
     // A feed passed whole to a component compiles: the child's reads are a fragment of the pages' query.
     expect(diagnostics.filter((diagnostic) => diagnostic.line >= 99)).toEqual([]);
   });
@@ -4151,14 +4152,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(code).toContain('insert: { into: { feed: feed, type: "Todo", edge: "TodoEdge" }');
     });
 
-    it('compiles remove: { from: feed, value } of a nested and a root feed as insert.into is, and reports a from that is not read where it is named', () => {
+    it('compiles remove: { from: feed, value } of a nested and a root feed as insert.into is, and a const that holds a list read from query data', () => {
       const { code, diagnostics, operations } = compiler.transform(file('executors/removeFrom.tsx'))!;
       expect(diagnostics).toEqual([]);
-      const errors = compiler.transform(file('executors/removeFromErrors.tsx'))!.diagnostics;
-      expect(errors.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([
-        // A list read from query data is named where it is read, as insert.into names it: a local that holds it is not followed.
-        'NOGQL1126 "todos" is not a list the compiler can find on screen, so deleteTodo() cannot remove from it: it is not read from query data where it is named, and no definition returns it as it is (a list made in the code, like feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). Name the list where it is read from query data (from: issue.labels({ first: 10 })), what startPages() returned (from: feed), or hide the object from every list: remove: value.',
-      ]);
+      // A const that holds a root list read from query data is followed to its read, as insert.into's is.
+      const local = compiler.transform(file('executors/removeFromErrors.tsx'))!;
+      expect(local.diagnostics).toEqual([]);
+      expect(local.code).toMatch(/remove: \{ from: \{ parent: null, key: "todos_\w+", type: "Todo" \}, value: todos\[index\]! \}/);
       expect(code!.match(/remove: \{ from: \{ feed: feed, type: "Todo", edge: "TodoEdge" \}/g)).toHaveLength(2);
       // The key fields of what is removed are selected where it is read.
       for (const name of ['removeFrom_UserTodosRemove_feedPagesQuery', 'removeFrom_RootTodosRemove_feedPagesQuery']) {
@@ -5122,7 +5122,7 @@ describe('schema module', () => {
     );
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, StreamOptions as $StreamOptions } from "@nogql/runtime";"
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, StreamOptions as $StreamOptions } from "@nogql/runtime";"
     `);
     expect(code).toContain('export const defineQuery');
     expect(code).toContain('export const connect');
@@ -5150,14 +5150,14 @@ describe('schema module', () => {
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
         /** Adds a todo. */
-        addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
-        clearCompleted(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<number | null>;
-        touch(args?: { id?: string | null }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo | null>;
+        addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Todo>;
+        clearCompleted(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<number | null>;
+        touch(args?: { id?: string | null }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Todo | null>;
       }
 
       /** What \`optimistic\` takes on a mutation that returns a scalar: objects that say their type. */
@@ -5216,11 +5216,11 @@ describe('schema module', () => {
     );
     expect(code.slice(code.indexOf('export interface $Mutation'), code.indexOf('/**\n * Returns the mutation executor'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
-        toggle(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
-        pin(args: { id: string }, options?: $MutationOptions<$OptimisticNode, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Node | null>;
-        rename(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<readonly Todo[]>;
-        log(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Log | null>;
-        count(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<number>;
+        toggle(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Todo>;
+        pin(args: { id: string }, options?: $MutationOptions<$OptimisticNode, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Node | null>;
+        rename(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<readonly Todo[]>;
+        log(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Log | null>;
+        count(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<number>;
       }
 
       /** What \`optimistic\` takes on a mutation that returns a scalar: objects that say their type. */
@@ -5258,7 +5258,7 @@ describe('schema module', () => {
       type Subscription { stringEnum: R }
     `);
     expect(code).toContain('export type R = \'RED\';');
-    expect(code).toContain('  promise(options?: $MutationOptions<$OptimisticPromise, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Promise>;');
+    expect(code).toContain('  promise(options?: $MutationOptions<$OptimisticPromise, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Promise>;');
     expect(code).toContain(
       '  stringEnum<$R>(reducer: (previous: $R | undefined, event: R | null) => $R, options?: $SubscriptionOptions<$Typename>): $R | undefined;',
     );

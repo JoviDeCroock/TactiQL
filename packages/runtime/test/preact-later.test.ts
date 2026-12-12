@@ -10,6 +10,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 
 const { Component, h, options, render } = await import('preact');
 const { Suspense, memo, lazy } = await import('preact/compat');
+const { useEffect, useLayoutEffect } = await import('preact/hooks');
 const bindings = await import('../src/preact.ts');
 
 class Boundary extends Component<{ children?: unknown }, { error: Error | undefined }> {
@@ -28,6 +29,7 @@ const view: View = {
   h: h as never,
   Suspense,
   Boundary,
+  effects: { useLayoutEffect: useLayoutEffect as never, useEffect: useEffect as never },
   render(tree) {
     container ??= window.document.createElement('div') as unknown as Element;
     render(tree as never, container);

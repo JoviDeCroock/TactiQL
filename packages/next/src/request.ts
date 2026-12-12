@@ -64,3 +64,27 @@ export function afterResponse(release: () => void): boolean {
     return false;
   }
 }
+
+/** The signal of each visitor's request, by Next.js's store for it (see `requestSignal`). */
+const signals = new WeakMap<object, AbortController>();
+
+/**
+ * The signal of the visitor's response this render belongs to (see `@nogql/runtime/request`):
+ * aborted once Next.js closed the response (a redirect or a not-found page answered early, the
+ * visitor left, or the last byte went out), which tears down the request's queries still open.
+ * Undefined where the render is no visitor's response (a prerender or a cache entry serves
+ * others), and in `after()`, which runs once the response closed: a query sent there would be
+ * torn down at once, so it runs to its end instead.
+ */
+export function requestSignal(): AbortSignal | undefined {
+  const store = workUnitAsyncStorage.getStore() as { type?: string; phase?: string } | undefined;
+  if (!store || store.type !== 'request' || store.phase === 'after') return undefined;
+  let controller = signals.get(store);
+  if (!controller) {
+    const made = new AbortController();
+    // Where Next.js runs no after() for the request, nothing would abort it: no signal then.
+    if (!afterResponse(() => made.abort(new Error('The response ended')))) return undefined;
+    signals.set(store, (controller = made));
+  }
+  return controller.signal.aborted ? undefined : controller.signal;
+}

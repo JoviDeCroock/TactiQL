@@ -65,7 +65,8 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   `todo.comments[0].body` ``), and fails the test where the fixture is first used, whatever the
   screen shows of the failed request (a part's fallback, a retry): the mock client throws it
   as an unhandled rejection, which Vitest reports with the test that was running. So does a
-  value of the wrong shape. A test of that failure takes it instead:
+  value of the wrong shape. A test of that failure passes `onFixtureError`, which gets each
+  such error in place of the rejection (the request still fails with it):
   `mockClient(fixture, { onFixtureError: (error) => ... })`.
 - A field with arguments is a plain value, which answers every argument, or a function of
   the arguments each request sends: `todoPages: ({ first, after }) => ...` answers page one
@@ -319,8 +320,9 @@ after?, outcome?, detail? }`, where:
 
 An entry means nogql started an operation, not that an HTTP request was sent. A cache may
 answer it, and a component that suspends starts its operation again as the render starts
-over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, and nogql's own
-read of the cache) or `failed` (no data, with errors or without: the call failed) once its
+over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, nogql's own
+read of the cache, and data a server's render sent: what `<Hydrate>` restores and what a streamed
+part's script brings, `detail` `sent by the server's render`, since this tab sent nothing for it) or `failed` (no data, with errors or without: the call failed) once its
 answer arrives, `cancelled` when urql let go of it, or of every request of its query and
 variables, before any answer (a request it sent was aborted; an exchange that sends it on
 regardless turns it into `network` once the answer comes), and `superseded` when it went to the network and its answer came after the
@@ -332,7 +334,7 @@ the log hears what the cache forwards and which request each network answer answ
 request the server sees has an entry in `log.sent` and every entry there is one (an
 operation sent again under an entry answered already, a hook subscribing again after a
 mutation emptied the cache, gets an entry of its own, `detail` `sent again`). Each line names its reason (`query TodoQuery (call)`, `query TodoQuery (call: preload)` for
-`api.preload`), but a mutation's, which is always the code's call (`mutation toggleTodo`).
+`api.preload`, `mutation toggleTodo (call)`).
 `log.lines` gives every entry as one line in a stable form, with `[cache]`,
 `[cancelled]` or `[superseded]` at the end of one that was no request, or whose answer did not show (both are properties: `log.lines()` throws);
 `log.clear()` forgets the entries so far (the next one is `id` 1), and `log.stop()` stops listening.
@@ -342,7 +344,7 @@ mutation emptied the cache, gets an entry of its own, `detail` `sent again`). Ea
 const log = requestLog(client);
 await mutation.deleteComment({ id }, { refetch: ['Comment'] });
 expect(log.sent).toEqual([
-  'mutation deleteComment',
+  'mutation deleteComment (call)',
   'query IssueQuery (mutation: deleteComment) after 1',
   'page IssueComments_feedPagesQuery (consistency: next parameter changed) after 2',
 ]);

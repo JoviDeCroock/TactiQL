@@ -106,7 +106,7 @@ export const EDITS = {
   utility: { file: join('f0', 'util0.ts'), from: 'slice(0, 80)', to: 'slice(0, 81)', what: 'a utility module: no document changes' },
   component: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.id}', what: 'a leaf component reads one more field, one its query already fetches for identity' },
   leaf: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: "{format0(text)} {todo.note({ locale: 'en' })}", what: "a leaf component reads a field with arguments: its page's query changes" },
-  sharedField: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.tags.join()}', what: "a leaf component reads a field no query selected: its page's query, and every mutation result of the type (mutationResults: 'shared')" },
+  sharedField: { file: join('f0', 'Item0.tsx'), from: '{format0(text)}', to: '{format0(text)} {todo.tags.join()}', what: "a leaf component reads a field no query selected: its page's query; with Graphcache every mutation result of the type too (mutationResults: 'shared')" },
   hook: { file: join('f0', 'use0.ts'), from: 'return startQuery().viewer;', to: 'return startQuery().viewer;\n  // edited', what: 'a module of hooks: no document changes' },
   widely: { file: join('shared', 'Label.tsx'), from: '{user.name}', to: '{user.name}{user.avatar({ size: 16 })}', what: 'a component every feature renders: every page query changes' },
   global: { file: 'jsx.d.ts', from: '', to: '\n// edited\n', what: 'a global declaration file: every module may change' },
@@ -120,15 +120,19 @@ export function applyEdit(root: string, edit: Edit): () => void {
   return () => writeFileSync(path, original);
 }
 
-/** Counts checker requests by method, through the transport every request goes through. */
-export function countRequests(compiler: Compiler): Map<string, number> {
+/** Count round trips by default. Expand batches to check how often the compiler asks the same question. */
+export function countRequests(compiler: Compiler, { expandBatches = false } = {}): Map<string, number> {
   const counts = new Map<string, number>();
+  const count = (method: string) => counts.set(method, (counts.get(method) ?? 0) + 1);
   const transport = (compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }).api?.client?.transport;
   if (!transport) return counts;
   for (const name of ['requestSync', 'requestBinarySync']) {
     const send = transport[name]!.bind(transport);
     transport[name] = (method: unknown, payload: unknown) => {
-      counts.set(String(method), (counts.get(String(method)) ?? 0) + 1);
+      if (expandBatches && method === 'batchRequests') {
+        const batch = JSON.parse(String(payload)) as { requests: { method: string }[] };
+        for (const request of batch.requests) count(request.method);
+      } else count(String(method));
       return send(method, payload);
     };
   }

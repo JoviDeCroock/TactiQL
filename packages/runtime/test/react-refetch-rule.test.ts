@@ -8,7 +8,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
   Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
 }
 
-const { Component, Suspense, StrictMode, createElement } = await import('react');
+const { Component, Suspense, StrictMode, createElement, useEffect, useLayoutEffect } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const bindings = await import('../src/react.ts');
 
@@ -32,6 +32,7 @@ describe('what is asked again after a mutation (React)', () => {
       Suspense,
       StrictMode,
       Boundary,
+      effects: { useLayoutEffect: useLayoutEffect as never, useEffect: useEffect as never },
       render(tree) {
         if (!root) {
           container = window.document.createElement('div') as unknown as HTMLElement;

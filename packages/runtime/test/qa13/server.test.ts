@@ -4,16 +4,17 @@
  * part each, the upstream formats, two `<Hydrate>` on one page, a page request that is aborted;
  * and that a browser which ran every script hydrates each without a request.
  */
-import { cacheExchange, type Exchange } from '@urql/core';
+import { cacheExchange, type Exchange, type OperationResult } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { createElement, Suspense, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { filter, onEnd, pipe, subscribe, take, toPromise } from 'wonka';
 import { HydrateClient } from '../../src/hydrate-client.ts';
 import { Later, Provider, startQuery } from '../../src/react.ts';
 import { afterCacheExchange } from '../../src/reasons.ts';
 import { resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate, type Format } from '../incremental.ts';
-import { todosPage, twoParts } from '../later.ts';
+import { todoPage, todosPage, twoParts } from '../later.ts';
 import { until } from '../scenarios.ts';
 
 vi.mock('@nogql/runtime/insert-html', async () => {
@@ -22,10 +23,19 @@ vi.mock('@nogql/runtime/insert-html', async () => {
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 /** The render the framework says this is (`@nogql/next` reads Next.js's): a visitor's request unless a test says otherwise. */
-const framework = vi.hoisted(() => ({ scope: undefined as { kind: 'request' | 'private' | 'prerender' | 'cache'; name?: string } | undefined }));
-vi.mock('@nogql/runtime/request', async (importOriginal) => ({ ...(await importOriginal<object>()), currentRender: () => framework.scope }));
+const framework = vi.hoisted(() => ({
+  scope: undefined as { kind: 'request' | 'private' | 'prerender' | 'cache'; name?: string } | undefined,
+  /** The signal of the visitor's response, as `@nogql/next` gives Next.js's. */
+  signal: undefined as AbortSignal | undefined,
+}));
+vi.mock('@nogql/runtime/request', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  currentRender: () => framework.scope,
+  requestSignal: () => framework.signal,
+}));
 const { COMMENTS, TodoPage, apiOf, asServer, config, installDOM, newPage, nogqlLines, pageState, reveal, runScripts, streamRequest, under } = await import('./harness.ts');
 type Flush = import('./harness.ts').Flush;
+type ConnectOptions = import('../../src/hydration.ts').ConnectOptions;
 type Todo = { id: string; text: string; comments: { body: string }[]; note?: string | null };
 
 afterEach(resetHydration);
@@ -241,17 +251,119 @@ describe('a server that streams', () => {
     }
   });
 
-  // QA13 finding 8: fails (`it.fails`) until the fix lands.
-  it.fails('the page request is aborted while a part is awaited: the upstream request is aborted too', async () => {
-    const upstream = createDeferServer();
-    upstream.hold = () => new Promise(() => {});
+  describe('the page request is aborted while a part is awaited (the visitor left, a redirect or a not-found page answered early): the request to the GraphQL server is aborted too', () => {
     const tree = (client: import('@urql/core').Client) => under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
-    await asServer(async () => {
-      const { flushed, done, abort } = streamRequest(tree(apiOf(upstream.fetch, { stream: true }).client));
-      await flushed(1);
-      abort(new Error('the visitor left'));
-      await done;
-      await until(() => expect({ requests: upstream.requests.length, aborted: upstream.aborted }).toEqual({ requests: 1, aborted: [0] }));
+    const leave = async (signal: ConnectOptions['signal'], controller: AbortController) => {
+      const upstream = createDeferServer();
+      upstream.hold = () => new Promise(() => {});
+      await asServer(async () => {
+        const { flushed, done, abort } = streamRequest(tree(apiOf(upstream.fetch, { stream: true, signal }).client));
+        await flushed(1);
+        abort(new Error('the visitor left'));
+        controller.abort();
+        await done;
+        await until(() => expect({ requests: upstream.requests.length, aborted: upstream.aborted }).toEqual({ requests: 1, aborted: [0] }));
+      });
+    };
+
+    it('connect({ signal }), the signal of the response', async () => {
+      const controller = new AbortController();
+      await leave(controller.signal, controller);
+    });
+
+    it("the framework's signal, without the option", async () => {
+      const controller = new AbortController();
+      framework.signal = controller.signal;
+      try {
+        await leave(undefined, controller);
+      } finally {
+        framework.signal = undefined;
+      }
+    });
+
+    it('without a signal, the request runs on (no framework gives one)', async () => {
+      const upstream = createDeferServer();
+      let release = () => {};
+      upstream.hold = () => new Promise<void>((resolve) => (release = resolve));
+      await asServer(async () => {
+        const { flushed, done, abort } = streamRequest(tree(apiOf(upstream.fetch, { stream: true }).client));
+        await flushed(1);
+        abort(new Error('the visitor left'));
+        await done;
+        await quiet();
+        expect({ requests: upstream.requests.length, aborted: upstream.aborted }).toEqual({ requests: 1, aborted: [] });
+        release();
+      });
+    });
+
+    // urql gives a reader the request already on its way for the same query and variables: a
+    // request of another response may read the one this response's render sent.
+    it('an api made once, two responses reading the same query: the first ends while the second still waits, and the second gets its data from the one request', async () => {
+      const upstream = createDeferServer();
+      const part = gate();
+      upstream.hold = () => part.promise;
+      const a = new AbortController();
+      const b = new AbortController();
+      let current = a;
+      const { client } = apiOf(upstream.fetch, { stream: true, signal: () => current.signal });
+      const document = todoPage.document!;
+      await asServer(async () => {
+        const first: OperationResult[] = [];
+        pipe(client.query(document, { id: 't1' }), subscribe((result) => void first.push(result)));
+        await until(() => expect(first.map((result) => result.hasNext)).toEqual([true]));
+        current = b;
+        const second = pipe(client.query(document, { id: 't1' }), filter((result) => !result.hasNext), take(1), toPromise);
+        a.abort();
+        part.release();
+        const answer = await second;
+        expect({ requests: upstream.requests.length, aborted: upstream.aborted, comments: (answer.data as { todo: Todo }).todo.comments.length > 0 }).toEqual({ requests: 1, aborted: [], comments: true });
+        b.abort();
+      });
+    });
+
+    it('an api made once, two responses reading the same query: both end before the part, and the one request is aborted', async () => {
+      const upstream = createDeferServer();
+      upstream.hold = () => new Promise(() => {});
+      const a = new AbortController();
+      const b = new AbortController();
+      let current = a;
+      const { client } = apiOf(upstream.fetch, { stream: true, signal: () => current.signal });
+      const document = todoPage.document!;
+      await asServer(async () => {
+        const results: OperationResult[] = [];
+        pipe(client.query(document, { id: 't1' }), subscribe((result) => void results.push(result)));
+        await until(() => expect(results.map((result) => result.hasNext)).toEqual([true]));
+        current = b;
+        let ended = false;
+        pipe(client.query(document, { id: 't1' }), onEnd(() => (ended = true)), subscribe(() => {}));
+        a.abort();
+        // The second still reads it: nothing is aborted until its response ends too.
+        expect(upstream.aborted).toEqual([]);
+        b.abort();
+        await until(() => expect({ ended, requests: upstream.requests.length, aborted: upstream.aborted }).toEqual({ ended: true, requests: 1, aborted: [0] }));
+      });
+    });
+
+    it('an api made once at module level, its signal a function of the request: after one request is aborted, the client holds nothing of it, and the next request asks again', async () => {
+      const upstream = createDeferServer();
+      upstream.hold = (request) => (request === 0 ? new Promise(() => {}) : undefined);
+      let current = new AbortController();
+      const { client } = apiOf(upstream.fetch, { stream: true, signal: () => current.signal });
+      const document = todoPage.document!;
+      await asServer(async () => {
+        const first: { hasNext?: boolean }[] = [];
+        let ended = false;
+        pipe(client.query(document, { id: 't1' }), onEnd(() => (ended = true)), subscribe((result) => void first.push(result)));
+        await until(() => expect(first.map((result) => result.hasNext)).toEqual([true]));
+        current.abort();
+        await until(() => expect({ ended, aborted: upstream.aborted }).toEqual({ ended: true, aborted: [0] }));
+        current = new AbortController();
+        // The aborted list as the last part arrives: the reader's own leave aborts request 1 after it.
+        let aborted: number[] = [];
+        const last = (result: OperationResult) => !result.hasNext && !!(aborted = [...upstream.aborted]);
+        const second = await pipe(client.query(document, { id: 't1' }, { requestPolicy: 'network-only' }), filter(last), take(1), toPromise);
+        expect({ requests: upstream.requests.length, aborted, comments: (second.data as { todo: Todo }).todo.comments.length > 0 }).toEqual({ requests: 2, aborted: [0], comments: true });
+      });
     });
   });
 });

@@ -1,0 +1,113 @@
+# GitHub's shapes, cut down: an issue's reactions (a list of objects without keys under an
+# interface member), its labels (a field with arguments), its timeline (a union under a field
+# with arguments), and three mutations whose results carry only the key of the issue.
+
+interface Node {
+  id: ID!
+}
+
+interface Reactable {
+  id: ID!
+  reactionGroups: [ReactionGroup!]
+}
+
+interface Labelable {
+  labels(first: Int): LabelConnection
+}
+
+enum ReactionContent {
+  THUMBS_UP
+  HEART
+}
+
+type ReactorConnection {
+  totalCount: Int!
+}
+
+type ReactionGroup {
+  content: ReactionContent!
+  viewerHasReacted: Boolean!
+  reactors(first: Int): ReactorConnection!
+}
+
+type Label implements Node {
+  id: ID!
+  name: String!
+}
+
+type LabelConnection {
+  nodes: [Label]
+}
+
+type IssueComment implements Node & Reactable {
+  id: ID!
+  body: String!
+  reactionGroups: [ReactionGroup!]
+}
+
+type LabeledEvent implements Node {
+  id: ID!
+  label: Label!
+}
+
+union IssueTimelineItem = IssueComment | LabeledEvent
+
+type IssueTimelineConnection {
+  nodes: [IssueTimelineItem]
+}
+
+type Issue implements Node & Reactable & Labelable {
+  id: ID!
+  title: String!
+  reactionGroups: [ReactionGroup!]
+  labels(first: Int): LabelConnection
+  timelineItems(first: Int): IssueTimelineConnection!
+}
+
+type Reaction implements Node {
+  id: ID!
+  content: ReactionContent!
+}
+
+input AddReactionInput {
+  subjectId: ID!
+  content: ReactionContent!
+}
+
+input AddLabelsToLabelableInput {
+  labelableId: ID!
+  labelIds: [ID!]!
+}
+
+input AddCommentInput {
+  subjectId: ID!
+  body: String!
+}
+
+type AddReactionPayload {
+  reaction: Reaction
+  subject: Reactable
+}
+
+type AddLabelsToLabelablePayload {
+  labelable: Labelable
+}
+
+type IssueCommentEdge {
+  node: IssueComment
+}
+
+type AddCommentPayload {
+  commentEdge: IssueCommentEdge
+  subject: Node
+}
+
+type Query {
+  issue(id: ID!): Issue
+}
+
+type Mutation {
+  addReaction(input: AddReactionInput!): AddReactionPayload
+  addLabelsToLabelable(input: AddLabelsToLabelableInput!): AddLabelsToLabelablePayload
+  addComment(input: AddCommentInput!): AddCommentPayload
+}

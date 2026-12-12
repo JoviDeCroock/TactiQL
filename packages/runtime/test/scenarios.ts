@@ -44,6 +44,8 @@ export interface View {
    * device does); `release()` paints and lets frames run as before.
    */
   frames?(): { paint(): void; release(): void };
+  /** The framework's `useLayoutEffect` (runs as the render commits) and `useEffect` (after, where urql's hooks subscribe). */
+  effects?: { useLayoutEffect(effect: () => void, deps: readonly unknown[]): void; useEffect(effect: () => void, deps: readonly unknown[]): void };
   /** `createContext`, `useContext` and `useState` of the framework. */
   hooks?: { createContext(value: unknown): unknown; useContext(context: unknown): unknown; useState<T>(value: T): [T, (value: T) => void] };
 }
@@ -284,6 +286,56 @@ export function gate(): { promise: Promise<void>; release(): void } {
   let release!: () => void;
   const promise = new Promise<void>((resolve) => (release = resolve));
   return { promise, release };
+}
+
+/**
+ * A poll's ticks, held for the test to fire: every timer set for `at least` milliseconds or
+ * more waits in a list instead of running (the runtime's own timers and the test's waits are
+ * shorter, and run as usual). A test counts the requests each tick causes, and the timers that
+ * wait, however busy the machine is.
+ */
+export function heldTimers(atLeast: number): { pending(): number; fire(): void; advance(ms: number): void; until(check: () => void): Promise<void>; restore(): void } {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const realNow = Date.now;
+  let skew = 0;
+  const held = new Map<object, () => void>();
+  globalThis.setTimeout = ((run: () => void, delay?: number, ...args: unknown[]) => {
+    if ((delay ?? 0) < atLeast) return realSet(run, delay, ...args);
+    const id = {};
+    held.set(id, () => run(...(args as [])));
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: unknown) => {
+    if (id && typeof id === 'object' && held.delete(id)) return;
+    realClear(id as Parameters<typeof clearTimeout>[0]);
+  }) as typeof clearTimeout;
+  return {
+    pending: () => held.size,
+    fire() {
+      const [id, run] = [...held][0] ?? [];
+      if (!id) throw new Error('no timer is held');
+      held.delete(id);
+      run!();
+    },
+    /** Moves `Date.now()` on by `ms`, as time passing while no tick is fired. Not inside an `until`. */
+    advance(ms: number) {
+      skew += ms;
+      Date.now = () => realNow() + skew;
+    },
+    /** `until`, firing the held tick whenever one waits (a tick each time the poll is idle and set). */
+    until(check: () => void) {
+      return until(() => {
+        if (held.size) this.fire();
+        check();
+      });
+    },
+    restore() {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+      Date.now = realNow;
+    },
+  };
 }
 
 /**
@@ -961,6 +1013,69 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     expect(view.text()).toBe('t1!,t2!,t3!,t4! +');
     view.unmount();
   });
+  // A feed whose render commits while a mutation's result is on its way: urql subscribes to its
+  // pages in an effect after the commit, and the result can land in between. urql's document
+  // cache lets go of the pages as it asks them again; they are asked once, for the mutation,
+  // whether the result lands as the feed commits or once its pages are subscribed.
+  it('a feed that commits while a mutation\'s result is on its way asks its pages once for it, before urql subscribes or after', async () => {
+    const effects = view.effects!;
+    const feedName = (through === 'previous' ? mirror(feedQuery) : feedQuery).name;
+    let rename!: () => Promise<unknown>;
+    function Renamer() {
+      const mutation = startMutation();
+      rename = () => mutation(renameMutation, 'renameTodo', { id: 't1', text: 'renamed' });
+      return null;
+    }
+    /** Lets the held result go as the feed commits (`window`), or once the effects ran. */
+    function Gate({ window, release, order }: { window: boolean; release: () => void; order: string[] }) {
+      effects.useLayoutEffect(() => {
+        order.push('commit');
+        if (window) release();
+      }, []);
+      effects.useEffect(() => {
+        order.push('effects');
+        if (!window) release();
+      }, []);
+      return null;
+    }
+    const run = async (window: boolean) => {
+      const server = createServer();
+      const client = server.client();
+      const log = requestLog(client);
+      // Page one in the cache: shown, then let go of (another page of the app).
+      view.render(app(client, [h(Feed, { key: 'feed' }), h(Renamer, { key: 'renamer' })]));
+      await until(() => expect(view.text()).toBe('t1,t2 +'));
+      view.render(app(client, [h(Renamer, { key: 'renamer' })]));
+      await until(() => expect(view.text()).toBe(''));
+      const result = gate();
+      const order: string[] = [];
+      const sent = server.requests.length;
+      server.hold = (number) => (number === sent + 1 ? result.promise : undefined);
+      log.clear();
+      const done = rename().then(() => void order.push('answered'));
+      await until(() => expect(server.requests).toHaveLength(sent + 1));
+      // The server answers 5 ms after a request arrives at the earliest: past that, the held answer goes as the gate lets it.
+      await sleep(10);
+      view.render(app(client, [h(Feed, { key: 'again' }), h(Gate, { key: 'gate', window, release: result.release, order }), h(Renamer, { key: 'renamer' })]));
+      await done;
+      await until(() => expect(order).toContain('effects'));
+      await until(() => expect(view.text()).toBe('renamed,t2 +'));
+      await sleep(30);
+      const outcome = { order, text: view.text(), asked: server.requests.slice(sent + 1).map((request) => request.operation), sent: log.sent.map((line) => line.replace(/ after \d+$/, '')) };
+      log.stop();
+      view.unmount();
+      return outcome;
+    };
+    const early = await run(true);
+    const late = await run(false);
+    expect(early.order).toEqual(['commit', 'answered', 'effects']);
+    expect(late.order).toEqual(['commit', 'effects', 'answered']);
+    const { order: _early, ...inWindow } = early;
+    const { order: _late, ...after } = late;
+    expect(inWindow).toEqual(after);
+    expect(after).toEqual({ text: 'renamed,t2 +', asked: [feedName], sent: ['mutation renameTodo (call)', `page ${feedName} (mutation: renameTodo)`] });
+  });
+
   // A refresh's pages settle only with answers to requests sent after the client's last
   // mutation event as of the refresh (see ledger.ts): a refresh on its way, a mutation that
   // settles, a refresh again, and the answers arrive oldest first. The screen ends on the
@@ -1554,145 +1669,195 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     const offsets = (server: ReturnType<typeof createServer>, from: number) => server.requests.slice(from).map(({ variables }) => variables.offset);
 
     it(`${cacheName}: pollInterval refreshes every loaded page, each object once, and stops when the feed is not shown`, async () => {
-      const server = createServer();
-      const client = clientOf(server);
-      const log = requestLog(client);
-      seen.renders = [];
-      view.render(app(client, h(Polled, { interval: 40 })));
-      await until(() => expect(view.text()).toBe('t1,t2'));
-      await seen.feed!.loadMore();
-      await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
-      log.clear();
-      server.revise('!');
-      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
-      // Every page a tick asks for, the first one too, is a refetch by the poll (not a mount).
-      expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toContainEqual(['refetch', 'poll']);
-      expect(log.filter((entry) => entry.outcome === 'network' && (entry.reason !== 'refetch' || entry.cause?.name !== 'poll'))).toEqual([]);
-      // A row ahead of the list: the pages the poll brings are one list, each object once.
-      server.todos.unshift({ id: 't0', text: 't0!' });
-      await until(() => expect(view.text()).toBe('t0!,t1!,t2!,t3!'));
-      expect(seen.renders.filter((items) => new Set(items).size !== items.length)).toEqual([]);
-      expect(log.filter((entry) => entry.reason === 'refetch').every((entry) => (entry.cause as { name: string }).name === 'poll')).toBe(true);
-      expect(log.some((entry) => entry.reason === 'refetch')).toBe(true);
-      log.stop();
-      view.unmount();
-      await sleep(20);
-      const after = server.requests.length;
-      await quiet(60);
-      expect(server.requests.length).toBe(after);
+      const interval = 60_000;
+      const ticks = heldTimers(interval / 2);
+      try {
+        const server = createServer();
+        const client = clientOf(server);
+        const log = requestLog(client);
+        seen.renders = [];
+        view.render(app(client, h(Polled, { interval })));
+        await until(() => expect(view.text()).toBe('t1,t2'));
+        await seen.feed!.loadMore();
+        await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+        log.clear();
+        server.revise('!');
+        await ticks.until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+        // Every page a tick asks for, the first one too, is a refetch by the poll (not a mount).
+        expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toContainEqual(['refetch', 'poll']);
+        expect(log.filter((entry) => entry.outcome === 'network' && (entry.reason !== 'refetch' || entry.cause?.name !== 'poll'))).toEqual([]);
+        // A row ahead of the list: the pages the poll brings are one list, each object once.
+        server.todos.unshift({ id: 't0', text: 't0!' });
+        await ticks.until(() => expect(view.text()).toBe('t0!,t1!,t2!,t3!'));
+        expect(seen.renders.filter((items) => new Set(items).size !== items.length)).toEqual([]);
+        expect(log.filter((entry) => entry.reason === 'refetch').every((entry) => (entry.cause as { name: string }).name === 'poll')).toBe(true);
+        expect(log.some((entry) => entry.reason === 'refetch')).toBe(true);
+        log.stop();
+        // Not shown: its timer is gone once a poll that was on its way settled.
+        await until(() => expect(ticks.pending()).toBe(1));
+        view.unmount();
+        expect(ticks.pending()).toBe(0);
+      } finally {
+        ticks.restore();
+      }
     });
 
     it(`${cacheName}: pollInterval skips a tick while loadMore() runs, and a failed poll shows in feed.error until the next tick is in`, async () => {
-      const server = createServer();
-      seen.renders = [];
-      view.render(app(clientOf(server), h(Polled, { interval: 30 })));
-      await until(() => expect(view.text()).toBe('t1,t2'));
-      // A slow second page: no poll is sent while it loads.
-      server.delay = (_number, variables) => (variables.offset === 2 ? 150 : 5);
-      const before = server.requests.length;
-      const more = seen.feed!.loadMore();
-      await until(() => expect(offsets(server, before)).toEqual([2]));
-      await quiet(70);
-      expect(offsets(server, before)).toEqual([2]);
-      await more;
-      server.delay = () => 5;
-      await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
-      // A failing poll: the list stays, with the error; the next one clears it.
-      let failing = true;
-      server.failIf = (variables) => failing && variables.offset === 0;
-      await until(() => expect(view.text()).toBe('t1,t2,t3,t4 !'));
-      server.revise('!');
-      failing = false;
-      await until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+      const interval = 60_000;
+      const ticks = heldTimers(interval / 2);
+      try {
+        const server = createServer();
+        seen.renders = [];
+        view.render(app(clientOf(server), h(Polled, { interval })));
+        await until(() => expect(view.text()).toBe('t1,t2'));
+        // A slow second page: a tick while it loads sends nothing, and is set again.
+        const second = gate();
+        server.hold = (_number, variables) => (variables.offset === 2 ? second.promise : undefined);
+        const before = server.requests.length;
+        const more = seen.feed!.loadMore();
+        await until(() => expect(offsets(server, before)).toEqual([2]));
+        ticks.fire();
+        expect(ticks.pending()).toBe(1);
+        second.release();
+        await more;
+        await until(() => expect(view.text()).toBe('t1,t2,t3,t4'));
+        expect(offsets(server, before)).toEqual([2]);
+        // A failing poll: the list stays, with the error; the next one clears it.
+        let failing = true;
+        server.failIf = (variables) => failing && variables.offset === 0;
+        await ticks.until(() => expect(view.text()).toBe('t1,t2,t3,t4 !'));
+        server.revise('!');
+        failing = false;
+        await ticks.until(() => expect(view.text()).toBe('t1!,t2!,t3!,t4!'));
+      } finally {
+        ticks.restore();
+      }
     });
 
     it(`${cacheName}: pollInterval waits while the page is hidden, and refreshes at once on becoming visible after an interval`, async () => {
-      const server = createServer();
-      view.render(app(clientOf(server), h(Polled, { interval: 80 })));
-      await until(() => expect(view.text()).toBe('t1,t2'));
-      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      const interval = 60_000;
+      const ticks = heldTimers(interval / 2);
       try {
+        const server = createServer();
+        view.render(app(clientOf(server), h(Polled, { interval })));
+        await until(() => expect(view.text()).toBe('t1,t2'));
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
         const before = server.requests.length;
-        await quiet(100);
-        expect(server.requests.length).toBe(before);
+        // A tick while hidden sends nothing and sets no timer: becoming visible resumes the poll.
+        ticks.fire();
+        expect({ requests: server.requests.length - before, timers: ticks.pending() }).toEqual({ requests: 0, timers: 0 });
+        ticks.advance(interval);
         Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
         document.dispatchEvent(new (globalThis as unknown as { Event: typeof Event }).Event('visibilitychange'));
-        await until(() => expect(server.requests.length).toBe(before + 1), 40);
+        // An interval passed: the tick is due now, not after another interval.
+        expect(ticks.pending()).toBe(0);
+        await until(() => expect(server.requests.length).toBe(before + 1));
       } finally {
         Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        ticks.restore();
       }
     });
 
     // `feed.error.during` names the poll; `feed.retry()` refreshes once now, and the poll's
     // own ticks go on at their pace (no second timer).
     it(`${cacheName}: a failed poll says so in feed.error.during, and feed.retry() refreshes once now without a second timer`, async () => {
-      const server = createServer();
-      const client = clientOf(server);
-      view.render(app(client, h(Polled, { interval: 120 })));
-      await until(() => expect(view.text()).toBe('t1,t2'));
-      let failing = true;
-      server.failIf = (variables) => failing && variables.offset === 0;
-      const log = requestLog(client);
-      await until(() => expect(view.text()).toBe('t1,t2 !'), 400);
-      expect(seen.feed!.error).toMatchObject({ name: 'FeedError', during: 'poll' });
-      // The failed request, as the log names it: the poll's.
-      expect(log.filter((entry) => entry.outcome === 'failed').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'poll']]);
-      failing = false;
-      server.revise('!');
-      log.clear();
-      const asked = Date.now();
-      await seen.feed!.retry();
-      // In before the next tick: the retry asked, as a retry.
-      expect(Date.now() - asked).toBeLessThan(100);
-      await until(() => expect(view.text()).toBe('t1!,t2!'));
-      expect(seen.feed!.error).toBeUndefined();
-      expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'retry']]);
-      // One poll tick per interval from here, as before the retry.
-      await sleep(300);
-      const polls = log.filter((entry) => entry.cause?.name === 'poll' && entry.outcome === 'network').length;
-      expect(polls).toBeGreaterThanOrEqual(1);
-      expect(polls).toBeLessThanOrEqual(3);
-      log.stop();
-      // Nothing failed: retry() does nothing.
-      const requests = server.requests.length;
-      await seen.feed!.retry();
-      await sleep(20);
-      expect(server.requests.length - requests).toBeLessThanOrEqual(1);
-      view.unmount();
+      // The poll's ticks are the test's to fire: each is counted, not timed.
+      const interval = 60_000;
+      const ticks = heldTimers(interval / 2);
+      try {
+        const server = createServer();
+        const client = clientOf(server);
+        view.render(app(client, h(Polled, { interval })));
+        await until(() => expect(view.text()).toBe('t1,t2'));
+        expect(ticks.pending()).toBe(1);
+        let failing = true;
+        server.failIf = (variables) => failing && variables.offset === 0;
+        const log = requestLog(client);
+        // A tick while the first page still settles (its subscription after the render) is
+        // skipped and set again, as the poll's rules say: the next is fired until one asks.
+        const before = server.requests.length;
+        await until(() => {
+          if (server.requests.length === before && ticks.pending()) ticks.fire();
+          expect(view.text()).toBe('t1,t2 !');
+        });
+        expect(server.requests.length - before).toBe(1);
+        expect(seen.feed!.error).toMatchObject({ name: 'FeedError', during: 'poll' });
+        // The failed request, as the log names it: the poll's.
+        expect(log.filter((entry) => entry.outcome === 'failed').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'poll']]);
+        await until(() => expect(ticks.pending()).toBe(1));
+        failing = false;
+        server.revise('!');
+        log.clear();
+        let requests = server.requests.length;
+        await seen.feed!.retry();
+        // The retry asked once, no tick fired, and the poll still waits on its one timer.
+        expect({ requests: server.requests.length - requests, ticks: ticks.pending() }).toEqual({ requests: 1, ticks: 1 });
+        await until(() => expect(view.text()).toBe('t1!,t2!'));
+        expect(seen.feed!.error).toBeUndefined();
+        expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'retry']]);
+        // One tick from here: one request, the poll's, and its one timer again after it.
+        log.clear();
+        requests = server.requests.length;
+        ticks.fire();
+        await until(() => expect(log.filter((entry) => entry.outcome === 'network').map((entry) => [entry.reason, entry.cause?.name])).toEqual([['refetch', 'poll']]));
+        await until(() => expect(ticks.pending()).toBe(1));
+        expect(server.requests.length - requests).toBe(1);
+        log.stop();
+        // Nothing failed: retry() does nothing.
+        requests = server.requests.length;
+        await seen.feed!.retry();
+        expect({ requests: server.requests.length - requests, ticks: ticks.pending() }).toEqual({ requests: 0, ticks: 1 });
+        view.unmount();
+        expect(ticks.pending()).toBe(0);
+      } finally {
+        ticks.restore();
+      }
     });
 
     // A poll runs and `loadMore()` is called: the poll's page fails. The error names the
     // poll (the request that failed); `loadMore()` resolves with the list as it was; and
     // `retry()` does the refresh again, not the `loadMore()`.
     it(`${cacheName}: a poll that fails while loadMore() waits on it: feed.error names the poll, and retry() refreshes`, async () => {
-      const server = createServer();
-      const client = clientOf(server);
-      view.render(app(client, h(Polled, { interval: 60 })));
-      await until(() => expect(view.text()).toBe('t1,t2'));
-      let failing = true;
-      server.delay = (_number, variables) => (variables.offset === 0 ? 40 : 5);
-      server.failIf = (variables) => failing && variables.offset === 0;
-      const before = server.requests.length;
-      // The poll's request is on its way.
-      await until(() => expect(server.requests.length).toBeGreaterThan(before), 400);
-      const log = requestLog(client);
-      expect(await seen.feed!.loadMore().then(() => 'resolved')).toBe('resolved');
-      await until(() => expect(view.text()).toBe('t1,t2 !'));
-      expect(seen.feed!.error?.during).toBe('poll');
-      expect(view.text()).toBe('t1,t2 !');
-      failing = false;
-      server.delay = () => 5;
-      log.clear();
-      await seen.feed!.retry();
-      // The refresh again, from page one, of the pages the feed has: page two too when its
-      // request went out before the poll failed (Preact sends it at once), never as a `page`.
-      await until(() => expect(view.text(), log.lines.join('\n')).toMatch(/^t1,t2(,t3,t4)?$/));
-      expect(seen.feed!.error).toBeUndefined();
-      const retried = log.filter((entry) => entry.cause?.name === 'retry');
-      expect(retried.map((entry) => entry.variables.offset)).toEqual([0]);
-      expect(log.filter((entry) => entry.reason === 'page')).toEqual([]);
-      log.stop();
-      view.unmount();
+      // The poll's ticks are the test's to fire: no tick comes between the failure and `retry()`.
+      const interval = 60_000;
+      const ticks = heldTimers(interval / 2);
+      try {
+        const server = createServer();
+        const client = clientOf(server);
+        view.render(app(client, h(Polled, { interval })));
+        await until(() => expect(view.text()).toBe('t1,t2'));
+        let failing = true;
+        const answer = gate();
+        server.hold = (_number, variables) => (variables.offset === 0 ? answer.promise : undefined);
+        server.failIf = (variables) => failing && variables.offset === 0;
+        // The poll's request is on its way (a tick while the first page still settles is skipped and set again).
+        const before = server.requests.length;
+        await until(() => {
+          if (server.requests.length === before && ticks.pending()) ticks.fire();
+          expect(server.requests.length).toBe(before + 1);
+        });
+        const log = requestLog(client);
+        const more = seen.feed!.loadMore().then(() => 'resolved');
+        answer.release();
+        expect(await more).toBe('resolved');
+        await until(() => expect(view.text()).toBe('t1,t2 !'));
+        expect(seen.feed!.error?.during).toBe('poll');
+        failing = false;
+        server.hold = () => undefined;
+        log.clear();
+        await seen.feed!.retry();
+        // The refresh again, from page one, of the pages the feed has: page two too when its
+        // request went out before the poll failed (Preact sends it at once), never as a `page`.
+        await until(() => expect(view.text(), log.lines.join('\n')).toMatch(/^t1,t2(,t3,t4)?$/));
+        expect(seen.feed!.error).toBeUndefined();
+        const retried = log.filter((entry) => entry.cause?.name === 'retry');
+        expect(retried.map((entry) => entry.variables.offset)).toEqual([0]);
+        expect(log.filter((entry) => entry.reason === 'page')).toEqual([]);
+        log.stop();
+        view.unmount();
+      } finally {
+        ticks.restore();
+      }
     });
   }
 
@@ -1963,9 +2128,10 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     const held = new Promise<void>((resolve) => (release = resolve));
     let ready = false;
     let partialRenders = 0;
+    // Its text says when the transition committed: the render with `partial: true` is on screen.
     function Sibling({ partial }: { partial: boolean }) {
       if (partial && !ready) throw held;
-      return null;
+      return partial ? h('i', null, ' (partial)') : null;
     }
     function Partial({ partial }: { partial: boolean }) {
       if (partial) partialRenders++;
@@ -1978,18 +2144,21 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
     view.transition!(() => view.render(tree(true)));
     await until(() => expect(partialRenders).toBeGreaterThan(0));
     server.partialFailure = true;
+    const log = requestLog(client);
     try {
       await expect(refetch(committed)).rejects.toThrow();
-      await sleep(30);
-      expect(view.text()).toBe('t1,t2 +');
+      // The answer (with its error) is in, and the transition is still pending: the pages stay.
+      await until(() => expect(log.map((entry) => [entry.reason, entry.outcome])).toEqual([['refetch', 'network']]));
+      expect({ text: view.text(), partialRenders: partialRenders > 0 }).toEqual({ text: 't1,t2 +', partialRenders: true });
     } finally {
+      log.stop();
       ready = true;
       release();
     }
     // Committed, it holds: the answer's data shows with its errors.
-    await until(() => expect(seen.feed).not.toBe(undefined));
+    await until(() => expect(view.text()).toBe('t1,t2 + (partial)'));
     await refetch(seen.feed);
-    await until(() => expect(view.text()).toBe(',t2 +'));
+    await until(() => expect(view.text()).toBe(',t2 + (partial)'));
   });
 
   const clients = [

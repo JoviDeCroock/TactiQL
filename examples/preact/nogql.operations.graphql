@@ -6,7 +6,7 @@
 # guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
 # a read changes nothing here. `__typename` is left out.
 
-# AddTodo_onSubmit_addTodoMutation · mutation · src/AddTodo.tsx › AddTodo › onSubmit · id afa8ea1e7b9f
+# AddTodo_onSubmit_addTodoMutation · mutation · src/AddTodo.tsx › AddTodo › onSubmit · id db1426ad83a8
 mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
     #@ read at src/AddTodo.tsx › AddTodo › onSubmit
@@ -15,10 +15,7 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
       #@ read at src/AddTodo.tsx › AddTodo › onSubmit
       name
     }
-    #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList
-    id  # key · for other queries
-    #@ for other queries (Todo.status): src/TodoItem.tsx › TodoItem
-    status  # for other queries
+    id  # key
     #@ read at src/AddTodo.tsx › AddTodo › onSubmit
     text
   }
@@ -70,24 +67,17 @@ subscription LatestTodo_todoAddedSubscription2 {
   }
 }
 
-# TodoItem_toggleTodoMutation · mutation · src/TodoItem.tsx › TodoItem · id c25856a8ed30
+# TodoItem_toggleTodoMutation · mutation · src/TodoItem.tsx › TodoItem · id bc47734225f8
 mutation TodoItem_toggleTodoMutation($id: ID!) {
   toggleTodo(id: $id) {
     todo {  # in an optimistic value
-      #@ for other queries (Todo.author): src/TodoItem.tsx › TodoItem
-      author {  # for other queries
-        id  # key
-      }
       id  # key · in an optimistic value
       status  # in an optimistic value
-      #@ for other queries (Todo.text): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem
-      text  # for other queries
     }
   }
 }
 # after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
-# after this mutation: TodoListQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Query, Todo
-# after this mutation: Viewer_viewerQuery: asked again: when the result names another User than it holds: link to User from Query
+# after this mutation: TodoListQuery: asked again: list of Todo
 
 # TodoListQuery · query · src/TodoList.tsx › TodoList · id 28a9af017b3c
 query TodoListQuery($limit: Int, $comments: Int = 2, $detailed: Boolean!) {

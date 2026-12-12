@@ -92,6 +92,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     return best!;
   };
 
+  it('asks once per snapshot about the declaration and properties shared by eight callers', async () => {
+    const read = 'export function read(props: { todo: { text: string }; label: string }) { return props.todo.text; }';
+    const files: Record<string, string> = { 'Read.ts': read };
+    for (let i = 0; i < 8; i++) {
+      files[`Page${i}.ts`] = `import { startQuery } from './graphql'; import { read } from './Read';
+export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!, label: 'a' }); }`;
+    }
+    const { root, compiler } = await compilerFor(files);
+    try {
+      const counts = countEditRequests(compiler, { expandBatches: true });
+      const check = (field: string, removed: string) => {
+        counts.clear();
+        const result = compiler.check();
+        expect(result.diagnostics).toEqual([]);
+        expect(result.operations).toHaveLength(8);
+        for (const operation of result.operations) {
+          expect(operation.document).toContain(field);
+          expect(operation.document).not.toContain(removed);
+        }
+        expect(counts.get('getSignatureFromDeclaration')).toBe(1);
+        expect(counts.get('getTypeOfPropertyOfType')).toBe(2);
+      };
+      check('text', 'done');
+      compiler.update({ overlay: { [join(root, 'src', 'Read.ts')]: read.replace('text: string', 'done: boolean').replace('todo.text', 'todo.done') } });
+      check('done', 'text');
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
   it('compiles a module with thousands of calls of a hook in linear time', async () => {
     // Up to 4000 calls in 600 functions: each call's reads are merged into the hook's query.
     const files = (count: number) => ({
@@ -177,6 +207,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
     expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(2.2);
   });
+
+  it('looks up computed member names together and keeps them in order with plain names', async () => {
+    const keys = Array.from({ length: 64 }, (_, i) => `const k${i} = 'field${i}';`);
+    const fields = keys.map((_, i) => `[k${i}]: ${i}`);
+    const { compiler } = await compilerFor({
+      'Registry.ts': `${keys.join('\n')}
+const key = 'render';
+const names = { method: 'render' } as const;
+export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, { [names.method]: 3 }, { render: 4 }];`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const values = (name: string) => compiler.membersNamed(name).map(({ value }) => value?.getText(value.getSourceFile()));
+      expect(values('render')).toEqual(['1', '2', '3', '4']);
+      expect(values('field63')).toEqual(['63']);
+      expect((counts.get('getTypeAtLocation') ?? 0) + (counts.get('getTypeAtLocations') ?? 0)).toBe(1);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
 
   it('asks the checker which implementations a type admits once, not at every call', async () => {
     // The reviewer's perf-render programs: `count` classes implementing `Cell`, a list of one of
@@ -273,6 +323,51 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       compiler.close();
     }
   });
+
+  it('batches the symbols and call signatures of distinct object arguments in one module', async () => {
+    const calls = Array.from({ length: 48 }, (_, i) => `read({ todo, extra: { k${i}: ${i} } })`);
+    const { compiler } = await compilerFor({
+      'Page.ts': `import { startQuery, type Todo } from './graphql';
+function read(props: { todo: Todo; extra: object }) { return props.todo.text; }
+export function page() {
+  const todo = startQuery().todo({ id: 'x' })!;
+  return [${calls.join(', ')}];
+}`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const result = compiler.check();
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations).toHaveLength(1);
+      expect(result.operations[0]!.document).toMatch(/\btext\b/);
+      // The helper and the generated API still have types of their own. Neither the
+      // outer argument nor its nested object should need an individual round trip.
+      for (const method of ['getSymbolOfType', 'getSignaturesOfType', 'batchRequests']) {
+        expect(counts.get(method) ?? 0, method).toBeLessThan(16);
+      }
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
+  it('checks a list handed to an untyped function in a batch and reports the data at the end', async () => {
+    const { compiler } = await compilerFor({
+      'Page.ts': `import { startQuery } from './graphql';
+declare const send: Function;
+export function page() {
+  const todo = startQuery().todo({ id: 'x' });
+  send([${Array.from({ length: 64 }, (_, i) => i).join(', ')}, (todo!)]);
+}`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const result = compiler.check();
+      expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['NOGQL1007', 5]]);
+      expect((counts.get('getTypeAtLocation') ?? 0) + (counts.get('getTypeAtLocations') ?? 0)).toBeLessThan(20);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
 
   it('resolves imported query aliases in a batch during a full check', async () => {
     const aliases = Array.from({ length: 32 }, (_, i) => `open${i}`);
@@ -616,9 +711,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
  *   sizes (the modules that list the file are compiled again, and nothing else is);
  * - a leaf component: its page and the hook whose query spreads its fragment, the same at
  *   both sizes;
- * - a component every feature renders, or a field no query selected before (which every
- *   mutation result of the type selects with `mutationResults: 'shared'`): proportional to
- *   the modules whose documents change;
+ * - a field no query selected before: with urql's document cache its page's query and the
+ *   hook's, the same at both sizes (no mutation result carries it: no query it would spare a
+ *   request holds it alone); with Graphcache every mutation result of the type selects it too;
+ * - a component every feature renders, or that field with Graphcache: proportional to the
+ *   modules whose documents change;
  * - a global declaration file: a cold compile of every module (each may read it).
  */
 const sessionRoots: string[] = [];
@@ -632,11 +729,11 @@ interface Measured {
   edits: Partial<Record<keyof typeof EDITS, EditCost>>;
 }
 
-async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[]): Promise<Measured> {
+async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[], graphcache = false): Promise<Measured> {
   const root = mkdtempSync(join(tmpdir(), `nogql-scaling-${features}-`));
   sessionRoots.push(root);
   generate(root, features);
-  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+  const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache } });
   await session.start(root, { serve: true, production: false });
   try {
     const counts = countEditRequests(session.compiler!);
@@ -658,6 +755,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
   const edits = ['utility', 'hook', 'leaf', 'widely', 'sharedField'] as const;
   let small: Measured;
   let large: Measured;
+  /** The field no query selected, with Graphcache: every mutation result of the type selects it. */
+  let smallGraphcache: Measured;
+  let largeGraphcache: Measured;
 
   it('measures the app at 40 and at 160 features', { timeout: compileLimit(49) }, async () => {
     small = await measure(backend, 40, [...edits, 'global']);
@@ -669,6 +769,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
     console.log(`checker requests on ${backend}, 40 and 160 features (handing out every module: ${small.handOut}, ${large.handOut})\n${rows.join('\n')}`);
   });
 
+  it('measures the field no query selected with Graphcache, at 40 and at 160 features', { timeout: compileLimit(30) }, async () => {
+    smallGraphcache = await measure(backend, 40, ['sharedField'], true);
+    largeGraphcache = await measure(backend, 160, ['sharedField'], true);
+    console.log(`checker requests on ${backend} with Graphcache, 40 and 160 features: sharedField ${smallGraphcache.edits.sharedField!.requests}, ${largeGraphcache.edits.sharedField!.requests}`);
+  });
+
   it('an edit that changes no document costs the same whatever the size of the app', () => {
     for (const name of ['utility', 'hook'] as const) {
       expect([small.edits[name]!.affected, large.edits[name]!.affected], name).toEqual([[], []]);
@@ -678,21 +784,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
   });
 
   it('a leaf component: its page and the hook that spreads its fragment, the same whatever the size of the app', () => {
-    for (const measured of [small, large]) expect(measured.edits.leaf!.affected).toEqual(['f0/Page0.tsx', 'f0/use0.ts']);
-    expect(Math.abs(large.edits.leaf!.requests - small.edits.leaf!.requests)).toBeLessThanOrEqual(20);
+    for (const name of ['leaf', 'sharedField'] as const) {
+      for (const measured of [small, large]) expect(measured.edits[name]!.affected, name).toEqual(['f0/Page0.tsx', 'f0/use0.ts']);
+      expect(Math.abs(large.edits[name]!.requests - small.edits[name]!.requests), name).toBeLessThanOrEqual(20);
+    }
   });
 
-  it('a component every feature renders, or a field every mutation result then selects: proportional to the modules that change', () => {
+  it('a component every feature renders, or a field every mutation result then selects (Graphcache): proportional to the modules that change', () => {
     // The documents that spread its fragment change (each page's queries, each hook's), not the components that render it.
     expect(small.edits.widely!.affected).toEqual(sorted([...hooks(40), ...pages(40)]));
     expect(large.edits.widely!.affected).toEqual(sorted([...hooks(160), ...pages(160)]));
-    expect(small.edits.sharedField!.affected).toEqual(sorted([...pages(40), 'f0/use0.ts']));
-    expect(large.edits.sharedField!.affected).toEqual(sorted([...pages(160), 'f0/use0.ts']));
-    for (const name of ['widely', 'sharedField'] as const) {
+    expect(smallGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(40), 'f0/use0.ts']));
+    expect(largeGraphcache.edits.sharedField!.affected).toEqual(sorted([...pages(160), 'f0/use0.ts']));
+    for (const [name, at] of [['widely', [small, large]], ['sharedField', [smallGraphcache, largeGraphcache]]] as const) {
       const perModule = (measured: Measured) => measured.edits[name]!.requests / measured.edits[name]!.affected.length;
       // Four times the modules: within a quarter of four times the requests.
-      expect(perModule(large) / perModule(small), name).toBeGreaterThan(0.75);
-      expect(perModule(large) / perModule(small), name).toBeLessThan(1.25);
+      expect(perModule(at[1]) / perModule(at[0]), name).toBeGreaterThan(0.75);
+      expect(perModule(at[1]) / perModule(at[0]), name).toBeLessThan(1.25);
     }
   });
 

@@ -60,9 +60,9 @@ import { onPush, pipe, subscribe, type Source } from 'wonka';
 import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 
-import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
+import { because, currentReason, listen, onScreen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
 import { now, onSuperseded, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
-import { decidable, decide, decideChanged, hasPlaces, listOf, membersIn, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
+import { decidable, decide, decideChanged, hasPlaces, heldStale, listOf, membersIn, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -249,6 +249,8 @@ interface Inserted {
   readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
   /** The connection's edge typename, when the list is a connection's `edges`. */
   readonly edge: string | undefined;
+  /** `insert.edge`: the edge's own fields (`{ starredAt }`), which the server's edge has beside its node and cursor. */
+  readonly edgeFields?: Record<string, unknown> | undefined;
   /** The list's item type, which the value is unless it says otherwise. */
   readonly type: string;
   readonly value: Record<string, unknown>;
@@ -267,6 +269,8 @@ interface Inserted {
   readonly promised: boolean;
   /** At the end of a `{ previous }` feed paged by cursor: quiet whatever the result has (see `FeedInfo.appends`). */
   readonly appended: boolean;
+  /** The value is query data (`value: label`, the compiler says so): the server's object already, which needs none in the result to stay quiet. */
+  readonly existing?: true | undefined;
   /** A subscription event's object (`subscription.field(args, { insert })`): the server's, asked nothing. */
   readonly event?: true | undefined;
   /** A list bounded by `first` that shows that many items: an item at its end is past it, and the list is asked. */
@@ -620,6 +624,10 @@ interface Rule {
    * names no Member`), as `nogql print` says when they are asked.
    */
   readonly absent?: ReadonlyMap<number, string> | undefined;
+  /** The result the verdicts are of: Graphcache's ask goes by it (see `heldStale`). */
+  readonly result?: Result | undefined;
+  /** The call's overlay: what it removes or inserts names a key's ask first (see `ruled`). */
+  readonly overlay?: Overlay | undefined;
 }
 
 /**
@@ -646,6 +654,38 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
     if (name) skippedBy(store.client, rule.why?.after, name, asked!.variables ?? {}, why);
   }
   if (!allow) return;
+  // A normalized cache (Graphcache) keeps the old value of what the result does not carry: a
+  // query that holds an object of the result and reads such a field of it is asked, where the
+  // cache did not ask it already (urql's document cache asks each, see `decide`); so is one
+  // whose root field the object may stop matching.
+  if (rule.result) {
+    // A key the call removes an object from or inserts into is asked for that once it settles
+    // (see `reexecute`): its words come first (`Ticket removed`), as print names them.
+    const own = rule.overlay && (rule.overlay.removed.size || rule.overlay.scoped.length || rule.overlay.inserts.length) ? rule.overlay : undefined;
+    const asking = new Set<number>();
+    for (const view of store.views) {
+      if (!hasPlaces(view.places) || !view.typenames?.some((typename) => types.has(typename))) continue;
+      const shown = [...view.shown()];
+      let words: string | undefined;
+      const stale: number[] = [];
+      for (const [key, data] of shown) {
+        if (asking.has(key) || buffered.has(key) || store.dropped.has(key) || rule.verdicts.get(key)?.ask === false) continue;
+        // A root field that takes the key and other arguments (`openTicket(id:, status:)`) can stop
+        // matching the object: Graphcache keeps the link, the server may answer null now.
+        const verdict = rule.verdicts.get(key);
+        const found = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data);
+        if (found) (words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found, stale.push(key));
+      }
+      if (!words) continue;
+      // A feed's pages go together: each one it has loaded is asked, as the cache asks them.
+      const keys = view.stableUnder ? shown.map(([key]) => key).filter((key) => !asking.has(key) && !buffered.has(key) && !store.dropped.has(key)) : stale;
+      const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words } } : rule.why;
+      for (const key of keys) {
+        asking.add(key);
+        if (!(why ? because(why, () => view.reexecute(key)) : view.reexecute(key))) asking.delete(key);
+      }
+    }
+  }
   for (const key of [...store.dropped]) {
     if (buffered.has(key) || rule.verdicts.get(key)?.ask === false) continue;
     const views = [...store.views].filter((view) => [...view.shown()].some(([shown]) => shown === key));
@@ -663,6 +703,36 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
     const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words } } : rule.why;
     for (const view of views) if (why ? because(why, () => view.reexecute(key)) : view.reexecute(key)) break;
   }
+}
+
+/** What a mounted view shows of the key, as it last received it; `undefined` when none shows it. */
+function shownOf(store: Store, key: number): unknown {
+  for (const view of store.views) for (const [shown, data] of view.shown()) if (shown === key && data !== undefined) return data;
+  return undefined;
+}
+
+/**
+ * A read of a key urql's document cache let go of as it asked it again after a mutation that
+ * left it alone (`store.dropped`: the rule decided it patched, `refetch: false`, other types
+ * named), while a view shows it: what the view shows, with the confirmed patches over it, for
+ * `afterCacheExchange()` to answer the read with. The cache holds the key again, and asks it
+ * after the next mutation by itself. A view's call site commits before urql's hook subscribes:
+ * a result that lands in between leaves the hook's read with nothing in the cache, and it would
+ * go to the network for what the screen shows (`mount`), as it would not had the hook subscribed first.
+ */
+function refill(store: Store, operation: Operation): { data: unknown } | undefined {
+  const key = operation.key;
+  if (!store.dropped.has(key)) return undefined;
+  for (const view of store.views) {
+    // A feed holding a page's new result back shows an older one.
+    if (view.holds?.(key)) continue;
+    for (const [shown, data] of view.shown()) {
+      if (shown !== key || data == null) continue;
+      store.dropped.delete(key);
+      return { data: patchWith(store, key, data, applicable(store, key, undefined, true)) };
+    }
+  }
+  return undefined;
 }
 
 /** The name of a query's operation, as the request log names it. */
@@ -722,6 +792,9 @@ function storeOf(client: Client): Store {
     stores.set(client, store);
     observeOperations(store);
     const made = store;
+    // Views register as their render commits, before urql's hooks subscribe: what they show
+    // counts for the requests of their keys (see reasons.ts `owedAsks`, `afterCache`).
+    onScreen(client, { shown: (key) => shownOf(made, key), refill: (operation) => refill(made, operation) });
     // A key torn down: urql let go of its requests still on their way (see `mark`). One whose
     // response came may have reached the cache, and is counted when the cache hands it out.
     pipe(client.operations$, subscribe((operation: Operation) => {
@@ -1134,9 +1207,49 @@ function collectResult(data: unknown, fields: EntityFields, out: Map<string, Ent
     if (child !== undefined) entity.fields.set(name, new Ref(child));
     else if (value === null || !(isObject(value) || (Array.isArray(value) && value.some((item) => isObject(item) || Array.isArray(item))))) {
       entity.fields.set(name, value);
+    } else if (wholeList(value, fields)) {
+      // A list of objects without keys the compiler lists as carried (every query reads no
+      // more of its items than the result has): written whole, in place of the query's.
+      entity.fields.set(name, value);
     }
   }
   return key;
+}
+
+/**
+ * A list a field the result's object carries holds, written whole (see `collectResult`): no
+ * object in it, at any depth, is one with key fields, which the patch writes by key instead.
+ */
+function wholeList(value: unknown, fields: EntityFields): boolean {
+  if (!Array.isArray(value)) return false;
+  const plain = (each: unknown, depth: number): boolean => {
+    if (depth > 64) return false;
+    if (Array.isArray(each)) return each.every((item) => plain(item, depth + 1));
+    if (!isObject(each)) return true;
+    if (typeof each.__typename === 'string' && fields[each.__typename]?.keys.length) return false;
+    return Object.values(each).every((field) => plain(field, depth + 1));
+  };
+  return plain(value, 0);
+}
+
+/**
+ * The typenames in a mutation's result that the patch does not write by key and does not write
+ * whole: those below a list it writes whole (see `wholeList`) are written with it.
+ */
+function unkeyedIn(data: unknown, fields: EntityFields, out = new Set<string>()): Set<string> {
+  if (Array.isArray(data)) for (const item of data) unkeyedIn(item, fields, out);
+  else if (isObject(data)) {
+    const typename = typeof data.__typename === 'string' ? data.__typename : undefined;
+    const type = typename === undefined ? undefined : fields[typename];
+    if (typename !== undefined && !type?.keys.length) out.add(typename);
+    const keyed = !!type?.keys.length && type.keys.every((name) => data[name] !== undefined && data[name] !== null);
+    for (const [name, value] of Object.entries(data)) {
+      if (name === '__typename') continue;
+      if (keyed && type!.fields.includes(name) && wholeList(value, fields)) continue;
+      unkeyedIn(value, fields, out);
+    }
+  }
+  return out;
 }
 
 /** The key of an object `remove` names or `insert` shows, by the key fields the compiler listed for its type. */
@@ -1726,7 +1839,19 @@ function apply(
         if (name === '__typename') edge[name] = inserted.edge;
         else if (name === 'cursor') edge[name] = cursorBeside(list, inserted.at, connection);
         else if (name === 'node') edge[name] = item;
-        else {
+        // A field of the edge's own (`starredAt`): what insert.edge gives for it, built to the query's shape where it is an object.
+        else if (inserted.edgeFields && valueAt(inserted.edgeFields, name) !== undefined) {
+          const given = valueAt(inserted.edgeFields, name);
+          const template = form[name];
+          edge[name] = isObject(given) && isObject(template)
+            ? build(given, template, at(path, name), typeof given.__typename === 'string' ? given.__typename : String(template.__typename ?? ''), shapes?.[at(path, name)])
+            : given;
+          if (edge[name] === undefined) {
+            missing ??= name;
+            item = undefined;
+            break;
+          }
+        } else {
           missing ??= name;
           item = undefined;
           break;
@@ -3107,7 +3232,8 @@ export interface Request {
   /** Objects the result does not return, written with their type and key fields (`artifact.patch` says how to find them). */
   readonly patch?: unknown;
   readonly remove?: unknown;
-  readonly insert?: { readonly into?: unknown; readonly value?: unknown; readonly at?: 'start' | 'end' } | undefined;
+  /** `existing: true`: the compiler found the value is query data, an object the server has already (see `Inserted.existing`). */
+  readonly insert?: { readonly into?: unknown; readonly value?: unknown; readonly at?: 'start' | 'end'; readonly existing?: unknown; readonly edge?: unknown } | undefined;
   readonly refetch?: false | readonly string[] | undefined;
   /** A subscription event's insert or remove: the server's word, asked nothing (see `event`). */
   readonly event?: true | undefined;
@@ -3366,6 +3492,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         origin: shows && originOf(shows),
         owner: shows?.given?.owner,
         edge: typeof into.edge === 'string' ? into.edge : undefined,
+        ...(isObject(insert!.edge) ? { edgeFields: insert!.edge } : {}),
         type: into.type,
         value,
         entity: found.key,
@@ -3373,6 +3500,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         // Not where a page reads what the row changes and the client cannot write (the connection's count, its cursors).
         quiet: (at === 'end' && !!shows?.appends) || (request.refetch === false && full === undefined && !artifact.counted?.insert),
         appended: at === 'end' && !!shows?.appends,
+        ...(insert!.existing === true ? { existing: true as const } : {}),
         promised: request.refetch === false,
         full,
         ...(request.event ? { event: true as const } : {}),
@@ -3474,7 +3602,7 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     const missing = artifact.typenames?.filter((typename) => artifact.entities?.[typename]?.keys.length && view.typenames?.includes(typename)) ?? [];
     if (missing.length) for (const [key] of view.shown()) absent.set(key, `the result names no ${missing.join(' or ')}`);
   }
-  return { verdicts, ops: new Set(store.buffer), why: currentReason(), ...(absent.size ? { absent } : {}) };
+  return { verdicts, ops: new Set(store.buffer), why: currentReason(), result, overlay, ...(absent.size ? { absent } : {}) };
 }
 
 /** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to. */
@@ -3530,7 +3658,7 @@ function resultOf(artifact: OperationArtifact, data: unknown): Result | undefine
   const direct = new Set<string>();
   for (const value of Object.values(data)) collectResult(value, fields, objects, direct);
   const keyNames = new Map(Object.entries(fields).filter(([, type]) => type.keys.length).map(([typename, type]) => [typename, type.keys] as const));
-  const unkeyed = new Set([...typenamesIn(data)].filter((typename) => !keyNames.has(typename)));
+  const unkeyed = unkeyedIn(data, fields);
   const result: Result = {
     objects,
     direct,
@@ -3604,7 +3732,8 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       const carried = resultEntities(overlay, artifact, value, data);
       if (overlay.patched.size) uncarry(store, overlay, carried);
       // `refetch: false`: a result without an object of the list's type to take the value's place leaves the row a literal, so the list is asked.
-      for (const inserted of overlay.inserts) if (inserted.promised && inserted.quiet && !inserted.appended && !carries(inserted, value, artifact.entities)) inserted.quiet = false;
+      // An existing object (query data as the value) is the server's already: it needs no result to replace it.
+      for (const inserted of overlay.inserts) if (inserted.promised && inserted.quiet && !inserted.appended && !inserted.existing && !carries(inserted, value, artifact.entities)) inserted.quiet = false;
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);

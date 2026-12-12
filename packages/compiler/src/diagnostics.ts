@@ -118,6 +118,7 @@ export const codes = {
   eventRead: 'NOGQL1361',
   eventObject: 'NOGQL1362',
   insertCounted: 'NOGQL1363',
+  eventCounted: 'NOGQL1364',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -162,6 +163,7 @@ export const codes = {
   keyedPerItem: 'NOGQL1349',
   mutationPromiseMember: 'NOGQL1350',
   wholeRead: 'NOGQL1351',
+  libraryAny: 'NOGQL1352',
   optimisticValue: 'NOGQL1370',
   optimisticValueKept: 'NOGQL1371',
   duplicateName: 'NOGQL2001',
@@ -272,23 +274,26 @@ const entries = {
       },
       {
         id: 'keep-the-id',
-        when: 'State, a ref or a store keeps an object across renders',
+        when: 'State set outside its component or from data the compiler cannot trace, a ref or a store keeps an object across renders',
         title: 'Keep the id, and look the object up in the current data',
-        before: 'const [selected, select] = useState(todos[0]);\nreturn <p>{selected?.text}</p>;',
-        after: 'const [selectedId, select] = useState(todos[0]?.id);\nconst selected = todos.find((todo) => todo.id === selectedId);\nreturn <p>{selected?.text}</p>;',
-        setup: 'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
+        before: 'const [selected, select] = useState(todos[0]);\nreturn <Picker items={todos} onPick={select}>{selected?.text}</Picker>;',
+        after: 'const [selectedId, select] = useState(todos[0]?.id);\nconst selected = todos.find((todo) => todo.id === selectedId);\n' +
+          'return <Picker items={todos.map((todo) => todo.id)} onPick={select}>{selected?.text}</Picker>;',
+        setup: 'declare function Picker<T>(props: { items: readonly T[]; onPick: (item: T) => void; children?: unknown }): null;\n' +
+          'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
       {
         id: 'keep-the-order',
-        when: 'State keeps a list of objects across renders, to reorder or filter it',
+        when: 'State set outside its component or from data the compiler cannot trace keeps a list of objects, to reorder or filter it',
         title: 'Keep the order as ids, and look each row up in the current data',
         before: 'const [order, setOrder] = useState(todos);\nconst rows = order;',
         after: 'const [order, setOrder] = useState(() => todos.map((todo) => todo.id));\n' +
           'const rows = order.flatMap((id) => todos.filter((todo) => todo.id === id));',
         setup: 'declare function useState<S>(initial: S | (() => S)): [S, (value: S) => void];\n' +
+          'declare function Sortable<T>(props: { items: readonly T[]; onSort: (items: T[]) => void }): null;\n' +
           'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n' +
-          '  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}<button onClick={() => setOrder([...order].reverse())} /></ul>;\n}',
+          '  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}<Sortable items={order} onSort={setOrder} /></ul>;\n}',
         reads: ['Todo.text'],
       },
       {
@@ -659,6 +664,17 @@ const entries = {
         after: "declare function save(todo: Pick<Todo, 'id' | 'text'>): void;",
         setup: "{{recipe}}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <li onClick={() => save(todo)}>{todo.id}</li>);\n}",
         reads: ['Todo.text'],
+      },
+      {
+        id: 'function-not-added-member',
+        when: 'Data is read through a member the project adds to a library type with an interface (declare global { interface ReadonlyArray<T> { ... } }), whose code is a patched prototype',
+        title: 'Write the member as a function of the project that takes the data, and call it',
+        before: 'return <li>{todos.firstDone()?.text}</li>;',
+        after: 'return <li>{firstDone(todos)?.text}</li>;',
+        setup: 'declare global {\n  interface ReadonlyArray<T> {\n    firstDone(): T | undefined;\n  }\n}\n' +
+          'function firstDone(list: readonly Todo[]) {\n  return list.find((todo) => todo.done);\n}\n' +
+          'export function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
       },
       {
         id: 'consume-as-source',
@@ -1316,8 +1332,10 @@ const entries = {
       'calls with schema data (`columns.map((column) => column.cell(todo))`) when the list is not a `const` holding a list ' +
       'written out that nothing adds to, or a list of another module handed to a table that calls its functions. A call with ' +
       'schema data of a function that may be one of several (`cells[key](todo)`) selects what each reads; one whose functions ' +
-      'the compiler cannot follow (returned by a call, held in a `Map`, called through `.call`/`.apply`, given to a callback ' +
-      'by a function of the project) is this error, rather than a call of the first of them.',
+      'the compiler cannot follow (returned by a call, held in a `Map`, given to a callback by a function of the project) is ' +
+      'this error, rather than a call of the first of them. A function of the project run through `.call()`, `.apply()` with ' +
+      'a list written out, or `.bind()` whose result is only called is followed as the call it is; schema data handed as ' +
+      '`this`, an `.apply()` list whose items cannot be seen, or what `.bind()` returns handed on is this error.',
     recipes: [
       {
         id: 'write-loader-in-place',
@@ -1404,19 +1422,19 @@ const entries = {
       },
       {
         id: 'bind-in-function',
-        when: 'Schema data is bound to a function with .bind()',
+        when: 'Schema data is bound to a function with .bind(), and what it returns is handed on rather than called there',
         title: 'Call the function with the data in a function written there',
         before: 'const run = show.bind(null, todo);',
         after: 'const run = () => show(todo);',
         setup: 'function show(todo: Todo) {\n  return todo.text;\n}\n' +
-          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n  return <p>{run()}</p>;\n}",
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n  return <button onClick={run}>Show</button>;\n}",
         reads: ['Todo.text'],
       },
       {
         id: 'call-directly',
-        when: 'The function is called through .call() or .apply()',
+        when: 'The function is called through .apply() with a list whose items the compiler cannot see',
         title: 'Call the function directly',
-        before: 'cells.text.call(undefined, todo)',
+        before: 'cells.text.apply(undefined, [todo].slice(0, 1) as [Todo])',
         after: 'cells.text(todo)',
         setup: 'const cells = { text: (todo: Todo) => todo.text };\n' +
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{{{recipe}}}</p>;\n}",
@@ -2035,9 +2053,9 @@ const entries = {
     title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
-      'The compiler selects the fields code reads. postMessage(), console.log() and other functions that take any value ' +
-      'read every field the object has at runtime (JSON.stringify() and Response.json() are NOGQL1351, ' +
-      'an error whatever else reads the data). When nothing else reads a ' +
+      'The compiler selects the fields code reads. console.log() prints every field the object has at runtime ' +
+      '(JSON.stringify() and Response.json() are NOGQL1351, and a library typed to take any value, postMessage() ' +
+      'included, is NOGQL1352: errors whatever else reads the data). When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
@@ -2053,12 +2071,12 @@ const entries = {
       },
       {
         id: 'pass-typed',
-        when: 'The data is handed to a function that takes any value',
+        when: 'The data is logged whole, where a function typed with its fields can take it',
         title: 'Pass it where it is typed with the fields it needs',
-        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => send(todo)}>Send</button>;\n}',
-        after: 'function sendTodo(todo: { id: string; text: string }) {\n  send(todo);\n}\n' +
-          'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && sendTodo(todo)}>Send</button>;\n}',
-        setup: 'declare function send(body: unknown): void;\n{{recipe}}',
+        before: 'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => console.log(todo)}>Log</button>;\n}',
+        after: 'function logTodo(todo: { id: string; text: string }) {\n  console.log(todo);\n}\n' +
+          'export function Page() {\n  const todo = startQuery().todo({ id: \'1\' });\n  return <button onClick={() => todo && logTodo(todo)}>Log</button>;\n}',
+        setup: '{{recipe}}',
         reads: ['Todo.text'],
       },
     ],
@@ -2287,7 +2305,7 @@ const entries = {
         id: 'feed',
         when: 'remove.from is not a list read from query data, nor a feed of startPages()',
         title: "Hide the object from every list, or name the list where it is read",
-        before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos, value: todo } })",
+        before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos.filter((each) => each.done), value: todo } })",
         after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
       {
@@ -2474,10 +2492,10 @@ const entries = {
       },
       {
         id: 'edge',
-        when: "The page reads a field of the connection's edges that insert has no value for",
-        title: "Leave insert out: the list is asked again once the mutation succeeds",
-        before: "mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } }, { insert: { into: group.reactors({ first: 5 })?.edges, value: viewer } })",
-        after: "mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } })",
+        when: "The page reads a field of the connection's edges of their own (starredAt), which the value does not have",
+        title: "Give the edge's own fields with insert.edge (node is the value, cursor the neighbour's), or leave insert out",
+        before: "mutation.addStar({ input: { starrableId: repository.id } }, { insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer } })",
+        after: "mutation.addStar({ input: { starrableId: repository.id } }, { insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer, edge: { starredAt: new Date().toISOString() } } })",
       },
     ],
   },
@@ -2554,7 +2572,8 @@ const entries = {
       'and the row stays where insert.at put it until the list is next asked. That object is what the mutation\'s field returns, ' +
       'or a field of it that is not a list (a payload\'s todo). A mutation that returns none of the list\'s type (a Boolean, a ' +
       'count, a list of them) leaves nothing to put there, and a row that would stay as the optimistic value wrote it, with its ' +
-      'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so.',
+      'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so. ' +
+      'A value that is query data (value: label, an object read from a query) is the server\'s object already and needs none: no warning.',
     recipes: [
       {
         id: 'return-object',
@@ -2667,6 +2686,33 @@ const entries = {
         title: 'Leave refetch: false out: the list is asked once the mutation succeeds',
         before: "mutation.addLabelsToLabelable({ input: { labelableId: issue.id, labelIds: [label.id] } }, { insert: { into: issue.labels({ first: 10 }), value: label }, refetch: false })",
         after: "mutation.addLabelsToLabelable({ input: { labelableId: issue.id, labelIds: [label.id] } }, { insert: { into: issue.labels({ first: 10 }), value: label } })",
+      },
+    ],
+  },
+  NOGQL1364: {
+    title: 'A subscription inserts into or removes from a connection whose count or cursors a page reads, and asks nothing (warning)',
+    topic: 'mutations',
+    rule: 'Refetch the list on each event, or read the count where no list the events change shows it',
+    explanation:
+      'A subscription\'s event goes into a list, or out of it, as the server\'s, and asks nothing again. What else the row changes ' +
+      'is the server\'s to say: the connection\'s `totalCount` (any field of its own but its lists and `pageInfo`) and the row\'s ' +
+      'cursor. A mutation\'s list is asked again for them once it succeeds (NOGQL1363); an event has no request to do it, so a page ' +
+      'that reads one of them beside the rows shows the count from before the events, and the neighbour\'s cursor, until the ' +
+      'list is next asked (a refetch, a poll, new variables). This warning names the field and the page.',
+    recipes: [
+      {
+        id: 'refetch-each-event',
+        when: 'The count has to follow the events',
+        title: 'Refetch the list on each event: refetch with the type of its rows',
+        before: "subscription.labelAdded({ labelable: issue.id }, { insert: { into: issue.labels({ first: 20 })?.nodes, at: 'end' } })",
+        after: "subscription.labelAdded({ labelable: issue.id }, { insert: { into: issue.labels({ first: 20 })?.nodes, at: 'end' }, refetch: ['Label'] })",
+      },
+      {
+        id: 'count-elsewhere',
+        when: 'The count can be read where no list the events change shows it',
+        title: 'Read the count on a list the events do not change',
+        before: "<p>{issue.labels({ first: 20 })?.totalCount} labels</p>",
+        after: "<p>{issue.labelCount} labels</p>",
       },
     ],
   },
@@ -3864,6 +3910,38 @@ const entries = {
         after: "const todo = startQuery().todo({ id: '1' });\n  return todo && [`text: ${todo.text}`, `done: ${todo.done}`];",
         setup: 'export function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text', 'Todo.done'],
+      },
+    ],
+  },
+  NOGQL1352: {
+    title: 'Schema data is handed to a library typed to read any field',
+    rule: 'Hand it the fields it needs as a plain object',
+    explanation:
+      'The compiler selects the fields code reads, and follows data handed to a library by the library\'s types: a parameter ' +
+      'typed with the fields gets those, one typed by a type parameter gets what the same call names in terms of it (a ' +
+      'callback, a field name such as sortBy(todos, \'text\') or accessorKey: \'text\'). A parameter typed any, unknown, ' +
+      'object, {}, an index signature or a list of those says nothing about which fields the library reads, so none would ' +
+      'be fetched for it and a field it reads would be missing at run time. Hand it a plain object of the fields it needs. ' +
+      'Built-ins that only compare or keep the reference (Object.is, Array.isArray, Object.freeze, String), console.log() ' +
+      'and the dependency lists of React\'s and Preact\'s hooks stay quiet.',
+    recipes: [
+      {
+        id: 'map-to-fields',
+        when: 'A list is handed to a library typed any[]',
+        title: 'Map the list to plain objects of the fields it needs',
+        before: 'const todos = startQuery().todos({ limit: 10 });\n  return plot(todos);',
+        after: 'const todos = startQuery().todos({ limit: 10 });\n  return plot(todos.map((todo) => ({ text: todo.text, done: todo.done })));',
+        setup: 'declare function plot(rows: any[]): number;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'hand-the-fields',
+        when: 'One object is handed to a library typed unknown or object',
+        title: 'Hand it an object of the fields it needs',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return todo && track(todo);",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && track({ id: todo.id, text: todo.text });",
+        setup: 'declare function track(event: unknown): number;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
       },
     ],
   },

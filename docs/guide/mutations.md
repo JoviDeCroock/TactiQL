@@ -40,14 +40,14 @@ mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
   addTodo(text: $text) {
     __typename
     id
-    status
     text
   }
 }
 ```
 
-(`status` is not read here: another query of the project reads it on `Todo`, so the
-result patches it there too, see [the cache](#the-cache).)
+(What the code reads, and the key. Another query's fields are added where that spares it a
+request: one that holds a todo by its id; a list of todos is asked again after it all the
+same, see [the cache](#the-cache).)
 
 - The generated module has `startMutation()` / `startSubscription()` when the schema
   has those root types. They return `$Mutation` / `$Subscription` executors, and any
@@ -241,7 +241,6 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
     __typename
     id
     status
-    text
   }
 }
 ```
@@ -509,6 +508,20 @@ export function TodoLines({ limit }: { limit: number }) {
 }
 ```
 
+Where no query data is at hand (an id from the route), name the object by its typename and key
+fields. The generated types take each type's key fields here, so a field that is not one is a
+type error:
+
+```tsx
+// src/DeleteTodo.tsx
+import { startMutation } from './graphql';
+
+export function DeleteTodo({ id }: { id: string }) {
+  const mutation = startMutation();
+  return <button onClick={() => mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } })}>Delete</button>;
+}
+```
+
 - `remove: todo` (an object read from query data, `{ __typename: 'Todo', id }`, or an
   array of them) hides that object from every list of every mounted query and feed
   while the mutation runs, and until those lists have data from after it; it is taken
@@ -546,8 +559,13 @@ export function TodoLines({ limit }: { limit: number }) {
   back with `?? []`), a member of what it returns (`into: data.messages`), or
   `into: current.data.value!`. The runtime finds where it shows, so the new item shows there
   (and, when the list's object has key fields, in the other lists of that object's field read
-  with the same arguments). A list made in the code (`feed.pages.flatMap(...)`, a filtered
-  copy, a `?? []` written at the call) is in no query: NOGQL1127.
+  with the same arguments). A `const` that holds the read is the read: `into: labels` where
+  `const labels = issue.labels({ first: 10 })?.nodes ?? []`, or `nodes` of
+  `const { nodes } = issue.labels({ first: 10 }) ?? { nodes: [] }`, when the object it is
+  read on is a name and its arguments are literals or constants. A `let`, a parameter, or a
+  read on anything else is refused, naming its declaration (NOGQL1127): write the read at
+  `into`. A list made in the code (`feed.pages.flatMap(...)`, a filtered copy, a `?? []`
+  written at the call) is in no query: NOGQL1127.
   A feed is followed to its `startPages()` wherever it comes from: the same module, a
   hook that returns it, a prop it is handed down as (through every component that renders
   the one inserting), a context it is provided through (to every provider); where it cannot
@@ -594,7 +612,8 @@ export function TodoLines({ limit }: { limit: number }) {
   says where the server's list has the object when it is elsewhere (a filter, another
   order): leave `refetch: false` out there. The list is asked anyway where nothing can take
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
-  count: NOGQL1360, a warning), and where an insert `at: 'end'` goes into a list its
+  count: NOGQL1360, a warning; an object read from a query as the value, like a label the
+  repository has, is the server's already and needs none), and where an insert `at: 'end'` goes into a list its
   `first` bounds that shows all of it (its next answer would not have the row). An insert
   at the end of a `{ previous }` feed asks nothing again without it
   ([pagination](pagination.md#a-list-read-from-its-end--previous-)). `nogql print` says which
@@ -663,8 +682,12 @@ export function IssueLabels({ number }: { number: number }) {
   it and it is set, else the empty string. Where a page reads the count or the cursors
   beside the rows, the list is asked again once the mutation succeeds, whatever `refetch`
   says (with `refetch: false`, NOGQL1363 says so). An edge field other than `node` and
-  `cursor` (GitHub's `StargazerEdge.starredAt`) has no value in an insert: it is refused
-  (NOGQL1129); leave `insert` out and the list is asked again.
+  `cursor` (GitHub's `StargazerEdge.starredAt`) is given with the insert:
+  `insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer, edge: { starredAt: new Date().toISOString() } }`.
+  `edge` is an object literal with every field of the edge's own that a page reads on the
+  list's edges (one it lacks is NOGQL1129, naming it and where it is read); `node` is the
+  value and `cursor` the neighbour's, so neither goes in it. Without `edge`, such a field is
+  refused (NOGQL1129): give it, or leave `insert` out and the list is asked again.
 - A feed inserts at the start of its first page, and at the end of its last page only once
   every page of the list is loaded: while `hasMore` is true, `at: 'end'` shows nothing, and
   the item appears when its page loads. That is judged on the feed the mutation named, or
@@ -723,6 +746,14 @@ export function LiveComments({ todo }: { todo: Todo }) {
   of a comment this page posted itself shows once once the mutation's result is in (an event
   that comes before that result shows beside the posted row until then), and an event of a
   row on screen patches it where it is.
+- An event writes the row and nothing else of the list: into a connection's `nodes` the object,
+  into its `edges` an edge with it as its node (and the cursor of its neighbour). The
+  connection's `totalCount` (any field of its own but its lists), its `pageInfo` and the edge's
+  own fields stay as the server last gave them, and an event asks nothing, so a page that shows
+  the count beside the rows shows the count from before the events until the list is next
+  asked. That is NOGQL1364, a warning that names the field: refetch the list on each event
+  (`refetch: ['Label']`, the type of its rows), or read the count where no list the events
+  change shows it.
 - An event at the end of a list its `first` bounds that shows all of it is not shown (the
   server's list would not have it either), and development says so once: a list that grows
   as events come is a [`{ previous }` feed](pagination.md#a-list-read-from-its-end--previous-),
@@ -772,16 +803,54 @@ updates them.
 
 - **Results patch what is on screen.** A keyed object in a mutation's result or a
   subscription's event is applied at once to the same object in every mounted query and
-  feed, with any urql cache. For that, a mutation or subscription selects on each keyed
-  object it returns the fields without arguments that any query in the project selects
-  on its type (`# for other queries` in `nogql print`; nested objects get their keys),
-  and a mutation selects the keyed objects of its payload whether the caller reads them
-  or not (`# for the cache`). An interface or union is selected per type it can
-  be (`... on Todo { id text }`); a field two of those types return differently
-  (`author: User` and `author: User!`) cannot share a name in GraphQL, so it is left out
-  where it would be added for other queries. A read added elsewhere in the project can change a
-  mutation's document and its persisted id. `mutationResults: 'own'` in the config
-  selects only what the code reads.
+  feed, with any urql cache. A mutation selects the keyed objects of its payload whether
+  the caller reads them or not (`# for the cache`), and on each keyed object it returns what
+  other queries read of it where that saves asking them again (`# for other queries` in
+  `nogql print`; nested objects get their keys):
+  - With urql's document cache: the fields without arguments a query reads of an object it
+    holds by its key (`todo(id:)`, and what that links to), and what a feed whose
+    `stableUnder` can keep it shows of its items. A query asked again all the same (a list
+    of the type, a link to it from an object not reached by key, a field of the object with
+    arguments) adds nothing: what its screen reads does not change the mutation's document
+    or its persisted id.
+  - With Graphcache in the project (the package depends on `@urql/exchange-graphcache`, or
+    `graphcache: true`), in a subscription's event, and for a call with its own `refetch`:
+    what any query in the project reads of the type. There the result is what updates the
+    other screens. Graphcache keeps the old value of a field the result does not carry, so a
+    mounted query that holds an object of the result and shows such a field is asked again
+    (`nogql print`: `asked again when it holds the todo: reads Todo.text`).
+  - At an interface or union (`pin(id:): Node`, `Todo | ValidationError`): only of the types
+    the mutation's code narrows to, and of the others their keys. A query that holds the
+    object the result names, of a type the code did not narrow to, is asked again, with
+    either cache; `nogql print` says which narrowing would update it instead.
+  - A field two of those types return differently (`author: User` and `author: User!`)
+    cannot share a name in GraphQL, so it is left out where it would be added for other
+    queries. `mutationResults: 'own'` in the config selects only what the code reads.
+
+```tsx
+// src/Retitle.tsx
+import { useState } from 'react';
+import { startMutation } from './graphql';
+
+export function Retitle({ id }: { id: string }) {
+  const mutation = startMutation();
+  const [status, setStatus] = useState('');
+  async function retitle(text: string) {
+    const result = await mutation.retitleTodo({ id, text });
+    // Narrowed to Todo: the result carries what a page holding the todo reads of it, and
+    // the page is updated from it. `pin` returns a Node the code does not narrow: its id
+    // only, and that page is asked again.
+    setStatus(result.__typename === 'Todo' ? `Renamed to “${result.text}”` : result.message);
+  }
+  return (
+    <p>
+      <button onClick={() => void retitle('Renamed')}>Rename</button>{' '}
+      <button onClick={() => void mutation.pin({ id })}>Pin</button> <output>{status}</output>
+    </p>
+  );
+}
+```
+
 - **What refetches.** Each compiled operation lists every object type its response can
   contain; for a query the runtime passes them to urql as `additionalTypenames`. With
   urql's default document cache, a mounted reader (a component's query, a feed's pages,
@@ -802,6 +871,22 @@ updates them.
   | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
   | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | a list of its type as above; a link to it only when the reader does not hold that object already (one it holds: no link moved, in `skipped` as `holds the User the result names`); the words count what a rule where such links do not count would save | `link to User from Todo (User only named by the result)` |
   | can hold a type the mutation can return, and this answer names none of it (`author: null`) | never: urql's document cache asks by the types it finds | in `skipped`: `the result names no User` |
+
+  With Graphcache the cache writes the result into every query that holds its objects, and
+  follows the links it moves; nogql asks again only what the cache cannot write:
+
+  | The reader | is asked again | `cause.rule` |
+  | --- | --- | --- |
+  | holds an object of the result and shows a field the result does not carry: a field with arguments, an object without keys, a list of them the result does not carry whole, a field of a type an interface or union in the result was not narrowed to, any field but the key when the result carries only the key (`addReaction { subject { id } }`) | once | `reads Issue.labels(…)`, `reads Issue.reactionGroups[]` |
+  | has a root field that takes the key and another argument | once: it can stop matching | `openTicket(status:) may stop matching` |
+  | is a feed (`startPages`) one of whose pages holds such an object | each loaded page, as above | as above |
+  | holds what `remove` hides, or the list an `insert` names | as with the document cache | `Todo removed`, `inserts into Todo.comments` |
+  | has a list of a type in the result | only when the result has an object the cache has not seen: Graphcache asks it itself | `it can hold Todo` |
+  | anything else | never: the cache wrote the result into it | |
+
+  On either cache, after a mutation settles no mounted query shows a value of an object the
+  mutation returned that is older than the mutation, unless the call said `refetch: false`
+  (or `refetch` with other types): what it left out is then the call's to write.
 
   The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
   feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
@@ -895,7 +980,8 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
   no longer warns "Heuristic Fragment Matching". It turns no partial results on.
 - `keys`: what nogql identifies objects by, from `keyFields` and `keys`. `() => null` for each object
   type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
-  parent rather than warning "Invalid key"), and a function for a type keyed by anything
+  parent rather than warning "Invalid key"; for a type with no `id` or `_id` either, that warning
+  is all it stops, so production builds leave those out), and a function for a type keyed by anything
   else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value (as
   JSON when it is empty or starts with a quote: Graphcache takes an empty key for none), of
   several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so

@@ -491,8 +491,10 @@ export function CommentItem({ comment }: { comment: Comment }) {
 fragment CommentItem_comment on Comment { author { id name } body id }
 ```
 
-**3. Keep a selection as an id in state** (state, refs and stores are not traced; context is, pattern 9),
-and look it up in the current data.
+**3. Keep a selection as an id in state**, and look it up in the current data, so it shows the
+current object after a refetch. (State this component sets from its own data is followed too, but
+keeps the object it was given, see [State, stores and class components](#state-stores-and-class-components);
+refs and stores are not followed; context is, pattern 9.)
 
 ```tsx
 // src/TodoPicker.tsx
@@ -529,11 +531,12 @@ export function ToggleButton({ todo }: { todo: Todo }) {
 ```
 
 ```graphql
-mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
+mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 The result patches every query that shows the todo, and the mutation selects what other
-queries read of it (`text`). Lists refresh because the compiler puts every type a query can
+queries read of it where that spares them a request (a page that holds the todo by its id:
+`text` would be added for it). Lists refresh because the compiler puts every type a query can
 return into urql's `additionalTypenames`: after a mutation that returns a `Todo`, every query
 that can return a `Todo` refetches (`refetch: false` for none). A mutation that fails
 refetches nothing. See [the cache](mutations.md#the-cache). `optimistic` shows the new status before the
@@ -622,7 +625,7 @@ query useInboxPagesQuery($offset: Int, $status: Status) {
   todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) { id ...InboxRow_todo }
 }
 fragment InboxRow_todo on Todo { id status text }
-mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
+mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the
@@ -700,14 +703,49 @@ into the query of every provider. See [Data through context](#data-through-conte
 ## State, stores and class components
 
 The compiler follows schema data through parameters, props, context and the code of the
-project. It does not follow it into what keeps a value across renders: `useState`, `useRef`
-or a store. Such a value may hold an object of a query that has changed since, and the
-compiler cannot see who reads it, so it cannot add the fields they read. Keep ids, or plain
-objects made from the data, and look the schema objects up in the query's current data.
-`nogql check` reports each state or store once (NOGQL1001), where the query's data is handed
-to it, and lists the other places it is read or set.
+project, and through a `useState` that only its own component sets. It does not follow it into
+other things that keep a value across renders: state whose setter is handed on, `useRef` or a
+store. Such a value may hold an object of a query that has changed since, and the compiler
+cannot see who reads it, so it cannot add the fields they read. Keep ids, or plain objects made
+from the data, and look the schema objects up in the query's current data. `nogql check`
+reports each state or store once (NOGQL1001), where the query's data is handed to it, says why
+it is not followed, and lists the other places it is read or set.
 
-**A selection**: keep the id, as in [pattern 3](#patterns).
+**State set in its own component** is one more name for the data it is given. Each value it
+gets must be null, the state as it was, or data of a query the component starts (or of its
+props): the initial value, what a lazy initializer returns, each call of the setter and what
+each update returns. The setter is only called there, never passed to a child or stored. A
+read through the state is fetched like a read of that data, whatever condition it is read
+under, since the object may come from an earlier render.
+
+```tsx
+// src/Selected.tsx
+import { useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+export function Selected() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [selected, setSelected] = useState<Todo | null>(null);
+  return (
+    <div>
+      {todos.map((todo) => (
+        <button key={todo.id} onClick={() => setSelected((previous) => (previous?.id === todo.id ? null : todo))}>{todo.text}</button>
+      ))}
+      {selected && <p>{selected.status}</p>}
+    </div>
+  );
+}
+```
+
+```graphql
+query SelectedQuery { todos_eae30699: todos(limit: 20) { id status text } }
+```
+
+The state keeps the object it was given: after a refetch or new variables it shows the older
+values until it is set again. In development the console says so the first time, once for each
+component and state. To show the current object, keep the id, as in [pattern 3](#patterns).
+
+**A selection that a child sets** (the setter passed as a prop): keep the id, as in
+[pattern 3](#patterns).
 
 **A list the user reorders**: keep the order as ids, and look each row up in the query's
 data. A todo the query brings later is not in the order until its id is added
@@ -826,6 +864,87 @@ query TodoTableQuery { todos_eae30699: todos(limit: 20) { author { id name } id 
 The rows are made where the query's data is, so every field they take is fetched. The same
 holds for a chart's accessors, a virtual list's item renderer typed by a schema type, or any
 library that calls back with data it was given.
+
+## Libraries that read fields by name
+
+A library's declared types say what one call ties to the data it is handed: whatever else that
+call hands the library in terms of the data's type parameter (`T` in
+`sortBy<T>(collection: List<T>, ...)`, `TData` in a table's options).
+
+**A string typed as a key of `T`** names a field of that data, and the field is fetched. The key
+may be written in the call, in a `const` the call is handed, or in a column a helper makes
+(`accessorKey: 'text'`, `helper.accessor('text')`). A dotted string is a path
+(`'author.name'`), as are lodash's shorthands for one.
+
+**A function taking `T`** is called with the data's items. Handed in the call that has the data
+(`sortBy(todos, (todo) => todo.text)`), it is followed like any callback. Written in a column
+handed beside the data (`accessorFn: (todo) => todo.author?.name`), the fields it reads of its
+parameter are fetched; one that hands the row on whole is an error. Handed to a call
+without the data (a column helper's `accessor((todo) => ...)`), it gets rows the compiler cannot
+tie to a query, and is reported where it is handed: give the library plain rows
+([Tables](#tables)).
+
+**Data handed where the type lets the library read anything** (`any`, `unknown`, `object`, an
+index signature) ties nothing, and is an error too (below).
+
+```tsx
+// src/SortedTodos.tsx
+import { get, sortBy } from 'lodash';
+import { startQuery } from './graphql';
+export function SortedTodos() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <ul>{sortBy(todos, 'text').map((todo) => <li key={todo.id}>{get(todo, 'author.name')}</li>)}</ul>;
+}
+
+// src/TodoTable.tsx
+import { getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
+import { startQuery, type Todo } from './graphql';
+const columns: ColumnDef<Todo>[] = [{ accessorKey: 'status', header: 'Status' }];
+export function TodoTable() {
+  const todos = startQuery().todos({ limit: 20 });
+  const table = useReactTable({ data: [...todos], columns, getCoreRowModel: getCoreRowModel() });
+  return <p>{table.getRowModel().rows.length} todos</p>;
+}
+```
+
+```graphql
+query SortedTodosQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
+query TodoTableQuery { todos_eae30699: todos(limit: 20) { id status } }
+```
+
+A string there that is known only when the program runs (`sortBy(todos, column)` with
+`column: string`) is an error (NOGQL1013): write the names out, or a union of them
+(`column: 'text' | 'status'`), which fetches each. Columns that arrive as a prop are the same
+case: their `accessorKey` is typed as any string, so declare them in a `const` the call can see.
+
+**Data handed where the library's type lets it read anything** (a list of those types too): no
+type says which fields it reads. A chart whose `data` is typed `any[]`:
+
+```tsx error NOGQL1352
+// src/StatusChart.tsx
+import { BarChart } from 'charts';
+import { startQuery } from './graphql';
+export function StatusChart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <BarChart data={[...todos]} dataKey="status" />;
+}
+```
+
+Hand it the fields it needs as plain objects; the strings it is given then name fields of those:
+
+```tsx
+// src/StatusChart.tsx
+import { BarChart } from 'charts';
+import { startQuery } from './graphql';
+export function StatusChart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <BarChart data={todos.map((todo) => ({ status: todo.status }))} dataKey="status" />;
+}
+```
+
+The language's own functions that only compare or keep a value (`Object.is`, `Array.isArray`,
+`Object.freeze`, a `Set`, a `Map`, `includes`), React's hooks and `console.log` stay quiet
+(NOGQL1096 warns about a log that would lack fields).
 
 ## Fragment arguments
 
@@ -1113,15 +1232,15 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   transition, does not count). Call it from an event handler or an effect; while
   rendering it throws in development.
 - You rarely need it after a mutation ([the cache](mutations.md#the-cache)). A mounted query that
-  has the objects a mutation returns with every field it reads is patched and not asked
-  again; one with a list of their type, or a field the result lacks, is asked again by
-  itself. `nogql print` on a mutation says which, per query, and why
+  has the objects a mutation returns with every field it reads is updated from the result
+  and not asked again; one with a list of their type, or a field the result lacks, is asked
+  again by itself. `nogql print` on a mutation says which, per query, and why
   (`--json`: `afterMutation`):
 
   ```
   # after setStatus, with urql's document cache (mounted queries):
   #   BellMenuQuery: asked again: link to Ticket from Notification
-  #   TicketPageQuery: patched (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)
+  #   TicketPageQuery: updated from the result (asked again when the result sets Ticket.assignee or Ticket.customer to another object than it has, carrying less of it than the query reads)
   #   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)
   #   QueueQuery: asked again: list of Ticket
   ```
@@ -1164,7 +1283,8 @@ export function InboxScreen() {
   finished (a reset or remount done by code alone). Another component's render or commit
   never lets it go. That second starts once the pass
   is over, so a render slower than a second does not send the request again before the
-  boundary shows the error.
+  boundary shows the error. A pass that React interrupts again and again, with pauses that
+  add up to more than a second before the boundary shows, can still send it once more.
 - An error is never dropped because a cache answered: Graphcache keeps the data of a
   result with errors (the `null` a failed field bubbled up to) and not its errors, so the
   runtime gives them back to what Graphcache answers later, on every mount and to every

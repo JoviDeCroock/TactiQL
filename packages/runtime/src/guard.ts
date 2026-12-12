@@ -553,6 +553,46 @@ function verify(check: Check, origin: Origin): void {
   }
 }
 
+/** The states `verifyHeld` spoke about, by component and state: it says it once. */
+const heldSaid = new Set<string>();
+
+/**
+ * A development check the compiler adds after a `useState` it follows (one its component sets
+ * with the data of a query it starts): `held` is the state, `current` what the component
+ * declares from the query's data this render. When the state holds an object of an earlier
+ * result of that query (a refetch, other variables) that the current one does not have at the
+ * same place, it says so once per component and state: the state shows the values the object
+ * had when it was set. Nothing in production or with the guard off.
+ */
+export function verifyHeld(held: unknown, current: readonly unknown[], name: string, component: string): void {
+  if (process.env.NODE_ENV === 'production' || !enabled) return;
+  if (typeof held !== 'object' || held === null) return;
+  const raw = guarded.get(held) ?? held;
+  const origin = origins.get(raw);
+  const said = `${component}\0${name}`;
+  if (!origin || heldSaid.has(said)) return;
+  for (const value of current) {
+    if (typeof value !== 'object' || value === null) continue;
+    const now = guarded.get(value) ?? value;
+    const place = origins.get(now);
+    if (!place || place.run.artifact.name !== origin.run.artifact.name) continue;
+    if (place.run === origin.run) return;
+    // The same object in the current result (a cache that keeps objects it did not change): current.
+    if (place.path.every((step, index) => origin.path[index] === step)) {
+      let at: unknown = now;
+      for (const step of origin.path.slice(place.path.length)) at = typeof at === 'object' && at !== null ? (at as Record<string, unknown>)[step] : undefined;
+      if (at === raw) return;
+    }
+    heldSaid.add(said);
+    const typename = typeof (raw as { __typename?: unknown }).__typename === 'string' ? (raw as { __typename: string }).__typename : 'an object';
+    console.warn(
+      `nogql: "${name}" in ${component} holds ${typename === 'an object' ? typename : `a ${typename}`} of an earlier result of ${origin.run.artifact.name}: ` +
+        'it shows the values it had when it was set. Keep its id in state and look it up in the current data to show the current one.',
+    );
+    return;
+  }
+}
+
 /**
  * Marks guarded data as shown in place of the data of newer variables (`keepPrevious`),
  * or as current again. Does nothing to data the guard does not wrap.

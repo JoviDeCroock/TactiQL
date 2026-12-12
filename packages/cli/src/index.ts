@@ -3,7 +3,6 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   applyFixes,
-  afterMutation,
   mutationAsks,
   laterMount,
   laterMountLine,
@@ -601,11 +600,11 @@ export function useCompilerPool(pool: CompilerPool | undefined): void {
   compilerPool = pool;
 }
 
-async function withCompiler<T>(context: Context, file: string | undefined, use: (compiler: Compiler) => T): Promise<T> {
+async function withCompiler<T>(context: Context, file: string | undefined, use: (compiler: Compiler) => T, schema?: SchemaModel): Promise<T> {
   const config = await load(context, file);
   let compiler: Compiler;
   try {
-    compiler = compilerPool ? await compilerPool.take(config) : await Compiler.create(config);
+    compiler = compilerPool ? await compilerPool.take(config) : await Compiler.create(config, schema);
   } catch (error) {
     throw new UsageError((error as Error).message, 'config');
   }
@@ -686,7 +685,7 @@ async function fixProject(context: Context, configFile: string | undefined, args
  * Codegen's operations snapshot: compiled from the whole project, written when it differs
  * (never with --check). Not written while the project has errors or cannot be compiled.
  */
-async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string; renamed?: string }> {
+async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean, schema: SchemaModel): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string; renamed?: string }> {
   const file = context.display(context.config.snapshot!.file);
   try {
     return await withCompiler(context, configFile, (compiler) => {
@@ -699,7 +698,7 @@ async function codegenSnapshot(context: Context, configFile: string | undefined,
       // Operations renamed since the file was written: said where the file is, in CI too.
       const renamed = stale && state.current !== undefined ? renamedNote(state) : '';
       return { file, stale, written: !check && writeSnapshot(state), ...(renamed ? { renamed } : {}) };
-    });
+    }, schema);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     return { file, stale: false, written: false, skipped: `the project does not compile: ${error.message}` };
@@ -756,11 +755,14 @@ async function run(
       let files: string[];
       let stale: string[];
       let unconfigured: string[];
+      let schema: SchemaModel;
       try {
-        const schema = SchemaModel.fromFiles(config.schema, config.later);
-        files = generatedFiles(config, schema).map((file) => file.path);
-        stale = staleGeneratedFiles(config, schema);
-        if (!options.check) writeSchemaModule(config, schema);
+        schema = SchemaModel.fromFiles(config.schema, config.later);
+        // Generated once: compared with the files on disk, and written as they are.
+        const generated = generatedFiles(config, schema);
+        files = generated.map((file) => file.path);
+        stale = staleGeneratedFiles(config, schema, generated);
+        if (!options.check) writeSchemaModule(config, schema, generated);
         unconfigured = unconfiguredScalars(schema, config.scalars);
       } catch (error) {
         throw new UsageError((error as Error).message, 'config');
@@ -769,7 +771,7 @@ async function run(
       const diagnostics = warning ? [warning] : [];
       // The operations snapshot: when the project keeps one, or --snapshot asks for it the first time.
       if (options.snapshot && !config.snapshot) throw new UsageError('--snapshot: the config turns the operations snapshot off (snapshot: false).', 'config');
-      const snapshot = options.snapshot || snapshotFile(config) ? await codegenSnapshot(context, options.config, options.check ?? false) : undefined;
+      const snapshot = options.snapshot || snapshotFile(config) ? await codegenSnapshot(context, options.config, options.check ?? false, schema) : undefined;
       // --check: a generated file that differs is an error, for CI.
       const ok = !options.check || (!stale.length && !snapshot?.stale);
       if (context.json) {
@@ -1226,8 +1228,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   const afterOf = (operation: LinkedOperation) => {
     if (operation.kind !== 'mutation') return undefined;
     queries ??= compiler.check().operations.filter((each) => each.kind === 'query');
-    const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
-    return rows.length ? { rows, others: queries.length - rows.length } : undefined;
+    const { cache, rows } = compiler.afterMutation(operation, queries);
+    return rows.length ? { cache, rows, others: queries.length - rows.length } : undefined;
   };
   // The types a query of the project can hold, by its name: what `refetch: ['Type']` asks.
   const typenamesOf = (name: string) => {
@@ -1258,15 +1260,15 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           ...context.operation(operation, compiler),
           // A query: the keyed types it can hold, open to other objects or anchored by its arguments.
           ...(operation.places ? compactPlaces(operation.places) : {}),
-          // A mutation: what urql's document cache asks again after it, per query that can hold its types.
-          ...(after ? { afterMutation: { cache: 'document', queries: after.rows, others: after.others } } : {}),
+          // A mutation: what the project's cache asks again after it, per query that can hold its types.
+          ...(after ? { afterMutation: { cache: after.cache, queries: after.rows, others: after.others } } : {}),
           // A mutation call's `refetch` as the compiler reads it, and its `patch`: the fields it
           // writes, the queries that read each, and whether each is asked again.
           ...(operation.refetch ? { refetch: operation.refetch } : {}),
           // The types of the objects its `remove` takes out of lists: a query that holds one is asked again.
           ...(operation.removes ? { removes: operation.removes } : {}),
-          // A mutation: per query of the project, whether it is asked again once the call succeeds (urql's document cache).
-          ...(operation.kind === 'mutation' ? { asks: mutationAsks(operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), patchOf(operation) ?? []) } : {}),
+          // A mutation: per query of the project, whether it is asked again once the call succeeds (the project's cache).
+          ...(operation.kind === 'mutation' ? { asks: mutationAsks(operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), patchOf(operation) ?? [], compiler.afterMutation(operation, queries)) } : {}),
           ...(operation.patch ? { patch: patchOf(operation)!.map((reach) => ({ ...reach, asks: patchAsks(reach, operation, typenamesOf) })) } : {}),
           // A mutation: what makes a cached result from before it older (a query that mounts later with one asks once).
           ...(laterOf(operation) ? { laterMount: laterOf(operation) } : {}),
@@ -1351,7 +1353,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const events = operation.kind === 'subscription' ? eventLines(mutationField, operation) : [];
     // A query with parts: what a `<Later>`'s retry of each asks.
     const retries = (operation.retries ?? []).map((way) => `# ${retryLine(way)}\n`).join('');
-    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') + removed +
+    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others, after.cache).join('\n')}\n` : '') + removed +
       events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
@@ -1725,9 +1727,12 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       lines.push(`${where}: ${result.read!.text}`);
       for (const landing of result.landings) {
         const passed = landing.structural ? ' (named by the type it is passed to)' : '';
+        const state = landing.state
+          ? `, read through state "${landing.state.name}" (${landing.state.line}:${landing.state.column}): fetched whatever the read's conditions, since it may hold an object of an earlier render`
+          : '';
         lines.push(
           `  selects ${landing.on}.${landing.field}${passed} in ${landing.root.kind} ${landing.root.name} ` +
-            `(${context.display(landing.root.file)}) at ${landing.path.join('.')}`,
+            `(${context.display(landing.root.file)}) at ${landing.path.join('.')}${state}`,
         );
       }
       if (!result.operations.length) lines.push('  no operation includes it yet: nothing renders this with query data.');
