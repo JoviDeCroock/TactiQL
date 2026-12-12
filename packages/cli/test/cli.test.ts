@@ -938,7 +938,14 @@ describe('tactiql transform', () => {
     expect(status).toBe(0);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
-    expect(json.files).toEqual(expect.arrayContaining([
+    // The linked runtime's declarations (its real path is outside the root and node_modules) are dependencies too; below,
+    // the files under the root.
+    const under = (path: string) => !path.startsWith('..') && !isAbsolute(path);
+    const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
+    const outside = json.files.flatMap(({ dependencies }: { dependencies: string[] }) => dependencies.filter((path) => !under(path)));
+    expect(outside.length).toBeGreaterThan(0);
+    expect(outside.filter((path: string) => !(resolve(root, path).startsWith(`${runtime}/`) && /\.d\.[cm]?ts$/.test(path)))).toEqual([]);
+    expect(json.files.map((file: { dependencies: string[] }) => ({ ...file, dependencies: file.dependencies.filter(under) }))).toEqual(expect.arrayContaining([
       // `connect(client).query()` asked the project for every member named `query`: the generated testing module writes one.
       { file: 'src/app.ts', compiled: true, dependencies: ['schema.graphql', 'src/graphql.testing.ts', 'src/graphql.ts', 'src/todo.ts', 'tactiql.config.json', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
       { file: 'src/todo.ts', compiled: false, dependencies: ['schema.graphql', 'src/graphql.ts', 'tactiql.config.json', 'tsconfig.json'], dependents: ['src/app.ts'], output: 'out/src/todo.ts' },
