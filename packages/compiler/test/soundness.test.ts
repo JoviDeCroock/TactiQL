@@ -3228,6 +3228,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(documents('libraryTied.ts').libraryTied_PluckQuery).toMatch(/\btext\b/);
   });
 
+  it('says schema data spread into an object handed to a library typed any reads any field, as the data itself does (library sweep B5)', () => {
+    // Was: `isEqual({ ...todo }, {})` said nothing, where `isEqual(todo, {})` was TACTIQL1352.
+    expect(errors('librarySpread.ts')).toEqual(['6:25 TACTIQL1352', '10:20 TACTIQL1352']);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';

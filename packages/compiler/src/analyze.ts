@@ -28236,7 +28236,8 @@ export class ModuleAnalysis {
   private libraryReadsAnything(input: Input, context: SinkContext, expected: Sync.Type): boolean {
     const k = this.kind;
     const node = context.node;
-    if (input.spread || !this.readsAnything(expected, 0)) return false;
+    // (Spread into an object written in the call, `isEqual({ ...todo }, {})`, it hands every field it has, as itself would.)
+    if ((input.spread && (!this.isCallLike(node) || input.name !== undefined)) || !this.readsAnything(expected, 0)) return false;
     const carried = this.heldData(this.typeAt(input.expression), 0);
     // A live query's signal handed on is TACTIQL1148's (`checkSignalSites`).
     if (!carried.length || this.isSignalType(this.typeAt(input.expression))) return false;
@@ -28302,7 +28303,7 @@ export class ModuleAnalysis {
         ? `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
         : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? text : `(${text})`}.${field}`).join(', ')} }`;
     this.report('error', codes.libraryAny, input.expression,
-      `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
+      `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data ${input.spread ? 'spread into an object ' : ''}handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
         'cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
         `Hand it the fields it needs as a plain object: ${fix}.`,
       { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
