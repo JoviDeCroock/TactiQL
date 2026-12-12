@@ -26,7 +26,7 @@ mutation AllTodos_onSubmit_addTodoMutation($text: String!) {
 # after this mutation: feeds_allTodosPagesQuery: asked again: list of Todo, inserts into the feed
 # after this mutation: pageQueries_todoCommentsQuery: asked again: when it holds the todo: reads Todo.comments(first:)
 
-# LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id 25386f605708
+# LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id c81362bffae9
 subscription LatestTodo_todoAddedSubscription {
   todoAdded {
     #@ read at src/TodoItem.tsx › TodoItem · for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
@@ -35,8 +35,10 @@ subscription LatestTodo_todoAddedSubscription {
       avatar(size: 24)
       #@ read at src/TodoItem.tsx › TodoItem
       id  # key
-      #@ read at src/TodoItem.tsx › Avatar
-      name
+      #@ read at src/TodoItem.tsx › Avatar · for other queries (User.name): src/AllTodos.tsx › AllTodos, src/Header.tsx › Header, src/Search.tsx › Search and 5 more
+      name  # for other queries
+      #@ for other queries (User.status): src/Team.tsx › Team
+      status  # for other queries
     }
     #@ read at src/TodoItem.tsx › TodoItem · for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos and 3 more
     id  # key · for other queries
@@ -47,12 +49,16 @@ subscription LatestTodo_todoAddedSubscription {
   }
 }
 
-# LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx › LatestTodo · id 4b30479e89d4
+# LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx › LatestTodo · id 277ec8b87e98
 subscription LatestTodo_todoAddedSubscription2 {
   todoAdded {
     #@ for other queries (Todo.author): src/Team.tsx › Team, src/TodoDetails.tsx › TodoDetails, src/TodoItem.tsx › TodoItem
     author {  # for other queries
       id  # key
+      #@ for other queries (User.name): src/AllTodos.tsx › AllTodos, src/Header.tsx › Header, src/Search.tsx › Search and 5 more
+      name  # for other queries
+      #@ for other queries (User.status): src/Team.tsx › Team
+      status  # for other queries
     }
     #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/Search.tsx › Search, src/TodoDetails.tsx › AuthorTodos and 3 more
     id  # key · for other queries

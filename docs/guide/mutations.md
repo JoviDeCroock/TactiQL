@@ -970,13 +970,15 @@ updates them.
     mounted query that holds an object of the result and shows such a field is asked again
     (`tactiql print`: `asked again when it holds the todo: reads Todo.text`).
   - A subscription's event asks nothing again, so what it carries is all a screen gets: on
-    each keyed object it holds, and on the object it moves a link to (`assignee`), the fields
-    any query reads there, at every level, and a list of objects without key fields whole.
-    What it cannot carry, `tactiql print` lists (`a todoChanged event cannot bring what queries
-    read of: User.avatar`): a field with arguments, a list of objects with key fields, what
-    queries read on the members of an interface it does not narrow to. A screen that shows
-    one keeps the former value; in development, an event that moves a link to an object
-    without such a field says so, naming `refetch: ['User']` for the subscription.
+    each keyed object it holds, and on the object it moves a link to (a todo's `author`), the
+    fields without arguments that any query of the project reads of that object's type, at
+    every level (the author's `name`, and its `status` where a team page reads it), and a list
+    of objects without key fields whole. What it cannot carry, `tactiql print` lists (`a
+    todoAdded event cannot bring what queries read of: User.avatar`): a field with arguments it
+    does not select itself, a list of objects with key fields, what queries read on the
+    members of an interface it does not narrow to. A screen that shows one keeps the former
+    value; in development, an event that moves a link to an object without such a field says
+    so, naming `refetch: ['User']` for the subscription.
   - At an interface or union (`pin(id:): Node`, `Todo | ValidationError`): only of the types
     the mutation's code narrows to, and of the others their keys. A query that holds the
     object the result names, of a type the code did not narrow to, is asked again, with

@@ -352,7 +352,7 @@ describe('what an event or api.accept cannot write, said in development', () => 
       await settled();
       expect(view.text()).toBe('First:-:-:-;');
       expect(warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('api.accept'))).toEqual([
-        "tactiql: api.accept writes no list of objects with key fields (Todo.tags): a screen that shows it keeps its list. Pass { refetch: ['Tag'] } to ask the queries that hold one.",
+        "tactiql: api.accept writes no list of objects with key fields (Todo.tags): a screen that shows it keeps its list. Pass { refetch: ['Todo'] } to ask the queries that hold a Todo again.",
       ]);
     } finally {
       warn.mockRestore();
