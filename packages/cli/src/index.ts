@@ -727,13 +727,15 @@ async function fixProject(context: Context, configFile: string | undefined, args
  * Codegen's operations snapshot: compiled from the whole project, written when it differs
  * (never with --check). Not written while the project has errors or cannot be compiled.
  */
-async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean, schema: SchemaModel): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string; renamed?: string }> {
+async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean, schema: SchemaModel): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string; renamed?: string; unparsable?: Diagnostic[] }> {
   const file = context.display(context.config.snapshot!.file);
   try {
     return await withCompiler(context, configFile, (compiler) => {
       const result = compiler.check();
       if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        return { file, stale: false, written: false, skipped: 'the project has errors ("tactiql check" lists them); run codegen again once it compiles' };
+        // A module that does not parse is said here, where it is: codegen fails on it (TACTIQL2008).
+        const unparsable = result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2008');
+        return { file, stale: false, written: false, skipped: 'the project has errors ("tactiql check" lists them); run codegen again once it compiles', ...(unparsable.length ? { unparsable } : {}) };
       }
       const state = snapshotState(compiler, result.operations, true)!;
       const stale = state.current !== state.text;
@@ -751,6 +753,7 @@ async function codegenSnapshot(context: Context, configFile: string | undefined,
 function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {
     const path = resolve(context.cwd, file);
+    if (!existsSync(path)) throw new UsageError(`${file}: no such file.`);
     if (!compiler.analyze(path)) throw new UsageError(`${file} is not a module of the TypeScript project ${context.display(compiler.config.tsconfig)}.`);
     return path;
   });
@@ -814,8 +817,10 @@ async function run(
       // The operations snapshot: when the project keeps one, or --snapshot asks for it the first time.
       if (options.snapshot && !config.snapshot) throw new UsageError('--snapshot: the config turns the operations snapshot off (snapshot: false).', 'config');
       const snapshot = options.snapshot || snapshotFile(config) ? await codegenSnapshot(context, options.config, options.check ?? false, schema) : undefined;
-      // --check: a generated file that differs is an error, for CI.
-      const ok = !options.check || (!stale.length && !snapshot?.stale);
+      // --check: a generated file that differs, or a snapshot that could not be compared, is an error, for CI.
+      // A module that does not parse fails codegen too: the snapshot would be made from a guess of its reads.
+      if (snapshot?.unparsable) diagnostics.push(...snapshot.unparsable);
+      const ok = (!options.check || (!stale.length && !snapshot?.stale && !snapshot?.skipped)) && !snapshot?.unparsable;
       if (context.json) {
         context.emit({
           ok,
@@ -1195,6 +1200,9 @@ function feedOperations(compiler: Compiler, operation: { file: string; feed?: Li
 function print(context: Context, compiler: Compiler, args: readonly string[], withFields: boolean): number {
   const files = args.filter((arg) => existsSync(resolve(context.cwd, arg)));
   const names = args.filter((arg) => !files.includes(arg));
+  // An operation's name is a GraphQL name: anything else is a path, and one that is not there.
+  const missing = names.find((name) => !/^[_A-Za-z][_0-9A-Za-z]*$/.test(name));
+  if (missing) throw new UsageError(`${missing}: no such file. "tactiql print" takes modules of the project, or operation names (a part of one is enough).`);
   const paths = modules(context, compiler, files);
   // Operations asked for by name are found in the modules whose text can make the name (see
   // scope.ts); only when none can is the whole project analysed for them.
