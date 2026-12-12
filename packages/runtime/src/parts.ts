@@ -470,6 +470,20 @@ export function partsSettled(parts: readonly LaterPart[], left?: (client: Client
  * retry operation (`retry`: its object can be asked by its key, and it is in no list) is asked
  * alone (see `askPart`); the requests of the others are asked again.
  */
+/** What a response asked again is until its first answer: pending (see `coming`). */
+const ASKED_AGAIN = { result: undefined, open: true, streaming: undefined, settled: false, payloads: undefined, results: undefined, owed: undefined, sent: undefined } as const;
+
+/**
+ * A reader came back to a response left midway, and the request is asked again (`stale`,
+ * `parts`) while it shows the first part its cache kept: its `<Later>` is pending until the new
+ * response's first answer, not failed for the response that ended with its last reader. Called
+ * in a render: what it changes is read by that render, nothing else is told.
+ */
+export function askedAgain(client: Client, key: number): void {
+  const response = responses.get(client)?.get(key);
+  if (response) Object.assign(response, ASKED_AGAIN);
+}
+
 export function retryParts(parts: readonly LaterPart[] | undefined): void {
   const asked = new Set<() => void>();
   const held = new Set<Response>();
@@ -497,7 +511,7 @@ export function retryParts(parts: readonly LaterPart[] | undefined): void {
         }
         asked.add(place.retry);
         // Asked again: pending until its first answer.
-        if (response) Object.assign(response, { result: undefined, open: true, streaming: undefined, settled: false, payloads: undefined, results: undefined, owed: undefined, sent: undefined });
+        if (response) Object.assign(response, ASKED_AGAIN);
       }
     });
   }

@@ -457,6 +457,8 @@ export interface OperationIR {
   removeFromFeed?: readonly string[] | undefined;
   /** Where the feeds of `remove: { from: feed }` come from, asked once the module is resolved. */
   removeFeeds?: readonly (() => FeedOrigin)[] | undefined;
+  /** `remove: { from: list, value }` of lists read from query data: each list, and the types it takes out of it. */
+  removeLists?: InsertCheck[] | undefined;
   /** Key fields of the types the options of a mutation call name (`remove`, `insert`), for the runtime. */
   entities?: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
   /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */
@@ -507,6 +509,8 @@ export interface WrittenObject {
    * has to select what the list's items read under the field.
    */
   readonly data?: ReadonlyMap<string, readonly { readonly text: string; readonly sources: () => readonly DataSource[] }[]>;
+  /** The value is query data itself (`value: label`): it has to select what the list's items read. */
+  readonly whole?: { readonly text: string; readonly sources: () => readonly DataSource[] } | undefined;
 }
 
 /** Where query data comes from: a query or fragment, and the response keys from its root to it. */
@@ -552,6 +556,8 @@ export interface InsertCheck {
    * undefined where the event is the object.
    */
   readonly event?: { readonly field: string | undefined } | undefined;
+  /** `remove: { from: list, value }`: the types of the objects it takes out of this list (and no other). */
+  readonly removes?: readonly string[] | undefined;
 }
 
 /**

@@ -1,0 +1,247 @@
+/**
+ * Inserts into and removes from a Relay connection as GitHub declares one (the compiler's
+ * fixture `connections`: `Issue.labels` a nullable `LabelConnection`, its `edges` and `nodes`
+ * nullable lists of nullable items), compiled by tsrs and run with React on urql's document
+ * cache and on Graphcache with the `keys` nogql generates. Each of the three ways a page names
+ * the list (`issue.labels({ first: 10 })`, its `?.nodes`, its `?.edges`) takes a label the
+ * repository has (query data as the value), a new one (a literal), and a remove from that list
+ * alone: the repository's own list of labels keeps it. Requests are counted by operation: an
+ * insert or remove asks its list once the mutation succeeds, and nothing before. A page that
+ * shows the count and the edges' cursors beside the rows is asked again whatever refetch says,
+ * and an edge inserted at the end has the cursor of the edge that was last.
+ */
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { buildSchema, execute, parse } from 'graphql';
+import { Window } from 'happy-dom';
+import { afterAll, describe, expect, it } from 'vitest';
+import { Compiler, generateGraphcacheModule, resolveConfig, SchemaModel, type LinkedOperation } from '../../compiler/src/index.ts';
+import { quiet, until } from './scenarios.ts';
+
+const window = new Window({ url: 'http://localhost/' });
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
+  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+}
+const { Suspense, createElement: h, act } = await import('react');
+const { createRoot } = await import('react-dom/client');
+const { Provider } = await import('../src/react.ts');
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = join(here, '../../compiler/test/fixtures/connections');
+const sources = join(here, '..', 'src');
+const scratch = join(here, '.scratch', `relay-connections-${process.pid}`);
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
+const scalars = { DateTime: 'string' };
+const PAGES = ['LabelsByConnection', 'LabelsByNodes', 'LabelsByEdges', 'LabelsCounted'] as const;
+
+/** The fixture compiled by tsrs, the pages and the generated modules written as an app's build would. */
+async function compile(out: string) {
+  const root = join(scratch, 'tsrs');
+  mkdirSync(root, { recursive: true });
+  cpSync(fixture, root, { recursive: true });
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs', scalars });
+  const compiler = await Compiler.create(config);
+  try {
+    compiler.writeSchemaModule();
+    compiler.update({ created: [config.output] });
+    const result = compiler.check();
+    mkdirSync(out, { recursive: true });
+    for (const file of ['graphql.ts', ...PAGES.map((page) => `${page}.tsx`)]) {
+      const path = join(root, 'src', file);
+      const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
+      const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+      writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource react */\n' : '') + resolved);
+    }
+    writeFileSync(join(out, 'graphql.cache.ts'), generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields: ['id'], schema: false }));
+    return result;
+  } finally {
+    compiler.close();
+  }
+}
+
+const out = join(scratch, 'app');
+const { diagnostics, operations } = await compile(out);
+const pages = Object.fromEntries(await Promise.all(PAGES.map(async (page) => [page, ((await import(pathToFileURL(join(out, `${page}.tsx`)).href)) as Record<string, unknown>)[page]] as const)));
+const generated = (await import(pathToFileURL(join(out, 'graphql.cache.ts')).href)) as { graphcache: Record<string, unknown> };
+
+interface Label { __typename: 'Label'; id: string; name: string; color: string; description: string | null }
+
+/** GitHub's shapes, served: a repository with three labels, issue 1 labelled bug, issue 2 bug and docs. A mutation's answer is held until the test releases it. */
+function createServer() {
+  const label = (id: string, name: string, color: string): Label => ({ __typename: 'Label', id, name, color, description: null });
+  const labels = [label('L1', 'bug', 'd73a4a'), label('L2', 'docs', '0075ca'), label('L3', 'ui', '0e8a16')];
+  const issue = (id: string, number: number, on: string[]) => ({ __typename: 'Issue' as const, id, number, title: `issue ${number}`, viewerCanLabel: true, reactionGroups: [], on });
+  const issues = [issue('I1', 1, ['L1']), issue('I2', 2, ['L1', 'L2'])];
+  /** A connection as GitHub's: edges with cursors, nodes, pageInfo and the count of all of it. */
+  const connection = (list: readonly Label[], first?: number) => {
+    const shown = list.slice(0, first ?? list.length);
+    return {
+      __typename: 'LabelConnection',
+      edges: shown.map((node) => ({ __typename: 'LabelEdge', cursor: `cursor:${node.id}`, node })),
+      nodes: shown,
+      pageInfo: { __typename: 'PageInfo', endCursor: shown.length ? `cursor:${shown.at(-1)!.id}` : null, startCursor: shown.length ? `cursor:${shown[0]!.id}` : null, hasNextPage: shown.length < list.length, hasPreviousPage: false },
+      totalCount: list.length,
+    };
+  };
+  const issueObject = (found: (typeof issues)[number]) => ({
+    ...found,
+    labels: ({ first }: { first?: number }) => connection(found.on.map((id) => labels.find((each) => each.id === id)!), first),
+  });
+  const repository = {
+    __typename: 'Repository',
+    id: 'R1',
+    name: 'hello',
+    stargazerCount: 0,
+    viewerHasStarred: false,
+    issue: ({ number }: { number: number }) => {
+      const found = issues.find((each) => each.number === number);
+      return found ? issueObject(found) : null;
+    },
+    labels: ({ first }: { first?: number }) => connection(labels, first),
+  };
+  const server = {
+    /** The operations asked, by name, in the order they were sent. */
+    asked: [] as string[],
+    release: () => {},
+    held: Promise.resolve(),
+    flight: 0,
+    hold() {
+      server.held = new Promise<void>((resolve) => (server.release = resolve));
+    },
+    issue: (number: number) => issues.find((each) => each.number === number)!.on.map((id) => labels.find((each) => each.id === id)!.name).join(' '),
+    client(...exchanges: Exchange[]) {
+      return new Client({ url: 'http://localhost/graphql', exchanges: [...exchanges, fetchExchange], fetch, requestPolicy: 'cache-first', preferGetMethod: false });
+    },
+  };
+  const schema = buildSchema(sdl);
+  const labelled = (input: { labelableId: string; labelIds: string[] }, add: boolean) => {
+    const found = issues.find((each) => each.id === input.labelableId);
+    if (!found) return { labelable: null };
+    found.on = add ? [...found.on, ...input.labelIds.filter((id) => !found.on.includes(id))] : found.on.filter((id) => !input.labelIds.includes(id));
+    return { clientMutationId: null, labelable: issueObject(found) };
+  };
+  const rootValue = {
+    repository: ({ owner, name }: { owner: string; name: string }) => (owner === 'octo' && name === 'hello' ? repository : null),
+    viewer: () => ({ __typename: 'User', id: 'U1', login: 'octocat' }),
+    addLabelsToLabelable: ({ input }: { input: { labelableId: string; labelIds: string[] } }) => labelled(input, true),
+    removeLabelsFromLabelable: ({ input }: { input: { labelableId: string; labelIds: string[] } }) => labelled(input, false),
+    // A label made in the repository, and (this server's way) put on issue 1 at once.
+    createLabel: ({ input }: { input: { name: string; color: string } }) => {
+      const made = label(`L${labels.length + 1}`, input.name, input.color);
+      labels.push(made);
+      issues[0]!.on.push(made.id);
+      return { clientMutationId: null, label: made };
+    },
+  };
+  const fetch = async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
+    server.flight++;
+    try {
+      const body = JSON.parse(String(init?.body)) as { query: string; operationName?: string; variables?: Record<string, unknown> };
+      const mutation = body.query.trimStart().startsWith('mutation');
+      server.asked.push(body.operationName ?? /^\s*\w+\s+(\w+)/.exec(body.query)?.[1] ?? '?');
+      if (mutation) await server.held;
+      return Response.json(JSON.parse(JSON.stringify(await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables ?? {} }))));
+    } finally {
+      server.flight--;
+    }
+  };
+  return server;
+}
+
+const caches: [string, () => Exchange[]][] = [
+  ['document cache', () => [cacheExchange]],
+  ['Graphcache with the generated keys', () => [graphcache({ ...generated.graphcache })]],
+];
+
+/** What a page shows: the issue's labels, the repository's, and (LabelsCounted) the count line. */
+function shown(container: HTMLElement) {
+  const names = (selector: string) => [...container.querySelectorAll(`${selector} li`)].map((li) => li.firstChild?.textContent ?? '').join(' ');
+  const count = container.querySelector('#count')?.textContent;
+  return `${names('#labels')} | ${names('#all')}${count ? ` | ${count}` : ''}`;
+}
+
+/**
+ * Mounts `page`, clicks the button `click` finds with the mutation's answer held, and returns
+ * what shows and what was asked while it is held, and once it answered and every request is in.
+ */
+async function run(exchanges: Exchange[], page: (typeof PAGES)[number], click: (container: HTMLElement) => Element | null | undefined) {
+  const server = createServer();
+  const client = server.client(...exchanges);
+  const container = window.document.createElement('div') as unknown as HTMLElement;
+  const screen = createRoot(container);
+  try {
+    await act(async () => screen.render(h(Provider, { value: client } as never, h(Suspense, { fallback: 'Loading' }, h(pages[page] as never)))));
+    await until(() => expect(container.querySelector('#labels')).not.toBeNull());
+    await act(() => quiet(20));
+    const before = shown(container);
+    server.asked.length = 0;
+    server.hold();
+    await act(async () => void (click(container) as unknown as { click(): void }).click());
+    await until(() => expect(shown(container)).not.toBe(before));
+    await act(() => quiet(20));
+    const held = { shows: shown(container), asked: [...server.asked] };
+    server.release();
+    await until(() => expect(server.flight).toBe(0));
+    await act(() => quiet(30));
+    await until(() => expect(server.flight).toBe(0));
+    return { before, held, after: { shows: shown(container), asked: [...server.asked] }, server };
+  } finally {
+    await act(async () => screen.unmount());
+  }
+}
+
+/** The button of the repository's label `name` (add it to the issue), or of the issue's (remove it). */
+const add = (name: string) => (container: HTMLElement) => [...container.querySelectorAll('#all button')].find((button) => button.textContent === name);
+const drop = (name: string) => (container: HTMLElement) => [...container.querySelectorAll('#labels li')].find((li) => li.firstChild?.textContent === name)?.querySelector('button');
+
+describe('an insert into a Relay connection, as GitHub declares one', () => {
+  it('compiles the connection, its nodes and its edges; refuses an edge field, a keyless holder and data without a read field', () => {
+    const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}[${diagnostic.recipe}]`);
+    expect(errors.sort()).toEqual(['LabelsData.tsx NOGQL1129[data]', 'Reactors.tsx NOGQL1127[keyless]', 'Stargazers.tsx NOGQL1129[edge]']);
+    const warnings = diagnostics.filter((diagnostic) => diagnostic.severity === 'warning').map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}`);
+    expect(warnings.filter((warning) => warning.includes('NOGQL1363'))).toEqual(['LabelsCounted.tsx NOGQL1363', 'LabelsCounted.tsx NOGQL1363']);
+    const counted = Object.fromEntries(operations.filter((operation) => (operation as LinkedOperation).counted).map((operation) => [operation.name, (operation as LinkedOperation).counted]));
+    expect(counted).toEqual({ LabelsCounted_addLabelsToLabelableMutation: { insert: true }, LabelsCounted_removeLabelsFromLabelableMutation: { remove: true } });
+  });
+
+  for (const [cacheName, exchanges] of caches) {
+    for (const page of ['LabelsByConnection', 'LabelsByNodes', 'LabelsByEdges'] as const) {
+      it(`${cacheName}, ${page}: a label of the repository shows in the issue's list at once, and the list is asked once it is added`, async () => {
+        const { before, held, after } = await run(exchanges(), page, add('ui'));
+        expect(before).toBe('bug | bug docs ui');
+        expect(held).toEqual({ shows: 'ui bug | bug docs ui', asked: [`${page}_addLabelsToLabelableMutation`] });
+        expect(after).toEqual({ shows: 'bug ui | bug docs ui', asked: [`${page}_addLabelsToLabelableMutation`, `${page}Query`] });
+      });
+      it(`${cacheName}, ${page}: a new label (a literal) shows at once`, async () => {
+        const { held, after } = await run(exchanges(), page, (container) => container.querySelector('#create'));
+        expect(held).toEqual({ shows: 'new bug | bug docs ui', asked: [`${page}_create_createLabelMutation`] });
+        expect(after).toEqual({ shows: 'bug new | bug docs ui new', asked: [`${page}_create_createLabelMutation`, `${page}Query`] });
+      });
+      it(`${cacheName}, ${page}: a remove from the issue's list leaves the repository's list alone`, async () => {
+        const { held, after } = await run(exchanges(), page, drop('bug'));
+        expect(held).toEqual({ shows: ' | bug docs ui', asked: [`${page}_removeLabelsFromLabelableMutation`] });
+        expect(after).toEqual({ shows: ' | bug docs ui', asked: [`${page}_removeLabelsFromLabelableMutation`, `${page}Query`] });
+      });
+    }
+
+    it(`${cacheName}: an edge inserted at the end has the last edge's cursor; with refetch: false the count is asked again`, async () => {
+      const { before, held, after, server } = await run(exchanges(), 'LabelsCounted', add('ui'));
+      expect(before).toBe('bug docs | bug docs ui | 2 labels, after cursor:L2');
+      // The row shows at once; the count is the server's, and a page asked after the last cursor asks what it asked before.
+      expect(held).toEqual({ shows: 'bug docs ui | bug docs ui | 2 labels, after cursor:L2', asked: ['LabelsCounted_addLabelsToLabelableMutation'] });
+      expect(after).toEqual({ shows: 'bug docs ui | bug docs ui | 3 labels, after cursor:L3', asked: ['LabelsCounted_addLabelsToLabelableMutation', 'LabelsCountedQuery'] });
+      expect(server.issue(2)).toBe('bug docs ui');
+    });
+
+    it(`${cacheName}: a remove with refetch: false from a list whose count a page reads is asked again`, async () => {
+      const { held, after } = await run(exchanges(), 'LabelsCounted', drop('bug'));
+      expect(held).toEqual({ shows: 'docs | bug docs ui | 2 labels, after cursor:L2', asked: ['LabelsCounted_removeLabelsFromLabelableMutation'] });
+      expect(after).toEqual({ shows: 'docs | bug docs ui | 1 labels, after cursor:L2', asked: ['LabelsCounted_removeLabelsFromLabelableMutation', 'LabelsCountedQuery'] });
+    });
+  }
+});

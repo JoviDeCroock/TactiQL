@@ -883,6 +883,18 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // A module's name is told apart from the modules of its file name (see `ModuleDependencies.baseNames`): a file of
+    // that name in another directory renames TodoRow's fragment, and the documents of the pages spreading it, though
+    // no file they depend on changes; when it goes, the names are as before.
+    name: 'a file of the same name as the module of a fragment comes in another directory, then goes',
+    steps: [
+      ['src/extra/TodoRow.tsx, reading nothing', (root) => write(root, 'src/extra/TodoRow.tsx', 'export const TodoRow = () => null;\n')],
+      ['it goes', (root) => remove(root, 'src/extra/TodoRow.tsx')],
+      ['src/extra/todorow.ts, the same name in other case, reading a todo', (root) => write(root, 'src/extra/todorow.ts', "import type { Todo } from '../graphql';\n\nexport const label = (todo: Todo) => todo.text;\n")],
+      ['and it goes', (root) => remove(root, 'src/extra/todorow.ts')],
+    ],
+  },
+  {
     // Only the operations snapshot shows a page the dev server never loads (see `SnapshotTracker.update`):
     // its fragment's module, then a key another caller of its keyed helper takes from a fourth module.
     name: 'a page the dev server never loads: its fragment changes, then a key a fourth module declares',

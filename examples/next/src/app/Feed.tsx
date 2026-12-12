@@ -1,12 +1,13 @@
 'use client';
 import { startPages } from '../graphql';
+import { inbox } from '../queries';
 
-/** A feed, page by page, in a client component: it loads in the browser (a feed is no definition). */
+/**
+ * A feed, page by page, in a client component: page one is what the page preloaded on the
+ * server (sent by <Hydrate>), the next ones load in the browser.
+ */
 export function Feed() {
-  const feed = startPages(
-    (query, after: string | null = null) => query.todoPages({ first: 2, after }),
-    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
-  );
+  const feed = startPages(inbox);
   return (
     <section>
       <ol id="feed">{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.cursor}>{edge.node.text}</li>)}</ol>

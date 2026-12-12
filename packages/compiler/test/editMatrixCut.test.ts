@@ -7,15 +7,16 @@
  * module's group (the modules it is connected to through imports), compiles after each step as
  * a dev server and as webpack would, and compares every output, the snapshot and the manifest
  * with a cold build. A finding names its row. Then each fixture is compiled in two orders,
- * given and reversed: no output may depend on which module the session met first. (Which
+ * given and reversed, also with a file of the `moduleName` row's name in another directory: no
+ * output may depend on which module the session met first. (Which
  * reader an insert's diagnostic names followed the program's order once; only the whole app,
  * edited everywhere at once, shows that: `pnpm test:matrix`.)
  *
  * Every member that reads another module has a row; those that record nothing (the config,
  * the schema, the checker) have none.
  */
-import { rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/index.ts';
@@ -30,6 +31,11 @@ const BODY = ['a body reads one more field of a parameter', 'a returned value'];
 const IMPORTERS = ['a re-export or import retargeted to a copy of its module', 'the module deleted, then created again'];
 /** A member looked up by name across the project: what each module defines changes it. */
 const NAMES = ['a function renamed', 'a body reads one more field of a parameter'];
+/**
+ * A module named apart from the files of its name: a file of that name coming or going beside its directory renames it
+ * and what spreads it; one below its directory renames only the new file.
+ */
+const NAMESAKE = ['a file of its name created in another directory', 'a file of its name created in a directory below it'];
 
 interface Row {
   /** The member of `AnalysisHost`, or `(order)` for a module there for the two orders alone. */
@@ -62,6 +68,10 @@ const SOUNDNESS: readonly Row[] = [
   { member: 'writesByType', module: 'src/soundness/overrides.ts', kinds: NAMES },
   { member: 'returnedValues', module: 'src/soundness/returnedFns.ts', kinds: BODY },
   { member: 'exportsNamed', module: 'src/soundness/lazyAdvice.tsx', kinds: ['a function renamed', ...IMPORTERS] },
+  // A module whose operation depends on no search of the project: only the files of its name rename it.
+  { member: 'moduleName', module: 'src/soundness/againUnion.ts', kinds: NAMESAKE },
+  // A module without operations whose code names its fragment: a read checked at run time (`$nogqlVerify`).
+  { member: 'moduleName', module: 'src/soundness/moduleClassShown.ts', kinds: NAMESAKE },
 ];
 
 /** Live queries need `signals: true`, which the soundness project and the app leave off: the live fixture has it. */
@@ -111,6 +121,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the edit matrix, cut, on %s'
       // Every row was edited.
       expect(counts.steps).toBeGreaterThanOrEqual(rows.length);
       expect(await orderDifferences(cut, backend, config)).toEqual([]);
+      // And with a file of a row's name in another directory: which module is met first names neither.
+      for (const row of rows.filter((each) => each.member === 'moduleName')) {
+        const namesake = join(cut, dirname(dirname(row.module)), 'namesake', basename(row.module));
+        mkdirSync(dirname(namesake), { recursive: true });
+        writeFileSync(namesake, 'export const namesake = 1;\n');
+        expect(await orderDifferences(cut, backend, config), `with ${namesake.slice(cut.length + 1)}`).toEqual([]);
+      }
     } finally {
       rmSync(cut, { recursive: true, force: true });
     }

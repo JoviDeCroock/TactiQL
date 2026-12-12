@@ -268,7 +268,10 @@ that is every module that reads GraphQL data. Turbopack needs this when `next de
 route that hands such a module a key of its own, because no file the module depends on
 changes. `next dev` on webpack compiles its server modules again whenever a route comes or
 goes. Webpack and Rspack need it when the one module calling such a module moves away and
-comes back.
+comes back. Some modules hold their module's name in their code: one that checks a field's
+arguments at run time (`verify`, on in `next dev`) names its fragment, and a `<Later>` part's
+label starts with it. A file of the same name created or deleted in another directory changes
+that name, so such a module is compiled again at every change too.
 
 Rollup's watch mode adds the files and directories it watches to its file watcher again
 after every build, and the watcher takes a file it finds in a directory then as one that
