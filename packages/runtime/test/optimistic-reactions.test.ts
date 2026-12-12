@@ -234,13 +234,6 @@ async function mount(framework: Framework, exports: Record<string, any>, cache: 
   return { server, log, view, settled, asked, stop };
 }
 
-/**
- * urql's document cache asks the page again after each mutation whose result has a ReactionGroup:
- * the refetch rule's `ReactionGroup has no key fields`, though the result carries every group the
- * page shows whole under its Issue or IssueComment (the rule is AX's to narrow). Graphcache writes
- * the groups into the subject and asks nothing.
- */
-const keyless = (cache: (typeof caches)[number], times: number) => (cache === 'document cache' ? Array<string>(times).fill('IssuePageQuery') : []);
 
 describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const projects = new Map<string, Promise<Awaited<ReturnType<typeof build>>>>();
@@ -289,10 +282,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await settled();
         expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;');
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
-          'IssuePageQuery', 'ReactionBar_addReactionMutation', 'ReactionBar_addReactionMutation', ...keyless(cache, 2),
-          'ReactionBar_removeReactionMutation', ...keyless(cache, 1),
+          'IssuePageQuery', 'ReactionBar_addReactionMutation', 'ReactionBar_addReactionMutation',
+          'ReactionBar_removeReactionMutation',
         ]);
-        expect(asked()).toEqual(keyless(cache, 3).map(() => 'ReactionGroup has no key fields'));
+        expect(asked()).toEqual([]);
       } finally {
         stop();
       }
@@ -313,9 +306,9 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await thumbs;
         await settled();
-        // Both reads carried: the server's count under each.
+        // Both reads carried: the server's count under each, and neither cache asks the page again (the groups come whole).
         expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0 / 4;c1: THUMBS_UP=0 HEART=0 / ;');
-        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', ...keyless(cache, 1)]);
+        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation',]);
       } finally {
         stop();
       }
@@ -346,10 +339,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         while (server.waiting()) server.release();
         await settled();
         expect(view.text()).toBe(`i1: THUMBS_UP=4* HEART=0 / ${asking ? 4 : 3};c1: THUMBS_UP=0 HEART=0 / ;`);
-        // Asked once: by the overlay, or by the document cache's rule (which the overlay's ask then waits for).
+        // Asked once, by the overlay, for the read the result does not carry.
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', ...Array<string>(asking).fill('IssuePageQuery')]);
-        if (cache === 'Graphcache' && again) expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({ operation: 'IssuePageQuery', reason: 'mutation', cause: { name: 'addReaction', rule: 'writes Issue.reactionGroups' } });
-        if (cache === 'document cache') expect(asked()).toEqual(Array<string>(asking).fill('ReactionGroup has no key fields'));
+        if (again) expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({ operation: 'IssuePageQuery', reason: 'mutation', cause: { name: 'addReaction', rule: 'writes Issue.reactionGroups' } });
+        expect(asked()).toEqual(Array<string>(asking).fill('writes Issue.reactionGroups'));
       } finally {
         stop();
       }
