@@ -1,4 +1,32 @@
 import type { ArgValue, Argument, FieldNode, FragmentIR, OperationIR, SelectionSet } from './ir.ts';
+import { Kind, print, type ArgumentNode, type DirectiveNode, type ValueNode, type VariableDefinitionNode } from 'graphql';
+
+/**
+ * GraphQL's printer on one line, for the output read line by line (the operations snapshot, `tactiql
+ * why`): graphql-js wraps an argument list, an object or a list past 80 columns and prints a block
+ * string over several lines; this never does. What fits on a line is printed as graphql-js prints it
+ * (`{ a: 1 }`, `[1, 2]`), so a snapshot written before reads the same. A block string is printed as
+ * an ordinary string, with its line breaks escaped.
+ */
+export function printInline(node: ValueNode | ArgumentNode | DirectiveNode | VariableDefinitionNode): string {
+  switch (node.kind) {
+    case Kind.ARGUMENT:
+      return `${node.name.value}: ${printInline(node.value)}`;
+    case Kind.DIRECTIVE:
+      return `@${node.name.value}${node.arguments?.length ? `(${node.arguments.map(printInline).join(', ')})` : ''}`;
+    case Kind.VARIABLE_DEFINITION:
+      return `${print(node.variable)}: ${print(node.type)}${node.defaultValue ? ` = ${printInline(node.defaultValue)}` : ''}` +
+        `${node.directives?.length ? ` ${node.directives.map(printInline).join(' ')}` : ''}`;
+    case Kind.LIST:
+      return `[${node.values.map(printInline).join(', ')}]`;
+    case Kind.OBJECT:
+      return `{ ${node.fields.map((field) => `${field.name.value}: ${printInline(field.value)}`).join(', ')} }`;
+    case Kind.STRING:
+      return print({ ...node, block: false });
+    default:
+      return print(node);
+  }
+}
 
 export function printValue(value: ArgValue): string {
   switch (value.kind) {

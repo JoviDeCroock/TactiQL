@@ -37,7 +37,6 @@ import {
   isListType,
   Kind,
   parse,
-  print,
   type DocumentNode,
   type FieldNode as GraphQLFieldNode,
   type FragmentDefinitionNode,
@@ -54,6 +53,7 @@ import { retryLine } from './later.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
 import { during } from './doing.ts';
+import { printInline } from './print.ts';
 
 /** The label of a snapshot's `# <Later> X: a retry asks ...` line. */
 const retryLabel = (line: string) => /^<Later> (\S+):/.exec(line)?.[1] ?? line;
@@ -373,7 +373,7 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
       });
       const document = parse(operation.document);
       const definition = document.definitions.find((each): each is OperationDefinitionNode => each.kind === Kind.OPERATION_DEFINITION)!;
-      const variables = definition.variableDefinitions?.length ? `(${definition.variableDefinitions.map((each) => print(each)).join(', ')})` : '';
+      const variables = definition.variableDefinitions?.length ? `(${definition.variableDefinitions.map(printInline).join(', ')})` : '';
       const after = operation.kind === 'mutation' ? afterLines(compiler, operation, queries) : [];
       const section: SnapshotOperation = {
         name: operation.name,
@@ -827,7 +827,7 @@ function fieldsOf(
       }
       const field = selection as GraphQLFieldNode;
       if (field.name.value === '__typename') continue;
-      const args = field.arguments?.length ? `(${field.arguments.map((argument) => print(argument)).join(', ')})` : '';
+      const args = field.arguments?.length ? `(${field.arguments.map(printInline).join(', ')})` : '';
       const key = `${field.name.value}${args}`;
       const responseKey = field.alias?.value ?? field.name.value;
       const at = path ? `${path}.${responseKey}` : responseKey;
@@ -841,7 +841,7 @@ function fieldsOf(
         };
         into.push(node);
       }
-      node.directives.add((field.directives ?? []).map((directive) => print(directive)).join(' '));
+      node.directives.add((field.directives ?? []).map(printInline).join(' '));
       if (field.selectionSet) merge(node.children, field.selectionSet, namedType(type) ?? on, at, spreads);
     }
   };
@@ -968,16 +968,100 @@ export function renderSnapshot(snapshot: Snapshot): string {
   return `${lines.join('\n')}\n`;
 }
 
-/** Reads a snapshot file back (the base's, for `tactiql diff`). */
+const HEADER = /^# (\S+) · (\w+) · (.+) · id (\w+)$/;
+
+/**
+ * Where a line of a snapshot leaves GraphQL's brackets open: the depth past its end, outside
+ * strings (`"..."`, `"""..."""`). A field's ` {` (its selection opens) is not one.
+ */
+function openBrackets(text: string): number {
+  let depth = 0;
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!;
+    if (text.startsWith('"""', at)) {
+      const end = text.slice(at + 3).search(/(?<!\\)"""/);
+      if (end < 0) return depth + 1;
+      at += end + 5;
+    } else if (char === '"') {
+      let end = at + 1;
+      while (end < text.length && text[end] !== '"' && text[end] !== '\n') end += text[end] === '\\' ? 2 : 1;
+      at = end;
+    } else if (char === '(' || char === '[' || (char === '{' && !(depth === 0 && text[at - 1] === ' ' && /^(?: {2}#.*)?$/s.test(text.slice(at + 1))))) depth++;
+    else if (char === ')' || char === ']' || char === '}') depth = Math.max(0, depth - 1);
+  }
+  return depth;
+}
+
+/**
+ * A field's or a signature's line with each argument list (or variable definitions) on one line, as
+ * `printInline` writes it: a snapshot written by a version that let graphql-js's printer wrap them
+ * (past 80 columns, and a block string) holds them over several lines.
+ */
+function oneLine(text: string): string {
+  let out = '';
+  let from = 0;
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] !== '(') continue;
+    // The list this parenthesis opens, to the one that closes it.
+    let end = at + 1;
+    while (end <= text.length && openBrackets(text.slice(at, end)) > 0) end++;
+    const span = text.slice(at, end);
+    if (span.includes('\n')) {
+      out += text.slice(from, at) + reprinted(span);
+      from = end;
+    }
+    at = end - 1;
+  }
+  return out + text.slice(from);
+}
+
+function reprinted(span: string): string {
+  try {
+    const field = (parse(`{ f${span} }`).definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as GraphQLFieldNode;
+    return `(${field.arguments!.map(printInline).join(', ')})`;
+  } catch {}
+  try {
+    const operation = parse(`query Q${span} { f }`).definitions[0] as OperationDefinitionNode;
+    return `(${operation.variableDefinitions!.map(printInline).join(', ')})`;
+  } catch {}
+  return span.replace(/\n\s*/g, ' ');
+}
+
+/**
+ * The snapshot's lines, a field or signature that graphql-js's printer wrapped over several joined
+ * into one (see `oneLine`). Comment lines are not joined: a `#@` line quotes code, which may be cut.
+ */
+function snapshotLines(text: string): string[] {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    let line = lines[index]!;
+    if (/^\s*#/.test(line)) {
+      out.push(line);
+      continue;
+    }
+    let next = index + 1;
+    let joined = line;
+    while (openBrackets(joined) > 0 && next < lines.length && !HEADER.test(lines[next]!)) joined += `\n${lines[next++]}`;
+    if (joined !== line && openBrackets(joined) === 0) {
+      line = oneLine(joined);
+      index = next - 1;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** Reads a snapshot file back (the base's, for `tactiql diff`), also one written before arguments were kept on one line. */
 export function parseSnapshot(text: string): Snapshot {
   const operations: SnapshotOperation[] = [];
   let current: SnapshotOperation | undefined;
   /** A `#@` line: the provenance of the field on the next line. */
   let pending: string | undefined;
-  const lines = text.split('\n');
+  const lines = snapshotLines(text);
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
-    const header = /^# (\S+) · (\w+) · (.+) · id (\w+)$/.exec(line);
+    const header = HEADER.exec(line);
     if (header) {
       const signature = (lines[++index] ?? '').replace(/ \{$/, '');
       current = { name: header[1]!, kind: header[2]!, at: header[3]!, id: header[4]!, signature, fields: [], after: [] };

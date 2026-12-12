@@ -9,12 +9,13 @@
  * the type names. `why` finds those call sites through the property's declaration.
  */
 import { firstPartHas } from './later.ts';
+import { printInline } from './print.ts';
 import type { ArgumentSite, GuardContext, KeyedQuery, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from './ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
-import { getNamedType, getNullableType, isListType, Kind, parse, print, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, getNullableType, isListType, Kind, parse, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
  * - `read`: a read of schema data the compiler selected.
@@ -896,7 +897,7 @@ class Why {
     const sent = new Set<string>();
     for (const field of fieldsAlong(operation.document, path, this.documents)) {
       for (const argument of field.arguments ?? []) {
-        const value = print(argument.value);
+        const value = printInline(argument.value);
         const variable = argument.value.kind === Kind.VARIABLE ? operation.variables.find((each) => each.name === (argument.value as { name: { value: string } }).name.value) : undefined;
         sent.add(`${argument.name.value}: ${value}${variable ? ` = ${variable.expr}` : ''}`);
       }
