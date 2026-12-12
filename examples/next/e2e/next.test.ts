@@ -3399,9 +3399,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await slowPartHydrates(server, browser);
   });
 
-  // QA13 finding 5: the reader gone and back shows the Suspense fallback until the part comes (the
-  // refresh halves pass). Fails (`it.fails`) until the fix lands, whose commit takes the mark off.
-  it.fails('QA13 <Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
+  it('QA13 <Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
     await windowOfLater(server, browser);
   });
 
@@ -3414,7 +3412,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await failedPartShows(server, browser);
   });
 
-  // Seen on both bundlers: a client component's <Later> under <Hydrate> comes back as its Suspense fallback while the part is held (preloaded), and the browser's query is asked again on return, held or released (no preload); the server component's page passes.
+  // Since QA13 finding 5 the server component's page and the client component's under <Hydrate> with the server's preload pass, both
+  // bundlers. The client component without a preload (the browser asks after a navigation) comes back as its Suspense fallback and
+  // asks again, held or released: later.md's rule for the browser's own response ("leaving the page midway ends the response with its
+  // last reader; coming back asks once"), which this case's expectation differs from. Fails (`it.fails`) until that is decided.
   it.fails('<Later> back and forward: a page left while its part is open shows the first part on return, with the part held and with it released meanwhile, and nothing is asked again', async () => {
     await backAndForward(server, browser);
   });
