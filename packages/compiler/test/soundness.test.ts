@@ -3247,25 +3247,30 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it.each([
     // Said where it cannot be followed: reduce hands `{ todo: Todo }` its accumulator first (TACTIQL1001 in the function),
-    // renderAll fixed to the rows' type hands them on out of sight (TACTIQL1018), a call written out to `{ todo: unknown }`
-    // reads nothing (TACTIQL1096, a warning).
-    ['byReferenceRowsBox', 'text', { TACTIQL1001: 1, TACTIQL1018: 2, TACTIQL1160: 22 }, ['ProjectFixedStructural', 'ProjectFixedGeneric', 'ProjectFixedPicked',
-      'ReduceSchema', 'ProjectGenericSchema', 'ProjectFixedSchema', 'ProjectFixedSignature', 'CalledUnknown', 'CalledFindUnknown', 'ProjectFixedUnknown',
-      'ProjectFixedHandedOn']],
-    // Not followed yet, and silent: a call written out to `readonly [unknown, number]` cast inside (`(t[0] as ...)`).
-    ['byReferenceRowsTuple', 'text', { TACTIQL1160: 23 }, ['CalledUnknown', 'CalledFindUnknown']],
+    // renderAll fixed to the rows' type hands them on out of sight (TACTIQL1018, in renderAll), also to a function typed any.
+    ['byReferenceRowsBox', 'text', { TACTIQL1001: 1, TACTIQL1018: 2, TACTIQL1160: 24 }, ['ProjectFixedStructural', 'ProjectFixedGeneric',
+      'ProjectFixedPicked', 'ReduceSchema', 'ProjectGenericSchema', 'ProjectFixedSchema', 'ProjectFixedSignature', 'ProjectFixedAny',
+      'ProjectFixedUnknown', 'ProjectFixedHandedOn']],
+    ['byReferenceRowsList', 'text', { TACTIQL1160: 25 }, []],
+    ['byReferenceRowsTuple', 'text', { TACTIQL1160: 25 }, []],
     // A spread copy the compiler does not follow fetches every field of the data: nothing is missed whatever reads it.
     ['byReferenceRowsSpread', 'body', { TACTIQL1018: 1, TACTIQL1160: 1 }, []],
   ] as const)('follows a function of the project handed by name where rows that hold the data go: %s', (module, field, codes, unselected) => {
-    // Was: `todos.map((todo) => ({ todo })).map(key)` and the tuple `[todo, at]` selected nothing and said nothing at 140 and
-    // 139 of the 176 places (main 0a88e29a), where the call written out selects what `key` reads.
+    // Was: `todos.map((todo) => ({ todo })).map(key)`, the tuple `[todo, at]` and the list `[todo]` selected nothing and said
+    // nothing at 140, 139 and 139 of the 176 places (main 0a88e29a), where the call written out selects what `key` reads; and
+    // written out, `(pair[0] as { text: string })` with `pair: readonly [unknown, number]` selected nothing, and `pair: readonly
+    // [any, number]` said nothing.
     const name = `${module}.tsx`;
+    const found = errors(name);
     const counts: Record<string, number> = {};
-    for (const found of errors(name)) counts[found.split(' ')[1]!] = (counts[found.split(' ')[1]!] ?? 0) + 1;
+    for (const each of found) counts[each.split(' ')[1]!] = (counts[each.split(' ')[1]!] ?? 0) + 1;
     expect(counts).toEqual(codes);
     const docs = reportedDocuments(name);
-    const missing = exported(name).filter((fn) => !fn.endsWith('Any') && !new RegExp(`\\b${field}\\b`).test(docs[`${module}_${fn}Query`] ?? ''));
-    expect(missing).toEqual(unselected);
+    const selects = (fn: string) => new RegExp(`\\b${field}\\b`).test(docs[`${module}_${fn}Query`] ?? '');
+    // Typed any, or with any below it: TACTIQL1160 in the function itself, once, unless it is listed as said elsewhere.
+    const starts = readFileSync(file(name), 'utf8').split('\n').flatMap((line, at) => /^export function (\w+)/.test(line) ? [{ at: at + 1, fn: /^export function (\w+)/.exec(line)![1]! }] : []);
+    const said = new Set(found.filter((each) => each.endsWith('TACTIQL1160')).map((each) => starts.filter(({ at }) => at <= Number(each.split(':')[0])).at(-1)?.fn));
+    expect(exported(name).filter((fn) => !selects(fn) && !(fn.endsWith('Any') && said.has(fn)))).toEqual(unselected);
     expect(exported(name)).toHaveLength(176);
   });
 

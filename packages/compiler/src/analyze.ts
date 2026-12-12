@@ -1713,6 +1713,8 @@ export class ModuleAnalysis {
   private selectedExpected = new Set<string>();
   /** Call arguments whose indexed reads were checked in the helper at this call site. */
   private indexedInputs = new Set<string>();
+  /** Data handed to a parameter with any below it that `anyParameter` reported at the parameter: not reported again where it is passed. */
+  private anyHandedAt = new Set<string>();
   /** Whether a call may throw (see `callMayThrow`), by call. */
   private throwingCalls = new Map<string, boolean>();
   /** Whether a function's code may throw (see `bodyMayThrow`), by body. */
@@ -16801,7 +16803,8 @@ export class ModuleAnalysis {
       let object: Ast.Node | undefined;
       if (inner.kind === k.PropertyAccessExpression) [name, object] = [(inner as Ast.PropertyAccessExpression).name.text, (inner as Ast.PropertyAccessExpression).expression];
       else if (inner.kind === k.ElementAccessExpression) {
-        name = this.literalKey(this.skipOuter((inner as Ast.ElementAccessExpression).argumentExpression));
+        // (A list's item, `[]` in the path, at any index: `(items[0] as ...)`, `(items[at] as ...)`.)
+        name = path[at - 1] === '[]' ? '[]' : this.literalKey(this.skipOuter((inner as Ast.ElementAccessExpression).argumentExpression));
         object = (inner as Ast.ElementAccessExpression).expression;
       }
       return name === path[at - 1] && !!object && reaches(object, at - 1);
@@ -23814,7 +23817,8 @@ export class ModuleAnalysis {
         if (fn.body) this.anyHanded(node, parameter, expression, handed[0]!, own);
         continue;
       }
-      if (holder) {
+      // (And a list whose items the parameter types unknown, cast inside: `(items[0] as { text: string })`.)
+      if (holder || (handed.length === 1 && this.looseAt(handed[0]!, own, 0))) {
         this.selectHanded(node, rows, handed[0]!, own, fn, entry, index, [], expression, 0);
         continue;
       }
@@ -23838,6 +23842,37 @@ export class ModuleAnalysis {
     return value.targets.length ? value.targets : this.boxedTargets(value, 0);
   }
 
+  /** The item type of a list that is not a tuple (`Todo[]`, `readonly unknown[]`), else undefined. */
+  private listItem(type: Sync.Type): Sync.Type | undefined {
+    const list = this.withoutNullish(type);
+    if (!this.facts.isList(list) || this.checker.isTupleType(list)) return undefined;
+    // An intersection with a function (`$Field<readonly Comment[], ...>`) is no type reference: its list member's item.
+    const items = this.listItemTypes(list);
+    return items.length === 1 ? items[0] : undefined;
+  }
+
+  /**
+   * Whether a parameter typed `own`, handed `given`, types loose (`unknown`, `object`) a place where the data sits below
+   * the top: a member, a tuple's element, a list's item (`{ todo: unknown }`, `readonly [unknown, number]`, `unknown[]`).
+   */
+  private looseAt(given: Sync.Type, own: Sync.Type, depth: number): boolean {
+    const row = this.withoutNullish(given);
+    const mine = this.withoutNullish(own);
+    if (depth > 4 || !this.heldTypenames(row).length && !this.facts.direct(row).length) return false;
+    if (this.facts.direct(row).length) return depth > 0 && this.isLoose(mine) && !(mine.flags & this.host.backend.sync.TypeFlags.Any);
+    const item = this.listItem(row);
+    if (item) {
+      const own_item = this.listItem(mine);
+      return !!own_item && this.looseAt(item, own_item, depth + 1);
+    }
+    if (!this.holdsInMembers(row)) return false;
+    return this.checker.getPropertiesOfType(row).some((property) => {
+      const at = this.facts.propertyType(row, property.name);
+      const typed = this.facts.propertyType(mine, property.name);
+      return !!at && !!typed && this.looseAt(at, typed, depth + 1);
+    });
+  }
+
   /** For `followHanded`: a row that is no schema object or list but holds one in its members (an object, a tuple). */
   private holdsInMembers(type: Sync.Type): boolean {
     const row = this.withoutNullish(type);
@@ -23856,6 +23891,12 @@ export class ModuleAnalysis {
     const { TypeFlags } = this.host.backend.sync;
     const row = this.withoutNullish(handed);
     const mine = this.withoutNullish(own);
+    const item = this.listItem(row);
+    const own_item = item && this.listItem(mine);
+    if (depth < 4 && item && own_item && this.looseAt(item, own_item, depth + 1)) {
+      this.selectHanded(node, rows, item, own_item, fn, entry, index, [...path, '[]'], expression, depth + 1);
+      return;
+    }
     if (depth < 4 && this.holdsInMembers(row)) {
       for (const property of this.checker.getPropertiesOfType(row)) {
         const at = this.facts.propertyType(row, property.name);
@@ -23870,7 +23911,8 @@ export class ModuleAnalysis {
     if (this.facts.direct(mine).length) {
       // Typed by the schema type where the data sits: the parameter's fragment there.
       for (const slot of entry?.slots ?? []) {
-        if (slot.index === index && slot.path.length === path.length && slot.path.every((name, at) => name === path[at])) {
+        const named = path.filter((name) => name !== '[]');
+        if (slot.index === index && slot.path.length === named.length && slot.path.every((name, at) => name === named[at])) {
           this.addSpread(this.compatible(here, this.schema.possibleTypes(slot.on)), slot, entry!, node, undefined);
         }
       }
@@ -27746,6 +27788,18 @@ export class ModuleAnalysis {
     // Handed to a library where its type lets it read anything (`data: any[]`, `value: unknown`): see `libraryReadsAnything`.
     if (!context.fn && this.libraryReadsAnything(input, context, expected)) return;
     if (expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyParameter(context, input.index, input.expression)) return;
+    // Data a member, a tuple's element or a list's item holds where the parameter types it any or unknown (`key(pair)`
+    // with `pair: readonly [any, number]` is TACTIQL1160; `(pair[0] as { text: string })` with unknown selects text), as
+    // handed by name (`selectHanded`).
+    const given = this.withoutNullish(this.typeAt(input.expression));
+    if (context.fn?.body && input.name === undefined && this.isCallLike(context.node) && !this.isLoose(expected) && !this.facts.direct(given).length) {
+      if (this.holdsInMembers(given) && this.anyStands(expected, given) && this.anyParameter(context, input.index, input.expression)) return;
+      if (this.looseAt(given, expected, 0)) {
+        const targets = this.rowTargets(this.resolve(input.expression));
+        this.selectHanded(context.node, targets, given, expected, context.fn, this.host.entryFor(context.fn), input.index, [], input.expression, 0);
+        return;
+      }
+    }
     // A parameter typed unknown that the function casts to what it reads (`(todo as { text: string }).text`): that is selected.
     const casts = carried.length && input.name === undefined && context.fn && this.isLoose(expected) ? this.castTypesOfParameter(context.fn, input.index) : [];
     for (const cast of casts) this.sink(input.expression, cast, undefined);
@@ -29674,7 +29728,7 @@ export class ModuleAnalysis {
     const k = this.kind;
     for (const node of candidates) {
       // The helper's actual reads already selected these fields, even when its declared input is an unbounded record.
-      if (this.indexedInputs.has(keyOf(node))) continue;
+      if (this.indexedInputs.has(keyOf(node)) || this.anyHandedAt.has(keyOf(node))) continue;
       if (!this.carriedAt(node).length && !(this.mayHoldSchema(node) && this.typeHolds(this.typeAt(node))) && !this.libraryHolds(node)) continue;
       // The value of a data context's provider: what its readers read is selected member by member (`spreadContextReaders`).
       if (this.providedValue(node)) continue;
@@ -30080,14 +30134,19 @@ export class ModuleAnalysis {
     }
     if (!declaration || !declaration.body || !declaration.parameters) return false;
     const parameter = declaration.parameters[index];
-    if (!parameter || parameter.dotDotDotToken || !parameter.type || parameter.type.kind !== k.AnyKeyword) return false;
-    const carried = this.carriedAt(expression);
-    if (!carried.length) return false;
+    if (!parameter || parameter.dotDotDotToken || !parameter.type) return false;
+    // (Or any below where an object or tuple handed holds the data: `pair: readonly [any, number]` given `[todo, at]`.)
+    const held = this.withoutNullish(this.typeAt(expression));
+    const below = parameter.type.kind !== k.AnyKeyword && this.holdsInMembers(held) && this.anyStands(this.typeAt(parameter), held);
+    if (parameter.type.kind !== k.AnyKeyword && !below) return false;
+    if (!this.carriedAt(expression).length && !below) return false;
     const type = this.checker.typeToString(this.typeAt(expression));
     const callee = this.shortText(tagged ? tagged.tag : context.node.kind === k.CallExpression ? (context.node as Ast.CallExpression).expression : context.node);
     // The parameter may be another module's: its own text.
     const name = this.foreignText(parameter.name);
-    const message = `"${this.shortText(expression)}" is schema data (${type}) passed to "${name}" of ${callee}, which is typed any, so the fields ` +
+    if (below) this.anyHandedAt.add(keyOf(expression));
+    const typed = below ? `which is typed ${this.checker.typeToString(this.typeAt(parameter))}, where any stands for it or for data inside it` : 'which is typed any';
+    const message = `"${this.shortText(expression)}" is ${below ? 'or holds ' : ''}schema data (${type}) passed to "${name}" of ${callee}, ${typed}, so the fields ` +
       `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
     if (here) {
       this.report('error', codes.typedAny, parameter.type, message, { recipe: 'type-parameter' });
