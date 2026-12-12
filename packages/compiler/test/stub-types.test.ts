@@ -45,7 +45,8 @@ it('declares insert and remove of mutations and subscriptions as the runtime doe
     lines.push(`import type * as S${index} from 'stub:${name}/react';`);
     for (const [options, option] of OPTIONS) {
       if (!new RegExp(`interface ${options}\\b`).test(source)) continue;
-      const args = options === 'MutationOptions' ? `<never, 'Todo'>` : `<'Todo'>`;
+      // Every type parameter the generated module passes: a stub that takes fewer is an error.
+      const args = options === 'MutationOptions' ? `<never, 'Todo', never, { readonly __typename: 'Todo' } | { readonly __typename: 'Todo'; readonly id: string }>` : `<'Todo'>`;
       const real = `NonNullable<${options === 'MutationOptions' ? 'RealMutation' : 'RealSubscription'}${args}['${option}']>`;
       const stub = `NonNullable<S${index}.${options}${args}['${option}']>`;
       what.set(lines.length + 1, `${name} ${options}.${option}: the runtime's value, given to the stub's type`);

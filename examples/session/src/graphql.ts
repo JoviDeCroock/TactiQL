@@ -4,7 +4,7 @@ import { defineQuery as $defineQuery, definePages as $definePages } from "@nogql
 import { connect as $connect } from "@nogql/runtime/signals";
 import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from "@nogql/runtime/signals";
 import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation } from "@nogql/runtime/preact";
-import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions } from "@nogql/runtime/preact";
+import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef } from "@nogql/runtime/preact";
 
 /** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */
 export { QueryBoundary } from "@nogql/runtime/preact";
@@ -236,10 +236,15 @@ export const connect: {
 /** The object types of the schema, as mutation and subscription options name them. */
 type $Typename = 'AddNotePayload' | 'Note' | 'User' | 'UserError';
 
+/** What `remove` takes: query data, or an object's typename and key fields. */
+type $Ref = $EntityRef<$Typename>
+  | { readonly __typename: 'Note'; readonly id: string }
+  | { readonly __typename: 'User'; readonly id: string };
+
 /** Runs mutations: `await mutation.field(args)`. What you read from the result is selected. */
 export interface $Mutation {
   /** Adds a note to the signed-in user's notes. A text that is empty or over 80 characters adds none: the payload says why, at the field. */
-  addNote(args: { text: string }, options?: $MutationOptions<$OptimisticAddNotePayload, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<AddNotePayload>;
+  addNote(args: { text: string }, options?: $MutationOptions<$OptimisticAddNotePayload, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<AddNotePayload>;
 }
 
 /** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */

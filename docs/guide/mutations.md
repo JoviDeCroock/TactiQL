@@ -431,6 +431,20 @@ export function TodoLines({ limit }: { limit: number }) {
 }
 ```
 
+Where no query data is at hand (an id from the route), name the object by its typename and key
+fields. The generated types take each type's key fields here, so a field that is not one is a
+type error:
+
+```tsx
+// src/DeleteTodo.tsx
+import { startMutation } from './graphql';
+
+export function DeleteTodo({ id }: { id: string }) {
+  const mutation = startMutation();
+  return <button onClick={() => mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } })}>Delete</button>;
+}
+```
+
 - `remove: todo` (an object read from query data, `{ __typename: 'Todo', id }`, or an
   array of them) hides that object from every list of every mounted query and feed
   while the mutation runs, and until those lists have data from after it; it is taken

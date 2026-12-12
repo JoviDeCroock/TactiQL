@@ -5121,7 +5121,7 @@ describe('schema module', () => {
     );
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, StreamOptions as $StreamOptions } from "@nogql/runtime";"
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, StreamOptions as $StreamOptions } from "@nogql/runtime";"
     `);
     expect(code).toContain('export const defineQuery');
     expect(code).toContain('export const connect');
@@ -5149,14 +5149,14 @@ describe('schema module', () => {
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
       import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
         /** Adds a todo. */
-        addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
-        clearCompleted(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<number | null>;
-        touch(args?: { id?: string | null }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo | null>;
+        addTodo(args: { text: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Todo>;
+        clearCompleted(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<number | null>;
+        touch(args?: { id?: string | null }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Todo | null>;
       }
 
       /** What \`optimistic\` takes on a mutation that returns a scalar: objects that say their type. */
@@ -5215,11 +5215,11 @@ describe('schema module', () => {
     );
     expect(code.slice(code.indexOf('export interface $Mutation'), code.indexOf('/**\n * Returns the mutation executor'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
-        toggle(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Todo>;
-        pin(args: { id: string }, options?: $MutationOptions<$OptimisticNode, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Node | null>;
-        rename(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<readonly Todo[]>;
-        log(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Log | null>;
-        count(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<number>;
+        toggle(args: { id: string }, options?: $MutationOptions<$OptimisticTodo, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Todo>;
+        pin(args: { id: string }, options?: $MutationOptions<$OptimisticNode, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Node | null>;
+        rename(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<readonly Todo[]>;
+        log(options?: $MutationOptions<never, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Log | null>;
+        count(options?: $MutationOptions<$OptimisticPatch | readonly $OptimisticPatch[], $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<number>;
       }
 
       /** What \`optimistic\` takes on a mutation that returns a scalar: objects that say their type. */
@@ -5257,7 +5257,7 @@ describe('schema module', () => {
       type Subscription { stringEnum: R }
     `);
     expect(code).toContain('export type R = \'RED\';');
-    expect(code).toContain('  promise(options?: $MutationOptions<$OptimisticPromise, $Typename, $Patch | readonly $Patch[]>): globalThis.Promise<Promise>;');
+    expect(code).toContain('  promise(options?: $MutationOptions<$OptimisticPromise, $Typename, $Patch | readonly $Patch[], $Ref>): globalThis.Promise<Promise>;');
     expect(code).toContain(
       '  stringEnum<$R>(reducer: (previous: $R | undefined, event: R | null) => $R, options?: $SubscriptionOptions<$Typename>): $R | undefined;',
     );
