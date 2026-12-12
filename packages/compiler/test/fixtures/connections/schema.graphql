@@ -1,0 +1,201 @@
+# GitHub's types as its public schema declares them (nullable connections, nullable edges and
+# nodes, nullable items; an edge with a field of its own, StargazerEdge.starredAt; ReactionGroup
+# with no key), trimmed to what the connection inserts and removes need.
+
+scalar DateTime
+
+interface Node {
+  id: ID!
+}
+
+interface Labelable {
+  labels(after: String, before: String, first: Int, last: Int, orderBy: LabelOrder = {field: CREATED_AT, direction: ASC}): LabelConnection
+  viewerCanLabel: Boolean!
+}
+
+input LabelOrder {
+  direction: OrderDirection!
+  field: LabelOrderField!
+}
+
+enum LabelOrderField {
+  CREATED_AT
+  NAME
+}
+
+enum OrderDirection {
+  ASC
+  DESC
+}
+
+type PageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+}
+
+type Label implements Node {
+  color: String!
+  description: String
+  id: ID!
+  name: String!
+}
+
+type LabelConnection {
+  edges: [LabelEdge]
+  nodes: [Label]
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type LabelEdge {
+  cursor: String!
+  node: Label
+}
+
+type Issue implements Labelable & Node {
+  id: ID!
+  labels(after: String, before: String, first: Int, last: Int, orderBy: LabelOrder = {field: CREATED_AT, direction: ASC}): LabelConnection
+  number: Int!
+  reactionGroups: [ReactionGroup!]
+  title: String!
+  viewerCanLabel: Boolean!
+}
+
+type Repository implements Node & Starrable {
+  id: ID!
+  issue(number: Int!): Issue
+  labels(after: String, before: String, first: Int, last: Int, orderBy: LabelOrder = {field: CREATED_AT, direction: ASC}, query: String): LabelConnection
+  name: String!
+  stargazerCount: Int!
+  stargazers(after: String, before: String, first: Int, last: Int): StargazerConnection!
+  viewerHasStarred: Boolean!
+}
+
+interface Starrable {
+  id: ID!
+  stargazerCount: Int!
+  stargazers(after: String, before: String, first: Int, last: Int): StargazerConnection!
+  viewerHasStarred: Boolean!
+}
+
+type StargazerConnection {
+  edges: [StargazerEdge]
+  nodes: [User]
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type StargazerEdge {
+  cursor: String!
+  node: User!
+  starredAt: DateTime!
+}
+
+enum ReactionContent {
+  CONFUSED
+  EYES
+  HEART
+  HOORAY
+  LAUGH
+  ROCKET
+  THUMBS_DOWN
+  THUMBS_UP
+}
+
+type User implements Node {
+  id: ID!
+  login: String!
+}
+
+union Reactor = User
+
+type ReactorConnection {
+  edges: [ReactorEdge]
+  nodes: [Reactor]
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type ReactorEdge {
+  cursor: String!
+  node: Reactor!
+  reactedAt: DateTime!
+}
+
+type ReactionGroup {
+  content: ReactionContent!
+  reactors(after: String, before: String, first: Int, last: Int): ReactorConnection!
+  viewerHasReacted: Boolean!
+}
+
+type Query {
+  node(id: ID!): Node
+  repository(followRenames: Boolean = true, name: String!, owner: String!): Repository
+  viewer: User!
+}
+
+input AddLabelsToLabelableInput {
+  clientMutationId: String
+  labelIds: [ID!]!
+  labelableId: ID!
+}
+
+type AddLabelsToLabelablePayload {
+  clientMutationId: String
+  labelable: Labelable
+}
+
+input RemoveLabelsFromLabelableInput {
+  clientMutationId: String
+  labelIds: [ID!]!
+  labelableId: ID!
+}
+
+type RemoveLabelsFromLabelablePayload {
+  clientMutationId: String
+  labelable: Labelable
+}
+
+input CreateLabelInput {
+  clientMutationId: String
+  color: String!
+  description: String
+  name: String!
+  repositoryId: ID!
+}
+
+type CreateLabelPayload {
+  clientMutationId: String
+  label: Label
+}
+
+input AddStarInput {
+  clientMutationId: String
+  starrableId: ID!
+}
+
+type AddStarPayload {
+  clientMutationId: String
+  starrable: Starrable
+}
+
+input AddReactionInput {
+  clientMutationId: String
+  content: ReactionContent!
+  subjectId: ID!
+}
+
+type AddReactionPayload {
+  clientMutationId: String
+  reactionGroups: [ReactionGroup!]
+}
+
+type Mutation {
+  addLabelsToLabelable(input: AddLabelsToLabelableInput!): AddLabelsToLabelablePayload
+  addReaction(input: AddReactionInput!): AddReactionPayload
+  addStar(input: AddStarInput!): AddStarPayload
+  createLabel(input: CreateLabelInput!): CreateLabelPayload
+  removeLabelsFromLabelable(input: RemoveLabelsFromLabelableInput!): RemoveLabelsFromLabelablePayload
+}

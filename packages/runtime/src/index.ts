@@ -91,6 +91,12 @@ export interface OperationArtifact {
    */
   inserted?: Readonly<Record<string, readonly (readonly string[])[]>>;
   /**
+   * Set on a mutation whose `insert` list, or `remove: { from }` list, is a connection a page
+   * reads the count or the edges' cursors of beside its rows: the row changes them and the
+   * client cannot write them, so that list is asked again whatever `refetch` says.
+   */
+  counted?: { readonly insert?: true; readonly remove?: true };
+  /**
    * Set on a query: what it selects under each nullable object field an optimistic
    * value could fill in while it is `null`, and on the items of each list `insert` can
    * add to, by response path (lists left out).
@@ -282,10 +288,25 @@ export interface EntityRef<Typename extends string = string> {
   readonly __typename: Typename;
 }
 
-/** `remove: { from: feed, value }`: objects hidden from one feed only, by their key fields. */
+/**
+ * A list as query data has it, where `insert.into` and `remove.from` name it: a list field
+ * (`query.todos`), a connection (`issue.labels({ first: 10 })`), or the connection's `nodes` or
+ * `edges`, each nullable as the schema declares it. The compiler finds the list by the object
+ * that holds it and the field's arguments; `null` there shows nothing.
+ */
+export type ListRead =
+  | readonly (object | null)[]
+  | { readonly edges?: readonly (object | null)[] | null; readonly nodes?: readonly (object | null)[] | null }
+  | null
+  | undefined;
+
+/** What `startPages()` returned: the list it showed when the mutation was called. */
+export type FeedRead = { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
+
+/** `remove: { from, value }`: objects hidden from one list only (a list read from query data, or a feed), by their key fields. */
 export interface RemoveFrom<Typename extends string = string> {
-  /** What `startPages()` returned: the list it showed when the mutation was called. */
-  from: { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
+  /** The list as the page reads it (`issue.labels({ first: 10 })?.nodes`), or what `startPages()` returned. */
+  from: ListRead | FeedRead;
   value: EntityRef<Typename> | readonly EntityRef<Typename>[];
 }
 
@@ -293,11 +314,15 @@ export interface RemoveFrom<Typename extends string = string> {
 export interface Insert {
   /**
    * The list: a field read from query data (`issue.comments({ first: 20 })`, `query.todos`),
-   * a connection (its `edges` get the object), or what `startPages()` returned.
+   * a connection or its `nodes` or `edges` (`issue.labels({ first: 10 })?.nodes`: whichever of
+   * `nodes` and `edges` the page reads gets the row, an edge with the object as its node), or
+   * what `startPages()` returned.
    */
-  into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> } |
-    { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
-  /** The object, with every field the list's queries select on its items; `temporaryId()` for its key. */
+  into: ListRead | FeedRead;
+  /**
+   * The object, with every field the list's queries select on its items: a literal with
+   * `temporaryId()` for its key, or query data of the row's type (an existing label).
+   */
   value: object;
   /**
    * `start` (the default) or `end` of the list. A feed shows it only where its end is loaded:
