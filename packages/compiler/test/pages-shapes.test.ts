@@ -97,7 +97,7 @@ beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', refetch: { Team: 'owner', Project: 'project' } }));
     const result = compiler.transform(join(root, 'src', 'feeds.ts'))!;
     expect(result.diagnostics).toEqual([]);
-    code = result.code;
+    code = result.code ?? '';
   } finally {
     if (before === undefined) delete process.env.TACTIQL_COMPACT_THRESHOLD;
     else process.env.TACTIQL_COMPACT_THRESHOLD = before;
