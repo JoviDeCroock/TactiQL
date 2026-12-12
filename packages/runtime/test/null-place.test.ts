@@ -32,6 +32,10 @@ describe('a null link beside an order the query holds', () => {
     expect(nullPlace(result(), { open: ['Order from Customer.activeOrder,Customer.lastOrder'] }, [data()])).toBe('link to Order from Customer');
   });
 
+  it('is not asked for an order the call removes: it belongs in no place', () => {
+    expect(nullPlace(result(), { open: ['Order from Customer.activeOrder,Customer.lastOrder'] }, [data()], new Set(['Order:O1']))).toBeUndefined();
+  });
+
   it('is not asked where the result carries the link itself', () => {
     expect(nullPlace(result(true), { open: ['Order from Customer.activeOrder,Customer.lastOrder'] }, [data()])).toBeUndefined();
   });
