@@ -97,7 +97,7 @@ export function CommentItem({ comment }: { comment: Comment }) {
 fragment CommentItem_comment on Comment { author { id name } body id }
 ```
 
-**3. Keep a selection as an id in state** (state, refs and stores are not traced; context is: pattern 9).
+**3. Keep a selection as an id in state**, so it shows the current object after a refetch (state its own component sets from its data is followed too, but keeps the object it was given; refs and stores are not; context is: pattern 9).
 
 ```tsx
 // src/TodoPicker.tsx
@@ -130,11 +130,11 @@ export function ToggleButton({ todo }: { todo: Todo }) {
 ```
 
 ```graphql
-mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
+mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
-`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `nogql print <mutation>` says which and why). It selects what other queries read of them (`text`). `optimistic` has the
+`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `nogql print <mutation>` says which and why). It selects what other queries read of them where that spares them a request (a page holding the todo by id). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
 for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
@@ -227,7 +227,7 @@ query useInboxPagesQuery($offset: Int, $status: Status) {
   todos_68520fe4: todos(limit: 11, offset: $offset, status: $status) { id ...InboxRow_todo }
 }
 fragment InboxRow_todo on Todo { id status text }
-mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status text } }
+mutation InboxPage_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) { id status } }
 ```
 
 Both functions inline: the page from its query and the page parameter (its default is the first page's), then
@@ -342,11 +342,14 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 - Write field arguments as an object literal, or a value typed with only those arguments (NOGQL1002, NOGQL1003).
   Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback
   written inline or by name, and call it (or a list's, `cells[key](todo)`), not a copy kept for later (NOGQL1055).
+- A library call ties to the data it is handed what its types give in terms of the data's `T`: a string typed as a key of
+  `T` is fetched (`sortBy(todos, 'text')`, `accessorKey: 'text'`; write it out or a union of literals, NOGQL1013). A function
+  handed apart from the data (a column helper's accessor), or data typed to read anything (`any[]`, NOGQL1352): plain rows.
 
 ## Workflow
 
 1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
-   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (NOGQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes` (types without a key, with Graphcache: the config's `keys`, `nogql agents mutations`).
+   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (NOGQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes` (types without a key, with Graphcache, and keys of enums or Booleans only: the config's `keys`, `nogql agents mutations`).
    1: fix every `"severity": "error"`, run it again. 2: the command or config is wrong (`--config`, `--cwd`). Then `nogql
    codegen` and `nogql diff`: state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
 2. When a diagnostic has `fix`, apply its `edits` as they are (`nogql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `nogql explain <code>` lists them).

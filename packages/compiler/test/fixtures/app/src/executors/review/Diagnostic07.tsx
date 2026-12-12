@@ -10,6 +10,6 @@ export function Diagnostic07(props: { id: string; size: number; abstractType: 'T
   const typename = props.abstractType;
   const keyless = { __typename: 'SaveTodoPayload' as const };
   return [todos.map(todo => todo.id),
-    () => mutation.updateTodo({ input: { id } }, { optimistic: { id, note: 'x' } }), // 07 1073 args
+    () => mutation.updateTodo({ input: { id } }, { optimistic: { id, comments: [] } }), // 07 1073 args returning objects with key fields
   ];
 }

@@ -63,8 +63,8 @@ mutation BookDetails_renameBookMutation($id: ID!, $title: String!) {
   }
 }
 # why each field: nogql print BookDetails_renameBookMutation --json --fields
-# after renameBook, with urql's document cache (mounted queries):
-#   BookDetailsQuery: asked again: list of Book
+# after renameBook, with Graphcache (mounted queries):
+#   BookDetailsQuery: updated from the result
 
 ```
 

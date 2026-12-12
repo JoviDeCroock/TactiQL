@@ -181,7 +181,7 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       expect(view.text()).toBe('count: 2;');
     });
 
-    it("the first succeeds and its re-ask answers while the second still runs: the second's value keeps showing; when it fails, the server's shows", async () => {
+    it("the first succeeds while the second still runs: nothing is asked meanwhile and the second's value keeps showing; when it fails, the count is asked and the server's shows", async () => {
       const { view, h, server, seen, show, holding, CommentCount } = setup();
       show(h(CommentCount, { key: 'c' }));
       await until(() => expect(view.text()).toBe('count: 1;'));
@@ -190,11 +190,13 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       const a = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'A' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 2 } });
       const b = seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'B' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 3 } });
       await a;
-      await until(() => expect(server.after('CommentCountQuery')).toHaveLength(1));
+      // A request while B's patch of the same field runs would settle nothing: none is sent.
       await sleep(60);
+      expect(server.after('CommentCountQuery')).toHaveLength(0);
       const whileBRuns = view.text();
       heldB.release();
       await expect(b).rejects.toThrow();
+      await until(() => expect(server.after('CommentCountQuery')).toHaveLength(1));
       await sleep(120);
       expect(whileBRuns).toBe('count: 3;');
       expect(view.text()).toBe('count: 2;');

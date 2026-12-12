@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type GraphQLOutputType, type SelectionNode, type SelectionSetNode } from 'graphql';
-import { printValue, type KeyFragment } from './print.ts';
+import { printArguments, printValue, type KeyFragment } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
@@ -30,7 +30,9 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
-import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
+import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
+import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
+import { compactArtifact, TypeLists } from './compact.ts';
 import { during } from './doing.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
@@ -42,7 +44,7 @@ import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { carriedTypes, compactPlaces, insertedAt, insertTargets, mutationResultTypes, removeTargets, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, carriedTypes, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, removeTargets, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -54,6 +56,7 @@ import {
   type FieldNode,
   type FragmentIR,
   type InsertCheck,
+  type ValueCheck,
   type OperationIR,
   type OperationType,
   type RootIR,
@@ -104,6 +107,8 @@ export interface LinkedOperation {
   directResultTypes?: readonly string[] | undefined;
   /** Keyed types every result of a mutation names beside those (non-null links of what it returns: `author: User!`). */
   namedResultTypes?: readonly string[] | undefined;
+  /** Of `directResultTypes`, those it returns only where an interface or union can be one (`subject: Node`). */
+  abstractResultTypes?: readonly string[] | undefined;
   /** A mutation call's `patch`: the fields it writes, by type (`Query` for the root's own values). */
   patch?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A mutation call's `refetch` (see `refetchOption`): what is asked again after it. */
@@ -473,30 +478,34 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 }
 
 /**
- * The files `nogql codegen` writes for a config: the schema module, and next to it
- * `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache.
+ * What codegen is given for a config: the path and options of each file it writes. The schema
+ * module; `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache; and
+ * `mockClient()` bound to the schema, for tests (it imports `@nogql/runtime/testing`).
  */
+function codegenPlan(config: ResolvedConfig) {
+  const core = config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`);
+  return {
+    module: { path: config.output, options: { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals } },
+    cache: (config.graphcache ?? dependsOnGraphcache(config.root))
+      ? { path: companionPath(config.output, 'cache'), options: { keyFields: config.keyFields, keys: config.keys, schema: config.graphcache === 'schema' } }
+      : undefined,
+    // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
+    testing: core ? { path: companionPath(config.output, 'testing'), imports: basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js') } : undefined,
+  };
+}
+
+function filesOf(plan: ReturnType<typeof codegenPlan>, schema: SchemaModel): { path: string; code: string }[] {
+  codegenWork.generations++;
+  const files = [{ path: plan.module.path, code: generateSchemaModule(schema, plan.module.options) }];
+  if (plan.cache) files.push({ path: plan.cache.path, code: generateGraphcacheModule(schema, plan.cache.options) });
+  if (plan.testing) files.push({ path: plan.testing.path, code: generateTestingModule(schema, plan.testing.imports) });
+  return files;
+}
+
+/** The files `nogql codegen` writes for a config (see `codegenPlan`). */
 export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
   checkKeys(config, schema);
-  const files = [{
-    path: config.output,
-    code: generateSchemaModule(schema, { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals }),
-  }];
-  if (config.graphcache ?? dependsOnGraphcache(config.root)) {
-    files.push({
-      path: companionPath(config.output, 'cache'),
-      code: generateGraphcacheModule(schema, { keyFields: config.keyFields, keys: config.keys, schema: config.graphcache === 'schema' }),
-    });
-  }
-  // `mockClient()` bound to the schema, for tests; it imports `@nogql/runtime/testing`.
-  if (config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`)) {
-    files.push({
-      path: companionPath(config.output, 'testing'),
-      // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
-      code: generateTestingModule(schema, basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js')),
-    });
-  }
-  return files;
+  return filesOf(codegenPlan(config), schema);
 }
 
 /** The config's `keys` must fit the schema: said when the config is first used, as for `refetch`. */
@@ -505,22 +514,33 @@ function checkKeys(config: ResolvedConfig, schema: SchemaModel): void {
   if (problems.length) throw new Error(`nogql: the config's keys do not fit the schema. ${problems.join(' ')}`);
 }
 
-/** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`). */
-export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): string[] {
-  return generatedFiles(config, schema)
+/** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`): always generated and compared. */
+export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files = generatedFiles(config, schema)): string[] {
+  return files
     .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
     .map(({ path }) => path);
 }
 
-/** Generates the schema module (and its companions) for a config; returns whether a file changed. */
-export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): boolean {
+/**
+ * Generates the schema module (and its companions) for a config; returns whether a file changed.
+ * A start whose schema, options and codegen are those of the last one, with the files on disk as
+ * it wrote them (see `generatedUpToDate`), generates nothing. `files`: already generated for this
+ * config and schema (`nogql codegen`), written as they are.
+ */
+export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files?: readonly { path: string; code: string }[]): boolean {
+  checkKeys(config, schema);
+  const plan = codegenPlan(config);
+  const inputs = schema.sdl === undefined ? undefined : generatedInputs(schema.sdl, plan);
+  if (!files && inputs && generatedUpToDate(config.root, config.output, inputs)) return false;
+  files ??= filesOf(plan, schema);
   let changed = false;
-  for (const { path, code } of generatedFiles(config, schema)) {
+  for (const { path, code } of files) {
     if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, code);
     changed = true;
   }
+  if (inputs) recordGenerated(config.root, config.output, inputs, files);
   return changed;
 }
 
@@ -571,6 +591,8 @@ interface Source {
 interface ConnectionReads {
   readonly counted: { readonly what: string; readonly reader: Source }[];
   readonly edge: { readonly what: string; readonly reader: Source }[];
+  /** The list's edge type, where it is a connection with edges. */
+  edgeType?: string | undefined;
 }
 
 /** The objects of a result, with those the options of the call name (`remove`, `insert`, typed patches) added. */
@@ -625,6 +647,8 @@ export class Compiler implements AnalysisHost {
   private naming: { byKey: Map<string, string[]>; spelled: Map<string, string> } | undefined;
   /** The base name of each file asked (`baseNameKey`), of the program. */
   private readonly baseNameKeys = new Map<string, string>();
+  /** See `changedBaseNames`. */
+  private readonly baseNamesOfChanged = new WeakMap<ReadonlySet<string>, ReadonlySet<string>>();
   /** Names of files that are not among the modules naming each other (see `moduleNameFor`), of the program. */
   private readonly strangerNames = new Map<string, string>();
   /** Directories asked whether they hold a package.json (see `isPackage`), of the program. */
@@ -733,6 +757,15 @@ export class Compiler implements AnalysisHost {
       keylessNote(keylessSelected(this.schema, operations.map((operation) => operation.document), (type) => this.keyFieldsOf(type), this.config.keys)));
   }
 
+  /**
+   * One note per entry of the config's `keys` whose every key field is an enum or a Boolean: how
+   * many objects of the type such a key can tell apart (see `finiteKeysNotes`). With any cache:
+   * nogql's own matching of results and optimistic values goes by the same keys.
+   */
+  finiteKeysNotes(): string[] {
+    return finiteKeysNotes(this.schema, this.config.keys);
+  }
+
   /** NOGQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
   graphcacheDiagnostic(): Diagnostic | undefined {
     if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
@@ -780,9 +813,10 @@ export class Compiler implements AnalysisHost {
     }
   }
 
-  static async create(config: ResolvedConfig): Promise<Compiler> {
+  /** `schema`: already built from this config's schema files (`nogql codegen` builds it once). */
+  static async create(config: ResolvedConfig, schema?: SchemaModel): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, SchemaModel.fromFiles(config.schema, config.later));
+    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later));
   }
 
   /**
@@ -905,6 +939,8 @@ export class Compiler implements AnalysisHost {
       ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? {
         sharedFields: (type: string) => this.sharedFields(type),
       } : {}),
+      readsOn: (type: string) => this.readsOn(type),
+      argumentsRead: (type: string, entry: string) => this.queryFields.argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)),
     };
     this.linker = new Linker(host);
     this.appLinker = new Linker({
@@ -937,20 +973,168 @@ export class Compiler implements AnalysisHost {
 
   /** The argumentless fields that queries and fragments read, used to fill mutation and subscription results. */
   sharedFields(type: string): readonly string[] {
+    if (this.carrying) return this.carrying.get(type) ?? [];
     return this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
   }
 
-  /** Whether this operation's document consulted the project-wide field index. */
+  /**
+   * Every field queries and fragments read on a type, those with arguments as `name(args)`: what
+   * an optimistic value written whole selects below it (see `Linker`'s `optimisticValues`).
+   */
+  readsOn(type: string): readonly string[] {
+    return this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
+  }
+
+  /** While a mutation is linked with urql's document cache: what its result carries for other queries, by type (see `linkCarrying`). */
+  private carrying: ReadonlyMap<string, readonly string[]> | undefined;
+  /** A mutation linked so: the first document and what it carried, to tell whether a change of another module changes it. */
+  private readonly carried = new WeakMap<LinkedOperation, { readonly first: LinkResult; readonly entities: LinkedOperation['entities']; readonly fields: ReadonlyMap<string, readonly string[]> }>();
+  private lastCarried: { readonly first: LinkResult; readonly entities: LinkedOperation['entities']; readonly fields: ReadonlyMap<string, readonly string[]> } | undefined;
+
+  /**
+   * Links an operation. With urql's document cache (no Graphcache in the project), a mutation
+   * whose call leaves the refetch to the cache carries for other queries only what leaves one
+   * of them alone after it (`carriedFields`): it is linked once without those fields, the rule
+   * is run for every query of the project on that result, and linked again with the fields of
+   * the queries that the result's fields would spare a request. A field for a query asked again
+   * all the same would only grow the document, and a screen's edit would change it.
+   * Graphcache keeps no query's copy: a field the result carries is what updates every screen
+   * that shows it, so there a result carries what any query reads, as a subscription's event
+   * does (it asks nothing again), and a call with its own `refetch`.
+   */
+  private linkCarrying(operation: OperationIR, link: (carrying: ReadonlyMap<string, readonly string[]> | undefined) => LinkResult): LinkResult {
+    this.lastCarried = undefined;
+    const refetch = operation.refetch?.kind ?? 'none';
+    if (operation.operation !== 'mutation' || this.config.mutationResults !== 'shared' || !this.config.keyFields.length ||
+      (refetch !== 'none' && refetch !== 'unknown') || this.graphcache()) return link(undefined);
+    const first = link(new Map());
+    if (first.problems.length) return first;
+    const entities = mergeEntities(first.entities, operation.entities);
+    const fields = this.carriedBy(first, entities);
+    const result = fields.size ? link(fields) : first;
+    this.lastCarried = { first, entities, fields };
+    return result;
+  }
+
+  /** What a mutation's first document (without fields for other queries) carries for them (see `linkCarrying`). */
+  private carriedBy(first: LinkResult, entities: LinkedOperation['entities']): ReadonlyMap<string, readonly string[]> {
+    if (!entities) return new Map();
+    const all = this.projectQueries();
+    const itemFields = this.itemFields(all);
+    const rows = afterMutation(entities, first.typenames, all, mutationResultTypes(this.schema, first.document, entities),
+      namedResultTypes(this.schema, first.document, entities), abstractResultTypes(this.schema, first.document, entities), itemFields,
+      wholeLists(this.schema, first.document, entities));
+    return new Map([...carriedFields(rows, itemFields)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([type, names]) => [type, [...names].sort()]));
+  }
+
+  /** Whether the project runs on Graphcache: the config says so, or its package depends on it. */
+  graphcache(): boolean {
+    return !!(this.config.graphcache ?? dependsOnGraphcache(this.config.root));
+  }
+
+  /**
+   * What each of these queries does after the mutation, by the rule of the project's cache:
+   * urql's document cache (`afterMutation`) or Graphcache (`afterMutationGraphcache`). What
+   * `nogql print`, the snapshot and the request log's checks say.
+   */
+  afterMutation(operation: LinkedOperation, queries: readonly LinkedOperation[]): { readonly cache: MutationCache; readonly rows: AfterMutation[] } {
+    if (this.graphcache()) {
+      const byName = new Map(queries.map((query) => [query.name, query]));
+      const selections = (name: string, type: string) => {
+        const query = byName.get(name);
+        return query ? selectionsOn(this.schema, query.document, type, (each) => this.identityOf(each)) : undefined;
+      };
+      return {
+        cache: 'graphcache',
+        rows: afterMutationGraphcache(operation.entities, operation.typenames, queries, operation.directResultTypes ?? [], operation.abstractResultTypes ?? [], selections,
+          wholeLists(this.schema, operation.document, operation.entities)),
+      };
+    }
+    return {
+      cache: 'document',
+      rows: afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes, operation.abstractResultTypes, this.itemFields(queries),
+        wholeLists(this.schema, operation.document, operation.entities)),
+    };
+  }
+
+  /** What each of these queries selects on objects of a type, as a feed's items (see `selectedOn`), by the query's name. */
+  itemFields(queries: readonly LinkedOperation[]): (query: string, type: string) => readonly string[] | undefined {
+    const byName = new Map(queries.map((query) => [query.name, query]));
+    return (name, type) => {
+      const query = byName.get(name);
+      return query ? selectedOn(this.schema, query.document, type, (each) => this.identityOf(each)) : undefined;
+    };
+  }
+
+  /**
+   * The project's queries, linked, by module: kept between changes as the index of the fields
+   * queries read is (`queryFields`), whose bookkeeping says which modules a change can change
+   * the selections of (see `invalidateFieldContributions`). A module is linked again when it is
+   * one of those, or its queries spread a fragment of one; the others keep theirs, so a change
+   * does not analyze every module the project has to know what a mutation carries.
+   */
+  private queriesByFile: Map<string, LinkedOperation[]> | undefined;
+  private readonly staleQueries = new Set<string>();
+
+  /** What a change can change of the project's queries (see `queriesByFile`): undefined, all of them. */
+  private invalidateQueries(region?: ReadonlySet<string>): void {
+    if (!region || !this.queriesByFile) {
+      this.queriesByFile = undefined;
+      this.staleQueries.clear();
+      return;
+    }
+    for (const [file, operations] of this.queriesByFile) {
+      if (region.has(file) || operations.some((operation) => operation.dependencies.some((dependency) => region.has(dependency)))) this.staleQueries.add(file);
+    }
+  }
+
+  /** Every query of the project, linked: what the rule after a mutation looks at. */
+  private projectQueries(): LinkedOperation[] {
+    // The index's bookkeeping is what keeps these: without it (never built, or let go), every module is linked again.
+    if (!this.queryFields.initialized) this.queriesByFile = undefined;
+    this.queryFields.fieldsOf('', () => this.sourceFiles(), (file) => this.analyze(file));
+    const sources = this.sourceFiles();
+    const known = (this.queriesByFile ??= new Map());
+    for (const file of sources) {
+      if (known.has(file) && !this.staleQueries.has(file)) continue;
+      const out: LinkedOperation[] = [];
+      const analysis = this.analyze(file);
+      if (analysis && !analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+        for (const operation of analysis.operations) {
+          if (operation.operation !== 'query') continue;
+          const linked = this.link(operation);
+          if (!linked.derived && !linked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) out.push(linked);
+        }
+      }
+      known.set(file, out);
+    }
+    this.staleQueries.clear();
+    if (known.size > sources.length) for (const file of [...known.keys()]) if (!sources.includes(file)) known.delete(file);
+    return sources.flatMap((file) => known.get(file) ?? []);
+  }
+
+  /** Whether this operation's document consulted the project-wide field index, or the queries of the project. */
   readsSharedFields(operation: LinkedOperation): boolean {
-    return this.sharedReads.has(operation);
+    return this.sharedReads.has(operation) || this.carried.has(operation);
   }
 
   /** Whether another module changed the fields this operation selects for the cache. */
   sharedReadsChanged(operation: LinkedOperation): boolean {
+    const carried = this.carried.get(operation);
+    if (carried) {
+      const now = this.carriedBy(carried.first, carried.entities);
+      if (now.size !== carried.fields.size) return true;
+      for (const [type, before] of carried.fields) {
+        const fields = now.get(type);
+        if (!fields || fields.length !== before.length || fields.some((name, i) => name !== before[i])) return true;
+      }
+      return false;
+    }
     const reads = this.sharedReads.get(operation);
     if (!reads) return false;
     for (const [type, before] of reads) {
-      const now = this.sharedFields(type);
+      // `Type()`: every field read on it, with arguments too (an optimistic value written whole).
+      const now = type.endsWith('()') ? this.readsOn(type.slice(0, -2)) : this.sharedFields(type);
       if (before !== now && (before.length !== now.length || before.some((name, i) => name !== now[i]))) return true;
     }
     return false;
@@ -967,12 +1151,15 @@ export class Compiler implements AnalysisHost {
         const analysis = members.length ? this.analysisOf(file) : undefined;
         if (analysis && members.some((name) => analysis.membersNamed(name).length)) {
           this.queryFields.invalidate();
+          this.invalidateQueries();
           return;
         }
       }
       this.queryFields.invalidate(region);
+      this.invalidateQueries(region);
     } else {
       this.queryFields.invalidate();
+      this.invalidateQueries();
     }
   }
 
@@ -1045,7 +1232,7 @@ export class Compiler implements AnalysisHost {
   }
 
   /** What these selections select on objects of `type`, by response key: fragments spread in them and inline fragments for it included. */
-  private itemFields(sources: readonly Source[], type: string): Map<string, { name: string; args: number; nested: Source[]; readers: Source[] }> {
+  private sourceItemFields(sources: readonly Source[], type: string): Map<string, { name: string; args: number; nested: Source[]; readers: Source[] }> {
     const out = new Map<string, { name: string; args: number; nested: Source[]; readers: Source[] }>();
     const visit = (set: SelectionSet, root: RootIR, path: readonly string[], seen: ReadonlySet<string>) => {
       if (!this.applies(set.type, type)) return;
@@ -1110,10 +1297,10 @@ export class Compiler implements AnalysisHost {
     sources.sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
     // A connection: its nodes are the items, `edges { node { ... } }` and `nodes { ... }`, whichever its readers read.
     if (listType !== check.type) {
-      const fields = this.itemFields(sources, listType);
+      const fields = this.sourceItemFields(sources, listType);
       const edges = this.schema.field(listType, 'edges');
       const edgeSources = edges ? [...fields.values()].filter((field) => field.name === 'edges').flatMap((field) => field.nested) : [];
-      const edgeFields = edges ? [...this.itemFields(edgeSources, getNamedType(edges.type).name).values()] : [];
+      const edgeFields = edges ? [...this.sourceItemFields(edgeSources, getNamedType(edges.type).name).values()] : [];
       sources = [
         ...[...fields.values()].filter((field) => field.name === 'nodes').flatMap((field) => field.nested),
         ...edgeFields.filter((field) => field.name === 'node').flatMap((field) => field.nested),
@@ -1125,6 +1312,7 @@ export class Compiler implements AnalysisHost {
           if (!['edges', 'nodes', 'pageInfo'].includes(field.name) && !field.name.startsWith('__')) connection.counted.push({ what: `${listType}.${field.name}`, reader: field.readers[0]! });
         }
         const edge = edges && getNamedType(edges.type).name;
+        connection.edgeType = edge;
         for (const field of edgeFields) {
           if (field.name === 'cursor') connection.counted.push({ what: `${edge}.cursor`, reader: field.readers[0]! });
           else if (field.name !== 'node' && !field.name.startsWith('__')) connection.edge.push({ what: `${edge}.${field.name}`, reader: field.readers[0]! });
@@ -1174,7 +1362,7 @@ export class Compiler implements AnalysisHost {
       const merge = (set: SelectionSet, sources: readonly Source[], type: string, prefix: string) => {
         // Key fields and __typename the cache has selected anyway.
         const keys = this.identityOf(type);
-        for (const [key, read] of this.itemFields(sources, type)) {
+        for (const [key, read] of this.sourceItemFields(sources, type)) {
           if (read.name.startsWith('__') || keys.includes(read.name)) continue;
           if (set.fields.has(key) && !set.fields.get(key)!.set) continue;
           const reader = read.readers[0]!;
@@ -1213,7 +1401,7 @@ export class Compiler implements AnalysisHost {
           if (!isObjectType(named)) {
             merge(field.set, read.nested, named.name, `${prefix}${read.name}.`);
             for (const member of this.schema.possibleTypes(named.name)) {
-              const own = new Map([...this.itemFields(read.nested, member)].filter(([each]) => !field!.set!.fields.has(each)));
+              const own = new Map([...this.sourceItemFields(read.nested, member)].filter(([each]) => !field!.set!.fields.has(each)));
               if (!own.size) continue;
               let inline = field.set.inline.get(member);
               if (!inline) field.set.inline.set(member, (inline = createSelectionSet(member)));
@@ -1226,7 +1414,7 @@ export class Compiler implements AnalysisHost {
       if (this.schema.isAbstract(object.type)) {
         merge(object, sources, object.type, '');
         for (const member of this.schema.possibleTypes(object.type)) {
-          if (![...this.itemFields(sources, member).keys()].some((key) => !object.fields.has(key))) continue;
+          if (![...this.sourceItemFields(sources, member).keys()].some((key) => !object.fields.has(key))) continue;
           let inline = object.inline.get(member);
           if (!inline) object.inline.set(member, (inline = createSelectionSet(member)));
           merge(inline, sources, member, '');
@@ -1243,8 +1431,8 @@ export class Compiler implements AnalysisHost {
     const readers = new Set<string>();
     const counted = new Map<InsertCheck, { what: string; reader: string }>();
     const analysis = this.analysisOf(operation.file);
-    if (!analysis || !(operation.inserts || operation.removeLists)) return { diagnostics, readers: [], counted };
-    const itemFields = (sources: readonly Source[], type: string) => this.itemFields(sources, type);
+    if (!analysis || !(operation.inserts || operation.removeLists || operation.values)) return { diagnostics, readers: [], counted };
+    const itemFields = (sources: readonly Source[], type: string) => this.sourceItemFields(sources, type);
     const describe = (source: Source) => {
       const owner = this.analysisOf(source.root.file);
       const read = owner?.readsLandingAt(source.root.name, source.path)[0];
@@ -1253,21 +1441,94 @@ export class Compiler implements AnalysisHost {
       return { file: source.root.file, ...range, text: `${source.root.name} (${basename(source.root.file)}:${located.line})` };
     };
 
-    for (const check of [...operation.inserts ?? [], ...operation.removeLists ?? []]) {
+    // A value an optimistic value writes whole is checked like an insert's, once per type its
+    // object can be, against the reads of the field on that type: the object of that type with
+    // the field, as written (a type no query reads the field on needs nothing).
+    type Check = InsertCheck & { readonly value?: { readonly only: string; readonly check: ValueCheck; readonly first: boolean } };
+    const checks: Check[] = [...operation.inserts ?? [], ...operation.removeLists ?? []];
+    for (const value of operation.values ?? []) {
+      value.parents.forEach((member, index) => {
+        const holder: WrittenObject = {
+          type: member,
+          start: value.start,
+          end: value.end,
+          fields: new Map([[value.field, value.values.filter((each) => this.schema.field(member, value.field) && this.applies(getNamedType(this.schema.field(member, value.field)!.type).name, each.type))]]),
+          ...(value.data.length ? { data: new Map([[value.field, value.data]]) } : {}),
+        };
+        checks.push({ where: value.where, into: value.path, field: value.field, type: member, parents: [member], values: [holder], value: { only: value.field, check: value, first: index === 0 } });
+      });
+    }
+    /** A value's missing field, once for every type its object can be that reads it the same way. */
+    const valueReported = new Set<string>();
+    for (const check of checks) {
+      let sources: Source[] = [];
+      if (check.value) {
+        // The sets that read the field on objects of this type.
+        const seen = new Set<SelectionSet>();
+        for (const read of this.readsOf(check.value.only)) {
+          if (!this.applies(read.owner.type, check.type) || seen.has(read.owner)) continue;
+          seen.add(read.owner);
+          sources.push({ set: read.owner, root: read.root, path: read.path.slice(0, -1) });
+        }
+        // An object patched per set of arguments keeps what it does not write: only its arguments are checked.
+        if (check.value.check.part) {
+          if (check.value.first) diagnostics.push(...this.valueArguments(operation, check.value.check, analysis, readers, describe));
+          continue;
+        }
+        // An object with key fields a query reads under the field (a connection's nodes): a value
+        // written whole cannot hold it, the objects are found by their key fields.
+        const keyed = this.keyedBelow(itemFields, sources, check.type, check.value.only);
+        if (keyed) {
+          const once = `${check.value.check.start}:keyed`;
+          if (valueReported.has(once)) continue;
+          valueReported.add(once);
+          // Only a list is written whole here: an object, with arguments or without, is patched.
+          const reader = describe(keyed.reader);
+          const message = `"${check.value.only}" in the optimistic value of ${check.where} would be written whole, and ${reader.text} reads ${keyed.type} under it ` +
+            `(${[check.value.only, keyed.path].filter(Boolean).join('.')}), which has key fields: a list written whole replaces what each query shows there, and ` +
+            `cannot hold objects found by their key fields. Leave "${check.value.only}" out: it shows what the mutation returns ` +
+            '(lists of objects with key fields change with insert and remove).';
+          const { start, end } = check.value.check;
+          const diagnostic = analysis.diagnostic('error', codes.optimisticList, start, end, message, { recipe: 'field' });
+          diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${keyed.type} is read here`)];
+          diagnostics.push(diagnostic);
+          continue;
+        }
+        if (check.value.first) diagnostics.push(...this.valueArguments(operation, check.value.check, analysis, readers, describe));
+        // In the order of the files and the places they are in: the reader a message names is the first one's.
+        sources.sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
+        for (const source of sources) readers.add(source.root.file);
+      } else {
       const connection: ConnectionReads = { counted: [], edge: [] };
-      const sources = this.insertSources(check, readers, connection);
+      sources = this.insertSources(check, readers, connection);
       const first = connection.counted[0];
       if (first) counted.set(check, { what: first.what, reader: describe(first.reader).text });
       if (check.removes) continue;
-      // An edge is the server's: insert writes its node, and has nothing for the edge's own fields.
-      const edge = connection.edge[0];
+      // `insert.edge` into a list with no edges: nothing to give the fields to.
+      if (check.edge && !connection.edgeType && check.at) {
+        diagnostics.push(analysis.diagnostic('error', codes.insertValue, check.at.start, check.at.end,
+          `${check.where} gives insert.edge (${check.edge.text}), but ${check.into} is no connection with edges: its items are the objects themselves. ` +
+          'Leave edge out.', { recipe: 'edge' }));
+        continue;
+      }
+      // An edge's own fields: insert.edge gives them (`edge: { starredAt }`), or the row cannot show until the server answers.
+      const ungiven = connection.edge.filter((each) => !check.edge?.fields.includes(each.what.split('.')[1]!));
+      const edge = ungiven[0];
       if (edge && check.at) {
         const reader = describe(edge.reader);
+        const field = edge.what.split('.')[1]!;
+        const names = [...new Set(ungiven.map((each) => each.what.split('.')[1]!))];
+        const example = names.map((name) => `${name}: …`).join(', ');
         const diagnostic = analysis.diagnostic('error', codes.insertValue, check.at.start, check.at.end,
-          `${reader.text} reads "${edge.what.split('.')[1]}" on each edge of ${check.into}, which the insert of ${check.where} has no value for: ` +
-          `it writes the edge's node, and the rest of an edge (${edge.what}) is the server's. The row cannot show until the server answers. ` +
-          `Leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.`, { recipe: 'edge' });
-        diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${edge.what.split('.')[1]} is read here`)];
+          `${reader.text} reads "${field}" on each edge of ${check.into}, ` +
+          (check.edge
+            ? `which insert.edge of ${check.where} (${check.edge.text}) does not give: the row cannot show until the server answers. ` +
+              `Add ${names.map((name) => `"${name}"`).join(', ')} to edge (edge: { ${[...check.edge.fields.map((name) => `${name}: …`), example].join(', ')} }).`
+            : `which the insert of ${check.where} has no value for: it writes the edge's node, and the rest of an edge (${edge.what}) is not in the value. ` +
+              `The row cannot show until the server answers. Give the edge's fields with the insert (insert: { into, value, edge: { ${example} } }), ` +
+              'or leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.'),
+          { recipe: 'edge' });
+        diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field} is read here`)];
         diagnostics.push(diagnostic);
         continue;
       }
@@ -1283,6 +1544,7 @@ export class Compiler implements AnalysisHost {
             `and the list would not show the new object until the server answers. ${advice}`, { recipe: feeds.unprovided !== undefined ? 'provide' : 'hand-down' });
           diagnostics.push(diagnostic);
         }
+      }
       }
       if (!sources.length) continue;
       const reported = new Set<string>();
@@ -1344,7 +1606,7 @@ export class Compiler implements AnalysisHost {
         return sets[0]?.type;
       };
       /** `member`: the value is the object of a field of an interface or union (or an item of a list of one), of this member. */
-      const fill = (value: WrittenObject, sources: readonly Source[], prefix: string, member?: string) => {
+      const fill = (value: WrittenObject, sources: readonly Source[], prefix: string, member?: string, only?: string) => {
         if (value.whole) {
           // The value is query data (`value: label`): what its query selects of it has to cover what the list's items read.
           for (const source of value.whole.sources()) {
@@ -1372,7 +1634,7 @@ export class Compiler implements AnalysisHost {
         }
         const keys = this.identityOf(value.type);
         for (const field of itemFields(sources, value.type).values()) {
-          if (field.name.startsWith('__') || keys.includes(field.name)) continue;
+          if (field.name.startsWith('__') || (only === undefined ? keys.includes(field.name) : field.name !== only)) continue;
           const written = value.fields.get(field.name);
           const definition = this.schema.field(value.type, field.name);
           const named = definition && getNamedType(definition.type);
@@ -1418,6 +1680,18 @@ export class Compiler implements AnalysisHost {
                 ? `{ __typename: '${missing.member}', id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`
                 : `{ id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`;
               const where = missing.member === undefined ? '' : missing.at ? ` when its ${missing.at} is a ${missing.member}` : ` when it is a ${missing.member}`;
+              if (check.value) {
+                const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
+                  `${data.text} in the optimistic value of ${check.where} is query data written for ${check.into}, ` +
+                  (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
+                  `${reader.text} reads on each ${field.name === check.value.only ? '' : `${prefix}${field.name} of each `}${named!.name} of ${check.type}.${check.value.only}${where}: ` +
+                  `the value replaces what that query shows there, so it cannot show it until the server answers. Read ${known ? read : `it, ${read},`} ` +
+                  `where ${data.text} comes from (so its query fetches it), or write the items as object literals with what the queries read.`, { recipe: 'data' });
+                diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
+                diagnostics.push(diagnostic);
+                readers.add(source.root.file);
+                break;
+              }
               const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
                 `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data ` +
                 (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
@@ -1444,6 +1718,21 @@ export class Compiler implements AnalysisHost {
           const list = type.startsWith('[');
           const nullable = !type.endsWith('!');
           const what = `${prefix}${field.name}`;
+          if (check.value) {
+            const once = `${value.start}:${what}:${reader.text}`;
+            if (valueReported.has(once)) continue;
+            valueReported.add(once);
+            const path = prefix ? `${check.into}.${prefix.slice(check.value.only.length + 1)}` : check.into;
+            const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
+              `The ${value.type} written for ${path.replace(/\.$/, '')} in the optimistic value of ${check.where} has no "${field.name}", which ` +
+              `${reader.text} reads there${member !== undefined ? ` when it is a ${member}` : ''} on a ${check.type}: the value replaces what that query ` +
+              `shows, so it cannot show it until the server answers. Write ${field.name} in it` +
+              (field.args ? ` (${field.name}: value for every set of arguments, or ${field.name}: (args) => value)` : '') +
+              (list ? `: ${field.name}: [] for none, or its items` : nullable ? `, or ${field.name}: null` : '') + '.', { recipe: 'fill' });
+            diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field.name} is read here`)];
+            diagnostics.push(diagnostic);
+            continue;
+          }
           const message = `The value ${check.where} inserts into ${check.into} has no "${what}", which ${reader.text} reads on ${prefix ? `the ${prefix.slice(0, -1)} of each item` : `each ${value.type}`} ` +
               `of that list${prefix && member !== undefined ? ` when it is a ${member}` : ''}: without it the list cannot show the new object until the server answers. Write ${field.name} in it` +
               (field.args ? ' (once: a new object has the same value whatever arguments it is read with)' : '') +
@@ -1454,9 +1743,128 @@ export class Compiler implements AnalysisHost {
           diagnostics.push(diagnostic);
         }
       };
-      for (const value of check.values) fill(value, sources, '');
+      for (const value of check.values) fill(value, sources, '', undefined, check.value?.only);
     }
     return { diagnostics, readers: [...readers], counted };
+  }
+
+  /**
+   * The first object with key fields the project's reads of `field` on `type` reach below it
+   * (`edges.node`, a Todo): its path under the field, its type and a reader. Undefined when
+   * every object read below it has none: the value can be written whole.
+   */
+  private keyedBelow(
+    itemFields: (sources: readonly Source[], type: string) => ReadonlyMap<string, { name: string; nested: Source[]; readers: Source[] }>,
+    sources: readonly Source[],
+    type: string,
+    field: string,
+  ): { path: string; type: string; reader: Source } | undefined {
+    const seen = new Set<string>();
+    const walk = (at: readonly Source[], owner: string, only: string | undefined, path: string): { path: string; type: string; reader: Source } | undefined => {
+      for (const read of itemFields(at, owner).values()) {
+        if (only !== undefined && read.name !== only) continue;
+        const definition = this.schema.field(owner, read.name);
+        const named = definition && getNamedType(definition.type);
+        if (!named || !isCompositeType(named)) continue;
+        const here = only === undefined ? `${path}${read.name}` : path;
+        for (const member of this.schema.possibleTypes(named.name)) {
+          if (this.identityOf(member).length) return { path: here, type: member, reader: read.readers[0]! };
+          const id = `${member}:${here}`;
+          if (seen.has(id) || !read.nested.length) continue;
+          seen.add(id);
+          const found = walk(read.nested, member, undefined, here ? `${here}.` : '');
+          if (found) return found;
+        }
+      }
+      return undefined;
+    };
+    return walk(sources, type, field, '');
+  }
+
+  /**
+   * The fields with arguments an optimistic value writes as one value (`reactors: { totalCount }`),
+   * against the sets of arguments the project reads each with on the types it writes them for:
+   * more than one (a variable is a set of its own) is NOGQL1370, listing each with where it is
+   * read, which asks for a function of the arguments. With `refetch: false`, a read with a
+   * variable argument below the value is NOGQL1371: the mutation cannot repeat it, and nothing
+   * asks that query again.
+   */
+  private valueArguments(operation: OperationIR, check: ValueCheck, analysis: ModuleAnalysis, readers: Set<string>, describe: (source: Source) => { text: string }): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    const applies = (condition: string, type: string) => condition === type || this.schema.possibleTypes(condition).includes(type);
+    const variable = (value: ArgValue): boolean =>
+      value.kind === 'variable' || (value.kind === 'list' && value.items.some(variable)) || (value.kind === 'object' && value.fields.some((field) => variable(field.value)));
+    /** The arguments of a read as code: a variable as its reader wrote it. */
+    const written = (read: ListRead) => read.field.args.map((arg) => {
+      if (arg.value.kind !== 'variable') return `${arg.name}: ${printValue(arg.value)}`;
+      const name = arg.value.name;
+      const root = read.root;
+      const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
+      const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
+      return `${arg.name}: ${ambient?.text ?? variable?.expr ?? name}`;
+    }).join(', ');
+    const sorted = (reads: readonly ListRead[]) => [...reads].sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
+    for (const plain of check.plain) {
+      const sets = new Map<string, ListRead>();
+      for (const read of sorted(this.readsOf(plain.field))) {
+        if (!read.field.args.length || !plain.owners.some((owner) => applies(read.owner.type, owner))) continue;
+        readers.add(read.root.file);
+        const key = read.field.args.some((arg) => variable(arg.value)) ? `${read.root.file}#${read.root.name}#${read.path.join('.')}` : printArguments(read.field.args);
+        if (!sets.has(key)) sets.set(key, read);
+      }
+      if (sets.size < 2) continue;
+      const listed = [...sets.values()].map((read) => `(${written(read)}) in ${describe({ set: read.owner, root: read.root, path: read.path }).text}`);
+      const diagnostic = analysis.diagnostic('error', codes.optimisticValue, plain.start, plain.end,
+        `"${plain.field}" is written as one value in the optimistic value of ${check.where}, and the project reads ${plain.owners.join(' | ')}.${plain.field} ` +
+        `with ${sets.size} sets of arguments: ${listed.join('; ')}. One value would show under each of them: write a function of the arguments, ` +
+        `${plain.field}: (args) => ..., which the runtime calls for each set a query reads (${plain.field}: () => ... says it is the same for all).`, { recipe: 'function' });
+      diagnostic.related = [...sets.values()].map((read) => {
+        const at = describe({ set: read.owner, root: read.root, path: read.path }) as { file?: string; start?: number; end?: number; text: string };
+        return this.locate(at.file ?? read.root.file, at.start ?? read.root.start, at.end ?? read.root.end, `${plain.field}(${written(read)}) is read here`);
+      });
+      out.push(diagnostic);
+    }
+    if (operation.refetch?.kind !== 'false') return out;
+    const kept = (start: number, end: number, where: string, path: string, found: ListRead) => {
+      readers.add(found.root.file);
+      const at = describe({ set: found.owner, root: found.root, path: found.path });
+      const diagnostic = analysis.diagnostic('warning', codes.optimisticValueKept, start, end,
+        `With refetch: false, ${at.text} keeps the value the optimistic value of ${where} writes for ${path} until its next answer: ` +
+        `it reads ${found.field.name}(${written(found)}), whose variable argument the mutation cannot repeat, so its result does not carry ` +
+        'what that query shows there, and nothing asks it again. Leave refetch: false out to ask it once the mutation succeeds.', { recipe: 'leave-refetch' });
+      diagnostic.related = [this.locate(found.root.file, found.root.start, found.root.end, `${found.field.name}(${written(found)}) is read here`)];
+      out.push(diagnostic);
+    };
+    // A read with a variable argument at or below the field, on a type the value is written for.
+    const below = (set: SelectionSet, read: ListRead, seen: Set<string>): ListRead | undefined => {
+      for (const field of set.fields.values()) {
+        if (field.args.some((arg) => variable(arg.value))) return { ...read, owner: set, field, path: [...read.path, field.key] };
+        if (field.set) {
+          const deeper = below(field.set, { ...read, path: [...read.path, field.key] }, seen);
+          if (deeper) return deeper;
+        }
+      }
+      for (const inline of set.inline.values()) {
+        const deeper = below(inline, read, seen);
+        if (deeper) return deeper;
+      }
+      for (const spread of set.spreads.values()) {
+        if (seen.has(spread.name)) continue;
+        seen.add(spread.name);
+        const fragment = this.analyze(spread.file)?.fragments.get(spread.name);
+        const deeper = fragment && below(fragment.set, { ...read, root: fragment, path: [] }, seen);
+        if (deeper) return deeper;
+      }
+      return undefined;
+    };
+    for (const read of sorted(this.readsOf(check.field))) {
+      if (!check.parents.some((parent) => applies(read.owner.type, parent))) continue;
+      const found = read.field.args.some((arg) => variable(arg.value)) ? read : read.field.set && below(read.field.set, read, new Set());
+      if (!found) continue;
+      kept(check.start, check.end, check.where, check.path, found);
+      break;
+    }
+    return out;
   }
 
   /**
@@ -1759,7 +2167,10 @@ export class Compiler implements AnalysisHost {
     this.bind();
     if (previousFiles) {
       const next = this.programFiles();
-      if (previousFiles.length !== next.length || previousFiles.some((file, i) => file !== next[i])) this.queryFields.invalidate();
+      if (previousFiles.length !== next.length || previousFiles.some((file, i) => file !== next[i])) {
+        this.queryFields.invalidate();
+        this.invalidateQueries();
+      }
       else this.invalidateFieldContributions(changes);
     }
     if (!this.queryFields.initialized) {
@@ -2916,7 +3327,14 @@ export class Compiler implements AnalysisHost {
   changes(depends: ModuleDependencies, changed: ReadonlySet<string>, reached: ReadonlySet<string>): boolean {
     return depends.anything || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
       (depends.names.length > 0 && [...changed].some((file) => this.isProjectSource(file) && this.writesMember(file, depends.names))) ||
-      (depends.baseNames.length > 0 && [...changed].some((file) => this.isProjectSource(file) && depends.baseNames.includes(this.baseNameKey(file))));
+      (depends.baseNames.length > 0 && depends.baseNames.some((name) => this.changedBaseNames(changed).has(name)));
+  }
+
+  /** The base names of the project's sources among `changed`, worked out once per set (`changes` asks it for every module). */
+  private changedBaseNames(changed: ReadonlySet<string>): ReadonlySet<string> {
+    let names = this.baseNamesOfChanged.get(changed);
+    if (!names) this.baseNamesOfChanged.set(changed, names = new Set([...changed].filter((file) => this.isProjectSource(file)).map((file) => this.baseNameKey(file))));
+    return names;
   }
 
   /** What a module's output (`linked`: the linking of its operations too) or else its analysis depends on (see `dependencyOf`). */
@@ -3491,11 +3909,20 @@ export class Compiler implements AnalysisHost {
     // `<Later>` parts the first part already has every field of (see later.ts): spread without `@defer`.
     let empty: EmptyPart[] = [];
     let deferred: ReadonlySet<string> = new Set();
+    let carried: typeof this.lastCarried;
     // A subscription whose events go into a list selects what the list's items read (see `eventSelection`).
     const events = operation.operation === 'subscription' && operation.inserts?.some((check) => check.event) ? this.eventSelection(operation, owner) : undefined;
     try {
       const linker = test ? this.linker : this.appLinker;
-      result = linker.link(events?.operation ?? operation, this.config.fragmentArguments);
+      result = this.linkCarrying(operation, (carrying) => {
+        this.carrying = carrying;
+        try {
+          return linker.link(events?.operation ?? operation, this.config.fragmentArguments);
+        } finally {
+          this.carrying = undefined;
+        }
+      });
+      carried = this.lastCarried;
       if (operation.operation === 'query' && result.document.includes('@defer') && !result.problems.length) {
         empty = emptyPartsOf(result.document, this.schema.schema, (type) => this.identityOf(type), this.askedKeys(result.fragments.map((fragment) => fragment.file)));
         deferred = new Set(operationParts(this.schema.schema, result.document).map((part) => part.label));
@@ -3613,21 +4040,22 @@ export class Compiler implements AnalysisHost {
       }
     }
     // What the inserts of a mutation write, against what their lists' items read.
-    const inserted = operation.inserts || operation.removeLists ? this.insertDiagnostics(operation) : undefined;
+    const inserted = operation.inserts || operation.removeLists || operation.values ? this.insertDiagnostics(operation) : undefined;
     if (inserted) diagnostics.push(...inserted.diagnostics);
     if (events) diagnostics.push(...events.diagnostics);
     // `refetch: false`: an insert whose list the result has no object for is asked anyway (as the runtime does, `carries`).
-    const carried = operation.refetch?.kind === 'false' && operation.inserts?.length && !result.problems.length
+    const carriedByResult = operation.refetch?.kind === 'false' && operation.inserts?.length && !result.problems.length
       ? carriedTypes(this.schema, result.document, mergeEntities(result.entities, operation.entities) ?? {})
       : undefined;
-    const carries = (type: string) => carried === undefined || carried.some((each) => each === type || this.schema.possibleTypes(type).includes(each));
-    if (carried) {
+    const carries = (type: string) => carriedByResult === undefined || carriedByResult.some((each) => each === type || this.schema.possibleTypes(type).includes(each));
+    if (carriedByResult) {
       const analysis = this.analysisOf(operation.file);
       const definition = parse(result.document).definitions.find((each) => each.kind === Kind.OPERATION_DEFINITION);
       const first = definition?.selectionSet.selections.find((each) => each.kind === Kind.FIELD);
       const field = first?.kind === Kind.FIELD ? first.name.value : undefined;
       for (const check of operation.inserts ?? []) {
-        if (carries(check.type) || !check.at || !analysis || (check.feed && check.previous && check.place === 'end')) continue;
+        // An object the server has already (query data as the value) needs none in the result.
+        if (check.existing || carries(check.type) || !check.at || !analysis || (check.feed && check.previous && check.place === 'end')) continue;
         const returns = field && this.schema.mutationType ? this.schema.field(this.schema.mutationType, field)?.type : undefined;
         // A mutation that returns an object of the type, or a payload with one (a field of it that is no list).
         const returnsType = (type: GraphQLOutputType) => {
@@ -3667,9 +4095,29 @@ export class Compiler implements AnalysisHost {
           { recipe: 'leave-refetch' }));
       }
     }
+    // A subscription's events change a list whose count or cursors a page reads beside the rows: an event asks nothing, so
+    // the page shows the count from before them, unless its refetch asks the page's query on each event (NOGQL1364).
+    if (operation.operation === 'subscription' && inserted?.counted.size && !result.problems.length) {
+      const refetch = operation.eventRefetch;
+      const analysis = this.analysisOf(operation.file);
+      for (const [check, read] of inserted.counted) {
+        if (!check.at || !analysis) continue;
+        // `refetch: ['Label']` naming the rows' type or the object that holds the list asks the queries that hold it, on each event.
+        if (refetch?.kind === 'unknown' || (refetch?.kind === 'types' && [check.type, ...check.parents, ...(check.removes ?? [])].some((type) => refetch.types.includes(type)))) continue;
+        const what = read.what.split('.')[1]!;
+        const verb = check.removes ? 'takes each event\'s object out of' : 'puts each event\'s object into';
+        diagnostics.push(analysis.diagnostic('warning', codes.eventCounted, check.at.start, check.at.end,
+          `${check.where} ${verb} ${check.into}, but ${read.reader} reads ${read.what} beside its rows, which each event changes and the client ` +
+          'cannot write: an event asks nothing again, so the page shows ' +
+          (what === 'cursor' ? 'the neighbour\'s cursor for an inserted edge' : `the ${what} from before the events`) +
+          ' until the list is next asked (a refetch, a poll, new variables). ' +
+          `Refetch the list on each event (refetch: ['${check.type}']), or read ${what} where no list the events change shows it.`,
+          { recipe: 'refetch-each-event' }));
+      }
+    }
     // The lists' readers it compared with were found among every query of the project: any
     // change can change them (see `dependencyOf`).
-    if (operation.inserts?.length || operation.removeLists?.length) {
+    if (operation.inserts?.length || operation.removeLists?.length || operation.values?.length) {
       let uses = this.linkUses.get(owner.file);
       if (!uses) this.linkUses.set(owner.file, (uses = newUses()));
       uses.anything = true;
@@ -3722,13 +4170,16 @@ export class Compiler implements AnalysisHost {
       namedResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
         ? namedResultTypes(this.schema, result.document, entities)
         : undefined,
+      abstractResultTypes: operation.operation === 'mutation' && entities && !result.problems.length
+        ? abstractResultTypes(this.schema, result.document, entities)
+        : undefined,
       ...(operation.patchWrites ? { patch: operation.patchWrites } : {}),
       ...(operation.refetch ? { refetch: operation.refetch } : {}),
       ...(operation.insertCall ? { inserts: true } : {}),
       ...(operation.inserts?.length
         ? {
           insertsInto: insertTargets(operation.inserts, this.schema.queryType ?? 'Query', (check) => check.feed && this.feedNames(check.feed).names,
-            operation.refetch?.kind === 'false' ? (check) => carries(check.type) : undefined, (check) => check.feed && this.pagesByCursor(check.feed), insertedPlaces, counted),
+            operation.refetch?.kind === 'false' ? (check) => !!check.existing || carries(check.type) : undefined, (check) => check.feed && this.pagesByCursor(check.feed), insertedPlaces, counted),
         }
         : {}),
       ...(insertedPlaces && Object.keys(insertedPlaces).length ? { inserted: insertedPlaces } : {}),
@@ -3757,7 +4208,8 @@ export class Compiler implements AnalysisHost {
       ...(leftOut.length ? { leftOut } : {}),
       diagnostics,
     };
-    if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
+    if (carried) this.carried.set(linked, carried);
+    else if (result.sharedReads?.size) this.sharedReads.set(linked, result.sharedReads);
     this.links.set(operation, linked);
     if (result.routes.length) {
       linked.routes = result.routes.map((route) => ({ feed: route.feed.name, path: route.path, pages: this.link(route.pages), operation: route.pages, bind: route.bind }));
@@ -3901,10 +4353,25 @@ export class Compiler implements AnalysisHost {
     const verify = !!options.verify;
     let declarations = '';
     const linkedOf = new Map(analysis.operations.map((operation, index) => [operation, operations[index]!]));
+    // An artifact that names many types at its interface and union positions is written compact,
+    // with the module's lists of types (see compact.ts); the core runtime expands it.
+    const core = coreRuntimeOf(this.config.runtime);
+    const lists = new TypeLists();
+    let compacted = false;
     for (const operation of analysis.operations) {
       const linked = linkedOf.get(operation)!;
       const artifact = this.artifact(operation, linked, { strip, verify, pages: analysis.isFeed(operation) });
-      declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
+      const compact = core ? compactArtifact(artifact, lists) : undefined;
+      if (compact) {
+        compacted = true;
+        const rest = Object.fromEntries(Object.entries(artifact).filter(([name]) => !Object.hasOwn(compact, name)));
+        declarations += `const ${analysis.artifactBinding(operation)} = ${analysis.binding('$nogqlArtifact')}(${JSON.stringify(rest)}, ${JSON.stringify(compact)}, ${analysis.binding('$nogqlTypes')});`;
+      } else {
+        declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
+      }
+    }
+    if (compacted) {
+      declarations = `import { compactArtifact as ${analysis.binding('$nogqlArtifact')} } from ${JSON.stringify(core)};const ${analysis.binding('$nogqlTypes')} = ${JSON.stringify(lists.lists)};` + declarations;
     }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));

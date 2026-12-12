@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import { codes } from './diagnostics.ts';
+import { codegenWork } from './generated-record.ts';
 import {
   buildASTSchema,
-  buildSchema,
   buildClientSchema,
   GraphQLSchema,
   Kind,
@@ -57,6 +57,7 @@ export class SchemaModel {
    * type and field. `files`: where each file's text starts in `sdl`, for those places.
    */
   static fromSDL(sdl: string, files?: readonly SchemaFile[]): SchemaModel {
+    codegenWork.schemaBuilds++;
     const document = parse(sdl);
     let schema: GraphQLSchema;
     try {
@@ -68,11 +69,16 @@ export class SchemaModel {
     const empty = emptyUnions(schema, sdl, files);
     if (empty) throw empty;
     const model = new SchemaModel(schema);
+    model.document = document;
     model.sdl = sdl;
     return model;
   }
 
-  private sdl: string | undefined;
+  /** The schema's text, when it was built from SDL: what the generated module is made from (see `generatedInputs`). */
+  sdl: string | undefined;
+
+  /** The parsed SDL (its nodes are the schema's `astNode`s already): `problems` builds from it without parsing again. */
+  private document: DocumentNode | undefined;
   private validity: readonly string[] | undefined;
 
   /**
@@ -81,11 +87,11 @@ export class SchemaModel {
    */
   get problems(): readonly string[] {
     if (this.validity) return this.validity;
-    // Built again without `assumeValid`: the rules of SDL run, and the schema is one graphql-js validates.
+    // Built again from the parsed SDL without `assumeValid`: the rules of SDL run, and the schema is one graphql-js validates.
     let sdl: readonly string[] = [];
     let schema: GraphQLSchema | undefined;
     try {
-      if (this.sdl !== undefined) schema = buildSchema(this.sdl);
+      if (this.document) schema = buildASTSchema(this.document);
     } catch (error) {
       sdl = (error as Error).message.split('\n\n');
     }

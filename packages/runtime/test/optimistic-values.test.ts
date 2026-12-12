@@ -99,8 +99,13 @@ function serverState() {
 }
 
 /** A project of `files` under `src/`, compiled module by module and loaded from a build directory. */
-async function project(backend: BackendName, files: Record<string, string>, name: string = backend) {
-  const root = join(scratch, name);
+/**
+ * The project compiled once per backend, in the describe's hook: `files` compiled and transformed, `broken` (files that
+ * must fail) compiled beside them for their diagnostics, never transformed. A case compiles nothing of its own, so a busy
+ * machine slows the hook, whose limit is the compile's, and not a case.
+ */
+async function project(backend: BackendName, files: Record<string, string>, broken: Record<string, string> = {}) {
+  const root = join(scratch, backend);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
@@ -112,7 +117,7 @@ async function project(backend: BackendName, files: Record<string, string>, name
     },
     include: ['src'],
   }));
-  for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
+  for (const [file, text] of Object.entries({ ...files, ...broken })) writeFileSync(join(root, 'src', file), text);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/preact' });
   const compiler = await Compiler.create(config);
   compiler.writeSchemaModule();
@@ -422,10 +427,32 @@ export function Handoff({ id }: { id: string }) {
 }
 `;
 
+/** Calls the compiler reports, beside the help desk: a mutation's options where its arguments go, a list it cannot see the items of. */
+const BROKEN: Record<string, string> = {
+  'Wrong.tsx': `import { startMutation, startQuery } from './graphql';
+
+export function Wrong() {
+  const query = startQuery();
+  const mutation = startMutation();
+  const unread = query.notifications.filter((notification) => !notification.read);
+  return () => mutation.markNotificationsRead({}, { optimistic: unread.map((notification) => ({ __typename: 'Notification' as const, id: notification.id, read: true })) });
+}
+`,
+  // A list of objects without key fields is written whole, and the compiler has to see its items: not through Array.from.
+  'Steps.tsx': `import { startMutation, startQuery } from './graphql';
+
+export function Steps({ id }: { id: string }) {
+  const ticket = startQuery().ticket({ id });
+  const mutation = startMutation();
+  return () => mutation.reorderSteps({ ticketId: id }, { optimistic: { id, steps: Array.from(ticket!.steps) } });
+}
+`,
+};
+
 const setups = new Map<BackendName, Promise<Awaited<ReturnType<typeof project>>>>();
 const setup = (backend: BackendName) => {
   let built = setups.get(backend);
-  if (!built) setups.set(backend, (built = project(backend, FILES)));
+  if (!built) setups.set(backend, (built = project(backend, FILES, BROKEN)));
   return built;
 };
 
@@ -450,7 +477,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
   }
 
   it('compiles the help desk without diagnostics', () => {
-    expect(built.diagnostics.map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
+    expect(built.diagnostics.filter((diagnostic) => !(diagnostic.file.split('/').pop()! in BROKEN)).map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line} ${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
   });
 
   it('shows an inserted reply with its list of attachments while the mutation runs, then the server\'s', async () => {
@@ -487,31 +514,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
   });
 
   it('reports a mutation call with its options where the arguments go, and runs the call written as the help says', async () => {
-    const wrong = await project(backend, {
-      'Wrong.tsx': `import { startMutation, startQuery } from './graphql';
-
-export function Wrong() {
-  const query = startQuery();
-  const mutation = startMutation();
-  const unread = query.notifications.filter((notification) => !notification.read);
-  return () => mutation.markNotificationsRead({}, { optimistic: unread.map((notification) => ({ __typename: 'Notification' as const, id: notification.id, read: true })) });
-}
-`,
-      // A list of objects without key fields, written from itself: nothing finds its objects in each query's list.
-      'Steps.tsx': `import { startMutation, startQuery } from './graphql';
-
-export function Steps({ id }: { id: string }) {
-  const ticket = startQuery().ticket({ id });
-  const mutation = startMutation();
-  return () => mutation.reorderSteps({ ticketId: id }, { optimistic: { id, steps: ticket!.steps.toReversed() } });
-}
-`,
-    }, `${backend}-wrong`);
+    const wrong = { diagnostics: built.diagnostics.filter((diagnostic) => diagnostic.file.split('/').pop()! in BROKEN) };
     expect(wrong.diagnostics.map((diagnostic) => [diagnostic.file.split('/').pop(), diagnostic.code, diagnostic.line, diagnostic.help?.split('\n')[0]])).toEqual([
-      ['Steps.tsx', 'NOGQL1074', 6, 'Objects without key fields cannot be found in each query\'s list: leave the list out:'],
+      ['Steps.tsx', 'NOGQL1074', 6, 'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:'],
       ['Wrong.tsx', 'NOGQL1032', 7, 'Pass only the options to a mutation without arguments:'],
     ]);
-    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1074')?.message).toMatch(/^"steps" is a list of Step, and Step has no key fields/);
+    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1074')?.message).toMatch(/^Write "steps" in .* as a list the compiler can see the items of/);
     // Bell calls it with its options only: the value shows before the server answers.
     const view = await mount('Bell.js', 'Bell', {});
     await until(() => expect(view.text('unread')).toBe('2 unread'));
@@ -520,7 +528,7 @@ export function Steps({ id }: { id: string }) {
     await view.api.answer();
     await until(() => expect(view.state.notifications.every((notification) => notification.read)).toBe(true));
     await view.unmount();
-  }, compileLimit(5)); // it compiles a project of its own
+  });
 
   it('adds an entry to a list whose items nothing reads but its length, while the mutation runs', async () => {
     const view = await mount('Count.js', 'Count', { id: 't1' });

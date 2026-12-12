@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { minifyIntrospectionQuery } from '@urql/introspection';
-import { coerceInputLiteral, getNamedType, introspectionFromSchema, isAbstractType, isInputObjectType, isObjectType, parse, TypeInfo, visit, visitWithTypeInfo, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType } from 'graphql';
+import { coerceInputLiteral, getNamedType, introspectionFromSchema, isAbstractType, isEnumType, isInputObjectType, isInterfaceType, isObjectType, parse, TypeInfo, visit, visitWithTypeInfo, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { keyFieldsOf } from './optimistic.ts';
 import type { SchemaModel } from './schema.ts';
@@ -62,6 +62,9 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
   const possible = types.filter(isAbstractType)
     .map((type) => `    ${type.name}: [${model.possibleTypes(type.name).map((name) => `'${name}'`).join(', ')}],`);
   const keys: string[] = [];
+  const keyless: string[] = [];
+  // Keyless with no `id` or `_id`: Graphcache finds no key for them by itself, so `() => null` only stops its development warning.
+  const unkeyed: string[] = [];
   let composite = false;
   // With `keyFields: false`, Graphcache's own defaults, except for the types `keys` names.
   const keyed = options.keyFields.length > 0;
@@ -69,7 +72,7 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
     for (const type of types) {
       if (!isObjectType(type) || roots.has(type.name) || (!keyed && !Object.hasOwn(options.keys!, type.name))) continue;
       const fields = keyFieldsOf(model, options.keyFields, type.name, options.keys);
-      if (!fields.length) keys.push(`    ${type.name}: () => null,`);
+      if (!fields.length) (model.field(type.name, 'id') || model.field(type.name, '_id') ? keyless : unkeyed).push(`  '${type.name}',`);
       else if (!graphcacheDefault(model, type.name, fields)) {
         composite = true;
         keys.push(`    ${type.name}: (data: Record<string, unknown>) => keyOf(data, [${fields.map((name) => `'${name}'`).join(', ')}]),`);
@@ -98,14 +101,34 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
     out += "  return key === '' || key.startsWith('\"') ? JSON.stringify(key) : key;\n";
     out += '};\n\n';
   }
+  if (keyless.length) {
+    out += '/**\n';
+    out += ' * The object types with no key (none of the key fields, or `null` in the config\'s keys) that have an `id` or\n';
+    out += ' * `_id`, which Graphcache would key them by: `() => null` in `keys` keeps each inside its parent, in every build.\n';
+    out += ' */\n';
+    out += `const keyless = [\n${keyless.join('\n')}\n];\n\n`;
+  }
+  if (unkeyed.length) {
+    out += '// As the runtime checks for a development build.\n';
+    out += 'declare const process: { env: { NODE_ENV?: string } };\n\n';
+    out += '/**\n';
+    out += ' * The object types with no key and no `id` or `_id`: Graphcache finds no key for them and\n';
+    out += ' * keeps each inside its parent by itself. `() => null` only stops its warning, which development builds print:\n';
+    out += ' * production builds leave the list out.\n';
+    out += ' */\n';
+    out += `const unkeyed = process.env.NODE_ENV !== 'production' ? [\n${unkeyed.join('\n')}\n] : [];\n\n`;
+  }
   out += '/** Graphcache options that follow from the schema: spread them into `cacheExchange()`, before your own. */\n';
   out += 'export const graphcache = {\n';
   out += '  /** Each interface and union with its object types: fragments match by the schema, not by guessing. */\n';
   out += `  possibleTypes: {${possible.length ? `\n${possible.join('\n')}\n  ` : ''}} as Record<string, string[]>,\n`;
-  if (keys.length || keyed) {
+  if (keys.length || keyless.length || unkeyed.length || keyed) {
     const configured = Object.keys(options.keys ?? {}).length ? "the config's keyFields and keys" : "the config's keyFields";
     out += `  /** What nogql identifies objects by (${configured}): \`() => null\` for a type with none of them. */\n`;
-    out += `  keys: {${keys.length ? `\n${keys.join('\n')}\n  ` : ''}},\n`;
+    const lists = [...(keyless.length ? ['keyless'] : []), ...(unkeyed.length ? ['unkeyed'] : [])];
+    const all = lists.length > 1 ? `[${lists.map((list) => `...${list}`).join(', ')}]` : lists[0];
+    const entries = [...(all ? [`    ...Object.fromEntries(${all}.map((name) => [name, () => null])),`] : []), ...keys];
+    out += `  keys: {${entries.length ? `\n${entries.join('\n')}\n  ` : ''}},\n`;
   }
   if (options.schema) {
     // A string the type checker does not look into, and a call a bundler may drop when unused.
@@ -174,6 +197,51 @@ export function keylessNote(names: readonly string[]): string | undefined {
     `holds it, and startQuery(object) cannot read one again. Give a type key fields only when they tell it apart from every other one ` +
     `of its type anywhere in the data, not only from those beside it in the object that holds it, keys: { ${names[0]}: ['<field>'] }; ` +
     `otherwise say it has none, keys: { ${names[0]}: null }, which ends this note for it.`;
+}
+
+/**
+ * The notes `nogql check` prints for the config's `keys` entries whose every key field is an enum
+ * or a Boolean: such a key tells apart only as many objects as its fields have values together,
+ * in the whole cache. Right for a type with one object per value; wrong for one each object that
+ * holds it has its own of (GitHub's ReactionGroup by `content`), which is `null`.
+ */
+export function finiteKeysNotes(model: SchemaModel, keys: Readonly<Record<string, readonly string[] | null>>): string[] {
+  const notes: string[] = [];
+  for (const [type, fields] of Object.entries(keys).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!fields?.length) continue;
+    const kinds: { field: string; what: string; values: number }[] = [];
+    for (const name of fields) {
+      const field = model.field(type, name);
+      const named = field && getNamedType(field.type);
+      if (named && isEnumType(named)) kinds.push({ field: name, what: `an enum of ${named.getValues().length} values`, values: named.getValues().length });
+      else if (named?.name === 'Boolean') kinds.push({ field: name, what: 'a Boolean', values: 2 });
+      else break;
+    }
+    if (kinds.length !== fields.length) continue;
+    const most = kinds.reduce((product, kind) => product * kind.values, 1);
+    const names = kinds.map((kind) => kind.field);
+    const keyedBy = names.length === 1 ? `${names[0]} alone, ${kinds[0]!.what}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}, ${kinds.map((kind) => kind.what).join(' and ')}`;
+    notes.push(`${type} is keyed by ${keyedBy}: the cache can hold at most ${most} ${type} object${most === 1 ? '' : 's'}. ` +
+      `If there is one per ${holdersOf(model, type)}, set keys: { ${type}: null }.`);
+  }
+  return notes;
+}
+
+/** What holds objects of a type, for the note above: the interfaces that declare a field of it, else the object types with one. */
+function holdersOf(model: SchemaModel, type: string): string {
+  const interfaces: string[] = [];
+  const objects: string[] = [];
+  for (const named of Object.values(model.schema.getTypeMap())) {
+    if (named.name.startsWith('__') || (!isObjectType(named) && !isInterfaceType(named))) continue;
+    // The root types hold no object of their own: a field there reads one, it does not own one.
+    if ([model.schema.getQueryType(), model.schema.getMutationType(), model.schema.getSubscriptionType()].includes(named as GraphQLObjectType)) continue;
+    if (!Object.values(named.getFields()).some((field) => getNamedType(field.type).name === type)) continue;
+    (isInterfaceType(named) ? interfaces : objects).push(named.name);
+  }
+  const covered = new Set(interfaces.flatMap((name) => model.possibleTypes(name)));
+  const shown = interfaces.length ? interfaces.sort() : objects.filter((name) => !covered.has(name) && !name.endsWith('Payload')).sort();
+  if (!shown.length) return 'object that holds it';
+  return shown.length > 3 ? `${shown.slice(0, 3).join(', ')} or other object that holds it` : shown.join(' or ');
 }
 
 /** A single-quoted JavaScript string of a JSON text. */

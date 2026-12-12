@@ -8,14 +8,14 @@ patches them. Call fields directly (`const add = mutation.addTodo` is NOGQL1010)
 ## What refetches after it: `nogql print <mutation>`
 
 A mounted query that holds the objects the result returns, and reads nothing of them the result lacks, is
-patched and not asked again. One with a list of a type in the result, or a link to it from an object it is not
+updated from the result and not asked again. One with a list of a type in the result, or a link to it from an object it is not
 reached through by key, is asked again by itself. Ask before guessing:
 
 ```
 $ nogql print setStatus
 # after setStatus, with urql's document cache (mounted queries):
 #   BellMenuQuery: asked again: link to Ticket from Notification
-#   TicketPageQuery: patched (asked again when the result moves Ticket.assignee to an object it has only the key of)
+#   TicketPageQuery: updated from the result (asked again when the result sets Ticket.assignee to another object than it has, carrying less of it than the query reads)
 #   QueueQuery: asked again: list of Ticket
 ```
 
@@ -54,8 +54,8 @@ export function TodoRow({ todo }: { todo: Todo }) {
 
 - Write the value as an object literal in the call, field by field (NOGQL1070). A value that depends on a
   condition is a choice between literals: `member ? { id: member.id, name: member.name } : null`, `c && {...}`.
-- An object needs its key fields (NOGQL1071); an interface or union result `__typename: 'Todo'` (NOGQL1072). No
-  field with arguments (NOGQL1073); lists of objects change with `insert`/`remove`, never in the value (NOGQL1074).
+- An object needs its key fields (NOGQL1071); an interface or union result `__typename: 'Todo'` or `x.__typename`
+  (NOGQL1072). Keyed lists change with `insert`/`remove` (NOGQL1074); keyless ones are written whole (NOGQL1370).
 - Objects the result does not return (a count on the viewer, the root's `openCount`): `patch: [{ __typename:
   'User', id, todoCount }, { __typename: 'Query', openCount }]` beside any mutation; its queries are asked again.
 - A mutation returning a scalar names the objects it changes: `{ __typename: 'Todo', id, status }`, or many:

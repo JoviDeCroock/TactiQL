@@ -226,6 +226,8 @@ interface Feed {
   active: boolean;
   /** Stops its registration for optimistic updates (see `watch`), while a committed render shows it. */
   unwatch?: () => void;
+  /** Its `pollInterval`'s timer, while a committed render shows it with its data (see `poll`). */
+  polling?: { site: Site; interval: number | undefined; stop: () => void };
   /** Its first page is excluded by its conditions: nothing is sent, and it has no pages. */
   skipped: boolean;
   /** `partial`: a page whose data came with errors shows it. */
@@ -1952,9 +1954,22 @@ export function createPages(host: PagesHost) {
       current.unwatch?.();
       current.unwatch = undefined;
     }, [current]);
-    // Stopped when the commit no longer shows the feed: Preact runs passive cleanups after paint, also on unmount.
+    // Started once a render of it has its data, as `watch` is: Preact runs the layout effects
+    // of a render that suspended and never cleans them up, so a poll started there would tick
+    // beside the committed one's for good. Stopped when the commit no longer shows the feed
+    // (Preact runs passive cleanups after paint, also on unmount).
     const interval = options?.pollInterval;
-    host.useLayoutEffect(() => poll(site, current, interval), [site, current, interval]);
+    host.useLayoutEffect(() => {
+      const polling = current.polling;
+      if (!rendered.complete || (polling?.site === site && polling.interval === interval)) return () => {};
+      polling?.stop();
+      current.polling = { site, interval, stop: poll(site, current, interval) };
+      return () => {};
+    }, [site, current, interval, rendered]);
+    host.useLayoutEffect(() => () => {
+      current.polling?.stop();
+      current.polling = undefined;
+    }, [current]);
     // The second callback runs with this render's closure: when what it says about the
     // loaded pages changed (a lower cap), the chain is reloaded or cut where it differs.
     host.useEffect(() => {

@@ -37,6 +37,7 @@ const framework = vi.hoisted(() => ({
 }));
 vi.mock('@nogql/runtime/request', () => ({
   currentRender: () => framework.scope,
+  requestSignal: () => undefined,
   afterResponse: (release: () => void) => {
     if (!framework.hasAfter) return false;
     framework.released.push(release);

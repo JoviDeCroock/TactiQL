@@ -6,7 +6,8 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { carriedTypes, insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, refetchLines } from '../src/refetch-rule.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { afterMutationGraphcache, carriedTypes, wholeLists, insertedAt, laterMountLine, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -42,7 +43,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   const after = (mutation: string) => {
     const linked = operations.find((operation) => operation.name === mutation)!;
     const queries = operations.filter((operation) => operation.kind === 'query');
-    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes, linked.namedResultTypes);
+    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes, linked.namedResultTypes, linked.abstractResultTypes, compiler.itemFields(queries));
     return { rows, lines: afterMutationLines('setStatus', rows, queries.length - rows.length) };
   };
 
@@ -104,14 +105,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
       [
         "# after setStatus, with urql's document cache (mounted queries):",
         "#   BellMenuQuery: asked again: link to Ticket from Notification",
-        "#   TicketPageQuery: patched (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)",
+        "#   TicketPageQuery: updated from the result (asked again when the result sets Ticket.assignee or Ticket.customer to another object than it has, carrying less of it than the query reads)",
         "#   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)",
         "#   ViewerBadgeQuery: asked again when the result names another Member than it holds: link to Member from Query",
         "#   places_QueueQuery: asked again: list of Ticket",
         "#   places_PinnedQuery: asked again: list of Ticket; when the result names another Member than it holds: link to Member from Ticket",
-        "#   places_WatchersQuery: asked again when the result names a Member: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.watchers[]",
+        "#   places_WatchersQuery: asked again when the result names a Member: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.internalNote, reads Ticket.watchers[]",
         "#   places_AssignedQuery: asked again: link to Ticket from Member; when the result names another Member than it holds: link to Member from Query",
-        "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed without stableUnder: one naming assignee, customer, internalNote, number, priority, status, subject, updatedAt would leave it alone)",
+        "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed without stableUnder: one naming assignee, customer, number, priority, status, subject would leave it alone)",
         "#   places_FoundQuery: asked again: list of Customer, list of Ticket",
         "# note, about a possible future rule where links in a result do not count as returned:",
         "#   ViewerBadgeQuery: Member only named by the result",
@@ -414,4 +415,193 @@ it('an insert is confirmed by the object the result holds where it can: null the
     '# after createThread: refetch: false, so no query is asked again:',
     '#   Query.threads: not asked again: you said refetch: false; the row is at insert.at until the list is next asked',
   ]);
+});
+
+// A mutation's result carries another query's fields only where that spares the query a
+// request (urql's document cache), and at an interface or union only for the types the code
+// narrows to: the print scenarios' calls (`calls.tsx`), with DetailQuery holding t1 by its id.
+describe('what a mutation result carries for other queries', () => {
+  const scenarios = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'print-scenarios');
+  let compiler: Compiler;
+  let operations: readonly LinkedOperation[];
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: scenarios, schema: 'schema.graphql', backend: 'typescript' }));
+    operations = compiler.check().operations;
+  }, compileLimit(2));
+  afterAll(() => compiler?.close());
+
+  const mutation = (call: string) => operations.find((operation) => operation.kind === 'mutation' && operation.name.startsWith(`calls_${call}_`))!;
+  const after = (call: string) => {
+    const linked = mutation(call);
+    const queries = operations.filter((operation) => operation.kind === 'query');
+    const rows = afterMutation(linked.entities, linked.typenames, queries, linked.directResultTypes, linked.namedResultTypes, linked.abstractResultTypes, compiler.itemFields(queries));
+    return afterMutationLines(call, rows, 0).filter((line) => !line.startsWith('# after') && /DetailQuery|TodosQuery|narrow/.test(line));
+  };
+  const carried = (call: string) => (mutation(call).annotated ?? '').split('\n').filter((line) => line.includes('# for other queries')).map((line) => line.trim().split(/\s/)[0]);
+
+  it('carries what the query holding the todo by its id reads, not what a list reads: the list is asked again all the same', () => {
+    expect(carried('plain')).toEqual(['author', 'done', 'text']);
+    expect(after('plain')).toEqual([
+      '#   DetailQuery: updated from the result (asked again when the result sets Todo.author to another object than it has, carrying less of it than the query reads)',
+      '#   TodosQuery: asked again: list of Todo',
+    ]);
+  });
+
+  it('carries it at a union where the code narrows to the todo', () => {
+    expect(carried('narrowed')).toEqual(['author', 'done']);
+    expect(after('narrowed')).toEqual([
+      '#   DetailQuery: updated from the result (asked again when the result sets Todo.author to another object than it has, carrying less of it than the query reads)',
+      '#   TodosQuery: asked again when the result names a Todo: list of Todo',
+    ]);
+  });
+
+  it('carries only the keys at a union the code does not narrow, and print says how to have it updated', () => {
+    expect(carried('unnarrowed')).toEqual([]);
+    expect(mutation('unnarrowed').document.replace(/\s+/g, ' ')).toContain('... on Todo { __typename id }');
+    expect(after('unnarrowed')).toEqual([
+      '#   DetailQuery: asked again when it holds the todo: reads Todo.author, reads Todo.done, reads Todo.text',
+      '#   TodosQuery: asked again when the result names a Todo: list of Todo',
+      '# an interface or union in the result carries what other queries read only of the types the code narrows it to:',
+      "#   DetailQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+    ]);
+  });
+});
+
+// With Graphcache the result carries what any query reads, and a query that holds an object of
+// the result and selects a field the result does not carry (here: at a union the code does not
+// narrow) is asked again: Graphcache keeps the old value of that field.
+describe('what is asked again after a mutation with Graphcache', () => {
+  const scenarios = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'print-scenarios');
+  let compiler: Compiler;
+  let operations: readonly LinkedOperation[];
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root: scenarios, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
+    operations = compiler.check().operations;
+  }, compileLimit(2));
+  afterAll(() => compiler?.close());
+
+  const after = (call: string) => {
+    const linked = operations.find((operation) => operation.kind === 'mutation' && operation.name.startsWith(`calls_${call}_`))!;
+    const queries = operations.filter((operation) => operation.kind === 'query');
+    const { cache, rows } = compiler.afterMutation(linked, queries);
+    return afterMutationLines(call, rows, 0, cache).filter((line) => /# after|DetailQuery|TodosQuery|narrow/.test(line));
+  };
+
+  it('updates from the result each query that holds the todo when the result carries what it reads', () => {
+    expect(after('plain')).toEqual([
+      '# after plain, with Graphcache (mounted queries):',
+      '#   DetailQuery: updated from the result',
+      '#   TodosQuery: updated from the result',
+    ]);
+  });
+
+  it('asks again each query that holds the todo when the code does not narrow the union, and says how to have it updated', () => {
+    expect(after('unnarrowed')).toEqual([
+      '# after unnarrowed, with Graphcache (mounted queries):',
+      '#   DetailQuery: asked again when it holds the todo: reads Todo.author, reads Todo.done, reads Todo.text',
+      '#   TodosQuery: asked again when it holds the todo: reads Todo.done, reads Todo.text',
+      '# an interface or union in the result carries what other queries read only of the types the code narrows it to:',
+      "#   DetailQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+      "#   TodosQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+      "#   calls_CallsQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+    ]);
+  });
+});
+
+// GitHub's shapes: `addReaction { subject { id } }` carries only the key of the issue a page
+// holds, and the page reads its reactions (a list of keyless objects), its labels (a field with
+// arguments), its title. A list or an object without keys the result carries whole is carried;
+// a field with arguments never is.
+describe('what Graphcache keeps of a returned object a query reads', () => {
+  const rows = (fields: readonly string[], lists: readonly string[] = []) => afterMutationGraphcache(
+    { Issue: { keys: ['id'], fields: ['id', ...fields] } }, ['AddReactionPayload', 'Issue'], [{ name: 'IssuePageQuery', typenames: ['Issue', 'Label'] }],
+    ['Issue'], [], () => ['labels(first:)', 'reactionGroups[]', 'subject{}', 'title'], { lists },
+  ).map((row) => `${row.query}: ${row.outcome}${row.why.length ? ` ${row.why.map((each) => each.rule).join(', ')}` : ''}`);
+
+  it('asks the query that reads a field the result does not carry: its key alone carries nothing', () => {
+    expect(rows([])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:), reads Issue.reactionGroups[], reads Issue.subject{}, reads Issue.title']);
+  });
+
+  it('counts a list the result carries whole as carried; an object without keys and a field with arguments never', () => {
+    expect(rows(['reactionGroups', 'subject', 'title', 'labels'], ['Issue.reactionGroups'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:), reads Issue.subject{}']);
+    // In `fields` without being a list the result writes whole (its items have keys, or it is not one): asked, as the run time asks.
+    expect(rows(['reactionGroups', 'title'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:), reads Issue.reactionGroups[], reads Issue.subject{}']);
+  });
+});
+
+// GitHub's reaction groups have no key fields. A mutation whose result carries them whole under
+// the issue (its `fields` list `reactionGroups`, as the compiler lists a list whose items every
+// query reads no more of than the result selects) writes them in place of a query's: on either
+// cache a query that reads only them is updated from the result.
+describe('a list without keys the result carries whole', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'gh-shapes');
+  let compiler: Compiler;
+  let operations: readonly LinkedOperation[];
+  let schema: SchemaModel;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: false }));
+    operations = compiler.check().operations;
+    schema = SchemaModel.fromFiles([join(root, 'schema.graphql')]);
+  });
+  afterAll(() => compiler.close());
+
+  const words = (rows: readonly { query: string; outcome: string; why: readonly { rule: string }[] }[]) =>
+    rows.map((row) => `${row.query}: ${row.outcome}${row.why.length ? ` ${row.why.map((each) => each.rule).join(', ')}` : ''}`);
+  const rows = (listed: boolean) => {
+    const mutation = operations.find((operation) => operation.name === 'calls_reactShown_addReactionMutation')!;
+    // `subject` is a Reactable: what it selects applies to an issue and to a comment alike.
+    const list = (type: string) => ({ ...mutation.entities![type]!, fields: [...mutation.entities![type]!.fields, 'reactionGroups'].sort() });
+    const entities = listed ? { ...mutation.entities, Issue: list('Issue'), IssueComment: list('IssueComment') } : mutation.entities;
+    const queries = operations.filter((operation) => operation.name === 'ReactionBarQuery');
+    const whole = wholeLists(schema, mutation.document, entities);
+    return {
+      whole,
+      document: words(afterMutation(entities, mutation.typenames, queries, mutation.directResultTypes, mutation.namedResultTypes, mutation.abstractResultTypes, compiler.itemFields(queries), whole)),
+      graphcache: words(afterMutationGraphcache(entities, mutation.typenames, queries, mutation.directResultTypes ?? [], mutation.abstractResultTypes ?? [], () => ['reactionGroups[]'], whole)),
+    };
+  };
+
+  it('asks a query of the groups while the result does not list them as carried', () => {
+    expect(rows(false)).toEqual({
+      whole: { lists: [], only: [] },
+      document: ['ReactionBarQuery: asked ReactionGroup has no key fields, ReactorConnection has no key fields, reads Issue.reactionGroups[]'],
+      graphcache: ['ReactionBarQuery: asked reads Issue.reactionGroups[]'],
+    });
+  }, compileLimit(5));
+
+  it('updates it from the result on both caches once they are: the groups and what is below them are written with the list', () => {
+    expect(rows(true)).toEqual({
+      whole: { lists: ['Issue.reactionGroups', 'IssueComment.reactionGroups'], only: ['ReactionGroup', 'ReactorConnection'] },
+      document: ['ReactionBarQuery: patched'],
+      graphcache: ['ReactionBarQuery: patched'],
+    });
+  });
+});
+
+// GitHub's `addComment { subject { id } }`: `subject` is a Node, which hundreds of types can be.
+describe('the line for a query mounted later', () => {
+  it('counts the types the result names by key alone when there are more than a few', () => {
+    const byKey = ['App', 'Bot', 'Commit', 'Gist', 'Label', 'Team'];
+    expect(laterMountLine({ types: ['IssueComment', ...byKey], fields: [], keyOnly: byKey })).toEqual([
+      '# a query not mounted when it succeeds that can hold IssueComment or any of 6 types the result names by key alone (nogql print --json lists them) asks once when it next mounts with a cached result from before it',
+    ]);
+    expect(laterMountLine({ types: ['Team', 'Todo', 'User'], fields: [], keyOnly: ['Team', 'User'] })).toEqual([
+      '# a query not mounted when it succeeds that can hold Team or Todo or User asks once when it next mounts with a cached result from before it',
+    ]);
+  });
+});
+
+// A field the patch writes that the result also carries: only the data says whether its reader is
+// asked again (the patched object may be the one the result returns).
+describe("a patch's field the result carries", () => {
+  it('leaves the reader to the data, unless refetch says otherwise', () => {
+    const reach = { field: 'Todo.done', queries: ['DetailQuery'], carried: true };
+    expect(patchAsks(reach, {}, () => ['Todo'])).toEqual([{
+      query: 'DetailQuery',
+      asked: 'may',
+      why: 'not when the patched Todo is the one the result returns: the result carries done, and its value shows; another Todo is asked',
+    }]);
+    expect(patchAsks(reach, { refetch: { kind: 'false' } }, () => ['Todo'])).toEqual([{ query: 'DetailQuery', asked: 'no', why: 'refetch: false' }]);
+    expect(patchAsks({ ...reach, carried: false }, {}, () => ['Todo'])).toEqual([{ query: 'DetailQuery', asked: 'yes', why: 'patch writes Todo.done' }]);
+  });
 });

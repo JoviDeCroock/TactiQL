@@ -28,7 +28,7 @@ asks nothing again, the added note asks the list again; a poll tick shows a note
 <!-- $ nogql print src/Notes.tsx -->
 ```graphql
 # Notes_add_addNoteMutation (mutation) in src/Notes.tsx
-# id: 2a3a04769831ac75100d02aef48700c2966445f5f3d25ef2dd0fb8a753cd6e36
+# id: 7c627f72c37c2c18ed01c0fa3136472edeb02f491022732caf0b6a93788bac98
 # $text: String! = text
 # typenames: AddNotePayload, Note, UserError
 mutation Notes_add_addNoteMutation($text: String!) {
@@ -36,8 +36,7 @@ mutation Notes_add_addNoteMutation($text: String!) {
     __typename
     note {
       __typename
-      id  # key, for other queries
-      text  # for other queries
+      id  # key
     }
     userErrors {
       __typename

@@ -68,15 +68,25 @@ declare module '@nogql/runtime/react' {
     readonly error: Error | undefined;
     loadPrevious(): Promise<void>;
   }
-  export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never> {
+  export interface EntityRef<Typename extends string = string> {
+    readonly __typename: Typename;
+  }
+  export type ListRead =
+    | readonly (object | null)[]
+    | { readonly edges?: readonly (object | null)[] | null; readonly nodes?: readonly (object | null)[] | null }
+    | null
+    | undefined;
+  export type FeedRead = { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
+  export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never, Ref extends EntityRef<Typename> = EntityRef<Typename>> {
     context?: object;
     optimistic?: Optimistic;
     patch?: Patch;
     refetch?: false | readonly Typename[];
-    remove?: { readonly __typename: Typename } | readonly { readonly __typename: Typename }[];
+    remove?: Ref | readonly Ref[] | { from: ListRead | FeedRead; value: Ref | readonly Ref[] };
     insert?: {
-      into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+      into: ListRead | FeedRead;
       value: object;
+      edge?: Record<string, unknown>;
       at?: 'start' | 'end';
     };
   }
@@ -84,6 +94,11 @@ declare module '@nogql/runtime/react' {
     pause?: boolean;
     context?: object;
     refetch?: readonly Typename[];
+    insert?: {
+      into: ListRead | FeedRead;
+      at?: 'start' | 'end';
+    };
+    remove?: true | Typename | { from: ListRead | FeedRead };
   }
 }
 

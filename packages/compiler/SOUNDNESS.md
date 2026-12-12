@@ -80,6 +80,9 @@ The **Takes** column says which of three things a place uses:
 | `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is NOGQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
 | `spreadsByReference` | 1 | code | As `bindCallbacks`, for a function with fragments passed by reference. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `anyParameter` | 5 | code | The function whose parameter is typed `any`. For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
+| `libraryKeys` | 3 | outside, type | Schema data handed to a library at a position typed with a type parameter `T`: the generic signature the checker's one declares says which arguments of the same call name keys of `T` (see [Libraries that read fields by name](#libraries-that-read-fields-by-name)). A value of project functions is followed before this; a value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryKeys.ts` |
+| `libraryReadsAnything` | 4 | outside, type | Schema data handed to a library at a position typed so it can read any field is NOGQL1352. Whether the declaration has no code and is not the runtime's or the generated module's, and its parameter type. A value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryAnyErrors.tsx` |
+| `libraryColumn` | 1 | outside, type | A value `libraryKeys` cannot open made by a call of code out of sight (`helper.accessor('text', ...)` of TanStack's column helper): the generic signature the checker's one declares says which arguments are at a `keyof` position, whose strings name fields; a function it is given reads the data as any callback does. A value of several functions, or a project function, is not opened: the value's type says what it holds, as before. | `soundness/src/soundness/tableColumns.tsx` |
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
 | `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
@@ -101,6 +104,7 @@ These places take the checker's one function and have no fixture for a value of 
 - `valueBodies`
 - `unreadUse`
 - `registryHandedOut`, `nestedExpected`, `passCallbacks`: these read the checker's one declared type.
+- `libraryKeys`, `libraryReadsAnything`: the checker's one library function's declared types.
 
 None is known to be wrong. A fixture that shows one wrong moves it into the table with its fix.
 
@@ -135,6 +139,59 @@ Before this round:
   `fieldWritesRingDeep.ts`'s eight hoisted `$n` silently. With two ways down (`child`, `other`), a summary named the
   object of every path through the ring: a ring of 12 ran out of memory, and with a callback, 150,000 summaries were
   asked at 8.
+
+## Libraries that read fields by name
+
+Code outside the project (a package, the language's library, a `declare`) has no body to follow.
+What it reads of schema data handed to it is taken from its declared parameter types, one rule per
+kind of type, and what the types cannot answer is a diagnostic:
+
+| The parameter's type | What is selected | Fixture |
+| --- | --- | --- |
+| Names the fields (an interface, an object type) | Those fields (`sink`), as before | `app/src/soundness/declared.ts` |
+| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is NOGQL1013; a field with arguments NOGQL1007. A name that is no field of the data is left to the library. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
+| Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those; given the data, or an object holding it in a property | Nothing: NOGQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
+
+The rule ties key and data through the type parameter, so they may meet in different statements
+(`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const
+is followed to its literal in this module or another (`importedRegistry`), where no module changes
+what it holds (the host's `listWriter`). A value it cannot open (a parameter, a prop,
+a call's result) is read by its type against the declared one: a union of literals at a key
+position names each field; a string there (`accessorKey` of a `ColumnDef<Todo>[]` handed in) is
+NOGQL1013 at that value, naming the member that holds it. Another module's list whose items may
+hold functions that take the data is also NOGQL1055 (`registryHandedOut`): the keys in it are
+followed, the functions are not.
+
+A function in such a value, at a position its declared type calls with `T` (`accessorFn: (row:
+TData) => TValue`), reads the data's items: each path it reads of its parameter is selected, and a
+use of the parameter whole (handed on, a key computed) is NOGQL1001 with plain rows. A function
+handed to the call itself is a callback, followed as any. A string where the declared type takes
+any `string` (lodash's `map(todos, 'author.name')`) names a field path when its first segment is a
+field of the data. Columns the code makes beside the data (literals, functions, a const of this
+module, `useMemo` of them, a library call given none of the project's functions: `helper.accessor
+('text')`) hold no data, so they are not data handed on (`madeColumns`). A library call given a
+function (`helper.accessor((todo) => ...)`) is not one: the function is called where the column
+meets the table, and the handoff stays what its NOGQL1001 points at. Fixtures:
+`soundness/src/soundness/libraryColumnsMade.tsx`, `libraryColumnsMadeErrors.tsx`.
+
+Quiet where the declared type says "anything" but the code only compares, keeps, converts or prints
+the reference (`QUIET_ANY_CALLEES` in `analyze.ts`, an explicit list of the language's built-ins;
+there is no list for third-party libraries):
+
+- `Object.is`, `Array.isArray`, `Object.freeze`, `isFrozen`, `seal`, `isSealed`,
+  `preventExtensions`, `isExtensible`, `getPrototypeOf`; `String`, `Number`, `Boolean`, `isNaN`,
+  `isFinite`; `alert`, `confirm`, `queueMicrotask`; `register`, `unregister` (a
+  `FinalizationRegistry`'s);
+- `console.*`: prints what was fetched; NOGQL1096 warns when nothing else reads the data;
+- React's and Preact's hooks that do not suspend (`useMemo`, `useEffect`, ... their dependency lists);
+- `.call()`, `.apply()`, `.bind()`, `Reflect.apply()`, `Reflect.construct()`: the data goes to the
+  function they run, followed or refused as that function;
+- NOGQL1351's functions (`JSON.stringify`, `Object.keys`, ...): that code says it.
+- a declared type guard or assertion (`isComment(value: unknown): value is Comment`): it tells what the
+  value is, and a read it guards is selected on the type it narrows to.
+
+`new Set(todos)`, `set.has`, `map.set`, `includes`, `indexOf`, a `WeakMap`'s key and a JSX `key`
+take a type parameter or a primitive, not "anything", and read no field.
 
 ## The write rule: what is followed and what is assumed
 
@@ -205,6 +262,13 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
   `in` on a proxy (`InOperator`) compiles by this.
 - **A binding read before its declaration** (`let`'s temporal dead zone) is TypeScript's to report.
 - **A library's iterator** (`Array`, `Set`, `Map`) is the language's, not patched.
+- **A library type the project adds to** (`declare global { interface Map<K, V> { ... } }`, a member or an overload in
+  such an interface) is still the library's: an interface adds types, not code (`libraryType`, and `outOfSight` for any
+  declaration out of sight). The library's own members patched (`Map.prototype.get = ...`) are outside the model: a
+  call runs what the library declares. `libraryAugmented.ts` compiles by this, and with it every fixture of the
+  soundness project. A member only the project's interface declares (`interface ReadonlyArray<T> { firstDone(): T }`)
+  has its code in a patched prototype the compiler does not see: read or called on schema data, a getter, a method,
+  one handed a callback, it is NOGQL1007 at the access (`reportAddedMember`, `libraryAugmentedErrors.ts`).
 - **An accessor added at runtime** (`Object.defineProperty(list, '0', { get })`, on an index or any property) is outside
   the model, like a patched prototype: a property read runs what the value's type declares. QA13's `SpreadListGetter`
   compiles by this.
@@ -335,7 +399,6 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `pageParamEdits` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |
 | `movableCall` | 1 | own |  |
 | `accessorSymbolMayThrow` | 1 | nodes | the bodies of getters and setters declared in other files |
-| `quietIterable` | 1 | path |  |
 | `valueCandidates` | 1 | nodes | the kind of a callee's declaration |
 | `callMayThrow` | 1 | nodes | the body of the function a call runs |
 | `valueBodies` | 2 | nodes | a declaration's kind and initializer, and the body of the function a call runs |
@@ -346,13 +409,16 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `opaqueCall` | 1 | identity |  |
 | `windowCallsIn` | 1 | nodes | whether a member is an accessor declared in the project |
 | `callLeaves` | 2 | path |  |
-| `typeCoercionRuns` | 1 | path |  |
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
+| `libraryKeys` | 3 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`) |
+| `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
+| `libraryColumn` | 1 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
+| `madeColumns` | 1 | path |  |
+| `addedMemberOwner` | 3 | path | whether a member is declared only by signatures of the project's interfaces, and whether the type it is read on is the library's with an interface of the project merged in (paths and kinds) |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |
-| `typeHoldsFunction` | 1 | path |  |
 | `declaredSignatures` | 1 | nodes | the declarations of a callee's symbol |
 | `handsOn` | 1 | identity |  |
 | `accessorLeaves` | 1 | nodes | the bodies of getters declared in other files |
@@ -504,7 +570,8 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `staysLocal` | 2 | own |  |
 | `writtenMembers` | 1 | nodes | a const's initializer |
 | `providedFunctionContexts` | 1 | nodes | a const's initializer (`createContext`) |
-| `argumentsAt` | 1 | nodes | a const's initializer (an array literal) |
+| `listItems` | 1 | nodes | a const's initializer (an array literal, `.apply()`'s list), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
+| `expandArguments` | 1 | nodes | a const's initializer (an array literal spread into a call), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
 | `passCallbacks` | 1 | nodes | the function a call runs |
 | `bindCallbacks` | 4 | nodes | the function a call runs |
 | `callbacksIn` | 3 | nodes | a variable's kind and initializer |
@@ -531,6 +598,10 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `checkSerialized` | 1 | nodes | a callee's declared return type syntax (a type predicate) |
 | `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `storeInProperty` | 1 | own |  |
+| `mentions` | 1 | identity |  |
+| `followedSetter` | 1 | own |  |
+| `updatedState` | 1 | own |  |
+| `stateOf` | 1 | own |  |
 | `libraryArgument` | 1 | path |  |
 | `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
 | `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |
@@ -543,6 +614,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `methodFix` | 2 | nodes | the statement declaring an imported API object (a fix only) |
 | `isTakenMethod` | 1 | identity |  |
 | `handedOut` | 1 | nodes | a const's initializer (`api.live(...)`), in whichever file it is |
+| `listLocal` | 1 | own |  |
 | `libraryHook` | 1 | own |  |
 | `throughLiveField` | 1 | nodes | a class field's initializer |
 | `copiedData` | 1 | nodes | the pattern and initializer around a rest binding |

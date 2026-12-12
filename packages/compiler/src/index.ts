@@ -1,7 +1,7 @@
 export { Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
 export { doingOf, during } from './doing.ts';
 export type { Doing } from './doing.ts';
-export { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessInSchema, schemaTable, installedGraphcache } from './companions.ts';
+export { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessInSchema, schemaTable, installedGraphcache } from './companions.ts';
 export type { GraphcacheOptions, SchemaTableData } from './companions.ts';
 export { BuildSession, stripsDocuments } from './build.ts';
 export type { BuildMessage, BuildMode, BuildOptions } from './build.ts';
@@ -71,7 +71,7 @@ export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
-export { afterMutation, afterMutationLines, compactPlaces, countsAsReturned, eventLines, laterMount, laterMountLine, pagedArguments, mutationAsks, patchAsks, patchLines, patchReaches, queryPlaces, refetchLines, type LaterMount, type MutationAsk, type PatchAsk, type PatchCall, type PatchReach } from './refetch-rule.ts';
+export { afterMutation, afterMutationGraphcache, afterMutationLines, compactPlaces, countsAsReturned, eventLines, laterMount, laterMountLine, pagedArguments, mutationAsks, patchAsks, patchLines, patchReaches, queryPlaces, refetchLines, selectionsOn, type LaterMount, type MutationAsk, type MutationCache, type PatchAsk, type PatchCall, type PatchReach } from './refetch-rule.ts';
 export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';
 export {
   CHANGE_KINDS,

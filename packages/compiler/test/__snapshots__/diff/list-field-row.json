@@ -25,24 +25,6 @@
           "provenance": "read at src/List.tsx:5 · from src/List.tsx:13 `todo`"
         }
       ]
-    },
-    {
-      "name": "Add_addTodoMutation",
-      "kind": "mutation",
-      "at": "src/Add.tsx:5",
-      "status": "changed",
-      "id": {
-        "before": "54dfb0e75906",
-        "after": "abb70a4d1f63"
-      },
-      "changes": [
-        {
-          "kind": "shared",
-          "field": "done",
-          "path": "addTodo(text: \"x\")",
-          "because": "src/List.tsx:5 reads Todo.done (mutationResults: 'shared')"
-        }
-      ]
     }
   ],
   "counts": {
@@ -55,7 +37,7 @@
     "patch": 0,
     "field": 0,
     "arguments": 0,
-    "shared": 1,
+    "shared": 0,
     "conditional": 0,
     "later": 0,
     "retry": 0,

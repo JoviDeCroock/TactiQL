@@ -13,8 +13,8 @@ export const scratch = join(here, '.scratch', `compiled-project-${process.pid}`)
 
 export type Framework = 'react' | 'preact';
 
-/** Compiles `files` (under src/) against `sdl` and imports `entry` from the output. */
-export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}) {
+/** Compiles `files` (under src/) against `sdl` and imports `entry` from the output; a diagnostic of a code in `allowed` is no error. */
+export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}, allowed: readonly string[] = []) {
   const root = join(scratch, `${name}-${framework}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
@@ -48,7 +48,7 @@ export async function build(name: string, framework: Framework, sdl: string, fil
       const path = join(root, 'src', file);
       const result = file === 'graphql.ts' || companions.includes(file) ? undefined : compiler.transform(path, undefined, { verify: true });
       const said = result?.diagnostics.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`) ?? [];
-      const errors = said.filter((line) => !/NOGQL1349/.test(line));
+      const errors = said.filter((line) => !/NOGQL1349/.test(line) && !allowed.some((code) => line.includes(` ${code} `)));
       notes.push(...said);
       if (errors.length) throw new Error(errors.join('\n'));
       const code = result?.code ?? readFileSync(path, 'utf8');

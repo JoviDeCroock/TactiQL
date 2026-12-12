@@ -34,6 +34,9 @@ export const optimisticSDL = `
   type Comment { id: ID! body: String! author: User }
   type CreatePayload { todo: Todo errors: [String!]! }
   union Related = User | Team
+  type Refusal { reason: String! }
+  union Outcome = Todo | Refusal
+  union Starred = Todo | Team
   type TodoConnection { edges: [TodoEdge!]! pageInfo: PageInfo! }
   type TodoEdge { cursor: String! node: Todo! }
   type PageInfo { hasNextPage: Boolean! endCursor: String hasPreviousPage: Boolean! startCursor: String }
@@ -51,6 +54,8 @@ export const optimisticSDL = `
     comment(todo: ID!, body: String!, author: ID!): Comment!
     createTodo(text: String!): CreatePayload!
     setAll(done: Boolean!): [Todo!]!
+    retitle(id: ID!, text: String!): Outcome!
+    star(id: ID!): Starred
   }
   type SavePayload { todo: Todo }
   type Subscription { todoChanged: Todo! }
@@ -193,6 +198,22 @@ export function createServer() {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
       server.todos.unshift(todo);
       return { todo, errors: [] };
+    },
+    // A union result: the todo renamed, or why not (an empty text).
+    retitle: ({ id, text }: { id: string; text: string }) => {
+      const todo = find(id);
+      if (!todo || !text.trim()) return { __typename: 'Refusal', reason: todo ? 'text is empty' : 'no such todo' };
+      todo.text = text;
+      return { __typename: 'Todo', ...note(todo) };
+    },
+    // A union result a caller need not narrow: the todo starred (a star on its text), or the team of that id.
+    star: ({ id }: { id: string }) => {
+      const todo = find(id);
+      if (todo) {
+        todo.text = `${todo.text}*`;
+        return { __typename: 'Todo', ...note(todo) };
+      }
+      return server.mentions.find((mention) => mention.__typename === 'Team' && mention.id === id) ?? null;
     },
     addTodo: ({ text }: { text: string }) => {
       const todo: Todo = { id: `t${++server.serial}`, text, done: false };
@@ -1271,11 +1292,10 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
     }
   }
 
-  // The same with the answers of the queries asked again held: each result asks the query
-  // again ("writes Todo.done"), and the later request is answered first. The earlier one's
-  // answer comes after it and is dropped (superseded, not shown); it is not on its way any
-  // more, and the overlay goes once the request from after both edits answered.
-  it("lets two overlapping edits' overlay go on Graphcache when the later re-ask is answered first", async () => {
+  // The same with the answer of the query asked again held: the first result does not ask it
+  // while the other edit runs (a request before the second answers settles nothing); once both
+  // answered, it is asked once, and the overlay goes when that answers.
+  it("asks two overlapping edits' query once, after both answered, and lets their overlay go when it answers, on Graphcache", async () => {
     const server = createServer();
     const values = [true, false];
     const answers = values.map(gate);
@@ -1294,17 +1314,18 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       await until(() => expect(server.ran).toHaveLength(2));
       answers[0]!.release();
       await replies[0];
-      // The first result's request is on the server, held.
-      await until(() => expect(todos()).toBe(2));
+      // Nothing asked while the second edit runs.
+      await sleep(30);
+      expect(todos(), log.lines.join(' | ')).toBe(1);
+      expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
       answers[1]!.release();
       await replies[1];
-      // The second result's too.
-      await until(() => expect(todos()).toBe(3));
-      reasks[1]!.release();
-      // The later one's answer is in; then the earlier one's, which is dropped.
-      await until(() => expect(log.some((entry) => entry.operation === 'TodosQuery' && entry.reason === 'mutation' && entry.outcome === 'network')).toBe(true));
+      // Asked once, after both.
+      await until(() => expect(todos()).toBe(2));
+      await sleep(30);
+      expect(todos(), log.lines.join(' | ')).toBe(2);
+      expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
       reasks[0]!.release();
-      await until(() => expect(log.some((entry) => entry.outcome === 'superseded')).toBe(true));
       await until(() => expect(plain(client), log.lines.join(' | ')).toBe(true));
       expect(text()).toBe('t1:o t2:o t3:o t4:o t5:o');
     } finally {
@@ -1434,16 +1455,16 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
 
   // Two edits of one object, answered in the other order than they were made: once both
   // have answered, what is shown is the server's last word and no overlay is left. With
-  // a refetch it is what the refetch reads; with `refetch: false` it is the answer that
-  // arrived last (a mutation's result is the server's state when it answered): the client
-  // cannot know the server ran them in another order.
+  // a refetch it is what the refetch reads; with `refetch: false` nothing tells which order
+  // the server ran them in, and the last edit's value stays (its result, over the cache,
+  // while a view shows it): an earlier call's late answer does not show over it.
   describe('two overlapping edits of one object, answered in reverse', () => {
     const setDone: OperationArtifact = { ...setDoneMutation, entities: { Todo: { keys: ['id'], fields: ['done'] } } };
     const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
     for (const [cacheName, exchange] of caches) {
       for (const [refetchName, refetchOption] of [['refetch: false', false], ['the default refetch', undefined], ["refetch: ['Todo']", ['Todo']]] as const) {
         for (const order of ['in the order they were made', 'in reverse'] as const) {
-          it(`shows the server's last word and keeps no overlay (${cacheName}, ${refetchName}, the server runs them ${order})`, async () => {
+          it(`shows the server's last word, or the last edit's without a refetch (${cacheName}, ${refetchName}, the server runs them ${order})`, async () => {
             const server = createServer();
             const answers = [gate(), gate()];
             const second = gate();
@@ -1456,7 +1477,9 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
               return undefined;
             };
             server.hold = ({ operation, variables }) => (operation === 'SetDoneMutation' ? answers[variables.done ? 0 : 1]!.promise : undefined);
-            const client = start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+            // With afterCacheExchange(), as an app is told to: the overlay tells a request's answer from the cache
+            // reading the query again (Graphcache, after the late answer of the first edit), which is no newer.
+            const client = start(server.client(exchange(), afterCacheExchange()), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
             await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:ot1:o t2:o'));
             const edit = (done: boolean) =>
               seen.mutate(setDone, 'setDone', { id: 't1', done }, { optimistic: { id: 't1', done }, ...(refetchOption === undefined ? {} : { refetch: refetchOption }) });
@@ -1472,12 +1495,12 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
               await replies[0];
               const last = server.todos[0]!.done;
               expect(last).toBe(order === 'in reverse');
-              // What the client can know without a refetch: the answer that arrived last.
-              const shown = refetchOption === false ? true : last;
+              // Without a refetch: the last edit's (not done), whichever answer arrived last.
+              const shown = refetchOption === false ? false : last;
               const mark = shown ? 'x' : 'o';
-              // urql's document cache never has a result: with nothing refetched, the last
-              // word's overlay is what shows it, as after one edit, while a view shows it.
-              const overlays = refetchOption === false && cacheName === 'document cache' ? 1 : 0;
+              // With nothing refetched, the last edit's overlay shows its value while a view shows it: Graphcache has
+              // the first edit's result (it answered last), and data from before that answer does not let it go.
+              const overlays = refetchOption === false ? 1 : 0;
               const settled = { text: `t1:${mark} t2:o t3:o t4:o t5:ot1:${mark} t2:o`, overlays };
               await until(() => expect({ text: text(), overlays: overlayCount(client) }).toEqual(settled), 1000);
               await sleep(50);

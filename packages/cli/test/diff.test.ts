@@ -129,11 +129,9 @@ describe('the snapshot in codegen and check', () => {
     // codegen: one line added for the read, and the one above it that says where.
     expect(nogql(root, 'codegen').stdout).toContain(`Wrote ${SNAPSHOT}\n`);
     const added = readFileSync(join(root, SNAPSHOT), 'utf8').split('\n').filter((line) => !text.split('\n').includes(line));
-    // And addTodo's response: the list reads done now (mutationResults: 'shared').
+    // addTodo's response carries nothing for it: the list it inserts into holds the new todo, and
+    // a list is asked again for an insert, not given the fields of other queries.
     expect(added).toEqual([
-      expect.stringMatching(/^# Add_addTodoMutation · mutation · src\/Add\.tsx › Add · id \w{12}$/),
-      '    #@ for other queries (Todo.done): src/Details.tsx › Details',
-      '    done  # for other queries',
       expect.stringMatching(/^# ListQuery · query · src\/List\.tsx › List · id \w{12}$/),
       '    #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`',
       '    done  # per item of todos(limit: 50)',

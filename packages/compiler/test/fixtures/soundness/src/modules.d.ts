@@ -95,9 +95,55 @@ declare module 'zustand/middleware/immer' {
   import type { StateCreator } from 'zustand';
   export function immer<T>(initializer: StateCreator<T>): StateCreator<T>;
 }
-// TanStack Table 8's API, the shapes the table fixtures use (table*.tsx).
+// lodash as @types/lodash 4.17 declares it, the overloads the fixtures use (libraryKeys.ts): a field is named by a string
+// at a position built from `T` (`IterateeShorthand<T>`), and `get`'s path is tied to its object by what it returns.
+declare module 'lodash' {
+  type Many<T> = T | readonly T[];
+  type PropertyName = string | number | symbol;
+  type NotVoid = unknown;
+  type PartialShallow<T> = { [P in keyof T]?: T[P] extends object ? object : T[P] };
+  type IterateeShorthand<T> = PropertyName | [PropertyName, any] | PartialShallow<T>;
+  type ListIterator<T, TResult> = (value: T, index: number, collection: List<T>) => TResult;
+  type ListIteratee<T> = ListIterator<T, NotVoid> | IterateeShorthand<T>;
+  type ListIterateeCustom<T, TResult> = ListIterator<T, TResult> | IterateeShorthand<T>;
+  type ValueIteratee<T> = ((value: T) => NotVoid) | IterateeShorthand<T>;
+  interface List<T> {
+    readonly length: number;
+    readonly [n: number]: T;
+  }
+  interface Dictionary<T> {
+    [index: string]: T;
+  }
+  type GetFieldType<T, P> = P extends `${infer Left}.${infer Right}`
+    ? Left extends keyof T ? GetFieldType<NonNullable<T[Left]>, Right> : undefined
+    : P extends keyof T ? T[P] : undefined;
+  export function sortBy<T>(collection: List<T> | null | undefined, ...iteratees: Array<Many<ListIteratee<T>>>): T[];
+  export function orderBy<T>(collection: List<T> | null | undefined, iteratees?: Many<ListIterator<T, NotVoid> | PropertyName>, orders?: Many<boolean | 'asc' | 'desc'>): T[];
+  export function filter<T>(collection: List<T> | null | undefined, predicate?: ListIterateeCustom<T, boolean>): T[];
+  export function find<T>(collection: List<T> | null | undefined, predicate?: ListIterateeCustom<T, boolean>, fromIndex?: number): T | undefined;
+  export function groupBy<T>(collection: List<T> | null | undefined, iteratee?: ValueIteratee<T>): Dictionary<T[]>;
+  export function map<T, TResult>(collection: List<T> | null | undefined, iteratee: ListIterator<T, TResult>): TResult[];
+  export function map<T, K extends keyof T>(collection: List<T> | null | undefined, iteratee: K): Array<T[K]>;
+  export function map<T>(collection: List<T> | null | undefined, iteratee?: string): any[];
+  export function get<TObject extends object, TKey extends keyof TObject>(object: TObject, path: TKey | [TKey]): TObject[TKey];
+  export function get<TObject, TPath extends string>(data: TObject, path: TPath): string extends TPath ? any : GetFieldType<TObject, TPath>;
+}
+// TanStack Table v8's types as it declares the parts the fixtures use (table*.tsx, library*.ts): `accessorKey: (string & {}) | keyof
+// TData` in a column definition, and the column helper's `accessor`.
 declare module '@tanstack/react-table' {
-  export interface ColumnDef<T> { id?: string; header?: string; accessorFn?: (row: T) => unknown }
+  interface CellContext<TData, TValue> {
+    getValue(): TValue;
+    row: { original: TData };
+  }
+  type ColumnDefTemplate<TProps> = string | ((props: TProps) => unknown);
+  interface IdentifiedColumnDef<TData, TValue> {
+    id?: string;
+    header?: ColumnDefTemplate<{ column: { id: string }; rows: TData[] }>;
+    cell?: ColumnDefTemplate<CellContext<TData, TValue>>;
+  }
+  type AccessorKeyColumnDef<TData, TValue> = IdentifiedColumnDef<TData, TValue> & { accessorKey: (string & {}) | keyof TData };
+  type AccessorFnColumnDef<TData, TValue> = IdentifiedColumnDef<TData, TValue> & { accessorFn: (row: TData, index: number) => TValue };
+  export type ColumnDef<TData, TValue = unknown> = AccessorKeyColumnDef<TData, TValue> | AccessorFnColumnDef<TData, TValue>;
   export interface ColumnHelper<T> {
     accessor<K extends keyof T>(key: K, column?: { header?: string }): ColumnDef<T>;
     accessor<V>(read: (row: T) => V, column: { id: string; header?: string }): ColumnDef<T>;
@@ -106,5 +152,11 @@ declare module '@tanstack/react-table' {
   export interface Row<T> { id: string; original: T; getValue(column: string): unknown }
   export interface Table<T> { getRowModel(): { rows: Row<T>[] } }
   export function getCoreRowModel<T>(): (table: Table<T>) => unknown;
-  export function useReactTable<T>(options: { data: readonly T[]; columns: ColumnDef<T>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
+  export function useReactTable<T>(options: { data: readonly T[]; columns: ColumnDef<T, any>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
+}
+// A chart whose data is typed any[], as recharts 2 types BarChart's (libraryAnyErrors.tsx).
+declare module 'any-chart' {
+  export function BarChart(props: { data: any[]; dataKey: string; width?: number }): JSX.Element;
+  export function track(event: unknown): void;
+  export function store(key: string, value: object): void;
 }

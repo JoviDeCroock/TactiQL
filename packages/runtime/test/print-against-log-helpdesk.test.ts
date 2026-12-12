@@ -11,9 +11,11 @@
  * `cause.rule` a person can read, in print's words (one of the reasons print gives); a query
  * print names that is not asked is in the mutation's `skipped` with the reason.
  *
- * urql's document cache, and Graphcache (where only the call's own asks hold: the cache's rule
- * is the document cache's; Graphcache patches its records and asks nothing here). Compiled
- * with both backends: print says the same on each, and the run uses tsrs's artifacts.
+ * urql's document cache, and Graphcache: there the fixture is compiled as a project on Graphcache
+ * is (`graphcache: true`), and print's verdict is its rule (a query that holds an object of the
+ * result and reads a field the result does not carry: `reads Ticket.address`) and the call's
+ * own asks. Compiled with both backends: print says the same on each, and the run uses tsrs's
+ * artifacts.
  * The table is printed, one row per scenario and mounted query.
  */
 import { appendFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,7 +27,7 @@ import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, mutationAsks, resolveConfig, type LinkedOperation, type MutationAsk } from '../../compiler/src/index.ts';
+import { Compiler, mutationAsks, resolveConfig, type AfterMutation, type LinkedOperation, type MutationAsk, type MutationCache } from '../../compiler/src/index.ts';
 
 const window = new Window({ url: 'http://localhost/' });
 for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
@@ -111,13 +113,20 @@ function server() {
 
 type Refetch = false | readonly string[] | undefined;
 
-/** The fixture compiled by one backend: its operations, and its modules (tsrs's) written as an app's build would. */
-async function compile(backend: 'typescript' | 'tsrs', out?: string) {
-  const root = join(scratch, backend);
+type Rule = { readonly cache: MutationCache; readonly rows: readonly AfterMutation[] };
+
+/**
+ * The fixture compiled by one backend: its operations, the rule after each mutation as print has
+ * it (by the mutation's name), and its modules (tsrs's) written as an app's build would.
+ * `graphcache`: compiled as a project on Graphcache.
+ */
+async function compile(backend: 'typescript' | 'tsrs', out?: string, graphcache = false) {
+  const root = join(scratch, `${backend}${graphcache ? '-graphcache' : ''}`);
   rmSync(root, { recursive: true, force: true });
   cpSync(fixture, root, { recursive: true });
   writeFileSync(join(root, 'src', 'mutations.tsx'), readFileSync(join(root, 'src', 'mutations.tsx'), 'utf8') + ADDED);
-  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  // Said either way: the copy is under a package that depends on Graphcache, which the compiler would take as the app's.
+  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, graphcache }));
   try {
     const operations = compiler.check().operations;
     if (out) {
@@ -128,7 +137,9 @@ async function compile(backend: 'typescript' | 'tsrs', out?: string) {
         writeFileSync(join(out, `${name}.tsx`), result!.code!.replace(/from\s*"@nogql\/runtime(?:\/react)?"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`));
       }
     }
-    return operations;
+    const queries = queriesOf(operations);
+    const rules = new Map<string, Rule>(operations.filter((each) => each.kind === 'mutation').map((each) => [each.name, compiler.afterMutation(each, queries)] as const));
+    return { operations, rules };
   } finally {
     compiler.close();
   }
@@ -175,18 +186,27 @@ function callOf(operations: readonly LinkedOperation[], field: string, refetch: 
 }
 
 const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-const out = join(scratch, 'app');
+type App = { operations: readonly LinkedOperation[]; rules: ReadonlyMap<string, Rule>; artifacts: Map<string, Record<string, unknown>>; out: string };
+const apps = {} as Record<'document' | 'Graphcache', App>;
 let operations: readonly LinkedOperation[];
 let typescript: readonly LinkedOperation[];
-let artifacts: Map<string, Record<string, unknown>>;
+
+/** A compile that wrote its modules to `out`, with the artifacts they carry. */
+async function app(out: string, graphcache: boolean): Promise<App> {
+  const compiled = await compile('tsrs', out, graphcache);
+  return { ...compiled, out, artifacts: new Map(['TicketPage', 'mutations'].flatMap((name) => [...artifactsIn(readFileSync(join(out, `${name}.tsx`), 'utf8'))])) };
+}
 
 beforeAll(async () => {
-  operations = await compile('tsrs', out);
-  typescript = await compile('typescript');
-  artifacts = new Map(['TicketPage', 'mutations'].flatMap((name) => [...artifactsIn(readFileSync(join(out, `${name}.tsx`), 'utf8'))]));
-}, compileLimit(1));
+  apps.document = await app(join(scratch, 'app'), false);
+  apps.Graphcache = await app(join(scratch, 'app-graphcache'), true);
+  operations = apps.document.operations;
+  typescript = (await compile('typescript')).operations;
+}, compileLimit(2));
 
-const queriesOf = (linked: readonly LinkedOperation[]) => linked.filter((operation) => operation.kind === 'query');
+function queriesOf(linked: readonly LinkedOperation[]) {
+  return linked.filter((operation) => operation.kind === 'query');
+}
 
 describe('nogql print <mutation> against the request log, on the help desk fixture', () => {
   it('print says the same compiled by either backend', () => {
@@ -198,6 +218,7 @@ describe('nogql print <mutation> against the request log, on the help desk fixtu
 
   for (const cache of ['document', 'Graphcache'] as const) {
     it(`[${cache}] every scenario: print's yes is asked, no is not, may is either; each ask says why, in print's words`, async () => {
+      const { operations, rules, artifacts, out } = apps[cache];
       const load = async (name: string) => (await import(/* @vite-ignore */ join(out, `${name}.tsx`))) as Record<string, (props: object) => unknown>;
       const { TicketPage } = await load('TicketPage');
       const { Timeline } = await load('Timeline');
@@ -211,14 +232,9 @@ describe('nogql print <mutation> against the request log, on the help desk fixtu
         const linked = callOf(operations, scenario.field, scenario.refetch);
         const artifact = artifacts.get(linked.name)!;
         expect(artifact, `artifact of ${linked.name}`).toBeTruthy();
-        const asks = new Map(mutationAsks(linked, queries).map((ask) => [ask.query, ask]));
-        // Graphcache: the call's own asks (its `refetch`); the document cache's rule is not Graphcache's.
-        const said = (query: string): MutationAsk => {
-          const ask = asks.get(query)!;
-          if (cache === 'document') return ask;
-          if (Array.isArray(scenario.refetch)) return ask;
-          return { query, asked: 'no', why: [] };
-        };
+        // Print's verdict by the project's rule: urql's document cache's, or Graphcache's.
+        const asks = new Map(mutationAsks(linked, queries, [], rules.get(linked.name)).map((ask) => [ask.query, ask]));
+        const said = (query: string): MutationAsk => asks.get(query)!;
         const { client: make, state } = server();
         const client = make(cache === 'Graphcache' ? graphcache() : cacheExchange);
         const container = window.document.createElement('div') as unknown as HTMLElement;
@@ -255,9 +271,10 @@ describe('nogql print <mutation> against the request log, on the help desk fixtu
           table.push(`| ${scenario.name} | ${query.name} | ${printed} | ${ran} | ${agree ? (verdict.asked === 'may' ? 'conditional' : 'yes') : '**NO**'} |`);
           if (!agree) disagreements.push(`${scenario.name} › ${query.name}: print "${printed}", runtime "${ran}"`);
           // The log's words are print's: each rule of an ask is one of the reasons print gives (a condition aside).
-          if (was && cache === 'document') {
+          if (was) {
             // The detail in parentheses is each side's own (print's condition, the log's `Member only named by the result`).
-            const base = (words: string) => words.replace(/ \(.*\)$/, '');
+            // A field's arguments the log names as `(…)`: its alias does not say them.
+            const base = (words: string) => words.replace(/ \(.*\)$/, '').replace(/\([^)]*\)/g, '(…)');
             for (const rule of new Set(asked.get(query.name))) {
               if (!verdict.why.some((why) => base(why) === base(rule))) disagreements.push(`${scenario.name} › ${query.name}: the log says "${rule}", print "${verdict.why.join('; ')}"`);
             }

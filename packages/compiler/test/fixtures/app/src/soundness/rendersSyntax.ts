@@ -4,7 +4,7 @@ import * as R from './hooksBarrel';
 
 // A library hook however its callee is written: by name, through a namespace with a dot,
 // a literal key or a key the checker knows, a const alias, a destructured binding. Each
-// Deferred* fetches what it reads whatever the condition; each State* is rejected.
+// Deferred* and State* fetches what it reads whatever the condition.
 const LATER = 'later';
 const STATE = 'state';
 const later = R.later;

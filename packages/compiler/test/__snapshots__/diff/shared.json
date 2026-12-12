@@ -1,0 +1,65 @@
+{
+  "base": {
+    "ref": "origin/main",
+    "commit": "0123456789abcdef",
+    "mergeBase": true
+  },
+  "operations": [
+    {
+      "name": "PageQuery",
+      "kind": "query",
+      "at": "src/Page.tsx:4",
+      "status": "changed",
+      "id": {
+        "before": "6c18d37f5a1c",
+        "after": "bf815d358476"
+      },
+      "changes": [
+        {
+          "kind": "field",
+          "field": "done",
+          "path": "todo(id: $id)",
+          "provenance": "read at src/Page.tsx:5"
+        }
+      ]
+    },
+    {
+      "name": "Add_addTodoMutation",
+      "kind": "mutation",
+      "at": "src/Add.tsx:5",
+      "status": "changed",
+      "id": {
+        "before": "54dfb0e75906",
+        "after": "abb70a4d1f63"
+      },
+      "changes": [
+        {
+          "kind": "shared",
+          "field": "done",
+          "path": "addTodo(text: \"x\")",
+          "because": "src/Page.tsx:5 reads Todo.done (mutationResults: 'shared')"
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "new-operation": 0,
+    "list-field": 0,
+    "asked": 0,
+    "unconditional": 0,
+    "first-part": 0,
+    "refetch": 0,
+    "patch": 0,
+    "field": 1,
+    "arguments": 0,
+    "shared": 1,
+    "conditional": 0,
+    "later": 0,
+    "retry": 0,
+    "patched": 0,
+    "left-alone": 0,
+    "unpatch": 0,
+    "removed-field": 0,
+    "removed-operation": 0
+  }
+}

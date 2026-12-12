@@ -185,10 +185,16 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       const keys = identityFields(model, options.keyFields ?? [], name, options.keys);
       const members = [`readonly __typename?: '${name}'`];
       for (const def of Object.values(type.getFields())) {
-        if (def.args.length) continue;
         const named = getNamedType(def.type);
         let value: string | undefined;
-        if (isCompositeType(named)) {
+        if (keys.length && (def.args.length || (isCompositeType(named) && keyless(named.name)))) {
+          // Under an object with key fields: a list or object of a type without them is a value (a
+          // list replaced whole, an object patched), and so is a field with arguments, the same for
+          // every set of them or a function of each.
+          value = def.args.length && isCompositeType(named) && !keyless(named.name) ? undefined : valueOf(def);
+        } else if (def.args.length) {
+          continue;
+        } else if (isCompositeType(named)) {
           const nested = isListType(getNullableType(def.type)) ? undefined : optimisticType(named.name);
           // `null` over a payload's object says nothing about objects on screen.
           value = nested && (isNonNullType(def.type) || !keys.length ? nested : `${nested} | null`);
@@ -215,6 +221,53 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     return alias;
   };
   let optimisticTypes = '';
+  /** Whether no type a value of `name` can be has key fields. */
+  const keyless = (name: string) =>
+    (isObjectType(model.schema.getType(name)) ? [name] : model.possibleTypes(name))
+      .every((member) => !identityFields(model, options.keyFields ?? [], member, options.keys).length);
+  /**
+   * A value written in an optimistic value under an object with key fields: a type without key
+   * fields with every field optional (what the queries read of it is checked by the compiler), an
+   * object with them as `optimistic` takes it. A field with arguments takes the value or a
+   * function of its arguments (`reactors: (args) => ({ totalCount })`).
+   */
+  const values = new Map<string, string>();
+  const valueType = (name: string): string => {
+    const known = values.get(name);
+    if (known) return known;
+    const alias = `$OptimisticValue${name}`;
+    values.set(name, alias);
+    const type = model.schema.getType(name);
+    let text: string;
+    if (isObjectType(type)) {
+      const members = [`readonly __typename?: '${name}'`];
+      for (const def of Object.values(type.getFields())) members.push(`readonly ${def.name}?: ${valueOf(def)}`);
+      text = `{ ${members.join('; ')} }`;
+    } else {
+      text = model.possibleTypes(name).map((member) => `(${valueType(member)} & { readonly __typename: '${member}' })`).join(' | ') || 'never';
+    }
+    optimisticTypes += `type ${alias} = ${text};
+`;
+    return alias;
+  };
+  const valueOf = (def: GraphQLField<unknown, unknown>): string => {
+    const of = (type: GraphQLOutputType, nullable = true): string => {
+      if (isNonNullType(type)) return of(type.ofType, false);
+      let text: string;
+      if (isListType(type)) {
+        const inner = of(type.ofType);
+        text = `readonly ${inner.includes(' ') ? `(${inner})` : inner}[]`;
+      } else if (isCompositeType(type)) {
+        text = keyless(type.name) ? valueType(type.name) : optimisticType(type.name) ?? valueType(type.name);
+      } else {
+        text = output(type, false);
+      }
+      return nullable ? `${text} | null` : text;
+    };
+    const value = of(def.type);
+    if (!def.args.length) return value;
+    return `${value} | ((${args(def.args).replace(/^args\?:/, 'args:')}) => ${value})`;
+  };
 
   // The object types, by name, as mutation and subscription options name them.
   const objectTypes = Object.values(model.schema.getTypeMap())
@@ -238,7 +291,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     const list = isListType(getNullableType(def.type));
     const value = isCompositeType(named) ? (list ? undefined : optimisticType(named.name)) : typedPatch();
     typedPatches = true;
-    const params = executorParams(def, [`options?: $MutationOptions<${value ?? 'never'}, $Typename, $Patch | readonly $Patch[]>`]);
+    const params = executorParams(def, [`options?: $MutationOptions<${value ?? 'never'}, $Typename, $Patch | readonly $Patch[], $Ref>`]);
     // A schema type may be called `Promise`; the global one is meant.
     return `${comment}  ${def.name}(${params}): globalThis.Promise<${output(def.type)}>;\n`;
   };
@@ -304,7 +357,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   optionTypes.push('Client as $Client');
   if (mutationType) {
     if (hooks) entries.push(`${START_MUTATION} as $${START_MUTATION}`);
-    optionTypes.push('MutationOptions as $MutationOptions');
+    optionTypes.push('MutationOptions as $MutationOptions', 'EntityRef as $EntityRef');
   }
   if (subscriptionType) {
     if (hooks) {
@@ -577,6 +630,19 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   if (mutationType || subscriptionType) {
     out += '\n/** The object types of the schema, as mutation and subscription options name them. */\n';
     out += `type $Typename = ${objectTypes.length ? objectTypes.map((name) => `'${name}'`).join(' | ') : 'never'};\n`;
+  }
+  if (mutationType) {
+    // A literal names the object by its key fields (`{ __typename: 'Todo', id }`): a field the
+    // type's key does not have is an error. Query data of any object type is an $EntityRef.
+    const refs = objectTypes.flatMap((name) => {
+      const type = model.schema.getType(name);
+      const keys = identityFields(model, options.keyFields ?? [], name, options.keys);
+      if (!isObjectType(type) || !keys.length) return [];
+      const fields = type.getFields();
+      return [`{ readonly __typename: '${name}'; ${keys.map((key) => `readonly ${key}: ${fields[key] ? output(fields[key].type) : 'unknown'}`).join('; ')} }`];
+    });
+    out += '\n/** What `remove` takes: query data, or an object\'s typename and key fields. */\n';
+    out += `type $Ref = $EntityRef<$Typename>${refs.map((ref) => `\n  | ${ref}`).join('')};\n`;
   }
 
   if (mutationType) {

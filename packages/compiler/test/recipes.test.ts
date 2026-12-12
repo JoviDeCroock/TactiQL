@@ -9,7 +9,8 @@
  * The recipes of the call-shape, optimistic, remove and insert codes are written against
  * a world of their own (WORLD_CODES): a todo list whose rows read text, done, the author's
  * name and the labels, notifications marked read by a mutation that returns a Boolean,
- * issues changed through a payload wrapper, and a board without key fields. Each `before`
+ * issues changed through a payload wrapper, a board without key fields, steps without key
+ * fields (written whole), pins that may have them, and a size read with arguments. Each `before`
  * is a snippet in an event handler of that world and has its code with that recipe chosen;
  * each `after` has no diagnostic at all.
  */
@@ -90,14 +91,16 @@ export const notCompiled: Record<string, string> = {
   'NOGQL1349/on-demand': 'a note made where operations are linked, on a row of a list: again.test.ts notes the before (List) and not a row behind a guard (DoneOnly)',
   'NOGQL1349/with-the-list': 'a note made where operations are linked, on a row of a list: again.test.ts notes the before (List); the after reads the object as any component does',
   'NOGQL1349/fetch-anyway': 'a note made where operations are linked, on a row of a list: again.test.ts checks the comment silences it (Ignored)',
-  'NOGQL1129/edge': "needs a connection whose edges have a field of their own (GitHub's StargazerEdge.starredAt, fixtures/connections): relay-connections.test.ts reports the before (Stargazers) and compiles the insert left out",
+  'NOGQL1129/edge': "needs a connection whose edges have a field of their own (GitHub's StargazerEdge.starredAt, fixtures/connections): relay-connections.test.ts reports the before (Stargazers) and compiles the after (StargazersEdge)",
   'NOGQL1363/leave-refetch': "needs a connection with a count (GitHub's LabelConnection.totalCount, fixtures/connections): relay-connections.test.ts warns on the before (LabelsCounted) and not without refetch: false",
+  'NOGQL1364/refetch-each-event': "needs a subscription into a connection with a count (fixtures/connections): relay-connections.test.ts warns on the before (LabelsLiveCounted) and not with refetch: ['Label'] (LabelsLiveRefetched)",
+  'NOGQL1364/count-elsewhere': 'reads the count on a field no list the events change shows (the app has none): relay-connections.test.ts warns where the count is read beside the rows (LabelsLiveCounted)',
 };
 
 /** The codes whose recipes are compiled in the world below rather than in the fixture app. */
 const WORLD_CODES = new Set([
   'NOGQL1032', 'NOGQL1070', 'NOGQL1071', 'NOGQL1072', 'NOGQL1073', 'NOGQL1074', 'NOGQL1075',
-  'NOGQL1125', 'NOGQL1126', 'NOGQL1127', 'NOGQL1128', 'NOGQL1129',
+  'NOGQL1125', 'NOGQL1126', 'NOGQL1127', 'NOGQL1128', 'NOGQL1129', 'NOGQL1370', 'NOGQL1371',
 ]);
 
 const SDL = `
@@ -119,6 +122,8 @@ type Todo implements Node {
   labels: [Label!]!
   steps: [Step!]!
   comments(first: Int): [Comment!]!
+  size(unit: String): Int!
+  pins: [Pin!]!
 }
 """No key fields: a list of them cannot be written from itself."""
 type Step { text: String! }
@@ -131,6 +136,8 @@ type IssuePayload { issue: Issue clientMutationId: String }
 """No key fields: its lists cannot be told apart, and nothing finds it on screen."""
 type Board { name: String! todos: [Todo!]! }
 type Banner { text: String! }
+"""Labels, which have key fields, and banners, which have none."""
+union Pin = Label | Banner
 union SearchResult = Todo | User
 type Mutation {
   addTodo(text: String!): Todo!
@@ -147,6 +154,7 @@ type Mutation {
   updateIssue(id: ID!, title: String!): IssuePayload!
   dismiss(text: String!): Boolean!
   reorderSteps(id: ID!): Todo!
+  reorderPins(id: ID!): Todo!
 }
 `;
 

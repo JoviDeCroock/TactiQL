@@ -13,10 +13,10 @@
  * result) is `cache`, or `mutation` when exactly one mutation that settled just before
  * returned a type the query can contain.
  */
-import { cacheExchange, fetchExchange, makeOperation, type Client, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
+import { cacheExchange, fetchExchange, makeOperation, makeResult, type Client, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
 import { answerSince, answersNetwork, keepLedger, onItsWaySince, superseded, type LedgerOf } from './ledger.ts';
 import { inParts, type Payload } from './payloads.ts';
-import { filter, onEnd, onPush, onStart, pipe, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
+import { filter, lazy, map, merge, onEnd, onPush, onStart, pipe, share, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { noteRoutes } from './routes.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -198,6 +198,11 @@ interface Tagging {
   mutating: Set<number>;
   /** Keys asked for because the cache dropped its own ask (see `dropped`), until their answer. */
   droppedAsked: Set<number>;
+  /**
+   * Keys of asks for a mutation forwarded since the latest mutation result passed, until their
+   * answer or teardown: a reader's own read the cache misses meanwhile waits on it (see `afterCache`).
+   */
+  askedForMutation: Set<number>;
   /** Keys whose latest answer from the network came from such an ask (with data). */
   droppedAnswered: Set<number>;
   /**
@@ -206,6 +211,36 @@ interface Tagging {
    * each other's data (see `dropped`). Over a microtask later.
    */
   inWake: boolean;
+  /** What is on screen (see `onScreen`): told by optimistic.ts, once a view registers. */
+  screen: Screen | undefined;
+  /**
+   * Asks of a key shown on screen (nogql's, or the cache's own after a mutation) that urql let
+   * go of before their answer, or never took because nothing read the key: urql's hooks
+   * subscribe in an effect after the render commits, and a mutation's result can land in
+   * between. The next reader of the key that starts asks for that reason (see `owing`).
+   */
+  owedAsks: Map<number, Tag>;
+  /** Per key, the ask dispatched last, until an answer with data: owed when the key is torn down before it (the teardown in `tagRequests`). */
+  asking: Map<number, Tag>;
+  /** Tags of asks again (`reexecuteOperation`). */
+  asks: WeakSet<object>;
+}
+
+/**
+ * What the screen shows, as optimistic.ts knows it (its views register as their render commits,
+ * before urql's hooks subscribe): what a view shows of a query key, and, for a key urql's
+ * document cache let go of while the rule left it alone, what the screen shows of it (`refill`).
+ */
+export interface Screen {
+  /** The data a view shows for the key (as it last received it), or `undefined` when none shows it. */
+  shown(key: number): unknown;
+  refill(operation: Operation): { data: unknown } | undefined;
+}
+
+/** Tells the client's tagging what is on screen (optimistic.ts, once per client). */
+export function onScreen(client: Client, screen: Screen): void {
+  tagRequests(client);
+  tagging.get(client)!.screen = screen;
 }
 
 export interface Listener {
@@ -253,7 +288,8 @@ export function tagRequests(client: Client): void {
     next: 0, settled: [], holds: new Map(), listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
     reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
     ledger, partsEnded: new Set(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
-    droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(),
+    droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(), askedForMutation: new Set(),
+    screen: undefined, owedAsks: new Map(), asking: new Map(), asks: new WeakSet(),
   };
   tagging.set(client, state);
   // What goes out: urql passes on an operation of a key it has on its way already only when
@@ -267,6 +303,12 @@ export function tagRequests(client: Client): void {
     if (operation.kind === 'teardown') {
       state.sending.delete(operation.key);
       state.droppedAsked.delete(operation.key);
+      // An ask urql let go of before its answer (the reader it was dispatched for left: urql's
+      // Suspense read, which ends at the next operation of its key) is the next reader's, while
+      // the screen shows the key.
+      const ask = state.asking.get(operation.key);
+      state.asking.delete(operation.key);
+      if (ask && !state.answered.has(ask) && state.screen?.shown(operation.key) !== undefined) state.owedAsks.set(operation.key, ask);
       return;
     }
     if (operation.kind === 'mutation') {
@@ -275,6 +317,8 @@ export function tagRequests(client: Client): void {
       return;
     }
     if (operation.kind !== 'query') return;
+    const own = tagOf(operation);
+    if (own && state.asks.has(own)) state.asking.set(operation.key, own as Tag);
     dropped(state, operation);
   }));
   client.executeRequestOperation = ((operation: Operation) => {
@@ -284,17 +328,24 @@ export function tagRequests(client: Client): void {
     const carried = operation.context.requestPolicy === 'cache-only' ? undefined : state.carried.get(operation.key);
     const why: Why = carried ?? ambient ?? (prior ? again(state, prior) : { reason: 'mount', cause: { name: nameOf(operation) } });
     const tagged = tag(state, operation, why);
+    const source = execute.call(client, tagged);
+    // An ask owed to the key's next reader (see `owing`) goes out as the reader starts: urql's
+    // hooks make their operation as they render and subscribe to it in an effect after.
+    const reading = operation.kind === 'query' ? (lazy(() => {
+      const owed = owing(state, tagged);
+      return owed ? execute.call(client, tag(state, operation, owed)) : source;
+    }) as unknown as typeof source) : source;
     // Observed always: a log started later hears the answers of the operations the cache asks again.
-    return observed(state, tagged, execute.call(client, tagged));
+    return observed(state, tagged, reading);
   }) as Client['executeRequestOperation'];
   client.reexecuteOperation = (operation: Operation) => {
     if (operation.kind === 'teardown') return reexecute.call(client, operation);
     const prior = tagOf(operation) as Tag | undefined;
     // Replaces a request nogql asked again in urql's queue: it goes out for that reason.
     const carried = operation.context.requestPolicy === 'cache-only' ? undefined : state.carried.get(operation.key);
-    if (carried) return reexecute.call(client, tag(state, operation, carried));
+    if (carried) return reexecute.call(client, asked(state, tag(state, operation, carried)));
     if (ambient) {
-      const tagged = tag(state, operation, carry(state, operation, ambient));
+      const tagged = asked(state, tag(state, operation, carry(state, operation, ambient)));
       // urql's `ssrExchange` asks again for restored data while a component subscribes (its
       // reason is around): found a microtask later, as the cache's are (see `attribute`).
       if (prior && operation.context.requestPolicy === 'network-only') queueAttribution(state, tagged, prior);
@@ -304,7 +355,7 @@ export function tagRequests(client: Client): void {
     if (prior && state.cacheAndNetwork.has(prior) && operation.context.requestPolicy === 'network-only') {
       return reexecute.call(client, tag(state, operation, { reason: 'stale', cause: { name: 'cache-and-network' }, after: prior.id, page: prior.page }));
     }
-    const tagged = tag(state, operation, { ...(prior ? again(state, prior) : { reason: 'cache' }), reasked: true });
+    const tagged = asked(state, tag(state, operation, { ...(prior ? again(state, prior) : { reason: 'cache' }), reasked: true }));
     // The cache asks while a mutation's result passes its exchange; the mutation is known
     // once that result came out, before the refetch is dispatched (a microtask later).
     // urql dispatches what it queued a microtask later, all at once: one microtask before
@@ -318,6 +369,33 @@ export function tagRequests(client: Client): void {
 function carry(state: Tagging, operation: Operation, why: Why): Why {
   if (operation.kind === 'query') state.carried.set(operation.key, why);
   return why;
+}
+
+/**
+ * An ask again (nogql's, or the cache's own). urql takes one only of a key something reads: one
+ * of a key nothing reads now while the screen shows it (its call site committed, urql's hook
+ * subscribes in an effect after) is owed to the key's next reader (see `owing`).
+ */
+function asked(state: Tagging, operation: Operation): Operation {
+  const own = tagOf(operation) as Tag | undefined;
+  if (!own || operation.kind !== 'query' || operation.context.requestPolicy === 'cache-only') return operation;
+  state.asks.add(own);
+  if (!state.reading.get(operation.key) && state.screen?.shown(operation.key) !== undefined) state.owedAsks.set(operation.key, own);
+  return operation;
+}
+
+/**
+ * A reader of a key starts: the ask owed to it (see `Tagging.owedAsks`), whose reason its request
+ * goes out for (`mutation: renameUser`, as the cache or the rule asked it), not as the reader's own
+ * `mount`. The reader's operation may have been read already (urql's hook reads the cache as it
+ * renders): the request is an operation of its own, as the ask would have been.
+ */
+function owing(state: Tagging, operation: Operation): Why | undefined {
+  const ask = state.owedAsks.get(operation.key);
+  if (!ask || operation.context.requestPolicy === 'cache-only') return undefined;
+  state.owedAsks.delete(operation.key);
+  if (ask === tagOf(operation) || state.screen?.shown(operation.key) === undefined) return undefined;
+  return { reason: ask.reason, cause: ask.cause, after: ask.after, detail: ask.detail, page: ask.page };
 }
 
 /** Clients made with `afterCacheExchange()` (the exchange is made as the client is). */
@@ -423,21 +501,68 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
     seen?.(operation);
     const state = tagging.get(client);
     if (!state || !acts()) return;
-    if (operation.kind === 'teardown') return void state.sending.delete(operation.key);
+    if (operation.kind === 'teardown') {
+      state.askedForMutation.delete(operation.key);
+      return void state.sending.delete(operation.key);
+    }
     const own = tagOf(operation);
     if (own) state.forwarded.add(own);
     if (operation.kind !== 'query') return;
     state.sending.add(operation.key);
+    if (own?.reason === 'mutation') state.askedForMutation.add(operation.key);
     for (const listener of state.listeners) listener.forwarded?.(operation);
   };
   // What comes back answered what was forwarded (the network, or an exchange after this one that restores it).
   const answered = (result: OperationResult) => {
     const state = tagging.get(client);
-    if (!state || !acts() || result.operation.kind !== 'query') return;
-    if (!result.hasNext) state.sending.delete(result.operation.key);
+    if (!state || !acts()) return;
+    // What is asked from now on is asked after this result.
+    if (result.operation.kind === 'mutation') return void state.askedForMutation.clear();
+    if (result.operation.kind !== 'query' || refilled.has(result)) return;
+    if (!result.hasNext) {
+      state.sending.delete(result.operation.key);
+      state.askedForMutation.delete(result.operation.key);
+    }
     for (const listener of state.listeners) listener.answered?.(result);
   };
-  return (operations$) => pipe(forward(pipe(operations$, onPush(forwarding))), filter((result) => !acts() || !superseded(client, result)), onPush(answered));
+  // A read the document cache missed because it let go of the key for a mutation's result the
+  // rule (or `refetch: false`) left alone, while the screen shows it: answered with what the
+  // screen shows (see `Screen.refill`), which the cache stores again. The screen's call site
+  // committed before urql's hook subscribed, and the result landed in between: the hook's read
+  // asks nothing, as it would have had it subscribed first.
+  const refills = new WeakMap<Operation, { data: unknown }>();
+  const refilled = new WeakSet<OperationResult>();
+  const refill = (operation: Operation) => {
+    if (operation.kind !== 'query' || operation.context.requestPolicy !== 'cache-first' || !acts()) return;
+    const answer = tagging.get(client)?.screen?.refill(operation);
+    if (answer) refills.set(operation, answer);
+  };
+  const answer = (operation: Operation) => {
+    const read = makeOperation(operation.kind, operation, { meta: { ...operation.context.meta, cacheOutcome: 'hit' } });
+    const result = makeResult(read, { data: refills.get(operation)!.data as Record<string, unknown> });
+    refilled.add(result);
+    return result;
+  };
+  // A reader's own read (`mount`) the cache missed while the key's ask for the latest mutation
+  // is on its way: that answer is the reader's too (urql hands a query's results out by key).
+  // The reader's call site committed before urql's hook subscribed and the mutation's result
+  // landed in between: urql let the read through as the ask went out (it handed the key's last
+  // result out again as stale), and Graphcache, which counts the key a miss until the answer, would
+  // send it as a second request (`mount`). Subscribed first, the read is a hit and asks nothing.
+  const waits = (operation: Operation) => {
+    if (operation.kind !== 'query' || operation.context.requestPolicy !== 'cache-first' || !acts()) return false;
+    const state = tagging.get(client);
+    return !!state?.askedForMutation.has(operation.key) && tagOf(operation)?.reason === 'mount';
+  };
+  return (operations$) => {
+    const shared = pipe(operations$, onPush(refill), share);
+    const forwarded = forward(pipe(shared, filter((operation) => !refills.has(operation) && !waits(operation)), onPush(forwarding)));
+    return pipe(
+      merge([forwarded, pipe(shared, filter((operation) => refills.has(operation)), map(answer))]),
+      filter((result) => !acts() || refilled.has(result) || !superseded(client, result)),
+      onPush(answered),
+    );
+  };
 }
 
 /**
@@ -599,6 +724,19 @@ export function markRestComing(client: object, key: number, coming: boolean): vo
 
 export const restComing = (client: object, key: number): boolean => !!restsComing.get(client)?.has(key);
 
+/**
+ * The operations of every result a server's render sent, as the browser hands it out (see
+ * hydration.ts `resultOf`): whole, a first part or its rest. Nothing of this tab went out for it.
+ */
+const sentByServer = new WeakSet<object>();
+
+export function markSentByServer(operation: Operation): void {
+  sentByServer.add(operation);
+}
+
+/** Whether a result is one a server's render sent (see `markSentByServer`). */
+export const isSentByServer = (result: { operation?: Operation | undefined }): boolean => !!result.operation && sentByServer.has(result.operation);
+
 /** Whether a result is a first part a server sent (see `markRestoredPart`). */
 export const isRestoredPart = (result: { operation?: Operation | undefined; hasNext?: boolean }): boolean =>
   !!result.hasNext && !!result.operation && restoredParts.has(result.operation);
@@ -688,7 +826,8 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
   let matching = state.settled.filter((mutation) => types.some((type) => mutation.types.has(type)));
   // urql's document cache asks a query again (`network-only`) by the types of its data too.
   if (!matching.length && operation.context.requestPolicy === 'network-only') {
-    types = [...typenamesIn(state.holds.get(operation.key))];
+    // Nothing reads it now (a call site that committed, urql's hook not subscribed yet): what the screen shows.
+    types = [...typenamesIn(state.holds.get(operation.key) ?? state.screen?.shown(operation.key))];
     matching = state.settled.filter((mutation) => types.some((type) => mutation.types.has(type)));
   }
   if (matching.length !== 1) return;
@@ -758,7 +897,11 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     if (answering && result.operation.kind === 'query') markPartErrors(state, answering, result);
     if (answering) state.resulted.add(answering);
     if (answering && !result.stale) state.answered.add(answering);
-    if (result.data != null && !result.stale) state.carried.delete(result.operation.key);
+    if (result.data != null && !result.stale) {
+      state.carried.delete(result.operation.key);
+      state.owedAsks.delete(result.operation.key);
+      state.asking.delete(result.operation.key);
+    }
     const { key } = result.operation;
     if (operation.kind === 'mutation' && !result.hasNext) state.mutating.delete(tagOf(operation)?.id ?? -1);
     if (result.operation.kind === 'query' && result.data != null) state.holds.set(key, result.data);

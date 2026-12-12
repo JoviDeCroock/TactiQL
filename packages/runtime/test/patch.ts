@@ -293,7 +293,7 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
       await done;
       await until(() => expect(text()).toBe('count: t1 2;'));
       await settle();
-      expect(sent(log)).toEqual(['mutation addCommentToTicket']);
+      expect(sent(log)).toEqual(['mutation addCommentToTicket (call)']);
       expect(mutationOf(log).skipped?.map((skip) => `${skip.operation}: ${skip.rule}`)).toEqual(cache === 'document' ? ['CommentCountQuery: patched'] : undefined);
     });
 
@@ -306,7 +306,7 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
       await seen.mutate(patched(addComment), 'addComment', { ticket: 't1', text: 'second' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 5 }, refetch: false });
       await settle();
       await settle();
-      expect(sent(log)).toEqual(['mutation addComment']);
+      expect(sent(log)).toEqual(['mutation addComment (call)']);
       expect(text()).toBe('count: t1 5;');
       // A request sent after it, here the app's own refetch: the server's value.
       await bindings.refetch(seen.queries.get('count t1'));
@@ -353,8 +353,9 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
       await until(() => expect(server.after('CommentCountQuery', 2).length).toBeGreaterThan(0));
       await settle();
       expect(text()).toBe('count: t1 3;');
-      // The count is asked after each settled, by the rule (patch writes it): the second's answer has both comments.
-      expect(asked(log)).toEqual(['CommentCountQuery: patch writes Ticket.commentCount', 'CommentCountQuery: patch writes Ticket.commentCount']);
+      // The count is asked once both settled, by the rule (patch writes it): not after the first, while the second's
+      // patch of the same field still runs (a request then settles nothing). Its answer has both comments.
+      expect(asked(log)).toEqual(['CommentCountQuery: patch writes Ticket.commentCount']);
     });
 
     it(`[${cache}] a signal reading the query (api.live): the patch shows in it, and its query is asked`, async () => {

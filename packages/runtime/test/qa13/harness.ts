@@ -12,7 +12,7 @@ import { createElement, type Context, type ReactNode } from 'react';
 import { renderToPipeableStream } from 'react-dom/server';
 import { connect, type CompiledDefinition } from '../../src/client.ts';
 import { HydrateClient } from '../../src/hydrate-client.ts';
-import type { BrowserClientConfig, HydrationPayload } from '../../src/hydration.ts';
+import type { BrowserClientConfig, ConnectOptions, HydrationPayload } from '../../src/hydration.ts';
 import type { OperationArtifact } from '../../src/index.ts';
 import { Later, Provider, startMutation, startQuery } from '../../src/react.ts';
 import { todoPage } from '../later.ts';
@@ -78,8 +78,15 @@ export function Mutator() {
 export const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false };
 
 /** An api of `connect(options)` over a test server's `fetch`. */
-export const apiOf = (fetch: typeof globalThis.fetch, options: { stream?: boolean; exchanges?: Exchange[] } = {}) =>
-  connect({ url: 'http://localhost/graphql', fetch, preferGetMethod: false, exchanges: [...(options.exchanges ?? [cacheExchange]), fetchExchange], ...(options.stream ? { stream: true } : {}) });
+export const apiOf = (fetch: typeof globalThis.fetch, options: { stream?: boolean; exchanges?: Exchange[]; signal?: ConnectOptions['signal'] } = {}) =>
+  connect({
+    url: 'http://localhost/graphql',
+    fetch,
+    preferGetMethod: false,
+    exchanges: [...(options.exchanges ?? [cacheExchange]), fetchExchange],
+    ...(options.stream ? { stream: true } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
 
 /** The tree of a page under `<Hydrate>` (its client component), under the app's Provider. */
 export const under = (client: Client, children: ReactNode, results: HydrationPayload['results'] = {}, more: object = {}) =>

@@ -10,6 +10,6 @@ export function Diagnostic06(props: { id: string; size: number; abstractType: 'T
   const typename = props.abstractType;
   const keyless = { __typename: 'SaveTodoPayload' as const };
   return [todos.map(todo => todo.id),
-    () => mutation.pin({ id }, { optimistic: { __typename: typename, id, done: true } }), // 06 1072 dynamic typename
+    () => mutation.pin({ id }, { optimistic: { __typename: String(typename), id, done: true } }), // 06 1072 typename typed string
   ];
 }

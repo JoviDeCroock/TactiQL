@@ -57,6 +57,19 @@ export interface FieldNode {
   note?: string | undefined;
   /** The pages operation of the nested feed whose first page this field is (`first page of <name>`). */
   firstPageOf?: OperationIR | undefined;
+  /**
+   * Written whole in an optimistic value (a list or object of a type without key fields under an
+   * object with them, or a field with arguments): linking selects below it what the project's
+   * queries read there, and a field with arguments once per set of literal arguments they read it
+   * with (none without such a read), so the result carries what each query shows.
+   */
+  whole?: true | undefined;
+  /**
+   * An object of a type without key fields, read with arguments, patched in an optimistic value
+   * (`labels: { totalCount: n + 1 }`): linking repeats what is written below it once per set of
+   * literal arguments the project's queries read it with, so the result carries each.
+   */
+  perSet?: true | undefined;
 }
 
 export interface SpreadNode {
@@ -450,6 +463,8 @@ export interface OperationIR {
   patchWrites?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`), and whether it inserts into a list. */
   refetch?: RefetchOption | undefined;
+  /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (NOGQL1364). */
+  eventRefetch?: RefetchOption | undefined;
   insertCall?: boolean | undefined;
   /** A mutation call's `remove`: the types of the objects it removes (a query that holds one is asked again). */
   removeCall?: readonly string[] | undefined;
@@ -491,6 +506,45 @@ export interface OperationIR {
   outsideRender?: string | undefined;
   /** A mutation call with `insert`: what its value writes, checked against what the list's items read once the project is linked. */
   inserts?: InsertCheck[] | undefined;
+  /** A mutation call whose optimistic value writes a field whole: checked against what the project's queries read there once it is linked. */
+  values?: ValueCheck[] | undefined;
+}
+
+/**
+ * A field an optimistic value writes whole under an object with key fields (`reactionGroups`, a list
+ * of a type without key fields; `reactors(first: 0)`, a field with arguments): what it writes has to
+ * have every field the project's queries read there, on each type the object can be, or a query
+ * cannot show it (see `Compiler.valueDiagnostics`).
+ */
+export interface ValueCheck {
+  /** `addReaction()`, for messages. */
+  readonly where: string;
+  /** The path to the field in the value (`subject.reactionGroups`). */
+  readonly path: string;
+  readonly field: string;
+  /** The types of the object that holds it (each a query may read it on). */
+  readonly parents: readonly string[];
+  readonly start: number;
+  readonly end: number;
+  /** The objects written for it: list items, the object, or what a function of its arguments returns. */
+  readonly values: readonly WrittenObject[];
+  /** Query data written for it (`g`, an item of the list on screen), as written, and where it comes from. */
+  readonly data: readonly { readonly text: string; readonly sources: () => readonly DataSource[] }[];
+  /**
+   * Fields with arguments written as one value (not a function of the arguments), at or below
+   * it: one value is right only where the project reads the field with one set of arguments.
+   */
+  readonly plain: readonly ValuePlain[];
+  /** An object patched per set of arguments (`perSet`): only its arguments are checked, the rest of what queries read there stays. */
+  readonly part?: true;
+}
+
+/** A field with arguments an optimistic value writes as one value: the types it is a field of, and where. */
+export interface ValuePlain {
+  readonly owners: readonly string[];
+  readonly field: string;
+  readonly start: number;
+  readonly end: number;
 }
 
 /**
@@ -551,6 +605,14 @@ export interface InsertCheck {
   /** The value as written: one object, or one per arm of a conditional. */
   readonly values: readonly WrittenObject[];
   /**
+   * Every arm of the value is query data (`value: label`): an object the server has already, so
+   * no result has to take its place, and `refetch: false` holds whatever the mutation returns.
+   * The runtime is told so by `existing: true` beside the value.
+   */
+  readonly existing?: true | undefined;
+  /** `insert.edge` as written (`{ starredAt: now }`): the edge fields it gives, checked against those the list's edges are read with. */
+  readonly edge?: { readonly fields: readonly string[]; readonly text: string } | undefined;
+  /**
    * `insert` of a subscription: each event's object goes into the list, so the subscription
    * selects what the list's items read of it. `field`: the payload's field that is the object,
    * undefined where the event is the object.
@@ -590,6 +652,28 @@ export interface OptimisticShape {
   typed?: Record<string, OptimisticShape>;
   /** Lists of objects written from the list itself (`todo.labels.filter(...)`): references, with their items' key fields by typename. */
   lists?: Record<string, Record<string, readonly string[]>>;
+  /**
+   * Fields written as values (see `OptimisticValue`): a list or object of a type without key
+   * fields, or a field with arguments, by name.
+   */
+  values?: Record<string, OptimisticValue>;
+}
+
+/**
+ * A field of an object with key fields written as a value in an optimistic value. `whole`: a
+ * list, or a field with arguments that is not an object, which replaces what each query shows,
+ * built to what that query selects below it; otherwise an object of a type without key fields,
+ * whose written fields are patched (`values` and `fields` below it, like an object's). `args`: a
+ * field with arguments, which each query reads under a response key of its own: the value is the
+ * same for every set of arguments, or a function the runtime calls with each set (for an object
+ * patched, the object it returns is patched under each).
+ */
+export interface OptimisticValue {
+  whole?: true;
+  args?: true;
+  /** Below an object patched field by field: its own values, and the objects with key fields in it. */
+  values?: Record<string, OptimisticValue>;
+  fields?: Record<string, OptimisticShape>;
 }
 
 /**

@@ -24,6 +24,7 @@ import {
   resolveConfig,
   writeSchemaModule,
   snapshotOf,
+  why,
   type BackendName,
   type ChangeKind,
   type DiffBase,
@@ -125,22 +126,25 @@ const CASES: Case[] = [
     kinds: ['list-field'],
   },
   {
-    // A row reads done: every item, as the list shows; and addTodo's response selects it for the list (mutationResults: 'shared').
-    name: 'list-field-shared',
+    // A row reads done: every item, as the list shows. addTodo's response does not select it: the
+    // list is asked again after it whatever its result carries (a list of Todo).
+    name: 'list-field-row',
     edit: replace('List.tsx', '<li>{todo.text}</li>', "<li>{todo.text}{todo.done ? ' ✓' : ''}</li>"),
-    kinds: ['list-field', 'shared'],
+    kinds: ['list-field'],
   },
   { name: 'field', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName && viewer?.name}{viewer?.avatar({ size: 24 })}'), kinds: ['field'] },
   { name: 'unconditional', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', '{showName}{viewer?.name}'), kinds: ['unconditional'] },
   { name: 'arguments', edit: replace('List.tsx', 'limit: 50', 'limit: 20'), kinds: ['arguments'] },
   {
     // The page reads the todo's comments: addTodo's result does not have them, so the page is asked again after it.
+    // And addTodo's response no longer selects the text the page read: it would spare nothing.
     name: 'refetch',
     edit: replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1>{todo?.text} ({todo?.comments({ first: 2 }).length})</h1>'),
-    kinds: ['list-field', 'refetch'],
+    kinds: ['list-field', 'refetch', 'removed-field'],
   },
   { name: 'removed-field', edit: replace('Sidebar.tsx', '{showName && viewer?.name}', ''), kinds: ['removed-field'] },
-  { name: 'removed-operation', edit: { 'Page.tsx': null }, kinds: ['removed-operation'] },
+  // addTodo's response selected the page's text for it: no page, no field.
+  { name: 'removed-operation', edit: { 'Page.tsx': null }, kinds: ['removed-operation', 'removed-field'] },
   {
     // The call writes the viewer's name beside the result: the sidebar, which reads it, is asked again after it.
     name: 'patch',
@@ -155,6 +159,13 @@ const CASES: Case[] = [
     edit: replace('Add.tsx', "mutation.addTodo({ text: 'x' })", "mutation.addTodo({ text: 'x' }, { refetch: ['User'] })"),
     kinds: ['refetch', 'left-alone'],
   },
+  {
+    // The page reads done of the todo it holds by its id: addTodo's response selects it, which
+    // leaves the page alone after it (mutationResults: 'shared').
+    name: 'shared',
+    edit: replace('Page.tsx', '<h1>{todo?.text}</h1>', "<h1>{todo?.text}{todo?.done ? ' ✓' : ''}</h1>"),
+    kinds: ['field', 'shared'],
+  },
 ];
 
 /** The reverse of a case: the edited project is the base. */
@@ -163,7 +174,7 @@ const REVERSED: Case[] = [
   {
     name: 'patched',
     edit: replace('Page.tsx', '<h1>{todo?.text}</h1>', '<h1>{todo?.text} ({todo?.comments({ first: 2 }).length})</h1>'),
-    kinds: ['removed-field', 'patched'],
+    kinds: ['removed-field', 'patched', 'shared'],
   },
   {
     name: 'unpatch',
@@ -321,7 +332,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
   it("nogql agents costs shows the diff of the guide's list cost and of a mutation's response as they are printed", () => {
     const topic = readFileSync(join(here, '..', '..', 'cli', 'topics', 'costs.md'), 'utf8');
     expect(topic).toContain(readFileSync(join(outputs, 'list-field-find.txt'), 'utf8'));
-    const shared = readFileSync(join(outputs, 'list-field-shared.txt'), 'utf8');
+    const shared = readFileSync(join(outputs, 'shared.txt'), 'utf8');
     expect(topic).toContain(shared.slice(shared.indexOf('Add_addTodoMutation')));
   });
 
@@ -335,6 +346,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
       return false;
     });
   };
+
+  it('says a field read through state its component sets is read through that state, in the snapshot and in why', () => {
+    // (useState: the global the fixture's react.d.ts declares.)
+    const selected = `import { startQuery, type Todo } from './graphql';
+export function Selected() {
+  const todos = startQuery().todos({ limit: 3 });
+  const [selected, setSelected] = useState<Todo | null>(null);
+  return <div>{todos.map((todo) => <button key={todo.id} onClick={() => setSelected(todo)} />)}<p>{selected?.text}</p></div>;
+}
+`;
+    const lines = renderSnapshot(project({ 'Selected.tsx': selected })).split('\n');
+    const text = lines.findIndex((line, index) => index > lines.findIndex((each) => each.startsWith('# SelectedQuery')) && line.startsWith('    text '));
+    expect(lines[text - 1]).toBe('    #@ read at src/Selected.tsx › Selected › selected (state)');
+    const answer = why(compiler, join(root, 'src', 'Selected.tsx'), 5, 110)!;
+    expect(answer.read?.text).toBe('selected?.text');
+    expect(answer.landings).toEqual([expect.objectContaining({ field: 'text', state: { name: 'selected', line: 4, column: 10 } })]);
+    project({});
+  });
 
   it('one read added is one line added, and the line above it that says where it is read', () => {
     const before = renderSnapshot(project({})).split('\n');
@@ -563,10 +592,10 @@ describe("a mutation call's patch in the snapshot", () => {
   it('says which queries a patch makes asked again after the mutation, as the request log names it', () => {
     const snapshot = snapshotOf(compiler, compiler.check().operations);
     const after = (name: string) => snapshot.operations.find((operation) => operation.name === name)!.after;
-    // Todo.done is in the result too: where the patch names the object the mutation returns, nothing is asked for it.
+    // Todo.done is not in the result: ChoicesQuery is asked again for its list whatever the result carries.
     expect(after('PatchOption_updateTodoMutation2')).toEqual(expect.arrayContaining([
       // A User is in the result only where its data has one (QA9 #10).
-      'ChoicesQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Query, Todo; patch writes Todo.done unless the result carries it',
+      'ChoicesQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Query, Todo; patch writes Todo.done',
       'PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount',
     ]));
     // A field no query reads asks nothing again.

@@ -17,14 +17,19 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
   };
   const transform = (name: string) => session.transform(path(name), readFileSync(path(name), 'utf8'))!;
   const changed = (name: string, event: 'update' | 'create' | 'delete' = 'update') => session.changed([{ file: path(name), event }]);
-  const start = async (files: Record<string, string>) => {
+  /**
+   * `graphcache`: a project on Graphcache, where a mutation's result carries what any query or
+   * fragment reads of its types. With urql's document cache it carries only what spares a query
+   * a request (a query that holds the object by its key and reads the field).
+   */
+  const start = async (files: Record<string, string>, graphcache = false) => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-shared-fields-')));
     mkdirSync(path(''));
     for (const file of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, file), join(root, file));
     copyFileSync(join(fixture, 'src/runtime.d.ts'), path('runtime.d.ts'));
     for (const [file, text] of Object.entries(files)) write(file, text);
     write('write.ts', "import { startMutation } from './graphql'; export function Write() { const m = startMutation(); const add = async () => { const todo = await m.addTodo({ text: 'new' }); return todo.id; }; return add; }");
-    session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+    session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache } });
     await session.start(root, { serve: true, production: false });
   };
   afterEach(() => {
@@ -39,7 +44,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
       'app.test.ts': "import { startQuery } from './graphql'; export function fixture() { return startQuery().viewer?.name; }",
       'feed.ts': "import { startSubscription } from './graphql'; export function Feed() { const s = startSubscription(); return s.todoAdded({})?.id; }",
       'app.ts': "export { read as left } from './a'; export { read as right } from './b'; export { limit } from './unrelated';",
-    });
+    }, true);
     transform('app.test.ts');
     const first = transform('write.ts');
     const feed = transform('feed.ts');
@@ -67,6 +72,29 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
     expect(transform('write.ts').operations[0]!.document).toMatch(/\btags\b/);
   });
 
+  it('with the document cache: carries what a query holding the todo by its id reads, as that query changes, without analysing unrelated modules', async () => {
+    const detail = (field: string) => `import { startQuery } from './graphql'; export function Detail() { return startQuery().todo({ id: 'one' })?.${field}; }`;
+    await start({
+      'detail.ts': detail('text'), 'unrelated.ts': 'export const limit = 3;',
+      'app.ts': "export { Detail } from './detail'; export { limit } from './unrelated';",
+    });
+    const first = transform('write.ts');
+    expect(first.errors).toEqual([]);
+    expect(first.operations[0]!.document).toMatch(/^\s*text\s*$/m);
+    const analyze = vi.spyOn(session.compiler!, 'analyze');
+    write('detail.ts', detail('done'));
+    expect(changed('detail.ts')).toContain(path('write.ts'));
+    const next = transform('write.ts').operations[0]!;
+    expect(next.document).toMatch(/\bdone\b/);
+    expect(next.document).not.toMatch(/^\s*text\s*$/m);
+    expect(next.id).not.toBe(first.operations[0]!.id);
+    expect(analyze.mock.calls.flat()).not.toContain(path('unrelated.ts'));
+    // A screen that reads a list of todos asks again after the mutation all the same: the result carries nothing for it.
+    write('list.ts', "import { startQuery } from './graphql'; export function List() { return startQuery().todos({ limit: 3 }).map((todo) => todo.tags); }");
+    changed('list.ts', 'create');
+    expect(transform('write.ts').operations[0]!.document).not.toMatch(/\btags\b/);
+  });
+
   it('rechecks callers when a module starts implementing a member looked up by type', async () => {
     await start({
       'site.ts': "import { startQuery, type Todo } from './graphql'; interface Cell { render(t: Todo): unknown } " +
@@ -89,7 +117,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
   });
 
   it('watches a newly imported file outside the tsconfig roots that an unbundled query reads', async () => {
-    await start({ 'reader.ts': reader('text') });
+    await start({ 'reader.ts': reader('text') }, true);
     transform('write.ts');
     const external = join(root, 'key.ts');
     writeFileSync(external, "export type Key = 'done';");

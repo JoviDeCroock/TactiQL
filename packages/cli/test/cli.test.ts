@@ -379,7 +379,7 @@ describe('nogql CLI', () => {
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
     // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
     expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n');
-    expect(stdout).toContain('#   ArgEdge_EdgeQuery: patched\n');
+    expect(stdout).toContain('#   ArgEdge_EdgeQuery: updated from the result\n');
     expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
     // One run for both files: each run analyses the whole fixture app.
     const { json } = await nogql('print', 'src/mutations.tsx', 'src/TodoList.tsx', '--json');
@@ -403,8 +403,8 @@ describe('nogql CLI', () => {
     const { stdout } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
     expect(stdout).toContain(
       '# patch of updateTodo: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again\n' +
-        '#   Todo.done: read by ChoicesQuery (may be asked again: not when the patched Todo is the one the result returns: the result carries done, ' +
-        'and its value shows; another Todo is asked)\n' +
+        // ChoicesQuery is asked again for its list whatever the result carries: the result does not carry done for it.
+        '#   Todo.done: read by ChoicesQuery\n' +
         '#   Query.openCount: read by PatchOptionQuery, PatchRefetchQuery, PatchSpreadQuery, PatchUndefinedQuery\n',
     );
     expect(stdout).toContain('#   Todo.commentCount: read by no query, so it changes nothing on screen\n');
@@ -415,15 +415,16 @@ describe('nogql CLI', () => {
     );
     const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
     const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
-    expect(mutation.laterMount).toEqual({ types: ['Team', 'Todo', 'User'], fields: ['Query.openCount'] });
+    // Team and User the result names by key alone: print counts them when there are more than a few.
+    expect(mutation.laterMount).toEqual({ types: ['Team', 'Todo', 'User'], fields: ['Query.openCount'], keyOnly: ['Team', 'User'] });
     // A field no query reads makes nothing older.
     expect(json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_clearCompletedMutation').laterMount).toBeUndefined();
     expect(mutation.patch).toEqual([
-      expect.objectContaining({ field: 'Todo.done', queries: ['ChoicesQuery'], carried: true }),
+      expect.objectContaining({ field: 'Todo.done', queries: ['ChoicesQuery'], carried: false }),
       expect.objectContaining({ field: 'Query.openCount', queries: ['PatchOptionQuery', 'PatchRefetchQuery', 'PatchSpreadQuery', 'PatchUndefinedQuery'], carried: false }),
     ]);
-    // Each reader, and whether it is asked again: the carried field only the data decides.
-    expect(mutation.patch.map((reach: { asks: { asked: string }[] }) => reach.asks.map((ask) => ask.asked))).toEqual([['may'], ['yes', 'yes', 'yes', 'yes']]);
+    // Each reader, and whether it is asked again.
+    expect(mutation.patch.map((reach: { asks: { asked: string }[] }) => reach.asks.map((ask) => ask.asked))).toEqual([['yes'], ['yes', 'yes', 'yes', 'yes']]);
   });
 
   it('print <subscription> --fields: a field the list\'s rows read is there for the list an insert puts each event into', async () => {
@@ -1233,7 +1234,8 @@ describe('nogql agents', () => {
     const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
     // Then the costs topic's line in the index, the workflow's step after a change (nogql diff) and diff's JSON: 3 lines.
-    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(397);
+    // (397, then 400: three lines for what a library reads by name, NOGQL1013 and NOGQL1352.)
+    expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(400);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`nogql agents ${topic}\`\n`);
   });

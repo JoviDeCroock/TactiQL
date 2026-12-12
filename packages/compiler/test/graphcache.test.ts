@@ -8,6 +8,7 @@ import { introspectionFromSchema } from 'graphql';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   companionPath,
+  finiteKeysNotes,
   generatedFiles,
   generateGraphcacheModule,
   graphcacheVersionDiagnostic,
@@ -59,6 +60,22 @@ describe('graphql.cache.ts', () => {
       // \`updates\`, \`optimistic\` and \`resolvers\` are the app's. Never a \`relayPagination()\` resolver on
       // a field that \`startPages()\` reads: it answers each page with every page merged.
 
+      // As the runtime checks for a development build.
+      declare const process: { env: { NODE_ENV?: string } };
+
+      /**
+       * The object types with no key and no \`id\` or \`_id\`: Graphcache finds no key for them and
+       * keeps each inside its parent by itself. \`() => null\` only stops its warning, which development builds print:
+       * production builds leave the list out.
+       */
+      const unkeyed = process.env.NODE_ENV !== 'production' ? [
+        'Board',
+        'PageInfo',
+        'SaveTodoPayload',
+        'TodoConnection',
+        'TodoEdge',
+      ] : [];
+
       /** Graphcache options that follow from the schema: spread them into \`cacheExchange()\`, before your own. */
       export const graphcache = {
         /** Each interface and union with its object types: fragments match by the schema, not by guessing. */
@@ -69,11 +86,7 @@ describe('graphql.cache.ts', () => {
         } as Record<string, string[]>,
         /** What nogql identifies objects by (the config's keyFields): \`() => null\` for a type with none of them. */
         keys: {
-          Board: () => null,
-          PageInfo: () => null,
-          SaveTodoPayload: () => null,
-          TodoConnection: () => null,
-          TodoEdge: () => null,
+          ...Object.fromEntries(unkeyed.map((name) => [name, () => null])),
         },
       };
       "
@@ -91,6 +104,60 @@ describe('graphql.cache.ts', () => {
     expect(Object.keys(options.keys!).sort()).toEqual(handWritten.sort());
     for (const key of Object.values(options.keys!)) expect(key({ id: 'x' })).toBeNull();
     expect(options.possibleTypes).toEqual({ Event: ['IngestionCompletedEvent', 'IssueClosedEvent', 'IssueJunkClosedEvent', 'IssueOpenedEvent'] });
+  });
+
+  it('leaves out of production builds the keyless types whose () => null only stops a warning; one with an id or _id stays', async () => {
+    const model = SchemaModel.fromSDL(`
+      type Query { a: Plain b: Payload c: Underscore }
+      type Plain { id: ID! slug: String }
+      type Payload { ok: Boolean }
+      type Underscore { _id: ID! }
+    `);
+    // Keyed by slug: none of the three has it. Graphcache would key Plain by its id and Underscore by its _id.
+    const code = generateGraphcacheModule(model, { keyFields: ['slug'], schema: false });
+    const keysIn = async (environment: string) => {
+      const before = process.env.NODE_ENV;
+      process.env.NODE_ENV = environment;
+      try {
+        return Object.keys((await load(`${code}\n// ${environment}\n`)).keys!).sort();
+      } finally {
+        process.env.NODE_ENV = before;
+      }
+    };
+    expect(await keysIn('development')).toEqual(['Payload', 'Plain', 'Underscore']);
+    expect(await keysIn('production')).toEqual(['Plain', 'Underscore']);
+  });
+
+  it("follows the config's keys in both lists: a type given key fields has a key, one set to null with an id stays in production builds", async () => {
+    const model = SchemaModel.fromSDL(`
+      type Query { a: Repo b: Reaction c: Money d: Plain }
+      type Repo { id: ID! nameWithOwner: String! }
+      type Reaction { id: ID! content: String }
+      type Money { amount: Int }
+      type Plain { slug: String }
+    `);
+    const keys = { Repo: ['nameWithOwner'], Reaction: null, Money: null };
+    const code = generateGraphcacheModule(model, { keyFields: ['id'], keys, schema: false });
+    const keysIn = async (environment: string) => {
+      const before = process.env.NODE_ENV;
+      process.env.NODE_ENV = environment;
+      try {
+        return (await load(`${code}\n// ${environment}\n`)).keys!;
+      } finally {
+        process.env.NODE_ENV = before;
+      }
+    };
+    const development = await keysIn('development');
+    // Repo: its own key, not keyless. Reaction: set to null, and Graphcache would key it by its id.
+    expect(Object.keys(development).sort()).toEqual(['Money', 'Plain', 'Reaction', 'Repo']);
+    expect(development.Repo!({ id: '1', nameWithOwner: 'a/b' })).toBe('a/b');
+    expect(development.Reaction!({ id: '1' })).toBe(null);
+    expect(Object.keys(await keysIn('production')).sort()).toEqual(['Reaction', 'Repo']);
+    // With keyFields false only the types keys names, sorted into the same two lists.
+    const named = generateGraphcacheModule(model, { keyFields: [], keys, schema: false });
+    expect(named).toMatch(/const keyless = \[\n {2}'Reaction',\n\];/);
+    expect(named).toMatch(/const unkeyed = process\.env\.NODE_ENV !== 'production' \? \[\n {2}'Money',\n\] : \[\];/);
+    expect(named).not.toContain("'Plain'");
   });
 
   it('keys a type by the key fields nogql uses: one other field, several, _id', async () => {
@@ -209,5 +276,42 @@ describe('NOGQL1250', () => {
     expect(graphcacheVersionDiagnostic(installed('9.0.3'))).toBeUndefined();
     expect(graphcacheVersionDiagnostic(installed('8.0.9'))).toBeDefined();
     expect(graphcacheVersionDiagnostic(project({ 'package.json': '{}' }))).toBeUndefined();
+  });
+});
+
+describe('keys whose every field is an enum or a Boolean', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { issue: Issue, plan(tier: Tier!): Plan }
+    interface Reactable { id: ID!, reactionGroups: [ReactionGroup!] }
+    type Issue implements Reactable { id: ID!, reactionGroups: [ReactionGroup!] }
+    type Comment implements Reactable { id: ID!, reactionGroups: [ReactionGroup!] }
+    type ReactionGroup { content: ReactionContent!, viewerHasReacted: Boolean!, createdAt: String }
+    type Plan { tier: Tier!, price: Int }
+    type Seat { taken: Boolean!, row: Int! }
+    type Theater { seats: [Seat!]! }
+    enum ReactionContent { THUMBS_UP THUMBS_DOWN LAUGH HOORAY CONFUSED HEART ROCKET EYES }
+    enum Tier { FREE PRO }
+  `);
+
+  it('get a note each with how many objects the key tells apart, and the null to write', () => {
+    expect(finiteKeysNotes(schema, {
+      ReactionGroup: ['content'],
+      Plan: ['tier'],
+      Seat: ['taken'],
+    })).toEqual([
+      'Plan is keyed by tier alone, an enum of 2 values: the cache can hold at most 2 Plan objects. If there is one per object that holds it, ' +
+        'set keys: { Plan: null }.',
+      'ReactionGroup is keyed by content alone, an enum of 8 values: the cache can hold at most 8 ReactionGroup objects. If there is one ' +
+        'per Reactable, set keys: { ReactionGroup: null }.',
+      'Seat is keyed by taken alone, a Boolean: the cache can hold at most 2 Seat objects. If there is one per Theater, set keys: { Seat: null }.',
+    ]);
+    expect(finiteKeysNotes(schema, { ReactionGroup: ['content', 'viewerHasReacted'] })).toEqual([
+      'ReactionGroup is keyed by content and viewerHasReacted, an enum of 8 values and a Boolean: the cache can hold at most 16 ReactionGroup ' +
+        'objects. If there is one per Reactable, set keys: { ReactionGroup: null }.',
+    ]);
+  });
+
+  it('say nothing of a key with any other field, of null, or of no entry', () => {
+    expect(finiteKeysNotes(schema, { ReactionGroup: ['content', 'createdAt'], Seat: ['taken', 'row'], Plan: null })).toEqual([]);
   });
 });

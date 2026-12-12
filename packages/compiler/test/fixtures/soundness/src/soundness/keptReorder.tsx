@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { startQuery } from '../graphql';
 
-// A reorderable list kept in state: one diagnostic, at useState(...), for its reads and its setter.
+// A reorderable list kept in state, set from itself in this component only: it compiles.
 export function Reorder() {
   const [order, setOrder] = useState(startQuery().todos({ limit: 3 }));
   return (

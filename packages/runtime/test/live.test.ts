@@ -1408,9 +1408,9 @@ describe('a response requested before a mutation settled', () => {
 /**
  * Two edits of one object, the second answered first: once both have answered, the
  * live query shows the server's last word and no overlay is left. With a refetch that is
- * what the server holds; with `refetch: false`, the answer that arrived last (the client
- * cannot see the order the server ran them in). urql's document cache never has a
- * result: there, with nothing refetched, the last word's overlay stays while it is shown.
+ * what the server holds; with `refetch: false` nothing tells the order the server ran them
+ * in, and the second edit's value stays (its overlay, while it is shown): the first edit's
+ * late answer does not show over it.
  */
 describe('api.live(): two overlapping edits answered in reverse', () => {
   const definition: CompiledDefinition = {
@@ -1483,9 +1483,9 @@ describe('api.live(): two overlapping edits answered in reverse', () => {
         replies[0]!.release();
         await pending[0];
         expect(serverValue).toBe(runOnReply);
-        // Without a refetch, the answer that arrived last: the first edit's.
-        const last = refetchOption === false ? true : serverValue;
-        const overlays = refetchOption === false && cacheName === 'document cache' ? 1 : 0;
+        // Without a refetch, the last edit's value: the second's.
+        const last = refetchOption === false ? false : serverValue;
+        const overlays = refetchOption === false ? 1 : 0;
         await until(() => expect({ shown: shown(), overlays: overlayCount(client) }).toEqual({ shown: last, overlays }));
       } finally {
         for (const reply of replies) reply.release();

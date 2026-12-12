@@ -1,0 +1,179 @@
+/**
+ * What grows with the schema instead of with what the app reads, held down on a schema of GitHub's
+ * size and shape (`big-schema.ts`): the work of a compiler start and a check (schema builds and
+ * generations of the module, counted), and the bytes of the document and artifact of four small
+ * operations at its abstract positions.
+ */
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Compiler, resolveConfig, staleGeneratedFiles, type ResolvedConfig } from '../src/index.ts';
+import { codegenWork } from '../src/generated-record.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { bigSchema } from './big-schema.ts';
+
+const schema = bigSchema();
+
+const SHAPES = `import { startMutation, startQuery } from './graphql';
+
+// A Node position, read by __typename.
+export function nodeTitle(id: string) {
+  const node = startQuery().node({ id });
+  return node?.__typename === 'Issue' ? node.title : node?.id;
+}
+
+// A union of 40 Node types, read by __typename.
+export function timeline(number: number) {
+  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.__typename);
+}
+
+// A mutation whose payload returns the Node it acted on.
+export function act() {
+  const mutation = startMutation();
+  return async (subjectId: string) => (await mutation.${schema.mutation}({ input: { subjectId, body: 'b' } }))?.subject?.id;
+}
+
+// An interface below each of the union's 40 types, in a list: a shape per member of each.
+export function timelineActors(number: number) {
+  return startQuery().issue({ number })?.timelineItems({ first: 20 }).nodes?.map((item) => item?.actor?.login);
+}
+`;
+
+let root: string;
+let config: ResolvedConfig;
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-big-schema-')));
+  // Where a start keeps its record of what it generated (node_modules/.cache/nogql).
+  mkdirSync(join(root, 'node_modules'));
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'schema.graphql'), schema.sdl);
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [] },
+    include: ['src'],
+  }));
+  writeFileSync(join(root, 'src', 'shapes.ts'), SHAPES);
+  config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' });
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+/** The work counted while `run` runs. */
+async function counted<T>(run: () => T | Promise<T>): Promise<{ result: T; schemaBuilds: number; generations: number }> {
+  const before = { ...codegenWork };
+  const result = await run();
+  return { result, schemaBuilds: codegenWork.schemaBuilds - before.schemaBuilds, generations: codegenWork.generations - before.generations };
+}
+
+describe('a schema of GitHub’s size', () => {
+  it('has GitHub’s number of types', () => {
+    expect(schema.types).toBeGreaterThan(1500);
+  });
+
+  it('a start builds the schema once and generates the module only when what it is made from, or the file, changed; a check does neither', async () => {
+    const first = await counted(() => Compiler.create(config));
+    expect([first.schemaBuilds, first.generations]).toEqual([1, 1]);
+    const checked = await counted(() => first.result.check());
+    expect([checked.schemaBuilds, checked.generations]).toEqual([0, 0]);
+    expect(checked.result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+    first.result.close();
+
+    // The same schema, options and codegen, and the file as it was written: nothing to generate.
+    const again = await counted(() => Compiler.create(config));
+    expect([again.schemaBuilds, again.generations]).toEqual([1, 0]);
+    again.result.close();
+
+    // A module edited by hand is generated again at the next start, and `nogql codegen --check` always compares in full.
+    const written = readFileSync(config.output, 'utf8');
+    appendFileSync(config.output, '\nexport const edited = 1;\n');
+    expect(staleGeneratedFiles(config)).toEqual([config.output]);
+    const edited = await counted(() => Compiler.create(config));
+    expect([edited.schemaBuilds, edited.generations]).toEqual([1, 1]);
+    expect(readFileSync(config.output, 'utf8')).toBe(written);
+    edited.result.close();
+
+    // Another schema is another module. Writing its record drops the record of a module that is gone.
+    const records = join(root, 'node_modules', '.cache', 'nogql');
+    writeFileSync(join(records, 'gone.json'), JSON.stringify({ inputs: 'x', files: { [join(root, 'gone', 'graphql.ts')]: 'x' } }));
+    appendFileSync(join(root, 'schema.graphql'), '\ntype Extra {\n  name: String\n}\n');
+    const changed = await counted(() => Compiler.create(config));
+    expect([changed.schemaBuilds, changed.generations]).toEqual([1, 1]);
+    expect(readFileSync(config.output, 'utf8')).toContain('export interface Extra');
+    expect(readdirSync(records)).toHaveLength(1);
+    expect(existsSync(join(records, 'gone.json'))).toBe(false);
+    changed.result.close();
+    writeFileSync(join(root, 'schema.graphql'), schema.sdl);
+  }, compileLimit(8));
+
+  it('the document and artifact of an operation at an abstract position, and the module\'s lists of types, stay within their budget', async () => {
+    const compiler = await Compiler.create(config);
+    try {
+      const code = compiler.transform(join(root, 'src', 'shapes.ts'))!.code ?? '';
+      const declared = declarationsIn(code);
+      // The artifact: its declaration, compact or not; the document: in its first object.
+      const artifacts = Object.fromEntries([...declared].filter(([name]) => name.startsWith('$nogql_')).map(([name, text]) => {
+        const object = text.slice(text.indexOf('{'));
+        return [name.slice('$nogql_'.length), { artifact: text.length, document: (JSON.parse(object.slice(0, closing(object) + 1)) as { document: string }).document.length }];
+      }));
+      expect(Object.keys(artifacts).sort()).toEqual([`shapes_act_${schema.mutation}Mutation`, 'shapes_nodeTitleQuery', 'shapes_timelineActorsQuery', 'shapes_timelineQuery'].sort());
+      // Bytes today, a ceiling: they may only go down.
+      const over = Object.entries(BUDGET).flatMap(([name, budget]) => {
+        const measured = artifacts[name === 'mutation' ? `shapes_act_${schema.mutation}Mutation` : `shapes_${name}Query`]!;
+        return (['artifact', 'document'] as const).filter((part) => measured[part] > budget[part]).map((part) => `${name} ${part}: ${measured[part]} B, budget ${budget[part]} B`);
+      });
+      const lists = declared.get('$nogqlTypes')?.length ?? 0;
+      if (lists > LISTS_BUDGET) over.push(`lists: ${lists} B, budget ${LISTS_BUDGET} B`);
+      expect(over).toEqual([]);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(8));
+});
+
+/** The end of the object, array or call that starts `text`: the index of its closing character. */
+function closing(text: string): number {
+  let depth = 0;
+  let quoted = false;
+  for (let end = 0; end < text.length; end++) {
+    const char = text[end]!;
+    if (quoted) {
+      if (char === '\\') end++;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if ('{[('.includes(char)) depth++;
+    else if ('}])'.includes(char) && --depth === 0) return end;
+  }
+  return text.length - 1;
+}
+
+/** Each declaration compiled code adds (artifacts, compact or not, and the module's lists of types), by name, as its text. */
+function declarationsIn(code: string): Map<string, string> {
+  return new Map([...code.matchAll(/const (\$nogql\w*) = /g)].map((match) => {
+    const start = match.index + match[0].length;
+    const value = code.slice(start);
+    // A compact artifact is a call: its value ends where the call's parentheses close.
+    const open = value.search(/[{[(]/);
+    return [match[1]!, code.slice(match.index, start + open + closing(value.slice(open)) + 1)] as const;
+  }));
+}
+
+/**
+ * Bytes as compiled today, as ceilings. The Node position read by `__typename` selects
+ * `__typename id` once for every Node type (its document wrote them again for each of the 300
+ * types: 19,618 B, 154 B now; the artifact 21,127 B, 443 B). The union selects
+ * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
+ * artifacts are compact: each entry once for the types that share it, the names of the types in
+ * the module's lists, and in `nullable` each shape of an interface's members once for the members
+ * that share it (`timelineActors`: 26,047 B as it is, 732 B by type, 346 B with the members'
+ * shapes grouped too). Its document selects `actor` in each of the 40 types: no interface they
+ * share has the field. The mutation selects what the other queries read on the types it returns,
+ * `actor { login }` included.
+ */
+const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> = {
+  nodeTitle: { artifact: 443, document: 154 },
+  timeline: { artifact: 756, document: 299 },
+  timelineActors: { artifact: 11549, document: 9582 },
+  mutation: { artifact: 1602, document: 1019 },
+};
+
+/** The module's lists of types (`$nogqlTypes`), which its compact artifacts point at. */
+const LISTS_BUDGET = 8445;
