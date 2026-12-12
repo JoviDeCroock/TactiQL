@@ -2759,7 +2759,7 @@ const sentFirstPart = async (server: Server, operation: string, payloads = 1) =>
  */
 async function backAndForward(server: Server, browser: Browser): Promise<void> {
   const seen: Record<string, string> = {};
-  const expected: Record<string, string> = {};
+  const expected: Record<string, unknown> = {};
   for (const later of LATER_PAGES) {
     // The Suspense boundary's fallback of the client components' pages (client-loading, browser-loading).
     const ids = [later.title, later.pending, later.comments, ...(later.title === 'title' ? [] : [later.title.replace('title', 'loading')])];
@@ -2768,8 +2768,12 @@ async function backAndForward(server: Server, browser: Browser): Promise<void> {
       const browserAsks = later.by === 'html';
       // The browser's own response (asked after the navigation) ended with its last reader: back, the
       // first part the cache kept shows with the part pending while the browser asks once more.
+      // Released while away, the new response's part is not held: it may be in before the page is read.
+      const asked = `asked: server ${later.operation} ${later.operation}, browser ${later.operation} ${later.operation}`;
       expected[key] = browserAsks
-        ? `left: ${later.title},${later.pending}; back: ${later.title},${later.pending}; then ${later.title},${later.comments}; asked: server ${later.operation} ${later.operation}, browser ${later.operation} ${later.operation}`
+        ? away === 'held'
+          ? `left: ${later.title},${later.pending}; back: ${later.title},${later.pending}; then ${later.title},${later.comments}; ${asked}`
+          : expect.stringMatching(new RegExp(`^left: ${later.title},${later.pending}; back: (${later.title},${later.pending}; then )?${later.title},${later.comments}; ${asked}$`))
         : `left: ${later.title},${later.pending}; back: ${away === 'held' ? `${later.title},${later.pending}; then ` : ''}${later.title},${later.comments}; asked: server ${later.operation}, browser nothing`;
       const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, later.link)));
       await clear(server);
