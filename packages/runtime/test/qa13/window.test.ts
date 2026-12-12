@@ -219,6 +219,24 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     }
   });
 
+  // The page's reader left (a navigation) before the page loaded without the rest: nothing
+  // shows the first part, so nothing is asked for it; a reader that shows it again asks.
+  it('the reader gone, and the page loads without the rest: nothing is asked while nothing reads the query; a reader back asks once and the part shows', async () => {
+    const { server, container, show, loaded } = await hydrateShell();
+    await show(undefined);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await loaded();
+      await quiet();
+      expect(sentTo(server)).toEqual([]);
+      await show('t1');
+      await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+      expect(sentTo(server).map((request) => request.split(' ')[0])).toEqual(['TodoPageQuery']);
+    } finally {
+      said.mockRestore();
+    }
+  });
+
   it('the browser\'s own response, its reader gone before the part and back: the first part the cache kept shows with its <Later> pending, never the Suspense fallback, also when the new first part replaces it; the query is asked once more, and its part shows', async () => {
     newPage();
     pageState.ready = 'complete';

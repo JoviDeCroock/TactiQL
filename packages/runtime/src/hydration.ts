@@ -1131,6 +1131,9 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
     // The network answered it complete since (a refetch, a poll in the window): its readers show
     // the part, nothing is pending, and nothing is asked or said.
     if (hydration.completed.has(operation.key)) return;
+    // Nothing reads it (its page is gone): nothing shows the first part, and nothing is asked.
+    // No rest is coming for it now: a reader that shows it again asks (see parts.ts `partsMissing`).
+    if (!hydration.running.has(operation.key)) return;
     if (process.env.NODE_ENV !== 'production') {
       console.error(
         `tactiql: the server sent the first part of ${getOperationName(operation.query) ?? 'a query'} (its api has stream: true), and the page ` +
