@@ -202,6 +202,11 @@ declare module 'ramda' {
   export function pick<U, Keys extends keyof U>(names: readonly Keys[], obj: U): Pick<U, Keys>;
   type Assign<L, R> = { [K in keyof L | keyof R]: K extends keyof R ? R[K] : K extends keyof L ? L[K] : never };
   export function mergeRight<L extends object, R extends object>(l: L, r: R): Assign<L, R>;
+  export function pluck<
+    K extends keyof U,
+    U extends C[keyof C extends string ? keyof C : number],
+    C extends { [k: string]: Record<string, any> } | ReadonlyArray<Record<string, any> | readonly any[]>,
+  >(prop: K, collection: C): keyof C extends string ? { [CK in keyof C]: C[CK] extends Record<K, any> ? C[CK][K] : never } : Array<U[K]>;
 }
 declare module 'remeda' {
   type Merge<T, S> = Omit<T, keyof S> & S;

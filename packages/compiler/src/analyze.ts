@@ -27657,10 +27657,33 @@ export class ModuleAnalysis {
     };
     collect(this.checker.getReturnTypeOfSignature(declared), 0);
     for (let index = 0; index < declared.parameters.length; index++) collect(this.facts.parameterType(declared, index), 0);
-    for (let round = 0; round < 2; round++) {
+    // And those constrained to an item of one (`U extends C[keyof C]` of ramda's `pluck<K extends keyof U, U, C>(prop: K,
+    // collection: C)`), or to one itself: a key of `U` is a key of the data's items.
+    const declaredParameters = new Map<number, Sync.TypeParameter>();
+    const gather = (type: Sync.Type | undefined, depth: number): void => {
+      if (!type || depth > 6) return;
+      if (type.isTypeParameter()) {
+        if (declaredParameters.has(type.id)) return;
+        if (parameters.includes(type.id)) declaredParameters.set(type.id, type);
+        gather(type.getConstraint(), depth + 1);
+      } else if (type.isIndexType()) gather(type.getTarget(), depth + 1);
+      else if (type.isIndexedAccessType()) {
+        gather(type.getObjectType(), depth + 1);
+        gather(type.getIndexType(), depth + 1);
+      } else if (type.flags & this.host.backend.sync.TypeFlags.UnionOrIntersection) {
+        for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) gather(member, depth + 1);
+      }
+    };
+    for (let index = 0; index < declared.parameters.length; index++) gather(this.facts.parameterType(declared, index), 0);
+    for (let round = 0; round < 3; round++) {
       for (const args of aliased) {
         if (!args.some((arg) => tied.has(arg.id))) continue;
         for (const arg of args) if (parameters.includes(arg.id)) tied.add(arg.id);
+      }
+      for (const [id, parameter] of declaredParameters) {
+        const constraint = parameter.getConstraint();
+        if (!constraint || tied.has(id)) continue;
+        if (tied.has(constraint.id) || (constraint.isIndexedAccessType() && tied.has(constraint.getObjectType().id))) tied.add(id);
       }
     }
     // Each field path a key names, with the argument of the call that names it: the read is recorded there, so `why` and

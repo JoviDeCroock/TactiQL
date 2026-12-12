@@ -3222,6 +3222,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(['MergeRight', 'Merge', 'MergeLater', 'SetField'].filter((fn) => !/\btext\b/.test(docs[`libraryCopies_${fn}Query`] ?? ''))).toEqual([]);
   });
 
+  it('selects a key a library names through a type parameter constrained to an item of the data (ramda pluck, library sweep R3)', () => {
+    // Was: `pluck('text', todos)` selected no text and said nothing.
+    expect(errors('libraryTied.ts')).toEqual([]);
+    expect(documents('libraryTied.ts').libraryTied_PluckQuery).toMatch(/\btext\b/);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';
