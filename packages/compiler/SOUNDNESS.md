@@ -635,6 +635,13 @@ every change. What each tool needed the mark for:
   - a client component's fragment checked again under `serverComponents`;
   - the artifacts of a module's operations.
 
+  A new writer must record the module it names (`Analysis.namesWritten`).
+  `test/namesInCode.test.ts` holds this rule. It compiles the soundness, later and Next projects
+  with `verify` on and finds, in every output, each operation, fragment and part name any analysis
+  gave. Each name's module must be listed in that output's `namesInCode`. Dropping any one
+  writer's record fails it, except the `<Later>` label's: there the same module also has a checked
+  read naming it, so only dropping both fails it.
+
   A module with such names is marked. Without the mark, webpack and Rspack kept a checked read's
   old name when the file went (`packages/unplugin/test/webpack.test.ts`; the full matrix found it
   on four modules of the soundness fixture). A module with operations is held three ways: by its
