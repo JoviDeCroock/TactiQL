@@ -199,3 +199,10 @@ type Mutation {
   createLabel(input: CreateLabelInput!): CreateLabelPayload
   removeLabelsFromLabelable(input: RemoveLabelsFromLabelableInput!): RemoveLabelsFromLabelablePayload
 }
+
+# Not GitHub's (its public schema has no subscriptions): a label put on or taken off a labelable,
+# for the events' insert and remove: { from } on a connection.
+type Subscription {
+  labelAdded(labelable: ID!): Label!
+  labelRemoved(labelable: ID!): Label!
+}

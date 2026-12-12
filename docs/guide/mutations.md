@@ -431,6 +431,20 @@ export function TodoLines({ limit }: { limit: number }) {
 }
 ```
 
+Where no query data is at hand (an id from the route), name the object by its typename and key
+fields. The generated types take each type's key fields here, so a field that is not one is a
+type error:
+
+```tsx
+// src/DeleteTodo.tsx
+import { startMutation } from './graphql';
+
+export function DeleteTodo({ id }: { id: string }) {
+  const mutation = startMutation();
+  return <button onClick={() => mutation.deleteTodo({ id }, { remove: { __typename: 'Todo', id } })}>Delete</button>;
+}
+```
+
 - `remove: todo` (an object read from query data, `{ __typename: 'Todo', id }`, or an
   array of them) hides that object from every list of every mounted query and feed
   while the mutation runs, and until those lists have data from after it; it is taken
@@ -468,8 +482,13 @@ export function TodoLines({ limit }: { limit: number }) {
   back with `?? []`), a member of what it returns (`into: data.messages`), or
   `into: current.data.value!`. The runtime finds where it shows, so the new item shows there
   (and, when the list's object has key fields, in the other lists of that object's field read
-  with the same arguments). A list made in the code (`feed.pages.flatMap(...)`, a filtered
-  copy, a `?? []` written at the call) is in no query: NOGQL1127.
+  with the same arguments). A `const` that holds the read is the read: `into: labels` where
+  `const labels = issue.labels({ first: 10 })?.nodes ?? []`, or `nodes` of
+  `const { nodes } = issue.labels({ first: 10 }) ?? { nodes: [] }`, when the object it is
+  read on is a name and its arguments are literals or constants. A `let`, a parameter, or a
+  read on anything else is refused, naming its declaration (NOGQL1127): write the read at
+  `into`. A list made in the code (`feed.pages.flatMap(...)`, a filtered copy, a `?? []`
+  written at the call) is in no query: NOGQL1127.
   A feed is followed to its `startPages()` wherever it comes from: the same module, a
   hook that returns it, a prop it is handed down as (through every component that renders
   the one inserting), a context it is provided through (to every provider); where it cannot
@@ -516,7 +535,8 @@ export function TodoLines({ limit }: { limit: number }) {
   says where the server's list has the object when it is elsewhere (a filter, another
   order): leave `refetch: false` out there. The list is asked anyway where nothing can take
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
-  count: NOGQL1360, a warning), and where an insert `at: 'end'` goes into a list its
+  count: NOGQL1360, a warning; an object read from a query as the value, like a label the
+  repository has, is the server's already and needs none), and where an insert `at: 'end'` goes into a list its
   `first` bounds that shows all of it (its next answer would not have the row). An insert
   at the end of a `{ previous }` feed asks nothing again without it
   ([pagination](pagination.md#a-list-read-from-its-end--previous-)). `nogql print` says which
@@ -585,8 +605,12 @@ export function IssueLabels({ number }: { number: number }) {
   it and it is set, else the empty string. Where a page reads the count or the cursors
   beside the rows, the list is asked again once the mutation succeeds, whatever `refetch`
   says (with `refetch: false`, NOGQL1363 says so). An edge field other than `node` and
-  `cursor` (GitHub's `StargazerEdge.starredAt`) has no value in an insert: it is refused
-  (NOGQL1129); leave `insert` out and the list is asked again.
+  `cursor` (GitHub's `StargazerEdge.starredAt`) is given with the insert:
+  `insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer, edge: { starredAt: new Date().toISOString() } }`.
+  `edge` is an object literal with every field of the edge's own that a page reads on the
+  list's edges (one it lacks is NOGQL1129, naming it and where it is read); `node` is the
+  value and `cursor` the neighbour's, so neither goes in it. Without `edge`, such a field is
+  refused (NOGQL1129): give it, or leave `insert` out and the list is asked again.
 - A feed inserts at the start of its first page, and at the end of its last page only once
   every page of the list is loaded: while `hasMore` is true, `at: 'end'` shows nothing, and
   the item appears when its page loads. That is judged on the feed the mutation named, or
@@ -645,6 +669,14 @@ export function LiveComments({ todo }: { todo: Todo }) {
   of a comment this page posted itself shows once once the mutation's result is in (an event
   that comes before that result shows beside the posted row until then), and an event of a
   row on screen patches it where it is.
+- An event writes the row and nothing else of the list: into a connection's `nodes` the object,
+  into its `edges` an edge with it as its node (and the cursor of its neighbour). The
+  connection's `totalCount` (any field of its own but its lists), its `pageInfo` and the edge's
+  own fields stay as the server last gave them, and an event asks nothing, so a page that shows
+  the count beside the rows shows the count from before the events until the list is next
+  asked. That is NOGQL1364, a warning that names the field: refetch the list on each event
+  (`refetch: ['Label']`, the type of its rows), or read the count where no list the events
+  change shows it.
 - An event at the end of a list its `first` bounds that shows all of it is not shown (the
   server's list would not have it either), and development says so once: a list that grows
   as events come is a [`{ previous }` feed](pagination.md#a-list-read-from-its-end--previous-),

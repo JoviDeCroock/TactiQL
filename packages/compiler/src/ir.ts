@@ -450,6 +450,8 @@ export interface OperationIR {
   patchWrites?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`), and whether it inserts into a list. */
   refetch?: RefetchOption | undefined;
+  /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (NOGQL1364). */
+  eventRefetch?: RefetchOption | undefined;
   insertCall?: boolean | undefined;
   /** A mutation call's `remove`: the types of the objects it removes (a query that holds one is asked again). */
   removeCall?: readonly string[] | undefined;
@@ -550,6 +552,14 @@ export interface InsertCheck {
   first?: number | true | undefined;
   /** The value as written: one object, or one per arm of a conditional. */
   readonly values: readonly WrittenObject[];
+  /**
+   * Every arm of the value is query data (`value: label`): an object the server has already, so
+   * no result has to take its place, and `refetch: false` holds whatever the mutation returns.
+   * The runtime is told so by `existing: true` beside the value.
+   */
+  readonly existing?: true | undefined;
+  /** `insert.edge` as written (`{ starredAt: now }`): the edge fields it gives, checked against those the list's edges are read with. */
+  readonly edge?: { readonly fields: readonly string[]; readonly text: string } | undefined;
   /**
    * `insert` of a subscription: each event's object goes into the list, so the subscription
    * selects what the list's items read of it. `field`: the payload's field that is the object,

@@ -233,10 +233,11 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
 /**
  * Options of a compiled mutation call: the last argument of `mutation.field(...)`.
  * `Optimistic` is what the field's result type takes as an optimistic value, `Typename`
- * the schema's object type names, `Patch` the objects `patch` takes; the generated module
+ * the schema's object type names, `Patch` the objects `patch` takes, `Ref` what `remove` takes
+ * (an object of a type, as query data or its typename and key fields); the generated module
  * fills them in per mutation field.
  */
-export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never> {
+export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never, Ref extends EntityRef<Typename> = EntityRef<Typename>> {
   context?: Partial<OperationContext>;
   /**
    * Values to show while the mutation runs, as an object literal written in the call,
@@ -268,7 +269,7 @@ export interface MutationOptions<Optimistic = never, Typename extends string = s
    * queries have data from after it: query data, or `{ __typename, id }`. Taken back on
    * failure. `{ from: feed, value }` hides them from that feed only (what `startPages()` returned).
    */
-  remove?: EntityRef<Typename> | readonly EntityRef<Typename>[] | RemoveFrom<Typename>;
+  remove?: Ref | readonly Ref[] | RemoveFrom<Typename, Ref>;
   /** An object to show in one list while the mutation runs, until that list is refetched. */
   insert?: Insert;
 }
@@ -283,7 +284,11 @@ export function temporaryId(): string {
   return `${TEMPORARY_KEY}${++temporaryIds}`;
 }
 
-/** An object of the schema, as `remove` takes it: query data, or its typename and key fields. */
+/**
+ * An object of the schema, as `remove` takes it: query data, or its typename and key fields.
+ * The generated module adds each type's key fields (`{ __typename: 'Todo', id }`), so a
+ * literal that names a field the type's key does not have is an error.
+ */
 export interface EntityRef<Typename extends string = string> {
   readonly __typename: Typename;
 }
@@ -304,10 +309,10 @@ export type ListRead =
 export type FeedRead = { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
 
 /** `remove: { from, value }`: objects hidden from one list only (a list read from query data, or a feed), by their key fields. */
-export interface RemoveFrom<Typename extends string = string> {
+export interface RemoveFrom<Typename extends string = string, Ref extends EntityRef<Typename> = EntityRef<Typename>> {
   /** The list as the page reads it (`issue.labels({ first: 10 })?.nodes`), or what `startPages()` returned. */
   from: ListRead | FeedRead;
-  value: EntityRef<Typename> | readonly EntityRef<Typename>[];
+  value: Ref | readonly Ref[];
 }
 
 /** What `insert` takes: the list, as it is read from query data, the object to show and where. */
@@ -324,6 +329,12 @@ export interface Insert {
    * `temporaryId()` for its key, or query data of the row's type (an existing label).
    */
   value: object;
+  /**
+   * Into a connection whose edges have fields of their own (GitHub's `StargazerEdge.starredAt`):
+   * those fields, `{ starredAt: new Date().toISOString() }`, every one a page reads on the
+   * list's edges. The edge's `node` is `value`, its `cursor` its neighbour's.
+   */
+  edge?: Record<string, unknown>;
   /**
    * `start` (the default) or `end` of the list. A feed shows it only where its end is loaded:
    * `end` on a feed with more pages to load shows nothing until they are; on a `{ previous }`
@@ -351,7 +362,7 @@ export interface SubscriptionOptions<Typename extends string = string> {
    * one of the list's type in a payload; the compiler makes the subscription select what the
    * list's rows read.
    */
-  insert?: Omit<Insert, 'value'>;
+  insert?: Omit<Insert, 'value' | 'edge'>;
   /**
    * Each event takes an object out of every list on screen (`true`: the event's object, or
    * the keyed one of its payload), the object of this type the event's ID names (`'Reply'`),

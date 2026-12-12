@@ -118,6 +118,7 @@ export const codes = {
   eventRead: 'NOGQL1361',
   eventObject: 'NOGQL1362',
   insertCounted: 'NOGQL1363',
+  eventCounted: 'NOGQL1364',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -2285,7 +2286,7 @@ const entries = {
         id: 'feed',
         when: 'remove.from is not a list read from query data, nor a feed of startPages()',
         title: "Hide the object from every list, or name the list where it is read",
-        before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos, value: todo } })",
+        before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos.filter((each) => each.done), value: todo } })",
         after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
       {
@@ -2472,10 +2473,10 @@ const entries = {
       },
       {
         id: 'edge',
-        when: "The page reads a field of the connection's edges that insert has no value for",
-        title: "Leave insert out: the list is asked again once the mutation succeeds",
-        before: "mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } }, { insert: { into: group.reactors({ first: 5 })?.edges, value: viewer } })",
-        after: "mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } })",
+        when: "The page reads a field of the connection's edges of their own (starredAt), which the value does not have",
+        title: "Give the edge's own fields with insert.edge (node is the value, cursor the neighbour's), or leave insert out",
+        before: "mutation.addStar({ input: { starrableId: repository.id } }, { insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer } })",
+        after: "mutation.addStar({ input: { starrableId: repository.id } }, { insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer, edge: { starredAt: new Date().toISOString() } } })",
       },
     ],
   },
@@ -2552,7 +2553,8 @@ const entries = {
       'and the row stays where insert.at put it until the list is next asked. That object is what the mutation\'s field returns, ' +
       'or a field of it that is not a list (a payload\'s todo). A mutation that returns none of the list\'s type (a Boolean, a ' +
       'count, a list of them) leaves nothing to put there, and a row that would stay as the optimistic value wrote it, with its ' +
-      'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so.',
+      'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so. ' +
+      'A value that is query data (value: label, an object read from a query) is the server\'s object already and needs none: no warning.',
     recipes: [
       {
         id: 'return-object',
@@ -2665,6 +2667,33 @@ const entries = {
         title: 'Leave refetch: false out: the list is asked once the mutation succeeds',
         before: "mutation.addLabelsToLabelable({ input: { labelableId: issue.id, labelIds: [label.id] } }, { insert: { into: issue.labels({ first: 10 }), value: label }, refetch: false })",
         after: "mutation.addLabelsToLabelable({ input: { labelableId: issue.id, labelIds: [label.id] } }, { insert: { into: issue.labels({ first: 10 }), value: label } })",
+      },
+    ],
+  },
+  NOGQL1364: {
+    title: 'A subscription inserts into or removes from a connection whose count or cursors a page reads, and asks nothing (warning)',
+    topic: 'mutations',
+    rule: 'Refetch the list on each event, or read the count where no list the events change shows it',
+    explanation:
+      'A subscription\'s event goes into a list, or out of it, as the server\'s, and asks nothing again. What else the row changes ' +
+      'is the server\'s to say: the connection\'s `totalCount` (any field of its own but its lists and `pageInfo`) and the row\'s ' +
+      'cursor. A mutation\'s list is asked again for them once it succeeds (NOGQL1363); an event has no request to do it, so a page ' +
+      'that reads one of them beside the rows shows the count from before the events, and the neighbour\'s cursor, until the ' +
+      'list is next asked (a refetch, a poll, new variables). This warning names the field and the page.',
+    recipes: [
+      {
+        id: 'refetch-each-event',
+        when: 'The count has to follow the events',
+        title: 'Refetch the list on each event: refetch with the type of its rows',
+        before: "subscription.labelAdded({ labelable: issue.id }, { insert: { into: issue.labels({ first: 20 })?.nodes, at: 'end' } })",
+        after: "subscription.labelAdded({ labelable: issue.id }, { insert: { into: issue.labels({ first: 20 })?.nodes, at: 'end' }, refetch: ['Label'] })",
+      },
+      {
+        id: 'count-elsewhere',
+        when: 'The count can be read where no list the events change shows it',
+        title: 'Read the count on a list the events do not change',
+        before: "<p>{issue.labels({ first: 20 })?.totalCount} labels</p>",
+        after: "<p>{issue.labelCount} labels</p>",
       },
     ],
   },

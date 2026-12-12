@@ -238,7 +238,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     const list = isListType(getNullableType(def.type));
     const value = isCompositeType(named) ? (list ? undefined : optimisticType(named.name)) : typedPatch();
     typedPatches = true;
-    const params = executorParams(def, [`options?: $MutationOptions<${value ?? 'never'}, $Typename, $Patch | readonly $Patch[]>`]);
+    const params = executorParams(def, [`options?: $MutationOptions<${value ?? 'never'}, $Typename, $Patch | readonly $Patch[], $Ref>`]);
     // A schema type may be called `Promise`; the global one is meant.
     return `${comment}  ${def.name}(${params}): globalThis.Promise<${output(def.type)}>;\n`;
   };
@@ -304,7 +304,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   optionTypes.push('Client as $Client');
   if (mutationType) {
     if (hooks) entries.push(`${START_MUTATION} as $${START_MUTATION}`);
-    optionTypes.push('MutationOptions as $MutationOptions');
+    optionTypes.push('MutationOptions as $MutationOptions', 'EntityRef as $EntityRef');
   }
   if (subscriptionType) {
     if (hooks) {
@@ -577,6 +577,19 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   if (mutationType || subscriptionType) {
     out += '\n/** The object types of the schema, as mutation and subscription options name them. */\n';
     out += `type $Typename = ${objectTypes.length ? objectTypes.map((name) => `'${name}'`).join(' | ') : 'never'};\n`;
+  }
+  if (mutationType) {
+    // A literal names the object by its key fields (`{ __typename: 'Todo', id }`): a field the
+    // type's key does not have is an error. Query data of any object type is an $EntityRef.
+    const refs = objectTypes.flatMap((name) => {
+      const type = model.schema.getType(name);
+      const keys = identityFields(model, options.keyFields ?? [], name, options.keys);
+      if (!isObjectType(type) || !keys.length) return [];
+      const fields = type.getFields();
+      return [`{ readonly __typename: '${name}'; ${keys.map((key) => `readonly ${key}: ${fields[key] ? output(fields[key].type) : 'unknown'}`).join('; ')} }`];
+    });
+    out += '\n/** What `remove` takes: query data, or an object\'s typename and key fields. */\n';
+    out += `type $Ref = $EntityRef<$Typename>${refs.map((ref) => `\n  | ${ref}`).join('')};\n`;
   }
 
   if (mutationType) {

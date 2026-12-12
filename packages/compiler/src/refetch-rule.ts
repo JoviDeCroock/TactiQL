@@ -61,6 +61,12 @@ export interface OpenPlace {
    * `''` for any other (of the root, with arguments, under an object without key fields).
    */
   readonly lists: Set<string>;
+  /**
+   * Each list of a keyed object it is in, by the holder's field whatever its arguments, a
+   * connection's `edges` and `nodes` by the connection's field (`Issue.labels`): where an
+   * insert or a remove names that list, for `nogql print` (the artifact carries `lists`).
+   */
+  readonly held: Set<string>;
   readonly from: Set<string>;
   readonly filtered: Set<string>;
 }
@@ -296,8 +302,11 @@ export function queryPlaces(
     return { anchored: false, filtered: `${definition.name}(${sorted(others.map((argument) => argument.name)).map((name) => `${name}:`).join('')})` };
   };
 
-  /** `listed`: an object without key fields in a list (a connection's edge): the keyed objects it links to are items of the list. */
-  const walk = (type: string, sets: readonly (SelectionSetNode | undefined)[], anchored: boolean, depth: number, listed = false) => {
+  /**
+   * `listed`: an object without key fields in a list (a connection's edge): the keyed objects it links to are items of the list.
+   * `via`: the field of the keyed object above the objects without key fields on the way here (`Issue.labels` down to a connection's edges).
+   */
+  const walk = (type: string, sets: readonly (SelectionSetNode | undefined)[], anchored: boolean, depth: number, listed = false, via?: string) => {
     // A selection is finite; a depth this large is a document nobody writes.
     if (depth > 64) return;
     const object = schema.type(type);
@@ -331,17 +340,19 @@ export function queryPlaces(
       for (const child of concrete(named.name)) {
         const childSets = nodes.map((node) => node.selectionSet);
         if (!keyed(child)) {
-          walk(child, childSets, false, depth + 1, list || (listed && !keyed(type)));
+          walk(child, childSets, false, depth + 1, list || (listed && !keyed(type)), keyed(type) && !atRoot ? `${type}.${name}` : via);
           continue;
         }
         const root = atRoot ? rootPlace(definition, nodes, child) : undefined;
         const childAnchored = root ? root.anchored : !!own && !list && !args.length;
         if (!childAnchored) {
           let place = open.get(child);
-          if (!place) open.set(child, (place = { list: false, lists: new Set(), from: new Set(), filtered: new Set() }));
+          if (!place) open.set(child, (place = { list: false, lists: new Set(), held: new Set(), from: new Set(), filtered: new Set() }));
           if (list || (listed && !keyed(type))) {
             place.list = true;
             place.lists.add(list && !atRoot && !args.length && keyed(type) ? `${type}.${name}` : '');
+            const holder = list && !atRoot && keyed(type) ? `${type}.${name}` : !keyed(type) ? via : undefined;
+            if (holder) place.held.add(holder);
           }
           else if (root?.filtered) place.filtered.add(root.filtered);
           else place.from.add(type);
@@ -832,6 +843,18 @@ const rootKeysOf = (() => {
 })();
 
 /**
+ * Whether a query can hold the list `list` of `type` (`Issue.labels`, `Issue | PullRequest.labels`
+ * for a field of several types): read without arguments, with them, or as a connection's edges or nodes.
+ */
+const holdsList = (places: QueryPlaces | undefined, type: string, list: string) => {
+  const place = places?.open.get(type);
+  if (!place) return false;
+  const dot = list.lastIndexOf('.');
+  const each = list.includes(' | ') ? list.slice(0, dot).split(' | ').map((parent) => `${parent}${list.slice(dot)}`) : [list];
+  return [list, ...each].some((one) => place.lists.has(one) || place.held.has(one));
+};
+
+/**
  * Why a query is asked again for a list the call inserts into, as the runtime asks it (`inserts
  * into Query.todos`): a root list where the query selects it with the same arguments; a list of
  * an object, or the feed, where the query can hold it (the data and the feed decide).
@@ -847,7 +870,7 @@ export function insertReasons(targets: readonly InsertTarget[], query: { readonl
     if (target.quiet !== undefined && target.full === undefined) continue;
     if (target.full !== undefined) {
       const bound = target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`;
-      const holds = target.key !== undefined ? !!query.document && rootKeysOf(query.document).has(target.key) : !!query.places?.open.get(target.type)?.lists.has(target.list);
+      const holds = target.key !== undefined ? !!query.document && rootKeysOf(query.document).has(target.key) : holdsList(query.places, target.type, target.list);
       if (holds) push(target, 'may', `inserts into ${target.list}`, `it shows ${bound}`);
       continue;
     }
@@ -863,7 +886,7 @@ export function insertReasons(targets: readonly InsertTarget[], query: { readonl
       } else if (target.feeds) {
         if (target.feeds.includes(query.name)) push(target, 'yes', 'inserts into the feed');
       } else if (query.pagedBy && query.typenames.includes(target.type)) push(target, 'may', 'inserts into the feed', 'it is the feed the call inserts into');
-    } else if (query.places?.open.get(target.type)?.lists.has(target.list)) {
+    } else if (holdsList(query.places, target.type, target.list)) {
       const parent = target.list.slice(0, target.list.lastIndexOf('.'));
       push(target, 'may', `inserts into ${target.list}`, `it holds the ${parent.includes(' | ') ? 'object' : parent} the call inserts into`);
     }
@@ -881,11 +904,10 @@ export function removeReasons(targets: readonly InsertTarget[], query: { readonl
   for (const target of targets) {
     if (counted && !target.asks) continue;
     const parent = target.list.slice(0, target.list.lastIndexOf('.'));
-    // A list of an object: where the query can hold that object and the type (places name a list read with arguments by no field).
+    // A list of an object: where the query can hold that list.
     const holds = target.key !== undefined
       ? !!query.document && rootKeysOf(query.document).has(target.key)
-      : target.type.split(' | ').some((type) => query.places?.open.get(type)?.lists.has(target.list) ||
-        (query.typenames.includes(type) && parent.split(' | ').some((each) => query.typenames.includes(each))));
+      : target.type.split(' | ').some((type) => holdsList(query.places, type, target.list));
     if (!holds) continue;
     const why = `${target.type} removed from ${target.list}${counted ? `: ${target.asks}` : ''}`;
     reasons.push(target.key !== undefined ? { asked: 'yes', why } : { asked: 'may', why: `${why} (when it holds the ${parent.includes(' | ') ? 'object' : parent} the call removes from)` });
