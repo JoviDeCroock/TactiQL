@@ -877,7 +877,7 @@ export function Retitle({ id }: { id: string }) {
 
   | The reader | is asked again | `cause.rule` |
   | --- | --- | --- |
-  | holds an object of the result and shows a field the result does not carry: a field with arguments, an object without keys, a list of them the result does not carry whole, a field of a type an interface or union in the result was not narrowed to, any field but the key when the result carries only the key (`addReaction { subject { id } }`) | once | `reads Issue.labels(…)`, `reads Issue.reactionGroups[]` |
+  | holds an object of the result and shows a field of it the cache cannot write from the result: any field the result does not carry, a link to an object with keys or a list of them too (the mutation may have moved the link or added to the list, and the cache writes only what the result carries), a list of objects with keys even when the result carries it (the cache writes its objects, not the list), a field with arguments, an object without keys, a list without keys the result does not carry whole, a field of a type an interface or union in the result was not narrowed to, any field but the key when the result carries only the key (`addReaction { subject { id } }`) | once | `reads Issue.comments[]`, `reads Issue.author`, `reads Issue.labels(…)`, `reads Issue.reactionGroups[]` |
   | has a root field that takes the key and another argument | once: it can stop matching | `openTicket(status:) may stop matching` |
   | is a feed (`startPages`) one of whose pages holds such an object | each loaded page, as above | as above |
   | holds what `remove` hides, or the list an `insert` names | as with the document cache | `Todo removed`, `inserts into Todo.comments` |
