@@ -63,6 +63,7 @@ import { toDocument, withTypenames, type OperationArtifact, type QueryErrorEntry
 import * as optimism from './optimistic.ts';
 import { createPages, sameParam, type PagesRun, type PagesView } from './pages.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
+import type { DirectiveValues } from './directives.ts';
 import { answerOnItsWay, because, becauseUnless, currentReason, readingNow } from './reasons.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 
@@ -1114,12 +1115,12 @@ function split(definition: CompiledDefinition, rest: readonly unknown[]): [arg: 
  * createClient(token.value) : null)`): an api that follows it (sign-in, sign-out, another
  * account). See `sessionApi`.
  */
-export function connect(client: Client | ConnectOptions): SignalsApi;
+export function connect(client: Client | ConnectOptions, given?: { readonly directives?: DirectiveValues }): SignalsApi;
 export function connect(client: ReadonlySignal<Client | null>): SessionApi;
-export function connect(client: Client | ConnectOptions | ReadonlySignal<Client | null>): SignalsApi | SessionApi;
-export function connect(client: Client | ConnectOptions | ReadonlySignal<Client | null>): SignalsApi | SessionApi {
+export function connect(client: Client | ConnectOptions | ReadonlySignal<Client | null>, given?: { readonly directives?: DirectiveValues }): SignalsApi | SessionApi;
+export function connect(client: Client | ConnectOptions | ReadonlySignal<Client | null>, given?: { readonly directives?: DirectiveValues }): SignalsApi | SessionApi {
   if (isSignal(client)) return sessionApi(client as ReadonlySignal<Client | null>);
-  const api = connectCore(client as Client | ConnectOptions) as Api & { live?: SignalsApi['live'] };
+  const api = connectCore(client as Client | ConnectOptions, given) as Api & { live?: SignalsApi['live'] };
   // Given options, the core made the client: the live queries run on that one.
   const made = api.client;
   api.live ??= ((definition: unknown, ...rest: unknown[]) => {

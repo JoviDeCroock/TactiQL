@@ -635,6 +635,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       directivesOption = ` & { directives${entries.some((each) => each.required) ? '' : '?'}: $Directives }`;
     }
     const connectOptions = `(typeof $${CONNECT} extends (client: infer O) => unknown ? Exclude<O, $Client${signals ? ' | $ReadonlySignal<$Client | null>' : ''}>${directivesOption} : never)`;
+    // A client the app made itself (a urql Provider's) is given the values with it.
+    const ownClient = directivesOption ? `  (client: $Client, options: { directives: $Directives }): ${API};\n` : '';
     if (signals) {
       out += '\n/**\n * What `connect(signal)` returns: the api of the client the signal holds now (`null`: signed out). Live\n';
       out += ' * queries and `watch` follow it; the other calls use the client current when called, and reject without one.\n */\n';
@@ -644,11 +646,15 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n';
       out += ' * Given a signal of the client (`computed(() => token.value ? makeClient(token.value) : null)`), it follows\n';
       out += ' * it: sign-in, sign-out, another account. Pass the signal itself, not its value, at module level.\n */\n';
-      out += `export const ${CONNECT}: {\n  (client: $ReadonlySignal<$Client | null>): ${SESSION_API};\n  (client: $Client | ${connectOptions}): ${API};\n} = $${CONNECT} as never;\n`;
+      out += `export const ${CONNECT}: {\n  (client: $ReadonlySignal<$Client | null>): ${SESSION_API};\n${ownClient}  (client: $Client | ${connectOptions}): ${API};\n} = $${CONNECT} as never;\n`;
     } else {
       out += '\n/**\n * Binds definitions and operations to a urql client; the same client gives the same object.\n';
-      out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n */\n';
-      out += `export const ${CONNECT}: (client: $Client | ${connectOptions}) => ${API} = $${CONNECT} as never;\n`;
+      out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n';
+      if (ownClient) out += ' * A client you made yourself sends the values of the operation directives given with it: `connect(client, { directives })`.\n';
+      out += ' */\n';
+      out += ownClient
+        ? `export const ${CONNECT}: {\n${ownClient}  (client: $Client | ${connectOptions}): ${API};\n} = $${CONNECT} as never;\n`
+        : `export const ${CONNECT}: (client: $Client | ${connectOptions}) => ${API} = $${CONNECT} as never;\n`;
     }
   }
 

@@ -135,6 +135,8 @@ describe('the config\'s operationDirectives', () => {
     expect(generatedFiles(config({ operationDirectives: { inContext: ['country'] } }))[0]!.code).toContain('Exclude<O, $Client> & { directives?: $Directives } : never)');
     // The api's type carries them, for <Hydrate api> to require `directives` (in the types only).
     expect(code).toContain("  readonly '~directives'?: $Directives;\n}\n");
+    // A client the app made itself is given them with it: connect(client, { directives }).
+    expect(code).toContain('  (client: $Client, options: { directives: $Directives }): $Api;\n');
     // mockClient(fixture, { directives }) takes the same values.
     const testing = generatedFiles(config()).find((file) => file.path.endsWith('.testing.ts'))!.code;
     expect(testing).toContain('$Directives } from \'./graphql.js\';\n');

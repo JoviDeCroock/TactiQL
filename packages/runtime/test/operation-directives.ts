@@ -102,7 +102,7 @@ export function server() {
 export const CONFIG = { operationDirectives: { inContext: ['country', 'language'] } };
 
 export type Exports = {
-  connect: (options: object) => any;
+  connect: (options: object, given?: { directives?: object }) => any;
   product: unknown;
   products: unknown;
   rename: (api: unknown, id: string, title: string) => Promise<unknown>;

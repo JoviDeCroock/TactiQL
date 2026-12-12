@@ -7,7 +7,7 @@
  */
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Client } from '@urql/core';
+import { cacheExchange, Client, fetchExchange } from '@urql/core';
 import { Window } from 'happy-dom';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { fingerprintsOf, type DirectiveValues } from '../src/directives.ts';
@@ -139,6 +139,20 @@ describe('operation directives: the client\'s values are sent with every operati
       warn.mockRestore();
       view.unmount();
     }
+  });
+
+  it('a client the app made itself: connect(client, { directives }) gives it the values, once', async () => {
+    const { sent, fetch } = server();
+    const own = new Client({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, exchanges: [cacheExchange, fetchExchange] });
+    const api = exports.connect(own, { directives: { inContext: { country: 'US' } } });
+    expect(await api.fetch(exports.product, 'p1')).toEqual({ title: 'Kettle', price: 'US 10' });
+    // The same client: the same api, the same values (again, or not said).
+    expect(exports.connect(own, { directives: { inContext: { country: 'US' } } })).toBe(api);
+    expect(exports.connect(own)).toBe(api);
+    expect(() => exports.connect(own, { directives: { inContext: { country: 'CA' } } })).toThrow(
+      'tactiql: connect(client, { directives }) gives a client other values of the config\'s operation directives than it sends already: ' +
+        'its cache holds results of those. Make a client for the other values (connect({ url, directives })).');
+    expect(sent.map((each) => each.variables)).toEqual([{ id: 'p1', inContext_country: 'US' }]);
   });
 
   it('a mutation is sent with them', async () => {

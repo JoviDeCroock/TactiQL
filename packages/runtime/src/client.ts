@@ -23,7 +23,7 @@ import { createClient, isClient, isSharedClient, refuseInSharedCache, streams, t
 import { followParts, pageError, place } from './parts.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry, type SubscriptionOptions } from './index.ts';
 import { now } from './clock.ts';
-import { sentWith } from './directives.ts';
+import { directiveValuesOf, sameDirectives, sentWith, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
 import { answerOnItsWay, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
@@ -1099,8 +1099,20 @@ const apis = new WeakMap<Client, Api>();
  * its optimistic values and its preloads. Given options instead (`connect({ url })`), it
  * makes the client, one that `<Hydrate>` can send what it fetched from (see `hydration.ts`).
  */
-export function connect(client: Client | ConnectOptions): Api {
-  if (!isClient(client)) return connect(createClient(client));
+export function connect(client: Client | ConnectOptions, given?: { readonly directives?: DirectiveValues }): Api {
+  if (!isClient(client)) return connect(createClient(given?.directives ? { ...client, directives: given.directives } : client));
+  // A client the app made itself (a urql Provider's): the values of the config's operation
+  // directives it sends, given once. A client's values are fixed: other ones are another client.
+  if (given?.directives) {
+    const had = directiveValuesOf(client);
+    if (had && !sameDirectives(client, given.directives)) {
+      throw new Error(
+        'tactiql: connect(client, { directives }) gives a client other values of the config\'s operation directives than it ' +
+          'sends already: its cache holds results of those. Make a client for the other values (connect({ url, directives })).',
+      );
+    }
+    if (!had) setDirectiveValues(client, given.directives);
+  }
   let api = apis.get(client);
   if (api) return api;
   tagRequests(client);
