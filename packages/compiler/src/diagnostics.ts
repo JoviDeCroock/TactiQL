@@ -164,7 +164,6 @@ export const codes = {
   mutationPromiseMember: 'TACTIQL1350',
   wholeRead: 'TACTIQL1351',
   libraryAny: 'TACTIQL1352',
-  unresolvedRuntime: 'TACTIQL1353',
   optimisticValue: 'TACTIQL1370',
   optimisticValueKept: 'TACTIQL1371',
   duplicateName: 'TACTIQL2001',
@@ -3943,34 +3942,6 @@ const entries = {
         after: "const todo = startQuery().todo({ id: '1' });\n  return todo && track({ id: todo.id, text: todo.text });",
         setup: 'declare function track(event: unknown): number;\nexport function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
-      },
-    ],
-  },
-  TACTIQL1353: {
-    title: 'The generated schema module, or the runtime it imports its types from, does not resolve',
-    rule: 'Install @tactiql/runtime, or import the entries from the generated module',
-    explanation:
-      'The compiler knows startQuery(), startPages() and the other entries by their declarations in the generated schema ' +
-      'module (src/graphql.ts by default), and follows what they return by the types that module imports from @tactiql/runtime. ' +
-      'An import of an entry from a module that does not resolve is not the generated entry, so no query is compiled from the ' +
-      'module; a generated module whose type imports from @tactiql/runtime do not resolve (the package is not installed where ' +
-      'it can be found) types what the entries return as any, so reads of it, the items of a feed\'s pages say, are not ' +
-      'followed and their fields would be missing at run time. Either way the type checker\'s error names a module and says ' +
-      'nothing of fields. (A runtime that resolves without the exports the generated module imports stops the compiler when it starts.)',
-    recipes: [
-      {
-        id: 'install-runtime',
-        when: 'The generated module\'s imports of @tactiql/runtime do not resolve',
-        title: 'Install @tactiql/runtime in the package of the app (the version of tactiql)',
-        before: 'pnpm add -D tactiql',
-        after: 'pnpm add -D tactiql\npnpm add @tactiql/runtime',
-      },
-      {
-        id: 'import-generated',
-        when: 'An entry is imported from a module that does not resolve',
-        title: 'Import it from the generated schema module (or map the alias in tsconfig.json)',
-        before: "import { startQuery } from '@/graphql';",
-        after: "import { startQuery } from './graphql';",
       },
     ],
   },
