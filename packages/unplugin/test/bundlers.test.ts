@@ -182,6 +182,9 @@ describe('webpack and Rspack', () => {
       const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
       plugin[framework]({ context: root, options: { mode: 'development' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') } });
       await plugin.buildStart.call({ addWatchFile() {} });
+      // What outside the root an output depends on: the linked runtime's declarations (its real path is outside
+      // node_modules), so a watcher compiles again when a new build of the runtime changes them.
+      const outside: string[] = [];
       const transform = (file: string) => {
         const id = join(root, 'src', file);
         const loader = { dependencies: [] as string[], cacheable: [] as boolean[] };
@@ -194,7 +197,8 @@ describe('webpack and Rspack', () => {
           warn() {},
         };
         plugin.transform.handler.call(context, readFileSync(id, 'utf8'), id);
-        return { dependencies: loader.dependencies.map((file) => file.slice(root.length + 1)).sort(), cacheable: loader.cacheable };
+        outside.push(...loader.dependencies.filter((file) => !file.startsWith(`${root}/`)));
+        return { dependencies: loader.dependencies.filter((file) => file.startsWith(`${root}/`)).map((file) => file.slice(root.length + 1)).sort(), cacheable: loader.cacheable };
       };
       try {
         // Every output depends on the schema, the generated module and the tsconfig, and on
@@ -211,6 +215,9 @@ describe('webpack and Rspack', () => {
         // starts importing the definition is none of them yet: it is not cached either.
         expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.spec.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'].sort(), cacheable: [false] });
         expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
+        const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
+        expect(outside.length).toBeGreaterThan(0);
+        expect(outside.filter((file) => !(file.startsWith(`${runtime}/`) && /\.d\.[cm]?ts$/.test(file)))).toEqual([]);
       } finally {
         taps.get('done')!();
       }
