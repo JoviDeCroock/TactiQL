@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequest } from '@urql/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { connect, warnPreloadMismatch, type CompiledDefinition } from '../src/client.ts';
 import { HydrateNow } from '../src/hydrate.ts';
 import { openStream, streamedScript } from '../src/hydration.ts';
@@ -82,7 +83,7 @@ describe('React Server Components: two requests at once on a shared api', () => 
     expect(ada).toContain('hello');
     expect(ada).not.toContain('second');
     expect(ada).not.toContain(`"${graceKey}"`);
-  }, 60_000);
+  }, compileLimit(2));
 });
 
 describe('<Hydrate> without a render scope (renderToString, a worker, a test)', () => {
