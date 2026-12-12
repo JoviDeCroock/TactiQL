@@ -80,7 +80,7 @@ declare module '@nogql/runtime/react' {
     optimistic?: Optimistic;
     patch?: Patch;
     refetch?: false | readonly Typename[];
-    remove?: { readonly __typename: Typename } | readonly { readonly __typename: Typename }[] | { from: ListRead | FeedRead; value: object };
+    remove?: { readonly __typename: Typename } | readonly { readonly __typename: Typename }[] | { from: ListRead | FeedRead; value: { readonly __typename: Typename } | readonly { readonly __typename: Typename }[] };
     insert?: {
       into: ListRead | FeedRead;
       value: object;

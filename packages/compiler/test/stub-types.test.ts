@@ -1,0 +1,76 @@
+/**
+ * The fixtures' stub runtime types (`fixtures/<name>/src/runtime.d.ts`, which stand for
+ * `@nogql/runtime/react` in the projects the compiler's tests compile) take what the real runtime
+ * takes in a mutation's and a subscription's `insert` and `remove`, and nothing else: a stub
+ * that drifts makes the compiler's tests pass on code the real types reject (an `into` that may
+ * be `null`), or fail on code they accept. Each stub's option types and the runtime's are
+ * checked assignable both ways by one `tsc`, the stub's module renamed so both are in one
+ * program.
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
+const runtime = join(here, '..', '..', 'runtime', 'src', 'react.ts');
+const fixtures = join(here, 'fixtures');
+const scratch = join(here, `.stub-types-${process.pid}`);
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** The options compared: the interface, and its property. */
+const OPTIONS = [
+  ['MutationOptions', 'insert'],
+  ['MutationOptions', 'remove'],
+  ['SubscriptionOptions', 'insert'],
+  ['SubscriptionOptions', 'remove'],
+] as const;
+
+it('declares insert and remove of mutations and subscriptions as the runtime does, in every fixture', () => {
+  rmSync(scratch, { recursive: true, force: true });
+  mkdirSync(scratch, { recursive: true });
+  const stubs = readdirSync(fixtures).filter((name) => existsSync(join(fixtures, name, 'src', 'runtime.d.ts'))).sort();
+  expect(stubs.length).toBeGreaterThan(10);
+  const lines = [`import type { MutationOptions as RealMutation, SubscriptionOptions as RealSubscription } from ${JSON.stringify(relative(scratch, runtime))};`];
+  /** What each line of check.ts compares, for the message. */
+  const what = new Map<number, string>();
+  for (const [index, name] of stubs.entries()) {
+    const source = readFileSync(join(fixtures, name, 'src', 'runtime.d.ts'), 'utf8');
+    // The stub's modules under names of their own, beside the real runtime's.
+    writeFileSync(join(scratch, `stub-${name}.d.ts`), source.replace(/declare module '@nogql\/runtime(\/[\w-]+)?'/g, (_match, entry: string | undefined) => `declare module 'stub:${name}${entry ?? ''}'`));
+    if (!source.includes("declare module '@nogql/runtime/react'")) continue;
+    lines.push(`import type * as S${index} from 'stub:${name}/react';`);
+    for (const [options, option] of OPTIONS) {
+      if (!new RegExp(`interface ${options}\\b`).test(source)) continue;
+      const args = options === 'MutationOptions' ? `<never, 'Todo'>` : `<'Todo'>`;
+      const real = `NonNullable<${options === 'MutationOptions' ? 'RealMutation' : 'RealSubscription'}${args}['${option}']>`;
+      const stub = `NonNullable<S${index}.${options}${args}['${option}']>`;
+      what.set(lines.length + 1, `${name} ${options}.${option}: the runtime's value, given to the stub's type`);
+      lines.push(`export const r${lines.length} = (value: ${real}): ${stub} => value;`);
+      what.set(lines.length + 1, `${name} ${options}.${option}: the stub's value, given to the runtime's type`);
+      lines.push(`export const s${lines.length} = (value: ${stub}): ${real} => value;`);
+    }
+  }
+  writeFileSync(join(scratch, 'check.ts'), `${lines.join('\n')}\n`);
+  writeFileSync(join(scratch, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, skipLibCheck: true, types: [], allowImportingTsExtensions: true },
+    include: ['check.ts', 'stub-*.d.ts'],
+  }));
+  let output = '';
+  try {
+    output = execFileSync(process.execPath, [tsc, '-p', join(scratch, 'tsconfig.json')], { cwd: scratch, encoding: 'utf8' });
+  } catch (error) {
+    output = String((error as { stdout?: string }).stdout ?? error);
+  }
+  // Only check.ts: the runtime's own sources are typechecked by its build.
+  const problems = output.split('\n').flatMap((line) => {
+    const at = /^check\.ts\((\d+),/.exec(line);
+    return at ? [`${what.get(Number(at[1])) ?? `line ${at[1]}`}: ${line.replace(/^check\.ts\(\d+,\d+\): /, '')}`] : [];
+  });
+  expect(problems).toEqual([]);
+  // Every stub that declares the runtime's options was compared.
+  expect(what.size).toBeGreaterThan(20);
+}, compileLimit(20));
