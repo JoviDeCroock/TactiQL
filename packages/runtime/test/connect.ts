@@ -107,7 +107,10 @@ export function connectScenarios(view: View, bindings: Bindings): void {
       view.render(app(client, h(List, { limit: arg + 1000 })));
       await until(() => expect(server.requests.length).toBe(2));
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0]![0]).toMatch(new RegExp(`^tactiql: queries_todosQuery renders with the variables \\{"limit":${arg + 1000}\\}, \\d+ ms after a preload of it with \\{"limit":${arg}\\} that nothing has used: this render sends a second request\\.`));
+      expect(warn.mock.calls[0]![0]).toMatch(/^tactiql: queries_todosQuery renders with another value of \$limit than a preload of it \d+ ms before that nothing has used: this render sends a second request\./);
+      // The names, not the values: a value may be a visitor's token, and a server's console is its logs.
+      expect(warn.mock.calls[0]![0]).not.toContain(`${arg + 1000}`);
+      expect(warn.mock.calls[0]![0]).not.toContain('{"limit"');
     } finally {
       warn.mockRestore();
     }

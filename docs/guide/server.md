@@ -359,14 +359,24 @@ export const getServiceApi = cache(() =>
   `Provider`; an unflagged one renders from the Provider's client while that client
   serves this request alone.
 - **One api for every request.** An api made once (at module level) and given to
-  `<Hydrate>` in two requests serves both from one cache: the second request's preload is
-  answered with the first one's data, and its `<Hydrate>` sends nothing the first one
-  sent. In development `<Hydrate>` says so once, naming the fix,
+  `<Hydrate>` in two requests serves both from one cache: the second request's preload of
+  an operation with the same variables is answered with the first one's data. In
+  development `<Hydrate>` says so once, naming the fix,
   `cache(() => connect({ url }))`. An api of public data made once on purpose says so:
   `connect({ url, shared: true })` (no warning, no TACTIQL1186). It is an explicit word, not
   inferred from an api without `fetchOptions`: no options does not mean public data.
-  `shared` and `clientComponentsAsVisitor` together throw. `shared: true` is the app's
-  promise that the api fetches the same for every visitor; in development tactiql reports,
+  `shared` and `clientComponentsAsVisitor` together throw. What a shared api shares is its
+  options, and with them its cache: a request gets another request's result from it only
+  for the same operation with the same variables. It never shares one request's results
+  with another request's page: each `<Hydrate>` sends what its own render ran or preloaded
+  (with React Server Components, where each request is a render of its own; elsewhere, as
+  under `renderToString`, nothing tells two requests apart and a shared api's `<Hydrate>`
+  sends nothing, so the browser asks), and the HTML pass streams nothing of it. A query's
+  variables travel in the URL of its request unless `connect({ preferGetMethod: false })`
+  (urql sends a query as GET when the URL is short enough; a mutation goes as POST), so a
+  token in a variable is in the access logs of the GraphQL server and of every proxy on
+  the way. `shared: true` is the app's
+  promise that the api's options are the same for every visitor; in development tactiql reports,
   as an error once per url, what it can see of a broken one: `fetchOptions` given as a
   function that returns other options from one request to the next, and the api made
   again with options it had before after others (per request, with each visitor's; a hot

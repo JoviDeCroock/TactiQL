@@ -19,7 +19,7 @@ import {
 import { filter, map, onEnd, pipe, subscribe as wonkaSubscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
-import { createClient, isClient, refuseInSharedCache, streams, trackDefinition, type ConnectOptions } from './hydration.ts';
+import { createClient, isClient, isSharedClient, refuseInSharedCache, streams, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { followParts, pageError, place } from './parts.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry, type SubscriptionOptions } from './index.ts';
 import { now } from './clock.ts';
@@ -514,7 +514,8 @@ const unusedPreloads = new WeakMap<Client, Map<string, { key: number; variables:
 const warnedMismatches = new Set<string>();
 
 function rememberPreload(client: Client, artifact: OperationArtifact, key: number, variables: Record<string, unknown>): void {
-  if (process.env.NODE_ENV === 'production') return;
+  // An api made for every request (`shared: true`): one request's preload is no other request's render's to use.
+  if (process.env.NODE_ENV === 'production' || isSharedClient(client)) return;
   let byName = unusedPreloads.get(client);
   if (!byName) unusedPreloads.set(client, (byName = new Map()));
   byName.set(artifact.name, { key, variables: sentVariables(variables), at: now() });
@@ -525,7 +526,8 @@ function rememberPreload(client: Client, artifact: OperationArtifact, key: numbe
  * operation with other variables than a preload of it made moments before and not used
  * since: the argument given to `api.preload()` and to `startQuery()` differ, and the
  * render sends a second request. (Key order and `undefined` members do not count: the
- * request key ignores them.)
+ * request key ignores them.) It names the variables that differ, not their values: a value
+ * may be a visitor's token, and a server's console is its logs.
  */
 export function warnPreloadMismatch(client: Client, artifact: OperationArtifact, key: number, variables: Record<string, unknown>): void {
   if (process.env.NODE_ENV === 'production') return;
@@ -534,9 +536,14 @@ export function warnPreloadMismatch(client: Client, artifact: OperationArtifact,
   const pair = `${artifact.name}:${preload.key}:${key}`;
   if (warnedMismatches.has(pair)) return;
   warnedMismatches.add(pair);
+  const sent = sentVariables(variables);
+  const differ = [...new Set([...Object.keys(sent), ...Object.keys(preload.variables)])]
+    .filter((name) => JSON.stringify(sent[name]) !== JSON.stringify(preload.variables[name]))
+    .map((name) => `$${name}`);
+  const names = differ.length < 2 ? differ.join('') : `${differ.slice(0, -1).join(', ')} and ${differ.at(-1)}`;
   console.warn(
-    `tactiql: ${artifact.name} renders with the variables ${JSON.stringify(sentVariables(variables))}, ${now() - preload.at} ms after a preload ` +
-      `of it with ${JSON.stringify(preload.variables)} that nothing has used: this render sends a second request. Give api.preload() and ` +
+    `tactiql: ${artifact.name} renders with another value of ${names || 'its variables'} than a preload of it ${now() - preload.at} ms before ` +
+      'that nothing has used: this render sends a second request. Give api.preload() and ' +
       'startQuery() the same argument (in a router, compute it once, from the route, for both).',
   );
 }

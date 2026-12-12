@@ -202,6 +202,56 @@ const newer = (a: Fetched & { result?: SentResult }, b: Fetched & { result?: Sen
   return a.fetchedAt > b.fetchedAt;
 };
 
+/** What one server render ran on a client, and what its `<Hydrate>`s sent of it. */
+interface RenderRecord {
+  /** Request keys of the definitions it ran (`fetch`, `preload`): what its `<Hydrate>` sends. */
+  readonly keys: Set<number>;
+  /** What one of its `<Hydrate>`s sent of each key (the record of `fetched`): the next one sends what is newer. */
+  readonly sent: Map<number, SentResult>;
+  /** Its preloads on their way: its `<Hydrate>` waits for them, they are for the components below it. */
+  readonly pending: Set<Promise<unknown>>;
+}
+
+/**
+ * The server render running now, the same object for the whole render and for no other: with
+ * React Server Components, React's request (see hydrate.ts, which sets it). Undefined where none
+ * is known: React's renderers outside React Server Components, a worker, a script, a test.
+ */
+let renderOf: () => object | undefined = () => undefined;
+
+/** Tells which server render runs now (see `renderOf`). */
+export function setRenderScope(scope: () => object | undefined): void {
+  renderOf = scope;
+}
+
+/**
+ * The record of the render running now: its own one where it is known, else the client's record
+ * of definitions run outside any known render. None for a client that serves many requests
+ * (`shared: true`) outside a known render: nothing would tell one request's results from another's.
+ */
+function renderRecord(hydration: Hydration, create: boolean): RenderRecord | undefined {
+  const render = renderOf();
+  if (!render) return hydration.shared ? undefined : hydration.unscoped;
+  let record = hydration.byRender.get(render);
+  if (!record && create) hydration.byRender.set(render, (record = { keys: new Set(), sent: new Map(), pending: new Set() }));
+  return record;
+}
+
+const notedSharedUnscoped = new WeakSet<Hydration>();
+
+/** Development: a shared api's `<Hydrate>` where no render is known sends nothing; said once per api. */
+function noteSharedUnscoped(hydration: Hydration): void {
+  if (process.env.NODE_ENV === 'production' || notedSharedUnscoped.has(hydration)) return;
+  notedSharedUnscoped.add(hydration);
+  const url = JSON.stringify(hydration.config.url);
+  console.warn(
+    `tactiql: <Hydrate> sends nothing of connect({ url: ${url}, shared: true }), and the browser asks for it again: the api holds ` +
+      'every request\'s results, and outside React Server Components nothing tells which of them this page\'s render ran. ' +
+      `Make the api where the request is handled (an Express route, a worker's fetch, Vite's SSR entry) and give it to this <Hydrate>: ` +
+      `const api = connect({ url: ${url} }); ... <Hydrate api={api}>`,
+  );
+}
+
 interface Hydration {
   config: BrowserClientConfig;
   /**
@@ -230,24 +280,29 @@ interface Hydration {
   renders: number;
   /** What this client fetched from the network, by request key, on a server: what is sent to the browser. */
   fetched: Map<number, SentResult>;
-  /** Request keys of definitions run on the client (`fetch`, `preload`): what `<Hydrate>` sends. */
-  definitions: Set<number>;
-  /** What a `<Hydrate>` sent of each key (the record of `fetched`): the next one sends what is newer. */
-  sent: Map<number, SentResult>;
+  /**
+   * Per server render (see `renderOf`): the request keys of the definitions it ran on the client
+   * (`fetch`, `preload`), what its `<Hydrate>` sends, and what one sent of each. A client that
+   * serves many requests (`shared: true`) holds every request's results; a page gets its own.
+   */
+  byRender: WeakMap<object, RenderRecord>;
+  /** The same for definitions run where no render is known (see `renderOf`). */
+  unscoped: RenderRecord;
   /**
    * On a server: the payloads of the latest response in parts of each key the network told, and
    * the results urql made of them (see `record`); `fresh` until a result of it was recorded.
    */
   told: Map<number, { payloads: number; results: number; cut: boolean; fresh: boolean }>;
-  /** On a server: how many responses `record` numbered (each its `r`). */
-  responses: number;
+  /**
+   * On a server: how many responses of each key `record` numbered (each its `r`). By key, so a
+   * number says nothing of the responses of other keys (another request's, on a shared client).
+   */
+  responses: Map<number, number>;
   /**
    * In the browser: the response a server sent that the key's readers were handed, as far as
    * they have it (whole, with its numbers): what the next number of it applies to.
    */
   delivered: Map<number, Restored>;
-  /** Preloads on their way: a `<Hydrate>` waits for them, they are for the components below it. */
-  pending: Set<Promise<unknown>>;
   /** Results a server sent, for the next request of their key. */
   restored: Map<number, Restored>;
   /** Keys whose result from a server the client handed out: what React still hydrates of the page reads them too. */
@@ -518,9 +573,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     noted: false,
     renders: 0,
     fetched: new Map(),
-    definitions: new Set(),
-    sent: new Map(),
-    pending: new Set(),
+    byRender: new WeakMap(),
+    unscoped: { keys: new Set(), sent: new Map(), pending: new Set() },
     restored: new Map(),
     used: new Set(),
     latest: new Map(),
@@ -534,7 +588,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     push: undefined,
     streamed: new Map(),
     told: new Map(),
-    responses: 0,
+    responses: new Map(),
     delivered: new Map(),
     later: new Set(),
     visitor: clientComponentsAsVisitor ? options : undefined,
@@ -608,7 +662,7 @@ function write(hydration: Hydration, key: number, result: OperationResult, at: n
   if (told) told.fresh = false;
   const sent: SentResult = {
     ...serialize(result, at, state === 'open'),
-    r: previous ? previous.r! : ++hydration.responses,
+    r: previous ? previous.r! : nextResponse(hydration, key),
     n: previous ? previous.n! + 1 : 0,
     state,
     ...(state === 'ended' ? { why: 'cut' } : {}),
@@ -616,6 +670,13 @@ function write(hydration: Hydration, key: number, result: OperationResult, at: n
   fetchedResults.set(sent, result);
   hydration.fetched.set(key, sent);
   for (const waiter of [...hydration.waiters]) waiter();
+}
+
+/** The number of a new response of `key`: one more than the last of that key. */
+function nextResponse(hydration: Hydration, key: number): number {
+  const number = (hydration.responses.get(key) ?? 0) + 1;
+  hydration.responses.set(key, number);
+  return number;
 }
 
 /*
@@ -670,14 +731,15 @@ function checkShared(options: Omit<ConnectOptions, 'clientComponentsAsVisitor' |
   }
 }
 
-/** A definition's request ran on this client: `<Hydrate>` sends its result. */
+/** A definition's request ran on this client in the render running now: that render's `<Hydrate>` sends its result. */
 export function trackDefinition(client: Client, key: number, pending?: Promise<unknown>): void {
   const hydration = hydrations.get(client);
-  if (!hydration) return;
-  hydration.definitions.add(key);
+  const record = hydration && renderRecord(hydration, true);
+  if (!record) return;
+  record.keys.add(key);
   if (!pending) return;
-  hydration.pending.add(pending);
-  void pending.finally(() => hydration.pending.delete(pending));
+  record.pending.add(pending);
+  void pending.finally(() => record.pending.delete(pending));
 }
 
 /**
@@ -716,16 +778,19 @@ export function hydrates(client: Client): boolean {
   return hydrations.has(client);
 }
 
-/** Resolves when the preloads started on this client so far are in. */
+/** Resolves when the preloads the render running now started on this client so far are in (not another request's). */
 export function settled(client: Client): Promise<void> {
   const hydration = hydrations.get(client);
-  return hydration?.pending.size ? Promise.all(hydration.pending).then(() => undefined) : Promise.resolve();
+  const record = hydration && renderRecord(hydration, false);
+  return record?.pending.size ? Promise.all(record.pending).then(() => undefined) : Promise.resolve();
 }
 
 /**
- * The results of definitions this client has that no `<Hydrate>` sent yet, or that are
- * newer than what one sent (a boundary that streams later fetched them again), and the
- * config of the browser's client. Ad-hoc `api.query()` results are left out: their
+ * The results of the definitions the render running now ran on this client (see `renderOf`)
+ * that no `<Hydrate>` of it sent yet, or that are newer than what one sent (a boundary that
+ * streams later fetched them again), and the config of the browser's client. Never what another
+ * render ran: a client that serves many requests (`shared: true`) holds theirs too, and outside
+ * a known render it sends nothing. Ad-hoc `api.query()` results are left out: their
  * operations belong to the server module that wrote them, nothing in the browser asks for
  * them. Failed results are left out (the browser asks again), except for the errors of parts,
  * which their `<Later>` shows after hydration as on the server.
@@ -739,11 +804,13 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
     );
   }
   const results: Record<string, SentResult> = {};
-  for (const key of hydration.definitions) {
+  const record = renderRecord(hydration, false);
+  if (!record && hydration.shared) noteSharedUnscoped(hydration);
+  for (const key of record?.keys ?? []) {
     const fetched = hydration.fetched.get(key);
     const result = fetched && asSent(fetched);
-    if (!result || failsWhole(result) || hydration.sent.get(key) === fetched) continue;
-    hydration.sent.set(key, fetched);
+    if (!result || failsWhole(result) || record!.sent.get(key) === fetched) continue;
+    record!.sent.set(key, fetched);
     results[key] = result;
   }
   const config = url && url !== hydration.config.url ? { ...hydration.config, url, serverUrl: hydration.config.url } : hydration.config;
@@ -760,7 +827,9 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
 export function restOfHydration(client: Client, results: Record<string, SentResult>): Promise<Record<string, SentResult>> | undefined {
   const hydration = hydrations.get(client);
   const keys = Object.entries(results).filter(([, result]) => result.hasNext).map(([key]) => Number(key));
-  if (!hydration || !keys.length) return undefined;
+  // The record of the render whose <Hydrate> sent `results` (it runs now, not when the rest comes).
+  const record = hydration && renderRecord(hydration, false);
+  if (!hydration || !record || !keys.length) return undefined;
   return new Promise((resolve) => {
     const check = () => {
       if (keys.some((key) => !hydration.fetched.has(key) || !!hydration.fetched.get(key)!.hasNext)) return;
@@ -772,7 +841,7 @@ export function restOfHydration(client: Client, results: Record<string, SentResu
         for (const key of keys) {
           const fetched = hydration.fetched.get(key)!;
           const result = asSent(fetched);
-          hydration.sent.set(key, fetched);
+          record.sent.set(key, fetched);
           if (!failsWhole(result)) rest[key] = result;
         }
         resolve(rest);
@@ -1733,7 +1802,8 @@ export function openStream(client: Client): boolean {
  */
 export function streamedScript(client: Client, tab?: string): string | undefined {
   const hydration = hydrations.get(client);
-  if (!hydration || hydration.renders > 1) return undefined;
+  // A client shared on purpose serves other requests too: what this render fetched cannot be told from theirs.
+  if (!hydration || hydration.renders > 1 || hydration.shared) return undefined;
   const name = tab ?? hydration.tabs.values().next().value;
   if (name === undefined) return undefined;
   const results: Record<string, SentResult | Increment> = {};
