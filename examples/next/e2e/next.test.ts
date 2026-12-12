@@ -2357,9 +2357,9 @@ interface LaterPage {
 }
 
 const LATER_PAGES: readonly LaterPage[] = [
-  { path: '/e2e/later/server', link: '#to-later-server', operation: 'queries_laterTodoQuery', title: 'title', comments: 'comments', pending: 'pending', failed: 'failed', by: 'server' },
-  { path: '/e2e/later/client', link: '#to-later-client', operation: 'queries_laterLiveQuery', title: 'client-title', comments: 'client-comments', pending: 'client-pending', failed: 'client-failed', by: 'server' },
-  { path: '/e2e/later/browser', link: '#to-later-browser', operation: 'queries_laterLiveQuery', title: 'browser-title', comments: 'browser-comments', pending: 'browser-pending', failed: 'browser-failed', by: 'html' },
+  { path: '/e2e/later/server', link: '#to-later-server', operation: 'later_queries_laterTodoQuery', title: 'title', comments: 'comments', pending: 'pending', failed: 'failed', by: 'server' },
+  { path: '/e2e/later/client', link: '#to-later-client', operation: 'later_queries_laterLiveQuery', title: 'client-title', comments: 'client-comments', pending: 'client-pending', failed: 'client-failed', by: 'server' },
+  { path: '/e2e/later/browser', link: '#to-later-browser', operation: 'later_queries_laterLiveQuery', title: 'browser-title', comments: 'browser-comments', pending: 'browser-pending', failed: 'browser-failed', by: 'html' },
 ] as const;
 const COMMENTS = 'Looks goodShip it';
 
@@ -2541,7 +2541,7 @@ async function cachesLater(server: Server): Promise<void> {
   let filled: Promise<string> | undefined;
   try {
     filled = html('/e2e/later-cached', 'alice');
-    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === 'queries_laterTodoQuery' && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === 'later_queries_laterTodoQuery' && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
   } finally {
     await releaseParts(server);
   }
@@ -2563,14 +2563,14 @@ async function cachesLater(server: Server): Promise<void> {
   let prefetched: ReturnType<typeof streaming> | undefined;
   try {
     prefetched = streaming(`${server.url}/e2e/later-private`, { headers: { rsc: '1', 'next-router-state-tree': routerTree('later-private'), 'next-router-prefetch': '2' } });
-    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === 'queries_laterTodoQuery' && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
+    await untilProgress(async () => (await log(server)).some((entry) => entry.operation === 'later_queries_laterTodoQuery' && entry.payloads === 1), server.output, { quiet: 60_000, cap: 180_000 });
   } finally {
     await releaseParts(server);
   }
   const body = await prefetched.done;
   expect(body).toMatch(/^\d+:/m);
   expect(body).toContain('Looks good');
-  expect(names(await log(server))).toEqual(['queries_laterTodoQuery']);
+  expect(names(await log(server))).toEqual(['later_queries_laterTodoQuery']);
 }
 
 /**
@@ -2595,7 +2595,7 @@ async function rowsAskAgain(server: Server, browser?: Browser): Promise<void> {
   const html = await page.done;
   expect(html.match(/<li id="row-t\d+">[^<]+<!-- --> by <!-- -->[A-Z][a-z]+<!-- -->: <!-- -->Looks good<\/li>/g)).toHaveLength(ROWS);
   const entries = await log(server);
-  expect(entries.map((entry) => [entry.operation, entry.credentials])).toEqual([['queries_againTodosQuery', true], ...Array.from({ length: ROWS }, () => ['RowQuery', false])]);
+  expect(entries.map((entry) => [entry.operation, entry.credentials])).toEqual([['again_queries_againTodosQuery', true], ...Array.from({ length: ROWS }, () => ['RowQuery', false])]);
   expect(new Set(entries.slice(1).map((entry) => entry.variables.id)).size).toBe(ROWS);
   if (!browser) return;
   const { page: hydrated, requests } = await load(server, browser, '/e2e/again', (page) => isHydrated($(page, '#row-t1')));
@@ -2878,7 +2878,7 @@ async function actionWhileOpen(server: Server, browser: Browser): Promise<void> 
   const status = async () => (await stateOf(server)).todos.find((todo) => todo.startsWith('t1 '))!.split(' ')[1];
   for (const action of ['refresh', 'toggle'] as const) {
     const before = await stateOf(server);
-    const mutation = 'actions_toggleLater_toggleTodoMutation';
+    const mutation = 'later_action_actions_toggleLater_toggleTodoMutation';
     const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, '#to-later-action')));
     await clear(server);
     browserRequests.length = 0;
@@ -2890,7 +2890,7 @@ async function actionWhileOpen(server: Server, browser: Browser): Promise<void> 
       await until(() => isHydrated($(page, `#${action}-action`)) && $(page, '#action-pending') !== null, 15_000, () => `${action}: no first part. ${page.virtualConsolePrinter.readAsString()}`);
       click(page, `#${action}-action`);
       // The action's render of the page asked again: its first part is sent, the first render's part still held.
-      await untilProgress(async () => (await sentFirstPart(server, 'queries_laterActedQuery')) >= 2, server.output, { quiet: 60_000, cap: 180_000 });
+      await untilProgress(async () => (await sentFirstPart(server, 'later_queries_laterActedQuery')) >= 2, server.output, { quiet: 60_000, cap: 180_000 });
       await new Promise((resolve) => setTimeout(resolve, 500));
       steps.push(`acted: ${shows(page, ids)}`);
       await releaseParts(server);
@@ -2908,7 +2908,7 @@ async function actionWhileOpen(server: Server, browser: Browser): Promise<void> 
     await new Promise((resolve) => setTimeout(resolve, 500));
     const asked = names(await log(server)).filter((name) => !name.startsWith('e2e_toggleBack'));
     seen[action] = `${steps.join('; ')}; asked: server ${asked.join(' ')}, browser ${browserRequests.join(' ') || 'nothing'}`;
-    expected[action] = `acted: action-title,action-pending; then action-title,action-comments with the status as it is now; asked: server ${['queries_laterActedQuery', ...(action === 'toggle' ? [mutation] : []), 'queries_laterActedQuery'].join(' ')}, browser nothing`;
+    expected[action] = `acted: action-title,action-pending; then action-title,action-comments with the status as it is now; asked: server ${['later_queries_laterActedQuery', ...(action === 'toggle' ? [mutation] : []), 'later_queries_laterActedQuery'].join(' ')}, browser nothing`;
     await page.close();
   }
   expect(seen).toEqual(expected);
@@ -2930,7 +2930,7 @@ async function laterUnderLoading(server: Server, browser: Browser): Promise<void
   let first = '';
   try {
     html = streaming(url);
-    await untilProgress(async () => (await sentFirstPart(server, 'queries_laterTodoQuery')) > 0, server.output, { quiet: 60_000, cap: 180_000 });
+    await untilProgress(async () => (await sentFirstPart(server, 'later_queries_laterTodoQuery')) > 0, server.output, { quiet: 60_000, cap: 180_000 });
     await until(() => html!.text().includes('id="loading-pending"'), await quietOf(`${server.url}/e2e/later/start`), () => html!.text().slice(-300)).catch(() => {});
     first = html.text();
   } finally {
@@ -2970,7 +2970,7 @@ async function laterUnderLoading(server: Server, browser: Browser): Promise<void
   // The route's loading may not show at all when the first part comes at once; never after the page showed.
   expect(shown.filter((state) => state !== 'route-loading')).toEqual(['start', 'loading-title,loading-pending', 'loading-title,loading-comments']);
   expect(shown.lastIndexOf('route-loading')).toBeLessThan(Math.max(0, shown.indexOf('loading-title,loading-pending')));
-  expect({ server: names(await log(server)), browser: browserRequests }).toEqual({ server: ['queries_laterTodoQuery'], browser: [] });
+  expect({ server: names(await log(server)), browser: browserRequests }).toEqual({ server: ['later_queries_laterTodoQuery'], browser: [] });
   await page.close();
 }
 
@@ -2980,7 +2980,7 @@ async function laterUnderLoading(server: Server, browser: Browser): Promise<void
  * who asked what, with the server's preload (`<Hydrate>`'s payload) and without (the HTML pass).
  */
 async function windowOfLater(server: Server, browser: Browser): Promise<void> {
-  const QUERY = 'queries_laterLiveQuery';
+  const QUERY = 'later_queries_laterLiveQuery';
   const seen: Record<string, unknown> = {};
   for (const [by, path] of [['preload', '/e2e/later/window-client'], ['html pass', '/e2e/later/window-browser']] as const) {
     for (const act of ['toggle', 'refresh'] as const) {
@@ -3062,7 +3062,7 @@ async function throwsAfterFirstPart(server: Server, browser: Browser): Promise<v
     shell: 'throws-title,throws-pending,throws-loading',
     after: 'throws-error',
     browser: [],
-    server: ['queries_laterTodoQuery', 'queries_slowTodoQuery'],
+    server: ['later_queries_laterTodoQuery', 'later_queries_slowTodoQuery'],
     held: false,
     open: 0,
   });
@@ -3083,7 +3083,7 @@ async function leavesLater(server: Server): Promise<void> {
     for (const when of ['before', 'after'] as const) {
       const key = `${how} ${when} the query`;
       const status = how === 'redirect' ? 307 : 404;
-      expected[key] = `${status}; asked ${when === 'before' ? 'nothing' : 'queries_laterTodoQuery'}; open after the answer: 0`;
+      expected[key] = `${status}; asked ${when === 'before' ? 'nothing' : 'later_queries_laterTodoQuery'}; open after the answer: 0`;
       const url = `${server.url}/e2e/later/gone?how=${how}&when=${when}`;
       await clear(server);
       await holdParts(server);
@@ -3110,7 +3110,7 @@ async function leavesLater(server: Server): Promise<void> {
 }
 
 /** The server component's `<Later>` page on the edge runtime (`/e2e/later/edge`). */
-const EDGE_LATER: LaterPage = { path: '/e2e/later/edge', link: '#to-later-edge', operation: 'queries_laterTodoQuery', title: 'edge-title', comments: 'edge-comments', pending: 'edge-pending', failed: 'edge-failed', by: 'server' };
+const EDGE_LATER: LaterPage = { path: '/e2e/later/edge', link: '#to-later-edge', operation: 'later_queries_laterTodoQuery', title: 'edge-title', comments: 'edge-comments', pending: 'edge-pending', failed: 'edge-failed', by: 'server' };
 
 /** A navigation's payload (Flight) of each `<Later>` page the server asks for streams the first part (the todo's text), then the part. */
 async function navigationStreams(server: Server): Promise<void> {
@@ -3321,16 +3321,13 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'Compose_onSubmit_addTodoMutation',
       'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
-      // A <Later>'s retry of one part, persisted with its query (the part's object is asked by its key).
-      'Live_Comments_retry',
       'RowQuery',
-      // Routes of the test (see FIXTURES): actions_addAsMember, actions_addKept, actions_toggleLater (later/action), actions_toggleMissing, e2e_faces_page_lead, e2e_nested_page_Later, again's, keyed's and later's queries, viewer_me.
-      'actions_addAsMember_addTodoMutation',
-      'actions_addAsMember_deleteTodoMutation',
-      'actions_addKept_addTodoMutation',
-      'actions_toggleLater_toggleTodoMutation',
-      'actions_toggleMissing_toggleTodoMutation',
+      // Routes of the test (see FIXTURES): e2e_faces_page_lead, e2e_nested_page_Later, viewer_me. A module that shares
+      // its file name with others takes the directories that tell it apart, and the one nearest the root keeps its name
+      // (src/queries.ts, src/app/actions.ts, e2e/Live.tsx; e2e/action/actions.ts beside later/action/actions.ts).
+      'action_actions_toggleMissing_toggleTodoMutation',
       'actions_toggleOnServer_toggleTodoMutation',
+      'again_queries_againTodosQuery',
       'e2e_faces_page_leadQuery',
       'e2e_later_action_page_LaterActionPage_Acted_retry',
       'e2e_later_edge_page_LaterEdgePage_Comments_retry',
@@ -3341,17 +3338,22 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'e2e_latercached_page_Cached_Comments_retry',
       'e2e_laterprivate_page_Private_Comments_retry',
       'e2e_nested_page_Later_toggleTodoMutation',
-      'queries_againTodosQuery',
+      'keyed_queries_keyedLeadQuery',
+      // A <Later>'s retry of one part, persisted with its query (the part's object is asked by its key).
+      'later_Live_Comments_retry',
+      'later_action_actions_toggleLater_toggleTodoMutation',
+      'later_queries_laterActedQuery',
+      'later_queries_laterLiveQuery',
+      'later_queries_laterTodoQuery',
+      'later_queries_slowTodoQuery',
+      'member_actions_addAsMember_addTodoMutation',
+      'member_actions_addAsMember_deleteTodoMutation',
+      'member_todos_actions_addKept_addTodoMutation',
       'queries_allTodosQuery',
       'queries_commentsOfQuery',
       'queries_inboxPagesQuery',
-      'queries_keyedLeadQuery',
-      'queries_laterActedQuery',
-      'queries_laterLiveQuery',
-      'queries_laterTodoQuery',
       'queries_searchForQuery',
       'queries_slowOpenTodosQuery',
-      'queries_slowTodoQuery',
       'queries_todoByIdQuery',
       'viewer_meQuery',
     ]);
