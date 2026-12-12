@@ -1,7 +1,17 @@
 import { readFileSync } from 'node:fs';
+import { isAbsolute, relative } from 'node:path';
+import { codes } from './diagnostics.ts';
 import {
-  buildClientSchema,
+  buildASTSchema,
   buildSchema,
+  buildClientSchema,
+  GraphQLSchema,
+  Kind,
+  parse,
+  specifiedScalarTypes,
+  validateSchema,
+  type DocumentNode,
+  type TypeNode,
   getIntrospectionQuery,
   printSchema,
   type IntrospectionQuery,
@@ -16,7 +26,7 @@ import {
   isSpecifiedScalarType,
   type GraphQLField,
   type GraphQLNamedType,
-  type GraphQLSchema,
+  isUnionType,
 } from 'graphql';
 
 /** `@defer` as graphql-js 17 declares it: what `later: 'defer'` adds to an SDL without it. */
@@ -38,8 +48,50 @@ export class SchemaModel {
     this.subscriptionType = schema.getSubscriptionType()?.name;
   }
 
-  static fromSDL(sdl: string): SchemaModel {
-    return new SchemaModel(buildSchema(sdl, { assumeValidSDL: false }));
+  /**
+   * The schema as the server has it: documents are validated against it as it is (`assumeValid`),
+   * so a rule of schema validity that does not concern a document (an implementation's field
+   * deprecated where the interface's is not, as in GitHub's schema) never stops a compile;
+   * `problems` lists what graphql-js says of it. A schema codegen cannot type (a field of a type
+   * it does not define, a field returning a union of nothing) throws a `SchemaError` naming the
+   * type and field. `files`: where each file's text starts in `sdl`, for those places.
+   */
+  static fromSDL(sdl: string, files?: readonly SchemaFile[]): SchemaModel {
+    const document = parse(sdl);
+    let schema: GraphQLSchema;
+    try {
+      // `assumeValid` skips the rules of SDL too (a directive nobody declared, say): `problems` runs them.
+      schema = buildASTSchema(document, { assumeValid: true });
+    } catch (error) {
+      throw untypeable(document, sdl, files) ?? error;
+    }
+    const empty = emptyUnions(schema, sdl, files);
+    if (empty) throw empty;
+    const model = new SchemaModel(schema);
+    model.sdl = sdl;
+    return model;
+  }
+
+  private sdl: string | undefined;
+  private validity: readonly string[] | undefined;
+
+  /**
+   * What graphql-js says is wrong with the schema, which NoGQL compiles against as it is: for the note
+   * of `nogql check`, never per operation. Computed when asked (a schema of GitHub's size takes a while).
+   */
+  get problems(): readonly string[] {
+    if (this.validity) return this.validity;
+    // Built again without `assumeValid`: the rules of SDL run, and the schema is one graphql-js validates.
+    let sdl: readonly string[] = [];
+    let schema: GraphQLSchema | undefined;
+    try {
+      if (this.sdl !== undefined) schema = buildSchema(this.sdl);
+    } catch (error) {
+      sdl = (error as Error).message.split('\n\n');
+    }
+    schema ??= new GraphQLSchema({ ...this.schema.toConfig(), assumeValid: false });
+    this.validity = [...sdl, ...validateSchema(schema).map((error) => error.message)];
+    return this.validity;
   }
 
   /**
@@ -47,9 +99,15 @@ export class SchemaModel {
    * declare it, so the directive is declared here (documents are validated with it).
    */
   static fromFiles(files: readonly string[], later?: 'defer'): SchemaModel {
-    const sdl = files.map((file) => readFileSync(file, 'utf8')).join('\n\n');
-    const model = SchemaModel.fromSDL(later === 'defer' && !/\bdirective\s+@defer\b/.test(sdl) ? `${sdl}\n\n${DEFER_DIRECTIVE}\n` : sdl);
-    return model;
+    const texts = files.map((file) => readFileSync(file, 'utf8'));
+    const sdl = texts.join('\n\n');
+    let start = 0;
+    const places = files.map((file, index) => {
+      const place = { file, start, text: texts[index]! };
+      start += texts[index]!.length + 2;
+      return place;
+    });
+    return SchemaModel.fromSDL(later === 'defer' && !/\bdirective\s+@defer\b/.test(sdl) ? `${sdl}\n\n${DEFER_DIRECTIVE}\n` : sdl, places);
   }
 
   /** Whether documents can ask for a response in parts: the schema has `@defer` (the SDL's, or the config's `later: 'defer'`). */
@@ -145,6 +203,55 @@ export class SchemaModel {
 }
 
 /**
+ * The inline fragments that select the key fields of each object type an interface or union
+ * can be (see `withKeyFragments` in print.ts), sorted by type: none for an object type, and
+ * none for a type whose own key fields cover every type it can be (`Node { id }`). Types with
+ * the same key fields share a fragment on an interface that declares them, when each type of
+ * the selection that has that interface has those key fields or none (`... on Node { id }` for
+ * the `Actor`s that are a `Bot`, an `Organization`, ...): one fragment where a union of forty
+ * types would print forty. The others get one each (`... on Repository { nameWithOwner }`).
+ */
+export function keyFragmentsOf(model: SchemaModel, keysOf: (type: string) => readonly string[], type: string): { on: string; keys: readonly string[]; types: readonly string[] }[] {
+  if (!model.isAbstract(type)) return [];
+  const inherited = keysOf(type);
+  const possible = model.possibleTypes(type);
+  const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((key, i) => key === b[i]);
+  // The types whose keys the set does not select itself, by their key fields.
+  const groups = new Map<string, { keys: readonly string[]; types: string[] }>();
+  for (const each of possible) {
+    const keys = keysOf(each);
+    if (!keys.length || keys.every((key) => inherited.includes(key))) continue;
+    const id = JSON.stringify(keys);
+    const group = groups.get(id) ?? { keys, types: [] };
+    group.types.push(each);
+    groups.set(id, group);
+  }
+  const out: { on: string; keys: readonly string[]; types: readonly string[] }[] = [];
+  const interfaces = Object.values(model.schema.getTypeMap()).filter((one) => isInterfaceType(one) && one.name !== type && !one.name.startsWith('__'));
+  for (const { keys, types } of groups.values()) {
+    const left = new Set(types);
+    for (;;) {
+      let best: { on: string; types: string[] } | undefined;
+      for (const candidate of interfaces) {
+        if (!keys.every((key) => model.field(candidate.name, key)?.args.length === 0)) continue;
+        const shared = model.possibleTypes(candidate.name).filter((one) => possible.includes(one));
+        // A type without keys (`keys: { Bot: null }`) may share it: there the fragment's fields are extra
+        // fields, never its key (entities, `places` and Graphcache's `keys` take a type's keys from `keysOf`;
+        // packages/runtime/test/keyless-member.test.ts shows both caches keep such a Bot embedded).
+        if (!shared.every((one) => same(keysOf(one), keys) || !keysOf(one).length)) continue;
+        const covered = shared.filter((one) => left.has(one));
+        if (covered.length > (best?.types.length ?? 1) || (best && covered.length === best.types.length && candidate.name < best.on)) best = { on: candidate.name, types: covered };
+      }
+      if (!best) break;
+      out.push({ on: best.on, keys, types: best.types });
+      for (const one of best.types) left.delete(one);
+    }
+    for (const one of left) out.push({ on: one, keys, types: [one] });
+  }
+  return out.sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0));
+}
+
+/**
  * Why a `Query` field cannot read an object of `type` again by its key (`refetch` in the
  * config, and `node(id:)`): undefined when it can. It must return the type (or one it
  * may be), and each of its arguments must be a field of the type without arguments, of
@@ -201,4 +308,101 @@ export async function introspectSchema(url: string, headers: Readonly<Record<str
     throw new Error(`nogql: introspecting ${url} failed: ${why}.${auth}`);
   }
   return `${printSchema(buildClientSchema(body.data))}\n`;
+}
+
+/** A schema file, and where its text starts in the SDL of all of them. */
+export interface SchemaFile {
+  readonly file: string;
+  readonly start: number;
+  readonly text: string;
+}
+
+/** A schema codegen cannot type (NOGQL2006): thrown when the compiler starts, with the places in the schema files. */
+export class SchemaError extends Error {
+  readonly code = codes.untypeableSchema;
+}
+
+/** `schema.graphql:4:3` for an offset into the joined SDL; the offset alone without the files. */
+function place(offset: number | undefined, sdl: string, files: readonly SchemaFile[] | undefined): string {
+  if (offset === undefined) return '';
+  const owner = files?.findLast((file) => file.start <= offset);
+  const text = owner ? owner.text : sdl;
+  const at = owner ? offset - owner.start : offset;
+  const before = text.slice(0, at).split('\n');
+  const file = owner ? (isAbsolute(owner.file) ? displayed(owner.file) : owner.file) : 'the schema';
+  return `${file}:${before.length}:${before.at(-1)!.length + 1}`;
+}
+
+function displayed(file: string): string {
+  const near = relative(process.cwd(), file);
+  return near.startsWith('..') || isAbsolute(near) ? file : near;
+}
+
+function namedType(node: TypeNode): { name: string; start: number | undefined } {
+  while (node.kind !== Kind.NAMED_TYPE) node = node.type;
+  return { name: node.name.value, start: node.loc?.start };
+}
+
+const HELP = 'NoGQL compiles against the server\'s schema as it is, but cannot type a field whose type is not there. ' +
+  'Download the schema again (an introspection of the server has every type it returns), or add the missing definition to the schema files.';
+
+/** The references to types the SDL does not define, by type and field: why the schema could not be built. */
+function untypeable(document: DocumentNode, sdl: string, files: readonly SchemaFile[] | undefined): SchemaError | undefined {
+  const defined = new Set<string>(specifiedScalarTypes.map((type) => type.name));
+  for (const definition of document.definitions) {
+    if ('name' in definition && definition.name && definition.kind.endsWith('TypeDefinition')) defined.add(definition.name.value);
+  }
+  const found: string[] = [];
+  const check = (node: TypeNode, what: string) => {
+    const { name, start } = namedType(node);
+    if (!defined.has(name)) found.push(`${place(start, sdl, files)} - ${what} has type ${name}, which the schema does not define.`);
+  };
+  for (const definition of document.definitions) {
+    if (!('name' in definition) || !definition.name) continue;
+    const owner = definition.name.value;
+    if ('interfaces' in definition) {
+      for (const node of definition.interfaces ?? []) {
+        if (!defined.has(node.name.value)) found.push(`${place(node.loc?.start, sdl, files)} - ${owner} implements ${node.name.value}, which the schema does not define.`);
+      }
+    }
+    if (definition.kind === Kind.UNION_TYPE_DEFINITION || definition.kind === Kind.UNION_TYPE_EXTENSION) {
+      for (const node of definition.types ?? []) {
+        if (!defined.has(node.name.value)) found.push(`${place(node.loc?.start, sdl, files)} - union ${owner} has the member ${node.name.value}, which the schema does not define.`);
+      }
+    }
+    if (definition.kind === Kind.DIRECTIVE_DEFINITION) {
+      for (const argument of definition.arguments ?? []) check(argument.type, `@${owner}(${argument.name.value}:)`);
+    }
+    if ('fields' in definition) {
+      for (const field of definition.fields ?? []) {
+        check(field.type, `${owner}.${field.name.value}`);
+        for (const argument of 'arguments' in field ? field.arguments ?? [] : []) check(argument.type, `${owner}.${field.name.value}(${argument.name.value}:)`);
+      }
+    }
+  }
+  if (!found.length) return undefined;
+  return new SchemaError(`nogql: ${codes.untypeableSchema} the schema refers to ${found.length === 1 ? 'a type' : `${found.length} types`} it does not define:\n` +
+    `${found.slice(0, 10).map((line) => `  ${line}`).join('\n')}${found.length > 10 ? `\n  and ${found.length - 10} more` : ''}\n${HELP}`);
+}
+
+/** Fields that return a union with no members: nothing codegen can type, nothing a document can read. */
+function emptyUnions(schema: GraphQLSchema, sdl: string, files: readonly SchemaFile[] | undefined): SchemaError | undefined {
+  const empty = new Set(Object.values(schema.getTypeMap()).filter((type) => isUnionType(type) && !type.getTypes().length).map((type) => type.name));
+  if (!empty.size) return undefined;
+  const found: string[] = [];
+  for (const type of Object.values(schema.getTypeMap())) {
+    if (!(isObjectType(type) || isInterfaceType(type)) || type.name.startsWith('__')) continue;
+    for (const field of Object.values(type.getFields())) {
+      const named = getNamedType(field.type).name;
+      if (empty.has(named)) {
+        found.push(`${place(field.astNode?.type.loc?.start, sdl, files)} - ${type.name}.${field.name} returns the union ${named}, which has no member types.`);
+      }
+    }
+  }
+  // A union of nothing no field returns concerns no document: it is one of the problems the note lists.
+  if (!found.length) return undefined;
+  return new SchemaError(`nogql: ${codes.untypeableSchema} the schema has fields that return a union of no types:\n` +
+    `${found.slice(0, 10).map((line) => `  ${line}`).join('\n')}${found.length > 10 ? `\n  and ${found.length - 10} more` : ''}\n` +
+    'NoGQL compiles against the server\'s schema as it is, but a field of a union with no member types has no value it could type. ' +
+    'Download the schema again, or give the union its members in the schema files.');
 }

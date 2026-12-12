@@ -7,32 +7,47 @@ Install NoGQL in an app, configure it, and build with Vite, another bundler or N
 To try the Todos example from a NoGQL checkout, run `pnpm install --frozen-lockfile`,
 `pnpm build`, then `pnpm --filter nogql-example-todos dev`.
 
-To use NoGQL in an existing React and Vite app, install the packages from a checkout.
-The `@nogql` packages are currently distributed from source. From the app directory,
-with Node.js 22.18 or newer, pnpm 12.21.0 and your `schema.graphql` in place:
+In an existing React and Vite app using npm, run these commands from the app directory
+with Node.js 22.18+ and your `schema.graphql` in place:
 
 ```sh
 git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
-pnpm --dir ../NoGQL install --frozen-lockfile
-pnpm --dir ../NoGQL build
-mkdir -p vendor/nogql
-pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
-
-npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
-npx nogql init
+node ../NoGQL/scripts/install.mjs
+npx --no -- nogql init
 ```
 
-Keep the tarballs referenced by the app's `package.json` alongside its lockfile so
-`npm ci` works from a fresh clone. `nogql init` finds the schema (or introspects an
+NoGQL ships from source. The installer uses `npx` to run the checkout's pinned pnpm,
+builds the packages and installs local tarballs with npm. It reads your `package.json`
+and looks for a Vite config to select the integrations for Next.js, Vite or
+[other bundlers](#without-vite). It adds
+missing urql dependencies for React or Preact and leaves existing versions and TypeScript
+alone. Pass `--dry-run` to the installer to see the package list without writing anything.
+If you already ran `pnpm install --frozen-lockfile` and `pnpm build` in the checkout,
+`--built` uses that build and your installed pnpm.
+
+Commit the tarballs in `vendor/nogql/` with your `package.json` and lockfile. A fresh
+`npm ci` then works without the NoGQL checkout. To update, pull changes in the checkout
+and rerun the installer. Changed tarballs get new names. Remove old ones once nothing
+in the app references them.
+
+`nogql init` finds the schema (or introspects an
 endpoint: `--schema <url>`), writes `nogql.config.ts`, generates `src/graphql.ts`, adds the
 Vite plugin and prints every decision it took and the first component to write; `--dry-run`
 writes nothing. In an app that already uses urql, see [Adopting NoGQL in an app that uses
 urql](adopting.md#adopting-nogql-in-an-app-that-uses-urql).
 
-Run `nogql` in the package that has the config and depends on `@nogql/cli` (`npx nogql`,
-`pnpm exec nogql`): in a monorepo, the app's package, not the workspace root, where
-`pnpm exec nogql` is "command not found" (or `pnpm --filter <app> exec nogql ...`).
+Run `nogql` in the package that has the config and depends on `@nogql/cli`, with your package
+manager's runner in a form that never downloads a package: `npx --no -- nogql` (npm),
+`pnpm exec nogql`, `yarn nogql` or `bunx --no-install nogql`. Never plain `npx nogql`: the npm
+name `nogql` belongs to an unrelated package, and where `@nogql/cli` is not installed (another
+folder, before the install, a CI job that skipped it) plain `npx` downloads that package and runs
+it. Where the CLI is missing, the forms above stop instead: npm prints "npx canceled due to
+missing packages and no YES option", pnpm and yarn 'Command "nogql" not found', bun "Could not
+find an existing 'nogql' binary to run". `nogql init` prints its next steps in the form of the
+package manager it finds. The same holds for TypeScript's compiler, also the name of an unrelated
+package: `npx --no -- tsc`, `pnpm exec tsc`. In a monorepo, run `nogql` in the app's package, not
+the workspace root, where `pnpm exec nogql` is "command not found" (or
+`pnpm --filter <app> exec nogql ...`).
 
 ```ts
 // nogql.config.ts
@@ -83,6 +98,7 @@ type-check under 5.x. `backend` in the config picks one.
 | `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see [Fragment arguments](queries.md#fragment-arguments) |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
+| `keys` | `{}` | A type's own key fields where `keyFields` does not fit it, `{ Repository: ['nameWithOwner'] }`, or `null` for a type without one, `{ ReactionGroup: null }` ([the cache](mutations.md#the-cache)) |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](definitions.md#queries-as-signals) |
 | `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](server.md#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](pagination.md#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
@@ -94,6 +110,30 @@ type-check under 5.x. `backend` in the config picks one.
 
 Paths in the config resolve against the config file's directory, also when the CLI is
 pointed at it with `--config path/to/nogql.config.ts`.
+
+### Manual installation
+
+To pack the packages yourself, run these commands from the app directory with the
+checkout at `../NoGQL` and pnpm 12.21.0 installed:
+
+```sh
+pnpm --dir ../NoGQL install --frozen-lockfile
+pnpm --dir ../NoGQL build
+mkdir -p vendor/nogql
+pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
+```
+
+Use your app's package manager to add the runtime and the development tools.
+For React and Vite with npm:
+
+```sh
+npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
+npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
+npx --no -- nogql init
+```
+
+The CLI and plugins depend on `@nogql/compiler`. If your package manager tries to
+download it, override that dependency with the local compiler tarball.
 
 ### Without Vite
 
@@ -125,11 +165,12 @@ Without a bundler plugin API (`tsc`, a custom pipeline), compile the sources fir
 ```sh
 nogql transform --out-dir build/src           # every module of the project, with source maps
 nogql transform src/App.tsx --stdout          # one module
-tsc -p tsconfig.json --noEmit && esbuild build/src/main.tsx --bundle --outdir dist
+npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.tsx --bundle --outdir dist
 ```
 
 It writes every module of the project under the directory, keeping their paths relative
-to the root, and writes nothing when there is an error. A compiled TypeScript module
+to the root (to the directory above the root and the project's other modules, when some are
+outside it: see [Monorepos](#monorepos)), and writes nothing when there is an error. A compiled TypeScript module
 starts with `// @ts-nocheck`: its reads use response keys the generated types do not
 name, so type-check the sources, not the output. `nogql persist` writes the manifest.
 
@@ -253,6 +294,65 @@ watcher starts it again when a module that had such an import changes.
 `dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
 (a task runner caching a build, a custom transform cache) must key on every source of the
 TypeScript project and the schema, not on one module.
+
+### Monorepos
+
+Share packages as source. Each app has its own `nogql.config.ts`, the generated module lives
+in a shared package, and the app reaches the shared libraries through workspace links whose
+`exports` point at their `src/` (or through tsconfig `paths`). A component of a shared package
+is then part of the app's TypeScript program, and the compiler follows it as it follows the
+app's own files.
+
+```text
+acme/
+  pnpm-workspace.yaml     (or "workspaces" in package.json)
+  libs/graphql/           schema.graphql, src/graphql.ts (generated)
+  libs/ui/                src/index.ts, src/TodoCard.tsx
+  apps/web/               nogql.config.ts, vite.config.ts, src/
+  apps/site/              nogql.config.ts, next.config.ts, src/
+```
+
+```json
+{ "name": "@acme/graphql", "exports": { ".": "./src/graphql.ts", "./testing": "./src/graphql.testing.ts" } }
+```
+
+```json
+{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }
+```
+
+```ts fragment
+// apps/web/nogql.config.ts (apps/site's adds serverComponents: true)
+import { defineConfig } from '@nogql/compiler';
+
+export default defineConfig({
+  schema: '../../libs/graphql/schema.graphql',
+  output: '../../libs/graphql/src/graphql.ts',
+});
+```
+
+The app depends on both packages (`"@acme/graphql": "workspace:*"`, `"@acme/ui": "workspace:*"`),
+imports `startQuery` from `@acme/graphql`, and `libs/ui` imports its types from there too
+(`import type { Todo } from '@acme/graphql'`). The Vite and Next.js configs are the ones above,
+with nothing added: Vite serves the libraries because the workspace root is above them, and
+Next.js compiles a linked package's source as it compiles the app's, with no
+`transpilePackages`. In Vite's dev server, a change to a file of `libs/ui` changes the
+app's query. `nogql check` and `nogql print`, run in the app's directory, include the libraries'
+modules, and so does `nogql transform`, which writes them by their path from the directory
+above the app and the libraries (`build/apps/web/src/App.tsx`, `build/libs/ui/src/TodoCard.tsx`).
+
+Every app's config writes the same module: keep `schema`, `scalars`, `runtime` and `signals`
+the same in each, or give each app a generated module of its own.
+
+One config at the root for several apps works when the apps are of one kind: several Vite
+apps, each with `nogql({ config: '../../nogql.config.ts' })`, and a root tsconfig that
+includes every app. A Next.js app with `serverComponents: true` cannot share a config with a
+Vite app: the Vite app's entry would count as a server route.
+
+A package built to `dist/` with `.d.ts` files gives the compiler its types, not its code, so
+schema data passed to one of its components is NOGQL1007: the compiler cannot see what the
+component reads. Either consume the package as source, as above, or have its props list what
+they read, `todo: Pick<Todo, 'id' | 'text'> & { author: Pick<User, 'name'> }`: the fields
+named there are the ones selected where the data is passed.
 
 ## Persisted operations
 

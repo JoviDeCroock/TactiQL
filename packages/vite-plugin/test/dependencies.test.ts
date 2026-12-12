@@ -18,7 +18,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
 import { depsProject, describeFailure, documentsIn, documentsSent, eventually, holds, membershipSteps, scratch, typeSteps, type Operation, type Step } from './deps.ts';
-import { pollingEnv, projectFiles, rolldownWatch, viteWatch, watched } from './watching.ts';
+import { pollingEnv, projectFiles, viteBuildWatch, viteWatch, watched } from './watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -171,7 +171,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
           code = Object.values(bundle).map((chunk) => (chunk.type === 'chunk' ? chunk.code : '')).join('\n');
         },
       }],
-      build: { watch: rolldownWatch, write: false, minify: false, lib: { entry: entries, formats: ['es'] }, rollupOptions: { external } },
+      build: { watch: viteBuildWatch, write: false, minify: false, lib: { entry: entries, formats: ['es'] }, rollupOptions: { external } },
     })) as unknown as {
       on(event: 'event', listener: (event: { code: string; error?: unknown; result?: { close(): Promise<void> } }) => void): void;
       on(event: 'change', listener: (id: string) => void): void;

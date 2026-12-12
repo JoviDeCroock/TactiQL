@@ -4,13 +4,13 @@
  * children, any compiled module on the schema) must be transformed again.
  */
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import nogql from '../src/index.ts';
-import { rolldownWatch } from './watching.ts';
+import { viteBuildWatch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = join(here, '.scratch', `watch-${process.pid}`);
@@ -23,19 +23,23 @@ function project(name: string): string {
   return root;
 }
 
-/** When the last edit was made: a build that started before it does not show it. */
-let edited = 0;
+/** The last edit, and how many builds had started before it: the builds after it show it. */
+let edited = { file: '', after: 0 };
+
+/** How many builds the watcher started (see the test's `builds`). */
+let started = () => 0;
 
 function edit(root: string, file: string, from: string, to: string): void {
   const path = join(root, file);
   const text = readFileSync(path, 'utf8');
   expect(text).toContain(from);
-  edited = Date.now();
+  edited = { file, after: started() };
   writeFileSync(path, text.replace(from, to));
 }
 
 /** Watcher events, as Rollup and Rolldown emit them. */
 interface Watcher {
+  on(event: 'change', listener: (id: string) => void): void;
   on(event: 'event', listener: (event: { code: string; error?: Error; result?: { close(): Promise<void> } }) => void): void;
   close(): Promise<void>;
 }
@@ -43,8 +47,14 @@ interface Watcher {
 describe('vite build --watch', { timeout: compileLimit(7) }, () => {
   it('transforms a definition and a parent again when a reader, a child or the schema changes, or a module starts reading', async () => {
     const root = project('build-watch');
-    /** When each build started and ended. */
-    const builds: { started: number; ended?: number }[] = [];
+    const begun = Date.now();
+    /** Each build's start and end, and each change the watcher reported, in ms since the test began: a failure shows them. */
+    const journal: string[] = [];
+    const log = (what: string) => journal.push(`${Date.now() - begun} ms: ${what}`);
+    /** The builds, each with how many changes the watcher had reported when it started. */
+    const builds: { changes: number; ended: boolean }[] = [];
+    let changes = 0;
+    started = () => builds.length;
     let failure: Error | undefined;
     const watcher = (await build({
       root,
@@ -53,32 +63,49 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       mode: 'development',
       plugins: [nogql()],
       build: {
-        watch: rolldownWatch,
+        watch: viteBuildWatch,
         outDir: 'dist',
         minify: false,
         lib: { entry: ['src/name.ts', 'src/contact.ts', 'src/card.ts', 'src/settings.ts'], formats: ['es'] },
         rollupOptions: { external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0') },
       },
     })) as unknown as Watcher;
+    watcher.on('change', (id) => {
+      changes++;
+      log(`change of ${relative(root, id)}`);
+    });
     watcher.on('event', (event) => {
-      if (event.code === 'START') builds.push({ started: Date.now() });
-      if (event.code === 'END') (builds.at(-1) ?? { ended: 0 }).ended = Date.now();
+      if (event.code === 'START') {
+        builds.push({ changes, ended: false });
+        log(`build ${builds.length} started`);
+      }
+      if (event.code === 'END') {
+        builds.at(-1)!.ended = true;
+        log(`build ${builds.length} ended`);
+      }
       if (event.code === 'ERROR') failure = event.error;
       void event.result?.close();
     });
     // Every chunk: the definition is in one of its own, shared by its readers.
     const output = () => readdirSync(join(root, 'dist')).map((file) => readFileSync(join(root, 'dist', file), 'utf8')).join('\n');
-    // Waits for a build that started after the last edit, and then for the watcher to go
-    // quiet: one edit can start more than one build (a schema change rewrites the generated
-    // module, which the bundle imports), and each empties the output directory first.
-    const rebuilt = async () => {
-      for (const started = Date.now(); ;) {
+    // Waits for the builds the last edit starts to end: one, or two for a schema change (it
+    // rewrites the generated module, which the bundle imports), and for one more after any
+    // change the watcher reported once the last build had started. Each build empties the
+    // output directory first, so none may be running. The polling watcher sees an edit made
+    // as a build ends: it watches a build's files before the build ends.
+    const deadline = begun + compileLimit(6);
+    const rebuilt = async (count = 1) => {
+      const wanted = edited.after + count;
+      const settled = () => builds.length >= wanted && builds.every((build) => build.ended) && builds.at(-1)!.changes === changes;
+      while (!settled()) {
         if (failure) throw failure;
-        const last = builds.at(-1);
-        if (last?.ended && Date.now() - last.ended > 1000 && builds.some((build) => build.started >= edited)) return;
-        if (Date.now() - started > 60_000) throw new Error(`no rebuild after ${edited}`);
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (Date.now() > deadline) {
+          const waiting = builds.length < wanted ? `build ${builds.length + 1} of ${wanted} to start` : builds.some((build) => !build.ended) ? `build ${builds.length} to end` : 'a build after the last change';
+          throw new Error(`waited for ${waiting}${edited.file ? `, after the edit of ${edited.file}` : ''}:\n${journal.join('\n')}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
       }
+      if (failure) throw failure;
     };
     const viewerQuery = () => /query queries_viewerQuery \{[^"]*/.exec(output())![0];
     const cardQuery = () => /query card_\w+ \{[^"]*/.exec(output())![0];
@@ -109,7 +136,7 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
 
       expect(/settings \{[^}]*/.exec(viewerQuery())![0]).not.toContain(' id\\n');
       edit(root, 'schema.graphql', 'type Settings {', 'type Settings {\n  id: ID!');
-      await rebuilt();
+      await rebuilt(2);
       expect(/settings \{[^}]*/.exec(viewerQuery())![0]).toContain(' id\\n');
     } finally {
       await watcher.close();

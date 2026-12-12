@@ -113,7 +113,7 @@ following every path is 2^8 times.
 
 | Summary | Kept | A function still being worked on | Ring cost | Count test |
 | --- | --- | --- | --- | --- |
-| `fieldWrites` | By function, once nothing it used was provisional. | Assumed to write anything under its parameters and `this` (`assumed`, which the write rule does not count), and what the rounds of its own summary found so far (`ringRounds`). A summary that used that is provisional: kept for the rest of the outermost summary, and used only while every function it assumed is still in progress (`fieldsInProgress`), and in the round it was made. A function whose summary reaches itself is summarized in rounds until a round finds no more; `RING_DEPTH` (4) steps below a parameter it writes anything, so the rounds end (closed, not cut off). | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
+| `fieldWrites` | Each module keeps its functions’ completed summaries. | A recursive call writes what the previous round found. It also assumes a write under each parameter and `this` (`assumed`, which the write rule ignores). [FieldWriteCycles](src/field-writes.ts) shares provisional summaries across modules in one compiler, only within the same round and while each function they depend on is still in progress. Rounds stop when a pass finds no new writes or callbacks. Deeper than `RING_DEPTH` (4), a write can change anything under that path. | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | `callMayThrow` / `bodyMayThrow` | By body, and by call once final. | Taken not to throw; whatever was found with that waits until the walk that started the cycle ends, then gets its answer. Every function of a cycle reaches all the others, so they throw alike. | Linear. | `throws`; soundness `throwingRings.ts` |
 | `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: NOGQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
 | `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (NOGQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. Functions that hand each other the same object make fragments that spread each other on it: linked as one flat selection (`sameLevelCycle`), NOGQL2002 only for a cycle through a field (QA12 #10, `sameObjectRing.ts`). | `callbacks` (counts `calleeBodies`) |
@@ -347,6 +347,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `callLeaves` | 2 | path |  |
 | `typeCoercionRuns` | 1 | path |  |
 | `libraryType` | 1 | path |  |
+| `assignGivesFunction` | 1 | path |  |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |
@@ -563,6 +564,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `position` | nothing: the line and column of a node, for a message |
 | `identityOf` | nothing: the schema and the config |
 | `keyFieldsOf` | nothing: the schema and the config |
+| `keyless` | nothing: the config |
 | `refetchFieldOf` | nothing: the schema and the config |
 | `entryFor` | analyses: the function's file |
 | `summaryFor` | analyses: the function's file |

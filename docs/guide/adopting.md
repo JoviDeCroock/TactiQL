@@ -5,12 +5,12 @@ Moving an urql, Graphcache or Relay app over, one screen at a time.
 ## Adopting NoGQL in an app that uses urql
 
 Move one screen and keep the rest of the app on urql: NoGQL runs on urql, so the screen runs on
-the app's own client. In the app's directory, with the tarballs packed as in [Setup](setup.md#setup):
+the app's own client. In an npm app, use the [source installer](setup.md#setup).
+With a NoGQL checkout at `../NoGQL`, run these commands from the app directory:
 
 ```sh
-npm install ./vendor/nogql/nogql-runtime.tgz
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
-npx nogql init            # --dry-run first shows what it would do, and writes nothing
+node ../NoGQL/scripts/install.mjs
+npx --no -- nogql init            # --dry-run first shows what it would do, and writes nothing
 ```
 
 The app keeps its TypeScript (5.x too), its `tsc` and its lint: the compiler runs on `tsrs`,
@@ -126,9 +126,10 @@ how the cache learns about a mutation.
 - **Key fields** are one list for every type: `keyFields: ['id']` by default. A type keyed
   by another field adds it to the list (`['id', 'slug']`: each type selects the names it
   has), and `keyFields: false` selects only what the code reads (Graphcache then warns
-  about objects without a key). There is no per-type setting yet. The generated
+  about objects without a key). A type of its own goes in `keys`: `{ Repository:
+  ['nameWithOwner'] }`, or `{ ReactionGroup: null }` for one without a key. The generated
   `graphql.cache.ts` gives Graphcache the same `keys` ([the cache](mutations.md#the-cache)): drop the
-  hand-written `() => null` lines.
+  hand-written `keys` entries.
 - **Interfaces and unions**: the generated `graphql.cache.ts` gives Graphcache their
   `possibleTypes`, so it matches fragments on them without guessing ("Heuristic Fragment
   Matching"). With `graphcache: 'schema'` it has the whole schema, and also answers a query

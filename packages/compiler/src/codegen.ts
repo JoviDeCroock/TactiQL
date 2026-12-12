@@ -25,6 +25,8 @@ export interface CodegenOptions {
   scalars?: Record<string, string> | undefined;
   /** The `keyFields` config: what finds an object of an optimistic value on screen (`id` when empty or left out). */
   keyFields?: readonly string[] | undefined;
+  /** The `keys` config: a type's own key fields, or `null` for none. */
+  keys?: Readonly<Record<string, readonly string[] | null>> | undefined;
   /** The `signals` config: `connect` comes from the signals entry, and its api has `live`. */
   signals?: boolean | undefined;
 }
@@ -180,7 +182,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     let text: string | undefined;
     const type = model.schema.getType(name);
     if (isObjectType(type)) {
-      const keys = identityFields(model, options.keyFields ?? [], name);
+      const keys = identityFields(model, options.keyFields ?? [], name, options.keys);
       const members = [`readonly __typename?: '${name}'`];
       for (const def of Object.values(type.getFields())) {
         if (def.args.length) continue;
@@ -549,7 +551,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += `  ${LIVE}<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $LiveRest<P>): $Live<R>;\n`;
     }
     out += '  /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */\n';
-    out += `  accept(result: unknown, options?: { refetch?: readonly ${mutationType || subscriptionType ? '$Typename' : 'string'}[]; keyFields?: readonly string[] }): void;\n`;
+    out += `  accept(result: unknown, options?: { refetch?: readonly ${mutationType || subscriptionType ? '$Typename' : 'string'}[]; keyFields?: readonly string[]; keys?: Readonly<Record<string, readonly string[] | null>> }): void;\n`;
     if (mutationType) out += `  readonly mutation: ${MUTATION_EXECUTOR};\n`;
     if (subscriptionType) out += `  readonly subscription: ${SUBSCRIPTION_STREAM};\n`;
     out += '}\n';
@@ -584,7 +586,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += '}\n\n';
     if (typedPatches) {
       const patches = objectTypes.flatMap((name) => {
-        const each = identityFields(model, options.keyFields ?? [], name).length ? optimisticType(name) : undefined;
+        const each = identityFields(model, options.keyFields ?? [], name, options.keys).length ? optimisticType(name) : undefined;
         return each ? [`(${each} & { readonly __typename: '${name}' })`] : [];
       });
       out += '/** What `optimistic` takes on a mutation that returns a scalar: objects that say their type. */\n';

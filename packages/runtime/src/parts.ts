@@ -99,6 +99,16 @@ interface Response {
   results?: number;
   /** Its stream ended and urql made a result of each payload: whatever a result says of `hasNext`, nothing more comes. */
   settled?: boolean;
+  /**
+   * Payloads a server sent (`payload.sent`, see hydration.ts) whose result is still to pass: the
+   * client hands each out from below its cache right after, as `hit` (the first) or `miss`.
+   */
+  owed?: number;
+  /**
+   * Its response is one a server sent (the page's stream, or a `<Hydrate>`'s rest): what is left
+   * of it comes whether or not anyone reads it, so a teardown leaves it open.
+   */
+  sent?: boolean;
   /** What the cache said of its latest result (`cacheOutcome`): Graphcache reads one lacking a part's fields as `partial`. */
   read?: string | undefined;
   /**
@@ -161,9 +171,11 @@ function follow(client: Client): Map<number, Response> {
         }
         response.open = true;
         response.read = read;
-        // Each reader of the request hears the same result: counted once.
-        if (read !== 'hit' && read !== 'partial' && response.payloads !== undefined && !counted.has(result)) {
+        // Each reader of the request hears the same result: counted once. A result a server sent
+        // is counted whatever the cache says of it: it came from below the cache, as the network's.
+        if ((response.owed || (read !== 'hit' && read !== 'partial')) && response.payloads !== undefined && !counted.has(result)) {
           counted.add(result);
+          if (response.owed) response.owed--;
           response.results = (response.results ?? 0) + 1;
         }
         settle(response);
@@ -174,14 +186,17 @@ function follow(client: Client): Map<number, Response> {
         let response = known.get(operation.key);
         if (!response) known.set(operation.key, (response = { result: undefined, open: true }));
         // A first payload (it has `data`) starts a response; the last one, or the end of a cut stream, ends it.
-        if ('data' in payload) Object.assign(response, { streaming: !!payload.hasNext, settled: false, payloads: 1, results: 0 });
+        if ('data' in payload) Object.assign(response, { streaming: !!payload.hasNext && !payload.ended, settled: false, payloads: 1, results: 0, owed: 0, sent: !!payload.sent });
         else if (payload.ended) response.streaming = false;
         else {
           response.payloads = (response.payloads ?? 0) + 1;
           if (payload.hasNext === false) response.streaming = false;
         }
         settle(response);
-        partsChanged();
+        // A server's payload is told as the client hands out its result (in a render, maybe): what
+        // reads the parts again hears of it with the result.
+        if (payload.sent) response.owed = (response.owed ?? 0) + 1;
+        else partsChanged();
       },
     });
     // urql lets go of a request when its last reader leaves: no part of it comes after that. A
@@ -189,7 +204,8 @@ function follow(client: Client): Map<number, Response> {
     // lets go of it too); one left midway is no answer to what it lacks (see `partsMissing`).
     pipe(client.operations$, subscribe((operation: Operation) => {
       const response = operation.kind === 'teardown' ? known.get(operation.key) : undefined;
-      if (!response) return;
+      // The rest of a response a server sent comes with the page, read or not (see hydration.ts).
+      if (!response || (response.sent && !response.settled)) return;
       Object.assign(response, response.settled ? { open: false } : { open: false, streaming: undefined });
       partsChanged();
     }));
@@ -481,7 +497,7 @@ export function retryParts(parts: readonly LaterPart[] | undefined): void {
         }
         asked.add(place.retry);
         // Asked again: pending until its first answer.
-        if (response) Object.assign(response, { result: undefined, open: true, streaming: undefined, settled: false, payloads: undefined, results: undefined });
+        if (response) Object.assign(response, { result: undefined, open: true, streaming: undefined, settled: false, payloads: undefined, results: undefined, owed: undefined, sent: undefined });
       }
     });
   }
