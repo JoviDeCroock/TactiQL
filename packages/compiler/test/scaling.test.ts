@@ -304,6 +304,51 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
     }
   });
 
+  it('batches the symbols and call signatures of distinct object arguments in one module', async () => {
+    const calls = Array.from({ length: 48 }, (_, i) => `read({ todo, extra: { k${i}: ${i} } })`);
+    const { compiler } = await compilerFor({
+      'Page.ts': `import { startQuery, type Todo } from './graphql';
+function read(props: { todo: Todo; extra: object }) { return props.todo.text; }
+export function page() {
+  const todo = startQuery().todo({ id: 'x' })!;
+  return [${calls.join(', ')}];
+}`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const result = compiler.check();
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations).toHaveLength(1);
+      expect(result.operations[0]!.document).toMatch(/\btext\b/);
+      // The helper and the generated API still have types of their own. Neither the
+      // outer argument nor its nested object should need an individual round trip.
+      for (const method of ['getSymbolOfType', 'getSignaturesOfType', 'batchRequests']) {
+        expect(counts.get(method) ?? 0, method).toBeLessThan(16);
+      }
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
+  it('checks a list handed to an untyped function in a batch and reports the data at the end', async () => {
+    const { compiler } = await compilerFor({
+      'Page.ts': `import { startQuery } from './graphql';
+declare const send: Function;
+export function page() {
+  const todo = startQuery().todo({ id: 'x' });
+  send([${Array.from({ length: 64 }, (_, i) => i).join(', ')}, (todo!)]);
+}`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const result = compiler.check();
+      expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['NOGQL1007', 5]]);
+      expect((counts.get('getTypeAtLocation') ?? 0) + (counts.get('getTypeAtLocations') ?? 0)).toBeLessThan(20);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
   it('resolves imported query aliases in a batch during a full check', async () => {
     const aliases = Array.from({ length: 32 }, (_, i) => `open${i}`);
     const { compiler } = await compilerFor({

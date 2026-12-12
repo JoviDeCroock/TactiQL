@@ -104,6 +104,26 @@ export class TypeFacts {
     return this.propertySymbols.get(key);
   }
 
+  /**
+   * An object passed to a call may be schema data, a callback or a list. The checker
+   * API keeps symbols and call signatures on the type. Only isArrayType needs our cache.
+   */
+  prefetchInputs(inputs: readonly Sync.Type[]): void {
+    const objects = [...new Set(inputs)].filter((type) => type.flags & this.backend.sync.TypeFlags.Object);
+    if (!objects.length) return;
+    this.api.batch(
+      ...objects.map((type) => type.getSymbol.gen()),
+      ...objects.map((type) => type.getCallSignatures.gen()),
+      ...objects.filter((type) => !this.lists.has(type.id)).map((type) => this.prefetchList(type)),
+    );
+  }
+
+  /** Only for object types. Intersections go through isList member by member. */
+  private *prefetchList(type: Sync.Type) {
+    const array = yield* this.checker.isArrayType.gen(type);
+    this.lists.set(type.id, array || this.checker.isTupleType(type));
+  }
+
   /** Call signatures of a function type, or of each function in a union (`ReactNode | ((item: T) => ReactNode)`). */
   callSignaturesOf(type: Sync.Type): readonly Sync.Signature[] {
     const known = this.callSignatures.get(type.id);

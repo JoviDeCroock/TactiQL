@@ -22306,16 +22306,33 @@ export class ModuleAnalysis {
     return { inputs, receiver };
   }
 
-  /** Types of everything calls hand over, in one round trip (see `spreadsFor`). */
-  private prefetchInputs(calls: readonly CallLike[]): void {
+  /** Ask about the inputs of all calls in the module together (see `spreadsFor`). */
+  private prefetchInputs(calls: readonly CallLike[], tags: readonly Ast.TaggedTemplateExpression[]): void {
     try {
-      this.prefetchTypes(calls.flatMap((node) => {
-        const { inputs, receiver } = this.callInputs(node);
-        return [...inputs.map((input) => input.expression), ...(receiver ? [receiver] : [])];
-      }));
+      const k = this.kind;
+      const inputs: Ast.Node[] = [];
+      const callees: Ast.Node[] = [];
+      for (const node of calls) {
+        const { inputs: parts, receiver } = this.callInputs(node);
+        for (const input of parts) inputs.push(input.expression);
+        if (receiver) inputs.push(receiver);
+        // callInputs takes object literals apart. bindCallbacks also checks the whole argument.
+        if (this.isCallLike(node)) {
+          for (const arg of node.arguments ?? []) if (this.skipOuter(arg).kind === k.ObjectLiteralExpression) inputs.push(arg);
+          // checkIndirectCalls asks about the callee of each call with arguments.
+          if (node.kind === k.CallExpression && node.arguments?.length) callees.push(this.skipOuter(node.expression));
+        }
+      }
+      for (const tag of tags) inputs.push(...this.tagInputs(tag));
+      this.prefetchTypes([...new Set([...inputs, ...callees])]);
+      this.facts.prefetchInputs(inputs.map((node) => this.typeAt(node)));
     } catch {
       // Asked call by call in `spreadsFor`, as before this prefetch.
     }
+  }
+
+  private tagInputs(node: Ast.TaggedTemplateExpression): Ast.Expression[] {
+    return node.template.kind === this.kind.TemplateExpression ? (node.template as Ast.TemplateExpression).templateSpans.map((span) => span.expression) : [];
   }
 
   private spreadsFor(node: CallLike): void {
@@ -22417,7 +22434,7 @@ export class ModuleAnalysis {
    */
   private spreadsForTag(node: Ast.TaggedTemplateExpression): void {
     const k = this.kind;
-    const values = node.template.kind === k.TemplateExpression ? (node.template as Ast.TemplateExpression).templateSpans.map((span) => span.expression) : [];
+    const values = this.tagInputs(node);
     // Substitution `n` is argument `n + 1`: the strings come first.
     const handed = values.flatMap((expression, at) =>
       this.carriedAt(expression).length > 0 || this.mayHoldSchema(expression) ? [{ index: at + 1, expression }] : []);
@@ -26075,6 +26092,13 @@ export class ModuleAnalysis {
     return true;
   }
 
+  /** Follow parentheses and non-null assertions, stopping at casts (`todo as any` is NOGQL1160's). */
+  private copySource(node: Ast.Node): Ast.Node {
+    const k = this.kind;
+    while (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression) node = (node as Ast.ParenthesizedExpression).expression;
+    return node;
+  }
+
   /**
    * The schema data an expression hands on without being it: a copy (`{ ...todo }`, `[...todos]`, what a rest pattern of
    * it holds, `const { id, ...rest } = todo`) or an object or list literal holding it (`{ item: todo }`, `[todo]`). For
@@ -26082,12 +26106,14 @@ export class ModuleAnalysis {
    */
   private copiedData(expression: Ast.Node, depth = 0): string[] {
     const k = this.kind;
-    // (Not through a cast: `todo as any` is NOGQL1160's.)
-    let node = expression;
-    while (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression) node = (node as Ast.ParenthesizedExpression).expression;
+    const node = this.copySource(expression);
     const carried = depth ? this.carriedAt(node) : [];
     if (carried.length || depth > 4) return [...carried];
-    const each = (nodes: readonly Ast.Node[]) => [...new Set(nodes.flatMap((child) => this.copiedData(child, depth + 1)))];
+    const each = (nodes: readonly Ast.Node[]) => {
+      // The next level asks for every child's type, even at the depth limit.
+      if (nodes.length > 1) this.prefetchTypes(nodes.map((child) => this.copySource(child)));
+      return [...new Set(nodes.flatMap((child) => this.copiedData(child, depth + 1)))];
+    };
     switch (node.kind) {
       case k.ObjectLiteralExpression:
         return each((node as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
@@ -27404,7 +27430,7 @@ export class ModuleAnalysis {
         this.resolveBindingElement(binding);
       }
     }
-    this.prefetchInputs(calls);
+    this.prefetchInputs(calls, tags);
     // Callbacks are found by what a callee and the values handed to it are declared as
     // (see `callbackSlot`, `passCallbacks`, `bindCallbacks`): look those names up together.
     this.prefetchSymbols(calls.flatMap((call) => {
