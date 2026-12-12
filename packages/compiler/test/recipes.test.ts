@@ -235,11 +235,14 @@ const alternativeTo: Record<string, string> = {
   'NOGQL1342/fetch-anyway': 'own-query',
   // The second way of the note when the type cannot be asked again by its key: the note names startQuery(todo) or the config line.
   'NOGQL1342/query-by-id': 'own-query',
+  // A subscription's insert that cannot ask for a row's field: reading it with a constant keeps the insert, refetch drops it.
+  'NOGQL1361/refetch': 'constant',
 };
 
 /** Config a recipe's program needs, by `CODE/id`. */
 const configs: Record<string, Partial<Config>> = {
   'NOGQL1245/pass-signal': { signals: true },
+  'NOGQL1362/event-key': { keys: { Todo: null } },
 };
 
 const all = Object.entries(registry).flatMap(([code, info]) => info.recipes.map((recipe) => ({ code, recipe, key: `${code}/${recipe.id}` })));
