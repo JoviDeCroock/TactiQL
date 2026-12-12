@@ -509,19 +509,28 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(server.after('TimelineQuery', 2)).toHaveLength(1);
   });
 
-  it('changes nothing with Graphcache after refetch: false, nor where a union link changes member', async () => {
+  it('asks nothing with Graphcache after refetch: false, asks what shows a field the result does not carry once after the next, and changes nothing where a union link changes member', async () => {
     const server = helpdeskServer();
     const log = start(server.client(graphcache()), h(Ticket, { key: 'a', artifact: timelineQuery, id: 't1', label: 'timeline' }), h(ContactOf, { key: 'b', artifact: contactQuery, id: 't1' }));
     await shown('timeline: t1 opened;contact: Lin;');
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'PENDING' }, { refetch: false });
-    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await settle();
-    // Graphcache updates the ticket and keeps the timeline it has: nothing is asked again.
+    // Graphcache updates the ticket and keeps the timeline it has: `refetch: false` asks nothing.
     expect(server.after('TimelineQuery')).toEqual([]);
     expect(text()).toBe('timeline: t1 opened;contact: Lin;');
+    // The next mutation returns the ticket without its timeline, which the query shows: asked once.
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('timeline: t1 opened/status PENDING/status CLOSED;contact: Lin;'));
+    await settle();
+    expect(server.after('TimelineQuery')).toHaveLength(1);
+    // Each query shows a field of the ticket the result does not carry: the timeline, the contact.
+    const id = mutationOf(log).id;
+    expect(sent(log).sort()).toEqual(['mutation setStatus (call)', `query ContactQuery (mutation: setStatus) after ${id}`, `query TimelineQuery (mutation: setStatus) after ${id}`]);
+    expect(log.find((entry) => entry.operation === 'TimelineQuery' && entry.outcome === 'network')!.cause?.rule).toBe('reads Ticket.timeline(…)');
     log.clear();
     await seen.mutate(switchContact, 'switchContact', { id: 't1', to: 'co1' });
-    await until(() => expect(text()).toBe('timeline: t1 opened;contact: Acme acme.test;'));
+    await until(() => expect(text()).toBe('timeline: t1 opened/status PENDING/status CLOSED;contact: Acme acme.test;'));
     expect(mutationOf(log).skipped).toBeUndefined();
   });
   it('asks again a query whose root field takes the key and another argument: the object may stop matching it', async () => {
