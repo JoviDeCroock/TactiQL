@@ -1055,6 +1055,22 @@ const entries = {
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{columns.map((column) => {{recipe}})}</p>;\n}",
         reads: ['Todo.text', 'Todo.done'],
       },
+      {
+        id: 'key-beside-the-data',
+        when: "A composition (lodash/fp's flow) names keys of data it gets only when it runs",
+        title: 'Hand each step the key and the data in one call',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return flow(sortBy<Todo>('text'), take(5))(todos).length;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return take(5, sortBy('text', todos)).length;",
+        setup: "import { flow, sortBy, take } from 'lodash/fp';\nexport function handler() {\n  {{recipe}}\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'curry-beside-the-data',
+        when: 'A curried function (lodash/fp) made in another module is called with the data',
+        title: 'Make the function beside the data',
+        before: "import { byText } from './sorters';\n\nexport function handler() {\n  return byText(startQuery().todos({ limit: 10 })).length;\n}",
+        after: "import { sortBy } from 'lodash/fp';\n\nexport function handler() {\n  return sortBy<Todo>('text')(startQuery().todos({ limit: 10 })).length;\n}",
+      },
     ],
   },
   TACTIQL1014: {

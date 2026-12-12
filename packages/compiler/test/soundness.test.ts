@@ -3160,6 +3160,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       .toContain('"todo" may be null, and pick() of data that may be null is typed with every field of it. Check it first, and what it gives has only the fields it names: todo && JSON.stringify(pick(todo, [\'done\'])).');
     // What omit leaves: the fix names fields it has (not `text`).
     expect(compile('lodashFormsErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === 38)!.message).not.toMatch(/\.text\b/);
+    // lodash/fp's curried forms: the call that makes the function names the keys, and the alias it returns passes its
+    // type parameter on to the data's (`LodashSortBy1x1<T>`). Made where the data is not (another module) or composed
+    // (`flow`, `compose`): TACTIQL1013, naming the function or the keys and the forms that hand keys and data to one call.
+    expect(errors('lodashFp.ts')).toEqual([]);
+    expect(fields('lodashFp.ts', 'lodashFp')).toEqual({
+      Curried: ['text'], BothAtOnce: ['done'], Held: ['text'], Filtered: ['done'], Mapped: ['text'],
+    });
+    expect(errors('lodashFpErrors.ts')).toEqual(['7:74 TACTIQL1001', '7:84 TACTIQL1013', '12:17 TACTIQL1013', '16:58 TACTIQL1013']);
+    const fpMessages = compile('lodashFpErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(fpMessages[1]).toContain("the keys its steps name ('text') meet the data only when the composed function runs");
+    expect(fpMessages[1]).toContain("fp.sortBy('text', startQuery().todos({ limit: 2 })), or use lodash's own form, sortBy(startQuery().todos({ limit: 2 }), 'text')");
+    expect(fpMessages[2]).toContain('"byDone" reads on "startQuery().todos({ limit: 2 })": it is a function made in "./lodashFpSorter"');
+    expect(fpMessages[3]).toContain("fp.sortBy('done', startQuery().todos({ limit: 2 }))");
   });
 
   it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {

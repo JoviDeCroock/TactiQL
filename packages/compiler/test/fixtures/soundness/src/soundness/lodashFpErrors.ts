@@ -11,3 +11,7 @@ export function Flowed() {
 export function Imported() {
   return byDone(startQuery().todos({ limit: 2 })).map((todo) => todo.id);
 }
+
+export function Composed() {
+  return fp.compose(fp.take(1), fp.sortBy<Todo>('done'))(startQuery().todos({ limit: 2 })).length;
+}
