@@ -598,6 +598,22 @@ export function Retitle({ id }: { id: string }) {
   | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | a list of its type as above; a link to it only when the reader does not hold that object already (one it holds: no link moved, in `skipped` as `holds the User the result names`); the words count what a rule where such links do not count would save | `link to User from Todo (User only named by the result)` |
   | can hold a type the mutation can return, and this answer names none of it (`author: null`) | never: urql's document cache asks by the types it finds | in `skipped`: `the result names no User` |
 
+  With Graphcache the cache writes the result into every query that holds its objects, and
+  follows the links it moves; nogql asks again only what the cache cannot write:
+
+  | The reader | is asked again | `cause.rule` |
+  | --- | --- | --- |
+  | holds an object of the result and shows a field the result does not carry: a field with arguments, a list or an object without keys the result does not carry whole, a field of a type an interface or union in the result was not narrowed to, any field but the key when the result carries only the key (`addReaction { subject { id } }`) | once | `reads Issue.labels(…)`, `reads Issue.reactionGroups[]` |
+  | has a root field that takes the key and another argument | once: it can stop matching | `openTicket(status:) may stop matching` |
+  | is a feed (`startPages`) one of whose pages holds such an object | each loaded page, as above | as above |
+  | holds what `remove` hides, or the list an `insert` names | as with the document cache | `Todo removed`, `inserts into Todo.comments` |
+  | has a list of a type in the result | only when the result has an object the cache has not seen: Graphcache asks it itself | `it can hold Todo` |
+  | anything else | never: the cache wrote the result into it | |
+
+  On either cache, after a mutation settles no mounted query shows a value of an object the
+  mutation returned that is older than the mutation, unless the call said `refetch: false`
+  (or `refetch` with other types): what it left out is then the call's to write.
+
   The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
   feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
   so is a query not mounted. `nogql print <mutation>` says the same per query, in the same
