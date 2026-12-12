@@ -3233,6 +3233,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('librarySpread.ts')).toEqual(['6:25 TACTIQL1352', '10:20 TACTIQL1352']);
   });
 
+  it('selects the key the call that made a curried function names, where the data is handed to it later (ramda and remeda prop, library sweep R1/M9)', () => {
+    // Was: `prop('text')(todo)` selected no text, and `sortBy(prop('text'))(todos)` said nothing.
+    const name = 'libraryCurried.ts';
+    expect(errors(name)).toEqual(['17:37 TACTIQL1013']);
+    const docs = documents(name);
+    expect(['RamdaProp', 'RemedaProp'].filter((fn) => !/\btext\b/.test(docs[`libraryCurried_${fn}Query`] ?? ''))).toEqual([]);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';

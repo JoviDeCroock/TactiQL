@@ -192,6 +192,7 @@ declare module 'row-grid' {
 declare module 'ramda' {
   type Ord = number | string | boolean | Date;
   export function sortBy<T>(fn: (a: T) => Ord, list: readonly T[]): T[];
+  export function sortBy<T>(fn: (a: T) => Ord): (list: readonly T[]) => T[];
   export function indexBy<T, K extends string | number = string>(fn: (a: T) => K, list: readonly T[]): { [key in K]: T };
   export function prop<K extends PropertyKey>(prop: K): <U extends { [P in K]?: unknown }>(obj: U) => U[K];
   type ValueOfUnion<T> = T extends infer U ? U[keyof U] : never;
@@ -209,6 +210,8 @@ declare module 'ramda' {
   >(prop: K, collection: C): keyof C extends string ? { [CK in keyof C]: C[CK] extends Record<K, any> ? C[CK][K] : never } : Array<U[K]>;
 }
 declare module 'remeda' {
+  type KeysOfUnion<T> = T extends T ? keyof T : never;
+  export function prop<T, Key extends KeysOfUnion<T>>(key: Key): (data: T) => T[Key];
   type Merge<T, S> = Omit<T, keyof S> & S;
   export function merge<T, Source>(data: T, source: Source): Merge<T, Source>;
   export function merge<Source>(source: Source): <T>(data: T) => Merge<T, Source>;

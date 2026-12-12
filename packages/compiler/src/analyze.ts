@@ -27608,17 +27608,33 @@ export class ModuleAnalysis {
     // returned, typed by an alias or interface over that call's type parameter (`LodashSortBy1x1<T>`). The call that made
     // it names the keys: in the call, or a const of this module it is held in. One made where the data is not (another
     // module, a parameter, a composition of such calls) is refused by name (`curriedRefused`).
+    // ramda's and remeda's (`prop('text')(todo)`, `pluck('text')(todos)`): the function is the declared result of the
+    // function that made it (`prop<T, Key extends KeysOfUnion<T>>(key: Key): (data: T) => ...`), generic in that one's
+    // type parameters or in its own (`<U extends { [P in K]?: unknown }>(obj: U) => U[K]`); followed so where the call
+    // that made it names keys itself, and refused where its keys are in functions other calls made (`sortBy(prop('text'))`).
     let curried: Ast.CallExpression | undefined;
-    if (!parameters.length && node.kind === k.CallExpression) {
+    let byAlias = false;
+    if (node.kind === k.CallExpression) {
       const source = this.curriedSource((node as Ast.CallExpression).expression, 0);
       const owner = declaration.parent;
-      const ownerParameters = owner && (owner.kind === k.TypeAliasDeclaration || owner.kind === k.InterfaceDeclaration)
-        ? (owner as Ast.InterfaceDeclaration).typeParameters ?? [] : [];
-      if (source?.call && ownerParameters.length && !this.composedKeys(source.call).length) {
-        parameters = ownerParameters.map((parameter) => this.checker.getTypeAtLocation(parameter).id);
-        curried = source.call;
-      } else if (source?.call || (source?.from && ownerParameters.length)) {
-        return this.curriedRefused(input, node as Ast.CallExpression, source);
+      const alias = !!owner && (owner.kind === k.TypeAliasDeclaration || owner.kind === k.InterfaceDeclaration);
+      const made = !!owner && (owner.kind === k.FunctionDeclaration || owner.kind === k.MethodSignature || owner.kind === k.MethodDeclaration) &&
+        same((owner as Ast.SignatureDeclaration).type, declaration);
+      const ownerParameters = alias || made ? (owner as Ast.InterfaceDeclaration).typeParameters ?? [] : [];
+      const composed = source?.call ? this.composedKeys(source.call).length > 0 : false;
+      const named = !!source?.call && source.call.arguments.some((argument) => {
+        const value = this.skipOuter(argument);
+        return this.literalKey(value) !== undefined || (value.kind === k.ArrayLiteralExpression &&
+          (value as Ast.ArrayLiteralExpression).elements.length > 0 && (value as Ast.ArrayLiteralExpression).elements.every((element) => this.literalKey(element) !== undefined));
+      });
+      if (!parameters.length || (made && (named || composed))) {
+        if (source?.call && ownerParameters.length && !composed && (alias || named)) {
+          parameters = [...parameters, ...ownerParameters.map((parameter) => this.checker.getTypeAtLocation(parameter).id)];
+          curried = source.call;
+          byAlias = alias;
+        } else if ((source?.call && (!made || composed)) || (source?.from && ownerParameters.length)) {
+          return this.curriedRefused(input, node as Ast.CallExpression, source);
+        }
       }
     }
     if (!parameters.length) return false;
@@ -27639,7 +27655,7 @@ export class ModuleAnalysis {
     if (!targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
     if (!targets.length || !typenames.length) return false;
     // A curried function's own parameter may also take an object (`List<T> | object` of lodash/fp): only a list is its `T`'s.
-    if (curried && !this.facts.isList(this.withoutNullish(this.typeAt(input.expression)))) return false;
+    if (curried && byAlias && !this.facts.isList(this.withoutNullish(this.typeAt(input.expression)))) return false;
     // The type parameters a string names a field of the data through: `T`'s own, and those a type alias takes with one
     // of them (`GetFieldType<TObject, TPath>` in what `_.get` returns ties `TPath` to `TObject`).
     const tied = new Set<number>(own);
