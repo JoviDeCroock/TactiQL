@@ -249,6 +249,11 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
   `in` on a proxy (`InOperator`) compiles by this.
 - **A binding read before its declaration** (`let`'s temporal dead zone) is TypeScript's to report.
 - **A library's iterator** (`Array`, `Set`, `Map`) is the language's, not patched.
+- **A library type the project adds to** (`declare global { interface Map<K, V> { ... } }`, a member or an overload in
+  such an interface) is still the library's: an interface adds types, not code (`libraryType`, and `outOfSight` for any
+  declaration out of sight). A patched prototype (`Array.prototype.x = function ...`, `Map.prototype.get = ...`) is
+  outside the model: a call runs what the library declares. `libraryAugmented.ts` compiles by this, and with it every
+  fixture of the soundness project.
 - **An accessor added at runtime** (`Object.defineProperty(list, '0', { get })`, on an index or any property) is outside
   the model, like a patched prototype: a property read runs what the value's type declares. QA13's `SpreadListGetter`
   compiles by this.
@@ -379,7 +384,6 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `pageParamEdits` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |
 | `movableCall` | 1 | own |  |
 | `accessorSymbolMayThrow` | 1 | nodes | the bodies of getters and setters declared in other files |
-| `quietIterable` | 1 | path |  |
 | `valueCandidates` | 1 | nodes | the kind of a callee's declaration |
 | `callMayThrow` | 1 | nodes | the body of the function a call runs |
 | `valueBodies` | 2 | nodes | a declaration's kind and initializer, and the body of the function a call runs |
@@ -390,7 +394,6 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `opaqueCall` | 1 | identity |  |
 | `windowCallsIn` | 1 | nodes | whether a member is an accessor declared in the project |
 | `callLeaves` | 2 | path |  |
-| `typeCoercionRuns` | 1 | path |  |
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
 | `libraryKeys` | 3 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`) |
@@ -398,7 +401,6 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |
-| `typeHoldsFunction` | 1 | path |  |
 | `declaredSignatures` | 1 | nodes | the declarations of a callee's symbol |
 | `handsOn` | 1 | identity |  |
 | `accessorLeaves` | 1 | nodes | the bodies of getters declared in other files |
