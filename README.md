@@ -1,21 +1,10 @@
 # TactiQL
 
-A GraphQL client that doesn't feel like GraphQL. You read data like plain objects; a
-compiler built on the TypeScript 7 type checker (`typescript` or `tsrs`) follows what
-you read and writes the queries.
+TactiQL is a GraphQL client for React and Preact. **Read a field once, right where you
+use it.** At build time TactiQL follows those reads through your TypeScript code and
+writes the query for each screen.
 
-```tsx
-// src/TodoList.tsx
-import { startQuery } from './graphql';
-import { TodoItem } from './TodoItem';
-
-export function TodoList({ limit }: { limit: number }) {
-  const query = startQuery();
-  const todos = query.todos({ limit });
-
-  return todos.map((todo) => <TodoItem key={todo.id} todo={todo} />);
-}
-```
+For example, the row needs the text of a todo. Read `todo.text` in the row.
 
 ```tsx
 // src/TodoItem.tsx
@@ -26,7 +15,23 @@ export function TodoItem({ todo }: { todo: Todo }) {
 }
 ```
 
-compiles to one document, composed upwards from the components that use the data:
+The list decides how many todos to load and passes each one to the row.
+
+```tsx
+// src/TodoList.tsx
+import { startQuery } from './graphql';
+import { TodoItem } from './TodoItem';
+
+export function TodoList({ limit }: { limit: number }) {
+  const query = startQuery();
+  const todos = query.todos({ limit });
+
+  return <ul>{todos.map((todo) => <TodoItem key={todo.id} todo={todo} />)}</ul>;
+}
+```
+
+TactiQL turns the row’s reads into a GraphQL fragment. The list includes it in one
+request for all the rows.
 
 ```graphql
 query TodoListQuery($limit: Int) {
@@ -43,19 +48,36 @@ fragment TodoItem_todo on Todo {
   text
 }
 ```
-Every component the query's data is passed to adds its fields to that query's document, so
-the query is one request however its reads are split across components. A read the compiler
-cannot trace is a compile error with a fix, not a field missing at run time.
+
+The `Todo` type also has `status`, `author` and `comments`. This query skips all three.
+Add `{todo.status}` beside the text and every query that supplies this row picks up
+`status`. Delete that read and the field drops out of any query that no longer needs it.
+You only edit `TodoItem`.
+
+TactiQL also selects `__typename` and cache keys such as `id`. If the compiler can’t
+trace a schema read back to a query, it reports a build error with a fix.
+[See how conditions and lists affect what gets fetched](docs/guide/queries.md#queries).
 
 ## Quick start
 
-Try the Todos example from a checkout:
+### Try a change locally
+
+From a TactiQL checkout with Node.js 22.18+ and pnpm, print the Countries example’s
+list query. This works offline once you’ve installed the dependencies.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-pnpm --filter tactiql-example-todos dev
+pnpm --filter tactiql-example-countries exec tactiql print useCountriesQuery
 ```
+
+Add `{country.capital}` after `{country.name}` in
+[`CountryRow.tsx`](examples/countries/src/CountryRow.tsx#L8) and rerun the last command.
+Look for `capital` in `CountryRow_country`. Undo the edit and print again.
+The [walkthrough](examples/countries/README.md#change-one-row) shows why the details
+panel still gets the capital.
+
+### Use your own schema
 
 In an existing React and Vite app using npm, run these commands from the app directory
 with Node.js 22.18+ and your `schema.graphql` in place:
@@ -70,11 +92,9 @@ The installer builds TactiQL from source and installs the packages your app need
 Commit `vendor/tactiql/` with your npm lockfile so CI can install without the checkout.
 Use `node ../TactiQL/scripts/install.mjs --dry-run` to see the package list first.
 
-`tactiql init` writes `tactiql.config.ts`, generates `src/graphql.ts`, adds `tactiql()` to the
-plugins of `vite.config.ts` (or says what to add when it cannot find the one `plugins` array)
-and prints the first component to write (`--dry-run` writes nothing). The
-[setup guide](docs/guide/setup.md) covers the config, Preact, Next.js, other bundlers and
-build caches.
+`tactiql init` generates schema types and helpers, sets up the Vite plugin or tells you
+where to add it, and prints a component for your schema.
+[Connect it to your API](docs/guide/setup.md#render-your-first-query).
 
 ## Documentation
 

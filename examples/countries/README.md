@@ -1,20 +1,53 @@
 # Countries
 
-The smallest tactiql example, against the public
-[Countries API](https://countries.trevorblades.com/graphql) (no key): pick a continent, search
-its countries by name, click one for its details. One screen, one hook, one test of each kind.
+Pick a continent, search by name and click a country for details. The list and the details
+panel use the same `Country` type. Only the panel asks for the capital.
+
+## Change one row
+
+Run these commands from the repository root. You can skip the first two if you’ve
+already installed and built TactiQL.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm --filter tactiql-example-countries exec tactiql print useCountriesQuery CountryDetailsQuery
+```
+
+Find `capital` in the output. It appears in `CountryDetailsQuery` only. Now edit the
+button in [`CountryRow.tsx`](src/CountryRow.tsx#L7-L9) and save.
+
+```diff
+-        {country.emoji} {country.name}
++        {country.emoji} {country.name} {country.capital}
+```
+
+Run the last command again. The list now asks for `capital` in the `CountryRow_country`
+fragment, once per country. To see which query picked up the new read, give TactiQL
+the line you changed.
+
+```sh
+pnpm --filter tactiql-example-countries exec tactiql why src/CountryRow.tsx:8 --brief
+```
+
+Remove `{country.capital}` and print both queries again. The list drops `capital`.
+[`CountryDetails`](src/CountryDetails.tsx) still reads it and starts its own query
+by country code, so it only fetches the capital of the country you select.
+
+Run `pnpm --filter tactiql-example-countries dev` to try the screen against the public
+[Countries API](https://countries.trevorblades.com/graphql). You don’t need an API key.
 
 ## Read these first
 
 1. [`src/useCountries.ts`](src/useCountries.ts#L1-L10): a hook that owns a query. It builds the
    `filter` input object from its arguments, and `keepPrevious` keeps the list on screen while
    the next one loads. It reads no field itself.
-2. [`src/App.tsx`](src/App.tsx#L23-L27): `Countries` calls the hook and reads `code`; what it
-   reads, and what the rows it renders read, is merged into the hook's query.
+2. [`src/App.tsx`](src/App.tsx#L23-L27): `Countries` calls the hook and uses `code` as the key
+   for each row. TactiQL merges the list’s reads and the row’s reads into the hook’s query.
 3. [`src/CountryRow.tsx`](src/CountryRow.tsx#L4-L12): a fragment component. It takes a
    `Country` and reads `code`, `emoji` and `name`; the list's query spreads its fragment.
 
-That is the query the compiler wrote from those three files:
+The compiler writes one query from those three files.
 
 <!-- $ tactiql print src/useCountries.ts -->
 ```graphql

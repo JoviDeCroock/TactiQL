@@ -1,7 +1,14 @@
 # TactiQL guide
 
-The full documentation, in reading order. New to TactiQL? Start with the
-[README](../../README.md)'s example, then [Setup and build](setup.md).
+With TactiQL, a component says which fields it needs by reading them. The compiler
+follows the data back to `startQuery()` and builds the GraphQL document for you.
+
+- **Try it in a checkout.** [Change one row](../../examples/countries/README.md#change-one-row)
+  and watch a field appear in the list query and disappear again.
+- **Start with your API.** [Set up TactiQL](setup.md) and render a query against your schema.
+  If you already use urql, [move one screen over](adopting.md) on your existing client.
+- **Check what a screen fetches.** [Follow a read into a query](queries.md#queries)
+  or [review the cost of a change](costs.md#what-a-change-costs).
 
 | Guide | Read it for |
 | --- | --- |
