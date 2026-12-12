@@ -183,7 +183,12 @@ export interface Whole {
  * it (multipart/mixed, each payload followed by its boundary).
  */
 export function respond(result: Whole | Incremental): Response {
-  if (!('initialResult' in result)) return Response.json(result);
+  // Each answer closes its connection. The app's server components ask this server, which runs
+  // in the same next dev, over kept-alive sockets; one left idle while a route compiles can be
+  // closed by the server (Node's 5 s) as the next request reuses it: read ECONNRESET, a 500 for
+  // the page. Without reuse there is no such race.
+  const headers = { connection: 'close' };
+  if (!('initialResult' in result)) return Response.json(result, { headers });
   const encoder = new TextEncoder();
   const part = (payload: unknown, first: boolean) =>
     encoder.encode(`${first ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
@@ -211,7 +216,7 @@ export function respond(result: Whole | Incremental): Response {
     },
     cancel: finish,
   });
-  return new Response(stream, { headers: { 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
+  return new Response(stream, { headers: { ...headers, 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
 }
 
 /**
