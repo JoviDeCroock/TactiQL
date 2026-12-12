@@ -56,7 +56,7 @@ import {
 import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
 import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, restComing, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
-import { followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
+import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
@@ -196,6 +196,8 @@ interface Awaited {
   stop?: () => void;
   /** When its failure was first handed out here, if it failed: it is held from then (see `moment`). */
   failed?: Moment;
+  /** What the cache kept of a response in parts left midway: handed out until the new response's first part (see `awaitResult`). */
+  kept?: OperationResult;
 }
 
 /** When a failure was first handed out: the moment (see `moment`) and the time. */
@@ -635,8 +637,15 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // An operation with parts is answered by its first payload (see parts.ts). What a cache
       // hands out lacking a part (the first payloads urql's document cache kept of a response torn
       // down midway; Graphcache's read of what it has) is not one, and nothing more comes to it:
-      // with no request of it on its way, the network is asked (`stale`, `parts`).
-      const kept = parts && policy !== 'network-only' && !readingNow(client, key) && partsMissing(client, key, parts, readCache(client, query, variables, context));
+      // with no request of it on its way, the network is asked (`stale`, `parts`). A reader that
+      // comes back shows at least what it showed when it left: the first part the cache kept,
+      // with its <Later> pending, until the new response's first part replaces it.
+      const read = parts && policy !== 'network-only' && !readingNow(client, key) ? readCache(client, query, variables, context) : undefined;
+      const kept = !!parts && partsMissing(client, key, parts, read);
+      if (kept && read && read.data != null && !read.error) {
+        started.kept = { ...read, hasNext: true };
+        askedAgain(client, key);
+      }
       const later = (result: OperationResult) => partCame(client, key, result);
       const asked = kept
         ? because({ reason: 'stale', cause: { name: 'parts' } }, () => firstPart(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only', later))
@@ -672,7 +681,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         });
       requests.set(key, (entry = started));
     }
-    if (!entry.result) throw entry.promise;
+    if (!entry.result) {
+      if (entry.kept) return entry.kept;
+      throw entry.promise;
+    }
     // Every render that asks for it gets the result until one of them commits. React
     // keeps no state of a component that suspends before it mounts: each retry starts
     // over and asks again, and so does every sibling under the same boundary. Handing

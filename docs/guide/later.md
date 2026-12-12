@@ -161,9 +161,15 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   The fallback is for a part that was never in: a refetch or a poll whose part fails is a failed
   refresh like any other, so the part on screen stays, `refetch()` rejects, the request log says
   so, and `isStale` and `errorsOf` speak of the data on screen and the result it came from.
-- **Leaving the page midway** ends the response with its last reader; coming back asks once
-  (`stale`, cause `parts`): urql's document cache keeps the first payload of a response left
-  midway, which is no answer.
+- **A reader that comes back** (a page left midway and back, a tab toggled, variables changed
+  and changed back) shows at least what it showed when it left: the first part with its
+  `<Later>` `pending`, never its Suspense fallback. Only the request differs. A part still
+  coming on the server's stream needs none: the rest reaches the reader as if it had stayed.
+  The browser's own response ended with its last reader, so coming back asks once (`stale`,
+  cause `parts`), and the first part the cache kept shows meanwhile, until the new response's
+  first part replaces it. Without a cache, or once the cache no longer has that first part (a
+  mutation made urql's document cache drop it), nothing is kept: the Suspense fallback shows
+  until the new first part.
 - **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
   brought, so a `<Later>` never shows its children early.
 - **A feed's rows**: page one and each `loadMore()` show their first payload, and each row's part
@@ -208,9 +214,8 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   first part with `pending` and nothing after: once the page loaded, the browser says so in
   development, with the fix, and asks for the query once, so no `<Later>` stays `pending`. A
   query the network already answered complete by then (a `refetch()`, a poll) shows its part:
-  nothing is asked or said for it. A reader that left and came back before the rest shows what
-  it showed (the first part, the `<Later>` `pending`), asks nothing, and gets the rest when it
-  comes. Preact has
+  nothing is asked or said for it. A reader that comes back before the rest shows the first
+  part and asks nothing (a reader that comes back, above). Preact has
   no `<Hydrate>` yet to send each part with its HTML: a Preact server renders the complete
   result (`renderToStringAsync`), `stream: true` or not, and says in development that the
   setting is for React.

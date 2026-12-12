@@ -206,6 +206,43 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     }
   });
 
+  it('the browser\'s own response, its reader gone before the part and back: the first part the cache kept shows with its <Later> pending, never the Suspense fallback, also when the new first part replaces it; the query is asked once more, and its part shows', async () => {
+    newPage();
+    pageState.ready = 'complete';
+    const server = createDeferServer();
+    const held = [gate(), gate()];
+    server.hold = (request) => held[request]?.promise;
+    const api = apiOf((input, init) => server.fetch(input, init), { exchanges: exchanges() });
+    let fallbacks = 0;
+    const Fallback = () => {
+      fallbacks++;
+      return 'loading page;';
+    };
+    const tree = (id: string | undefined) => under(api.client, id ? createElement(Suspense, { fallback: createElement(Fallback) }, createElement(TodoPage, { id })) : null);
+    const container = document.createElement('div');
+    const root = ReactDOM.createRoot(container as unknown as Element);
+    leave = async () => {
+      held.forEach((each) => each.release());
+      await React.act(async () => root.unmount());
+    };
+    const show = (id: string | undefined) => React.act(async () => root.render(tree(id)));
+    await show('t1');
+    await until(() => expect(container.textContent).toBe('first;viewer me;Loading comments…'));
+    await show(undefined);
+    await until(() => expect(server.aborted).toEqual([0]));
+    const before = fallbacks;
+    await show('t1');
+    // What the cache kept of the response that ended with its reader: the first part, pending.
+    expect({ text: container.textContent, requests: sentTo(server).length }).toEqual({ text: 'first;viewer me;Loading comments…', requests: 2 });
+    await until(() => expect(server.payloads[1]).toHaveLength(1));
+    await React.act(async () => void (await quiet()));
+    expect(container.textContent).toBe('first;viewer me;Loading comments…');
+    held[1]!.release();
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    await quiet();
+    expect({ fallbacks: fallbacks - before, requests: sentTo(server) }).toEqual({ fallbacks: 0, requests: ['TodoPageQuery {"id":"t1"}', 'TodoPageQuery {"id":"t1"}'] });
+  });
+
   it('the reader gone before the rest, back after it: the part at once, nothing asked', async () => {
     const { server, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);

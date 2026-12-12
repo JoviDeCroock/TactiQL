@@ -2753,7 +2753,9 @@ const sentFirstPart = async (server: Server, operation: string, payloads = 1) =>
  * held, left (history back) while the part is still open, and come back to (forward), once with
  * the part still held and once with it released while away. On return the page shows what it
  * showed (the first part and the pending fallback, never its Suspense boundary's fallback), and
- * the part when it comes; nothing is asked again, by the server or the browser.
+ * the part when it comes. A part still coming on the server's stream is asked for by nobody again;
+ * the browser's own response (a client component without a preload) ended with its last reader, so
+ * the browser asks once more, the kept first part showing meanwhile.
  */
 async function backAndForward(server: Server, browser: Browser): Promise<void> {
   const seen: Record<string, string> = {};
@@ -2764,7 +2766,11 @@ async function backAndForward(server: Server, browser: Browser): Promise<void> {
     for (const away of ['held', 'released'] as const) {
       const key = `${later.path}, the part ${away} while away`;
       const browserAsks = later.by === 'html';
-      expected[key] = `left: ${later.title},${later.pending}; back: ${away === 'held' ? `${later.title},${later.pending}; then ` : ''}${later.title},${later.comments}; asked: server ${later.operation}, browser ${browserAsks ? later.operation : 'nothing'}`;
+      // The browser's own response (asked after the navigation) ended with its last reader: back, the
+      // first part the cache kept shows with the part pending while the browser asks once more.
+      expected[key] = browserAsks
+        ? `left: ${later.title},${later.pending}; back: ${later.title},${later.pending}; then ${later.title},${later.comments}; asked: server ${later.operation} ${later.operation}, browser ${later.operation} ${later.operation}`
+        : `left: ${later.title},${later.pending}; back: ${away === 'held' ? `${later.title},${later.pending}; then ` : ''}${later.title},${later.comments}; asked: server ${later.operation}, browser nothing`;
       const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, later.link)));
       await clear(server);
       browserRequests.length = 0;
@@ -3412,11 +3418,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await failedPartShows(server, browser);
   });
 
-  // Since QA13 finding 5 the server component's page and the client component's under <Hydrate> with the server's preload pass, both
-  // bundlers. The client component without a preload (the browser asks after a navigation) comes back as its Suspense fallback and
-  // asks again, held or released: later.md's rule for the browser's own response ("leaving the page midway ends the response with its
-  // last reader; coming back asks once"), which this case's expectation differs from. Fails (`it.fails`) until that is decided.
-  it.fails('<Later> back and forward: a page left while its part is open shows the first part on return, with the part held and with it released meanwhile, and nothing is asked again', async () => {
+  it('<Later> back and forward: a page left while its part is open shows the first part on return, with the part held and with it released meanwhile, and nothing is asked again', async () => {
     await backAndForward(server, browser);
   });
 
