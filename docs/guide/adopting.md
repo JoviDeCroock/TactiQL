@@ -348,7 +348,7 @@ GraphQL.
 | `@alias`, response key clashes | Automatic: the same field with other arguments gets its own response key; narrowing (`node.__typename === 'Issue'`) is a type condition |
 | Type refinement on interfaces and unions | `if (actor.__typename === 'Bot')` selects `... on Bot` |
 | `commitMutation` / `useMutation` | `startMutation()`, with `useAction()` for pending and error state |
-| `optimisticResponse` | `{ optimistic: { ... } }`, also on payload wrappers |
+| `optimisticResponse` | `{ optimistic: { ... } }`, also on payload wrappers ([Optimistic updates](mutations.md#optimistic-updates)) |
 | `@appendEdge`, `@deleteEdge`, `ConnectionHandler` | `insert: { into: feed, value }` and `remove: issue` on the mutation call |
 | `useSubscription` + `requestSubscription` | `subscription.issueCommentAdded({ issueId }, reducer)` |
 | Suspense, error boundaries | `QueryBoundary` from the generated module, `partial: true`, `errorsOf()` ([Errors](queries.md#errors)) |
