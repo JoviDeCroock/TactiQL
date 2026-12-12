@@ -119,7 +119,7 @@ export interface LinkHost {
   /** The operations and fragments of a module of the project, for the keys of its JSX sites (see `KeyPlan`). */
   rootsOf?(file: string): readonly RootIR[];
   /**
-   * Why the function owning a fragment cannot take the hidden prop `$nogql` that names its
+   * Why the function owning a fragment cannot take the hidden prop `$tactiql` that names its
    * response keys (a rest parameter, a props object passed on whole); undefined when it can.
    * Without this, no site gets keys of its own.
    */
@@ -138,7 +138,7 @@ export interface LinkHost {
  * The first site keeps that key; a later one that would put another value there gets
  * the field under an alias of the same form (`avatar_5f0e11aa: avatar(size: 96)`), and
  * compiled code passes it the renames as a constant in a hidden prop
- * (`$nogql={{ avatar_8958ccf1: 'avatar_5f0e11aa' }}`), which the child reads its keys
+ * (`$tactiql={{ avatar_8958ccf1: 'avatar_5f0e11aa' }}`), which the child reads its keys
  * through and passes on wherever it passes the argument on. The data stays the
  * response's object.
  *
@@ -152,7 +152,7 @@ export interface LinkHost {
  */
 /**
  * Why a site cannot read under keys of its own, by cause: each cause has its recipes in the
- * registry's NOGQL2005 (see `KEY_RECIPES`). `call`: rendered by a call, not by name in JSX;
+ * registry's TACTIQL2005 (see `KEY_RECIPES`). `call`: rendered by a call, not by name in JSX;
  * `whole`: the component hands its props on as a whole, or does not take them as one
  * destructured or read object (a rest parameter); `helper`: the read is in a function the value
  * is passed to; `feed`: the field is a feed's page; `insert`: the field is named in
@@ -162,8 +162,8 @@ export interface LinkHost {
  */
 export type KeyRefusalCause = 'call' | 'whole' | 'helper' | 'feed' | 'insert' | 'shared' | 'readers' | 'element';
 
-/** The NOGQL2005 recipe for each cause a site cannot have keys of its own, which its help shows. */
-export const KEY_RECIPES: Readonly<Record<KeyRefusalCause, RecipeId<'NOGQL2005'>>> = {
+/** The TACTIQL2005 recipe for each cause a site cannot have keys of its own, which its help shows. */
+export const KEY_RECIPES: Readonly<Record<KeyRefusalCause, RecipeId<'TACTIQL2005'>>> = {
   call: 'render-by-name', whole: 'destructure-props', helper: 'read-in-component', feed: 'one-page-size',
   insert: 'one-list-arguments', shared: 'read-on-each-prop', readers: 'one-reader', element: 'element-each',
 };
@@ -181,7 +181,7 @@ export interface KeyRefusal {
 export interface KeyPlan {
   /** Spreads linked under keys of their own: each key their fields have, and the alias it becomes. */
   readonly keyed: ReadonlyMap<SpreadNode, ReadonlyMap<string, string>>;
-  /** The constant each JSX element passes as `$nogql`, by its offset (see `SpreadNode.elements`). */
+  /** The constant each JSX element passes as `$tactiql`, by its offset (see `SpreadNode.elements`). */
   readonly elements: ReadonlyMap<number, ReadonlyMap<string, string>>;
   /** Spreads that would need keys of their own and cannot have them: why. */
   readonly refused: ReadonlyMap<SpreadNode, KeyRefusal>;
@@ -325,7 +325,7 @@ export interface LinkResult {
   problems: LinkProblem[];
 }
 
-/** Whether a field in the set, or below it, carries a note for `nogql print`. */
+/** Whether a field in the set, or below it, carries a note for `tactiql print`. */
 const hasNote = (set: SelectionSet): boolean =>
   [...set.fields.values()].some((field) => field.note !== undefined || (!!field.set && hasNote(field.set))) ||
   [...set.inline.values()].some(hasNote);
@@ -475,7 +475,7 @@ interface Specialization {
 /** What a specialization under a site with keys of its own aliases (see `KeyPlan`). */
 interface Keys {
   readonly renames: ReadonlyMap<string, string>;
-  /** Why, for `nogql print`. */
+  /** Why, for `tactiql print`. */
   readonly note: string;
   /** Where the site is (`Page.tsx:12:7`), for the development check. */
   readonly site: string;
@@ -1282,11 +1282,11 @@ class OperationLink {
   /** Each spread of the native document, with the spread it was made from and its fragment. */
   private readonly nativeOrigins = new Map<SpreadNode, { spread: SpreadNode; child: FragmentIR }>();
   private readonly bindings = new Map<SpreadNode, Map<string, ArgValue | undefined>>();
-  /** Arguments a spread passes a value for that is not known as the query starts (reported as NOGQL1012). */
+  /** Arguments a spread passes a value for that is not known as the query starts (reported as TACTIQL1012). */
   private readonly unknownBound = new Map<SpreadNode, Set<string>>();
   /** Those arguments, by the env of the specialization they are missing from. */
   private readonly unknownEnvs = new WeakMap<Env, ReadonlySet<string>>();
-  /** Fields read without an argument whose value was not known: a conflict of theirs is that NOGQL1012, not another code. */
+  /** Fields read without an argument whose value was not known: a conflict of theirs is that TACTIQL1012, not another code. */
   private readonly unknownFields = new WeakSet<FieldNode>();
   /** Each fragment's argument values; null when two spreads pass different ones. */
   private readonly envs = new Map<string, { signature: string; env: Env } | null>();
@@ -1411,7 +1411,7 @@ class OperationLink {
    * and arguments (aliases as here) and what the feed's page function reads of the entity
    * at the end. A path is replayed when it can be: fields that are not lists, not under
    * `@include` or `@skip`, a type condition only on the entity itself, and arguments that
-   * are literals or variables of this operation. Otherwise NOGQL1165 names the hop.
+   * are literals or variables of this operation. Otherwise TACTIQL1165 names the hop.
    * Identical routes share one pages operation.
    */
   private derivedRoutes(root: SelectionSet, sent: readonly VariableDef[]): DerivedRoute[] {
@@ -1556,7 +1556,7 @@ class OperationLink {
    * so a caller that reads only `userErrors` still updates the issue on screen; and, with
    * `mutationResults: 'shared'`, on every object with key fields, the fields without
    * arguments that other queries of the project select on its type (an object field with
-   * its key fields only). Fields added are noted for `nogql print`. Returns whether any was.
+   * its key fields only). Fields added are noted for `tactiql print`. Returns whether any was.
    *
    * An interface or union is selected per type it can be: the key fields of each where the
    * interface does not have them (`... on Bot { id }`), and what queries select only on the
@@ -1923,8 +1923,8 @@ class OperationLink {
 
   /**
    * A field of an interface the document selects that a type the schema says implements the interface does not
-   * have (graphql-js calls such a schema invalid, and NoGQL compiles against it as it is): the server's answer for
-   * that type has no such field, so it is an error at the read (NOGQL2007), naming the types and the field.
+   * have (graphql-js calls such a schema invalid, and TactiQL compiles against it as it is): the server's answer for
+   * that type has no such field, so it is an error at the read (TACTIQL2007), naming the types and the field.
    */
   private incomplete(document: DocumentNode): void {
     const lacking = lackingFields(this.host.schema);
@@ -2014,7 +2014,7 @@ class OperationLink {
           undefined, {
             recipe: 'report-bug',
             help: `This is a compiler bug, not a problem with your setup: report it with the code that reads the data the fragment is named after ` +
-              `(nogql print ${root.name} shows the document). Until it is fixed, read what you need where the data is.`,
+              `(tactiql print ${root.name} shows the document). Until it is fixed, read what you need where the data is.`,
           });
       } else {
         this.problem(codes.missingFragment,
@@ -2082,7 +2082,7 @@ class OperationLink {
     return value.lives?.find((live) => live.file === operation.file && live.at >= operation.start && live.at < operation.end);
   }
 
-  /** NOGQL1149: a field argument computed from the live query whose operation selects the field. */
+  /** TACTIQL1149: a field argument computed from the live query whose operation selects the field. */
   private ownLiveArgument(value: AmbientValue, live: AmbientLive): undefined {
     this.problem(codes.liveOwnResult,
       `"${value.text}" is read from ${live.name}, and ${this.operation.name}, which ${live.name} runs, would need it to start: a query ` +
@@ -2119,7 +2119,7 @@ class OperationLink {
   }
 
   /**
-   * NOGQL1137: a fragment reads a context in an ambient value (computed where the query
+   * TACTIQL1137: a fragment reads a context in an ambient value (computed where the query
    * starts), and a component on the way there renders the spread inside a provider of
    * that context, which gives the reader another value. Only providers in sight count.
    */
@@ -2141,7 +2141,7 @@ class OperationLink {
           `but a provider of ${provider.name} at ${this.host.position(provider.file, provider.start)}` +
           (provider.spread ? ' (its props are spread, so whatever they hold, it provides a value)' : '') +
           ' is between them and gives this component another value. ' +
-          // A reader of a hook's or a context's data takes no prop for its field arguments (NOGQL1005).
+          // A reader of a hook's or a context's data takes no prop for its field arguments (TACTIQL1005).
           `Provide ${provider.name} above the component that starts the query, or ` +
           (child.consumer ? `render this component outside the provider at ${this.host.position(provider.file, provider.start)}.` : 'pass the value as a prop.'),
           { file: value.file, start: value.start, end: value.end },
@@ -2152,7 +2152,7 @@ class OperationLink {
   }
 
   /**
-   * NOGQL1004: a fragment reads a module-level value in an ambient value (computed where
+   * TACTIQL1004: a fragment reads a module-level value in an ambient value (computed where
    * the query starts), and a function on the way there writes it while it renders, after
    * the start (`const query = startQuery(); CFG.size = 64; <Avatar user={query.viewer} />`):
    * the query would send the value from before the write.
@@ -2586,7 +2586,7 @@ class OperationLink {
       return;
     }
     if (first.values === values) return;
-    // A value that is not known is reported as such (NOGQL1012): not a conflict too.
+    // A value that is not known is reported as such (TACTIQL1012): not a conflict too.
     if (this.unknownBound.get(first.spread)?.size || this.unknownBound.get(spread)?.size) return;
     // The help names only the props that differ, as the source passes them.
     const differing = valueArgs.filter((arg) => printed(first.env.get(arg.name)) !== printed(env.get(arg.name)));
@@ -2803,7 +2803,7 @@ class OperationLink {
   /**
    * Whether a fragment spreads itself again on the same object, through fragments spread there (not under a field):
    * functions that hand each other the same object (`first(todo)` -> `second(todo)` -> `first(todo)`). Their fields are one
-   * flat selection; a cycle through a field (a component rendering its own kind below) is NOGQL2002 (see `resolve`).
+   * flat selection; a cycle through a field (a component rendering its own kind below) is TACTIQL2002 (see `resolve`).
    */
   private sameLevelCycle(fragment: FragmentIR): boolean {
     const known = this.sameLevel.get(fragment.name);

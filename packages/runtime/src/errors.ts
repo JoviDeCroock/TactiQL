@@ -1,5 +1,5 @@
 /**
- * Errors of query results as nogql hands them out: by field names, the way the code
+ * Errors of query results as tactiql hands them out: by field names, the way the code
  * reads them, rather than by the response keys (aliases) the compiler generated.
  */
 import { CombinedError, type DocumentInput } from '@urql/core';

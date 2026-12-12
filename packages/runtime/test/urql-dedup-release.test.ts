@@ -1,12 +1,12 @@
 /**
- * Upstream behaviour, urql only (no NoGQL): @urql/core 6.0.4. Lift it as is into an issue.
+ * Upstream behaviour, urql only (no TactiQL): @urql/core 6.0.4. Lift it as is into an issue.
  *
  * urql forwards no query of a key it has on its way: a `network-only` `reexecuteOperation`
  * of that key is queued and then dropped, so it is never sent. A `reexecuteOperation` of
  * the key with another policy while it is on its way forwards nothing either, but urql lets
  * go of the key: the `network-only` one after it is sent.
  *
- * NoGQL leans on both (ledger.ts `forward`): a mutation's re-ask, asked while a request of
+ * TactiQL leans on both (ledger.ts `forward`): a mutation's re-ask, asked while a request of
  * the query from before the mutation is on its way, would never be sent, and is sent by
  * asking for the key once with `cache-first` first. When this test fails, urql changed
  * either: see what `forward` needs then (a re-ask that urql sends by itself makes it moot;

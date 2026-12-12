@@ -12,11 +12,11 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { BuildSession, type BackendName } from '@nogql/compiler';
+import { BuildSession, type BackendName } from '@tactiql/compiler';
 import { build, createServer, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogql from '../src/index.ts';
+import tactiql from '../src/index.ts';
 import { depsProject, describeFailure, documentsIn, documentsSent, eventually, holds, membershipSteps, scratch, typeSteps, type Operation, type Step } from './deps.ts';
 import { pollingEnv, projectFiles, viteBuildWatch, viteWatch, watched } from './watching.ts';
 
@@ -68,7 +68,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       configFile: false,
       logLevel: 'silent',
       appType: 'custom',
-      plugins: [nogql({ config }), {
+      plugins: [tactiql({ config }), {
         name: 'updates',
         hotUpdate({ file, modules }) {
           const named = updates.get(file) ?? new Set();
@@ -105,14 +105,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     const list = join(root, 'src', 'list.ts');
     const row = join(root, 'src', 'row.ts');
     let told = false;
-    /** Holds the transform of the module after nogql compiled it, until released. */
+    /** Holds the transform of the module after tactiql compiled it, until released. */
     let gate: { reached: boolean; release(): void; released: Promise<void> } | undefined;
     const server = await createServer({
       root,
       configFile: false,
       logLevel: 'silent',
       appType: 'custom',
-      plugins: [nogql({ config }), {
+      plugins: [tactiql({ config }), {
         name: 'gate',
         async transform(_, id) {
           if (id !== list || !gate) return;
@@ -165,7 +165,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       configFile: false,
       logLevel: 'silent',
       mode: 'development',
-      plugins: [nogql({ config }), {
+      plugins: [tactiql({ config }), {
         name: 'capture',
         generateBundle(_, bundle) {
           code = Object.values(bundle).map((chunk) => (chunk.type === 'chunk' ? chunk.code : '')).join('\n');
@@ -223,7 +223,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     };
     const project = (name: string) => {
       const root = depsProject(name);
-      writeFileSync(join(root, 'nogql.config.ts'), `export default ${JSON.stringify(config)};\n`);
+      writeFileSync(join(root, 'tactiql.config.ts'), `export default ${JSON.stringify(config)};\n`);
       return root;
     };
     /** The runs the project's spec logged: the documents it sent, and what the reads returned. */

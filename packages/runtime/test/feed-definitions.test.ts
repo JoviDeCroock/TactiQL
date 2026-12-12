@@ -1,5 +1,5 @@
 /**
- * Feed definitions (`definePages()`), compiled by the nogql compiler on both backends and
+ * Feed definitions (`definePages()`), compiled by the tactiql compiler on both backends and
  * run on React and Preact against an in-process GraphQL server: what readers in several
  * modules add to the one operation, `startPages(definition, arg)` in components,
  * `api.preload()` before the first render, and `api.pages()` in a loop. Each twice: as written,
@@ -151,7 +151,7 @@ async function compile(backend: BackendName, direction: Direction) {
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('react'));
   for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/react' });
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/react' });
   const compiler = await Compiler.create(config);
   const { diagnostics, operations } = compiler.check();
   const code = new Map<string, string>();
@@ -160,7 +160,7 @@ async function compile(backend: BackendName, direction: Direction) {
     code.set(file, (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8'));
   }
   const documents = operations.map((operation) => operation.document ?? '');
-  // What `nogql print --fixture Feed` prints for the screen.
+  // What `tactiql print --fixture Feed` prints for the screen.
   const fixture = screenFixtureOf(compiler, 'Feed', { files: [join(root, 'src', 'Feed.tsx')] })?.code;
   compiler.close();
   /** The modules for a view library, written where the test imports them from. */
@@ -168,7 +168,7 @@ async function compile(backend: BackendName, direction: Direction) {
     const out = join(root, view);
     mkdirSync(out, { recursive: true });
     for (const [file, text] of code) {
-      const resolved = text.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
+      const resolved = text.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
         `${quote}${join(sources, `${entry === 'react' ? view : (entry ?? 'index')}.ts`)}${quote}`);
       writeFileSync(join(out, file), (file.endsWith('.tsx') ? `/** @jsxImportSource ${view} */\n` : '') + resolved);
     }
@@ -384,7 +384,7 @@ describe.each<[BackendName, Direction]>([['typescript', 'next'], ['tsrs', 'next'
       await screen.unmount();
     });
 
-    it('renders on the mockClient() fixture nogql print --fixture prints for it', async () => {
+    it('renders on the mockClient() fixture tactiql print --fixture prints for it', async () => {
       const { Feed } = await load<{ Feed: Feed }>('Feed.tsx');
       expect(built.fixture).toContain(mirrored ? 'todoHistory' : 'todoPages');
       const table = schemaTable(SchemaModel.fromSDL(SDL)) as SchemaTable;

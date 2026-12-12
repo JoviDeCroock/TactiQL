@@ -1,4 +1,4 @@
-**nogql diff against origin/main (merge base 012345678)**: 1 operation changed.
+**tactiql diff against origin/main (merge base 012345678)**: 1 operation changed.
 
 <details>
 <summary><code>Add_addTodoMutation</code>: ~ this mutation now writes User.name itself; SidebarQuery is asked again after it</summary>

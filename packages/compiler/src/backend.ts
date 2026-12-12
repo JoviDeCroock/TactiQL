@@ -63,7 +63,7 @@ export function hasCheckerApi(version: string | undefined): boolean {
 /**
  * The type checker the compiler runs on. Without `backend` in the config: the project's
  * `typescript` when it is 7.1 or newer (the one its own `tsc` is), else the project's `tsrs`,
- * else `tsrs` that @nogql/compiler depends on. An app on TypeScript 5 keeps its TypeScript
+ * else `tsrs` that @tactiql/compiler depends on. An app on TypeScript 5 keeps its TypeScript
  * and its `tsc`: the compiler checks its modules with its own checker. `self` is where this
  * package resolves its own dependencies from (a test points it elsewhere).
  */
@@ -81,9 +81,9 @@ export async function loadBackend(preferred?: BackendName, root: string = proces
     if (found) return found.load!();
     throw new Error(
       installed
-        ? `nogql: backend 'typescript' needs typescript 7.1 or newer, and this project has typescript ${installed}. ` +
-          'Remove "backend" from the config: the compiler then runs on tsrs, which @nogql/compiler brings, and the project keeps its TypeScript.'
-        : `nogql: backend 'typescript' needs typescript 7.1 or newer in the project (npm install -D typescript@rc), or remove "backend" from the config to run on tsrs, which @nogql/compiler brings.`,
+        ? `tactiql: backend 'typescript' needs typescript 7.1 or newer, and this project has typescript ${installed}. ` +
+          'Remove "backend" from the config: the compiler then runs on tsrs, which @tactiql/compiler brings, and the project keeps its TypeScript.'
+        : `tactiql: backend 'typescript' needs typescript 7.1 or newer in the project (npm install -D typescript@rc), or remove "backend" from the config to run on tsrs, which @tactiql/compiler brings.`,
     );
   }
   const candidates = preferred === 'tsrs'
@@ -98,7 +98,7 @@ export async function loadBackend(preferred?: BackendName, root: string = proces
     if (found?.load) return found.load();
   }
   throw new Error(
-    'nogql: no type checker found. @nogql/compiler depends on "tsrs" and it is not installed (an install that skipped ' +
-      'optional dependencies leaves out its binary for this platform?): reinstall @nogql/compiler, or install "typescript" 7.1 or newer in the project.',
+    'tactiql: no type checker found. @tactiql/compiler depends on "tsrs" and it is not installed (an install that skipped ' +
+      'optional dependencies leaves out its binary for this platform?): reinstall @tactiql/compiler, or install "typescript" 7.1 or newer in the project.',
   );
 }

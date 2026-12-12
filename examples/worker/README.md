@@ -1,8 +1,8 @@
 # Worker
 
-nogql with no components: a report computed in a script, as it would be in a Worker, a cron
+tactiql with no components: a report computed in a script, as it would be in a Worker, a cron
 job or a server. It pages through every todo, fetches the open ones, watches them while it adds
-one, and waits for the subscription's event. The runtime is `@nogql/runtime` (no hooks), and the
+one, and waits for the subscription's event. The runtime is `@tactiql/runtime` (no hooks), and the
 server is graphql-js in the same process ([`src/server.ts`](src/server.ts)). Read it after
 [todos](../todos): the same schema, outside React.
 
@@ -20,11 +20,11 @@ server is graphql-js in the same process ([`src/server.ts`](src/server.ts)). Rea
 
 The definitions' queries, with what `report()` reads of them merged in:
 
-<!-- $ nogql print src/queries.ts -->
+<!-- $ tactiql print src/queries.ts -->
 ```graphql
 # queries_todosByStatusQuery (query) in src/queries.ts
 # id: f139f70d3b372a0cbeb46877c591435c1583ee1dbf18be39ccf55b30c51cb9cc
-# $status: Status = $nogql_param
+# $status: Status = $tactiql_param
 # typenames: Todo
 # merges report_todosByStatus from src/report.ts (report, what it reads from the definition todosByStatus) into queries_todosByStatusQuery
 # merges report_todosByStatus_2 from src/report.ts (report, what it reads from the definition todosByStatus) into queries_todosByStatusQuery
@@ -35,7 +35,7 @@ query queries_todosByStatusQuery($status: Status) {
     text
   }
 }
-# why each field: nogql print queries_todosByStatusQuery --json --fields
+# why each field: tactiql print queries_todosByStatusQuery --json --fields
 
 # queries_viewerQuery (query) in src/queries.ts
 # id: 04c4fde08b401b13bbc6ceb12ca2b81c070288c787bcabe4cec15f1f001ae926
@@ -48,13 +48,13 @@ query queries_viewerQuery {
     name
   }
 }
-# why each field: nogql print queries_viewerQuery --json --fields
+# why each field: tactiql print queries_viewerQuery --json --fields
 ```
 
 `text` and `name` are read in another module, at the end of `report()`, from what `api.fetch`
-resolved with; `nogql why` follows them to the definitions:
+resolved with; `tactiql why` follows them to the definitions:
 
-<!-- $ nogql why src/report.ts:56 -->
+<!-- $ tactiql why src/report.ts:56 -->
 ```text
 src/report.ts:56:23: me.name
   selects User.name in fragment report_viewer (src/report.ts) at name
@@ -69,8 +69,8 @@ src/report.ts:56:66: todo.text
 
 ```sh
 pnpm install
-pnpm --filter nogql-example-worker check       # nogql check
-pnpm --filter nogql-example-worker typecheck   # tsc --noEmit
+pnpm --filter tactiql-example-worker check       # tactiql check
+pnpm --filter tactiql-example-worker typecheck   # tsc --noEmit
 pnpm exec vitest run examples/worker            # from the repository root
 ```
 

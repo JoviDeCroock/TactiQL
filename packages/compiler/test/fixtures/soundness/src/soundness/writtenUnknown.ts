@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// A function written onto the member called that the compiler cannot tell: NOGQL1055 naming the write (was: silent, only
+// A function written onto the member called that the compiler cannot tell: TACTIQL1055 naming the write (was: silent, only
 // the class's method selected). What to write instead: writtenUnknownAdvice.ts.
 class Base {
   render(todo: Todo): unknown {

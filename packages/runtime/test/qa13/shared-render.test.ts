@@ -8,13 +8,13 @@ import { resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
 
 const scope: { now?: { kind: 'request' | 'private' | 'prerender' | 'cache' } } = {};
-vi.mock('@nogql/runtime/request', () => ({
+vi.mock('@tactiql/runtime/request', () => ({
   currentRender: () => scope.now,
   requestSignal: () => undefined,
   rendersInStream: false,
   afterResponse: () => false,
 }));
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };

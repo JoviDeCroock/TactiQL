@@ -33,7 +33,7 @@ describe.each(['webpack', 'rspack'] as const)('%s watch mode', (tool) => {
     }
   });
 
-  // A keyed helper with no caller reads every field its key can name (NOGQL1343, a warning). Its one caller imports a
+  // A keyed helper with no caller reads every field its key can name (TACTIQL1343, a warning). Its one caller imports a
   // copy of its module, so the helper is compiled with no caller and told only of the module that imports it; the caller
   // coming back edits a file the helper was not told of. The helper is built again only because a module that searched
   // for its callers is built at every change (`SessionResult.watchesEveryFile`): before, its warning stayed.
@@ -48,7 +48,7 @@ describe.each(['webpack', 'rspack'] as const)('%s watch mode', (tool) => {
     writeFileSync(file('sorted.ts'), caller('./sort'));
     writeFileSync(file('app.ts'), `import './sort';\nimport './sorted';\n${readFileSync(file('app.ts'), 'utf8')}`);
     const watching = watch(created, root, webpackWatch);
-    const wide = () => /NOGQL1343/.test(watching.warnings.at(-1)!);
+    const wide = () => /TACTIQL1343/.test(watching.warnings.at(-1)!);
     const next = async (edit: () => void) => {
       const builds = watching.bundles.length;
       edit();

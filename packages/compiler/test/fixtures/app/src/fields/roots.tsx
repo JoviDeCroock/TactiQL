@@ -1,6 +1,6 @@
 import { startQuery } from '../graphql';
 
-// `nogql print --fields`: root fields under guards the query keeps (@include), and one it cannot.
+// `tactiql print --fields`: root fields under guards the query keeps (@include), and one it cannot.
 
 export function IfFlag({ flag }: { flag: boolean }) {
   const query = startQuery();

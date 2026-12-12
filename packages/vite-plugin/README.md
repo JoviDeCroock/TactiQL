@@ -1,11 +1,11 @@
-# @nogql/vite-plugin
+# @tactiql/vite-plugin
 
 The compiler in Vite: compiles modules in dev (with HMR across fragments) and in builds, and in Vitest.
 
 ```sh
-npm install -D @nogql/vite-plugin
+npm install -D @tactiql/vite-plugin
 ```
 
-`nogql init` adds it to `vite.config.ts`: `plugins: [nogql(), react()]`.
+`tactiql init` adds it to `vite.config.ts`: `plugins: [tactiql(), react()]`.
 
-The documentation is the [NoGQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).
+The documentation is the [TactiQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).

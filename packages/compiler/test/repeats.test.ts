@@ -1,11 +1,11 @@
 /**
  * A document writes a field once: an inline fragment leaves out a field its selection set selects
  * the same way (`... on Bot { __typename id }` under a `Node` that selects `__typename id`). The
- * documents printed with each repeat (`NOGQL_PRINT_REPEATS=1`, a switch for this test only) are
+ * documents printed with each repeat (`TACTIQL_PRINT_REPEATS=1`, a switch for this test only) are
  * the oracle. Against it, every document asks the server for the same fields at every position,
  * for every object type the position can be, with every value of its `@include` and `@skip`
  * guards; every other field of every artifact (`open`, `nullable`, `reads`, parts, routes, the
- * refetch rule's) is the same, whatever reads it from the printed document; and `nogql diff` says
+ * refetch rule's) is the same, whatever reads it from the printed document; and `tactiql diff` says
  * a folded operation's persisted id changed with no field fetched differently.
  */
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,10 +35,10 @@ interface Compiled {
 
 /** A project compiled with each repeat printed (the oracle) or without. */
 async function compiled(config: ResolvedConfig, repeats: boolean): Promise<Compiled> {
-  const before = { repeats: process.env.NOGQL_PRINT_REPEATS, threshold: process.env.NOGQL_COMPACT_THRESHOLD };
-  if (repeats) process.env.NOGQL_PRINT_REPEATS = '1';
-  else delete process.env.NOGQL_PRINT_REPEATS;
-  process.env.NOGQL_COMPACT_THRESHOLD = '1e15';
+  const before = { repeats: process.env.TACTIQL_PRINT_REPEATS, threshold: process.env.TACTIQL_COMPACT_THRESHOLD };
+  if (repeats) process.env.TACTIQL_PRINT_REPEATS = '1';
+  else delete process.env.TACTIQL_PRINT_REPEATS;
+  process.env.TACTIQL_COMPACT_THRESHOLD = '1e15';
   const compiler = await Compiler.create(config);
   try {
     const artifacts = new Map<string, Record<string, unknown>>();
@@ -52,7 +52,7 @@ async function compiled(config: ResolvedConfig, repeats: boolean): Promise<Compi
     return { artifacts, schema: compiler.schema.schema, snapshot: parseSnapshot(renderSnapshot(snapshotOf(compiler, operations))) };
   } finally {
     compiler.close();
-    for (const [name, value] of [['NOGQL_PRINT_REPEATS', before.repeats], ['NOGQL_COMPACT_THRESHOLD', before.threshold]] as const) {
+    for (const [name, value] of [['TACTIQL_PRINT_REPEATS', before.repeats], ['TACTIQL_COMPACT_THRESHOLD', before.threshold]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
@@ -97,7 +97,7 @@ async function compare(config: ResolvedConfig): Promise<{ changed: string[]; byt
       oracleBytes += document.length;
     }
   }
-  // `nogql diff`: an operation that folds is a new persisted id with every field fetched as it was.
+  // `tactiql diff`: an operation that folds is a new persisted id with every field fetched as it was.
   const diff = diffSnapshots(oracle.snapshot, folded.snapshot);
   for (const operation of diff.operations) {
     expect(operation, operation.name).toMatchObject({ status: 'changed', changes: [], id: { before: expect.any(String), after: expect.any(String) } });
@@ -113,7 +113,7 @@ afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: tr
 
 /** A project in a directory of its own: a schema, its files, and a tsconfig that keeps JSX as it is. */
 function project(sdl: string, files: Record<string, string>): ResolvedConfig {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-repeats-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-repeats-')));
   roots.push(root);
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'schema.graphql'), sdl);
@@ -201,7 +201,7 @@ export function KeyOnly({ id }: { id: string }) {
     // A part that reads only its parent's key is never a deferred fragment the fold could leave empty: the compiler refuses it.
     const compiler = await Compiler.create(config);
     try {
-      expect(compiler.transform(join(config.root, 'src', 'keyOnly.tsx'))!.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1345']);
+      expect(compiler.transform(join(config.root, 'src', 'keyOnly.tsx'))!.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1345']);
     } finally {
       compiler.close();
     }
@@ -212,7 +212,7 @@ export function KeyOnly({ id }: { id: string }) {
     expect(changed).toEqual(CHANGED[name] ?? []);
   }, compileLimit(8));
 
-  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))('in the %s example', async (name) => {
+  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('in the %s example', async (name) => {
     const { changed } = await compare({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
     // The operations whose persisted id this changed.
     expect(changed).toEqual(CHANGED[name] ?? []);
@@ -252,7 +252,7 @@ type Note implements Item { id: ID! }
   });
 });
 
-describe('nogql diff', () => {
+describe('tactiql diff', () => {
   const base = { ref: 'main', commit: 'c', mergeBase: true };
   const snapshot = (id: string, outer: string, inner: string) => parseSnapshot(
     `# Q · query · src/a.ts › A · id ${id}\nquery Q($id: ID!, $a: Boolean!) {\n  node(id: $id) {\n    ${outer}  # key\n    ... on User {\n${inner}      name\n    }\n  }\n}\n`,
@@ -372,7 +372,7 @@ function writtenTwice(document: DocumentNode): string[] {
 
 /** Each artifact compiled code holds, by operation name, as its JSON text. */
 function artifactsIn(code: string): [string, string][] {
-  return [...code.matchAll(/const \$nogql_(\w+) = \{/g)].map((match) => {
+  return [...code.matchAll(/const \$tactiql_(\w+) = \{/g)].map((match) => {
     let depth = 0;
     let quoted = false;
     let end = match.index + match[0].length - 1;

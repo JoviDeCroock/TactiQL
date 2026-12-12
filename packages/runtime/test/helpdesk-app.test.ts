@@ -43,7 +43,7 @@ async function compile(backend: BackendName): Promise<string> {
       if (!/\.tsx$/.test(name)) continue;
       const result = compiler.transform(join(root, 'src', name), undefined, { verify: true });
       expect(result?.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
-      const code = result!.code!.replace(/from\s*"@nogql\/runtime(?:\/react)?"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`);
+      const code = result!.code!.replace(/from\s*"@tactiql\/runtime(?:\/react)?"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`);
       writeFileSync(join(out, name), code);
     }
   } finally {
@@ -120,7 +120,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help desk, compiled (%s)
     expect(sent.map(lineOf)[0]).toBe('mutation setStatus (call)');
     // Asked again, by name, with the rule that asked.
     expect(Object.fromEntries(sent.slice(1).map((entry) => [entry.operation, entry.cause?.rule]))).toEqual({
-      // `nogql print`'s words (decision F of QA9): the entry as the compiler wrote it, a link with where it is from.
+      // `tactiql print`'s words (decision F of QA9): the entry as the compiler wrote it, a link with where it is from.
       TimelineQuery: 'reads Ticket.timeline(first:)',
       BellMenuQuery: 'link to Ticket from Notification',
     });

@@ -4,23 +4,23 @@
  * commands parse documents from; `check().unsent` names it with the operations that send its
  * pages. Every command runs on such an app, with Graphcache listed in package.json and
  * without: check, codegen --snapshot, print of a mutation with a patch, print --json, persist,
- * diff. And the command boundary: a throw in nogql itself is said by what it was doing, as a
- * bug to report, with the stack only under NOGQL_DEBUG=1.
+ * diff. And the command boundary: a throw in tactiql itself is said by what it was doing, as a
+ * bug to report, with the stack only under TACTIQL_DEBUG=1.
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
-import { Compiler, resolveConfig, type LinkedOperation } from '@nogql/compiler';
+import { Compiler, resolveConfig, type LinkedOperation } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { main, useCompilerPool } from '../dist/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'nogql.js');
+const bin = join(here, '..', 'bin', 'tactiql.js');
 const app = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
-/** Inside the repository, so that the generated module resolves `@nogql/runtime`. */
+/** Inside the repository, so that the generated module resolves `@tactiql/runtime`. */
 const scratchRoot = join(here, '.scratch');
 mkdirSync(scratchRoot, { recursive: true });
 const scratch = realpathSync(mkdtempSync(join(scratchRoot, 'unsent-')));
@@ -104,18 +104,18 @@ function project(name: string, graphcache: boolean): string {
   for (const file of ['jsx.d.ts', 'modules.d.ts']) copyFileSync(join(app, 'src', file), join(root, 'src', file));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, file), text);
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name, private: true, ...(graphcache ? { dependencies: { '@urql/exchange-graphcache': '9.0.3' } } : {}) }));
-  writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
-  expect(nogql(root, 'codegen').status).toBe(0);
+  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
+  expect(tactiql(root, 'codegen').status).toBe(0);
   return root;
 }
 
-function nogql(cwd: string, ...args: string[]) {
-  const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', NOGQL_DEBUG: '' } });
+function tactiql(cwd: string, ...args: string[]) {
+  const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', TACTIQL_DEBUG: '' } });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
 }
 
 function git(cwd: string, ...args: string[]) {
-  const result = spawnSync('git', ['-c', 'user.name=nogql', '-c', 'user.email=nogql@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  const result = spawnSync('git', ['-c', 'user.name=tactiql', '-c', 'user.email=tactiql@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
   return result.stdout;
 }
@@ -127,45 +127,45 @@ describe.each([['without Graphcache', false], ['with Graphcache', true]] as cons
   it('every command runs: the feed\'s own pages operation is never sent, its route\'s is, under the query that sends it', () => {
     const root = project(name.replace(/ /g, '-'), graphcache);
 
-    const check = nogql(root, 'check');
+    const check = tactiql(root, 'check');
     expect([check.status, check.stderr]).toEqual([0, expect.not.stringContaining('Unexpected <EOF>')]);
     // Graphcache's note on types without a key reads every document sent, and only those.
     if (graphcache) expect(check.stderr).toContain('Note: OrderList has no key');
-    expect(nogql(root, 'check', '--json').json).toMatchObject({ ok: true, diagnostics: [] });
+    expect(tactiql(root, 'check', '--json').json).toMatchObject({ ok: true, diagnostics: [] });
 
-    const snapshot = nogql(root, 'codegen', '--snapshot');
-    expect([snapshot.status, snapshot.stdout]).toEqual([0, expect.stringContaining('Wrote nogql.operations.graphql\n')]);
-    const text = readFileSync(join(root, 'nogql.operations.graphql'), 'utf8');
+    const snapshot = tactiql(root, 'codegen', '--snapshot');
+    expect([snapshot.status, snapshot.stdout]).toEqual([0, expect.stringContaining('Wrote tactiql.operations.graphql\n')]);
+    const text = readFileSync(join(root, 'tactiql.operations.graphql'), 'utf8');
     expect(text).toContain(`# ${PAGES} · query · src/AccountPage.tsx · id `);
     expect(text).not.toMatch(new RegExp(`^# ${STUB} `, 'm'));
 
-    const mutation = nogql(root, 'print', 'Cancel_setOrderStateMutation');
+    const mutation = tactiql(root, 'print', 'Cancel_setOrderStateMutation');
     expect([mutation.status, mutation.stdout]).toEqual([0, expect.stringContaining('# patch of setOrderState:')]);
 
-    const printed = nogql(root, 'print', '--json').json;
+    const printed = tactiql(root, 'print', '--json').json;
     expect(printed.ok).toBe(true);
     const operations = printed.operations as { name: string; id?: string; sent?: boolean; routes?: string[] }[];
     expect(operations.map((operation) => operation.name).sort()).toEqual(['AccountPageQuery', PAGES, 'Cancel_setOrderStateMutation', STUB]);
     expect(operations.find((operation) => operation.name === STUB)).toEqual(expect.objectContaining({ sent: false, routes: [PAGES] }));
     expect(operations.find((operation) => operation.name === STUB)).not.toHaveProperty('id');
     for (const operation of operations.filter((each) => each.name !== STUB)) expect(operation.id).toMatch(/^[0-9a-f]{64}$/);
-    const stub = nogql(root, 'print', STUB);
+    const stub = tactiql(root, 'print', STUB);
     expect([stub.status, stub.stdout]).toEqual([0, expect.stringContaining(`# ${STUB} (query) in src/OrderHistory.tsx\n# never sent\n`)]);
     expect(stub.stdout).toContain(`# its pages operations: ${PAGES}\n`);
 
-    expect(nogql(root, 'persist').status).toBe(0);
+    expect(tactiql(root, 'persist').status).toBe(0);
     const manifest = JSON.parse(readFileSync(join(root, 'persisted-operations.json'), 'utf8')) as Record<string, string>;
     expect(Object.keys(manifest).sort()).toEqual(operations.filter((each) => each.name !== STUB).map((operation) => operation.id).sort());
 
     git(root, 'init', '-q', '-b', 'main');
     git(root, 'add', '-A');
     git(root, 'commit', '-q', '-m', 'base');
-    const diff = nogql(root, 'diff', '--base', 'main');
+    const diff = tactiql(root, 'diff', '--base', 'main');
     expect([diff.status, diff.stdout]).toEqual([0, expect.stringContaining('no operation changes')]);
   }, compileLimit(15));
 });
 
-describe('a throw in nogql itself, at the command boundary', () => {
+describe('a throw in tactiql itself, at the command boundary', () => {
   /** Runs `main` here on a compiler whose linking of AccountPageQuery throws. */
   async function thrown(root: string, args: string[], env: Record<string, string> = {}) {
     const out: string[] = [];
@@ -173,7 +173,7 @@ describe('a throw in nogql itself, at the command boundary', () => {
     const saved = { log: console.log, error: console.error, exitCode: process.exitCode, env: { ...process.env } };
     console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
     console.error = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
-    Object.assign(process.env, { NO_COLOR: '1', NOGQL_DEBUG: '' }, env);
+    Object.assign(process.env, { NO_COLOR: '1', TACTIQL_DEBUG: '' }, env);
     process.exitCode = undefined;
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql' }));
     const link = compiler.link.bind(compiler);
@@ -196,13 +196,13 @@ describe('a throw in nogql itself, at the command boundary', () => {
     }
   }
 
-  it('says the command, the operation and the module it was linking, that it is a bug, and the stack only under NOGQL_DEBUG=1', async () => {
+  it('says the command, the operation and the module it was linking, that it is a bug, and the stack only under TACTIQL_DEBUG=1', async () => {
     const root = project('boundary', false);
-    const said = 'nogql check stopped on an error in nogql itself while linking AccountPageQuery in src/AccountPage.tsx: injected\n' +
-      'This is a bug in nogql: report it with this message and the command. NOGQL_DEBUG=1 prints where it was thrown.\n';
+    const said = 'tactiql check stopped on an error in tactiql itself while linking AccountPageQuery in src/AccountPage.tsx: injected\n' +
+      'This is a bug in tactiql: report it with this message and the command. TACTIQL_DEBUG=1 prints where it was thrown.\n';
     expect(await thrown(root, ['check'])).toEqual({ status: 2, stdout: '', stderr: said });
 
-    const debug = await thrown(root, ['check'], { NOGQL_DEBUG: '1' });
+    const debug = await thrown(root, ['check'], { TACTIQL_DEBUG: '1' });
     expect(debug.status).toBe(2);
     expect(debug.stderr.startsWith(said.trimEnd())).toBe(true);
     expect(debug.stderr).toMatch(/\n {4}at /);

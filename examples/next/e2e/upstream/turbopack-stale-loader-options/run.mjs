@@ -51,7 +51,7 @@ async function dev(run, option, paths) {
 
 const config = join(here, 'next.config.mjs');
 const originalConfig = readFileSync(config, 'utf8');
-// The config file itself changes between the runs, as an edit of withNogql's options does.
+// The config file itself changes between the runs, as an edit of withTactiql's options does.
 const configWith = (options) => originalConfig.replace('{ option: process.env.LOADER_OPTION }', JSON.stringify(options).replace(/"(\w+)":/g, '$1: '));
 const original = readFileSync(message, 'utf8');
 rmSync(join(here, '.next'), { recursive: true, force: true });

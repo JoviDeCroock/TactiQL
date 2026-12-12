@@ -191,7 +191,7 @@ describe('connect(options) and <Hydrate> on the server', () => {
       globalThis.fetch = fetchBefore;
     }
     streamed = streamedScript(client);
-    expect(streamed).toMatch(/^\(globalThis\[Symbol\.for\("nogql\.streamed"\)\]\?\?=\[\]\)\.push\(/);
+    expect(streamed).toMatch(/^\(globalThis\[Symbol\.for\("tactiql\.streamed"\)\]\?\?=\[\]\)\.push\(/);
     // The browser's tab client is named by what the browser has: not the server's url.
     expect(streamed).toContain('"tab":"{\\"url\\":\\"/graphql\\",\\"preferGetMethod\\":false}"');
     expect(streamed).not.toContain('<');
@@ -205,7 +205,7 @@ describe('connect(options) and <Hydrate> on the server', () => {
     const first = payloadOf(await Hydrate({ api, children: 'below' }));
     expect(Object.keys(first.results)).toEqual([keyOf(2)]);
     expect(JSON.parse(first.results[keyOf(2)]!.data!)).toEqual({ todos_1: [{ __typename: 'Todo', id: 't1', text: 't1-fixture' }, { __typename: 'Todo', id: 't2', text: 't2-fixture' }] });
-    expect(first.config).toEqual({ url: 'http://nogql.mock/graphql' });
+    expect(first.config).toEqual({ url: 'http://tactiql.mock/graphql' });
   });
 
   it('says what to do when the api was made from a client of its own', async () => {
@@ -665,7 +665,7 @@ describe('the tab client (React)', () => {
       // What the server's inserted script does in the browser (see `streamedScript`): the HTML pass fetched the viewer as Alice.
       const now = Date.now();
       const request = { id: `request-for-alice-${_name}`, startedAt: now - 5 };
-      ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('nogql.streamed')] ??= []).push({
+      ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('tactiql.streamed')] ??= []).push({
         tab: tabId(config), sentAt: now, request, arrived: now,
         results: { [viewerKey]: { data: JSON.stringify({ viewer: { __typename: 'User', id: 'Alice', name: 'Alice (server)' } }), at: now - 1 } },
       });
@@ -874,7 +874,7 @@ describe('the tab client (React)', () => {
       expect(container.textContent).toBe('t1 t2');
       // A script of the same request's HTML, sent before the browser's answer, arrives after it.
       const sentAt = Date.now();
-      const list = ((globalThis as Record<symbol, unknown[]>)[Symbol.for('nogql.streamed')] ??= []);
+      const list = ((globalThis as Record<symbol, unknown[]>)[Symbol.for('tactiql.streamed')] ??= []);
       list.push({ tab: JSON.stringify(streamConfig), sentAt, arrived: Date.now() + 5, request, results: { [keyOf(2)]: { at: sentAt, data: JSON.stringify(todosOf('old', 'old')) } } });
       // The next request of the query: the browser's answer is newer than the script's result.
       let fetched: unknown;

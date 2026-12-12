@@ -4,8 +4,8 @@
  * one it takes is added, and the message goes), and the query's `pollInterval`.
  */
 import '@preact/signals';
-import { Provider } from '@nogql/runtime/preact';
-import { requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/preact';
+import { requestLog } from '@tactiql/runtime/testing';
 import { render } from 'preact';
 import { Suspense } from 'preact/compat';
 import { afterAll, expect, it, vi } from 'vitest';

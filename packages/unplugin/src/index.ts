@@ -1,9 +1,9 @@
-import { BuildSession, type BuildOptions, type Diagnostic } from '@nogql/compiler';
+import { BuildSession, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
 import { existsSync, readdirSync, type Dirent } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createUnplugin, type UnpluginBuildContext, type UnpluginContext, type UnpluginInstance } from 'unplugin';
 
-export interface NogqlUnpluginOptions extends BuildOptions {
+export interface TactiqlUnpluginOptions extends BuildOptions {
   /** Directory the config is looked up in. Defaults to the bundler's (`absWorkingDir`, webpack's `context`), else the current one. */
   root?: string;
   /**
@@ -74,11 +74,11 @@ interface OutputLike {
 }
 
 /**
- * The nogql compiler for bundlers without Vite: the same as `@nogql/vite-plugin` in a
+ * The tactiql compiler for bundlers without Vite: the same as `@tactiql/vite-plugin` in a
  * build. Generates the schema module when the build starts, compiles the project's
  * modules, fails the build on diagnostics, and writes the persisted manifest.
  */
-const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((options = {}, meta) => {
+const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((options = {}, meta) => {
   const shared = options.session;
   const session = shared ?? new BuildSession(options);
   /** Ends the session, unless it is shared: its owner does. */
@@ -140,21 +140,21 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
   function webpack(compiler: WebpackLike) {
     root ??= compiler.context;
     production ??= compiler.options.mode === 'production';
-    compiler.hooks.afterEmit.tap('nogql', () => {
+    compiler.hooks.afterEmit.tap('tactiql', () => {
       if (!session.failed && session.config?.persisted) session.writeManifest();
       // Watch mode (webpack --watch, a dev server, next dev): the operations snapshot kept current.
       if (compiler.watchMode && !session.failed) session.writeSnapshot();
     });
-    compiler.hooks.done.tap('nogql', () => {
+    compiler.hooks.done.tap('tactiql', () => {
       if (!compiler.watchMode) close();
     });
     // Watch mode: notes, as a dev server has them (a one-off build has none).
-    compiler.hooks.watchRun?.tap('nogql', () => session.watching());
-    compiler.hooks.watchClose.tap('nogql', close);
+    compiler.hooks.watchRun?.tap('tactiql', () => session.watching());
+    compiler.hooks.watchClose.tap('tactiql', close);
   }
 
   return {
-    name: 'nogql',
+    name: 'tactiql',
     enforce: 'pre',
 
     async buildStart(this: UnpluginBuildContext) {
@@ -271,11 +271,11 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
   };
 });
 
-export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = {
+export const tactiql: UnpluginInstance<TactiqlUnpluginOptions | undefined, false> = {
   ...bundlers,
   esbuild(options = {}) {
     return {
-      name: 'nogql',
+      name: 'tactiql',
       setup(build) {
         const session = options.session ?? new BuildSession(options);
         const plugin = bundlers.esbuild({ ...options, session });
@@ -305,5 +305,5 @@ export const nogql: UnpluginInstance<NogqlUnpluginOptions | undefined, false> = 
   },
 };
 
-export default nogql;
+export default tactiql;
 export type { BuildOptions };

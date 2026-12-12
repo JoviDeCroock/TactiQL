@@ -1,6 +1,6 @@
 /**
  * The fixtures' stub runtime types (`fixtures/<name>/src/runtime.d.ts`, which stand for
- * `@nogql/runtime/react` in the projects the compiler's tests compile) take what the real runtime
+ * `@tactiql/runtime/react` in the projects the compiler's tests compile) take what the real runtime
  * takes in a mutation's and a subscription's `insert` and `remove`, and nothing else: a stub
  * that drifts makes the compiler's tests pass on code the real types reject (an `into` that may
  * be `null`), or fail on code they accept. Each stub's option types and the runtime's are
@@ -40,8 +40,8 @@ it('declares insert and remove of mutations and subscriptions as the runtime doe
   for (const [index, name] of stubs.entries()) {
     const source = readFileSync(join(fixtures, name, 'src', 'runtime.d.ts'), 'utf8');
     // The stub's modules under names of their own, beside the real runtime's.
-    writeFileSync(join(scratch, `stub-${name}.d.ts`), source.replace(/declare module '@nogql\/runtime(\/[\w-]+)?'/g, (_match, entry: string | undefined) => `declare module 'stub:${name}${entry ?? ''}'`));
-    if (!source.includes("declare module '@nogql/runtime/react'")) continue;
+    writeFileSync(join(scratch, `stub-${name}.d.ts`), source.replace(/declare module '@tactiql\/runtime(\/[\w-]+)?'/g, (_match, entry: string | undefined) => `declare module 'stub:${name}${entry ?? ''}'`));
+    if (!source.includes("declare module '@tactiql/runtime/react'")) continue;
     lines.push(`import type * as S${index} from 'stub:${name}/react';`);
     for (const [options, option] of OPTIONS) {
       if (!new RegExp(`interface ${options}\\b`).test(source)) continue;

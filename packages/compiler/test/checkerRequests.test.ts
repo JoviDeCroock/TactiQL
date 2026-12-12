@@ -8,7 +8,7 @@ import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 
 describe.each<BackendName>(['typescript', 'tsrs'])('checker requests on %s', (backend) => {
   async function check(source: string) {
-    const root = mkdtempSync(join(tmpdir(), 'nogql-requests-'));
+    const root = mkdtempSync(join(tmpdir(), 'tactiql-requests-'));
     let compiler: Compiler | undefined;
     try {
       mkdirSync(join(root, 'src'));
@@ -70,7 +70,7 @@ export function page(consumer: Function) {
   const todo = startQuery().todo({ id: 'x' })!;
   return [todo.id, consumer.call(null, todo)];
 }`);
-    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1007']);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1007']);
     expect(requests('getSignaturesOfType', 'batchRequests')).toBeLessThan(32);
     expect(requests('getSymbolAtLocation', 'getSymbolsAtLocations')).toBeLessThan(24);
   }, compileLimit(1));
@@ -83,7 +83,7 @@ export function page(consumer: Function) {
   const todo = startQuery().todo({ id: 'x' });
   consumer([${items.join(', ')}, (todo!)]);
 }`);
-    expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['NOGQL1007', 5]]);
+    expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['TACTIQL1007', 5]]);
     expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
   }, compileLimit(1));
 

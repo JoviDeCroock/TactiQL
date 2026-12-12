@@ -276,7 +276,7 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
         // Deleted elsewhere: the list still holds t2 (the last Details rendered is t2's: handles.refetchMore is its).
         server.todos = server.todos.filter((todo) => todo.id !== 't2');
         const outcome = await exports.handles.refetchMore().then(() => 'resolved', (error: Error) => `rejected: ${error.message}`);
-        await until(() => expect([outcome, view.text()]).toEqual(['resolved', 'one by Ada;error: nogql: Todo id "t2" is not there any more: App_DetailsQuery asked for it again by its key and the server answered null.;']));
+        await until(() => expect([outcome, view.text()]).toEqual(['resolved', 'one by Ada;error: tactiql: Todo id "t2" is not there any more: App_DetailsQuery asked for it again by its key and the server answered null.;']));
       } finally {
         view.unmount();
       }

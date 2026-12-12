@@ -19,8 +19,8 @@ const FIELDS = ['typenames', 'reads', 'entities', 'keys', 'nullable', 'open'];
 
 /** Each artifact of a project's compiled modules, written as it is. */
 async function artifactsOf(config: ResolvedConfig): Promise<Record<string, unknown>[]> {
-  const before = process.env.NOGQL_COMPACT_THRESHOLD;
-  process.env.NOGQL_COMPACT_THRESHOLD = '1e15';
+  const before = process.env.TACTIQL_COMPACT_THRESHOLD;
+  process.env.TACTIQL_COMPACT_THRESHOLD = '1e15';
   const compiler = await Compiler.create(config);
   try {
     return compiler.projectFiles()
@@ -28,8 +28,8 @@ async function artifactsOf(config: ResolvedConfig): Promise<Record<string, unkno
       .flatMap((file) => artifactsIn(compiler.transform(file)?.code ?? '').map(([, text]) => JSON.parse(text) as Record<string, unknown>));
   } finally {
     compiler.close();
-    if (before === undefined) delete process.env.NOGQL_COMPACT_THRESHOLD;
-    else process.env.NOGQL_COMPACT_THRESHOLD = before;
+    if (before === undefined) delete process.env.TACTIQL_COMPACT_THRESHOLD;
+    else process.env.TACTIQL_COMPACT_THRESHOLD = before;
   }
 }
 
@@ -76,7 +76,7 @@ afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: tr
 describe('compact artifacts expand to the artifacts they replace', () => {
   it('on a schema of GitHub’s size', async () => {
     const schema = bigSchema();
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-compact-')));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
     roots.push(root);
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'schema.graphql'), schema.sdl);
@@ -105,7 +105,7 @@ export function timelineActors(number: number) {
     expect(compacted).toBe(4);
   }, compileLimit(8));
 
-  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))('in the %s example', async (name) => {
+  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('in the %s example', async (name) => {
     const artifacts = await artifactsOf({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
     expect(artifacts.length).toBeGreaterThan(0);
     roundTrip(artifacts);
@@ -140,7 +140,7 @@ describe('an object of members in a nullable entry', () => {
 
 /** Each artifact compiled code holds, by operation name, as its JSON text. */
 function artifactsIn(code: string): [string, string][] {
-  return [...code.matchAll(/const \$nogql_(\w+) = \{/g)].map((match) => {
+  return [...code.matchAll(/const \$tactiql_(\w+) = \{/g)].map((match) => {
     let depth = 0;
     let quoted = false;
     let end = match.index + match[0].length - 1;

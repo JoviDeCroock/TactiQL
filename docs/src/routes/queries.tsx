@@ -25,12 +25,12 @@ export function CountryCard({ code }: { code: string }) {
     <Capital country={country} />
   </section>;
 }`}</Code>
-    <p>Belgium now shows Brussels below its name. Run <code>npx --no -- nogql print CountryCardQuery</code>. The query spreads a fragment on <code>Country</code> containing <code>capital</code>. Rendering the child costs no second request.</p>
+    <p>Belgium now shows Brussels below its name. Run <code>npx --no -- tactiql print CountryCardQuery</code>. The query spreads a fragment on <code>Country</code> containing <code>capital</code>. Rendering the child costs no second request.</p>
     <h2>Change the query input</h2>
-    <p>In <code>country({'{ code }'})</code>, the prop becomes a GraphQL variable. If a picker changes the code, NoGQL requests that country. Put <code>useState</code> around the selected code. The returned country stays in the query so a refresh also updates the screen.</p>
+    <p>In <code>country({'{ code }'})</code>, the prop becomes a GraphQL variable. If a picker changes the code, TactiQL requests that country. Put <code>useState</code> around the selected code. The returned country stays in the query so a refresh also updates the screen.</p>
     <p>To leave the previous result visible while the next code loads, use <code>startQuery({'{ keepPrevious: true }'})</code>. For an indicator, save the query in a variable and call the generated <code>isStale(query)</code>.</p>
     <h2>Choose what shares a request</h2>
     <p>A read in a child that receives a list item contributes fields for every item. That works well for row labels. For a details panel that opens on click, pass the selected ID and start a query inside the panel. Its fields will be fetched when someone opens it.</p>
-    <p>When several components share a hook that returns schema data, each caller’s reads contribute to the hook’s operation. Use <code>npx --no -- nogql print</code> to inspect the combined selection.</p>
+    <p>When several components share a hook that returns schema data, each caller’s reads contribute to the hook’s operation. Use <code>npx --no -- tactiql print</code> to inspect the combined selection.</p>
   </Guide>;
 }

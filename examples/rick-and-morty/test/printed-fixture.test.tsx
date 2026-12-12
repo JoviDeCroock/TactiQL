@@ -1,11 +1,11 @@
 /**
- * What `nogql print --fixture CharacterList` prints, pasted unchanged between the two markers
+ * What `tactiql print --fixture CharacterList` prints, pasted unchanged between the two markers
  * (packages/cli's examples test checks it is what the command prints now), rendered as it says:
  * the list reads the live feed in queries.ts, so mockLive() puts its pages there without a
  * request, and the fixture client answers the character a hover preloads.
  */
-import { Provider } from '@nogql/runtime/preact';
-import { mock, mockLive } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/preact';
+import { mock, mockLive } from '@tactiql/runtime/testing';
 import { render } from 'preact';
 import { Suspense } from 'preact/compat';
 import { expect, it } from 'vitest';
@@ -16,7 +16,7 @@ import { mockClient, type ClientFixture } from '../src/graphql.testing';
 import { characters } from '../src/queries';
 
 it('shows the printed live feed\'s rows; its one page is the last', () => {
-// $ nogql print --fixture CharacterList
+// $ tactiql print --fixture CharacterList
 // CharacterList_characters in src/CharacterList.tsx
 mockLive(characters, mock<Characters[]>([{
   results: [{ id: '1', image: 'image', name: 'name', status: 'status', species: 'species' }],

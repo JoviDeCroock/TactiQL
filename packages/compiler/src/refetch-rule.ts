@@ -1,7 +1,7 @@
 /**
  * What is asked again after a mutation, with urql's document cache: the two lists a query's
  * artifact carries for it (`open`, `reads`), and the compiler's version of the run-time rule,
- * by type, for `nogql print <mutation>`.
+ * by type, for `tactiql print <mutation>`.
  *
  * Every object of a query's response is in one of two kinds of place:
  *
@@ -48,7 +48,7 @@ import {
 } from 'graphql';
 import type { SchemaModel } from './schema.ts';
 
-/** Where a query can hold each keyed type, for the rule and for `nogql print`. */
+/** Where a query can hold each keyed type, for the rule and for `tactiql print`. */
 /**
  * A keyed type's open places in a query: in a list; linked from places that are not
  * anchored (`from`, the types that link to it); root fields that take its key and other
@@ -64,7 +64,7 @@ export interface OpenPlace {
   /**
    * Each list of a keyed object it is in, by the holder's field whatever its arguments, a
    * connection's `edges` and `nodes` by the connection's field (`Issue.labels`): where an
-   * insert or a remove names that list, for `nogql print` (the artifact carries `lists`).
+   * insert or a remove names that list, for `tactiql print` (the artifact carries `lists`).
    */
   readonly held: Set<string>;
   readonly from: Set<string>;
@@ -76,7 +76,7 @@ export interface QueryPlaces {
   readonly open: ReadonlyMap<string, Readonly<OpenPlace>>;
   /** Keyed types held anchored: what the query reads there (see the module comment). */
   readonly reads: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Per keyed type held anchored: its fields read there that link to keyed types, with those types (for `nogql print`). */
+  /** Per keyed type held anchored: its fields read there that link to keyed types, with those types (for `tactiql print`). */
   readonly links: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
 }
 
@@ -515,7 +515,7 @@ export function compactPlaces(places: QueryPlaces): CompactPlaces {
   return out;
 }
 
-/** What `nogql print <mutation>` says of one query. */
+/** What `tactiql print <mutation>` says of one query. */
 export interface AfterMutation {
   /** The query. */
   readonly query: string;
@@ -864,7 +864,7 @@ const isScalarLike = (schema: SchemaModel, name: string): boolean => {
   return !!type && !isObjectType(type) && !isAbstractType(type);
 };
 
-/** The lines `nogql print <mutation>` prints after the document. */
+/** The lines `tactiql print <mutation>` prints after the document. */
 export function afterMutationLines(field: string, rows: readonly AfterMutation[], others: number, cache: MutationCache = 'document'): string[] {
   if (!rows.length) return [];
   const lines = [`# after ${field}, with ${cache === 'graphcache' ? 'Graphcache' : "urql's document cache"} (mounted queries):`];
@@ -904,7 +904,7 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
   return lines;
 }
 
-/** A field a mutation call's `patch` writes, and the queries that read it (for `nogql print`). */
+/** A field a mutation call's `patch` writes, and the queries that read it (for `tactiql print`). */
 export interface PatchReach {
   /** `Todo.commentCount`; `Query.openCount` for the root's own values. */
   readonly field: string;
@@ -945,7 +945,7 @@ export function patchReaches(
 }
 
 /**
- * A list a mutation call inserts into, as `nogql print` and the request log name it:
+ * A list a mutation call inserts into, as `tactiql print` and the request log name it:
  * `Query.todos` (a root list, with `key` its response key: the arguments it is read with),
  * `Ticket.comments` (a list of an object), or `the feed` (`insert: { into: feed }`).
  */
@@ -968,7 +968,7 @@ export interface InsertTarget {
   readonly appends?: 'unknown' | undefined;
   /** Where the result can have no object to insert (`createThread.thread is not null`): the list is asked only when it has one (see `insertedAt`). */
   readonly when?: string | undefined;
-  /** Asked again whatever `refetch` says: a page reads what the row changes and the client cannot write (`LabelConnection.totalCount`, NOGQL1363). */
+  /** Asked again whatever `refetch` says: a page reads what the row changes and the client cannot write (`LabelConnection.totalCount`, TACTIQL1363). */
   readonly asks?: string | undefined;
 }
 
@@ -981,7 +981,7 @@ export const eventRule = (at: 'start' | 'end' | undefined) => `an event's row: i
 
 /**
  * What each event of a subscription with `insert` or `remove` does to the lists on screen, as
- * `nogql print` says it: the row goes in (or out) and nothing is asked.
+ * `tactiql print` says it: the row goes in (or out) and nothing is asked.
  */
 export function eventLines(field: string, call: { readonly insertsInto?: readonly InsertTarget[] | undefined; readonly removes?: readonly string[] | undefined; readonly removesFromFeed?: readonly string[] | undefined; readonly removesFromFeeds?: readonly string[] | undefined; readonly removesFromLists?: readonly InsertTarget[] | undefined }): string[] {
   const lines: string[] = [];
@@ -1036,7 +1036,7 @@ export function insertTargets<Check extends {
   appendsTo?: (check: Check) => boolean | undefined,
   /** Where the result can have no object to insert, by type (see `insertedAt`): `when` on the target. */
   inserted: Readonly<Record<string, { readonly when?: string | undefined }>> = {},
-  /** Why the list is asked again whatever `refetch` says (NOGQL1363): a page reads what the row changes. */
+  /** Why the list is asked again whatever `refetch` says (TACTIQL1363): a page reads what the row changes. */
   counted: (check: Check) => string | undefined = () => undefined,
 ): InsertTarget[] {
   const out = new Map<string, InsertTarget>();
@@ -1161,7 +1161,7 @@ export function insertReasons(targets: readonly InsertTarget[], query: { readonl
 /**
  * Why a query is asked again for a list the call's `remove: { from: list }` takes an object out
  * of: a root list where the query selects it, a list of an object where the query can hold it.
- * `counted`: only those asked whatever `refetch` says (NOGQL1363), with that reason.
+ * `counted`: only those asked whatever `refetch` says (TACTIQL1363), with that reason.
  */
 export function removeReasons(targets: readonly InsertTarget[], query: { readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly document?: string | undefined }, counted = false): { asked: 'yes' | 'may'; why: string }[] {
   const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
@@ -1239,7 +1239,7 @@ export function patchAsks(reach: PatchReach, call: PatchCall, typenamesOf: (quer
   });
 }
 
-/** `nogql print`'s lines for a mutation call's `patch`. */
+/** `tactiql print`'s lines for a mutation call's `patch`. */
 export function patchLines(field: string, reaches: readonly PatchReach[], call: PatchCall = {}, typenamesOf: (query: string) => readonly string[] = () => []): string[] {
   if (!reaches.length) return [];
   const refetch = call.refetch ?? { kind: 'none' as const };
@@ -1280,7 +1280,7 @@ export interface LaterMount {
   readonly fields: readonly string[];
   /** The call inserts into a list: the queries that can hold what it inserts. */
   readonly inserts?: true;
-  /** Of `types`, those the result names by key alone (`subject { id }` of an interface): `nogql print` counts them when there are many. */
+  /** Of `types`, those the result names by key alone (`subject { id }` of an interface): `tactiql print` counts them when there are many. */
   readonly keyOnly?: readonly string[];
 }
 
@@ -1291,7 +1291,7 @@ export interface LaterMount {
  * what it does not carry, as the rule says of a query on screen. `patch` counts per field.
  */
 export function laterMount(entities: ResultEntities | undefined, call: PatchCall, reaches: readonly PatchReach[]): LaterMount | undefined {
-  // A call that says nothing beyond its result: urql's document cache lets go of what it would ask, as without nogql.
+  // A call that says nothing beyond its result: urql's document cache lets go of what it would ask, as without tactiql.
   if (!reaches.length && !call.refetch && !call.removes?.length && !call.removesFromFeed?.length && !call.inserts) return undefined;
   const types = new Set(Object.entries(entities ?? {}).filter(([type, entity]) => countsAsReturned(type, entity)).map(([type]) => type));
   for (const type of [...(call.removes ?? []), ...(call.removesFromFeed ?? [])]) types.add(type);
@@ -1303,18 +1303,18 @@ export function laterMount(entities: ResultEntities | undefined, call: PatchCall
     : undefined;
 }
 
-/** More types than this that a result names by key alone are counted in `nogql print`, not named. */
+/** More types than this that a result names by key alone are counted in `tactiql print`, not named. */
 const NAMED_BY_KEY = 5;
 
 /**
- * `nogql print`'s line for `laterMount`. Types the result names by key alone are counted when
+ * `tactiql print`'s line for `laterMount`. Types the result names by key alone are counted when
  * there are more than a few (`subject: Node` of GitHub's `addComment` names hundreds).
  */
 export function laterMountLine(later: LaterMount | undefined): string[] {
   if (!later) return [];
   const counted = (later.keyOnly?.length ?? 0) > NAMED_BY_KEY ? new Set(later.keyOnly) : undefined;
   const named = counted ? later.types.filter((type) => !counted.has(type)) : later.types;
-  const byKey = counted ? `any of ${counted.size} types the result names by key alone (nogql print --json lists them)` : '';
+  const byKey = counted ? `any of ${counted.size} types the result names by key alone (tactiql print --json lists them)` : '';
   const what = [
     ...(later.types.length ? [`can hold ${[...named, ...(byKey ? [byKey] : [])].join(' or ')}`] : []),
     ...(later.fields.length ? [`reads ${later.fields.join(' or ')}`] : []),
@@ -1391,7 +1391,7 @@ export function mutationAsks(
       else if (call.removesFromFeeds.includes(query.name)) ruled.push({ asked: 'may', why: `${type} removed (when it holds ${theObject(type)} the call removes)` });
     }
     if (refetch.kind === 'none') reasons.push(...ruled);
-    // `remove: { from: list }`: the query that holds that list; whatever `refetch` says where a page reads its count (NOGQL1363).
+    // `remove: { from: list }`: the query that holds that list; whatever `refetch` says where a page reads its count (TACTIQL1363).
     reasons.push(...removeReasons(call.removesFromLists ?? [], query, refetch.kind !== 'none'));
     // What the patch asks of this query: with a list of types in `refetch`, that list says it alone.
     const patched = refetch.kind === 'types' && !inserting ? [] : reaches.flatMap((reach) => patchAsks(reach, call, typenamesOf)).filter((ask) => ask.query === query.name && ask.asked !== 'no');
@@ -1417,7 +1417,7 @@ const refetchText = (refetch: RefetchOption) =>
   refetch.kind === 'false' ? 'false' : refetch.kind === 'types' ? typesText(refetch.types) : refetch.kind === 'unknown' ? `\`${refetch.text}\`` : 'none';
 
 /**
- * `nogql print`'s lines for what is asked again after a mutation call that gives `refetch`,
+ * `tactiql print`'s lines for what is asked again after a mutation call that gives `refetch`,
  * in place of the cache's rule (`afterMutationLines`), which applies only without it: `false`
  * asks nothing (an insert's list still is), a list of types the queries that can hold one of
  * them, and one the compiler cannot read is decided when the call runs.
@@ -1442,10 +1442,10 @@ export function refetchLines(
       // A result that can have null in place of the object asks nothing then (a create the server refused).
       const when = target.when ? ` when ${target.when}` : '';
       if (target.appends) lines.push(`#   ${name}: ${unlessCursor}${target.when ? `; only ${when.trim()}` : ''}`);
-      else if (target.asks) lines.push(`#   ${name}: asked again${when}: ${target.asks} (NOGQL1363)`);
+      else if (target.asks) lines.push(`#   ${name}: asked again${when}: ${target.asks} (TACTIQL1363)`);
       else if (target.quiet === undefined) {
         lines.push(refetch.kind === 'false'
-          ? `#   ${name}: asked again: the result has no ${target.type} to take the row's place (NOGQL1360)`
+          ? `#   ${name}: asked again: the result has no ${target.type} to take the row's place (TACTIQL1360)`
           : `#   ${name}: asked again to confirm the row${when} (refetch: false would leave it at insert.at)`);
       } else if (target.full === undefined) lines.push(`#   ${name}: not asked again: ${target.quiet}`);
       else lines.push(`#   ${name}: asked when it shows ${target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`}${target.when ? ` and ${target.when}` : ''} (the row at the end would not be in its answer), else not asked again: ${target.quiet}`);
@@ -1456,7 +1456,7 @@ export function refetchLines(
   if ((refetch.kind === 'false' || none) && counted.length) {
     // A list the call removes from whose count a page reads: asked whatever refetch says.
     return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again but where the list the call removes from is asked:`,
-      ...counted.map((target) => `#   ${target.list}: asked again: ${target.asks} (NOGQL1363)`)];
+      ...counted.map((target) => `#   ${target.list}: asked again: ${target.asks} (TACTIQL1363)`)];
   }
   if (refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)) {
     return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again${inserting ? ' but the list the call inserts into' : ''}`];

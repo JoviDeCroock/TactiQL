@@ -105,7 +105,7 @@ export function compileFixtures(compiler: Compiler, dir: string, ...also: string
       if (path === dir) errors.push(...(result?.diagnostics ?? []).filter((diagnostic) => diagnostic.severity === 'error'));
       const code = (result?.code ?? readFileSync(file, 'utf8'))
         .replace(/from\s*(['"])(?:\.\.\/)+graphql\1/g, `from ${JSON.stringify(join(here, 'compiledGraphql.ts'))}`)
-        .replace(/from\s*"@nogql\/runtime"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`)
+        .replace(/from\s*"@tactiql\/runtime"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`)
         .replace(/from\s*(['"])@preact\/signals\1/g, `from ${JSON.stringify(join(here, 'compiledSignals.ts'))}`);
       const target = join(base, relative(join(app, 'src'), file));
       mkdirSync(dirname(target), { recursive: true });

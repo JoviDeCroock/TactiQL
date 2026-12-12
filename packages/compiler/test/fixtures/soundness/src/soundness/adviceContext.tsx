@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 import { Session } from './contextReaders';
 
-// NOGQL1139 provide-query-data, with useMemo: "Provide query data, or an object literal or useMemo
+// TACTIQL1139 provide-query-data, with useMemo: "Provide query data, or an object literal or useMemo
 // holding it". Its readers are contextReaders.ts, whose context has a default without data
 // (give-context-default) and is imported by its name (import-by-name).
 export function MemoProvider() {

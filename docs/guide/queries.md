@@ -4,7 +4,7 @@ How a component reads data, what a query argument may be, and the patterns that 
 
 ## The rules
 
-`nogql codegen` (run by `init`, the Vite plugin and the CLI) turns your schema into a
+`tactiql codegen` (run by `init`, the Vite plugin and the CLI) turns your schema into a
 TypeScript module: object types become interfaces, abstract types become unions of
 their concrete types, fields with arguments become methods (a non-null field whose
 arguments are all optional is also a plain property: `query.todos` or
@@ -20,7 +20,7 @@ then follows every read:
    (`src/users/List.tsx` and `src/orders/List.tsx` are `users_List` and `orders_List`; one
    nearer the root than the others keeps `List`, and a test elsewhere never renames a module).
    A module that gets a directory changes its operations' names and persisted ids:
-   `nogql diff` says `renamed:` and names the file that came. Passing data to that function, as a call or JSX,
+   `tactiql diff` says `renamed:` and names the file that came. Passing data to that function, as a call or JSX,
    spreads the fragment where the data came from (one that selects nothing, like a helper
    that hands its parameters back in an object, is left out). Queries are linked across modules.
    `Todo | undefined` is a fragment too. A parameter typed structurally
@@ -58,14 +58,14 @@ is not in the response throws (naming the operation, the field and the path) ins
 of returning `undefined`. That catches what static analysis cannot see, such as a
 cast through `any` or code outside the TypeScript project. It is off when
 `NODE_ENV` is `production`, so bundlers remove it; `setRuntimeGuard(false)` from
-`@nogql/runtime` turns it off. The structured clone algorithm cannot copy the wrapped
+`@tactiql/runtime` turns it off. The structured clone algorithm cannot copy the wrapped
 data, so the guard also wraps `structuredClone`, `postMessage`, `history.pushState` /
 `replaceState` and IndexedDB's `put` / `add` / `update`: when one of them throws
 `DataCloneError` for a value that holds query data, it is called again with the plain
 data. Two places it cannot reach still throw `DataCloneError: #<Object> could not be
 cloned` in development only: `postMessage` to another window (`parent`, an iframe), and
 a reference to one of those functions taken before the first query returned. Pass
-`unguarded(todo)` from `@nogql/runtime` there, which is the data itself.
+`unguarded(todo)` from `@tactiql/runtime` there, which is the data itself.
 
 Arguments get the same net. The compiler moves argument values to where the query
 starts and rejects the writes it sees change them before the read; in development and
@@ -162,18 +162,18 @@ function of the project that writes its parameter). The error is at the write
 (`` `p.n++` at line 12 changes "p.n" after that ``): compute the final value first, or
 change a copy. Writing a property of the same name on another object compiles (a canvas, a
 ref, an event, a draft, `{ ...p }`, a class instance made in the render), and so does a
-write after the read or on a way out before it. In development and tests nogql checks every
+write after the read or on a way out before it. In development and tests tactiql checks every
 argument at the read and throws if it changed, naming the operation, the argument and both
 values: that catches what the compiler cannot see, so keep it on in your tests (see
 [Assumptions](costs.md#assumptions)).
 
-```tsx error NOGQL1004
+```tsx error TACTIQL1004
 // src/Bumped.tsx
 import { startQuery } from './graphql';
 
 export function Bumped({ filter }: { filter: { limit: number } }) {
   const q = startQuery();
-  filter.limit++; // NOGQL1004: changes what the argument reads after the query starts
+  filter.limit++; // TACTIQL1004: changes what the argument reads after the query starts
   return q.todos({ limit: filter.limit }).length;
 }
 ```
@@ -190,12 +190,12 @@ export function Sized({ limit }: { limit: number }) {
 }
 ```
 
-```tsx error NOGQL1004
+```tsx error TACTIQL1004
 // src/Limited.tsx
 import { startQuery } from './graphql';
 
 export function Limited({ limit }: { limit: string }) {
-  return startQuery().todos({ limit: Number(limit) }).length; // NOGQL1004: compute it first
+  return startQuery().todos({ limit: Number(limit) }).length; // TACTIQL1004: compute it first
 }
 ```
 
@@ -218,7 +218,7 @@ To keep what is on screen until the new data is in, start it with `keepPrevious:
 ([Query options](#query-options)), in React and Preact alike; with React,
 `useDeferredValue(value)` (pattern 7) or `startTransition` (pattern 6) work too.
 
-`nogql why <file>:<line>:<column>` on an argument says which variable of which operation it
+`tactiql why <file>:<line>:<column>` on an argument says which variable of which operation it
 becomes and the expression computed where the query starts, or the literal it was folded into.
 
 ### Preact signals
@@ -228,7 +228,7 @@ signal from `useSignal()`, `useComputed()`, a module's `signal()` or `computed()
 prop are known when the query starts, as arguments and as guards. Setting `.value` in an
 event handler or an effect re-renders the component, which starts the query again with
 the new value; setting it while rendering, before the read, is the stale write of the rule
-above (NOGQL1004).
+above (TACTIQL1004).
 
 ```tsx fragment
 // src/TodoSearch.tsx
@@ -289,7 +289,7 @@ export function CommentList({ id }: { id: string }) {
 
 Such a value becomes a variable of every operation that includes the fragment, and the
 query computes the same expression where it starts, importing what it reads (an import the
-transform adds; a binding of another module must be exported, NOGQL1135). A condition on one
+transform adds; a binding of another module must be exported, TACTIQL1135). A condition on one
 (`CFG.detailed && user.email`, `if (!detailed) return null;` before the read) becomes
 `@include(if: $detailed)` wherever the read is: in a component that receives data, a hook's
 caller, a context's reader, a definition's reader. The rule for every condition: one the query
@@ -301,10 +301,10 @@ condition (`showDescription.peek() && project.description`, an `@include`) or an
 computed as written when it renders: `.peek()` does not subscribe the component, so setting
 the signal starts nothing until something else re-renders it (read `.value` for that). In the
 component that starts the query, a `useContext(Ctx)` it
-reads after `startQuery()` (`const settings = useContext(Settings)`) is such a value too. `nogql print`
+reads after `startQuery()` (`const settings = useContext(Settings)`) is such a value too. `tactiql print`
 prints what the query computes and where it is read (`# $size: Int! = ... (ambient, read in
 src/CommentAuthor.tsx)`, and `read as` the reader's own text when it differs), and
-`nogql why` on the argument names it. Nothing passes it on the way down: a render callback
+`tactiql why` on the argument names it. Nothing passes it on the way down: a render callback
 need not forward it. A field argument is a prop as the parent passes it, or such a value,
 also passed on as a child's prop by a component that receives data (`<Avatar
 user={todo.author} size={AVATAR.size} />`: computed where the query starts, checked on the
@@ -312,8 +312,8 @@ way like the child's own read, with the child's literal default where it is `und
 every level: `{ size = 32 }`, `{ options: { size = 32 } = {} }` given `options={{ size:
 AVATAR.size }}` or `options={AVATAR}`, `show = true`). Operators combine props and literals (see [Fragment
 arguments](#fragment-arguments)), or such values and literals, not both: `n + CFG.size`
-mixes a prop with a module-level value, and is NOGQL1005, which names both; such a value passed
-beside a prop into one computation of the child (`<Sum a={extra} b={CFG.size} />`) is NOGQL1012
+mixes a prop with a module-level value, and is TACTIQL1005, which names both; such a value passed
+beside a prop into one computation of the child (`<Sum a={extra} b={CFG.size} />`) is TACTIQL1012
 with the same advice: pass `CFG.size` in as a prop too, from the component that starts the
 query as `n` is, or compute the value there and pass the result.
 
@@ -330,17 +330,17 @@ project function the element is handed to (`wrap(element)`), and the reader befo
 a context, what the provider of the data holds around it, followed down through the
 components it renders, in any module, and what they put around their `children` and other
 element props). A write to the value there while rendering is an error at the write
-(NOGQL1004, the read related): `CFG.size = 64`, `currency.value = 'USD'`, through an alias,
+(TACTIQL1004, the read related): `CFG.size = 64`, `currency.value = 'USD'`, through an alias,
 `++`, `Object.assign`, `delete`, a project function that does one. A write in an event
 handler or an effect runs after rendering and is fine; set a signal there. A context is
 read again where the query starts, which gives the reader the same value unless a provider
 of that context sits on that way: where the compiler sees one, that is an error
-(NOGQL1137), whatever its props (`<Ctx {...rest}>` provides too). Otherwise the development
+(TACTIQL1137), whatever its props (`<Ctx {...rest}>` provides too). Otherwise the development
 check throws at the read, naming the context: the argument check, or, for a condition, the
 read of the field it left out. A context made in a component, or read through anything but a
-module-level `const`, is NOGQL1136. `defineQuery()` runs outside components, where no context
+module-level `const`, is TACTIQL1136. `defineQuery()` runs outside components, where no context
 can be read: a fragment reading a context cannot be spread from a definition's data
-(NOGQL1138; pass the value as the definition's argument and as a prop), while signals and
+(TACTIQL1138; pass the value as the definition's argument and as a prop), while signals and
 constants are evaluated when the definition runs. A prop is still the default: reach for
 these only for what is truly global.
 
@@ -351,7 +351,7 @@ members of an object, `{ viewer, signOut }`) is followed: what every `useContext
 `use(Ctx)` (React's or Preact's, under any name: `React.useContext`, `import { useContext as
 uc }`) and `<Ctx.Consumer>` in the project reads from its schema parts is merged into the
 selection of every provider of it, the way what a hook's callers read is merged into the
-hook's query (`nogql print` shows `# merges … (Greeting, read through Viewer)`, `nogql why`
+hook's query (`tactiql print` shows `# merges … (Greeting, read through Viewer)`, `tactiql why`
 names the provider's operation). Unlike state and refs, a provider gives its value again on
 every render, so it is never data of an older query.
 
@@ -382,17 +382,17 @@ query ViewerProviderQuery { viewer { id name } }
 - **The context** is a module-level `const` made with `createContext()` (React or Preact).
   Its default must hold no schema data (`null` or `undefined` there, or `[]`, `new Map()`,
   judged by what is written, not by the type): a reader outside every provider reads the
-  default, and nothing is selected for it (NOGQL1139). Its value holds schema data as the
+  default, and nothing is selected for it (TACTIQL1139). Its value holds schema data as the
   query returns it, directly or in members of objects up to three levels down; the object
   type may be written as an intersection (`Session & { depth: number }`), a union of object
   types (the members they share), an alias, `Partial<>`, `Readonly<>` or `Pick<>`, or one of
   those or a primitive (`{ viewer } | string`: readers narrow it with `typeof` before they read
-  a member; a type guard is not followed into, NOGQL1007; a provider of a string gives them
+  a member; a type guard is not followed into, TACTIQL1007; a provider of a string gives them
   nothing to read). A member a
   provider's object literal leaves out, or an empty `[]`, gives its readers nothing to read.
   In a `Map`, a `Set` or a record keyed by strings it is not followed, and a read of it is
-  NOGQL1001 saying so: provide the list and look the item up in the reader. Any other type
-  that holds schema data (members further down) is NOGQL1001
+  TACTIQL1001 saying so: provide the list and look the item up in the reader. Any other type
+  that holds schema data (members further down) is TACTIQL1001
   naming the context and the type: change the type.
 - **Providers** are `<Ctx.Provider value={x}>` and `<Ctx value={x}>`, where `x` is query data,
   an object literal or `useMemo(() => ({ ... }), deps)` holding it, or a prop that is a
@@ -404,14 +404,14 @@ query ViewerProviderQuery { viewer { id name } }
   <Person value={result}>`) gets the readers' fields under `... on User`. A reader may provide
   the context again (`<Ctx value={{ ...ctx, extra }}>`): the same data on the way down. A value
   the compiler cannot follow, or the context used as a value anywhere else (where it could be
-  provided out of sight), is NOGQL1139.
+  provided out of sight), is TACTIQL1139.
 - **Readers add their fields to every provider's query**, whichever provider is above them at
   runtime; a reader with no provider in the project compiles and selects nothing. Their field
-  arguments must be constants or values every query can compute (NOGQL1005): there is no way
+  arguments must be constants or values every query can compute (TACTIQL1005): there is no way
   to compute a reader's own value where a provider's query starts. `<Ctx.Consumer>` takes a
   function written in place or named (a declaration, a `const`, `useCallback`, `useMemo`, an
   import, `a ? f : g`); a function the compiler cannot find the code of (a prop, what a call
-  returns) is NOGQL1139: write it in place, or read with `useContext(Ctx)`.
+  returns) is TACTIQL1139: write it in place, or read with `useContext(Ctx)`.
 - **A feed** (what `startPages()` returns) is followed the same way, as the value
   (`createContext<Feed | null>(null)`, `<FeedContext value={feed}>`) or a member of it
   (`{ feed, filter }`, also in `useMemo`), read with `useContext(FeedContext)!` or through a
@@ -422,14 +422,14 @@ query ViewerProviderQuery { viewer { id name } }
   every provider's feed read.
 - Editing a reader recompiles the modules of the providers' queries (hot reload included).
 
-```tsx error NOGQL1139
+```tsx error TACTIQL1139
 // src/Remembered.tsx
 import { createContext, useState, type ReactNode } from 'react';
 import type { User } from './graphql';
 export const Picked = createContext<User | null>(null);
 export function Remembered({ children }: { children: ReactNode }) {
   const [user] = useState<User | null>(null);
-  return <Picked value={user}>{children}</Picked>; // NOGQL1139: state is not followed
+  return <Picked value={user}>{children}</Picked>; // TACTIQL1139: state is not followed
 }
 ```
 
@@ -437,7 +437,7 @@ export function Remembered({ children }: { children: ReactNode }) {
 
 The examples use the schema of `examples/todos`. Each pattern compiles as shown (a test
 checks it, and the same patterns are in the agent guide). Documents are what
-`nogql print` prints, on fewer lines and without the `__typename` nogql adds to every
+`tactiql print` prints, on fewer lines and without the `__typename` tactiql adds to every
 selection.
 
 **1. A hook that owns a query, read by a list and a child component.**
@@ -691,13 +691,13 @@ into the query of every provider. See [Data through context](#data-through-conte
 - A fragment spread on a list item is fetched for every item: a details panel given
   `todos.find(...)` adds its fields to every todo of the list: the object comes out of the
   list, so each item may be the one. When the schema fetches one item by id, pass the id
-  instead (`<TodoDetails id={id} />`) and start a query there. `nogql diff` says so when a
+  instead (`<TodoDetails id={id} />`) and start a query there. `tactiql diff` says so when a
   change does it ([What a change costs](costs.md#what-a-change-costs)).
 - `todo.comments().length` fetches every comment (its id) to count them. Use a count
   field when the schema has one, or a limit: `todo.comments({ first: 10 })`.
 - A guard the query cannot compute where it starts (query data, state declared after
   `startQuery()`, a call) is left out: what it covers is fetched whatever it says, for every
-  item of the list. `nogql check` notes it (NOGQL1342); see
+  item of the list. `tactiql check` notes it (TACTIQL1342); see
   [Guards the query keeps, and those it cannot](costs.md#guards-the-query-keeps-and-those-it-cannot).
 
 ## State, stores and class components
@@ -707,8 +707,8 @@ project, and through a `useState` that only its own component sets. It does not 
 other things that keep a value across renders: state whose setter is handed on, `useRef` or a
 store. Such a value may hold an object of a query that has changed since, and the compiler
 cannot see who reads it, so it cannot add the fields they read. Keep ids, or plain objects made
-from the data, and look the schema objects up in the query's current data. `nogql check`
-reports each state or store once (NOGQL1001), where the query's data is handed to it, says why
+from the data, and look the schema objects up in the query's current data. `tactiql check`
+reports each state or store once (TACTIQL1001), where the query's data is handed to it, says why
 it is not followed, and lists the other places it is read or set.
 
 **State set in its own component** is one more name for the data it is given. Each value it
@@ -812,7 +812,7 @@ the query and the reader, but not that the store connects them, so the reader's 
 never be fetched.
 
 **Class components** are not followed: reading `this.props` is reported once per class
-(NOGQL1001), naming the class. Write the component as a function that takes its props as a
+(TACTIQL1001), naming the class. Write the component as a function that takes its props as a
 parameter, with the body of `render()`; its state goes to `useState`, and `componentDidMount`
 and `componentDidUpdate` to `useEffect`. A class that is given no schema data, such as an error
 boundary around a list, is fine.
@@ -822,7 +822,7 @@ boundary around a list, is fine.
 A table library calls the functions you give it (a column's accessor, a cell) with the rows you
 gave the table. The compiler does not see that call, so a column typed by a schema type,
 `createColumnHelper<Todo>()` with `helper.accessor((todo) => todo.author.name, ...)`, is
-reported (NOGQL1001): it cannot tell which query's todos the table hands the accessor, so
+reported (TACTIQL1001): it cannot tell which query's todos the table hands the accessor, so
 it cannot add `author.name` to one. Give the table plain rows made from the query's data, and
 type the columns by that row:
 
@@ -880,7 +880,7 @@ object or a `[key, value]` pair that matches the data (`filter(todos, { done: tr
 record the library groups the data into (`groupBy`, `keyBy`, `countBy`, `partition`): its keys
 are strings, and reading its values reads the data. An iteratee that another call makes
 (`matches(...)`, `property(...)`, `iteratee(...)`) is a function the compiler cannot see into,
-and is an error (NOGQL1055): write the function out.
+and is an error (TACTIQL1055): write the function out.
 
 **A function taking `T`** is called with the data's items. Handed in the call that has the data
 (`sortBy(todos, (todo) => todo.text)`), it is followed like any callback. Written in a column
@@ -919,14 +919,14 @@ query TodoTableQuery { todos_eae30699: todos(limit: 20) { id status } }
 ```
 
 A string there that is known only when the program runs (`sortBy(todos, column)` with
-`column: string`) is an error (NOGQL1013): write the names out, or a union of them
+`column: string`) is an error (TACTIQL1013): write the names out, or a union of them
 (`column: 'text' | 'status'`), which fetches each. Columns that arrive as a prop are the same
 case: their `accessorKey` is typed as any string, so declare them in a `const` the call can see.
 
 **Data handed where the library's type lets it read anything** (a list of those types too): no
 type says which fields it reads. A chart whose `data` is typed `any[]`:
 
-```tsx error NOGQL1352
+```tsx error TACTIQL1352
 // src/StatusChart.tsx
 import { BarChart } from 'charts';
 import { startQuery } from './graphql';
@@ -950,7 +950,7 @@ export function StatusChart() {
 
 The language's own functions that only compare or keep a value (`Object.is`, `Array.isArray`,
 `Object.freeze`, a `Set`, a `Map`, `includes`), React's hooks and `console.log` stay quiet
-(NOGQL1096 warns about a log that would lack fields).
+(TACTIQL1096 warns about a log that would lack fields).
 
 ## Fragment arguments
 
@@ -1008,7 +1008,7 @@ fragment TodoItem_todo_0dd82ab3 on Todo {
   primitives (with literal defaults, if any), literals, constants, and the operators that run
   none of the program's code: arithmetic, comparison, logical, `?:`, `??`, unary and template
   literals. A call, a local, a prop holding an object or with a default that is not a literal,
-  or a module-level value next to a prop is NOGQL1005, which names that part.
+  or a module-level value next to a prop is TACTIQL1005, which names that part.
 - **Conditions** (`if`, `&&`, `||`, `?:`) on a prop become `@include`. If the condition
   can't be decided when the query starts (`showAuthor={todo.done}`, a spread
   `{...rest}` after the prop, a prop the component reassigns), the field is fetched
@@ -1033,7 +1033,7 @@ under one response key on one object (`<Chip user={viewer} size={24} />` next to
 `<Card user={viewer} size={96} />`, one component rendered twice with two sizes, or a
 grandchild the size is passed straight on to), the later site's fields are aliased under keys
 of its own (`avatar_5f0e11aa: avatar(size: 96)`) and the compiler passes that element a hidden
-prop, `$nogql={{ avatar_8958ccf1: 'avatar_5f0e11aa' }}`, which the component reads its keys
+prop, `$tactiql={{ avatar_8958ccf1: 'avatar_5f0e11aa' }}`, which the component reads its keys
 through and passes on wherever it passes the value on; equal values share a key. A component
 that can take the prop always reads those fields through it, and rendered without it (alone in
 a test with `mock()`, or where nothing collides) reads the shared key: its compiled code does
@@ -1041,15 +1041,15 @@ not depend on the modules rendering it, so a save of it compiles it alone. The c
 does this only where it can prove the prop arrives (every component on the way is a function of
 the project rendered by name in JSX, `memo()` of one included, whose props are destructured or
 read by property, and whose read is in its own body); in development, with `verify`, a read
-whose keys did not arrive throws, naming the site. These stay NOGQL2005, whose message names the
+whose keys did not arrive throws, naming the site. These stay TACTIQL2005, whose message names the
 components (`Chip`, not the fragment) and why, and whose help gives that cause's recipe (each
-cause has one in the registry, `nogql explain NOGQL2005`): read the field where both are rendered
+cause has one in the registry, `tactiql explain TACTIQL2005`): read the field where both are rendered
 and pass the value, or give one of them its own query. The causes:
 
 - a site rendered by a call (`Chip({ user, size })`) or through `createElement`, a component
   from a prop, or a wrapper the compiler cannot see through;
 - a component that hands its props object on whole (`Object.keys(props)`); `<Inner {...props} />`
-  is one NOGQL1012 instead, which says the value is not passed by name there and shows
+  is one TACTIQL1012 instead, which says the value is not passed by name there and shows
   `<Inner size={size} />`;
 - a read in a helper function the value is passed to (`avatarOf(user, size)`);
 - a field named in `insert: { into }`, or a feed's page (`startPages(user, …)`);
@@ -1081,7 +1081,7 @@ is: called on the `const` declared with the call (`const name = startQuery(viewe
 isStale(name)`), they are compiled against the call itself, so a string, a number, an array
 or `null` works too. Where the result travelled (a prop, a hook's return value), they find it
 by its identity, which only an object has: a result that may be anything else is an error
-there (NOGQL1161).
+there (TACTIQL1161).
 
 ### Not running a query
 
@@ -1102,7 +1102,7 @@ query ProfileQuery($signedIn: Boolean!) { viewer @include(if: $signedIn) { id na
 
 - When every root field of a query is excluded by its conditions, nothing is sent:
   `startQuery()` hands out the root with nothing in it (`__typename` only), and nothing
-  suspends. `nogql print` says when: `# not sent when !signedIn`. The hook stays, paused,
+  suspends. `tactiql print` says when: `# not sent when !signedIn`. The hook stays, paused,
   so hooks are called in the same order.
 - Turning the condition on is a first load (it suspends); turning it off lets go of the
   result. `refetch` of a query that is not sent resolves at once. A feed whose first page
@@ -1110,7 +1110,7 @@ query ProfileQuery($signedIn: Boolean!) { viewer @include(if: $signedIn) { id na
   has no pages and sends nothing.
 - A condition the compiler cannot decide where the query starts, such as a call
   (`isTokenValid() ? query.viewer : null`), keeps the query sent, with a warning
-  (NOGQL1101): compute it into a variable before `startQuery()`.
+  (TACTIQL1101): compute it into a variable before `startQuery()`.
 
 ### Polling
 
@@ -1176,7 +1176,7 @@ or `'cache-and-network'` too), and its next request (new variables, a remount, a
   `refetch`, polling and later answers reach every one of them. A feed's page one, which
   the render's request brought, is held the same way: its first load is one request. Once
   none shows it, the next mount asks again, as a client without a cache does. Server-rendered data is read
-  once, by the render that hydrates. nogql knows a client has a cache exchange from the
+  once, by the render that hydrates. tactiql knows a client has a cache exchange from the
   first answer from the network (urql's document cache and Graphcache mark what they pass
   on) or by asking it for a request it cannot have (`cache-only`, which a cache answers at
   once and which otherwise ends before anything is sent).
@@ -1204,7 +1204,7 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
   `network-only` by default, or `{ requestPolicy: 'cache-and-network' }`. `target` is what
   `startQuery()` or `startPages()` returned, or what a hook returned of it
   (`return { viewer, refresh: () => refetch(query) }` works). Data read from a query, or
-  passed to a component, is not (NOGQL1066): a child that needs to refresh its parent's
+  passed to a component, is not (TACTIQL1066): a child that needs to refresh its parent's
   query takes an `onRefresh` prop. Refetching selects nothing more.
 - The data stays on screen: no Suspense fallback. The promise resolves once fresh data is
   in. A refetch called while a request for the same data is on its way (another refetch, a
@@ -1240,7 +1240,7 @@ export function Inbox({ onRefreshed }: { onRefreshed: () => void }) {
 - You rarely need it after a mutation ([the cache](mutations.md#the-cache)). A mounted query that
   has the objects a mutation returns with every field it reads is updated from the result
   and not asked again; one with a list of their type, or a field the result lacks, is asked
-  again by itself. `nogql print` on a mutation says which, per query, and why
+  again by itself. `tactiql print` on a mutation says which, per query, and why
   (`--json`: `afterMutation`):
 
   ```
@@ -1303,7 +1303,7 @@ export function InboxScreen() {
 - The error is a `QueryError`, urql's `CombinedError` with a message that names the
   operation and the failing path (`Inbox_InboxQuery failed at todos.0.text: …`), the
   operation as `operation` and every error as `errors`. `QueryError` is exported by
-  `@nogql/runtime/react` and `/preact`.
+  `@tactiql/runtime/react` and `/preact`.
 - **What to show a user.** `error.message` is written for developers: it names the operation
   and the path (a query's), or starts with `[GraphQL]` or `[Network]` (urql's, on a mutation's
   `CombinedError`). Show a text of the app's own with `retry`, as above, and take what you show
@@ -1346,7 +1346,7 @@ export function Authors() {
 ```
 
 `errorsOf` takes what `startQuery()` or `startPages()` returned, like `refetch`
-(NOGQL1066). On a query started without `partial: true` it is an error (NOGQL1100): such a
+(TACTIQL1066). On a query started without `partial: true` it is an error (TACTIQL1100): such a
 query never shows data that came with errors, so there are none to read.
 
 ---

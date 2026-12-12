@@ -466,7 +466,7 @@ export function nestedScenarios(view: View, forward: Bindings, direction: 'next'
           await new Promise((resolve) => setTimeout(resolve, 50));
           const merged = warn.mock.calls.map((call) => String(call[0])).filter((message) => /came back with every item of page 1/.test(message));
           expect(merged).toEqual(merging
-            ? [expect.stringMatching(new RegExp(`^nogql: page 2 of MergedCommentsPages came back with every item of page 1 at its ${mirrored ? 'end' : 'start'}.*relayPagination\\(\\)`))]
+            ? [expect.stringMatching(new RegExp(`^tactiql: page 2 of MergedCommentsPages came back with every item of page 1 at its ${mirrored ? 'end' : 'start'}.*relayPagination\\(\\)`))]
             : []);
         } finally {
           warn.mockRestore();

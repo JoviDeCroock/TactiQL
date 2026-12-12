@@ -28,7 +28,7 @@ export function Nested() {
 }
 
 // Places that read nothing typed select nothing (console.log prints what was fetched; a library typed `unknown`
-// would be NOGQL1352).
+// would be TACTIQL1352).
 function first<T>(items: readonly T[]): T | undefined {
   return items[0];
 }

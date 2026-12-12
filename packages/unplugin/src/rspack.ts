@@ -1,4 +1,4 @@
-import { nogql } from './index.ts';
+import { tactiql } from './index.ts';
 
-/** The nogql compiler as an Rspack plugin: `plugins: [nogql()]`. */
-export default nogql.rspack;
+/** The tactiql compiler as an Rspack plugin: `plugins: [tactiql()]`. */
+export default tactiql.rspack;

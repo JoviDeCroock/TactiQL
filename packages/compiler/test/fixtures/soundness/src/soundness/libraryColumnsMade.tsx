@@ -26,7 +26,7 @@ export function InlineFnColumn() {
   return table.getRowModel().rows.length;
 }
 
-// Columns made in `useMemo`, a key and a function (was: NOGQL1001 at `columns`, and nothing selected).
+// Columns made in `useMemo`, a key and a function (was: TACTIQL1001 at `columns`, and nothing selected).
 export function MemoColumns() {
   const todos = startQuery().todos({ limit: 3 });
   const columns = useMemo<ColumnDef<Todo>[]>(() => [{ accessorKey: 'text' }, { id: 'done', accessorFn: (todo) => todo.done }], []);
@@ -37,7 +37,7 @@ export function MemoColumns() {
 const helper = createColumnHelper<Todo>();
 const keyColumns = [helper.accessor('text', { header: 'Text' }), helper.accessor('done')];
 
-// A column helper's calls by key: the keys are selected, and the columns are no data handed on (was: NOGQL1001).
+// A column helper's calls by key: the keys are selected, and the columns are no data handed on (was: TACTIQL1001).
 export function HelperKeys() {
   const todos = startQuery().todos({ limit: 3 });
   const table = useReactTable({ data: todos, columns: keyColumns, getCoreRowModel: getCoreRowModel() });

@@ -4,29 +4,29 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
-import { Compiler, registry, TOPIC_NAMES, type Topic } from '@nogql/compiler';
+import { Compiler, registry, TOPIC_NAMES, type Topic } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main, useCompilerPool } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { monorepo } from '../../compiler/test/monorepo-world.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'nogql.js');
+const bin = join(here, '..', 'bin', 'tactiql.js');
 const fixture = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-cli-')));
-const config = join(scratch, 'nogql.config.json');
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-cli-')));
+const config = join(scratch, 'tactiql.config.json');
 writeFileSync(config, JSON.stringify({ root: fixture, schema: 'schema.graphql', backend: 'typescript' }));
 
 /**
  * Commands on the fixtures run in this process, on the built CLI's entry (`main`), with one
  * compiler per config kept between them: the projects they run in do not change while
  * these tests run. A test that writes files runs the CLI in a process of its own on a copy
- * (`nogqlIn`), and so do the tests of what crosses the process boundary (`nogqlProcess`:
- * the exit code, stdout as one JSON document, stderr). NOGQL_CLI_TEST_PROCESS=1 runs every
- * command in a process of its own, as before; NOGQL_CLI_TEST_LOG=<file> appends what each
+ * (`tactiqlIn`), and so do the tests of what crosses the process boundary (`tactiqlProcess`:
+ * the exit code, stdout as one JSON document, stderr). TACTIQL_CLI_TEST_PROCESS=1 runs every
+ * command in a process of its own, as before; TACTIQL_CLI_TEST_LOG=<file> appends what each
  * printed there, to compare the two.
  */
-const inProcess = process.env.NOGQL_CLI_TEST_PROCESS !== '1';
+const inProcess = process.env.TACTIQL_CLI_TEST_PROCESS !== '1';
 const compilers = new Map<string, Compiler>();
 useCompilerPool({
   take: async (resolved) => {
@@ -49,7 +49,7 @@ interface Run {
   stderr: string;
 }
 
-/** Runs the CLI's entry here, in a directory, as `node bin/nogql.js ...args` would there, capturing what it prints and its exit code. */
+/** Runs the CLI's entry here, in a directory, as `node bin/tactiql.js ...args` would there, capturing what it prints and its exit code. */
 async function runHere(cwd: string, args: string[]): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
@@ -86,22 +86,22 @@ function runProcess(cwd: string, args: string[]): Run {
 
 /** With --json, stdout must be exactly one JSON document. */
 function answer(args: string[], result: Run) {
-  if (process.env.NOGQL_CLI_TEST_LOG) {
+  if (process.env.TACTIQL_CLI_TEST_LOG) {
     // Durations differ from run to run.
     const steady = (text: string) => text.replace(/"durationMs": \d+/g, '"durationMs": 0').replace(/ in \d+ms/g, ' in 0ms');
-    appendFileSync(process.env.NOGQL_CLI_TEST_LOG, `${JSON.stringify({ args, status: result.status, stdout: steady(result.stdout), stderr: steady(result.stderr) })}\n`);
+    appendFileSync(process.env.TACTIQL_CLI_TEST_LOG, `${JSON.stringify({ args, status: result.status, stdout: steady(result.stdout), stderr: steady(result.stderr) })}\n`);
   }
   return { ...result, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
 }
 
 /** Runs the CLI in the fixture, with its config. */
-async function nogql(...args: string[]) {
+async function tactiql(...args: string[]) {
   const full = [...args, '--config', config];
   return answer(full, inProcess ? await runHere(fixture, full) : runProcess(fixture, full));
 }
 
 /** Runs the built CLI in the fixture, with its config, in a process of its own: for what crosses the process boundary. */
-function nogqlProcess(...args: string[]) {
+function tactiqlProcess(...args: string[]) {
   const full = [...args, '--config', config];
   return answer(full, runProcess(fixture, full));
 }
@@ -111,14 +111,14 @@ const position = { line: expect.any(Number), column: expect.any(Number), offset:
 // The first test analyses the whole fixture app (7 s alone, minutes beside other full runs);
 // the others answer from the compiler it left, in about a second each, under the shared limit
 // (vitest.shared.ts).
-describe('nogql CLI', () => {
+describe('tactiql CLI', () => {
   it('check --json: one envelope, diagnostics with ranges, exit code 1 on errors', { timeout: compileLimit(7) }, async () => {
-    const { status, json } = await nogql('check', '--json');
+    const { status, json } = await tactiql('check', '--json');
     expect(status).toBe(1);
     expect(json).toMatchObject({ version: 1, ok: false, durationMs: expect.any(Number) });
     const untraceable = json.diagnostics.find((diagnostic: { file: string }) => diagnostic.file === 'src/errors.ts');
     expect(untraceable).toEqual({
-      code: 'NOGQL1001',
+      code: 'TACTIQL1001',
       severity: 'error',
       title: 'Read cannot be traced to a query',
       message: expect.stringContaining('Cannot tell where "todo" comes from'),
@@ -130,37 +130,37 @@ describe('nogql CLI', () => {
       // The call the data comes from, which is what to change.
       related: [{ file: 'src/errors.ts', message: 'the data comes from here: "loadTodo()"', range: { start: { ...position, line: 6, column: 16 }, end: position } }],
     });
-    const fixable = json.diagnostics.find((diagnostic: { code: string; fix?: unknown }) => diagnostic.fix && diagnostic.code === 'NOGQL1002');
+    const fixable = json.diagnostics.find((diagnostic: { code: string; fix?: unknown }) => diagnostic.fix && diagnostic.code === 'TACTIQL1002');
     expect(fixable).toMatchObject({
-      code: 'NOGQL1002',
+      code: 'TACTIQL1002',
       fix: { description: 'Call note() without arguments', edits: [{ file: 'src/uncalled.ts', range: { start: position, end: position }, text: '()' }] },
     });
     const conflict = json.diagnostics.find(
-      (diagnostic: { code: string; file: string }) => diagnostic.code === 'NOGQL2005' && diagnostic.file === 'src/argErrors.tsx',
+      (diagnostic: { code: string; file: string }) => diagnostic.code === 'TACTIQL2005' && diagnostic.file === 'src/argErrors.tsx',
     );
     expect(conflict.related).toEqual([
       { file: 'src/argErrors.tsx', range: { start: { ...position, line: 18, column: 34 }, end: position }, message: expect.any(String) },
     ]);
     expect(json.operations).toContainEqual({ name: 'TodoListQuery', kind: 'query', id: expect.stringMatching(/^[0-9a-f]{64}$/), file: 'src/TodoList.tsx' });
     // The same from a process of its own: its exit code, and stdout as one JSON document.
-    const errors = nogqlProcess('check', 'src/errors.ts', '--json');
+    const errors = tactiqlProcess('check', 'src/errors.ts', '--json');
     expect(errors.status).toBe(1);
-    expect(errors.json).toMatchObject({ version: 1, ok: false, diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'NOGQL1001', file: 'src/errors.ts' })]) });
+    expect(errors.json).toMatchObject({ version: 1, ok: false, diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'TACTIQL1001', file: 'src/errors.ts' })]) });
   });
 
   it('check <files>: only those modules and what their queries spread, exit code 0 without errors', async () => {
-    const { status, json, stderr } = nogqlProcess('check', 'src/TodoList.tsx', '--json');
+    const { status, json, stderr } = tactiqlProcess('check', 'src/TodoList.tsx', '--json');
     expect(status).toBe(0);
     // Callers that merge the streams get one JSON document.
     expect(stderr).toBe('');
-    expect((await nogql('check', 'src/TodoList.tsx')).stderr).toMatch(/Checked 1 module\(s\) in \d+ms/);
+    expect((await tactiql('check', 'src/TodoList.tsx')).stderr).toMatch(/Checked 1 module\(s\) in \d+ms/);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['TodoListQuery']);
     expect(json.feeds).toEqual([]);
   });
 
   it('check <file>: also lists the operations elsewhere its reads are part of, a hook\'s query', async () => {
-    const { status, json } = await nogql('check', 'src/hooks/callers.tsx', '--json');
+    const { status, json } = await tactiql('check', 'src/hooks/callers.tsx', '--json');
     expect(status).toBe(0);
     expect(json.operations).toEqual([]);
     expect(json.feeds.map((operation: { name: string; file: string }) => `${operation.name} ${operation.file}`)).toEqual([
@@ -168,7 +168,7 @@ describe('nogql CLI', () => {
       'useTodos_useViewerQuery src/hooks/useTodos.ts',
       'useTodos_useDashboardQuery src/hooks/useTodos.ts',
     ]);
-    expect((await nogql('check', 'src/hooks/callers.tsx')).stdout).toBe(
+    expect((await tactiql('check', 'src/hooks/callers.tsx')).stdout).toBe(
       '0 operation(s) OK\nReads here are fetched by query useTodosQuery in src/hooks/useTodos.ts\n' +
         'Reads here are fetched by query useTodos_useViewerQuery in src/hooks/useTodos.ts\n' +
         'Reads here are fetched by query useTodos_useDashboardQuery in src/hooks/useTodos.ts\n',
@@ -176,7 +176,7 @@ describe('nogql CLI', () => {
   });
 
   it('print --json: documents, variables with their source expressions, and included fragments', async () => {
-    const { status, json } = await nogql('print', 'src/variables.ts', 'src/TodoList.tsx', '--json');
+    const { status, json } = await tactiql('print', 'src/variables.ts', 'src/TodoList.tsx', '--json');
     expect(status).toBe(0);
     const list = json.operations.find((operation: { name: string }) => operation.name === 'TodoListQuery');
     expect(list.fragments).toEqual([
@@ -192,7 +192,7 @@ describe('nogql CLI', () => {
 
   it('why: a traced read, the fragment it lands in, and every operation that includes it', async () => {
     // `user.name` in TodoItem.tsx's Author component.
-    const { status, json } = await nogql('why', 'src/TodoItem.tsx:4:22', '--json');
+    const { status, json } = await tactiql('why', 'src/TodoItem.tsx:4:22', '--json');
     expect(status).toBe(0);
     expect(json.read).toMatchObject({ field: 'name', text: 'user.name' });
     expect(json.kind).toBe('read');
@@ -207,13 +207,13 @@ describe('nogql CLI', () => {
     });
     // TodoItem renders in a mutation result too.
     expect(json.operations).toContainEqual(expect.objectContaining({ path: ['addTodo', 'author', 'name'] }));
-    const human = await nogql('why', 'src/TodoItem.tsx:4:22');
+    const human = await tactiql('why', 'src/TodoItem.tsx:4:22');
     expect(human.stdout).toContain('in query TodoListQuery via TodoItem_todo → TodoItem_Author_user: data.todos_');
   });
 
   it('why: a read of a component loaded lazily names the lazy() call at that hop', async () => {
     // `todo.done` in pickedLazy.tsx, which pickedComponentErrors.tsx renders through lazy().
-    const human = await nogql('why', 'src/soundness/pickedLazy.tsx:5:23');
+    const human = await tactiql('why', 'src/soundness/pickedLazy.tsx:5:23');
     expect(human.stdout).toContain(
       "in query pickedComponentErrors_FromLazyQuery via pickedLazy_LazyWidget_todo (through lazy(() => import('./pickedLazy').then((module) => ({ default: module.LazyWidget })))): data.todos_",
     );
@@ -221,7 +221,7 @@ describe('nogql CLI', () => {
 
   it('why: the conditions an operation fetches a read under, with the guards they come from', async () => {
     const range = { start: position, end: position };
-    const { json } = await nogql('why', 'src/conditions.tsx:10:41', '--json');
+    const { json } = await tactiql('why', 'src/conditions.tsx:10:41', '--json');
     expect(json.operations).toEqual([
       expect.objectContaining({
         path: [expect.stringMatching(/^todos_/), 'author', 'name'],
@@ -233,16 +233,16 @@ describe('nogql CLI', () => {
       }),
     ]);
     expect(json.operations[0].conditions[0][0].sources[0].range.start).toMatchObject({ line: 10, column: 8 });
-    expect((await nogql('why', 'src/conditions.tsx:10:41')).stdout).toContain(
+    expect((await tactiql('why', 'src/conditions.tsx:10:41')).stdout).toContain(
       '    fetched only when ($showAuthor) or ($details)\n' +
         '      $showAuthor = !!(props.showAuthor), from "props.showAuthor" (src/conditions.tsx:10:8)\n' +
         '      $details = !!(props.details), from "props.details" (src/conditions.tsx:11:8)',
     );
-    expect((await nogql('why', 'src/conditions.tsx:10', '--brief')).stdout).toContain('author.name  when ($showAuthor) or ($details)');
+    expect((await tactiql('why', 'src/conditions.tsx:10', '--brief')).stdout).toContain('author.name  when ($showAuthor) or ($details)');
   });
 
   it('why: a guard inside a fragment is named where the fragment tests it', async () => {
-    const { json } = await nogql('why', 'src/ArgItem.tsx:19:37', '--json');
+    const { json } = await tactiql('why', 'src/ArgItem.tsx:19:37', '--json');
     const query = json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery');
     expect(query.conditions).toEqual([
       [{ variable: 'detailed', include: true, expr: '!!(props.detailed)', sources: [{ file: 'src/ArgItem.tsx', text: 'showAuthor', range: { start: position, end: position } }] }],
@@ -255,7 +255,7 @@ describe('nogql CLI', () => {
 
   it('why and print: what a callback reads lands where the component it is passed to calls it', async () => {
     // `t.done` in the callback List passes to Row as onSelect.
-    const { status, json } = await nogql('why', 'src/callbacks/List.tsx:10:82', '--json');
+    const { status, json } = await tactiql('why', 'src/callbacks/List.tsx:10:82', '--json');
     expect(status).toBe(0);
     expect(json.read).toMatchObject({ field: 'done', text: 't.done' });
     expect(json.landings).toEqual([
@@ -268,12 +268,12 @@ describe('nogql CLI', () => {
       conditions: [],
     }]);
     // Callers' callbacks are merged into the query of the component that calls them.
-    const { stdout } = await nogql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
+    const { stdout } = await tactiql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
     expect(stdout).toContain('# merges pickers_PickDone_onPick_todo from src/callbacks/pickers.tsx (PickDone, what Picker passes to onPick) into PickerQuery');
     expect(stdout).toContain(
       '# pickers_PickDone_onPick_todo in src/callbacks/pickers.tsx (merged where Picker calls onPick: its fields are in PickerQuery; not sent as a fragment)',
     );
-    const printed = (await nogql('print', 'src/callbacks/pickers.tsx', '--json')).json;
+    const printed = (await tactiql('print', 'src/callbacks/pickers.tsx', '--json')).json;
     expect(printed.fragments[0]).toMatchObject({
       name: 'pickers_PickDone_onPick_todo',
       calledBy: { function: 'Picker', as: 'onPick' },
@@ -283,24 +283,24 @@ describe('nogql CLI', () => {
   });
 
   it('print and why: what readers of a context read, merged into the query of every provider', async () => {
-    const { stdout } = await nogql('print', 'src/context/App.tsx');
+    const { stdout } = await tactiql('print', 'src/context/App.tsx');
     expect(stdout).toContain('# merges Header_ViewerContext_viewer from src/context/Header.tsx (Header, read through ViewerContext) into AppQuery\n');
     expect(stdout).toContain('# merges Menu_Badge_ViewerContext_viewer from src/context/Menu.tsx (Badge, read through ViewerContext) into AppQuery\n');
     // A reader's ambient argument, computed where the provider's query starts.
     expect(stdout).toContain("# $size: Int! = locale.value === 'en' ? 32 : 48 (ambient, read in src/context/Header.tsx)\n");
     // As the query computes it, by the names the modules export; the reader's own text too, when it differs.
-    expect((await nogql('print', 'src/context/renamed/renamed.tsx')).stdout)
+    expect((await tactiql('print', 'src/context/renamed/renamed.tsx')).stdout)
       .toContain('# $locale: String = useContext(Locale) (ambient, read as `locale` in src/context/renamed/renamed.tsx)\n');
-    const reader = await nogql('print', 'src/context/Header.tsx');
+    const reader = await tactiql('print', 'src/context/Header.tsx');
     expect(reader.stdout).toContain('(read through ViewerContext, merged into the query of every provider: its fields are in AppQuery; not sent as a fragment)');
-    expect((await nogql('print', 'src/context/Header.tsx', '--json')).json.fragments[0]).toMatchObject({ context: 'ViewerContext', into: ['AppQuery'] });
+    expect((await tactiql('print', 'src/context/Header.tsx', '--json')).json.fragments[0]).toMatchObject({ context: 'ViewerContext', into: ['AppQuery'] });
     // why names the provider's operation.
-    const why = (await nogql('why', 'src/context/Header.tsx:9:25', '--json')).json;
+    const why = (await tactiql('why', 'src/context/Header.tsx:9:25', '--json')).json;
     expect(why.operations).toEqual([expect.objectContaining({ operation: expect.objectContaining({ name: 'AppQuery', file: 'src/context/App.tsx' }) })]);
   });
 
   it('print and why: a nested feed read again by the path each parent took', async () => {
-    const { stdout } = await nogql('print', 'src/derived/derived.tsx');
+    const { stdout } = await tactiql('print', 'src/derived/derived.tsx');
     // The feed's own pages operation is never sent; each query that selects page one has its own.
     expect(stdout).toContain('# derived_DerivedTodos_feedPagesQuery (query) in src/derived/derived.tsx\n# never sent\n');
     expect(stdout).toContain('# its pages operations: derived_AfterBoard_DerivedTodos_feedPagesQuery, derived_NamedBoard_DerivedTodos_feedPagesQuery, ');
@@ -308,7 +308,7 @@ describe('nogql CLI', () => {
     expect(stdout).toContain('# page one comes with derived_PinnedBoardQuery; Board through the path pinned on Board\n');
     // A variable of the parent's, renamed: its value is the one the parent's request was sent with.
     expect(stdout).toContain('# $after_: String! = $after of derived_AfterBoardQuery\n');
-    const { json } = await nogql('print', 'src/derived/derived.tsx', '--json');
+    const { json } = await tactiql('print', 'src/derived/derived.tsx', '--json');
     const named = (name: string) => json.operations.find((operation: { name: string }) => operation.name === name);
     expect(named('derived_DerivedTodos_feedPagesQuery')).toMatchObject({ sent: false, routes: expect.arrayContaining(['derived_NamedBoard_DerivedTodos_feedPagesQuery']) });
     expect(named('derived_NamedBoard_DerivedTodos_feedPagesQuery')).toMatchObject({
@@ -316,7 +316,7 @@ describe('nogql CLI', () => {
       refetch: { type: 'Board', via: 'path', path: 'board(name: $name)' },
     });
     // why names the pages operation of every route, at the path to its entity.
-    const why = (await nogql('why', 'src/derived/derived.tsx:10:75', '--json')).json;
+    const why = (await tactiql('why', 'src/derived/derived.tsx:10:75', '--json')).json;
     expect(why.operations).toEqual(expect.arrayContaining([
       expect.objectContaining({ operation: expect.objectContaining({ name: 'derived_ViewerBoard_DerivedTodos_feedPagesQuery' }), path: ['viewer', 'board', 'todoPages_2e050dfb', 'edges', 'node', 'text'] }),
     ]));
@@ -324,7 +324,7 @@ describe('nogql CLI', () => {
 
   it('print: what modules read from a live query, merged into its definition\'s query', async () => {
     const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
-    const liveConfig = join(scratch, 'nogql.live.config.json');
+    const liveConfig = join(scratch, 'tactiql.live.config.json');
     writeFileSync(liveConfig, JSON.stringify({ root: live, schema: 'schema.graphql', backend: 'typescript', signals: true }));
     const run = async (...args: string[]) => {
       const full = [...args, '--config', liveConfig];
@@ -348,7 +348,7 @@ describe('nogql CLI', () => {
 
   it('print --fixture: a screen whose queries run on a module-level connect(client), and how a test gives that client the fixture, as code', async () => {
     const live = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'live');
-    const liveConfig = join(scratch, 'nogql.live.config.json');
+    const liveConfig = join(scratch, 'tactiql.live.config.json');
     writeFileSync(liveConfig, JSON.stringify({ root: live, schema: 'schema.graphql', backend: 'typescript', signals: true }));
     const run = async (...args: string[]) => {
       const full = [...args, '--config', liveConfig];
@@ -371,18 +371,18 @@ describe('nogql CLI', () => {
     const signal = answer(args, inProcess ? await runHere(rick, args) : runProcess(rick, args)).stdout;
     expect(signal).toContain("// src/queries.ts runs on api = connect(client), a signal of the client: the test sets it\n// import { client } from './client';\n// client.value = mockClient(fixture);\n");
     // A screen whose queries run on the api of its Provider: no such line.
-    expect((await nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App')).stdout).not.toContain(' runs on ');
+    expect((await tactiql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App')).stdout).not.toContain(' runs on ');
   });
 
   it('print <mutation>: which mounted queries the document cache asks again after it, one line per query, and the same as data', async () => {
-    const { stdout } = await nogql('print', 'src/mutations.tsx');
+    const { stdout } = await tactiql('print', 'src/mutations.tsx');
     expect(stdout).toContain("# after addTodo, with urql's document cache (mounted queries):\n");
     // A User is in the result only where its data has one (QA9 #10): the request log lists the query under skipped otherwise.
     expect(stdout).toContain('#   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Todo\n');
     expect(stdout).toContain('#   ArgEdge_EdgeQuery: updated from the result\n');
     expect(stdout).toMatch(/#   \(\d+ other queries hold none of its types: never asked again\)\n/);
     // One run for both files: each run analyses the whole fixture app.
-    const { json } = await nogql('print', 'src/mutations.tsx', 'src/TodoList.tsx', '--json');
+    const { json } = await tactiql('print', 'src/mutations.tsx', 'src/TodoList.tsx', '--json');
     const named = (name: string) => json.operations.find((operation: { name: string }) => operation.name === name);
     const mutation = named('mutations_onSubmit_addTodoMutation');
     expect(mutation.afterMutation).toMatchObject({ cache: 'document', others: expect.any(Number) });
@@ -504,18 +504,18 @@ describe('nogql CLI', () => {
   });
 
   it('print: comments why each field no read selected is there, which is never sent', async () => {
-    const { stdout } = await nogql('print', 'src/executors/lists.tsx');
+    const { stdout } = await tactiql('print', 'src/executors/lists.tsx');
     expect(stdout).toContain('mutation lists_Plain_saveTodoMutation($id: ID!) {\n  saveTodo(input: {id: $id, text: "a"}) {  # the call\n    __typename\n    todo {  # for the cache\n');
     expect(stdout).toContain('      tags  # for other queries\n');
-    expect(stdout).toContain('}\n# why each field: nogql print lists_Plain_saveTodoMutation --json --fields\n');
-    const { json } = await nogql('print', 'src/executors/lists.tsx', '--json');
+    expect(stdout).toContain('}\n# why each field: tactiql print lists_Plain_saveTodoMutation --json --fields\n');
+    const { json } = await tactiql('print', 'src/executors/lists.tsx', '--json');
     expect(JSON.stringify(json)).not.toContain('# for other queries');
     expect(json.operations[0].fields).toBeUndefined();
   });
 
   it('print --json --fields: why each field is there, joined to why --brief rows on operation, path and when', async () => {
     // By name, the modules that can make the name are analysed: errors elsewhere in the fixture app are not its business.
-    const { status, json } = await nogql('print', 'conditions_ConditionalQuery', '--json', '--fields');
+    const { status, json } = await tactiql('print', 'conditions_ConditionalQuery', '--json', '--fields');
     expect(status).toBe(0);
     expect(json.ok).toBe(true);
     expect(json.errors).toEqual(expect.any(Number));
@@ -530,7 +530,7 @@ describe('nogql CLI', () => {
     // Every `why --brief` row of the operation is a field row: same path and when, the read among its reasons.
     let joined = 0;
     for (const line of [9, 10, 11]) {
-      for (const read of (await nogql('why', `src/conditions.tsx:${line}`, '--brief', '--json')).json.reads) {
+      for (const read of (await tactiql('why', `src/conditions.tsx:${line}`, '--brief', '--json')).json.reads) {
         if (read.operation !== 'conditions_ConditionalQuery') continue;
         const row = rows.find((each) => each.path === read.path);
         expect(row, read.path).toBeDefined();
@@ -542,69 +542,69 @@ describe('nogql CLI', () => {
     expect(joined).toBeGreaterThanOrEqual(3);
     expect(rows.find((row) => row.field === '__typename')!.because).toEqual([{ kind: 'typename' }]);
     // A guard the query could not keep: fetched whatever it says, and the text says how many.
-    const guarded = (await nogql('print', 'policy_UndecidedQuery', '--json', '--fields')).json.operations[0].fields as Row[];
+    const guarded = (await tactiql('print', 'policy_UndecidedQuery', '--json', '--fields')).json.operations[0].fields as Row[];
     expect(guarded.find((row) => row.path === 'viewer')!.because).toContainEqual(expect.objectContaining({
       kind: 'read',
       ignoredGuard: { text: 'isTokenValid()', file: 'src/policy.tsx', line: 36, column: 10, why: 'a call' },
     }));
-    expect((await nogql('print', 'policy_UndecidedQuery')).stdout).toContain(
+    expect((await tactiql('print', 'policy_UndecidedQuery')).stdout).toContain(
       '# 2 fields are fetched whatever their guard says:\n#   fetched whatever "isTokenValid()" says (a call, src/policy.tsx:36): 2 fields\n',
     );
   });
 
   it('print --fields: exits 1 only when the operation asked for could not be built or is not there', async () => {
     // An error in the operation's own module: the answer would be about a document that is not right.
-    const broken = await nogql('print', 'argBindingErrors_ReassignedQuery', '--json', '--fields');
+    const broken = await tactiql('print', 'argBindingErrors_ReassignedQuery', '--json', '--fields');
     expect(broken.status).toBe(1);
     expect(broken.json.ok).toBe(false);
     expect(broken.json.diagnostics.some((diagnostic: { file: string; severity: string }) => diagnostic.file === 'src/argBindingErrors.tsx' && diagnostic.severity === 'error')).toBe(true);
-    expect(await nogql('print', 'noSuchOperationAnywhere', '--json', '--fields')).toMatchObject({ status: 1, json: { ok: false, operations: [] } });
+    expect(await tactiql('print', 'noSuchOperationAnywhere', '--json', '--fields')).toMatchObject({ status: 1, json: { ok: false, operations: [] } });
     // Text, the same rule: the document and why.
-    const text = await nogql('print', 'conditions_ConditionalQuery', '--fields');
+    const text = await tactiql('print', 'conditions_ConditionalQuery', '--fields');
     expect(text.status).toBe(0);
-    expect(text.stdout).toContain('# why each field: nogql print conditions_ConditionalQuery --json --fields\n');
+    expect(text.stdout).toContain('# why each field: tactiql print conditions_ConditionalQuery --json --fields\n');
     // Without --fields the rule is the same since a name is answered from the modules that can make it:
     // the fixture app's errors in other modules do not fail it, an error in its own module does.
-    expect((await nogql('print', 'conditions_ConditionalQuery', '--json')).status).toBe(0);
-    expect((await nogql('print', 'argBindingErrors_ReassignedQuery', '--json')).status).toBe(1);
+    expect((await tactiql('print', 'conditions_ConditionalQuery', '--json')).status).toBe(0);
+    expect((await tactiql('print', 'argBindingErrors_ReassignedQuery', '--json')).status).toBe(1);
   });
 
   it('print: a fragment as its operations send it, and where each merged fragment landed', async () => {
     // callbacks_Row_todo spreads what List's callback reads (`t.done`); the spread is merged into it.
-    const { stdout } = await nogql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');
+    const { stdout } = await tactiql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');
     expect(stdout).toContain('# merges callbacks_List_onSelect_t from src/callbacks/List.tsx (List, what Row passes to onSelect) into callbacks_Row_todo\n');
     expect(stdout).toContain('# callbacks_Row_todo in src/callbacks/Row.tsx, as callbacks_ListQuery sends it\nfragment callbacks_Row_todo on Todo {\n  __typename\n  done\n  id\n  text\n}');
     expect(stdout).not.toContain('...callbacks_List_onSelect_t');
-    const { json } = await nogql('print', 'src/callbacks/Row.tsx', '--json');
+    const { json } = await tactiql('print', 'src/callbacks/Row.tsx', '--json');
     const row = json.fragments.find((fragment: { name: string }) => fragment.name === 'callbacks_Row_todo');
     expect(row.document).toContain('...callbacks_List_onSelect_t');
     expect(row.sent).toEqual([{ document: expect.stringContaining('  done\n'), operations: ['callbacks_ListQuery'] }]);
-    const list = (await nogql('print', 'src/callbacks/List.tsx', '--json')).json.operations.find((operation: { name: string }) => operation.name === 'callbacks_ListQuery');
+    const list = (await tactiql('print', 'src/callbacks/List.tsx', '--json')).json.operations.find((operation: { name: string }) => operation.name === 'callbacks_ListQuery');
     expect(list.fragments).toContainEqual(expect.objectContaining({ name: 'callbacks_List_onSelect_t', merged: true, into: ['callbacks_Row_todo'] }));
   });
 
   it('print: when a query is not sent, in the terms of the source', async () => {
-    const { stdout } = await nogql('print', 'src/policy.tsx');
+    const { stdout } = await tactiql('print', 'src/policy.tsx');
     expect(stdout).toContain('# not sent when !signedIn\nquery policy_SignedQuery($signedIn: Boolean!) {');
     expect(stdout).toContain('# not sent when !a && !b\nquery policy_EitherQuery(');
     expect(stdout).toContain('# not sent when !enabled\nquery policy_Feed_feedPagesQuery(');
-    const { json } = await nogql('print', 'src/policy.tsx', '--json');
+    const { json } = await tactiql('print', 'src/policy.tsx', '--json');
     const sent = Object.fromEntries(json.operations.map((operation: { name: string; notSentWhen?: string }) => [operation.name, operation.notSentWhen]));
     expect(sent).toMatchObject({ policy_SignedQuery: '!signedIn', policy_SpreadQuery: '!show', policy_AlwaysQuery: undefined, policy_UndecidedQuery: undefined });
   });
 
   it('why: an untraceable read says which hop could not be followed', async () => {
-    const { status, json } = await nogql('why', 'src/errors.ts:7:15', '--json');
+    const { status, json } = await tactiql('why', 'src/errors.ts:7:15', '--json');
     expect(status).toBe(1);
     expect(json.kind).toBe('untraced');
     expect(json.read).toMatchObject({ field: 'text', text: 'todo.text' });
     expect(json.untraced).toEqual({ text: 'todo', line: 7, column: 10 });
     expect(json.landings).toEqual([]);
-    expect(json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['NOGQL1001']);
+    expect(json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['TACTIQL1001']);
   });
 
   it('why --brief: one row per read and operation; an untraced read names where the data was lost', async () => {
-    const { status, json } = await nogql('why', 'src/TodoItem.tsx:4', '--brief', '--json');
+    const { status, json } = await tactiql('why', 'src/TodoItem.tsx:4', '--brief', '--json');
     expect(status).toBe(0);
     expect(json.reads).toContainEqual({
       line: 4,
@@ -617,7 +617,7 @@ describe('nogql CLI', () => {
     // `when`: in an operation that spreads TodoItem under a condition (conditions.tsx).
     for (const row of json.reads) expect(Object.keys(row).filter((key) => key !== 'when').sort()).toEqual(['column', 'kind', 'line', 'operation', 'path', 'text']);
     expect(json.reads).toContainEqual(expect.objectContaining({ operation: 'conditions_ConditionalQuery', when: '($showAuthor) or ($details)' }));
-    const lost = await nogql('why', 'src/soundness/lossErrors.ts:26', '--brief', '--json');
+    const lost = await tactiql('why', 'src/soundness/lossErrors.ts:26', '--brief', '--json');
     expect(lost.status).toBe(1);
     expect(lost.json.reads).toEqual([{
       line: 26,
@@ -628,17 +628,17 @@ describe('nogql CLI', () => {
       path: null,
       lost: { file: 'src/soundness/lossSource.ts', text: 'rank(todos)', line: 8, column: 20 },
     }]);
-    const human = await nogql('why', 'src/soundness/lossErrors.ts:11', '--brief');
+    const human = await tactiql('why', 'src/soundness/lossErrors.ts:11', '--brief');
     expect(human.stdout).toBe("11:21  sorted[0]!.text  untraced  lost at 10:18 sortBy(todos, 'text')\n");
-    expect((await nogql('why', 'src/soundness/lossErrors.ts:11')).stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
+    expect((await tactiql('why', 'src/soundness/lossErrors.ts:11')).stdout).toContain(`It is lost at "sortBy(todos, 'text')" (10:18)`);
     // Through several variables after the call that lost it: the call, not the last of them.
-    expect((await nogql('why', 'src/cascade/hops.ts:12', '--brief')).stdout).toBe(
+    expect((await tactiql('why', 'src/cascade/hops.ts:12', '--brief')).stdout).toBe(
       "12:17  picked.text  untraced  lost at 8:18 bucket(todos, (todo) => (todo.done ? 'done' : 'open'))\n",
     );
   });
 
   it('why: an argument expression says which variable of which operation it is, and what computes it', async () => {
-    const { json } = await nogql('why', 'src/variables.ts:29:58', '--json');
+    const { json } = await tactiql('why', 'src/variables.ts:29:58', '--json');
     expect(json.arguments).toEqual([{
       text: 'props.done ?? false',
       line: 29,
@@ -648,20 +648,20 @@ describe('nogql CLI', () => {
       variable: { name: 'filter_done', type: 'Boolean', expr: 'props.done ?? false' },
     }]);
     // On a line, every argument of each read; constants are folded into the document.
-    expect((await nogql('why', 'src/variables.ts:29')).stdout).toContain(
+    expect((await tactiql('why', 'src/variables.ts:29')).stdout).toContain(
       '29:27 PAGE + 1 (argument offset): a constant, written into the document of operation variables_namedQuery as 6',
     );
-    expect((await nogql('why', 'src/variables.ts:32', '--brief')).stdout).toBe(
+    expect((await tactiql('why', 'src/variables.ts:32', '--brief')).stdout).toBe(
       '32:11  query.search  read  variables_namedQuery data.search_1a8b33e9\n' +
         '32:26  `${PREFIX}-${props.size}`  argument  variables_namedQuery $text = `${PREFIX}-${props.size}`\n',
     );
   });
 
   it('print --fixture: the object a component reads, with the fragments of its children, as a mock() call', async () => {
-    expect((await nogql('print', '--fixture', 'Shell')).stdout).toBe(
+    expect((await tactiql('print', '--fixture', 'Shell')).stdout).toBe(
       "// Card_Shell_todo in src/testing/Card.tsx\nmock<Todo>({ text: 'text', comments: [{ body: 'body' }] })\n",
     );
-    const { json } = await nogql('print', '--fixture', 'TodoItem', '--json');
+    const { json } = await tactiql('print', '--fixture', 'TodoItem', '--json');
     expect(json.fixtures).toEqual([{
       component: 'TodoItem',
       fragment: 'TodoItem_todo',
@@ -670,51 +670,51 @@ describe('nogql CLI', () => {
       code: "mock<Todo>({ author: { name: 'name' }, text: 'text', done: false })",
       parameter: { index: 0, property: 'todo' },
     }]);
-    expect((await nogql('print', '--fixture', 'Nothing')).status).toBe(2);
+    expect((await tactiql('print', '--fixture', 'Nothing')).status).toBe(2);
   });
 
   it('print --fixture: a list prop as a list, with a callback written in the component folded into it', async () => {
-    expect((await nogql('print', '--fixture', 'Rows')).stdout).toBe(
+    expect((await tactiql('print', '--fixture', 'Rows')).stdout).toBe(
       "// printed_Rows_todos in src/testing/printed.tsx, todos is a list\n[mock<Todo>({ text: 'text', author: { name: 'name' } })]\n",
     );
-    expect((await nogql('print', '--fixture', 'Rows', '--json')).json.fixtures).toEqual([expect.objectContaining({ parameter: { index: 0, property: 'todos' }, list: 1 })]);
+    expect((await tactiql('print', '--fixture', 'Rows', '--json')).json.fixtures).toEqual([expect.objectContaining({ parameter: { index: 0, property: 'todos' }, list: 1 })]);
   });
 
   it('print --fixture: a screen that starts queries, there and in what it renders, as the mockClient() call that answers them', async () => {
-    const { stdout } = await nogql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App');
+    const { stdout } = await tactiql('print', 'src/context/consumers/Named.tsx', '--fixture', 'App');
     expect(stdout).toMatchInlineSnapshot(`
       "// App in src/context/consumers/Named.tsx starts Named_AppQuery: <Provider value={mockClient(fixture)}><App /></Provider>, or connect(mockClient(fixture)) where it gets its api
       // import { mockClient, type ClientFixture } from '../../graphql.testing';
       const fixture = { query: { viewer: { avatar: 'avatar', id: '1', todos: [{ id: '1' }], name: 'name' } } } satisfies ClientFixture;
       "
     `);
-    const { json } = await nogql('print', 'src/context/narrowed/narrowed.tsx', '--fixture', 'Abstract', '--json');
+    const { json } = await tactiql('print', 'src/context/narrowed/narrowed.tsx', '--fixture', 'Abstract', '--json');
     expect(json.fixtures).toEqual([]);
     expect(json.screen).toEqual(expect.objectContaining({ component: 'Abstract', file: 'src/context/narrowed/narrowed.tsx', import: "import { mockClient } from '../../graphql.testing';" }));
     expect(json.screen.code).toContain("__typename: '");
     // The same object as a const: satisfies keeps its literal types (the `__typename` above).
     expect(json.screen.const).toBe(`const fixture = ${json.screen.code.slice('mockClient('.length, -1)} satisfies ClientFixture;`);
     // Another module's function of the same name is another screen: the first is printed, the others named; files choose.
-    expect((await nogql('print', '--fixture', 'App')).stdout).toContain('// also a screen of this name in ');
-    expect((await nogql('print', '--fixture', 'App', '--json')).json.screen.others).toContain('src/context/consumers/Named.tsx');
-    expect((await nogql('print', 'src/TodoItem.tsx', '--fixture', 'App')).status).toBe(2);
+    expect((await tactiql('print', '--fixture', 'App')).stdout).toContain('// also a screen of this name in ');
+    expect((await tactiql('print', '--fixture', 'App', '--json')).json.screen.others).toContain('src/context/consumers/Named.tsx');
+    expect((await tactiql('print', 'src/TodoItem.tsx', '--fixture', 'App')).status).toBe(2);
   });
 
   it('print --fixture --type: a value of an interface or union printed as the object type asked for', async () => {
-    expect((await nogql('print', '--fixture', 'Union')).stdout).toBe(
+    expect((await tactiql('print', '--fixture', 'Union')).stdout).toBe(
       "// printedFixtures_Union_item in src/soundness/printedFixtures.ts\nmock<SearchResult>({ __typename: 'Todo' /* or User: --type User */, text: 'text' })\n",
     );
-    expect((await nogql('print', '--fixture', 'Union', '--type', 'User')).stdout).toBe(
+    expect((await tactiql('print', '--fixture', 'Union', '--type', 'User')).stdout).toBe(
       "// printedFixtures_Union_item in src/soundness/printedFixtures.ts\nmock<SearchResult>({ __typename: 'User' /* or Todo: --type Todo */, name: 'name' })\n",
     );
-    expect((await nogql('print', '--fixture', 'Union', '--json')).json.fixtures[0].types).toEqual(['Todo', 'User']);
-    const wrong = await nogql('print', '--fixture', 'Union', '--type', 'Comment');
+    expect((await tactiql('print', '--fixture', 'Union', '--json')).json.fixtures[0].types).toEqual(['Todo', 'User']);
+    const wrong = await tactiql('print', '--fixture', 'Union', '--type', 'Comment');
     expect([wrong.status, wrong.stderr]).toEqual([2, expect.stringContaining('no interface or union value Union reads can be a Comment. It can be: Todo, User.')]);
-    expect((await nogql('print', '--fixture', 'Shell', '--type', 'User')).status).toBe(2);
+    expect((await tactiql('print', '--fixture', 'Shell', '--type', 'User')).status).toBe(2);
   });
 
   it('why: a line without reads lists its calls and what each does with schema data', async () => {
-    const { json } = await nogql('why', 'src/soundness/lossErrors.ts:10', '--json');
+    const { json } = await tactiql('why', 'src/soundness/lossErrors.ts:10', '--json');
     expect(json.reads).toEqual([]);
     expect(json.calls).toEqual([{
       line: 10,
@@ -726,7 +726,7 @@ describe('nogql CLI', () => {
       note: expect.stringContaining('returns schema data the compiler cannot follow: "sortBy" is code the compiler does not see into'),
     }]);
     // An array method on a hook's pages: followed, its elements' reads explained where they are read.
-    const { stdout } = await nogql('why', 'src/soundness/pagesHooksSource.ts:21', '--brief');
+    const { stdout } = await tactiql('why', 'src/soundness/pagesHooksSource.ts:21', '--brief');
     expect(stdout).toBe(
       'src/soundness/pagesHooksSource.ts:21: no read of schema data on this line. Its calls:\n' +
         '  21:21 .flatMap((page) => page.slice(0, 3)): .flatMap() returns schema data the compiler follows: ' +
@@ -737,7 +737,7 @@ describe('nogql CLI', () => {
 
   it('why inside a structurally typed function: selected at the call sites that pass schema data', async () => {
     // `user.name` in `Avatar({ user }: { user: { name: string } })`, rendered with `todo.author`.
-    const { status, json } = await nogql('why', 'src/sinks.tsx:6:19', '--json');
+    const { status, json } = await tactiql('why', 'src/sinks.tsx:6:19', '--json');
     expect(status).toBe(0);
     expect(json).toMatchObject({ kind: 'structural', read: { field: 'name', text: 'user.name' }, landings: [] });
     expect(json.selectedAt).toEqual([
@@ -755,24 +755,24 @@ describe('nogql CLI', () => {
       },
     ]);
     expect(json.operations).toEqual([expect.objectContaining({ path: [expect.stringMatching(/^todo_/), 'author', 'name'] })]);
-    const human = (await nogql('why', 'src/sinks.tsx:6:19')).stdout;
+    const human = (await tactiql('why', 'src/sinks.tsx:6:19')).stdout;
     expect(human).toContain('not schema-typed here');
     expect(human).toContain('src/sinks.tsx:12:40 todo.author: selects User.name in operation sinks_StructuralQuery');
   });
 
   it('why at the call site names each field the structural type selects', async () => {
-    const { json } = await nogql('why', 'src/sinks.tsx:12:45', '--json');
+    const { json } = await tactiql('why', 'src/sinks.tsx:12:45', '--json');
     expect(json.kind).toBe('read');
     expect(json.landings.map((landing: { on: string; field: string; structural?: boolean }) => [landing.on, landing.field, landing.structural ?? false])).toEqual([
       ['Todo', 'author', false],
       ['User', 'name', true],
     ]);
-    expect((await nogql('why', 'src/sinks.tsx:12:45')).stdout).toContain('selects User.name (named by the type it is passed to)');
+    expect((await tactiql('why', 'src/sinks.tsx:12:45')).stdout).toContain('selects User.name (named by the type it is passed to)');
   });
 
   it('why file:line lists every read on the line with the column of its name', async () => {
     // `return todo?.author && <Avatar user={todo.author} />;`
-    const { status, json } = await nogql('why', 'src/sinks.tsx:12', '--json');
+    const { status, json } = await tactiql('why', 'src/sinks.tsx:12', '--json');
     expect(status).toBe(0);
     expect(json).toMatchObject({ file: 'src/sinks.tsx', line: 12 });
     expect(json.reads.map((read: { column: number; kind: string; read: { text: string } }) => [read.column, read.kind, read.read.text])).toEqual([
@@ -780,9 +780,9 @@ describe('nogql CLI', () => {
       [45, 'read', 'todo.author'],
     ]);
     // Each column leads back to the same answer.
-    expect((await nogql('why', 'src/sinks.tsx:12:16', '--json')).json.read.text).toBe('todo?.author');
-    expect((await nogql('why', 'src/sinks.tsx:12')).stdout).toContain('src/sinks.tsx:12:45: todo.author');
-    expect((await nogql('why', 'src/sinks.tsx:1')).stdout).toContain('no read of schema data on this line');
+    expect((await tactiql('why', 'src/sinks.tsx:12:16', '--json')).json.read.text).toBe('todo?.author');
+    expect((await tactiql('why', 'src/sinks.tsx:12')).stdout).toContain('src/sinks.tsx:12:45: todo.author');
+    expect((await tactiql('why', 'src/sinks.tsx:1')).stdout).toContain('no read of schema data on this line');
   });
 
   it('why in the argument list of a field means that field; nothing at the position names the nearest read', async () => {
@@ -791,23 +791,23 @@ describe('nogql CLI', () => {
     const text = readFileSync(join(fixture, 'src', 'ArgBoth.tsx'), 'utf8').split('\n')[line - 1]!;
     expect(text).toContain('todo.comments({ first: limit })');
     const inArguments = text.indexOf('first') + 1;
-    const { json } = await nogql('why', `src/ArgBoth.tsx:${line}:${inArguments}`, '--json');
+    const { json } = await tactiql('why', `src/ArgBoth.tsx:${line}:${inArguments}`, '--json');
     expect(json).toMatchObject({ kind: 'read', read: { field: 'comments' } });
 
-    const none = (await nogql('why', `src/ArgBoth.tsx:${line}:1`, '--json')).json;
+    const none = (await tactiql('why', `src/ArgBoth.tsx:${line}:1`, '--json')).json;
     expect(none).toMatchObject({ kind: 'none', landings: [], selectedAt: [] });
     expect(none.read).toBeUndefined();
     expect(none.nearest).toEqual({ line, column: expect.any(Number), text: expect.stringMatching(/\./) });
-    expect((await nogql('why', `src/ArgBoth.tsx:${line}:1`)).stdout).toMatch(/no read of schema data at this position\. The nearest read on line \d+ is ".+" at column \d+/);
+    expect((await tactiql('why', `src/ArgBoth.tsx:${line}:1`)).stdout).toMatch(/no read of schema data at this position\. The nearest read on line \d+ is ".+" at column \d+/);
   });
 
   it('explain prints the registry; usage problems exit with 2', async () => {
-    const explained = await nogql('explain', 'nogql1003', '--json');
+    const explained = await tactiql('explain', 'tactiql1003', '--json');
     expect(explained.status).toBe(0);
-    expect(explained.json.codes[0]).toMatchObject({ code: 'NOGQL1003', title: 'Arguments are not an object literal' });
-    expect((await nogql('explain')).stdout).toContain('NOGQL2005  One field read with two sets of arguments on one object');
+    expect(explained.json.codes[0]).toMatchObject({ code: 'TACTIQL1003', title: 'Arguments are not an object literal' });
+    expect((await tactiql('explain')).stdout).toContain('TACTIQL2005  One field read with two sets of arguments on one object');
 
-    const usage = nogqlProcess('why', 'src/errors.ts', '--json');
+    const usage = tactiqlProcess('why', 'src/errors.ts', '--json');
     expect(usage.status).toBe(2);
     // The envelope of every answer, with the problem as a diagnostic.
     expect(usage.json).toEqual({
@@ -819,7 +819,7 @@ describe('nogql CLI', () => {
         severity: 'error',
         title: 'Usage problem',
         message: expect.stringContaining('<file>:<line>:<column>'),
-        help: 'Run "nogql <command> --help" for the options.',
+        help: 'Run "tactiql <command> --help" for the options.',
         file: null,
         range: null,
         related: [],
@@ -827,33 +827,33 @@ describe('nogql CLI', () => {
       operations: [],
       durationMs: expect.any(Number),
     });
-    expect((await nogql('check', 'src/nope.ts')).status).toBe(2);
-    expect((await nogql('frobnicate')).status).toBe(2);
+    expect((await tactiql('check', 'src/nope.ts')).status).toBe(2);
+    expect((await tactiql('frobnicate')).status).toBe(2);
   });
 
   it('print and why say whether they needed the whole project: scope, and a note on stderr', async () => {
     // Answered by the modules that can reach what is asked about.
-    expect((await nogql('print', 'conditions_ConditionalQuery', '--json')).json.scope).toBe('callers');
-    expect((await nogql('why', 'src/conditions.tsx:10', '--brief', '--json')).json.scope).toBe('callers');
-    expect((await nogql('print', '--fixture', 'Rows', '--json')).json.scope).toBe('callers');
+    expect((await tactiql('print', 'conditions_ConditionalQuery', '--json')).json.scope).toBe('callers');
+    expect((await tactiql('why', 'src/conditions.tsx:10', '--brief', '--json')).json.scope).toBe('callers');
+    expect((await tactiql('print', '--fixture', 'Rows', '--json')).json.scope).toBe('callers');
     // No module's text can make the name: looked for in the whole project.
-    const missing = await nogql('print', 'NoSuchOperationAnywhere');
+    const missing = await tactiql('print', 'NoSuchOperationAnywhere');
     expect(missing.stderr).toContain('No module\'s text makes an operation name containing "NoSuchOperationAnywhere": analysed the whole project to find one.');
     expect(missing.stdout).toBe('');
-    expect((await nogql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ operations: [], scope: 'project' });
+    expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ operations: [], scope: 'project' });
     // A module that declares globals is seen without an import: the walk up from it cannot be complete.
-    expect((await nogql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
+    expect((await tactiql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
   });
 
   it('has help with an example for each command', async () => {
-    const { stdout, status } = await nogql('why', '--help');
+    const { stdout, status } = await tactiql('why', '--help');
     expect(status).toBe(0);
-    expect(stdout).toContain('Example:\n  nogql why src/TodoItem.tsx:5');
+    expect(stdout).toContain('Example:\n  tactiql why src/TodoItem.tsx:5');
   });
 });
 
 /** Runs the built CLI in a directory, without the fixture's config. */
-function nogqlIn(cwd: string, ...args: string[]) {
+function tactiqlIn(cwd: string, ...args: string[]) {
   const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' }, maxBuffer: 64 * 1024 * 1024 });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
 }
@@ -862,13 +862,13 @@ function nogqlIn(cwd: string, ...args: string[]) {
 function project(name: string, config: object = { schema: 'schema.graphql' }, broken = false): string {
   const root = join(scratch, name);
   cpSync(join(here, '..', '..', 'unplugin', 'test', 'fixture'), root, { recursive: true, filter: (file) => broken || !file.endsWith('broken.ts') });
-  writeFileSync(join(root, 'nogql.config.json'), JSON.stringify(config));
+  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify(config));
   return root;
 }
 
-describe('nogql print', () => {
+describe('tactiql print', () => {
   it('lists the response key of each root field and the typenames; no fragment that nothing can include', async () => {
-    const { status, json } = await nogql('print', 'src/print/flatPages.ts', '--json');
+    const { status, json } = await tactiql('print', 'src/print/flatPages.ts', '--json');
     expect(status).toBe(0);
     const [operation] = json.operations;
     expect(operation).toMatchObject({
@@ -879,7 +879,7 @@ describe('nogql print', () => {
     });
     // `feed.pages.flatMap((page) => page.connection.edges)` reads in the page query: not a fragment of its own.
     expect(json.fragments).toEqual([]);
-    const text = (await nogql('print', 'src/print/flatPages.ts')).stdout;
+    const text = (await tactiql('print', 'src/print/flatPages.ts')).stdout;
     expect(text).toContain('# typenames: PageInfo, Todo, TodoConnection, TodoEdge, User\n');
     expect(text).not.toContain('no operation includes it');
   });
@@ -889,7 +889,7 @@ describe('nogql print', () => {
     mkdirSync(join(dir, 'src'));
     cpSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
     for (const file of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts']) cpSync(join(fixture, 'src', file), join(dir, 'src', file));
-    writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
+    writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { messages(channel: ID!, last: Int!, before: String): MessageConnection! }\n' +
       'type Message { id: ID! text: String! }\ntype MessageConnection { edges: [MessageEdge!]! pageInfo: PageInfo! }\n' +
       'type MessageEdge { cursor: String! node: Message! }\ntype PageInfo { hasPreviousPage: Boolean! startCursor: String }\n');
@@ -903,48 +903,48 @@ export function Chat({ channel }: { channel: string }) {
   return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}</ul>;
 }
 `);
-    const text = nogqlIn(dir, 'print', 'src/Chat.tsx');
+    const text = tactiqlIn(dir, 'print', 'src/Chat.tsx');
     expect(text.status).toBe(0);
     expect(text.stdout).toContain('# typenames: Message, MessageConnection, MessageEdge, PageInfo\n' +
       '# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded\n');
-    const { json } = nogqlIn(dir, 'print', 'src/Chat.tsx', '--json');
+    const { json } = tactiqlIn(dir, 'print', 'src/Chat.tsx', '--json');
     expect(json.operations).toMatchObject([{ name: 'Chat_feedPagesQuery', direction: 'previous' }]);
   });
 });
 
-describe("nogql print: a <Later>'s retry", () => {
+describe("tactiql print: a <Later>'s retry", () => {
   it('says for each part what its retry asks: the part alone by its object\'s key, persisted with the query, or the whole query and why', () => {
     const root = join(scratch, 'later-retry');
     cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'later'), root, { recursive: true });
-    writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
-    const page = nogqlIn(root, 'print', 'src/later/page.tsx');
+    writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
+    const page = tactiqlIn(root, 'print', 'src/later/page.tsx');
     expect(page.status).toBe(0);
     expect(page.stdout).toMatch(/\n# <Later> page_TodoPage_Comments: a retry asks the part alone, by todo\(id:\): page_TodoPage_Comments_retry · id [0-9a-f]{12}\n/);
-    const { json } = nogqlIn(root, 'print', 'src/later/page.tsx', '--json');
+    const { json } = tactiqlIn(root, 'print', 'src/later/page.tsx', '--json');
     expect(json.operations[0].retries).toEqual([{
       label: 'page_TodoPage_Comments',
       alone: { operation: 'page_TodoPage_Comments_retry', id: expect.stringMatching(/^[0-9a-f]{64}$/), by: 'todo', document: expect.stringContaining('todo(id: $key_id)') },
     }]);
-    expect(nogqlIn(root, 'print', 'src/later/list.tsx').stdout).toContain('# <Later> list_Row_Comments: a retry asks the whole query: the part is in each item of todos\n');
+    expect(tactiqlIn(root, 'print', 'src/later/list.tsx').stdout).toContain('# <Later> list_Row_Comments: a retry asks the whole query: the part is in each item of todos\n');
   }, compileLimit(2));
 });
 
-describe('nogql transform', () => {
+describe('tactiql transform', () => {
   it('writes the compiled project with source maps, which tsc compiles', async () => {
     const root = project('transform');
-    const { status, json } = nogqlIn(root, 'transform', '--out-dir', 'out', '--json');
+    const { status, json } = tactiqlIn(root, 'transform', '--out-dir', 'out', '--json');
     expect(status).toBe(0);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
     expect(json.files).toEqual(expect.arrayContaining([
       // `connect(client).query()` asked the project for every member named `query`: the generated testing module writes one.
-      { file: 'src/app.ts', compiled: true, dependencies: ['nogql.config.json', 'schema.graphql', 'src/graphql.testing.ts', 'src/graphql.ts', 'src/todo.ts', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
-      { file: 'src/todo.ts', compiled: false, dependencies: ['nogql.config.json', 'schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/app.ts'], output: 'out/src/todo.ts' },
+      { file: 'src/app.ts', compiled: true, dependencies: ['schema.graphql', 'src/graphql.testing.ts', 'src/graphql.ts', 'src/todo.ts', 'tactiql.config.json', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
+      { file: 'src/todo.ts', compiled: false, dependencies: ['schema.graphql', 'src/graphql.ts', 'tactiql.config.json', 'tsconfig.json'], dependents: ['src/app.ts'], output: 'out/src/todo.ts' },
       { file: 'src/graphql.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/graphql.ts' },
     ]));
     const compiled = readFileSync(join(root, 'out', 'src', 'app.ts'), 'utf8');
-    expect(compiled.split('\n')[0]).toBe('// @ts-nocheck: compiled by nogql; type-check the sources instead');
-    expect(compiled).toContain('startQuery($nogql_app_todoLinesQuery, { limit: limit })');
+    expect(compiled.split('\n')[0]).toBe('// @ts-nocheck: compiled by tactiql; type-check the sources instead');
+    expect(compiled).toContain('startQuery($tactiql_app_todoLinesQuery, { limit: limit })');
     expect(JSON.parse(readFileSync(join(root, 'out', 'src', 'app.ts.map'), 'utf8'))).toMatchObject({ file: 'app.ts', sources: ['../../src/app.ts'] });
 
     // A plain tsc pipeline compiles the output.
@@ -952,18 +952,18 @@ describe('nogql transform', () => {
       compilerOptions: { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', strict: true, skipLibCheck: true, rootDir: 'src', outDir: 'js' },
       include: ['src'],
     }));
-    mkdirSync(join(root, 'out', 'node_modules', '@nogql'), { recursive: true });
-    symlinkSync(join(here, '..', '..', 'runtime'), join(root, 'out', 'node_modules', '@nogql', 'runtime'));
+    mkdirSync(join(root, 'out', 'node_modules', '@tactiql'), { recursive: true });
+    symlinkSync(join(here, '..', '..', 'runtime'), join(root, 'out', 'node_modules', '@tactiql', 'runtime'));
     const tsc = spawnSync(process.execPath, [join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(root, 'out')], { encoding: 'utf8' });
     expect(tsc.stdout + tsc.stderr).toBe('');
     expect(tsc.status).toBe(0);
-    expect(readFileSync(join(root, 'out', 'js', 'app.js'), 'utf8')).toContain('startQuery($nogql_app_todoLinesQuery, { limit: limit })');
+    expect(readFileSync(join(root, 'out', 'js', 'app.js'), 'utf8')).toContain('startQuery($tactiql_app_todoLinesQuery, { limit: limit })');
   });
 
   it('--json lists what each output depends on, and the modules whose output reads of a module are part of', async () => {
     const root = join(scratch, 'transform-dependencies');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
-    const { status, json } = nogqlIn(root, 'transform', 'src/queries.ts', 'src/card.ts', 'src/contact.ts', 'src/badge.ts', '--out-dir', 'out', '--json');
+    const { status, json } = tactiqlIn(root, 'transform', 'src/queries.ts', 'src/card.ts', 'src/contact.ts', 'src/badge.ts', '--out-dir', 'out', '--json');
     expect(status).toBe(0);
     expect(json.files.map(({ file, dependencies, dependents }: Record<string, unknown>) => ({ file, dependencies, dependents }))).toEqual([
       // The definition holds what its readers read; the parent, its child's fragment. Every
@@ -971,26 +971,26 @@ describe('nogql transform', () => {
       // Its readers' output depends on it too, and the specs that run it.
       // The parent's `connect(client).query()` asked the project for every member named `query`:
       // it depends on the module writing one (the generated testing module), and on any that starts to.
-      { file: 'src/queries.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/contact.ts', 'src/name.spec.ts', 'src/name.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
-      { file: 'src/card.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/badge.ts', 'src/graphql.testing.ts', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/reads.spec.ts'] },
+      { file: 'src/queries.ts', dependencies: ['schema.graphql', 'src/contact.ts', 'src/graphql.ts', 'src/name.ts', 'src/settings.ts', 'tactiql.config.ts', 'tsconfig.json'], dependents: ['src/contact.ts', 'src/name.spec.ts', 'src/name.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
+      { file: 'src/card.ts', dependencies: ['schema.graphql', 'src/badge.ts', 'src/graphql.testing.ts', 'src/graphql.ts', 'tactiql.config.ts', 'tsconfig.json'], dependents: ['src/reads.spec.ts'] },
       // A reader: when it changes, the definition is transformed again, also before it lists
       // it; and what used the definition's analysis (its other readers) depends on it too.
-      { file: 'src/contact.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/graphql.ts', 'src/name.ts', 'src/queries.ts', 'src/settings.ts', 'tsconfig.json'], dependents: ['src/name.spec.ts', 'src/name.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
+      { file: 'src/contact.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'src/name.ts', 'src/queries.ts', 'src/settings.ts', 'tactiql.config.ts', 'tsconfig.json'], dependents: ['src/name.spec.ts', 'src/name.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'] },
       // A child: its parent.
-      { file: 'src/badge.ts', dependencies: ['nogql.config.ts', 'schema.graphql', 'src/graphql.ts', 'tsconfig.json'], dependents: ['src/card.ts', 'src/reads.spec.ts'] },
+      { file: 'src/badge.ts', dependencies: ['schema.graphql', 'src/graphql.ts', 'tactiql.config.ts', 'tsconfig.json'], dependents: ['src/card.ts', 'src/reads.spec.ts'] },
     ]);
   });
 
   it("compiles a monorepo's shared package outside the root, written by its path from the directory above both", async () => {
     const root = monorepo();
     const app = join(root, 'apps', 'web');
-    expect(nogqlIn(app, 'codegen').status).toBe(0);
-    const one = nogqlIn(app, 'transform', '../../packages/ui/src/TodoCard.tsx', '--stdout');
+    expect(tactiqlIn(app, 'codegen').status).toBe(0);
+    const one = tactiqlIn(app, 'transform', '../../packages/ui/src/TodoCard.tsx', '--stdout');
     expect(one.stderr).toBe('');
     expect(one.status).toBe(0);
     // Its reads are the query's fragment; with no argument to key, the module is written as it is.
     expect(one.stdout).toContain('export function TodoCard({ todo }: { todo: Todo })');
-    const all = nogqlIn(app, 'transform', '--out-dir', 'out', '--json');
+    const all = tactiqlIn(app, 'transform', '--out-dir', 'out', '--json');
     expect(all.status).toBe(0);
     const files = all.json.files.map((file: { file: string; output: string; compiled: boolean }) => [file.file, file.output, file.compiled]);
     expect(files).toEqual(expect.arrayContaining([
@@ -1003,65 +1003,65 @@ describe('nogql transform', () => {
 
   it('prints one module with --stdout; writes nothing when there are errors', async () => {
     const root = project('transform-stdout', { schema: 'schema.graphql', persisted: { stripDocuments: true } }, true);
-    const printed = nogqlIn(root, 'transform', 'src/app.ts', '--stdout');
+    const printed = tactiqlIn(root, 'transform', 'src/app.ts', '--stdout');
     expect(printed.status).toBe(0);
     expect(printed.stdout).toMatch(/^\/\/ @ts-nocheck/);
     expect(printed.stdout).toContain('"id":');
     expect(printed.stdout).not.toContain('"document":');
-    const broken = nogqlIn(root, 'transform', 'src/broken.ts', '--out-dir', 'out', '--json');
+    const broken = tactiqlIn(root, 'transform', 'src/broken.ts', '--out-dir', 'out', '--json');
     expect(broken.status).toBe(1);
-    expect(broken.json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['NOGQL1003']);
+    expect(broken.json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['TACTIQL1003']);
     expect(existsSync(join(root, 'out'))).toBe(false);
-    expect(nogqlIn(root, 'transform', 'src/app.ts').status).toBe(2);
-    expect(nogqlIn(root, 'transform', '--stdout').status).toBe(2);
+    expect(tactiqlIn(root, 'transform', 'src/app.ts').status).toBe(2);
+    expect(tactiqlIn(root, 'transform', '--stdout').status).toBe(2);
   });
 });
 
 describe('config problems', () => {
-  it('say where nogql looked for a config and how to point at one, in the JSON envelope too', async () => {
+  it('say where tactiql looked for a config and how to point at one, in the JSON envelope too', async () => {
     const empty = mkdtempSync(join(scratch, 'empty-'));
-    const { status, json, stderr } = nogqlIn(empty, 'check', '--json');
+    const { status, json, stderr } = tactiqlIn(empty, 'check', '--json');
     expect(status).toBe(2);
     expect(json).toMatchObject({ version: 1, ok: false, operations: [], diagnostics: [{ code: 'config', severity: 'error', file: null }] });
     const message: string = json.diagnostics[0].message;
-    expect(message).toContain(`No nogql config in ${empty} (looked for nogql.config.ts, nogql.config.mts, nogql.config.mjs, nogql.config.js, nogql.config.json)`);
-    expect(message).toContain('Run nogql in the package that has the config and depends on @nogql/cli');
+    expect(message).toContain(`No tactiql config in ${empty} (looked for tactiql.config.ts, tactiql.config.mts, tactiql.config.mjs, tactiql.config.js, tactiql.config.json)`);
+    expect(message).toContain('Run tactiql in the package that has the config and depends on @tactiql/cli');
     expect(message).toContain('--config <file>');
-    expect(stderr).toContain('No nogql config in');
+    expect(stderr).toContain('No tactiql config in');
   });
 
   it('name the directories below that have a config: a monorepo root, where the app package has it', async () => {
     const workspace = mkdtempSync(join(scratch, 'workspace-'));
     mkdirSync(join(workspace, 'apps', 'web'), { recursive: true });
-    writeFileSync(join(workspace, 'apps', 'web', 'nogql.config.ts'), 'export default { schema: "schema.graphql" };');
+    writeFileSync(join(workspace, 'apps', 'web', 'tactiql.config.ts'), 'export default { schema: "schema.graphql" };');
     // A pnpm workspace: the command it prints is pnpm's (see runner.test.ts for the others).
     writeFileSync(join(workspace, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n");
     // Not in dependencies or build output.
     mkdirSync(join(workspace, 'node_modules', 'some-package'), { recursive: true });
-    writeFileSync(join(workspace, 'node_modules', 'some-package', 'nogql.config.ts'), '');
-    const { status, json } = nogqlIn(workspace, 'check', '--json');
+    writeFileSync(join(workspace, 'node_modules', 'some-package', 'tactiql.config.ts'), '');
+    const { status, json } = tactiqlIn(workspace, 'check', '--json');
     expect(status).toBe(2);
     expect(json.diagnostics[0].message).toContain(
-      'The project below it is in apps/web: run nogql in that package, which has the config and depends on @nogql/cli ' +
-        '(cd apps/web && pnpm exec nogql check), or pass --cwd apps/web.',
+      'The project below it is in apps/web: run tactiql in that package, which has the config and depends on @tactiql/cli ' +
+        '(cd apps/web && pnpm exec tactiql check), or pass --cwd apps/web.',
     );
   });
 
   it('--config: paths in the config resolve against its directory', async () => {
     const root = project('alternate');
-    mkdirSync(join(root, '.nogql'));
-    writeFileSync(join(root, '.nogql', 'probe.json'), JSON.stringify({ schema: '../schema.graphql', output: '../src/graphql.ts', tsconfig: '../tsconfig.json' }));
-    const { status, json } = nogqlIn(root, 'check', '--config', '.nogql/probe.json', '--json');
+    mkdirSync(join(root, '.tactiql'));
+    writeFileSync(join(root, '.tactiql', 'probe.json'), JSON.stringify({ schema: '../schema.graphql', output: '../src/graphql.ts', tsconfig: '../tsconfig.json' }));
+    const { status, json } = tactiqlIn(root, 'check', '--config', '.tactiql/probe.json', '--json');
     expect(status).toBe(0);
     expect(json.operations).toHaveLength(2);
   });
 
   it('a runtime entry that does not exist is a config error that lists the entries', async () => {
-    const root = project('runtime', { schema: 'schema.graphql', runtime: '@nogql/runtime/standalon' });
-    const { status, json } = nogqlIn(root, 'codegen', '--json');
+    const root = project('runtime', { schema: 'schema.graphql', runtime: '@tactiql/runtime/standalon' });
+    const { status, json } = tactiqlIn(root, 'codegen', '--json');
     expect(status).toBe(2);
-    expect(json.diagnostics[0]).toMatchObject({ code: 'config', file: 'nogql.config.json' });
-    expect(json.diagnostics[0].message).toContain('Set "runtime" to "@nogql/runtime/react" (React; the default), "@nogql/runtime/preact" (Preact)');
+    expect(json.diagnostics[0]).toMatchObject({ code: 'config', file: 'tactiql.config.json' });
+    expect(json.diagnostics[0].message).toContain('Set "runtime" to "@tactiql/runtime/react" (React; the default), "@tactiql/runtime/preact" (Preact)');
     expect(existsSync(join(root, 'src', 'graphql.ts'))).toBe(false);
   });
 });
@@ -1071,33 +1071,33 @@ describe("the server's schema, as it is", () => {
     const root = project('schema-as-is');
     // GitHub's shape: an implementation deprecates its id where Node's is not.
     appendFileSync(join(root, 'schema.graphql'), '\ninterface Node {\n  id: ID!\n}\n\ntype Project implements Node {\n  id: ID! @deprecated\n}\n');
-    const note = "the server's schema has 1 problem graphql-js reports; NoGQL compiles against it as it is: " +
+    const note = "the server's schema has 1 problem graphql-js reports; TactiQL compiles against it as it is: " +
       'Interface field Node.id is not deprecated, so implementation field Project.id must not be deprecated.';
-    const { status, json } = nogqlIn(root, 'check', '--json');
+    const { status, json } = tactiqlIn(root, 'check', '--json');
     expect(json.diagnostics).toEqual([]);
     expect(status).toBe(0);
     expect(json.notes).toContain(note);
-    const text = nogqlIn(root, 'check');
+    const text = tactiqlIn(root, 'check');
     expect(text.stdout + text.stderr).toContain(`Note: ${note}\n`);
   });
 
-  it('a field of a type the schema does not define is NOGQL2006, at the field in the schema file', async () => {
+  it('a field of a type the schema does not define is TACTIQL2006, at the field in the schema file', async () => {
     const root = project('schema-untypeable');
     appendFileSync(join(root, 'schema.graphql'), '\nextend type Todo {\n  owner: Owner\n}\n');
-    const { status, json } = nogqlIn(root, 'check', '--json');
+    const { status, json } = tactiqlIn(root, 'check', '--json');
     expect(status).toBe(2);
-    expect(json.diagnostics[0].message).toContain('NOGQL2006 the schema refers to a type it does not define:\n  schema.graphql:18:10 - Todo.owner has type Owner');
+    expect(json.diagnostics[0].message).toContain('TACTIQL2006 the schema refers to a type it does not define:\n  schema.graphql:18:10 - Todo.owner has type Owner');
   });
 });
 
-describe('nogql init', () => {
+describe('tactiql init', () => {
   it('writes a config for the schema it finds and generates the schema module', async () => {
     const dir = mkdtempSync(join(scratch, 'init-'));
     writeFileSync(join(dir, 'api.graphql'), 'type Query { hello: String }');
     const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['nogql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx'] });
-    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
+    expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx'] });
+    expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export interface Query');
     // A root QueryBoundary, written once.
     expect(readFileSync(join(dir, 'src', 'QueryRoot.tsx'), 'utf8')).toContain("import { QueryBoundary } from './graphql';");
@@ -1113,15 +1113,15 @@ describe('nogql init', () => {
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0' } }));
     const result = spawnSync(process.execPath, [bin, 'init'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('plugins: [nogql(), preact()]');
+    expect(result.stdout).toContain('plugins: [tactiql(), preact()]');
     expect(result.stdout).toContain('<Suspense> (from preact/compat)');
     expect(result.stdout).not.toMatch(/\breact\(\)/);
-    const hint = 'Custom scalars typed unknown: DateTime, JSON. Give them TypeScript types with "scalars" in the nogql config: ' +
+    const hint = 'Custom scalars typed unknown: DateTime, JSON. Give them TypeScript types with "scalars" in the tactiql config: ' +
       "scalars: { DateTime: 'string' }.";
     expect(result.stdout).toContain(hint);
     const codegen = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
     expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\nUp to date: src/graphql.testing.ts\n${hint}\n`);
-    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).not.toContain('signals');
+    expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).not.toContain('signals');
   });
 
   it('turns on queries as signals when a signals package is installed', async () => {
@@ -1129,8 +1129,8 @@ describe('nogql init', () => {
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0', '@preact/signals': '^2.0.0' } }));
     expect(spawnSync(process.execPath, [bin, 'init'], { cwd: dir, encoding: 'utf8' }).status).toBe(0);
-    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain('  signals: true,\n');
-    expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('import { connect as $connect } from "@nogql/runtime/signals";');
+    expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain('  signals: true,\n');
+    expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('import { connect as $connect } from "@tactiql/runtime/signals";');
   });
 });
 
@@ -1149,20 +1149,20 @@ describe('graphql.cache.ts', () => {
     const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).toBe(0);
     const json = JSON.parse(result.stdout);
-    expect(json.created).toEqual(['nogql.config.ts', 'src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
+    expect(json.created).toEqual(['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
     // No urql client in the project: init writes one, with the generated options spread in.
     expect(json.decisions).toContain('urql: no client found; wrote src/client.ts with Graphcache and the generated keys.');
     expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toContain("U: ['A', 'B'],");
     const client = readFileSync(join(dir, 'src', 'client.ts'), 'utf8');
     expect(client).toContain("import { graphcache } from './graphql.cache';");
     expect(client).toContain('cacheExchange({ ...graphcache, updates: {} })');
-    // Right after the cache: nogql sees what it forwards (a query Graphcache drops its own ask of is asked once).
+    // Right after the cache: tactiql sees what it forwards (a query Graphcache drops its own ask of is asked once).
     expect(client).toContain('exchanges: [cacheExchange({ ...graphcache, updates: {} }), afterCacheExchange(), fetchExchange]');
-    expect(client).toContain("import { afterCacheExchange } from '@nogql/runtime';");
+    expect(client).toContain("import { afterCacheExchange } from '@tactiql/runtime';");
     expect(json.decisions.join('\n')).not.toContain('add afterCacheExchange()');
     // A has no id (B has): Graphcache keeps an A inside what holds it, and the config's keys is where to say otherwise.
     expect(json.next).toContainEqual(
-      'Graphcache keeps an object without a key inside the one that holds it: A has no id. When "npx --no -- nogql check" notes one a screen ' +
+      'Graphcache keeps an object without a key inside the one that holds it: A has no id. When "npx --no -- tactiql check" notes one a screen ' +
         "selects, give it key fields in the config, keys: { A: ['<field>'] }, when they tell it apart from every other one anywhere in the data, " +
         "or null for none (the keys row of the config table in the guide's setup.md).",
     );
@@ -1176,7 +1176,7 @@ describe('graphql.cache.ts', () => {
     const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
     expect(result.status).toBe(0);
     const json = JSON.parse(result.stdout);
-    expect(json.decisions).toContainEqual(expect.stringContaining("Graphcache: add afterCacheExchange() from '@nogql/runtime' right after the cacheExchange in src/client.ts"));
+    expect(json.decisions).toContainEqual(expect.stringContaining("Graphcache: add afterCacheExchange() from '@tactiql/runtime' right after the cacheExchange in src/client.ts"));
     expect(readFileSync(join(dir, 'src', 'client.ts'), 'utf8')).toBe(own);
   });
 
@@ -1185,15 +1185,15 @@ describe('graphql.cache.ts', () => {
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'app', dependencies: { '@urql/exchange-graphcache': '^8.0.0' } }, null, 2));
     mkdirSync(join(root, 'node_modules', '@urql', 'exchange-graphcache'), { recursive: true });
     writeFileSync(join(root, 'node_modules', '@urql', 'exchange-graphcache', 'package.json'), JSON.stringify({ version: '8.0.0' }));
-    const { status, json } = nogqlIn(root, 'check', '--json');
+    const { status, json } = tactiqlIn(root, 'check', '--json');
     expect(status).toBe(0);
-    expect(json.diagnostics).toEqual([expect.objectContaining({ code: 'NOGQL1250', severity: 'warning', file: 'package.json', range: expect.objectContaining({ start: expect.objectContaining({ line: 4, column: 5 }) }) })]);
+    expect(json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1250', severity: 'warning', file: 'package.json', range: expect.objectContaining({ start: expect.objectContaining({ line: 4, column: 5 }) }) })]);
     expect(existsSync(join(root, 'src', 'graphql.cache.ts'))).toBe(true);
   });
 
   it('codegen --check fails on a stale file and writes nothing; codegen warns about an old Graphcache', async () => {
     const dir = graphcacheProject('7.1.0');
-    writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
+    writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
     const run = (...args: string[]) => spawnSync(process.execPath, [bin, 'codegen', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
     const check = run('--check', '--json');
     expect(check.status).toBe(1);
@@ -1202,7 +1202,7 @@ describe('graphql.cache.ts', () => {
     const write = run();
     expect(write.status).toBe(0);
     expect(write.stdout).toContain('Wrote src/graphql.cache.ts');
-    expect(write.stderr).toContain('warning NOGQL1250: @urql/exchange-graphcache 7.1.0 is installed, which ignores the generated possibleTypes');
+    expect(write.stderr).toContain('warning TACTIQL1250: @urql/exchange-graphcache 7.1.0 is installed, which ignores the generated possibleTypes');
     expect(run('--check').status).toBe(0);
     writeFileSync(join(dir, 'src', 'graphql.cache.ts'), '// edited\n');
     const stale = run('--check');
@@ -1212,32 +1212,32 @@ describe('graphql.cache.ts', () => {
   });
 });
 
-describe('nogql agents', () => {
+describe('tactiql agents', () => {
   it('prints the guide with a row for every documented code, and stays short', async () => {
-    const { stdout, status } = await nogql('agents');
+    const { stdout, status } = await tactiql('agents');
     expect(status).toBe(0);
-    expect(stdout).toMatch(/^# nogql: guide for coding agents/);
-    const explained = JSON.parse((await nogql('explain', '--json')).stdout).codes;
+    expect(stdout).toMatch(/^# tactiql: guide for coding agents/);
+    const explained = JSON.parse((await tactiql('explain', '--json')).stdout).codes;
     for (const { code, title } of explained) expect(stdout).toContain(`| ${code} | ${title} | `);
-    expect(stdout).not.toContain('<!-- nogql:recipes -->');
+    expect(stdout).not.toContain('<!-- tactiql:recipes -->');
     // Patterns 5 to 8 (refetch and pagination), optimistic values in pattern 4 and their
     // codes made it longer, then pattern 8 as one complete feature (a hook's feed with a
     // filter, rows that run a mutation) with the Pages contract. Then queries outside
-    // components: one hover-to-render example and its mistakes, and rows NOGQL1090-1099.
+    // components: one hover-to-render example and its mistakes, and rows TACTIQL1090-1099.
     // Then signed-in apps (the visitor's api and the HTML pass, service apis, shared: true),
-    // and sign-in with a signal of clients (connect(session), NOGQL1245). Then the index of
+    // and sign-in with a signal of clients (connect(session), TACTIQL1245). Then the index of
     // topics at the top (10 lines: its heading and one line per topic, client-state the
     // seventh); the topics themselves
-    // are printed on their own (`nogql agents <topic>`), each with its own budget below.
+    // are printed on their own (`tactiql agents <topic>`), each with its own budget below.
     // Keep the hand-written part near this size; the table below it has one row per code,
     // and grows with the codes.
-    const rows = stdout.split('\n').filter((line) => /^\| NOGQL\d{4} \| /.test(line));
+    const rows = stdout.split('\n').filter((line) => /^\| TACTIQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
-    // Then the costs topic's line in the index, the workflow's step after a change (nogql diff) and diff's JSON: 3 lines.
-    // (397, then 400: three lines for what a library reads by name, NOGQL1013 and NOGQL1352.)
+    // Then the costs topic's line in the index, the workflow's step after a change (tactiql diff) and diff's JSON: 3 lines.
+    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352.)
     expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(400);
     // The index: a line per topic, the task and what goes wrong, and the command.
-    for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`nogql agents ${topic}\`\n`);
+    for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`tactiql agents ${topic}\`\n`);
   });
 
   /** Lines each topic may have: what it must say, and no more. */
@@ -1255,42 +1255,42 @@ describe('nogql agents', () => {
     'later-parts': 160,
     // startQuery(todo) and its document, a part behind a guard in a list, what a row costs, an optimistic object.
     again: 105,
-    // nogql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
+    // tactiql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
     costs: 90,
   };
 
   it('--topics lists the topics; a topic, or another name of it, prints it; each fits its budget', async () => {
-    const list = await nogql('agents', '--topics');
+    const list = await tactiql('agents', '--topics');
     expect(list.status).toBe(0);
     const lines = list.stdout.trimEnd().split('\n');
     expect(lines).toHaveLength(TOPIC_NAMES.length);
-    lines.forEach((line, index) => expect(line).toMatch(new RegExp(`^- .+: .+ → \`nogql agents ${TOPIC_NAMES[index]}\`$`)));
+    lines.forEach((line, index) => expect(line).toMatch(new RegExp(`^- .+: .+ → \`tactiql agents ${TOPIC_NAMES[index]}\`$`)));
     for (const topic of TOPIC_NAMES) {
-      const { status, stdout } = await nogql('agents', topic);
+      const { status, stdout } = await tactiql('agents', topic);
       expect(status).toBe(0);
-      expect(stdout).toMatch(new RegExp(`^# nogql agents ${topic}: `));
+      expect(stdout).toMatch(new RegExp(`^# tactiql agents ${topic}: `));
       expect(stdout.split('\n').length, topic).toBeLessThanOrEqual(TOPIC_BUDGETS[topic]);
     }
     // A task's name or a feature's finds the topic.
-    expect((await nogql('agents', 'sign-in')).stdout).toBe((await nogql('agents', 'auth')).stdout);
-    expect((await nogql('agents', 'load-more')).stdout).toBe((await nogql('agents', 'pagination')).stdout);
-    expect((await nogql('agents', 'defer')).stdout).toMatch(/^# nogql agents later-parts: /);
-    expect((await nogql('agents', 'Server Components')).stdout).toMatch(/^# nogql agents server-components: /);
+    expect((await tactiql('agents', 'sign-in')).stdout).toBe((await tactiql('agents', 'auth')).stdout);
+    expect((await tactiql('agents', 'load-more')).stdout).toBe((await tactiql('agents', 'pagination')).stdout);
+    expect((await tactiql('agents', 'defer')).stdout).toMatch(/^# tactiql agents later-parts: /);
+    expect((await tactiql('agents', 'Server Components')).stdout).toMatch(/^# tactiql agents server-components: /);
   });
 
   it('an unknown topic prints the list and exits 1', async () => {
-    const { status, stdout, stderr } = await nogql('agents', 'graphql-strings');
+    const { status, stdout, stderr } = await tactiql('agents', 'graphql-strings');
     expect(status).toBe(1);
     expect(stderr).toContain('No topic "graphql-strings"');
-    expect(stdout).toBe((await nogql('agents', '--topics')).stdout);
+    expect(stdout).toBe((await tactiql('agents', '--topics')).stdout);
   });
 
   it('--all prints the guide and every topic, each once', async () => {
-    const { status, stdout } = await nogql('agents', '--all');
+    const { status, stdout } = await tactiql('agents', '--all');
     expect(status).toBe(0);
-    expect(stdout.startsWith((await nogql('agents')).stdout.trimEnd())).toBe(true);
-    expect(stdout.match(/^# nogql: guide for coding agents$/gm)).toHaveLength(1);
-    for (const topic of TOPIC_NAMES) expect(stdout.match(new RegExp(`^# nogql agents ${topic}: `, 'gm')), topic).toHaveLength(1);
+    expect(stdout.startsWith((await tactiql('agents')).stdout.trimEnd())).toBe(true);
+    expect(stdout.match(/^# tactiql: guide for coding agents$/gm)).toHaveLength(1);
+    for (const topic of TOPIC_NAMES) expect(stdout.match(new RegExp(`^# tactiql agents ${topic}: `, 'gm')), topic).toHaveLength(1);
   });
 
   it('every topic a recipe or a code names has a file', () => {
@@ -1303,8 +1303,8 @@ describe('nogql agents', () => {
   });
 
   it('check --fix applies every fix, in rounds, says what it changed and exits as the check after it', () => {
-    // Three problems with a fix: a method taken off the api (NOGQL1120), api.live() without signals
-    // (NOGQL1147, a fix of the config file), a client made at the top of a server module (NOGQL1186,
+    // Three problems with a fix: a method taken off the api (TACTIQL1120), api.live() without signals
+    // (TACTIQL1147, a fix of the config file), a client made at the top of a server module (TACTIQL1186,
     // whose fix calls it in every module). The client in held.ts only has a fix once fetch is called on it.
     const dir = mkdtempSync(join(scratch, 'fix-'));
     const write = (file: string, text: string) => {
@@ -1314,7 +1314,7 @@ describe('nogql agents', () => {
     const read = (file: string) => readFileSync(join(dir, file), 'utf8');
     cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
     write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
-    write('nogql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false,\n  "serverComponents": true\n}\n');
+    write('tactiql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false,\n  "serverComponents": true\n}\n');
     write('src/queries.ts', "import { defineQuery } from './graphql';\n\nexport const todoById = defineQuery((query, id: string) => query.todo({ id }));\n");
     write('src/held.ts', "import { connect } from './graphql';\nimport { todoById } from './queries';\n\nconst api = connect({ url: 'http://localhost/graphql' });\n" +
       "const { fetch } = api;\n\nexport async function load(id: string) {\n  return (await fetch(todoById, id))?.text;\n}\n");
@@ -1322,30 +1322,30 @@ describe('nogql agents', () => {
       "export const current = connect({ url: 'http://localhost/graphql' }).live(todoById, '1');\n\nexport function Done() {\n  return current.data.value?.done;\n}\n");
     write('src/app/home/page.tsx', "import { connect } from '../../graphql';\nimport { todoById } from '../../queries';\n\nexport const api = connect({ url: 'http://localhost/graphql' });\n\n" +
       "export default async function Page() {\n  return <p>{(await api.fetch(todoById, '1'))?.tags.join(', ')}</p>;\n}\n");
-    const cli = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', join(dir, 'nogql.config.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    const cli = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', join(dir, 'tactiql.config.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
     expect(cli('codegen').status).toBe(0);
     expect(cli('check').status).toBe(1);
     const fixed = cli('check', '--fix');
     expect(fixed.status).toBe(0);
     expect(fixed.stderr.split('\n').filter((line) => /^(Fixed|Applied)/.test(line))).toEqual([
-      'Fixed NOGQL1120 at src/held.ts:5:9: Call fetch() on api (changed src/held.ts)',
-      'Fixed NOGQL1147 at src/live.ts:4:24: Set signals: true in nogql.config.json (changed nogql.config.json)',
-      "Fixed NOGQL1186 at src/app/home/page.tsx:4:20: Make a client per request with React's cache() (changed src/app/home/page.tsx)",
-      "Fixed NOGQL1186 at src/held.ts:4:13: Make a client per request with React's cache() (changed src/held.ts)",
+      'Fixed TACTIQL1120 at src/held.ts:5:9: Call fetch() on api (changed src/held.ts)',
+      'Fixed TACTIQL1147 at src/live.ts:4:24: Set signals: true in tactiql.config.json (changed tactiql.config.json)',
+      "Fixed TACTIQL1186 at src/app/home/page.tsx:4:20: Make a client per request with React's cache() (changed src/app/home/page.tsx)",
+      "Fixed TACTIQL1186 at src/held.ts:4:13: Make a client per request with React's cache() (changed src/held.ts)",
       'Applied 4 fix(es)',
     ]);
     expect(read('src/held.ts')).toBe("import { cache } from 'react';\nimport { connect } from './graphql';\nimport { todoById } from './queries';\n\n" +
       "const api = cache(() => connect({ url: 'http://localhost/graphql' }));\n\nexport async function load(id: string) {\n  return (await api().fetch(todoById, id))?.text;\n}\n");
     expect(read('src/app/home/page.tsx')).toContain("export const api = cache(() => connect({ url: 'http://localhost/graphql' }));");
     expect(read('src/app/home/page.tsx')).toContain('(await api().fetch(todoById, \'1\'))?.tags');
-    expect(JSON.parse(read('nogql.config.json'))).toEqual({ signals: true, schema: 'schema.graphql', keyFields: false, serverComponents: true });
+    expect(JSON.parse(read('tactiql.config.json'))).toEqual({ signals: true, schema: 'schema.graphql', keyFields: false, serverComponents: true });
     // The schema module was generated again for signals: true.
-    expect(read('src/graphql.ts')).toContain('@nogql/runtime/signals');
+    expect(read('src/graphql.ts')).toContain('@tactiql/runtime/signals');
     // What is left has no fix: the live query's client (a call on connect(), not a const of it).
     const after = cli('check', '--json');
     expect(after.status).toBe(0);
     const left = JSON.parse(after.stdout).diagnostics.map((diagnostic: { code: string; file: string; fix?: unknown }) => `${diagnostic.code} ${diagnostic.file} ${diagnostic.fix ? 'fix' : '-'}`);
-    expect(left).toEqual(['NOGQL1186 src/live.ts -']);
+    expect(left).toEqual(['TACTIQL1186 src/live.ts -']);
     // Nothing more to do: --json says what was fixed (nothing).
     expect(JSON.parse(cli('check', '--fix', '--json').stdout)).toMatchObject({ ok: true, fixed: [] });
   });
@@ -1357,17 +1357,17 @@ describe('nogql agents', () => {
     const init = () => spawnSync(process.execPath, [bin, 'init', '--agents'], { cwd: dir, encoding: 'utf8' });
     expect(init().status).toBe(0);
     const once = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
-    // The start marker carries the version that wrote it: `nogql check` notes another version's.
+    // The start marker carries the version that wrote it: `tactiql check` notes another version's.
     const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
-    expect(once).toMatch(new RegExp(`^# Project rules\\n\\nUse tabs.\\n\\n<!-- nogql:start ${version.replaceAll('.', '\\.')} -->\\n# nogql: guide`));
+    expect(once).toMatch(new RegExp(`^# Project rules\\n\\nUse tabs.\\n\\n<!-- tactiql:start ${version.replaceAll('.', '\\.')} -->\\n# tactiql: guide`));
     expect(once).toContain('prints one, from the installed version (so always current)');
-    expect(once.trimEnd().endsWith('<!-- nogql:end -->')).toBe(true);
+    expect(once.trimEnd().endsWith('<!-- tactiql:end -->')).toBe(true);
     expect(init().status).toBe(0);
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(once);
   });
 });
 
-describe('nogql check: the topics of the agents guide', () => {
+describe('tactiql check: the topics of the agents guide', () => {
   /** A project with one module per thing `check` points at, and modules that use none. */
   function topicsProject(): string {
     const dir = mkdtempSync(join(scratch, 'topics-'));
@@ -1377,11 +1377,11 @@ describe('nogql check: the topics of the agents guide', () => {
     };
     cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
     write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
-    write('nogql.config.json', JSON.stringify({ schema: 'schema.graphql', keyFields: false, serverComponents: true }));
+    write('tactiql.config.json', JSON.stringify({ schema: 'schema.graphql', keyFields: false, serverComponents: true }));
     write('src/queries.ts', "import { defineQuery } from './graphql';\n\nexport const todoById = defineQuery((query, id: string) => query.todo({ id }));\n");
     write('src/Feed.tsx', "'use client';\nimport { startPages } from './graphql';\n\nexport function Feed() {\n  const feed = startPages((query, offset = 0) => query.todos({ limit: 10, offset }), (page, offset) => (page.length ? offset + 10 : null));\n  return <ul>{feed.pages.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}\n");
     write('src/Add.tsx', "'use client';\nimport { startMutation } from './graphql';\n\nexport function Add() {\n  const mutation = startMutation();\n  return <button onClick={() => mutation.addTodo({ text: 'x' })}>Add</button>;\n}\n");
-    write('src/app/page.tsx', "import { Hydrate } from '@nogql/runtime/react';\nimport { getApi } from '../api';\nimport { todoById } from '../queries';\nimport { Feed } from '../Feed';\n\n" +
+    write('src/app/page.tsx', "import { Hydrate } from '@tactiql/runtime/react';\nimport { getApi } from '../api';\nimport { todoById } from '../queries';\nimport { Feed } from '../Feed';\n\n" +
       "export default async function Page() {\n  const api = getApi();\n  const todo = await api.fetch(todoById, '1');\n  return <Hydrate api={api}><h1>{todo?.text}</h1><Feed /></Hydrate>;\n}\n");
     write('src/api.ts', "import { cache } from 'react';\nimport { connect } from './graphql';\n\nexport const getApi = cache(() => connect({ url: 'http://localhost/graphql', fetchOptions: { headers: { authorization: 'Bearer x' } } }));\n");
     write('src/Screen.test.tsx', "import { mockClient } from './graphql.testing';\n\nexport const client = mockClient({ query: { todo: { id: '1', text: 'x' } } });\n");
@@ -1389,7 +1389,7 @@ describe('nogql check: the topics of the agents guide', () => {
       "export function Later({ id }: { id: string }) {\n  return <Suspense fallback={<p>…</p>}><Text id={id} /></Suspense>;\n}\n\nfunction Text({ id }: { id: string }) {\n  return <p>{startQuery(todoById, id)?.text}</p>;\n}\n");
     // A <Suspense> around a component without a query of its own defers nothing.
     write('src/Plain.tsx', "import { Suspense } from 'react';\n\nfunction Text() {\n  return <p>plain</p>;\n}\n\nexport function Plain() {\n  return <Suspense fallback={null}><Text /></Suspense>;\n}\n");
-    expect(nogqlIn(dir, 'codegen').status).toBe(0);
+    expect(tactiqlIn(dir, 'codegen').status).toBe(0);
     return dir;
   }
 
@@ -1425,13 +1425,13 @@ describe('nogql check: the topics of the agents guide', () => {
     };
     cpSync(join(fixture, '..', 'later', 'schema.graphql'), join(dir, 'schema.graphql'));
     write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, types: [] }, include: ['src'] }));
-    write('nogql.config.json', JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
+    write('tactiql.config.json', JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
     write('src/Details.tsx', "import { startQuery, type Todo } from './graphql';\n\nexport function Details({ todo }: { todo: Todo }) {\n  const more = startQuery(todo);\n  return <p>{more.done ? 'done' : 'open'}</p>;\n}\n");
     write('src/Selected.tsx', "import { Details } from './Details';\nimport { startQuery } from './graphql';\n\nexport function Selected({ id }: { id: string }) {\n  const todo = startQuery().todo({ id });\n  return todo && <Details todo={todo} />;\n}\n");
     write('src/Row.tsx', "import { Later, type Todo } from './graphql';\n\nfunction Comments({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 2 }).length}</p>;\n}\n\n" +
       "export function Row({ todo }: { todo: Todo }) {\n  return <li>{todo.text}<Later pending=\"…\"><Comments todo={todo} /></Later></li>;\n}\n");
     write('src/List.tsx', "import { startQuery } from './graphql';\nimport { Row } from './Row';\n\nexport function List() {\n  return <ul>{startQuery().todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>;\n}\n");
-    expect(nogqlIn(dir, 'codegen').status).toBe(0);
+    expect(tactiqlIn(dir, 'codegen').status).toBe(0);
     const expected: Record<string, string[]> = { 'src/Details.tsx': ['again'], 'src/Selected.tsx': [], 'src/Row.tsx': ['later-parts'], 'src/List.tsx': ['later-parts'] };
     for (const [file, topics] of Object.entries(expected)) {
       const { json } = await check(dir, file, '--json');
@@ -1442,7 +1442,7 @@ describe('nogql check: the topics of the agents guide', () => {
   it('the text form ends with the commands; nothing of it with --json; nothing for a module without topics', async () => {
     const dir = topicsProject();
     const text = await check(dir, 'src/Feed.tsx', 'src/Add.tsx');
-    expect(text.stdout.trimEnd().split('\n').at(-1)).toBe('More on what these files use: `nogql agents pagination`, `nogql agents mutations`');
+    expect(text.stdout.trimEnd().split('\n').at(-1)).toBe('More on what these files use: `tactiql agents pagination`, `tactiql agents mutations`');
     const json = await check(dir, 'src/Feed.tsx', '--json');
     expect(json.stdout).not.toContain('More on what');
     expect(json.json.topics).toEqual(['pagination']);
@@ -1455,7 +1455,7 @@ describe('nogql check: the topics of the agents guide', () => {
       "export function Insert() {\n  const mutation = startMutation();\n  const todos = startQuery().todos({ limit: 5 });\n" +
       "  return <button onClick={() => mutation.addTodo({ text: 'x' }, { insert: { into: todos.filter((todo) => todo.done), value: { id: 'new', text: 'x' } } })}>Add</button>;\n}\n");
     const { json } = await check(dir, 'src/Insert.tsx', '--json');
-    expect(json.diagnostics.map((diagnostic: { code: string; topic?: string }) => [diagnostic.code, diagnostic.topic])).toEqual([['NOGQL1127', 'mutations']]);
+    expect(json.diagnostics.map((diagnostic: { code: string; topic?: string }) => [diagnostic.code, diagnostic.topic])).toEqual([['TACTIQL1127', 'mutations']]);
   });
 
   it('notes a guide in AGENTS.md that another version wrote, once, without changing the exit code', async () => {
@@ -1467,20 +1467,20 @@ describe('nogql check: the topics of the agents guide', () => {
       expect(json.status).toBe(text.status);
       return { text: text.stderr.split('\n').filter((line) => line.startsWith('Note: ')), json: json.json.notes, status: text.status };
     };
-    // No AGENTS.md, or one without nogql's markers: nothing to say.
+    // No AGENTS.md, or one without tactiql's markers: nothing to say.
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     writeFileSync(join(dir, 'AGENTS.md'), '# Rules\n\nUse tabs.\n');
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     // This version's guide: nothing either.
-    expect(nogqlIn(dir, 'init', '--agents').status).toBe(0);
-    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain(`<!-- nogql:start ${version} -->`);
+    expect(tactiqlIn(dir, 'init', '--agents').status).toBe(0);
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain(`<!-- tactiql:start ${version} -->`);
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     // Another version's, and one written before markers had a version: once, naming the command.
-    for (const [marker, said] of [['<!-- nogql:start 0.0.0-older -->', 'version 0.0.0-older'], ['<!-- nogql:start -->', 'an earlier version']]) {
-      writeFileSync(join(dir, 'AGENTS.md'), readFileSync(join(dir, 'AGENTS.md'), 'utf8').replace(/<!-- nogql:start[^>]*-->/, marker));
+    for (const [marker, said] of [['<!-- tactiql:start 0.0.0-older -->', 'version 0.0.0-older'], ['<!-- tactiql:start -->', 'an earlier version']]) {
+      writeFileSync(join(dir, 'AGENTS.md'), readFileSync(join(dir, 'AGENTS.md'), 'utf8').replace(/<!-- tactiql:start[^>]*-->/, marker));
       const { text, json, status } = await notes();
       expect(status).toBe(0);
-      expect(text).toEqual([`Note: AGENTS.md holds the nogql guide of ${said}; this is ${version}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`]);
+      expect(text).toEqual([`Note: AGENTS.md holds the tactiql guide of ${said}; this is ${version}. Run "tactiql init --agents" to write this version's (topics printed by "tactiql agents" are always current).`]);
       expect(json).toEqual([text[0]!.slice('Note: '.length)]);
     }
   });
@@ -1488,7 +1488,7 @@ describe('nogql check: the topics of the agents guide', () => {
 
 describe('a guard the query cannot keep (fixtures/guards)', () => {
   const guards = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'guards');
-  const guardsConfig = join(scratch, 'nogql.guards.config.json');
+  const guardsConfig = join(scratch, 'tactiql.guards.config.json');
   writeFileSync(guardsConfig, JSON.stringify({ root: guards, schema: 'schema.graphql', backend: 'typescript' }));
   const run = async (...args: string[]) => {
     const full = [...args, '--config', guardsConfig];
@@ -1502,14 +1502,14 @@ describe('a guard the query cannot keep (fixtures/guards)', () => {
     const notes = json.diagnostics.filter((diagnostic: { severity: string }) => diagnostic.severity === 'note');
     expect(notes.map((note: { code: string; file: string; range: { start: { line: number } }; recipe: { id: string } }) =>
       `${note.code} ${note.file}:${note.range.start.line} ${note.recipe.id}`)).toEqual([
-      'NOGQL1342 src/guards/rows.tsx:26 compute-before',
-      'NOGQL1342 src/guards/rows.tsx:35 compute-before',
-      'NOGQL1342 src/guards/rows.tsx:47 own-query',
-      'NOGQL1342 src/guards/rows.tsx:61 own-query',
-      'NOGQL1342 src/guards/rows.tsx:80 own-query',
-      'NOGQL1342 src/guards/Details.tsx:21 own-query',
-      'NOGQL1342 src/guards/rows.tsx:99 own-query',
-      'NOGQL1342 src/guards/rows.tsx:110 compute-before',
+      'TACTIQL1342 src/guards/rows.tsx:26 compute-before',
+      'TACTIQL1342 src/guards/rows.tsx:35 compute-before',
+      'TACTIQL1342 src/guards/rows.tsx:47 own-query',
+      'TACTIQL1342 src/guards/rows.tsx:61 own-query',
+      'TACTIQL1342 src/guards/rows.tsx:80 own-query',
+      'TACTIQL1342 src/guards/Details.tsx:21 own-query',
+      'TACTIQL1342 src/guards/rows.tsx:99 own-query',
+      'TACTIQL1342 src/guards/rows.tsx:110 compute-before',
     ]);
     // `detailed={todo.done}`: where it is passed, and the guard it decides.
     expect(notes[4]).toMatchObject({
@@ -1520,14 +1520,14 @@ describe('a guard the query cannot keep (fixtures/guards)', () => {
     expect(notes[1]).toMatchObject({
       message: expect.stringMatching(/^"isAdmin\(\)" is a call, which the query does not make where it starts, so the query cannot keep it as a condition: what <Details todo=\{todo\} \/> reads \(text, comments\) is fetched for every item of todos whatever it says\. .*\(const ok = isAdmin\(\);\)/),
     });
-    expect(json.diagnostics.filter((diagnostic: { code: string }) => diagnostic.code === 'NOGQL1101')).toEqual([]);
+    expect(json.diagnostics.filter((diagnostic: { code: string }) => diagnostic.code === 'TACTIQL1101')).toEqual([]);
   });
 
   it('check: prints the notes and counts them', async () => {
     const { status, stderr, stdout } = await run('check');
     expect(status).toBe(0);
     expect(stdout + stderr).toContain('0 error(s), 6 warning(s), 8 note(s)');
-    expect(stdout + stderr).toMatch(/rows\.tsx:26:24 - note NOGQL1342: "open" is declared at line 24, after startQuery\(\)/);
+    expect(stdout + stderr).toMatch(/rows\.tsx:26:24 - note TACTIQL1342: "open" is declared at line 24, after startQuery\(\)/);
   });
 
   it('print: lists each guard under the count; why on the read and on the guard', async () => {

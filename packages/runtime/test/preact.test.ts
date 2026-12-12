@@ -13,7 +13,7 @@ import type { OperationArtifact } from '../src/index.ts';
 import { Provider, startMutation, startQuery, startSubscription } from '../src/preact.ts';
 
 // What the compiler turns `const query = startQuery(); query.viewer.name` into.
-const $nogql_ViewerQuery: OperationArtifact = {
+const $tactiql_ViewerQuery: OperationArtifact = {
   kind: 'query',
   name: 'ViewerQuery',
   id: 'viewer',
@@ -21,11 +21,11 @@ const $nogql_ViewerQuery: OperationArtifact = {
 };
 
 function Viewer() {
-  const query = (startQuery as (artifact: OperationArtifact) => { viewer: { name: string } })($nogql_ViewerQuery);
+  const query = (startQuery as (artifact: OperationArtifact) => { viewer: { name: string } })($tactiql_ViewerQuery);
   return h('p', null, `Signed in as ${query.viewer.name}`);
 }
 
-it('renders a compiled startQuery with @nogql/runtime/preact', { timeout: compileLimit(1) }, async () => {
+it('renders a compiled startQuery with @tactiql/runtime/preact', { timeout: compileLimit(1) }, async () => {
   const requests: unknown[] = [];
   const client = new Client({
     url: 'http://localhost/graphql',

@@ -1,33 +1,33 @@
-# Adopting NoGQL
+# Adopting TactiQL
 
 Moving an urql, Graphcache, Apollo Client or Relay app over, one screen at a time.
 
-## Adopting NoGQL in an app that uses urql
+## Adopting TactiQL in an app that uses urql
 
-Move one screen and keep the rest of the app on urql: NoGQL runs on urql, so the screen runs on
+Move one screen and keep the rest of the app on urql: TactiQL runs on urql, so the screen runs on
 the app's own client. In an npm app, use the [source installer](setup.md#setup).
-With a NoGQL checkout at `../NoGQL`, run these commands from the app directory:
+With a TactiQL checkout at `../TactiQL`, run these commands from the app directory:
 
 ```sh
-node ../NoGQL/scripts/install.mjs
-npx --no -- nogql init            # --dry-run first shows what it would do, and writes nothing
+node ../TactiQL/scripts/install.mjs
+npx --no -- tactiql init            # --dry-run first shows what it would do, and writes nothing
 ```
 
 The app keeps its TypeScript (5.x too), its `tsc` and its lint: the compiler runs on `tsrs`,
-which `@nogql/compiler` brings, and what it generates type-checks under 5.x. `nogql init`
-prints every decision it takes. It finds the schema (else `nogql init --schema <url>`
+which `@tactiql/compiler` brings, and what it generates type-checks under 5.x. `tactiql init`
+prints every decision it takes. It finds the schema (else `tactiql init --schema <url>`
 introspects the endpoint; `--header "Authorization: Bearer $TOKEN"` is sent and written
 nowhere), the tsconfig that includes `src/` (a `tsconfig.json` that only references
 `tsconfig.app.json` is followed; a `baseUrl` in it, which TypeScript 7 dropped, the compiler does
-not follow, and init says what to write instead: `paths`), adds `nogql()` to `vite.config.ts` when the edit is
+not follow, and init says what to write instead: `paths`), adds `tactiql()` to `vite.config.ts` when the edit is
 unambiguous and prints the two lines otherwise, adds the generated files to the
 `globalIgnores([...])` of an ESLint config that has one (as create-vite's does; ESLint's default
 settings warn about their `/* eslint-disable */` otherwise) and says to elsewhere, and finds the app's urql `Provider` and
-client: it adds no second client. It writes `nogql.config.ts`, `src/graphql.ts` (and
+client: it adds no second client. It writes `tactiql.config.ts`, `src/graphql.ts` (and
 `graphql.testing.ts`, `graphql.cache.ts` with Graphcache) and `src/QueryRoot.tsx`, nothing
 the app already has, and prints the first component to write, on the schema's first query
-field. Run again, it writes nothing. Once the first screen reads data, `nogql codegen
---snapshot` writes the operations snapshot, `nogql.operations.graphql`, which `nogql codegen`
+field. Run again, it writes nothing. Once the first screen reads data, `tactiql codegen
+--snapshot` writes the operations snapshot, `tactiql.operations.graphql`, which `tactiql codegen`
 and the Vite plugin keep from then on; commit it, and a pull request shows what a change
 costs ([What a change costs](costs.md#what-a-change-costs)).
 
@@ -52,7 +52,7 @@ export function BookDetails({ id }: { id: string }) {
 ```
 
 ```tsx fragment
-// After: src/BookDetails.tsx on NoGQL, rendered inside <QueryRoot> under the same Provider
+// After: src/BookDetails.tsx on TactiQL, rendered inside <QueryRoot> under the same Provider
 import { startQuery } from './graphql';
 
 export function BookDetails({ id }: { id: string }) {
@@ -65,28 +65,28 @@ export function BookDetails({ id }: { id: string }) {
 
 - **Shared**: the client of the `Provider` above the screen, so its exchanges (an auth
   exchange, retries, persisted queries if the app has them) and its cache. With Graphcache,
-  what the urql screens fetched answers the NoGQL query without a request when it has every
+  what the urql screens fetched answers the TactiQL query without a request when it has every
   field, and the other way round; spread the generated `graphcache` into the app's
   `cacheExchange({ ...graphcache, ...yours })` so both key the same types, and add
-  `afterCacheExchange()` from `@nogql/runtime` right after it, so nogql sees what Graphcache
+  `afterCacheExchange()` from `@tactiql/runtime` right after it, so tactiql sees what Graphcache
   forwards ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)); without it, a
-  NoGQL screen whose query Graphcache asks again and then drops (an answer moved what it reads
+  TactiQL screen whose query Graphcache asks again and then drops (an answer moved what it reads
   to objects the cache lacks) shows its loading state for good in production, and the line that
   fixes it is `exchanges: [cacheExchange({ ...graphcache, ...yours }), afterCacheExchange(), fetchExchange]`.
   With urql's document
   cache each query is its own document, as two `useQuery` documents are.
-- **A mutation written with `useMutation`, and NoGQL queries**: the document cache asks again
-  every query whose result has the type the mutation returns, the NoGQL ones too; Graphcache
-  applies the result and the app's `updates`, and NoGQL queries read the cache as `useQuery`
-  does. **A NoGQL mutation, and `useQuery` screens**: the same, the other way round; under the
-  document cache NoGQL also refetches its own queries that can hold the type in a list
+- **A mutation written with `useMutation`, and TactiQL queries**: the document cache asks again
+  every query whose result has the type the mutation returns, the TactiQL ones too; Graphcache
+  applies the result and the app's `updates`, and TactiQL queries read the cache as `useQuery`
+  does. **A TactiQL mutation, and `useQuery` screens**: the same, the other way round; under the
+  document cache TactiQL also refetches its own queries that can hold the type in a list
   ([Coming from urql and Graphcache](#coming-from-urql-and-graphcache)).
-- **Going back**: delete the component (and `QueryRoot`, `nogql.config.ts`, the generated
-  files and the `nogql()` line); nothing else of the app was changed.
+- **Going back**: delete the component (and `QueryRoot`, `tactiql.config.ts`, the generated
+  files and the `tactiql()` line); nothing else of the app was changed.
 
 ## Coming from urql and Graphcache
 
-nogql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
+tactiql runs on urql: the `Client`, its exchanges and `Provider` are yours. What changes is
 how the cache learns about a mutation.
 
 - **Instead of `cache.invalidate` and `updates`**: what follows is urql's document cache
@@ -94,7 +94,7 @@ how the cache learns about a mutation.
   can contain, so a mutation that returns a `Todo` refetches every query and loaded page
   that can contain one in a list, also a list that was empty; a mounted query that only
   holds that `Todo` by key, with every field it reads in the result, is patched instead
-  ([the cache](mutations.md#the-cache)). `nogql print` lists each operation's
+  ([the cache](mutations.md#the-cache)). `tactiql print` lists each operation's
   `# typenames`. A mutation that returns a scalar (`deleteTodo: Boolean`) names what it
   changed: `{ remove: todo }`, or `{ refetch: ['Todo'] }`; `refetch: false` sends
   nothing more. For anything else, `refetch(query)` where the query starts, and
@@ -111,9 +111,9 @@ how the cache learns about a mutation.
   no longer hold what it asked for. Use `startPages()` on a field without
   `relayPagination()`, and drop that field's resolver when moving a feed over.
 - **A request already on its way**: urql sends no query of a query and variables it has on
-  its way; whoever asks again gets that request's answer. nogql keeps that, except where the
+  its way; whoever asks again gets that request's answer. tactiql keeps that, except where the
   answer would predate a mutation: a mutation's refetch is sent also while a request from
-  before it is on its way (urql 6.0.4 would drop it: nogql asks urql for the key once with
+  before it is on its way (urql 6.0.4 would drop it: tactiql asks urql for the key once with
   `cache-first`, which lets go of it, and then sends the `network-only` ask), and
   `refetch(query)` and `api.fetch()` take a request on its way only when it was sent after this
   client's last mutation. Requests on their way are told apart one by one: an older answer
@@ -122,7 +122,7 @@ how the cache learns about a mutation.
 - **A screen that mounts as a mutation's result comes in**: urql's hooks subscribe in an
   effect after the screen's render commits, and a result that lands in between finds no
   reader of the screen's query: urql's document cache lets go of that query's result and
-  asks nothing. nogql counts the screen as mounted from its commit, so the outcome does not
+  asks nothing. tactiql counts the screen as mounted from its commit, so the outcome does not
   depend on when the result lands: a query the refetch rule (or `refetch: false`) leaves
   alone keeps what the screen shows, and one the rule asks again is sent once, for the
   mutation (the request log's reason `mutation`), not as a new `mount`. Keeping it takes
@@ -144,12 +144,12 @@ how the cache learns about a mutation.
 - **Interfaces and unions**: the generated `graphql.cache.ts` gives Graphcache their
   `possibleTypes`, so it matches fragments on them without guessing ("Heuristic Fragment
   Matching"). With `graphcache: 'schema'` it has the whole schema, and also answers a query
-  it has only in part (a nullable field it lacks is `null`); nogql shows that only to a
+  it has only in part (a nullable field it lacks is `null`); tactiql shows that only to a
   query with `partial: true` (see [The cache](mutations.md#the-cache)).
 - **A query sent while a mutation runs**: Graphcache (9.0.3) answers it with `null` data
   and no error when the response comes after the mutation's, the mutation returns an
   object and the cache has the same field with other arguments; it keeps nothing of the
-  response and does not ask again. nogql shows such an answer as loading, not as a
+  response and does not ask again. tactiql shows such an answer as loading, not as a
   failure, and asks the network once more when no mutation runs (reason `stale`, cause
   `empty`); an answer to that request without data fails. A mutation the app sends with
   `client.mutation` counts as running too, until its result or until the app lets go of it.
@@ -157,27 +157,27 @@ how the cache learns about a mutation.
   query reads to an object whose fields the cache lacks, Graphcache (9.0.3) asks the query
   again by itself, and in the pass of a query's answer it drops that ask when the read
   misses: nothing is sent, and urql has already handed the last result out again as stale,
-  so its readers would wait for good. nogql sees what the cache forwards through an exchange
+  so its readers would wait for good. tactiql sees what the cache forwards through an exchange
   of its own right after the cache, `afterCacheExchange()` (`connect(options)` puts it there
   by itself; a client you make takes one line, below). When the cache asks a query again,
   someone reads it, and by the end of that dispatch the ask has no result, the exchange did
-  not see the cache forward it and nothing of its key is on its way, nogql asks the query
+  not see the cache forward it and nothing of its key is on its way, tactiql asks the query
   once, `network-only` (reason `stale`, cause `dropped`; the log marks the cache's ask
   `cancelled`, "the cache sent nothing: asked as #n"). Every such drop is asked, also a
   second one minutes later and one after an ask that failed, with two exceptions: not while a
   mutation is on its way (the cache sends what its optimistic data held back once it
   settles), and not for two queries whose answers undo each other's data (the drop comes in
-  the dispatch caused by the answer nogql asked for, of a query whose own last answer came
+  the dispatch caused by the answer tactiql asked for, of a query whose own last answer came
   from such an ask too): development names the loop, the log marks the ask `cancelled`
   ("not asked, two queries undo each other's data"), and the readers keep what they show.
-  `context.fetchOptions` stays yours: nogql neither reads nor replaces it. The same exchange,
+  `context.fetchOptions` stays yours: tactiql neither reads nor replaces it. The same exchange,
   with either cache, drops a network answer whose request was sent before the request of an
   answer it passed already for the same query and variables, before the cache stores it: a
   slow refresh from before a mutation that answers after the mutation's refetch did never
   replaces it, on screen or in the cache (the request log's outcome `superseded`).
 
   ```ts fragment
-  import { afterCacheExchange } from '@nogql/runtime';
+  import { afterCacheExchange } from '@tactiql/runtime';
 
   exchanges: [cacheExchange({ ...graphcache, updates }), afterCacheExchange(), fetchExchange],
   ```
@@ -187,28 +187,28 @@ how the cache learns about a mutation.
   the cache wherever it is in your list, by what it does (urql's `cacheExchange`, or the
   exchange that forwards a query marked as a miss of its cache, as Graphcache does), not by
   where it is. Listed above the cache, the exchange sees its own query come back from the
-  cache: development says the line once, and nogql leaves the exchange out on that client
-  (above the cache it would drop what the cache has stored already). Without it nogql cannot
+  cache: development says the line once, and tactiql leaves the exchange out on that client
+  (above the cache it would drop what the cache has stored already). Without it tactiql cannot
   see what the cache forwards and asks nothing (the readers wait, as on urql alone), nor tell
   which request an answer is for: the user can see data from before a mutation. In
   development it says which line to add, once, when a reader still waits on such an ask a
-  few seconds later or when such an answer comes. `nogql init` writes the line into a client it makes, and names the file
+  few seconds later or when such an answer comes. `tactiql init` writes the line into a client it makes, and names the file
   of a Graphcache client of yours that lacks it.
 
 ## Coming from Apollo Client
 
-NoGQL runs on urql, not on Apollo Client. A screen you move over runs on a urql client of its
+TactiQL runs on urql, not on Apollo Client. A screen you move over runs on a urql client of its
 own, next to the app's `ApolloClient`, and the rest of the app stays on Apollo. Move one screen
-at a time. Install and run `nogql init` as in [Adopting NoGQL in an app that uses
-urql](#adopting-nogql-in-an-app-that-uses-urql): the installer adds the urql packages, and
+at a time. Install and run `tactiql init` as in [Adopting TactiQL in an app that uses
+urql](#adopting-tactiql-in-an-app-that-uses-urql): the installer adds the urql packages, and
 init writes the config, the generated module and `src/QueryRoot.tsx`. It finds no urql
 client, so add one with `connect()` and render its `Provider` inside Apollo's:
 
 ```ts
-// src/nogql.ts
+// src/tactiql.ts
 import { connect } from './graphql';
 
-/** The client of the NoGQL screens: its own cache, beside Apollo's. */
+/** The client of the TactiQL screens: its own cache, beside Apollo's. */
 export const api = connect({
   url: '/graphql',
   // What the app's Apollo `setContext` link adds, read again for each request.
@@ -219,8 +219,8 @@ export const api = connect({
 ```tsx fragment
 // src/main.tsx
 import { ApolloProvider } from '@apollo/client';
-import { Provider } from '@nogql/runtime/react';
-import { api } from './nogql';
+import { Provider } from '@tactiql/runtime/react';
+import { api } from './tactiql';
 
 root.render(
   <ApolloProvider client={apolloClient}>
@@ -252,7 +252,7 @@ export function TodoDetails({ id }: { id: string }) {
 
 ```tsx
 // src/TodoDetails.tsx
-// After: on NoGQL, rendered inside <QueryRoot>
+// After: on TactiQL, rendered inside <QueryRoot>
 import { startQuery } from './graphql';
 
 export function TodoDetails({ id }: { id: string }) {
@@ -266,34 +266,34 @@ export function TodoDetails({ id }: { id: string }) {
 Loading and errors move to `<QueryRoot>`, a `QueryBoundary` (Suspense and an error boundary in
 one), as with Apollo's `useSuspenseQuery`.
 
-- **Two caches**: neither client sees the other's requests or mutations. A NoGQL screen's
+- **Two caches**: neither client sees the other's requests or mutations. A TactiQL screen's
   first load sends a request even when Apollo already has the data, and the other way round.
   Move the screens that show the same objects together, a route at a time.
-- **An Apollo mutation, NoGQL screens**: hand its result to the NoGQL client with
-  `api.accept(result)`. Every NoGQL query that shows an object of the result (found by
+- **An Apollo mutation, TactiQL screens**: hand its result to the TactiQL client with
+  `api.accept(result)`. Every TactiQL query that shows an object of the result (found by
   `__typename`, which Apollo adds, and `id`) shows its new fields; `{ refetch: ['Todo'] }`
-  also asks again the NoGQL queries that can hold a `Todo` in a list, for an object added or
-  removed. Without that, NoGQL screens show what they had until they fetch again.
-- **A NoGQL mutation, Apollo screens**: Apollo learns nothing of it. Ask Apollo's queries
+  also asks again the TactiQL queries that can hold a `Todo` in a list, for an object added or
+  removed. Without that, TactiQL screens show what they had until they fetch again.
+- **A TactiQL mutation, Apollo screens**: Apollo learns nothing of it. Ask Apollo's queries
   that show what it changed again, `apolloClient.refetchQueries({ include: ['TodoList'] })`,
   or write its result into Apollo's cache with `cache.writeFragment` (it has `__typename` and
   the key fields).
 
   ```tsx fragment
-  // An Apollo mutation: the NoGQL screens show its result.
+  // An Apollo mutation: the TactiQL screens show its result.
   const [toggle] = useMutation(ToggleTodo, { onCompleted: (data) => api.accept(data.toggleTodo) });
 
-  // A NoGQL mutation: the Apollo screens ask again.
+  // A TactiQL mutation: the Apollo screens ask again.
   await mutation.toggleTodo({ id });
   await apolloClient.refetchQueries({ include: ['TodoList'] });
   ```
 
-- **Links**: the NoGQL client does not go through Apollo's link chain. Its counterparts are
+- **Links**: the TactiQL client does not go through Apollo's link chain. Its counterparts are
   urql's client options and exchanges: `setContext` is `fetchOptions` (a function is called
   for each request), `RetryLink` is `@urql/exchange-retry`, a token refresh is
   `@urql/exchange-auth`, and `onError` is a `mapExchange({ onError })`. Pass exchanges as
   `connect({ exchanges: [cacheExchange, retryExchange(options), fetchExchange] })`;
-  `connect()` adds nogql's own after the cache. `BatchHttpLink` has none: a screen's reads are
+  `connect()` adds tactiql's own after the cache. `BatchHttpLink` has none: a screen's reads are
   one query already. Subscriptions need urql's `subscriptionExchange`.
 - **The cache**: `connect()` gives the client urql's document cache, not a normalized one
   like Apollo's `InMemoryCache`. A mutation that returns a `Todo` patches the mounted
@@ -302,11 +302,11 @@ one), as with Apollo's `useSuspenseQuery`.
   from urql and Graphcache](#coming-from-urql-and-graphcache)): `typePolicies` with
   `keyFields` become the config's `keyFields` and `keys`, and the generated `graphql.cache.ts`
   gives Graphcache the `possibleTypes`.
-- **Going back**: delete the component; once no screen uses NoGQL, delete `src/nogql.ts`, the
-  `Provider` and the files `nogql init` wrote. Once no screen uses Apollo, delete
+- **Going back**: delete the component; once no screen uses TactiQL, delete `src/tactiql.ts`, the
+  `Provider` and the files `tactiql init` wrote. Once no screen uses Apollo, delete
   `ApolloProvider` and its client.
 
-| Apollo Client | nogql |
+| Apollo Client | tactiql |
 | --- | --- |
 | `useQuery`, `useSuspenseQuery` | `startQuery()`, then read fields off it; loading and errors go to a `QueryBoundary` |
 | Fragments colocated with `gql`, `useFragment` | A parameter or prop typed `Todo`: what the function reads is its fragment |
@@ -332,10 +332,10 @@ one), as with Apollo's `useSuspenseQuery`.
 ## Coming from Relay
 
 The concepts carry over; most of the API is the code you already write. Relay's
-compiler reads GraphQL in your components; nogql's reads your components and writes the
+compiler reads GraphQL in your components; tactiql's reads your components and writes the
 GraphQL.
 
-| Relay | nogql |
+| Relay | tactiql |
 | --- | --- |
 | `useFragment(graphql\`fragment … on Issue\`, ref)` | A parameter or prop typed `Issue`: what the function reads is its fragment |
 | `useLazyLoadQuery` | `startQuery()`, then read fields off it |
@@ -357,7 +357,7 @@ GraphQL.
 | Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`), and the app's own state (a selection, drafts, objects not saved yet) lives in React state, a context or a signal, keyed by the data's ids ([Client state](mutations.md#client-state)) |
 | `@defer` / `@stream` | `@defer`: `<Later>` around the components that may come later ([A slow part of a page](later.md#a-slow-part-of-a-page)); `@stream`: none, a list that arrives in pieces is a feed ([A part that may come later](later.md#a-part-that-may-come-later)) |
 | Persisted queries | `persisted: true` ([Persisted operations](setup.md#persisted-operations)) |
-| `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@nogql/runtime/testing` ([Testing](testing.md#testing)) |
+| `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@tactiql/runtime/testing` ([Testing](testing.md#testing)) |
 
 ---
 

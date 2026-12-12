@@ -1,5 +1,5 @@
 import { signal, type ReadonlySignal } from '@preact/signals';
-import { mock } from '@nogql/runtime/testing';
+import { mock } from '@tactiql/runtime/testing';
 import type { Todo } from './graphql';
 
 /** What a component that takes the signal of a live query's data (`todo.data`) reads. */

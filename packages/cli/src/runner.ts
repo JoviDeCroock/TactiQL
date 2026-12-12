@@ -2,9 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 /**
- * How to run the project's installed `nogql` with its package manager, in a form that never downloads
- * a package: the unscoped npm name `nogql` belongs to an unrelated package, so plain `npx nogql` where
- * `@nogql/cli` is not installed would fetch and run it. `npx --no --` refuses ("npx canceled due to
+ * How to run the project's installed `tactiql` with its package manager, in a form that never downloads
+ * a package: the unscoped npm name `tactiql` belongs to an unrelated package, so plain `npx tactiql` where
+ * `@tactiql/cli` is not installed would fetch and run it. `npx --no --` refuses ("npx canceled due to
  * missing packages"), as `pnpm exec`, `yarn` and `bunx --no-install` do. Found from the `packageManager`
  * field or the lockfile of the directory or one above it; npm's form otherwise.
  */
@@ -32,12 +32,12 @@ function packageManagerField(file: string): string | undefined {
 function formOf(manager: string): string {
   switch (manager) {
     case 'pnpm':
-      return 'pnpm exec nogql';
+      return 'pnpm exec tactiql';
     case 'yarn':
-      return 'yarn nogql';
+      return 'yarn tactiql';
     case 'bun':
-      return 'bunx --no-install nogql';
+      return 'bunx --no-install tactiql';
     default:
-      return 'npx --no -- nogql';
+      return 'npx --no -- tactiql';
   }
 }

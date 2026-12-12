@@ -1,12 +1,12 @@
 /**
  * The shapes in which a Next.js app (the app router) runs a project's code on the server, one
- * route (or module) per shape, each with a hook in it: whether NOGQL1185 reports the hook, and
+ * route (or module) per shape, each with a hook in it: whether TACTIQL1185 reports the hook, and
  * what `next dev` (Next.js 16.5, Turbopack) does with it at request time. Written into a copy
  * of the `rsc` fixture by `server-shapes.test.ts`; the cases started from a QA probe that
  * compared the two (`c01` ... `c45` are its numbers).
  *
- * `flagged`: where NOGQL1185 must be, as `file:line` under `src/` (empty: nowhere in the case).
- * `runtime`: what `next dev` did, with NOGQL1185 off, when the route was requested (the
+ * `flagged`: where TACTIQL1185 must be, as `file:line` under `src/` (empty: nowhere in the case).
+ * `runtime`: what `next dev` did, with TACTIQL1185 off, when the route was requested (the
  * action invoked by its id, the intercepting route by a client navigation's request, the
  * proxy and instrumentation on any request): `error` is the runtime's own error on the
  * server ("startQuery() runs in a client component, and this is a server component");

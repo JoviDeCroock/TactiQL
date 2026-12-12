@@ -19,10 +19,10 @@ const { values, positionals } = parseArgs({
   options: { features: { type: 'string', default: '40' }, backend: { type: 'string' } },
 });
 const generated = positionals[0] === undefined;
-const root = generated ? mkdtempSync(join(tmpdir(), 'nogql-wide-')) : resolve(positionals[0]!);
+const root = generated ? mkdtempSync(join(tmpdir(), 'tactiql-wide-')) : resolve(positionals[0]!);
 try {
   if (generated) generate(root, Number(values.features));
-  const configured = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.js', 'nogql.config.mjs', 'nogql.config.json'].some((name) => existsSync(join(root, name)));
+  const configured = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.js', 'tactiql.config.mjs', 'tactiql.config.json'].some((name) => existsSync(join(root, name)));
   const backend = values.backend as BackendName | undefined;
   const session = new BuildSession(configured ? {} : { config: { root, schema: 'schema.graphql', ...(backend ? { backend } : {}) } });
   await session.start(root, { serve: true, production: false });

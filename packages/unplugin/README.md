@@ -1,9 +1,9 @@
-# @nogql/unplugin
+# @tactiql/unplugin
 
-The compiler for esbuild, Rollup, Rolldown, webpack and Rspack: `@nogql/unplugin/esbuild`, `/rollup`, `/rolldown`, `/webpack`, `/rspack`.
+The compiler for esbuild, Rollup, Rolldown, webpack and Rspack: `@tactiql/unplugin/esbuild`, `/rollup`, `/rolldown`, `/webpack`, `/rspack`.
 
 ```sh
-npm install -D @nogql/unplugin
+npm install -D @tactiql/unplugin
 ```
 
-The documentation is the [NoGQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).
+The documentation is the [TactiQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).

@@ -16,7 +16,7 @@ const requests: [operation: string, variables: Record<string, unknown>][] = [
   ['LocationPageQuery', { id: '3' }],
 ];
 
-const printed = JSON.parse(execFileSync('pnpm', ['exec', 'nogql', 'print', '--json'], { encoding: 'utf8' })) as {
+const printed = JSON.parse(execFileSync('pnpm', ['exec', 'tactiql', 'print', '--json'], { encoding: 'utf8' })) as {
   operations: { name: string; document?: string }[];
 };
 const documents = new Map(printed.operations.map((operation) => [operation.name, operation.document]));
@@ -24,7 +24,7 @@ const documents = new Map(printed.operations.map((operation) => [operation.name,
 const recordings: Recordings = {};
 for (const [operation, variables] of requests) {
   const query = documents.get(operation);
-  if (!query) throw new Error(`nogql print has no operation ${operation}`);
+  if (!query) throw new Error(`tactiql print has no operation ${operation}`);
   const response = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'user-agent': 'graphql-client' },

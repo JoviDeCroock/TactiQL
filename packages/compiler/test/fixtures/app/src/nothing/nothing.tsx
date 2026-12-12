@@ -1,6 +1,6 @@
 import { startQuery, type User } from '../graphql';
 
-// NOGQL1175: nothing is read, nothing is handed on.
+// TACTIQL1175: nothing is read, nothing is handed on.
 export function Empty() {
   startQuery();
   return <p>Hello</p>;

@@ -1,5 +1,5 @@
 /**
- * An optimistic patch of a list field of one object (NOGQL1074 otherwise): written from
+ * An optimistic patch of a list field of one object (TACTIQL1074 otherwise): written from
  * the list itself, removing some of its objects or putting them in another order, it is a
  * list of references to objects already on screen, which each query shows from its own
  * items; a list with an object that is not in it is an insert, and the help writes it out.
@@ -60,13 +60,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a patch that writes a list o
   let root: string;
   let diagnostics: Diagnostic[];
   beforeAll(async () => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-list-patches-')));
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-list-patches-')));
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'schema.graphql'), SDL);
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
       compilerOptions: {
         target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-        paths: { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')] },
+        paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
       },
       include: ['src'],
     }));
@@ -91,7 +91,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a patch that writes a list o
   });
 
   it('reports any other list of objects, with help naming references and inserts', () => {
-    expect(lines()).toEqual(['12 NOGQL1074', '13 NOGQL1074', '14 NOGQL1074']);
+    expect(lines()).toEqual(['12 TACTIQL1074', '13 TACTIQL1074', '14 TACTIQL1074']);
     const [added] = diagnostics;
     expect(added!.message).toContain('insert: { into: todo.labels, value: { id: temporaryId(), ... } }');
     expect(added!.message).toContain('todo.labels.filter((label) => ...)');

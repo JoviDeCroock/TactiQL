@@ -71,7 +71,7 @@ describe('stripped documents', () => {
     try {
       process.env.NODE_ENV = 'development';
       expect(() => toDocument(artifact)).toThrow(
-        'nogql: ViewerQuery was compiled without its document (persisted.stripDocuments), which only works where NODE_ENV is ' +
+        'tactiql: ViewerQuery was compiled without its document (persisted.stripDocuments), which only works where NODE_ENV is ' +
           '"production", and NODE_ENV is "development" here. Run it with NODE_ENV=production, or build it without stripDocuments ' +
           "(stripDocuments: 'production' strips production builds only).",
       );

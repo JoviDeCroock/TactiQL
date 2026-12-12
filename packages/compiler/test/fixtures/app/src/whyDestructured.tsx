@@ -1,6 +1,6 @@
 import { startQuery } from './graphql';
 
-// Structurally typed parameters read by destructuring: `nogql why` on each binding
+// Structurally typed parameters read by destructuring: `tactiql why` on each binding
 // leads to the call sites that select the field.
 function Row({ name }: { name: string }) {
   return <b>{name}</b>;

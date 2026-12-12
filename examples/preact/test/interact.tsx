@@ -1,7 +1,7 @@
 // Runs the app in a DOM and toggles a todo while the server's answer is held back: the
 // end-to-end test builds this with the Vite plugin and runs it with happy-dom's window
 // installed as the global one.
-import { Provider } from '@nogql/runtime/preact';
+import { Provider } from '@tactiql/runtime/preact';
 import { render } from 'preact';
 import { App } from '../src/App';
 import { createClient } from '../src/client';

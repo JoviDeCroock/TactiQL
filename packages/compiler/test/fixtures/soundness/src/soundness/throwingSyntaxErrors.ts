@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 
 // The unsound neighbours of throwingSyntax.ts: each value can throw where the query
-// starts, and nothing keeps it from running there. Each is NOGQL1015.
+// starts, and nothing keeps it from running there. Each is TACTIQL1015.
 declare function assertPositive(value: unknown): asserts value;
 
 function check(n: bigint) {

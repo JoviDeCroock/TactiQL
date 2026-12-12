@@ -4,7 +4,7 @@ import { Locale } from '../providers/providers';
 import { French, FrenchHeader } from './french';
 
 // Inside the provider of the data, a provider of Locale further down around the reader of
-// that data: NOGQL1137 for each.
+// that data: TACTIQL1137 for each.
 
 // Two components between the inner provider and the reader.
 const Twice = createContext<Todo | null>(null);

@@ -1,7 +1,7 @@
 /**
  * Test modules never widen a document: what the app fetches is what the app reads. A
  * test's reads of an operation an app module contributes to are checked against what
- * the app selects (NOGQL1320 for one the app does not fetch) and add nothing; an
+ * the app selects (TACTIQL1320 for one the app does not fetch) and add nothing; an
  * operation only tests start compiles as before and is marked `test`, outside the
  * persisted manifest. `tests: []` turns the rule off.
  */
@@ -10,11 +10,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isTestModule, TEST_GLOBS } from '../src/config.ts';
-import { Compiler, loadConfig, registry, resolveConfig, why, writeSchemaModule, type BackendName, type NogqlConfig } from '../src/index.ts';
+import { Compiler, loadConfig, registry, resolveConfig, why, writeSchemaModule, type BackendName, type TactiqlConfig } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
-/** Inside the package, so that the generated module resolves `@nogql/runtime` and reads are typed. */
+/** Inside the package, so that the generated module resolves `@tactiql/runtime` and reads are typed. */
 const scratch = join(here, '.scratch');
 const examples = join(here, '..', '..', '..', 'examples');
 
@@ -88,8 +88,8 @@ export async function run() {
 }
 `;
 
-/** NOGQL1320's recipes, as an agent applies them: `before` and `after` where they stand in a test and in the app. */
-const recipe = (id: string) => registry.NOGQL1320!.recipes.find((each) => each.id === id)!;
+/** TACTIQL1320's recipes, as an agent applies them: `before` and `after` where they stand in a test and in the app. */
+const recipe = (id: string) => registry.TACTIQL1320!.recipes.find((each) => each.id === id)!;
 const RECIPE_APP = (body: string) => `import { startQuery, defineQuery } from './graphql';
 export const todoById = defineQuery((query, id: string) => query.todo({ id }));
 export function TodoPage({ id }: { id: string }) {
@@ -113,7 +113,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  const create = async (files: Record<string, string>, config: Partial<NogqlConfig> = {}) => {
+  const create = async (files: Record<string, string>, config: Partial<TactiqlConfig> = {}) => {
     mkdirSync(scratch, { recursive: true });
     const root = realpathSync(mkdtempSync(join(scratch, 'tests-')));
     roots.push(root);
@@ -133,7 +133,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
 
   const byName = (result: ReturnType<Compiler['check']>) =>
     Object.fromEntries(result.operations.map((operation) => [operation.name, operation]));
-  const errors = (result: ReturnType<Compiler['check']>, code = 'NOGQL1320') =>
+  const errors = (result: ReturnType<Compiler['check']>, code = 'TACTIQL1320') =>
     result.diagnostics.filter((diagnostic) => diagnostic.code === code);
   /** `why` at the first occurrence of a text in a module: each operation's test note. */
   const whyAt = (compiler: Compiler, file: string, text: string) => {
@@ -162,7 +162,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
     }
   });
 
-  it('a test reading what the app does not is NOGQL1320 at the read, and the document does not gain it', async () => {
+  it('a test reading what the app does not is TACTIQL1320 at the read, and the document does not gain it', async () => {
     const app = await create(APP);
     const { root, compiler } = await create({ ...APP, 'page.test.tsx': MORE });
     try {
@@ -194,7 +194,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
     }
   });
 
-  it("NOGQL1320's recipes, applied, leave nothing to report and fetch what the test reads", async () => {
+  it("TACTIQL1320's recipes, applied, leave nothing to report and fetch what the test reads", async () => {
     const query = recipe('query-in-test');
     const app = recipe('read-in-app');
     const before = await create({ 'TodoPage.tsx': RECIPE_APP(app.before), 'TodoPage.test.ts': RECIPE_TEST(query.before) });
@@ -271,13 +271,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
  * Every example's persisted manifest is the one its app modules make: emptying its test
  * modules (whatever they read) changes no id.
  */
-describe.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))('examples/%s', (example) => {
+describe.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('examples/%s', (example) => {
   it('has the same manifest with and without its test modules', async () => {
     const compiler = await Compiler.create(await loadConfig(join(examples, example)));
     try {
       const withTests = compiler.check();
       const tests = compiler.sourceFiles().filter((file) => compiler.testOnly(file));
-      expect(withTests.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1320')).toEqual([]);
+      expect(withTests.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1320')).toEqual([]);
       compiler.update({ overlay: Object.fromEntries(tests.map((file) => [file, 'export {};\n'])) });
       const without = compiler.check();
       expect(without.manifest).toEqual(withTests.manifest);

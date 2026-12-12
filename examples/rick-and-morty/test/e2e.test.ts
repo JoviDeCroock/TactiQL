@@ -2,13 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import nogql from '@nogql/vite-plugin';
+import tactiql from '@tactiql/vite-plugin';
 import preact from '@preact/preset-vite';
 import { build } from 'vite';
 import { afterAll, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = join(root, 'node_modules', '.nogql-e2e');
+const outDir = join(root, 'node_modules', '.tactiql-e2e');
 
 afterAll(() => rmSync(outDir, { recursive: true, force: true }));
 
@@ -25,7 +25,7 @@ async function interact(): Promise<Record<string, any>> {
     mode: 'development',
     configFile: false,
     logLevel: 'silent',
-    plugins: [nogql({ verify: true }), preact()],
+    plugins: [tactiql({ verify: true }), preact()],
     // The runtime (a workspace package) is bundled with the @preact/signals-core it imports: so is
     // @preact/signals, so that components and the live queries share one copy and see each other's reads.
     ssr: { noExternal: ['@preact/signals'] },

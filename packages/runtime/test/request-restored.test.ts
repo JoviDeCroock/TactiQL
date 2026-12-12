@@ -7,7 +7,7 @@
  *
  * `ssrExchange` asks again once per key, for the first operation that reaches it: for a
  * component that is the read of a render that suspends and starts over, and urql lets go of
- * that request when the render's operation ends. nogql then asks once more, for the reader
+ * that request when the render's operation ends. tactiql then asks once more, for the reader
  * that subscribes next (never for its own `cache-only` read), and the log says the same.
  */
 import { Window } from 'happy-dom';
