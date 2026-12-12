@@ -566,6 +566,17 @@ export class Compiler implements AnalysisHost {
   private filesInSnapshot: readonly string[] | undefined;
   /** Module names by base name (see `moduleNameFor`), of the program. */
   private moduleNames: Map<string, Map<string, string>> | undefined;
+  /**
+   * The modules that name each other (`namingFiles`), of the program, listed once: by base name
+   * (`baseNameKey`), and by their path in lower case. A name is asked for every module of the
+   * project, often more than once per compile: each answer is a lookup here, not a pass over
+   * the program's files.
+   */
+  private naming: { byKey: Map<string, string[]>; spelled: Map<string, string> } | undefined;
+  /** The base name of each file asked (`baseNameKey`), of the program. */
+  private readonly baseNameKeys = new Map<string, string>();
+  /** Names of files that are not among the modules naming each other (see `moduleNameFor`), of the program. */
+  private readonly strangerNames = new Map<string, string>();
   /** Directories asked whether they hold a package.json (see `isPackage`), of the program. */
   private readonly packageDirs = new Map<string, boolean>();
   /** Directories asked whether they are in one of NoGQL's own packages (see `inNogqlPackage`). */
@@ -755,6 +766,9 @@ export class Compiler implements AnalysisHost {
     forgetWalks(this);
     this.filesInSnapshot = undefined;
     this.moduleNames = undefined;
+    this.naming = undefined;
+    this.baseNameKeys.clear();
+    this.strangerNames.clear();
     this.packageDirs.clear();
     this.nogqlDirs.clear();
     this.checker = project.checker;
@@ -1541,26 +1555,47 @@ export class Compiler implements AnalysisHost {
   /** The name a module's operations and fragments start with (see `moduleNamesFor`). */
   moduleNameFor(file: string): string {
     const key = this.baseNameKey(file);
-    const lower = file.toLowerCase();
+    const naming = this.namingIndex();
     let names = this.moduleNames?.get(key);
     if (!names) {
       this.moduleNames ??= new Map();
-      names = moduleNamesFor(this.namingFiles().filter((other) => this.baseNameKey(other) === key), this.config.root, this.isPackage);
+      names = moduleNamesFor(naming.byKey.get(key) ?? [], this.config.root, this.isPackage);
       this.moduleNames.set(key, names);
     }
     // A path spelled otherwise than the program's (an importer's spelling, on a file system that ignores case) is that file.
-    const spelled = names.has(file) ? file : this.namingFiles().find((other) => other.toLowerCase() === lower);
+    const spelled = names.has(file) ? file : naming.spelled.get(file.toLowerCase());
     if (spelled !== undefined) return names.get(spelled) ?? moduleNameOf(file);
     // A file that is not one of the modules naming each other (one of NoGQL's own packages, or not
     // in the program yet) is named among them, but never changes their names: those are cached.
-    return moduleNamesFor([...names.keys(), file], this.config.root, this.isPackage).get(file) ?? moduleNameOf(file);
+    let name = this.strangerNames.get(file);
+    if (name === undefined) {
+      name = moduleNamesFor([...names.keys(), file], this.config.root, this.isPackage).get(file) ?? moduleNameOf(file);
+      this.strangerNames.set(file, name);
+    }
+    return name;
   }
 
   /** The program's other modules of a file's base name: what may have given its module's name a directory. */
   namesakesOf(file: string): string[] {
-    const key = this.baseNameKey(file);
     const lower = file.toLowerCase();
-    return this.namingFiles().filter((other) => other.toLowerCase() !== lower && this.baseNameKey(other) === key);
+    return (this.namingIndex().byKey.get(this.baseNameKey(file)) ?? []).filter((other) => other.toLowerCase() !== lower);
+  }
+
+  /** The modules naming each other, by base name and by lower-case path (see `naming`). */
+  private namingIndex(): { byKey: Map<string, string[]>; spelled: Map<string, string> } {
+    if (this.naming) return this.naming;
+    const byKey = new Map<string, string[]>();
+    const spelled = new Map<string, string>();
+    for (const file of this.namingFiles()) {
+      const key = this.baseNameKey(file);
+      const group = byKey.get(key);
+      if (group) group.push(file);
+      else byKey.set(key, [file]);
+      const lower = file.toLowerCase();
+      // Two files whose paths differ only by case: the first, as the program lists them.
+      if (!spelled.has(lower)) spelled.set(lower, file);
+    }
+    return this.naming = { byKey, spelled };
   }
 
   /**
@@ -1596,7 +1631,9 @@ export class Compiler implements AnalysisHost {
 
   /** What groups modules that may need their directories in their names: the base name, in any case (see `moduleParts`). */
   baseNameKey(file: string): string {
-    return moduleParts(file, this.config.root, this.isPackage).base.toLowerCase();
+    let key = this.baseNameKeys.get(file);
+    if (key === undefined) this.baseNameKeys.set(file, key = moduleParts(file, this.config.root, this.isPackage).base.toLowerCase());
+    return key;
   }
 
   /** Whether a directory holds a package.json (whose `src` a module name skips), asked once per program. */

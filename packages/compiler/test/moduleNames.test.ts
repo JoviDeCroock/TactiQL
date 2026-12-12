@@ -2,9 +2,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { moduleNamesFor } from '../src/analyze.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
 
 const root = '/app';
 const names = (files: string[], packages: string[] = []) => {
@@ -148,4 +149,38 @@ describe('module names', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("list the program's files once per program, however many modules are named", async () => {
+    // Every module's name is asked on each compile, some of them often: an answer that walked
+    // the program's files made a project of n modules cost n passes over them, each time a file changed.
+    const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-names-')));
+    const files = ['src/users/List.tsx', 'src/orders/List.tsx', 'src/Detail.tsx', 'src/admin/Detail.tsx', 'src/Home.tsx', 'src/About.tsx'].map((file) => join(dir, file));
+    const listed = vi.spyOn(Compiler.prototype as unknown as { namingFiles(): string[] }, 'namingFiles');
+    try {
+      copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'schema.graphql'));
+      copyFileSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+      for (const file of files) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, 'export const one = 1;\n');
+      }
+      const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend: 'typescript' }));
+      try {
+        listed.mockClear();
+        const named = () => files.map((file) => compiler.moduleNameFor(file));
+        expect(named()).toEqual(['users_List', 'orders_List', 'Detail', 'admin_Detail', 'Home', 'About']);
+        expect(named()).toEqual(['users_List', 'orders_List', 'Detail', 'admin_Detail', 'Home', 'About']);
+        expect(files.map((file) => compiler.namesakesOf(file).length)).toEqual([1, 1, 1, 1, 0, 0]);
+        // A file that is not in the program is named among them, without another pass.
+        expect(compiler.moduleNameFor(join(dir, 'src/new/Home.tsx'))).toBe('new_Home');
+        expect(compiler.moduleNameFor(join(dir, 'src/new/Home.tsx'))).toBe('new_Home');
+        expect(listed).toHaveBeenCalledTimes(1);
+      } finally {
+        compiler.close();
+      }
+    } finally {
+      listed.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, compileLimit(1));
 });
