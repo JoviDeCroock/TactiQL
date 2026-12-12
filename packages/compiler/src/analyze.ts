@@ -18099,6 +18099,8 @@ export class ModuleAnalysis {
       this.returnsFetched = true;
       const values = this.functions.flatMap((other) => other.body && !this.summaries.has(keyOf(other)) ? this.returnsOf(other).filter((node) => !this.primitiveOnly(node)) : []);
       this.prefetchTypes(values);
+      // madeFunction and isMockValue both follow a returned identifier to its declaration.
+      this.prefetchSymbols(values.map((node) => this.skipOuter(node)));
       this.facts.prefetchReturns(values.map((node) => this.typeAt(node)));
     }
     const returns = this.returnsOf(fn).filter((node) => !this.primitiveOnly(node));

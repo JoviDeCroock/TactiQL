@@ -51,7 +51,7 @@ export function page() { return wrap(startQuery().todo({ id: 'x' })!).current.te
     expect(requests('getPropertiesOfType', 'getIndexInfosOfType', 'getSignaturesOfType', 'getSymbolOfType', 'batchRequests')).toBeLessThan(40);
   }, compileLimit(1));
 
-  it('skips signature lookups for plain arguments and still diagnoses indirect calls', async () => {
+  it('checks local identity helpers together and still diagnoses indirect calls', async () => {
     const calls = Array.from({ length: 48 }, (_, i) => `function ping${i}(n: number) { return n; } ping${i}(1);`);
     const { result, requests } = await check(`import { startQuery } from './graphql';
 ${calls.join('\n')}
@@ -61,5 +61,6 @@ export function page(consumer: Function) {
 }`);
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1007']);
     expect(requests('getSignaturesOfType', 'batchRequests')).toBeLessThan(32);
+    expect(requests('getSymbolAtLocation', 'getSymbolsAtLocations')).toBeLessThan(24);
   }, compileLimit(1));
 });
