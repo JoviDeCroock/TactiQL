@@ -92,6 +92,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     return best!;
   };
 
+  it('asks once per snapshot about the declaration and properties shared by eight callers', async () => {
+    const read = 'export function read(props: { todo: { text: string }; label: string }) { return props.todo.text; }';
+    const files: Record<string, string> = { 'Read.ts': read };
+    for (let i = 0; i < 8; i++) {
+      files[`Page${i}.ts`] = `import { startQuery } from './graphql'; import { read } from './Read';
+export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!, label: 'a' }); }`;
+    }
+    const { root, compiler } = await compilerFor(files);
+    try {
+      const counts = countEditRequests(compiler, { expandBatches: true });
+      const check = (field: string, removed: string) => {
+        counts.clear();
+        const result = compiler.check();
+        expect(result.diagnostics).toEqual([]);
+        expect(result.operations).toHaveLength(8);
+        for (const operation of result.operations) {
+          expect(operation.document).toContain(field);
+          expect(operation.document).not.toContain(removed);
+        }
+        expect(counts.get('getSignatureFromDeclaration')).toBe(1);
+        expect(counts.get('getTypeOfPropertyOfType')).toBe(2);
+      };
+      check('text', 'done');
+      compiler.update({ overlay: { [join(root, 'src', 'Read.ts')]: read.replace('text: string', 'done: boolean').replace('todo.text', 'todo.done') } });
+      check('done', 'text');
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
   it('compiles a module with thousands of calls of a hook in linear time', async () => {
     // Up to 4000 calls in 600 functions: each call's reads are merged into the hook's query.
     const files = (count: number) => ({
@@ -177,6 +207,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
     expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(2.2);
   });
+
+  it('looks up computed member names together and keeps them in order with plain names', async () => {
+    const keys = Array.from({ length: 64 }, (_, i) => `const k${i} = 'field${i}';`);
+    const fields = keys.map((_, i) => `[k${i}]: ${i}`);
+    const { compiler } = await compilerFor({
+      'Registry.ts': `${keys.join('\n')}
+const key = 'render';
+const names = { method: 'render' } as const;
+export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, { [names.method]: 3 }, { render: 4 }];`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const values = (name: string) => compiler.membersNamed(name).map(({ value }) => value?.getText(value.getSourceFile()));
+      expect(values('render')).toEqual(['1', '2', '3', '4']);
+      expect(values('field63')).toEqual(['63']);
+      expect((counts.get('getTypeAtLocation') ?? 0) + (counts.get('getTypeAtLocations') ?? 0)).toBe(1);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
 
   it('asks the checker which implementations a type admits once, not at every call', async () => {
     // The reviewer's perf-render programs: `count` classes implementing `Cell`, a list of one of
@@ -273,6 +323,51 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       compiler.close();
     }
   });
+
+  it('batches the symbols and call signatures of distinct object arguments in one module', async () => {
+    const calls = Array.from({ length: 48 }, (_, i) => `read({ todo, extra: { k${i}: ${i} } })`);
+    const { compiler } = await compilerFor({
+      'Page.ts': `import { startQuery, type Todo } from './graphql';
+function read(props: { todo: Todo; extra: object }) { return props.todo.text; }
+export function page() {
+  const todo = startQuery().todo({ id: 'x' })!;
+  return [${calls.join(', ')}];
+}`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const result = compiler.check();
+      expect(result.diagnostics).toEqual([]);
+      expect(result.operations).toHaveLength(1);
+      expect(result.operations[0]!.document).toMatch(/\btext\b/);
+      // The helper and the generated API still have types of their own. Neither the
+      // outer argument nor its nested object should need an individual round trip.
+      for (const method of ['getSymbolOfType', 'getSignaturesOfType', 'batchRequests']) {
+        expect(counts.get(method) ?? 0, method).toBeLessThan(16);
+      }
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
+  it('checks a list handed to an untyped function in a batch and reports the data at the end', async () => {
+    const { compiler } = await compilerFor({
+      'Page.ts': `import { startQuery } from './graphql';
+declare const send: Function;
+export function page() {
+  const todo = startQuery().todo({ id: 'x' });
+  send([${Array.from({ length: 64 }, (_, i) => i).join(', ')}, (todo!)]);
+}`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const result = compiler.check();
+      expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['NOGQL1007', 5]]);
+      expect((counts.get('getTypeAtLocation') ?? 0) + (counts.get('getTypeAtLocations') ?? 0)).toBeLessThan(20);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
 
   it('resolves imported query aliases in a batch during a full check', async () => {
     const aliases = Array.from({ length: 32 }, (_, i) => `open${i}`);
