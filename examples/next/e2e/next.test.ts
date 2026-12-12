@@ -3972,8 +3972,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect(html).toContain('<p id="first-commenter"><img class="avatar" src="https://i.pravatar.cc/48?u=grace" alt="Grace" width="48" height="48"/></p>');
     expect(html).toContain('<li><img class="avatar" src="https://i.pravatar.cc/16?u=grace" alt="Grace" width="16" height="16"/>Looks good<!-- --> (<!-- -->Grace<!-- -->)</li>');
     expect(html).toMatch(/<p id="open-loading">.*<ul id="open"><li>Write the compiler<\/li>/s);
-    expect(calls(await log(server))).toEqual([
-      { operation: 'queries_todoByIdQuery', variables: { id: 't1' }, persisted: true },
+    // The page waits for the todo before it starts the other two side by side: those arrive in either order.
+    const [first, ...rest] = calls(await log(server));
+    expect(first).toEqual({ operation: 'queries_todoByIdQuery', variables: { id: 't1' }, persisted: true });
+    expect(rest.sort((a, b) => a.operation.localeCompare(b.operation))).toEqual([
       { operation: 'queries_commentsOfQuery', variables: { id: 't1' }, persisted: true },
       { operation: 'queries_slowOpenTodosQuery', variables: {}, persisted: true },
     ]);
@@ -3991,7 +3993,9 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   it('hydrates in the browser without a request, and mutations update the live readers', async () => {
     await clear(server);
     const page = await open(browser, `${server.url}/todos/t1`, (page) => isHydrated($(page, '#toggle')) && isHydrated($(page, '#open')));
-    expect(names(await log(server))).toEqual(['queries_todoByIdQuery', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery']);
+    // Once each, the todo first: the page starts the other two side by side, and they arrive in either order.
+    const [first, ...rest] = names(await log(server));
+    expect([first, ...rest.sort()]).toEqual(['queries_todoByIdQuery', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery']);
     expect(text(page, '#status')).toBe('OPEN');
     expect(text(page, '#comments')).toBe('Looks good (Grace)Ship it (Ada)');
     const avatars = () => [...page.mainFrame.document.querySelectorAll('img.avatar')].map((img) => img.getAttribute('src'));
