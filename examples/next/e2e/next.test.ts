@@ -1326,6 +1326,90 @@ export default function LaterWindowBrowserPage() {
 }
 `,
   // The start of the <Later> pages' navigations: links without a prefetch, and full prefetches on click.
+  // A server component that throws once the first part was sent; redirect() and notFound(); the edge runtime.
+  'later/throws/page.tsx': `import { Suspense } from 'react';
+import { getApi } from '../../../../api';
+import { Later } from '../../../../graphql';
+import { Comments } from '../Comments';
+import { laterTodo, slowTodo } from '../queries';
+
+export const dynamic = 'force-dynamic';
+
+/** Throws once the comments came (the example server holds them): after the page's first part was sent. */
+async function Throws() {
+  const todo = await getApi().fetch(slowTodo, 't1');
+  if (todo) throw new Error(\`\${todo.text}: the page broke after its first part\`);
+  return null;
+}
+
+export default async function LaterThrowsPage() {
+  const todo = await getApi().fetch(laterTodo, 't1');
+  if (!todo) return null;
+  return (
+    <main>
+      <h1 id="throws-title">{todo.text}</h1>
+      <Later pending={<p id="throws-pending">Loading comments…</p>} fallback={<p id="throws-failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="throws-comments" />
+      </Later>
+      <Suspense fallback={<p id="throws-loading">Loading</p>}><Throws /></Suspense>
+    </main>
+  );
+}
+`,
+  'later/throws/error.tsx': `'use client';
+
+export default function Broke() {
+  return <p id="throws-error">The page broke</p>;
+}
+`,
+  'later/gone/page.tsx': `import { notFound, redirect } from 'next/navigation';
+import { getApi } from '../../../../api';
+import { Later } from '../../../../graphql';
+import { Comments } from '../Comments';
+import { laterTodo } from '../queries';
+
+export const dynamic = 'force-dynamic';
+
+/** Leaves (redirect() or notFound(), from ?how) before its query or once its first part came (?when). */
+export default async function LaterGonePage({ searchParams }: { searchParams: Promise<{ how?: string; when?: string }> }) {
+  const { how, when } = await searchParams;
+  const leave = () => (how === 'redirect' ? redirect('/e2e/later/start') : notFound());
+  if (when === 'before') leave();
+  const todo = await getApi().fetch(laterTodo, 't1');
+  if (when === 'after') leave();
+  if (!todo) return null;
+  return (
+    <main>
+      <h1 id="gone-title">{todo.text}</h1>
+      <Later pending={<p id="gone-pending">Loading comments…</p>} fallback={<p id="gone-failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="gone-comments" />
+      </Later>
+    </main>
+  );
+}
+`,
+  'later/edge/page.tsx': `import { getApi } from '../../../../api';
+import { Later } from '../../../../graphql';
+import { Comments } from '../Comments';
+import { laterTodo } from '../queries';
+
+export const runtime = 'edge';
+export const dynamic = 'force-dynamic';
+
+/** The server component's <Later> page on the edge runtime. */
+export default async function LaterEdgePage() {
+  const todo = await getApi().fetch(laterTodo, 't1');
+  if (!todo) return null;
+  return (
+    <main>
+      <h1 id="edge-title">{todo.text}</h1>
+      <Later pending={<p id="edge-pending">Loading comments…</p>} fallback={<p id="edge-failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="edge-comments" />
+      </Later>
+    </main>
+  );
+}
+`,
   'later/start/page.tsx': `import Link from 'next/link';
 import { Prefetch } from '../Prefetch';
 
@@ -1337,6 +1421,7 @@ export default function LaterStart() {
       <Link id="to-later-browser" href="/e2e/later/browser" prefetch={false}>browser</Link>
       <Link id="to-later-loading" href="/e2e/later/loading" prefetch={false}>loading</Link>
       <Link id="to-later-action" href="/e2e/later/action" prefetch={false}>action</Link>
+      <Link id="to-later-edge" href="/e2e/later/edge" prefetch={false}>edge</Link>
       <Prefetch id="prefetch-later-server" href="/e2e/later/server" />
       <Prefetch id="prefetch-later-client" href="/e2e/later/client" />
     </main>
@@ -1676,6 +1761,8 @@ interface ServerState {
   held: boolean;
   failing: boolean;
   todos: string[];
+  /** Answers in parts still open: neither ended nor cancelled by the caller. */
+  open: number;
 }
 
 async function stateOf(server: Server): Promise<ServerState> {
@@ -2257,7 +2344,19 @@ function streaming(url: string, init?: RequestInit): { text(): string; done: Pro
  * `startQuery()` under `<Hydrate>` that the server preloads (asked by the server); the same
  * without the preload (asked by the HTML pass, and by the browser on a navigation).
  */
-const LATER_PAGES = [
+/** A `<Later>` page of the fixtures: its path, the link to it on /e2e/later/start, its operation, the ids it shows, who asks. */
+interface LaterPage {
+  path: string;
+  link: string;
+  operation: string;
+  title: string;
+  comments: string;
+  pending: string;
+  failed: string;
+  by: 'server' | 'html';
+}
+
+const LATER_PAGES: readonly LaterPage[] = [
   { path: '/e2e/later/server', link: '#to-later-server', operation: 'queries_laterTodoQuery', title: 'title', comments: 'comments', pending: 'pending', failed: 'failed', by: 'server' },
   { path: '/e2e/later/client', link: '#to-later-client', operation: 'queries_laterLiveQuery', title: 'client-title', comments: 'client-comments', pending: 'client-pending', failed: 'client-failed', by: 'server' },
   { path: '/e2e/later/browser', link: '#to-later-browser', operation: 'queries_laterLiveQuery', title: 'browser-title', comments: 'browser-comments', pending: 'browser-pending', failed: 'browser-failed', by: 'html' },
@@ -2283,9 +2382,9 @@ async function answersInParts(server: Server): Promise<void> {
  * the title and the pending fallback are in the HTML within ten times the page's complete render
  * (warm), counted from the first payload the server sent.
  */
-async function streamsTheFirstPartFirst(server: Server): Promise<void> {
+async function streamsTheFirstPartFirst(server: Server, pages: readonly LaterPage[] = LATER_PAGES): Promise<void> {
   const streamed: Record<string, string> = {};
-  for (const later of LATER_PAGES) {
+  for (const later of pages) {
     await (await fetch(server.url + later.path)).text();
     const started = Date.now();
     expect(await (await fetch(server.url + later.path)).text(), later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li>`);
@@ -2308,7 +2407,7 @@ async function streamsTheFirstPartFirst(server: Server): Promise<void> {
     }
     expect(await page.done, later.path).toContain(`<ul id="${later.comments}"><li>Looks good</li>`);
   }
-  expect(streamed).toEqual(Object.fromEntries(LATER_PAGES.map((later) => [later.path, 'first part, then the part'])));
+  expect(streamed).toEqual(Object.fromEntries(pages.map((later) => [later.path, 'first part, then the part'])));
 }
 
 /**
@@ -2612,8 +2711,8 @@ async function streamedLoadWorks(server: Server, browser: Browser): Promise<void
  * the first part and the pending fallback show and hydrate, then the part, the browser asking
  * nothing.
  */
-async function slowPartHydrates(server: Server, browser: Browser): Promise<void> {
-  for (const later of LATER_PAGES) {
+async function slowPartHydrates(server: Server, browser: Browser, pages: readonly LaterPage[] = LATER_PAGES): Promise<void> {
+  for (const later of pages) {
     const url = server.url + later.path;
     const timeout = await quietOf(url);
     await clear(server);
@@ -2639,8 +2738,12 @@ async function slowPartHydrates(server: Server, browser: Browser): Promise<void>
 /** The window of a tab, for what happy-dom's page does not expose typed. */
 const windowOf = (page: BrowserPage) => page.mainFrame.window as unknown as { history: { back(): void; forward(): void } };
 
-/** Which of these ids show in a tab now, joined: what a visitor sees of a `<Later>` page. */
-const shows = (page: BrowserPage, ids: string[]) => ids.filter((id) => $(page, `#${id}`) !== null).join(',') || 'none of them';
+/**
+ * Which of these ids show in a tab now, joined: what a visitor sees of a `<Later>` page. Not one
+ * inside a hidden element: React streams a boundary's content into `<div hidden>` until its script
+ * moves it into place, and it stays there when the boundary is gone by then.
+ */
+const shows = (page: BrowserPage, ids: string[]) => ids.filter((id) => $(page, `#${id}`) !== null && $(page, `[hidden] #${id}`) === null).join(',') || 'none of them';
 
 /** Whether the example server has sent the first part (or all) of `operation`. */
 const sentFirstPart = async (server: Server, operation: string, payloads = 1) => (await log(server)).filter((entry) => entry.operation === operation && (entry.payloads ?? 0) >= payloads).length;
@@ -2923,6 +3026,92 @@ async function windowOfLater(server: Server, browser: Browser): Promise<void> {
   });
 }
 
+/**
+ * A server component that throws once the page's first part was sent (`/e2e/later/throws`: its
+ * <Suspense> sibling waits for the held comments, then throws), the part held until then. The
+ * shell hydrates with the first part; when the rest comes, the route's error.tsx shows, the
+ * response ends, and the browser asks nothing (no `<Later>` is left showing a first part).
+ */
+async function throwsAfterFirstPart(server: Server, browser: Browser): Promise<void> {
+  const ids = ['throws-title', 'throws-pending', 'throws-loading', 'throws-comments', 'throws-error'];
+  const url = `${server.url}/e2e/later/throws`;
+  const timeout = await quietOf(url);
+  await clear(server);
+  browserRequests.length = 0;
+  await holdParts(server);
+  let loaded: Awaited<ReturnType<typeof streamedLoad>> | undefined;
+  let shell = '';
+  try {
+    loaded = await streamedLoad(browser, url, { shell: (html) => html.includes('id="throws-pending"'), hydrated: (page) => isHydrated($(page, '#throws-title')), timeout });
+    shell = shows(loaded.page, ids);
+  } finally {
+    await releaseParts(server);
+  }
+  const page = loaded.page;
+  let after: string;
+  try {
+    await loaded.rest;
+    await until(() => $(page, '#throws-error') !== null, 15_000);
+    after = shows(page, ids);
+  } catch {
+    after = `no error.tsx 15 s on: ${shows(page, ids)}`;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const { held, open } = await stateOf(server);
+  expect({ shell, after, browser: browserRequests, server: names(await log(server)).sort(), held, open }).toEqual({
+    shell: 'throws-title,throws-pending,throws-loading',
+    after: 'throws-error',
+    browser: [],
+    server: ['queries_laterTodoQuery', 'queries_slowTodoQuery'],
+    held: false,
+    open: 0,
+  });
+  await page.close();
+}
+
+/**
+ * `redirect()` and `notFound()` from a `<Later>` page (`/e2e/later/gone`), before its query and
+ * once its first part came, the part held: the answer comes without waiting for the part (307
+ * to /e2e/later/start, or 404), and no answer in parts is left open on the example server once
+ * it has.
+ */
+async function leavesLater(server: Server): Promise<void> {
+  const seen: Record<string, string> = {};
+  const expected: Record<string, string> = {};
+  const timeout = await quietOf(`${server.url}/e2e/later/start`);
+  for (const how of ['redirect', 'notFound'] as const) {
+    for (const when of ['before', 'after'] as const) {
+      const key = `${how} ${when} the query`;
+      const status = how === 'redirect' ? 307 : 404;
+      expected[key] = `${status}; asked ${when === 'before' ? 'nothing' : 'queries_laterTodoQuery'}; open after the answer: 0`;
+      const url = `${server.url}/e2e/later/gone?how=${how}&when=${when}`;
+      await clear(server);
+      await holdParts(server);
+      try {
+        let answer: string;
+        try {
+          const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(Math.max(timeout, 10_000)) });
+          await response.text();
+          answer = String(response.status);
+        } catch {
+          answer = `no answer ${Math.max(timeout, 10_000)}ms on, the part held`;
+        }
+        // The page's request to the example server is cancelled with its render, if it is.
+        await until(async () => (await stateOf(server)).open === 0, 5_000).catch(() => {});
+        const asked = names(await log(server));
+        seen[key] = `${answer}; asked ${asked.join(' ') || 'nothing'}; open after the answer: ${(await stateOf(server)).open}`;
+      } finally {
+        await releaseParts(server);
+      }
+      await until(async () => (await stateOf(server)).open === 0, 10_000, () => `${key}: an answer in parts still open after the release`);
+    }
+  }
+  expect(seen).toEqual(expected);
+}
+
+/** The server component's `<Later>` page on the edge runtime (`/e2e/later/edge`). */
+const EDGE_LATER: LaterPage = { path: '/e2e/later/edge', link: '#to-later-edge', operation: 'queries_laterTodoQuery', title: 'edge-title', comments: 'edge-comments', pending: 'edge-pending', failed: 'edge-failed', by: 'server' };
+
 /** A navigation's payload (Flight) of each `<Later>` page the server asks for streams the first part (the todo's text), then the part. */
 async function navigationStreams(server: Server): Promise<void> {
   const streamed: Record<string, string> = {};
@@ -3144,8 +3333,11 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'actions_toggleOnServer_toggleTodoMutation',
       'e2e_faces_page_leadQuery',
       'e2e_later_action_page_LaterActionPage_Acted_retry',
+      'e2e_later_edge_page_LaterEdgePage_Comments_retry',
+      'e2e_later_gone_page_LaterGonePage_Comments_retry',
       'e2e_later_loading_page_LaterLoadingPage_Comments_retry',
       'e2e_later_server_page_LaterServerPage_Comments_retry',
+      'e2e_later_throws_page_LaterThrowsPage_Comments_retry',
       'e2e_latercached_page_Cached_Comments_retry',
       'e2e_laterprivate_page_Private_Comments_retry',
       'e2e_nested_page_Later_toggleTodoMutation',
@@ -3235,6 +3427,20 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('<Later> under loading.tsx: the route\'s loading, then the first part with the pending fallback, then the part, never back to the loading; the HTML in the same order', async () => {
     await laterUnderLoading(server, browser);
+  });
+
+  it('<Later>: a server component that throws once the first part was sent shows the route\'s error.tsx; the response ends, and the browser asks nothing', async () => {
+    await throwsAfterFirstPart(server, browser);
+  });
+
+  // Seen on both bundlers: after the query, the 307 and the 404 come at once, but the page's request to the example server stays open until the part comes (open: 1).
+  it.fails('<Later>: redirect() and notFound() before the query and once its first part came answer without waiting for the part, and leave no answer in parts open', async () => {
+    await leavesLater(server);
+  });
+
+  it('<Later> on the edge runtime: the HTML streams the first part, then the part; the shell hydrates before the part, then the part, the browser asking nothing', async () => {
+    await streamsTheFirstPartFirst(server, [EDGE_LATER]);
+    await slowPartHydrates(server, browser, [EDGE_LATER]);
   });
 
   it('startQuery(todo) in each row of a server component\'s list: the HTML pass asks once per row, all at once; the browser hydrates without a request, and asks once per row after a soft navigation', async () => {
