@@ -23652,6 +23652,16 @@ export class ModuleAnalysis {
       fns.push(...binders.fns);
       unknown ??= binders.unknown ?? (binders.overflow ? expression : undefined);
     }
+    // A function another call made, whose type names what it reads (`prop('text')`): those fields, and nothing to say.
+    // One that names a field the data lacks is not followed so: TACTIQL1055 below.
+    if (unknown && !fns.length && same(this.skipOuter(unknown), this.skipOuter(expression))) {
+      const reads = this.madeReads(expression);
+      const typenames = [...new Set(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
+      if (reads && reads.every((name) => typenames.some((typename) => !!this.schema.field(typename, name)))) {
+        for (const name of reads) this.selectPath(targets, typenames, [name], expression, this.calleeText(node));
+        return;
+      }
+    }
     if (unknown) {
       const label = this.text(expression);
       const local = unknown.getSourceFile().fileName === this.file;
@@ -23674,6 +23684,45 @@ export class ModuleAnalysis {
       }
       this.followHanded(node, input, fn, entry, targets, expression);
     }
+  }
+
+  /**
+   * For `spreadPicked`: the fields a function another call made says by its type that it reads of what it is called
+   * with. Generic in its own parameter, constrained to an object of them (ramda's `prop('text')`, typed
+   * `<U extends { text?: unknown }>(obj: U) => U['text']`); or its parameter is a type parameter of the call that made it,
+   * and that call names a key of it (remeda's `prop<T, Key extends KeysOfUnion<T>>(key: Key): (data: T) => ...`).
+   * Undefined when its type says nothing of what it reads.
+   */
+  private madeReads(expression: Ast.Node): readonly string[] | undefined {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const made = this.skipOuter(expression);
+    if (made.kind !== k.CallExpression || !this.isExternalCall(made as Ast.CallExpression)) return undefined;
+    const call = made as Ast.CallExpression;
+    const signatures = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(call)));
+    if (signatures.length !== 1 || !signatures[0]!.parameters.length) return undefined;
+    const parameter = this.facts.parameterType(signatures[0]!, 0);
+    if (parameter.isTypeParameter()) {
+      const constraint = parameter.getConstraint();
+      if (!constraint || !(constraint.flags & TypeFlags.Object) || this.checker.getIndexInfosOfType(constraint).length) return undefined;
+      const names = this.checker.getPropertiesOfType(constraint).map((property) => property.name);
+      return names.length ? names : undefined;
+    }
+    const maker = this.signatureOf(call);
+    if (this.checker.isUnknownSignature(maker) || !maker.declaration || !isExternalPath(maker.declaration.path)) return undefined;
+    const resolved = maker.declaration.resolve();
+    if (!resolved) return undefined;
+    const declared = this.facts.declaredSignature(resolved);
+    const result = this.facts.callSignaturesOf(this.withoutNullish(this.checker.getReturnTypeOfSignature(declared)));
+    const tied = new Set((declared.typeParameters ?? []).filter((own) =>
+      result.some((each) => each.parameters.length > 0 && this.typeMentions(this.facts.parameterType(each, 0), own, 0))));
+    if (!tied.size) return undefined;
+    const names: string[] = [];
+    call.arguments.forEach((argument, index) => {
+      const key = index < declared.parameters.length ? this.literalKey(this.skipOuter(argument)) : undefined;
+      if (key !== undefined && this.keyPosition(this.facts.parameterType(declared, index), tied, 0)) names.push(key);
+    });
+    return names.length ? names : undefined;
   }
 
   /**

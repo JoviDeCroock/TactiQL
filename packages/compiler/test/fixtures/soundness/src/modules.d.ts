@@ -211,6 +211,9 @@ declare module 'ramda' {
 }
 declare module 'remeda' {
   type KeysOfUnion<T> = T extends T ? keyof T : never;
+  type SortProjection<T> = (x: T) => unknown;
+  type SortRule<T> = SortProjection<T> | readonly [projector: SortProjection<T>, direction: 'asc' | 'desc'];
+  export function sortBy<T>(data: readonly T[], ...rules: readonly SortRule<T>[]): T[];
   export function prop<T, Key extends KeysOfUnion<T>>(key: Key): (data: T) => T[Key];
   type Merge<T, S> = Omit<T, keyof S> & S;
   export function merge<T, Source>(data: T, source: Source): Merge<T, Source>;

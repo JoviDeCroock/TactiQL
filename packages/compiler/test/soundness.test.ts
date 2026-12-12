@@ -3200,9 +3200,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(exported(name)).toHaveLength(22);
     });
 
-  it('says a function another call makes, generic in its own parameter, cannot be followed where rows go (ramda prop, library sweep G)', () => {
-    // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` on ramda's types selected no text and said nothing.
-    expect(errors('byReferenceMade.ts')).toEqual(['6:17 TACTIQL1055', '10:30 TACTIQL1055']);
+  it('selects what a function another call makes says by its type it reads, where rows go (ramda and remeda prop, library sweep G)', () => {
+    // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` selected no text and said nothing (then TACTIQL1055).
+    const name = 'byReferenceMade.ts';
+    expect(errors(name)).toEqual(['20:17 TACTIQL1055']);
+    const docs = documents(name);
+    expect(['SortByProp', 'IndexByProp', 'SortRowsByProp'].filter((fn) => !/\btext\b/.test(docs[`byReferenceMade_${fn}Query`] ?? ''))).toEqual([]);
   });
 
   it('says a library function that lists every key of schema data reads it whole, by its declaration (library sweep B8)', () => {
