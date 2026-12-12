@@ -117,6 +117,7 @@ export const codes = {
   insertAskedAnyway: 'NOGQL1360',
   eventRead: 'NOGQL1361',
   eventObject: 'NOGQL1362',
+  insertCounted: 'NOGQL1363',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -2255,20 +2256,21 @@ const entries = {
     ],
   },
   NOGQL1126: {
-    title: 'remove does not name an object, or remove.from is not a feed',
+    title: 'remove does not name an object, or remove.from is not a list of a query or a feed',
     topic: 'mutations',
     rule: 'Remove query data, or a literal with __typename and key',
     explanation:
       '`remove` hides objects from every list on screen until the mutation settles and the lists have their new data. It ' +
       'finds them by typename and key fields, so it takes schema data read from a query (an object with a `__typename` the ' +
       'compiler knows), an object literal with a `__typename` string literal and the key fields, or an array of those. ' +
-      '`remove: { from: feed, value }` hides them from one feed only: `from` is what `startPages()` returned, resolved at ' +
+      '`remove: { from, value }` hides them from one list only: `from` is a list read from query data ' +
+      '(`issue.labels({ first: 10 })`, a connection\'s `nodes` or `edges`) or what `startPages()` returned, resolved at ' +
       'compile time like `insert.into`.',
     recipes: [
       {
         id: 'feed',
-        when: 'remove.from is not a feed of startPages()',
-        title: "Hide the object from every list, or name a feed",
+        when: 'remove.from is not a list read from query data, nor a feed of startPages()',
+        title: "Hide the object from every list, or name the list where it is read",
         before: "mutation.deleteTodo({ id: todo.id }, { remove: { from: todos, value: todo } })",
         after: "mutation.deleteTodo({ id: todo.id }, { remove: todo })",
       },
@@ -2309,7 +2311,9 @@ const entries = {
     explanation:
       '`insert.into` is resolved at compile time to the list it names: the parent object (by key), the field and its ' +
       'arguments, or a root field of a query, or a feed. It must be written as a field read of schema data (`list.todos`, ' +
-      '`query.todos()`, `project.issues({ first: 10 })`), a feed from `startPages`, or a list a definition returns as ' +
+      '`query.todos()`, `project.issues({ first: 10 })`; a connection, or its `nodes` or `edges`, nullable as the schema ' +
+      'declares them: `issue.labels({ first: 10 })?.nodes`, found by the object that holds the connection, as the connection ' +
+      'and edge types need no key), a feed from `startPages`, or a list a definition returns as ' +
       '`startQuery()` or `api.live()` handed it out (`timeline`, `data.messages`, `current.data.value`; the runtime finds ' +
       'where it shows), inside an object literal written in the call. An array made in code (`todos.filter(...)`, ' +
       '`feed.pages.flatMap(...)`, `list ?? []` written there) is in no query, so it cannot be found again, and a parent ' +
@@ -2373,11 +2377,14 @@ const entries = {
       '`insert.value` is the object shown in the list while the mutation runs: an object literal with fields of the list\'s ' +
       'item type, its key fields (use `temporaryId()` for an object that has no id yet; a type without key fields cannot be ' +
       'inserted, as nothing tells the object shown from the one the server returns) and a `__typename` when the list ' +
-      'holds an interface or union. A nested object is a literal or data from a query, like the current user; a list of ' +
+      'holds an interface or union, or query data of the row\'s type (an existing label, read from a query), whose query ' +
+      'has to select what the list\'s items read. A nested object is a literal or data from a query, like the current user; a list of ' +
       'objects is `[]`, a list of object literals or `xs.map((x) => ({ ... }))`, each item checked like the value. Fields ' +
       'with arguments cannot be written. The list `insert.into` names shows the value at once, so it has to have every field ' +
       'that list\'s items read (`null` or `[]` where the type allows them): a field left out is an error naming the component ' +
-      'that reads it. Other lists of the same type show it where it has every field their items read.',
+      'that reads it. Other lists of the same type show it where it has every field their items read. Into a connection\'s ' +
+      'edges, the value is the edge\'s node: an edge field the page reads besides `node` and `cursor` has no value, and the ' +
+      'insert is refused.',
     recipes: [
       {
         id: 'key',
@@ -2448,6 +2455,13 @@ const entries = {
         title: "Write the fields one by one instead of spreading",
         before: "const draft = { text, done: false, author: null, labels: [] };\nmutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), ...draft } } })",
         after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text, done: false, author: null, labels: [] } } })",
+      },
+      {
+        id: 'edge',
+        when: "The page reads a field of the connection's edges that insert has no value for",
+        title: "Leave insert out: the list is asked again once the mutation succeeds",
+        before: "mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } }, { insert: { into: group.reactors({ first: 5 })?.edges, value: viewer } })",
+        after: "mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } })",
       },
     ],
   },
@@ -2616,6 +2630,27 @@ const entries = {
         after: "startSubscription().todoAdded({}, { refetch: ['Todo'] })",
         setup: 'export function Added() {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo, index) => <li key={index}>{todo.text}</li>)}</ul>;\n}',
         reads: ['Todo.text'],
+      },
+    ],
+  },
+  NOGQL1363: {
+    title: 'An insert or remove with refetch: false into a connection whose count or cursors a page reads asks its list anyway (warning)',
+    topic: 'mutations',
+    rule: 'Leave refetch: false out where a page reads the count or cursors of the list beside its rows',
+    explanation:
+      'An insert into a connection writes a row: into `nodes` the object, into `edges` an edge with it as its node. What else ' +
+      'the row changes is the server\'s to say: the connection\'s `totalCount` (any field of its own but its lists and ' +
+      '`pageInfo`, which is left as the server gave it) and the row\'s cursor (an inserted edge has its neighbour\'s cursor, so ' +
+      'a page built from it asks what it would have asked without the row). Where a page reads one of those beside the rows, ' +
+      'the list is asked again once the mutation succeeds, whatever refetch says, so the count and the cursor are the ' +
+      'server\'s; with refetch: false, this warning says so. A remove from one list (`remove: { from, value }`) is the same.',
+    recipes: [
+      {
+        id: 'leave-refetch',
+        when: 'A page reads the connection\'s count or its edges\' cursors beside the rows',
+        title: 'Leave refetch: false out: the list is asked once the mutation succeeds',
+        before: "mutation.addLabelsToLabelable({ input: { labelableId: issue.id, labelIds: [label.id] } }, { insert: { into: issue.labels({ first: 10 }), value: label }, refetch: false })",
+        after: "mutation.addLabelsToLabelable({ input: { labelableId: issue.id, labelIds: [label.id] } }, { insert: { into: issue.labels({ first: 10 }), value: label } })",
       },
     ],
   },

@@ -367,6 +367,19 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
     return undefined;
   },
   'the module deleted, then created again': (_file, context) => [[{ file: context.module, text: null }]],
+  // The module's name is told apart from the files of its name (`moduleName`): its operations and fragments, and the
+  // documents spreading them, are renamed though none of their files changes. The file is in a directory beside the
+  // module's (one below it leaves the module's name as it is); undoing it deletes the file.
+  'a file of its name created in another directory': (_file, context) => {
+    if (basename(dirname(context.module)) === 'src') return undefined;
+    const namesake = join(dirname(dirname(context.module)), 'namesake', basename(context.module));
+    return context.files.has(namesake) ? undefined : [[{ file: namesake, text: 'export const namesake = 1;\n' }]];
+  },
+  // One below the module's directory: the module nearest the root keeps its name, only the new file takes a directory.
+  'a file of its name created in a directory below it': (_file, context) => {
+    const namesake = join(dirname(context.module), 'namesake', basename(context.module));
+    return context.files.has(namesake) ? undefined : [[{ file: namesake, text: 'export const namesake = 1;\n' }]];
+  },
 };
 
 /** The edits of a module, kind by kind. */

@@ -161,9 +161,15 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   The fallback is for a part that was never in: a refetch or a poll whose part fails is a failed
   refresh like any other, so the part on screen stays, `refetch()` rejects, the request log says
   so, and `isStale` and `errorsOf` speak of the data on screen and the result it came from.
-- **Leaving the page midway** ends the response with its last reader; coming back asks once
-  (`stale`, cause `parts`): urql's document cache keeps the first payload of a response left
-  midway, which is no answer.
+- **A reader that comes back** (a page left midway and back, a tab toggled, variables changed
+  and changed back) shows at least what it showed when it left: the first part with its
+  `<Later>` `pending`, never its Suspense fallback. Only the request differs. A part still
+  coming on the server's stream needs none: the rest reaches the reader as if it had stayed.
+  The browser's own response ended with its last reader, so coming back asks once (`stale`,
+  cause `parts`), and the first part the cache kept shows meanwhile, until the new response's
+  first part replaces it. Without a cache, or once the cache no longer has that first part (a
+  mutation made urql's document cache drop it), nothing is kept: the Suspense fallback shows
+  until the new first part.
 - **Mutations**: an optimistic value or a mutation's result never writes a field a part has not
   brought, so a `<Later>` never shows its children early.
 - **A feed's rows**: page one and each `loadMore()` show their first payload, and each row's part
@@ -181,17 +187,25 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   failed renders its `<Later>`'s fallback in React's HTML, beside the rest of the page, and the
   browser hydrates that without a request; in a render whose output serves other visitors (a
   prerender, a `'use cache'` scope) the query fails instead, so no cache keeps the failure.
+  Under Next.js: at `next build`, a prerendered page whose part fails fails the build (`Error
+  occurred prerendering page …`, then the query's error), and one whose part came is built
+  whole and asks nothing; at a request, a part that fails under `'use cache'` shows the route's
+  `error.tsx`, not the `<Later>`'s fallback, and the failure is not cached: the next visit asks
+  again. When that is not what you want, keep the slow part outside the cached scope: there its
+  failure is its `<Later>`'s fallback.
   A server whose renderer streams says so on its api: `connect({ url, stream: true })`
   (React's `renderToPipeableStream` or `renderToReadableStream`). There a query in parts
   answers with its first part, `api.fetch` and `api.preload` too (outside a render as well: a
   route handler, a server action), and its type stays the same: fields under `<Later>` are read
   inside it. The page's HTML streams with each `<Later>`'s `pending`, and the part's HTML
-  follows when the part came; one that failed renders the `<Later>`'s fallback there. Each part
-  reaches the browser in a script ahead of the HTML it belongs to, so hydration asks nothing,
-  also when it runs before the part's HTML arrived, and a failed part shows the same fallback
-  after it, with no request until `retry`. A script after the response's first carries only
-  what its part added: a part per row costs that row's fields and a few hundred bytes of
-  script around them, not the whole result again. The objects `api.fetch` gave get the part's fields
+  follows when the part came; one that failed, or that the GraphQL server's response ended
+  without (a stream cut early), renders the `<Later>`'s fallback there. Each part, and the word
+  that a response ended, reaches the browser in a script ahead of the HTML it belongs to, so
+  hydration asks nothing, also when it runs before the part's HTML arrived, and a part that
+  failed or did not come shows the same fallback after it, with no request until `retry`. A
+  script after the response's first carries only what its part added: a part per row costs
+  that row's fields and a few hundred bytes of script around them, not the whole result
+  again. The objects `api.fetch` gave get the part's fields
   when it comes, all of a part's in one step: serialized at once (`Response.json({ text:
   todo.text })` in a route handler) they are the first part, and nothing changes under a
   copy. In a server component `<Later>` waits for its part, so the payload streams the same way
@@ -204,7 +218,10 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   prerender, a `'use cache'` scope) the result is complete, as without the setting: a cache
   never keeps half a result. `stream: true` under a renderer that does not stream sends the
   first part with `pending` and nothing after: once the page loaded, the browser says so in
-  development, with the fix, and asks for the query, so no `<Later>` stays `pending`. Preact has
+  development, with the fix, and asks for the query once, so no `<Later>` stays `pending`. A
+  query the network already answered complete by then (a `refetch()`, a poll) shows its part:
+  nothing is asked or said for it. A reader that comes back before the rest shows the first
+  part and asks nothing (a reader that comes back, above). Preact has
   no `<Hydrate>` yet to send each part with its HTML: a Preact server renders the complete
   result (`renderToStringAsync`), `stream: true` or not, and says in development that the
   setting is for React.

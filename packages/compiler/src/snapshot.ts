@@ -47,7 +47,7 @@ import {
 import type { Compiler, LinkedOperation, ModuleDependencies } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { feedNote, insertReasons, patchAsks, patchReaches } from './refetch-rule.ts';
+import { feedNote, insertReasons, patchAsks, patchReaches, removeReasons } from './refetch-rule.ts';
 import { askedOnce, droppedGuard } from './guard-notes.ts';
 import { keyedSitesIn, type KeyedSite } from './why.ts';
 import { retryLine } from './later.ts';
@@ -395,6 +395,12 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
     // `remove`: a query that holds the removed object is asked again (the request log's `Todo removed`).
     for (const type of operation.removes ?? []) {
       for (const query of queries) if (query.typenames.includes(type)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+    }
+    // `remove: { from: list }`: the queries that hold that list.
+    for (const target of operation.removesFromLists ?? []) {
+      for (const query of queries) {
+        for (const reason of removeReasons([target], query)) add(query.name, reason.asked === 'yes' ? reason.why : `when it holds the list the call removes from: ${reason.why.replace(/ \(when .*\)$/, '')}`);
+      }
     }
     // `remove: { from: feed }`: that feed alone.
     for (const type of operation.removesFromFeed ?? []) {

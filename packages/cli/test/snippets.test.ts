@@ -38,7 +38,9 @@ afterAll(() => {
  * and the patch samples write
  * counts no mutation returns (a user's `todoCount`; the root's `openCount` is the example's),
  * and the pagination samples read the list of a board, which has no id, and a chat's
- * messages, read from their end (`last`, `before`, `hasPreviousPage`, `startCursor`).
+ * messages, read from their end (`last`, `before`, `hasPreviousPage`, `startCursor`); the
+ * connection sample adds labels to an issue as GitHub's schema has them (a nullable
+ * connection of nullable `edges` and `nodes`, with a `totalCount`).
  */
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
@@ -62,11 +64,21 @@ function snippetSchema(): string {
     .replace('type Mutation {\n', 'type Mutation {\n  sendMessage(channel: ID!, text: String!): Message!\n')
     .replace('  hasNextPage: Boolean!\n  endCursor: String\n', '  hasNextPage: Boolean!\n  endCursor: String\n  hasPreviousPage: Boolean!\n  startCursor: String\n');
   if (!chat.includes('messages(channel') || !chat.includes('sendMessage') || !chat.includes('startCursor')) throw new Error('The example schema changed: update snippetSchema()');
-  return `${chat}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
+  // GitHub's labels: an issue's and a repository's, nullable connections of nullable lists.
+  const labels = chat
+    .replace('  viewer: User!\n', '  viewer: User!\n  repository(owner: String!, name: String!): Repository\n')
+    .replace('type Mutation {\n', 'type Mutation {\n  addLabelsToLabelable(input: LabelsInput!): LabelsPayload\n  removeLabelsFromLabelable(input: LabelsInput!): LabelsPayload\n');
+  if (!labels.includes('repository(owner') || !labels.includes('addLabelsToLabelable')) throw new Error('The example schema changed: update snippetSchema()');
+  return `${labels}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
     'type ValidationError {\n  message: String!\n}\nunion RetitleResult = Todo | ValidationError\n' +
     'type Board {\n  name: String!\n  todoPages(first: Int!, after: String): TodoConnection!\n}\n' +
     'type Message {\n  id: ID!\n  text: String!\n}\ntype MessageEdge {\n  cursor: String!\n  node: Message!\n}\n' +
-    'type MessageConnection {\n  edges: [MessageEdge!]!\n  pageInfo: PageInfo!\n}\n';
+    'type MessageConnection {\n  edges: [MessageEdge!]!\n  pageInfo: PageInfo!\n}\n' +
+    'type Label implements Node {\n  id: ID!\n  name: String!\n  color: String!\n}\ntype LabelEdge {\n  cursor: String!\n  node: Label\n}\n' +
+    'type LabelConnection {\n  edges: [LabelEdge]\n  nodes: [Label]\n  pageInfo: PageInfo!\n  totalCount: Int!\n}\n' +
+    'type Issue implements Node {\n  id: ID!\n  title: String!\n  labels(first: Int, after: String): LabelConnection\n}\n' +
+    'type Repository implements Node {\n  id: ID!\n  issue(number: Int!): Issue\n  labels(first: Int, after: String): LabelConnection\n}\n' +
+    'input LabelsInput {\n  labelableId: ID!\n  labelIds: [ID!]!\n}\ntype LabelsPayload {\n  labelable: Issue\n}\n';
 }
 
 interface Snippets {
