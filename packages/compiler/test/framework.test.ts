@@ -81,8 +81,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
     const config = resolveConfig({ root, schema: 'schema.graphql', runtime: bound, backend });
     const compiler = await Compiler.create(config);
     try {
-      compiler.writeSchemaModule();
-      compiler.update({ created: [config.output] });
       for (const file of Object.keys(FILES)) {
         const path = join(root, 'src', file);
         const result = compiler.transform(path, undefined, { verify })!;

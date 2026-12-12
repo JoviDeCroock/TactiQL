@@ -23,8 +23,6 @@ async function compile(built: boolean) {
   const config = resolveConfig({ root: app, schema: '../../packages/graphql/schema.graphql', output: '../../packages/graphql/src/graphql.ts', backend: 'typescript' });
   const compiler = await Compiler.create(config);
   try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
     const { diagnostics, operations } = compiler.check();
     return { root, diagnostics, documents: new Map(operations.map((operation) => [operation.name, operation.document])) };
   } finally {

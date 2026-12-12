@@ -1,18 +1,3 @@
-/**
- * Printed fixtures (`nogql print --fixture`, `fixturesOf`): the object printed for a
- * component renders it with the development guard on, every time.
- *
- * Two properties, over every fragment of the test fixtures app and of the examples:
- * - the printed `mock()` answers every field the fragment and the fragments it spreads
- *   select, at every path, as a value of the field's type (a concrete `__typename` for an
- *   interface or union, a value of the configured type for a custom scalar), in as many
- *   lists as the parameter it is printed for;
- * - the printed fixture type-checks as it is pasted, given for the parameter (or prop) it
- *   is printed for of each exported function (one `tsc` per backend);
- * - a function of plain TypeScript whose parameters all receive schema data, compiled with
- *   the argument check on, runs on the fixtures printed for it without throwing: every
- *   field it reads is in the fixture.
- */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,9 +19,9 @@ const examples = join(here, '..', '..', '..', 'examples');
 const evaluate = (code: string): unknown => new Function('mock', `return ${stripTypeScriptTypes(code)}`)(mock);
 
 /** Every fragment of a project that a fixture is printed for: those owned by a function. */
-function fragments(compiler: Compiler): FragmentIR[] {
+function fragments(compiler: Compiler, files = compiler.sourceFiles()): FragmentIR[] {
   const out: FragmentIR[] = [];
-  for (const file of compiler.sourceFiles()) {
+  for (const file of files) {
     const analysis = compiler.analyze(file);
     if (!analysis) continue;
     for (const fragment of analysis.fragments.values()) if (!fragment.consumer && analysis.ownerOf(fragment).function) out.push(fragment);
@@ -119,12 +104,13 @@ function missing(compiler: Compiler, fragment: FragmentIR, data: unknown): strin
   return problems;
 }
 
-/** The fixture of every fragment of a project, as `fragment: problems` for those that do not answer what it selects. */
-function unanswered(compiler: Compiler): { checked: number; failures: Record<string, string[]> } {
+function printFixtures(compiler: Compiler, files = compiler.sourceFiles()) {
+  return fragments(compiler, files).map((fragment) => ({ fragment, fixture: fixtureOf(compiler, fragment) }));
+}
+
+function unanswered(compiler: Compiler, printed = printFixtures(compiler)) {
   const failures: Record<string, string[]> = {};
-  const all = fragments(compiler);
-  for (const fragment of all) {
-    const { code, list = 0 } = fixtureOf(compiler, fragment);
+  for (const { fragment, fixture: { code, list = 0 } } of printed) {
     let problems: string[];
     try {
       // Unwrapped: the walk reads the object as written, not through the proxy of mock() or a signal around it.
@@ -142,7 +128,7 @@ function unanswered(compiler: Compiler): { checked: number; failures: Record<str
     }
     if (problems.length) failures[`${fragment.name} ${code}`] = problems;
   }
-  return { checked: all.length, failures };
+  return failures;
 }
 
 const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
@@ -153,21 +139,21 @@ const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 't
  * exported function (a prop of a component), checked by one `tsc`. `root` holds the
  * project's tsconfig.json; the module is written to `dir`, a directory inside it.
  */
-function typeErrors(compiler: Compiler, root: string, dir: string): { checked: number; errors: string[] } {
+function typeErrors(compiler: Compiler, printed: ReturnType<typeof printFixtures>, root: string, dir: string): { checked: number; errors: string[] } {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const path = (file: string) => JSON.stringify(relative(dir, file).replaceAll('\\', '/').replace(/\.tsx?$/, ''));
   const modules = new Map<string, string>();
   const types = new Set<string>();
   const lines: string[] = [];
-  for (const fragment of fragments(compiler)) {
+  for (const { fragment, fixture: first } of printed) {
     // A module the compiler rejects is not run, so nobody pastes a fixture for it (`Todo & { name: string }`, say).
-    if (compiler.analyze(fragment.file)!.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
-    const first = fixtureOf(compiler, fragment);
+    const analysis = compiler.analyze(fragment.file)!;
+    if (analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
     // Each object type a value of an interface or union can be printed as (`--type User`), each as printed.
     const variants = [first, ...(first.types ?? []).map((type) => fixtureOf(compiler, fragment, { type })).filter((each) => each.code !== first.code)];
-    const owner = compiler.analyze(fragment.file)!.ownerOf(fragment);
-    const source = readFileSync(fragment.file, 'utf8');
+    const owner = analysis.ownerOf(fragment);
+    const source = analysis.sourceText;
     const exported = !owner.calledBy && !!owner.function && new RegExp(`export\\s+(?:default\\s+)?(?:async\\s+)?(?:function|const)\\s+${owner.function}\\b`).test(source);
     // A default export (`export default function LazyDetails`, a module lazy() loads) is the module's `default`.
     const key = owner.function && new RegExp(`export\\s+default\\s+(?:async\\s+)?function\\s+${owner.function}\\b`).test(source) ? 'default' : owner.function;
@@ -294,6 +280,31 @@ function runFailures(compiler: Compiler, root: string): { functions: string[]; s
   return { functions: functions.map(({ fn }) => fn), starts, failures };
 }
 
+function printedChecks(root: string, backend: BackendName, minimum: number, current: () => Compiler) {
+  const printed = new Map<string, ReturnType<typeof printFixtures>>();
+  const groups = ['TypeScript', 'TSX'];
+  const fixtures = (group: string) => {
+    const compiler = current();
+    if (!printed.has(group)) {
+      const files = compiler.sourceFiles().filter((file) => file.endsWith('.tsx') === (group === 'TSX'));
+      printed.set(group, printFixtures(compiler, files));
+    }
+    return printed.get(group)!;
+  };
+
+  it.each(groups)('answer every field selected by fragments in %s modules', (group) => {
+    expect(unanswered(current(), fixtures(group))).toEqual({});
+  });
+
+  it('type-check as printed for the parameters and props of their functions', () => {
+    const all = groups.flatMap(fixtures);
+    expect(all.length).toBeGreaterThan(minimum);
+    const { checked, errors } = typeErrors(current(), all, root, join(root, `.printed-${backend}-${process.pid}`));
+    expect(checked).toBeGreaterThan(minimum);
+    expect(errors).toEqual([]);
+  });
+}
+
 describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (backend) => {
   let compiler: Compiler;
   beforeAll(async () => {
@@ -301,17 +312,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
   });
   afterAll(() => compiler.close());
 
-  it('answer everything the fragment of each function of the fixtures app selects', () => {
-    const { checked, failures } = unanswered(compiler);
-    expect(checked).toBeGreaterThan(200);
-    expect(failures).toEqual({});
-  });
-
-  it('type-check as printed, as the parameter or prop of each function of the fixtures app they are printed for', () => {
-    const { checked, errors } = typeErrors(compiler, app, join(app, `.printed-${backend}-${process.pid}`));
-    expect(checked).toBeGreaterThan(200);
-    expect(errors).toEqual([]);
-  });
+  printedChecks(app, backend, 200, () => compiler);
 
   it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))(
     'answer everything the fragment of each component of the %s example selects',
@@ -319,8 +320,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
       const config = await loadConfig(join(examples, example));
       const exampleCompiler = await Compiler.create({ ...config, backend });
       try {
-        const { failures } = unanswered(exampleCompiler);
-        expect(failures).toEqual({});
+        expect(unanswered(exampleCompiler)).toEqual({});
       } finally {
         exampleCompiler.close();
       }
@@ -362,8 +362,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
   });
 });
 
-// The fixtures only soundness.test.ts reads are a project of their own (fixtures/soundness), so a check of the
-// app does not pay for them: what is asked above of every function of the app, asked of them too.
 describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of the soundness fixtures on %s', (backend) => {
   const own = join(here, 'fixtures', 'soundness');
   let compiler: Compiler;
@@ -372,17 +370,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of the soun
   });
   afterAll(() => compiler.close());
 
-  it('answer everything the fragment of each function selects', () => {
-    const { checked, failures } = unanswered(compiler);
-    expect(checked).toBeGreaterThan(100);
-    expect(failures).toEqual({});
-  });
-
-  it('type-check as printed, as the parameter or prop of each function they are printed for', () => {
-    const { checked, errors } = typeErrors(compiler, own, join(own, `.printed-${backend}-${process.pid}`));
-    expect(checked).toBeGreaterThan(100);
-    expect(errors).toEqual([]);
-  });
+  printedChecks(own, backend, 100, () => compiler);
 
   it('print a union startQuery(item) asks again as one member with the key, --type the other (QA12: the union question)', () => {
     const printed = (type?: string) => fixturesOf(compiler, 'useLabel', { type }).map((fixture) => fixture.code);

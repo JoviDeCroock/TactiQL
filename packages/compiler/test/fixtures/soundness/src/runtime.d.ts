@@ -1,4 +1,9 @@
 // What the fixture needs from the runtime the generated module imports.
+declare module '@nogql/runtime' {
+  export const defineQuery: unknown;
+  export const definePages: unknown;
+  export const connect: unknown;
+}
 declare module '@nogql/runtime/react' {
   export const startQuery: unknown;
   export const startPages: unknown;
@@ -11,6 +16,7 @@ declare module '@nogql/runtime/react' {
     readonly url: string;
   }
   export interface FetchOptions {
+    signal?: AbortSignal;
     requestPolicy?: 'cache-first' | 'cache-and-network' | 'network-only';
     context?: object;
   }

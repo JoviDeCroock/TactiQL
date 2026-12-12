@@ -48,6 +48,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     native.close();
   });
 
+  let checked: ReturnType<Compiler['check']> | undefined;
+  const checkProject = () => checked ??= compiler.check();
+
   const documents = (name: string) => {
     const result = compiler.transform(file(name))!;
     expect(result.diagnostics).toEqual([]);
@@ -868,7 +871,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const twice = operations.find((operation) => operation.name === 'ArgList_ArgTwiceQuery')!;
     expect(twice.diagnostics).toEqual([]);
     expect(twice.persistedDocument).toContain('    ...ArgItem_todo(showAuthor: true)\n  }');
-    expect(native.check().manifest[page.id]).toBe(page.persistedDocument);
+    expect(native.check([file('ArgList.tsx')]).manifest[page.id]).toBe(page.persistedDocument);
     // Documents without fragment arguments are the same either way.
     expect(native.transform(file('TodoList.tsx'))!.operations[0]!.persistedDocument).toBe(
       compiler.transform(file('TodoList.tsx'))!.operations[0]!.document,
@@ -3172,7 +3175,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       .toEqual(['$limit = page.limit']);
     // What a caller reads through later()() is a fragment its module makes only when it reads through it: none here.
     expect(compiler.transform(file('definitions/also/nested.ts'))!.diagnostics).toEqual([]);
-    const project = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2004' || diagnostic.file.includes('/also/'));
+    const project = checkProject().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2004' || diagnostic.file.includes('/also/'));
     expect(project).toEqual([]);
   });
 
@@ -4200,7 +4203,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   describe('query definitions', () => {
-    const operation = (name: string) => compiler.check().operations.find((candidate) => candidate.name === name)!;
+    const operation = (name: string) => checkProject().operations.find((candidate) => candidate.name === name)!;
 
     it('builds a definition operation from what its readers read, anywhere in the project', () => {
       // TodoPage reads text and spreads Author; useTodo's caller reads tags; a script reads
@@ -4530,7 +4533,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(message('NOGQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);
       // The same query defined twice: project-wide, so in check().
       // (Those of node(id) definitions: the test after this one.)
-      const duplicates = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094' &&
+      const duplicates = checkProject().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094' &&
         // Each pair there is compared on purpose (see below).
         diagnostic.file !== file('definitions/nodeDefinitions.tsx') && diagnostic.file !== file('definitions/guardedObjects.tsx'));
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
@@ -4552,7 +4555,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     });
 
     it('takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)', () => {
-      const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/nodeDefinitions.tsx'));
+      const found = checkProject().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/nodeDefinitions.tsx'));
       // todoNode and userNode: a card of each type; userOnly: narrowed in the definition. sameNode reads what todoNode's readers read.
       expect(found.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.split(' asks')[0]}`)).toEqual([
         '24 NOGQL1094 The definition "sameNode"',
@@ -4561,7 +4564,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     });
 
     it('says, where a reader of a definition passes its own value on as a field argument, to make it part of the definition\'s argument', () => {
-      const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/readerArguments.tsx'));
+      const found = checkProject().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/readerArguments.tsx'));
       expect(found.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:34 NOGQL1012']);
       expect(found[0]!.message).toBe('"first" of readerArguments_Comments_todo is a field argument, so its value must be known when the query starts, but "first" is not: ' +
         'this data comes from the definition "todoQuery", whose query starts with its argument and nothing else, not with this component\'s props or state. ' +
@@ -4656,7 +4659,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const paths = Object.keys(sources).map((name) => file(name));
       try {
         own.update({ created: paths, overlay: Object.fromEntries(Object.entries(sources).map(([name, text]) => [file(name), text])) });
-        const reported = own.check().diagnostics
+        const reported = own.check(paths).diagnostics
           .filter((diagnostic) => diagnostic.code === 'NOGQL1094' && diagnostic.file.includes('/twins/'))
           .map((diagnostic) => `${diagnostic.file.split('/twins/')[1]}:${diagnostic.line} ${diagnostic.message.slice(0, diagnostic.message.indexOf(' asks'))}`);
         expect(reported).toEqual(['same.ts:4 The definition "f"']);
@@ -4686,7 +4689,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('sends the same document for every runner, and a reader that reads nothing new changes nothing', async () => {
       const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, keyFields: false }));
       try {
-        const before = own.check().operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
+        const todoQuery = () => own.check([file('definitions/queries.ts')]).operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
+        const before = todoQuery();
         const extra = file('definitions/extraReader.ts');
         own.update({
           created: [extra],
@@ -4695,11 +4699,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
               "export async function title(client: Client) {\n  const api = connect(client);\n  await api.preload(todo, 'b');\n  return (await api.fetch(todo, 'b'))?.text;\n}\n",
           },
         });
-        const after = own.check().operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
+        const after = todoQuery();
         expect(after.id).toBe(before.id);
         expect(after.document).toBe(before.document);
         own.update({ overlay: { [extra]: own.analyze(extra)!.sourceText.replace('?.text', "?.comments({ first: 2 }).length") } });
-        const more = own.check().operations.find((candidate) => candidate.name === 'queries_todoQuery')!;
+        const more = todoQuery();
         expect(more.id).not.toBe(before.id);
         expect(more.document).toContain('comments(first: 2)');
       } finally {
@@ -4709,7 +4713,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('produces a persisted operation manifest for the project', () => {
-    const { operations: all, manifest } = compiler.check();
+    const { operations: all, manifest } = checkProject();
     // The manifest holds the text urql sends (see persisted-wire.test.ts in the runtime), which hashes to the id.
     // A nested feed read again by each parent's path is never sent (see derived routes): its routes' pages are.
     expect(all.filter((operation) => operation.derived).every((operation) => !(operation.id in manifest))).toBe(true);
@@ -4974,21 +4978,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
     expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([224, 21, 6]);
-  });
-
-  it('produces a persisted operation manifest for the soundness fixtures, a project of their own', async () => {
-    // The fixtures only soundness.test.ts reads (fixtures/soundness): out of the app, so a check of the app does not pay for them.
-    const own = await Compiler.create(resolveConfig({ root: join(root, '..', 'soundness'), schema: 'schema.graphql', backend, keyFields: false }));
-    try {
-      const { operations, manifest } = own.check();
-      expect(operations.length).toBeGreaterThan(1000);
-      for (const operation of operations) {
-        expect(manifest[operation.id]).toBe(operation.sent);
-        expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
-      }
-    } finally {
-      own.close();
-    }
   });
 });
 

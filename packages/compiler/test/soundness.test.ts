@@ -7,7 +7,8 @@
  * would in a dev session.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +20,7 @@ import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 const again = createAgain(() => undefined as never, { useState: (initial) => [initial(), undefined], useLayoutEffect: () => {} });
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
@@ -88,28 +89,11 @@ interface Artifact {
   feed?: { path: string[]; keys: string[]; type: string; via: string };
 }
 
-/**
- * The type errors of fixture modules as `tsc` reports them under the tsconfig (strict) of
- * their project, with its global declarations (React's hooks, JSX): advised code has to
- * compile as written.
- */
-const typeErrors = (names: readonly string[]): string[] => {
-  const projects = new Set(names.map(projectOf));
-  if (projects.size > 1) throw new Error(`typeErrors: ${names.join(', ')} are in more than one project`);
-  const dir = join([...projects][0] ?? root, `.typecheck-${process.pid}`);
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json', compilerOptions: { noEmit: true }, include: [...names.map((name) => `../src/soundness/${name}`), '../src/*.d.ts'] }));
-  let output = '';
-  try {
-    output = execFileSync(process.execPath, [join(dir, '..', '..', '..', '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
-  } catch (error) {
-    output = String((error as { stdout?: string }).stdout ?? error);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  return output.split('\n').filter((line) => names.some((name) => line.includes(name)));
-};
+it('type checks the suggested fixes with the fixture declarations', () => {
+  writeSchemaModule(resolveConfig({ root: own, schema: 'schema.graphql' }));
+  const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
+  execFileSync(process.execPath, [tsc, '-p', join(own, 'tsconfig.advice.json')], { stdio: 'inherit' });
+});
 
 /** Stand-ins for `@preact/signals` and React's contexts in compiled modules (see `run`). */
 const signal = <T>(value: T) => ({ value, peek() { return this.value; } });
@@ -258,9 +242,7 @@ interface Run {
 
 describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) => {
   let compiler: Compiler;
-  /** The compiler of the soundness tests' own project (see `own`). */
   let ownCompiler: Compiler;
-  /** The compiler of the unknown prototype's project (see `unknownPrototype`). */
   let unknownCompiler: Compiler;
 
   beforeAll(async () => {
@@ -514,18 +496,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     return { call, sent, code: code! };
   };
 
-  /**
-   * The matrix of passed values and child arguments, one test per kind of child (`plain`,
-   * `object`, `props`...): each well under its limit, and a failure names its group and each
-   * cell. Both modes of each cell: the inline fragment arguments, run against the executor,
-   * and the native ones, parsed.
-   */
+  // Each generated program replaces the previous one. Keep these edits out of the full fixture project.
+  const matrix = resolveConfig({ root: own, tsconfig: 'tsconfig.matrix.json', schema: 'schema.graphql', backend, keyFields: false });
   describe('every passed value against every kind of child argument', () => {
+    let inline: Compiler;
     let native: Compiler;
     beforeAll(async () => {
-      native = await Compiler.create(resolveConfig({ root: projectOf('matrixCell.ts'), schema: 'schema.graphql', backend, keyFields: false, fragmentArguments: 'native' }));
+      inline = await Compiler.create(matrix);
+      native = await Compiler.create({ ...matrix, fragmentArguments: 'native' });
     });
-    afterAll(() => native?.close());
+    afterAll(() => {
+      inline?.close();
+      native?.close();
+    });
     const groups = new Map<string, ReturnType<typeof cells>>();
     for (const cell of cells()) {
       const group = cell.id.split(' × ')[0]!;
@@ -534,54 +517,48 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
     it.each([...groups.keys()])('compiles every value passed to a %s child to a document that reads what is asked, or names what to change', async (group) => {
       const path = file('matrixCell.ts');
-      const inline = compilerOf('matrixCell.ts');
-      const original = readFileSync(path, 'utf8');
       const problems: string[] = [];
       const advice = /\b(Pass|pass|Use|use|Read|read|Compute|compute|Change|Move|Make|Give|give|Declare|Call|Write|Narrow|Provide|render)\b/;
-      try {
-        for (const cell of groups.get(group)!) {
-          for (const [mode, each] of [['inline', inline], ['native', native]] as const) {
-            let result;
-            try {
-              result = each.transform(path, cell.code, { verify: true })!;
-            } catch (error) {
-              problems.push(`${cell.id} (${mode}): the compiler throws ${(error as Error).message}`);
-              continue;
-            }
-            const errors = failures(result.diagnostics);
-            for (const error of errors) {
-              if (error.code === 'NOGQL2003') problems.push(`${cell.id} (${mode}): NOGQL2003 ${error.message}`);
-              else if (!advice.test(error.message)) problems.push(`${cell.id} (${mode}): ${error.code} says nothing to change: ${error.message}`);
-            }
-            if (cell.error) {
-              if (!errors.length) problems.push(`${cell.id} (${mode}): compiles, but no query can compute the value passed`);
-              continue;
-            }
-            if (errors.length) {
-              problems.push(`${cell.id} (${mode}): ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`);
-              continue;
-            }
-            // Native fragment arguments are checked by parsing; the executor runs the inline documents.
-            if (mode === 'native' || cell.compileOnly) {
-              for (const operation of result.operations) {
-                try {
-                  parse(operation.document, { experimentalFragmentArguments: true });
-                } catch (error) {
-                  problems.push(`${cell.id} (native): the document does not parse: ${(error as Error).message}`);
-                }
+      for (const cell of groups.get(group)!) {
+        for (const [mode, each] of [['inline', inline], ['native', native]] as const) {
+          let result;
+          try {
+            result = each.transform(path, cell.code, { verify: true })!;
+          } catch (error) {
+            problems.push(`${cell.id} (${mode}): the compiler throws ${(error as Error).message}`);
+            continue;
+          }
+          const errors = failures(result.diagnostics);
+          for (const error of errors) {
+            if (error.code === 'NOGQL2003') problems.push(`${cell.id} (${mode}): NOGQL2003 ${error.message}`);
+            else if (!advice.test(error.message)) problems.push(`${cell.id} (${mode}): ${error.code} says nothing to change: ${error.message}`);
+          }
+          if (cell.error) {
+            if (!errors.length) problems.push(`${cell.id} (${mode}): compiles, but no query can compute the value passed`);
+            continue;
+          }
+          if (errors.length) {
+            problems.push(`${cell.id} (${mode}): ${errors.map((error) => `${error.code} ${error.message}`).join(' | ')}`);
+            continue;
+          }
+          // Native fragment arguments are checked by parsing; the executor runs the inline documents.
+          if (mode === 'native' || cell.compileOnly) {
+            for (const operation of result.operations) {
+              try {
+                parse(operation.document, { experimentalFragmentArguments: true });
+              } catch (error) {
+                problems.push(`${cell.id} (native): the document does not parse: ${(error as Error).message}`);
               }
-              continue;
             }
-            try {
-              const { value } = await runCode(result.code!, 'Run', ...ARGS);
-              if (JSON.stringify(value) !== JSON.stringify(cell.expected)) problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
-            } catch (error) {
-              problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
-            }
+            continue;
+          }
+          try {
+            const { value } = await runCode(result.code!, 'Run', ...ARGS);
+            if (JSON.stringify(value) !== JSON.stringify(cell.expected)) problems.push(`${cell.id}: reads ${JSON.stringify(value)}, the source ${JSON.stringify(cell.expected)}`);
+          } catch (error) {
+            problems.push(`${cell.id}: throws when run: ${(error as Error).message}`);
           }
         }
-      } finally {
-        inline.transform(path, original);
       }
       expect(problems).toEqual([]);
     });
@@ -628,7 +605,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       'Compute "first" where comments is called and pass it as a parameter, as the object computes it: first = typeof p.more === "object" && p.more !== null && "first" in p.more ? p.more.first : 1.',
     );
     expect(compile('spreadFormAdvised.ts').diagnostics).toEqual([]);
-    expect(typeErrors(['spreadForms.ts', 'spreadFormAdvised.ts'])).toEqual([]);
     for (const more of [undefined, {}, { first: 3 }, { first: undefined }, { first: null }]) {
       const first = { first: 1, ...more }.first;
       expect([more, (await run('spreadFormAdvised.ts', 'Fragment', { more })).value]).toEqual([more, [Array.from({ length: first ?? 2 }, (_, index) => `c${index}`)]]);
@@ -680,7 +656,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(hidden[0]!.message).toContain('which imports "Sizes" from moduleClassHidden.ts for it, but that module does not export it. Export the class: export class Sizes { ... }');
     const shown = await runLinked('moduleClassShownQuery.ts', ['moduleClassShown.ts'], 'Shown');
     expect([shown.value, shown.sent[0]!.variables]).toEqual([['avatar-40'], { avatar: 40 }]);
-    expect(typeErrors(['moduleClassHidden.ts', 'moduleClassHiddenQuery.ts', 'moduleClassShown.ts', 'moduleClassShownQuery.ts'])).toEqual([]);
   });
 
   it('follows a call of a method to a function put on its prototype, as to the method declared in the class', async () => {
@@ -688,7 +663,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('prototypeMethod.ts')).toEqual([]);
     expect((await run('prototypeMethod.ts', 'Extra')).value).toEqual(['todo 1', false]);
     expect((await run('prototypeMethodAdvised.ts', 'Extra')).value).toEqual(['todo 1', false]);
-    expect(typeErrors(['prototypeMethod.ts', 'prototypeMethodAdvised.ts'])).toEqual([]);
   });
 
   it('selects what a function taking a whole parameter reads of a copy of schema data on the data copied, and says what to pass when the copy holds other data', async () => {
@@ -707,7 +681,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(messages[1]).toContain('and the copy also spreads "second!"');
     expect(compile('dataCopyAdvised.ts').diagnostics).toEqual([]);
     expect((await run('dataCopyAdvised.ts', 'Other')).value).toBe('user 2');
-    expect(typeErrors(['dataCopy.ts', 'dataCopyErrors.ts', 'dataCopyAdvised.ts'])).toEqual([]);
   });
 
   it('says to call a function chosen by ?: where it is chosen, and the advice runs', async () => {
@@ -725,7 +698,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(both.related?.map((related) => `${related.line}:${related.column}`)).toEqual(['15:60']);
     expect((await run('chosenFunctionAdvised.ts', 'Both', true)).value).toBe('todo 1');
     expect((await run('chosenFunctionAdvised.ts', 'Both', false)).value).toBe(false);
-    expect(typeErrors(['chosenFunction.ts', 'chosenFunctionAdvised.ts'])).toEqual([]);
     // Through an action of another module: one error, in the module with the code to change, and none where the action is.
     expect(errors('chosenAction.ts')).toEqual(['11:50 NOGQL1001']);
     expect(errors('chosenActionHook.ts')).toEqual([]);
@@ -1439,7 +1411,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       GroupBy: [['todo 1', 'todo 3'], ['user 1', 'user 3', 'user 2']], MapGroupBy: [['todo 1', 'todo 3'], ['user 1', 'user 3', 'user 2']],
     };
     for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('groupedReduce.ts', fn, 'false')).value]).toEqual([fn, value]);
-    expect(typeErrors(['groupedReduce.ts'])).toEqual([]);
   });
 
   it('follows a method bound to its own object given to useAction(), and names a binding that changes the call with what to write', async () => {
@@ -1465,7 +1436,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('actionsBoundMethodAdvice.ts')).toEqual([]);
     const advised = { WithArguments: '> urgenttodo 1', OtherObject: '* urgenttodo 1', Made: 'todo 1' };
     for (const [fn, value] of Object.entries(advised)) expect([fn, (await run('actionsBoundMethodAdvice.ts', fn)).value]).toEqual([fn, value]);
-    expect(typeErrors(['actionsBoundMethod.ts', 'actionsBoundMethodErrors.ts', 'actionsBoundMethodAdvice.ts'])).toEqual([]);
   });
 
   it('names a function written onto the member called that it cannot tell, and keeps an item changed through this an error, each with advice that runs', async () => {
@@ -1486,7 +1456,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
     expect(errors('heldItemSwappedAdvice.ts')).toEqual([]);
     expect((await run('heldItemSwappedAdvice.ts', 'Swapped')).value).toBe('todo 2');
-    expect(typeErrors(['writtenUnknown.ts', 'writtenUnknownAdvice.ts', 'heldItemSwapped.ts', 'heldItemSwappedAdvice.ts'])).toEqual([]);
   });
 
   it('follows an action bound to another this, and says what to write for data bound with it, an object of actions passed whole, and a rest parameter', async () => {
@@ -1517,7 +1486,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rest[1]).toContain('texts([todos[0]!, todos[1]!]) in place of texts(todos[0]!, todos[1]!).');
     expect((await run('actionsRestAdvised.ts', 'Rest')).value).toBe(true);
     expect((await run('actionsRestAdvised.ts', 'RestItems')).value).toEqual(['todo 1', 'todo 2']);
-    expect(typeErrors(['actionsBound.ts', 'actionsBoundData.ts', 'actionsObjectProp.ts', 'actionsObjectPropCross.ts', 'actionsObjectPropCrossAdvised.ts', 'actionsRest.ts', 'actionsRestAdvised.ts'])).toEqual([]);
   });
 
   it('follows a feed kept in a context to every provider: what its readers read of the pages joins each feed\'s pages operation, and an insert into it is checked', () => {
@@ -1550,7 +1518,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(inserts[1]!.message).toContain('has no "done", which feedContextReaders_Filtered_ListContext_feed_pages (feedContextReaders.tsx:26) reads on each Todo of that list');
     expect(inserts[2]!.message).toContain('past the context UnprovidedContext, which no component of the project provides. ');
     expect(inserts[2]!.message).toContain('Provide UnprovidedContext with the feed in the component that starts it (<UnprovidedContext value={feed}>)');
-    expect(typeErrors(['feedContextFeeds.ts', 'feedContextReaders.tsx', 'feedContext.tsx', 'feedContextErrors.tsx'])).toEqual([]);
   });
 
   it('selects what a function literal provided as a context value reads where its readers call it with data', () => {
@@ -1592,8 +1559,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('follows a list an array method makes from schema data to what a hook or helper returns, kept in a const, a let, an object or useMemo', async () => {
     const path = file('returnedCell.ts');
-    const compiler = compilerOf('returnedCell.ts');
-    const original = readFileSync(path, 'utf8');
+    const compiler = await Compiler.create(matrix);
     const problems: string[] = [];
     try {
       for (const cell of returnedCells()) {
@@ -1611,7 +1577,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         }
       }
     } finally {
-      compiler.transform(path, original);
+      compiler.close();
     }
     expect(problems).toEqual([]);
   });
@@ -2186,7 +2152,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects the field named at a call to a keyed or generic helper alongside other fields', async () => {
     expect(compile('gapKeyedPartly.ts').diagnostics).toEqual([]);
     expect((await run('gapKeyedPartly.ts', 'Partly')).value).toEqual(['todo 1: false', 'todo 2: true']);
-    expect(typeErrors(['genericCellCalls.ts'])).toEqual([]);
     expect(compile('genericCellCalls.ts').diagnostics).toEqual([]);
     expect((await run('genericCellCalls.ts', 'GenericCell')).value).toEqual(['todo 1: false', 'todo 2: true']);
     expect((await run('genericCellCalls.ts', 'UnionCell', 'done')).value).toEqual(['false', 'true']);
@@ -4184,5 +4149,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('follows the pages of a feed taken apart with an array pattern ({ pages: [, ...rest] })', async () => {
     // Was NOGQL1001: an array pattern kept only data, not the pages it takes apart.
     expect((await run('pages-review-StructuredRest.ts', 'StructuredRest')).value).toEqual(['todo 3']);
+  });
+
+  it('includes every soundness operation in the persisted manifest', () => {
+    const { operations, manifest } = ownCompiler.check();
+    expect(operations.length).toBeGreaterThan(1000);
+    for (const operation of operations) {
+      expect(manifest[operation.id]).toBe(operation.sent);
+      expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
+    }
   });
 });
