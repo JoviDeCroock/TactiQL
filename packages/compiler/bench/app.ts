@@ -120,15 +120,19 @@ export function applyEdit(root: string, edit: Edit): () => void {
   return () => writeFileSync(path, original);
 }
 
-/** Counts checker requests by method, through the transport every request goes through. */
-export function countRequests(compiler: Compiler): Map<string, number> {
+/** Count round trips by default. Expand batches to check how often the compiler asks the same question. */
+export function countRequests(compiler: Compiler, { expandBatches = false } = {}): Map<string, number> {
   const counts = new Map<string, number>();
+  const count = (method: string) => counts.set(method, (counts.get(method) ?? 0) + 1);
   const transport = (compiler as unknown as { api: { client: { transport: Record<string, (...args: unknown[]) => unknown> } } }).api?.client?.transport;
   if (!transport) return counts;
   for (const name of ['requestSync', 'requestBinarySync']) {
     const send = transport[name]!.bind(transport);
     transport[name] = (method: unknown, payload: unknown) => {
-      counts.set(String(method), (counts.get(String(method)) ?? 0) + 1);
+      if (expandBatches && method === 'batchRequests') {
+        const batch = JSON.parse(String(payload)) as { requests: { method: string }[] };
+        for (const request of batch.requests) count(request.method);
+      } else count(String(method));
       return send(method, payload);
     };
   }

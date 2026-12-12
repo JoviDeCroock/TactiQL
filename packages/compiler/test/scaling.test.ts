@@ -101,7 +101,7 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
     }
     const { root, compiler } = await compilerFor(files);
     try {
-      const counts = countEditRequests(compiler);
+      const counts = countEditRequests(compiler, { expandBatches: true });
       const check = (field: string, removed: string) => {
         counts.clear();
         const result = compiler.check();
