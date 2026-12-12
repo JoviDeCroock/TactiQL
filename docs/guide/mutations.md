@@ -376,7 +376,10 @@ export function Reactions({ todo }: { todo: Todo }) {
   item only when `c` holds) or `xs.map((x) => ({ ... }))`, also after `filter`, `slice` or
   `toSorted`. Each object has every field any query of the project reads in the list, on
   each type the holding object can be (a type no query reads the list on needs nothing);
-  TACTIQL1370 names a missing one and the component that reads it. The list replaces the one
+  TACTIQL1370 names a missing one and the component that reads it. Query data written as the
+  list (`reactions: other.reactions.toReversed()`) needs no reads of its own: as with a
+  parameter typed structurally, its query selects every field the value's type names there;
+  cast to `any`, it selects none, and TACTIQL1370 names what it lacks. The list replaces the one
   every query shows under that object, built to what each reads.
 - The mutation selects the list as the project's queries read it, so its result carries
   what each of them shows, and the server's list replaces the written one when it returns.

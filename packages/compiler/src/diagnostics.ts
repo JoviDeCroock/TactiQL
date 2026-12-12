@@ -4045,7 +4045,8 @@ const entries = {
       '(`reactors(first: 0)`), are written whole in an optimistic value: each query that shows the object shows the value in ' +
       'place of its own, built to what that query reads there. So the value has every field any query of the project reads ' +
       'below it, on each type the object can be (a type no query reads the field on needs nothing), or the queries that read ' +
-      'the missing one cannot show it; query data in it (`g`, an item of the list on screen) has to select those fields too. ' +
+      'the missing one cannot show it; query data in it (`g`, an item of the list on screen) has to select those fields too, which it does where it is written ' +
+      'into the value\'s type (that selects every field the type names), not once it went through `any`. ' +
       'A field with arguments written as one value (`reactors: { totalCount: n }`) is that value under every set of ' +
       'arguments, which is right while the project reads it with one set; where it reads it with more (`first: 0` here, ' +
       '`first: $n` there), write a function of the arguments, `reactors: (args) => ({ totalCount: n })`, which the runtime ' +
@@ -4061,9 +4062,9 @@ const entries = {
       },
       {
         id: 'data',
-        when: 'Query data in the value does not select a field a query reads there',
+        when: 'Query data in the value, gone through any, does not select a field a query reads there',
         title: 'Write the item as an object literal with what the queries read',
-        before: "void todo.steps.map((step) => step.text)\nmutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: item.steps.toReversed() } })",
+        before: "void todo.steps.map((step) => step.text)\nmutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: (item.steps as any).toReversed() } })",
         after: "void todo.steps.map((step) => step.text)\nmutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: item.steps.map((step) => ({ text: step.text })).toReversed() } })",
       },
       {
