@@ -332,8 +332,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'newer;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'] });
   });
 
-  // QA13 finding 6.
-  open(6, ALL)('a refetch() answered in the window, then the page loads without the rest: the refetch\'s answer is complete, nothing more is asked, nothing said', async () => {
+  it('a refetch() answered in the window, then the page loads without the rest: the refetch\'s answer is complete, nothing more is asked, nothing said', async () => {
     const { server, container, loaded } = await hydrateShell();
     let settled = 'waiting';
     await React.act(async () => void refetch(seen.data!).then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`)));

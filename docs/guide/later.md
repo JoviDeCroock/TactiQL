@@ -206,7 +206,11 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   prerender, a `'use cache'` scope) the result is complete, as without the setting: a cache
   never keeps half a result. `stream: true` under a renderer that does not stream sends the
   first part with `pending` and nothing after: once the page loaded, the browser says so in
-  development, with the fix, and asks for the query, so no `<Later>` stays `pending`. Preact has
+  development, with the fix, and asks for the query once, so no `<Later>` stays `pending`. A
+  query the network already answered complete by then (a `refetch()`, a poll) shows its part:
+  nothing is asked or said for it. A reader that left and came back before the rest shows what
+  it showed (the first part, the `<Later>` `pending`), asks nothing, and gets the rest when it
+  comes. Preact has
   no `<Hydrate>` yet to send each part with its HTML: a Preact server renders the complete
   result (`renderToStringAsync`), `stream: true` or not, and says in development that the
   setting is for React.

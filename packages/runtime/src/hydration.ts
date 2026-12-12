@@ -244,6 +244,8 @@ interface Hydration {
   latest: Map<number, number>;
   /** The restored result the client last handed out for a query, until the network answers it again. */
   held: Map<number, Restored>;
+  /** The queries the network answered complete since a server's first part of them reached their readers (see `awaitRest`). */
+  completed: Set<number>;
   /** When each request of a server started, by this process's clock (see `startOf`). */
   starts: Map<string, number>;
   /** The request this client serves, on a server: what its payloads and scripts name. */
@@ -409,6 +411,8 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
         if (kind === 'query') {
           hydration.latest.set(key, at);
           hydration.held.delete(key);
+          if (!result.hasNext && !result.stale && result.data != null) hydration.completed.add(key);
+          else hydration.completed.delete(key);
           // A server records what it fetched, for `<Hydrate>` and for the HTML it streams.
           if (onServer() && !result.stale) record(hydration, key, result, at);
         } else if (kind === 'mutation') {
@@ -457,6 +461,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     used: new Set(),
     latest: new Map(),
     held: new Map(),
+    completed: new Set(),
     starts: new Map(),
     request: { id: processUniqueId(), startedAt: now() },
     changed: -Infinity,
@@ -819,6 +824,7 @@ function take(hydration: Hydration, key: number): Restored | undefined {
 function enter(hydration: Hydration, operation: Operation, restored: Restored, first: boolean): void {
   const { key } = operation;
   hold(hydration, key, restored);
+  hydration.completed.delete(key);
   const { result } = restored;
   if (result.r === undefined) return;
   hydration.delivered.set(key, restored);
@@ -1045,9 +1051,14 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
     // A `<Hydrate>`'s rest still on its way brings it (a navigation's payload streams after the page loaded).
     if (hydration.rests.size) return void Promise.allSettled([...hydration.rests]).then(loaded);
     restParts(hydration);
-    if (hydration.partial.get(operation.key) !== operation) return;
+    const current = hydration.partial.get(operation.key);
+    // A reader that came back took the wait over (see `stillComing`): its own listener asks.
+    if (current !== operation) return;
     restAwaited(hydration, undefined, operation.key);
     if (!hydration.partial.size) awaiting.delete(refOf(hydration));
+    // The network answered it complete since (a refetch, a poll in the window): its readers show
+    // the part, nothing is pending, and nothing is asked or said.
+    if (hydration.completed.has(operation.key)) return;
     if (process.env.NODE_ENV !== 'production') {
       console.error(
         `nogql: the server sent the first part of ${getOperationName(operation.query) ?? 'a query'} (its api has stream: true), and the page ` +
@@ -1056,18 +1067,18 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
           'server waits for the complete result. The browser asks for the query now.',
       );
     }
-    // Read here until the response ended: its call site may not read it yet (React commits the
-    // hydration after this), and urql drops a re-ask of a query nobody reads. urql holds the key
-    // of a result that says more comes, and drops any ask of it: let go of it first (see `letGo`).
+    // One request, read here until the response ended: its call site may not read it yet (React
+    // commits the hydration after this), and urql drops a re-ask of a query nobody reads. urql
+    // holds the key of a result that says more comes, and drops any ask of it: it lets go of it
+    // first (see `letGo`); the reader's start sends the ask (`network-only`), and nothing else does.
     const ask = makeOperation('query', operation, { ...operation.context, requestPolicy: 'network-only' });
+    letGo(client, operation);
     const asked = pipe(
       client.executeRequestOperation(ask),
       subscribe((result: OperationResult) => {
         if (!result.hasNext && !result.stale) asked.unsubscribe();
       }),
     );
-    letGo(client, operation);
-    client.reexecuteOperation(ask);
   };
   if (document?.readyState === 'complete' || !window?.addEventListener) queueMicrotask(loaded);
   else window.addEventListener('load', loaded, { once: true });
