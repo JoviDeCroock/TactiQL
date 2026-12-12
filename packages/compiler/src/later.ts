@@ -66,7 +66,10 @@ export interface PartRetry {
   readonly keys: Readonly<Record<string, string>>;
   /** The arguments of the field it is asked by (`id` of `node(id:)`), for what `tactiql print` says. */
   readonly arguments: readonly string[];
-  /** The variables of the query it declares: its fragment's (and those of the fragments it spreads). */
+  /**
+   * The variables of the query it declares: its fragment's (and those of the fragments it spreads).
+   * Not those of the config's operation directives, which it declares and writes as the query does.
+   */
   readonly variables: readonly string[];
 }
 
@@ -171,6 +174,12 @@ export function partRetry(
   };
   collect(part.fragment);
   const declared = (operation.variableDefinitions ?? []).filter((definition) => variables.has(definition.variable.name.value));
+  // The query's own directives (the config's operation directives), with the variables they take.
+  const directives = operation.directives ?? [];
+  const directiveVariables = new Set<string>();
+  for (const directive of directives) visit(directive, { Variable: (variable) => void directiveVariables.add(variable.name.value) });
+  const directiveDeclared = (operation.variableDefinitions ?? [])
+    .filter((definition) => directiveVariables.has(definition.variable.name.value) && !variables.has(definition.variable.name.value));
   const type = fragment.typeCondition.name.value;
   const name = `${part.label}_retry`;
   // The part's spread keeps its `@defer`: a part that fails again stays the part's failure, as in
@@ -201,7 +210,8 @@ export function partRetry(
       kind: Kind.OPERATION_DEFINITION,
       operation: 'query' as OperationDefinitionNode['operation'],
       name: { kind: Kind.NAME, value: name },
-      variableDefinitions: [...extra, ...declared],
+      variableDefinitions: [...extra, ...declared, ...directiveDeclared],
+      ...(directives.length ? { directives } : {}),
       selectionSet: set(selections),
     };
     return print({ kind: Kind.DOCUMENT, definitions: [definition, ...used.sort((a, b) => (a.name.value < b.name.value ? -1 : a.name.value > b.name.value ? 1 : 0))] });

@@ -16,6 +16,7 @@ import {
   type GraphQLOutputType,
 } from 'graphql';
 import { identityFields } from './optimistic.ts';
+import { operationDirectivesOf } from './directives.ts';
 import type { SchemaModel } from './schema.ts';
 
 export interface CodegenOptions {
@@ -29,6 +30,8 @@ export interface CodegenOptions {
   keys?: Readonly<Record<string, readonly string[] | null>> | undefined;
   /** The `signals` config: `connect` comes from the signals entry, and its api has `live`. */
   signals?: boolean | undefined;
+  /** The `operationDirectives` config: `connect` takes their values as `directives`. */
+  operationDirectives?: Readonly<Record<string, readonly string[]>> | undefined;
 }
 
 const BUILTIN_SCALARS: Record<string, string> = {
@@ -609,7 +612,24 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     if (subscriptionType) out += `  readonly subscription: ${SUBSCRIPTION_STREAM};\n`;
     out += '}\n';
     if (free('Api')) out += `export type Api = ${API};\n`;
-    const options = `(typeof $${CONNECT} extends (client: infer O) => unknown ? Exclude<O, $Client${signals ? ' | $ReadonlySignal<$Client | null>' : ''}> : never)`;
+    // The config's operation directives: the values of the arguments it names, per directive.
+    const directives = operationDirectivesOf(model, options.operationDirectives ?? {});
+    let directivesOption = '';
+    if (directives.length) {
+      const argumentsOf = (directive: (typeof directives)[number]) => model.schema.getDirective(directive.directive)!.args
+        .filter((arg) => directive.arguments.some((each) => each.name === arg.name));
+      const entry = (directive: (typeof directives)[number]) => {
+        const list = argumentsOf(directive);
+        return { required: !list.every(isOptionalInput), text: `{ ${list.map((arg) => `readonly ${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${input(arg.type)}`).join('; ')} }` };
+      };
+      const entries = directives.map((directive) => ({ directive, ...entry(directive) }));
+      out += '\n/**\n * The values of the config\'s operation directives, written on every operation of the kinds each is\n';
+      out += ' * declared for (`@inContext(country: $inContext_country)`): `connect({ ..., directives })`.\n */\n';
+      out += `export interface $Directives {\n${entries.map(({ directive, required, text }) => `  readonly ${directive.directive}${required ? '' : '?'}: ${text};\n`).join('')}}\n`;
+      if (free('Directives')) out += 'export type Directives = $Directives;\n';
+      directivesOption = ` & { directives${entries.some((each) => each.required) ? '' : '?'}: $Directives }`;
+    }
+    const connectOptions = `(typeof $${CONNECT} extends (client: infer O) => unknown ? Exclude<O, $Client${signals ? ' | $ReadonlySignal<$Client | null>' : ''}>${directivesOption} : never)`;
     if (signals) {
       out += '\n/**\n * What `connect(signal)` returns: the api of the client the signal holds now (`null`: signed out). Live\n';
       out += ' * queries and `watch` follow it; the other calls use the client current when called, and reject without one.\n */\n';
@@ -619,11 +639,11 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n';
       out += ' * Given a signal of the client (`computed(() => token.value ? makeClient(token.value) : null)`), it follows\n';
       out += ' * it: sign-in, sign-out, another account. Pass the signal itself, not its value, at module level.\n */\n';
-      out += `export const ${CONNECT}: {\n  (client: $ReadonlySignal<$Client | null>): ${SESSION_API};\n  (client: $Client | ${options}): ${API};\n} = $${CONNECT} as never;\n`;
+      out += `export const ${CONNECT}: {\n  (client: $ReadonlySignal<$Client | null>): ${SESSION_API};\n  (client: $Client | ${connectOptions}): ${API};\n} = $${CONNECT} as never;\n`;
     } else {
       out += '\n/**\n * Binds definitions and operations to a urql client; the same client gives the same object.\n';
       out += ' * Given options (`connect({ url })`), it makes the client: one `<Hydrate>` can send what it fetched from.\n */\n';
-      out += `export const ${CONNECT}: (client: $Client | ${options}) => ${API} = $${CONNECT} as never;\n`;
+      out += `export const ${CONNECT}: (client: $Client | ${connectOptions}) => ${API} = $${CONNECT} as never;\n`;
     }
   }
 

@@ -41,6 +41,7 @@ import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, ty
 import { TypeFacts } from './facts.ts';
 import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
 import { forgetWalks } from './scope.ts';
+import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
@@ -97,6 +98,11 @@ export interface LinkedOperation {
   /** SHA-256 of the persisted document; the persisted operation id. */
   id: string;
   variables: readonly VariableDef[];
+  /**
+   * The variables of the config's operation directives (`$inContext_country`), declared after
+   * `variables`: their values come from the client's `directives`, not from the code.
+   */
+  directiveVariables?: readonly DirectiveVariable[];
   /** Other modules whose fragments are part of this document. */
   dependencies: readonly string[];
   /** Every object type the response can contain: urql's `additionalTypenames`. */
@@ -487,7 +493,7 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 function codegenPlan(config: ResolvedConfig) {
   const core = config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`);
   return {
-    module: { path: config.output, options: { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals } },
+    module: { path: config.output, options: { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals, ...(Object.keys(config.operationDirectives).length ? { operationDirectives: config.operationDirectives } : {}) } },
     cache: (config.graphcache ?? dependsOnGraphcache(config.root))
       ? { path: companionPath(config.output, 'cache'), options: { keyFields: config.keyFields, keys: config.keys, schema: config.graphcache === 'schema' } }
       : undefined,
@@ -514,6 +520,8 @@ export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.from
 function checkKeys(config: ResolvedConfig, schema: SchemaModel): void {
   const problems = keysProblems(schema, config.keys);
   if (problems.length) throw new Error(`tactiql: the config's keys do not fit the schema. ${problems.join(' ')}`);
+  // So do its operation directives: throws what does not.
+  operationDirectivesOf(schema, config.operationDirectives);
 }
 
 /** The generated files whose contents on disk differ from what codegen writes (`tactiql codegen --check`): always generated and compared. */
@@ -898,6 +906,7 @@ export class Compiler implements AnalysisHost {
     this.canTake.clear();
     const host: LinkHost = {
       schema: this.schema.schema,
+      operationDirectives: operationDirectivesOf(this.schema, this.config.operationDirectives),
       fragmentOf: (spread) => {
         this.linkUsesOf()?.analyses.add(spread.file);
         return this.analyze(spread.file)?.fragments.get(spread.name);
@@ -4153,6 +4162,7 @@ export class Compiler implements AnalysisHost {
       persistedDocument,
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
+      ...(result.directiveVariables ? { directiveVariables: result.directiveVariables } : {}),
       // With the modules whose fragment was left out because they reported an error: `check` of this module names that error.
       dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...(removedFrom?.flatMap((each) => each.files) ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>

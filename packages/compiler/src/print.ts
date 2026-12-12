@@ -1,4 +1,5 @@
 import type { ArgValue, Argument, FieldNode, FragmentIR, OperationIR, SelectionSet } from './ir.ts';
+import { printDirectives, type DirectiveVariable, type OperationDirective } from './directives.ts';
 import { Kind, print, type ArgumentNode, type DirectiveNode, type ValueNode, type VariableDefinitionNode } from 'graphql';
 
 /**
@@ -70,6 +71,11 @@ export interface PrintOptions {
   keyFragments?: ((type: string) => readonly KeyFragment[]) | undefined;
   /** Print each field's `note` as a comment after it, for `tactiql print`; never in a document that is sent. */
   notes?: boolean | undefined;
+  /**
+   * The config's operation directives (see directives.ts): written on the operation, each
+   * argument as one of `variables`, declared after the operation's own variables.
+   */
+  directives?: { readonly list: readonly OperationDirective[]; readonly variables: readonly DirectiveVariable[] } | undefined;
 }
 
 /** An inline fragment that selects key fields: `... on <on> { <keys> }`, for the object types `types`. */
@@ -229,11 +235,14 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
 }
 
 export function printOperation(operation: OperationIR, options: PrintOptions = {}): string {
-  const variables = operation.variables.length
-    ? `(${operation.variables.map((v) => `$${v.name}: ${v.type}${v.default === undefined ? '' : ` = ${v.default}`}`).join(', ')})`
-    : '';
+  const declared = [
+    ...operation.variables.map((v) => `$${v.name}: ${v.type}${v.default === undefined ? '' : ` = ${v.default}`}`),
+    ...(options.directives?.variables ?? []).map((v) => `$${v.name}: ${v.type}`),
+  ];
+  const variables = declared.length ? `(${declared.join(', ')})` : '';
+  const directives = options.directives ? printDirectives(options.directives.variables, options.directives.list, operation.operation) : '';
   const body = printSelections(operation.set, '  ', { typename: false, include: undefined, keys: undefined, print: options });
-  return `${operation.operation} ${operation.name}${variables} {\n${body}\n}`;
+  return `${operation.operation} ${operation.name}${variables}${directives} {\n${body}\n}`;
 }
 
 export function printFragment(fragment: FragmentIR, options: PrintOptions = {}): string {

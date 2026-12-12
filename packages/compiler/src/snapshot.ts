@@ -373,7 +373,9 @@ function assemble(compiler: Compiler, parts: readonly Part[], sections?: WeakMap
       });
       const document = parse(operation.document);
       const definition = document.definitions.find((each): each is OperationDefinitionNode => each.kind === Kind.OPERATION_DEFINITION)!;
-      const variables = definition.variableDefinitions?.length ? `(${definition.variableDefinitions.map(printInline).join(', ')})` : '';
+      // With the config's operation directives, which the client's `directives` give values (`@inContext(country: $inContext_country)`).
+      const variables = (definition.variableDefinitions?.length ? `(${definition.variableDefinitions.map(printInline).join(', ')})` : '') +
+        (definition.directives ?? []).map((each) => ` ${printInline(each)}`).join('');
       const after = operation.kind === 'mutation' ? afterLines(compiler, operation, queries) : [];
       const section: SnapshotOperation = {
         name: operation.name,
