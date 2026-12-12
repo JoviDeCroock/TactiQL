@@ -380,6 +380,15 @@ import { connect } from './graphql';
 export const publicApi = connect({ url: 'http://localhost:4000/graphql', shared: true });
 ```
 
+Without `shared`, the same api is TACTIQL1186:
+
+```ts error TACTIQL1186
+// src/public-api.ts
+import { connect } from './graphql';
+
+export const publicApi = connect({ url: 'http://localhost:4000/graphql' });
+```
+
 **Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the
 static shell and `'use cache'`) are the same for every visitor: their api is the
 server's own, without the flag and without `cookies()` (which would make the route

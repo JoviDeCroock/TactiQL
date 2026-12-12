@@ -452,8 +452,10 @@ describe('documented patterns compile and print the documents shown', { timeout:
     expect(shown('docs/guide/definitions.md')).toEqual(expect.arrayContaining(['## Queries outside components', '## Queries as signals']));
     expect(shown('docs/guide/testing.md')).toEqual(expect.arrayContaining(['## Testing']));
   });
-  it.each(sections.map(({ file, text, heading }) => [`${file}: ${heading ?? 'the introduction'}`, text, heading]))('%s', async (_, text, heading) => {
-    await expectLogs(text, heading, expectCompiles(text, heading));
+  // A page about server components compiles with serverComponents, as a topic of them does.
+  const SERVER_PAGES = new Set(['docs/guide/server.md']);
+  it.each(sections.map(({ file, text, heading }) => [`${file}: ${heading ?? 'the introduction'}`, text, heading, file]))('%s', async (_, text, heading, file) => {
+    await expectLogs(text, heading, expectCompiles(text, heading, { serverComponents: SERVER_PAGES.has(file) }));
   });
 
   it('the guide shows the same part that may come later as the topic (where a reader looks for @defer)', () => {
