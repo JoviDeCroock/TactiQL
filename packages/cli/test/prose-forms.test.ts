@@ -5,8 +5,10 @@
  * real runtime's types, so a form the prose names and no block shows is a form nothing checks.
  *
  * A form must appear in a compiled block (```ts or ```tsx, not `fragment` or `error`) of its own
- * section (`## `); a section that compiles no block (a table of codes, an index) may show it in
- * any section. A form is matched by shape: an object by the keys it names (`{ from, value }` holds
+ * section (`## `), or of a section of the guide the sentence that names it links to (a reference
+ * to where the guide shows it: the test follows the link; guide-links.test.ts checks the anchor);
+ * a section that compiles no block (a table of codes, an index) may show it in any section. A
+ * form is matched by shape: an object by the keys it names (`{ from, value }` holds
  * for any `from` and `value`; `...` or `…` for any value), a string or a boolean as written, a
  * name (`todo`, `feed`) for any value read from data, a longer expression as written.
  *
@@ -15,7 +17,7 @@
  * a block now shows (take it off the list).
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
@@ -23,8 +25,8 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /** What inline code names an option form: an option of a mutation, a subscription or the config, or an object by its type. */
 const FORM = /^\{?\s*(context|optimistic|patch|refetch|remove|insert|into|from|value|edge|at|pause)\??:\s|^\{\s*__typename:/;
-/** Inline code that reads as a form and is not one: the request log's words for a reason (`refetch: retry`, `refetch: ['Ticket'] names Ticket`). */
-const NOT_OPTIONS = new Set(['refetch: retry', "refetch: ['Ticket'] names Ticket"]);
+/** Inline code that reads as a form and is not one: the request log's words for a reason (`refetch: retry`, `refetch: ['Ticket'] names Ticket`), a type (`{ value: Row }`). */
+const NOT_OPTIONS = new Set(['refetch: retry', "refetch: ['Ticket'] names Ticket", '{ value: Row }']);
 
 /** The forms no compiled block shows yet, by file. */
 const NOT_SHOWN: Record<string, readonly string[]> = {
@@ -35,7 +37,6 @@ const NOT_SHOWN: Record<string, readonly string[]> = {
   'docs/guide/costs.md': [
     "refetch: false",
     "refetch: ['Type']",
-    "{ value: Row }",
     "refetch: { Board: 'board' }",
   ],
   'docs/guide/definitions.md': [
@@ -233,20 +234,68 @@ function shows(code: string, form: { key?: string; value: Shape }): boolean {
   return false;
 }
 
+/** The code of the blocks of some markdown that compile: ```ts and ```tsx without an info string. */
+const compiled = (markdown: string) =>
+  [...markdown.matchAll(/```(tsx|ts)([^\n]*)\n([\s\S]*?)```/g)].filter((block) => !block[2]!.trim()).map((block) => block[3]!).join('\n');
+
 /** The README and every file of the guide, by `## ` section, with the code of the blocks that compile. */
 const files = ['README.md', ...readdirSync(join(repo, 'docs', 'guide')).filter((name) => name.endsWith('.md')).sort().map((name) => `docs/guide/${name}`)];
+const texts = new Map(files.map((file) => [file, readFileSync(join(repo, file), 'utf8')]));
 const sections = files.flatMap((file) =>
-  readFileSync(join(repo, file), 'utf8')
-    .split(/\n(?=## )/)
-    .map((text) => ({
-      file,
-      prose: text.replace(/```[\s\S]*?```/g, ''),
-      code: [...text.matchAll(/```(tsx|ts)([^\n]*)\n([\s\S]*?)```/g)].filter((block) => !block[2]!.trim()).map((block) => block[3]!).join('\n'),
-    })),
+  texts.get(file)!.split(/\n(?=## )/).map((text) => ({ file, prose: text.replace(/```[\s\S]*?```/g, ''), code: compiled(text) })),
 );
 const everywhere = sections.map((section) => section.code).join('\n');
+
+/** GitHub's anchor of each heading of a markdown document, with the heading's level, by where it starts. */
+function headingsOf(markdown: string): { anchor: string; level: number; at: number }[] {
+  const seen = new Map<string, number>();
+  const unfenced = markdown.replace(/```[\s\S]*?```/g, (block) => ' '.repeat(block.length));
+  return [...unfenced.matchAll(/^(#{1,6}) (.+)$/gm)].map((match) => {
+    const base = match[2]!.replace(/`/g, '').replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '').toLowerCase().replace(/ /g, '-');
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return { anchor: count ? `${base}-${count}` : base, level: match[1]!.length, at: match.index };
+  });
+}
+
+/** The compiled code of what a link of `file` names in the guide: the heading's section (to the next heading of its level or above), or the whole file. */
+function linked(file: string, url: string): string {
+  if (/^[a-z]+:/i.test(url)) return '';
+  const [path, anchor] = url.split('#') as [string, string | undefined];
+  const target = path ? relative(repo, normalize(join(repo, dirname(file), path))) : file;
+  const text = texts.get(target);
+  if (!text) return '';
+  if (!anchor) return compiled(text);
+  const headings = headingsOf(text);
+  const index = headings.findIndex((heading) => heading.anchor === anchor);
+  if (index < 0) return '';
+  const end = headings.slice(index + 1).find((heading) => heading.level <= headings[index]!.level);
+  return compiled(text.slice(headings[index]!.at, end?.at));
+}
+
+/** The sentence of `prose` around `at`: from the end of the one before (a full stop and a capital, a blank line, a list item) to the start of the next. */
+function sentenceAt(prose: string, at: number): string {
+  const boundary = /[.!?](?=\s+[A-Z(`[])|\n\s*\n|\n\s*[-|] /g;
+  let start = 0;
+  let end = prose.length;
+  for (const match of prose.matchAll(boundary)) {
+    if (match.index < at) start = match.index + match[0].length;
+    else {
+      end = match.index;
+      break;
+    }
+  }
+  return prose.slice(start, end);
+}
+
 const found = sections.flatMap((section) =>
-  [...section.prose.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!).filter((text) => FORM.test(text) && !NOT_OPTIONS.has(text)).map((text) => ({ ...section, text })),
+  [...section.prose.matchAll(/`([^`\n]+)`/g)]
+    .filter((match) => FORM.test(match[1]!) && !NOT_OPTIONS.has(match[1]!))
+    .map((match) => ({
+      ...section,
+      text: match[1]!,
+      links: [...sentenceAt(section.prose, match.index).matchAll(/\]\(([^)\s]+)\)/g)].map((link) => linked(section.file, link[1]!)),
+    })),
 );
 
 it('finds the option forms the prose of the README and the guide names', () => {
@@ -261,7 +310,6 @@ it('finds the option forms the prose of the README and the guide names', () => {
       "docs/guide/adopting.md: remove: issue",
       "docs/guide/costs.md: refetch: false",
       "docs/guide/costs.md: refetch: ['Type']",
-      "docs/guide/costs.md: { value: Row }",
       "docs/guide/costs.md: refetch: { Board: 'board' }",
       "docs/guide/definitions.md: insert: { into: shown }",
       "docs/guide/definitions.md: remove: { from: shown }",
@@ -325,11 +373,11 @@ it('finds the option forms the prose of the README and the guide names', () => {
   `);
 });
 
-it('shows each in a block that compiles, of its section, or anywhere for a section that compiles none', () => {
+it('shows each in a block that compiles, of its section or of one its sentence links to, or anywhere for a section that compiles none', () => {
   const missing: Record<string, string[]> = {};
-  for (const { file, code, text } of found) {
+  for (const { file, code, text, links } of found) {
     const form = parse(text);
-    if (form && shows(code || everywhere, form)) continue;
+    if (form && [code || everywhere, ...links].some((each) => shows(each, form))) continue;
     const list = (missing[file] ??= []);
     if (!list.includes(text)) list.push(text);
   }
