@@ -2,9 +2,9 @@
  * What grows with the schema instead of with what the app reads, held down on a schema of GitHub's
  * size and shape (`big-schema.ts`): the work of a compiler start and a check (schema builds and
  * generations of the module, counted), and the bytes of the document and artifact of four small
- * operations at its abstract positions.
+ * operations at its abstract positions, and of a route's pages and a part's retry.
  */
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -40,19 +40,47 @@ export function timelineActors(number: number) {
 }
 `;
 
+// A feed of the union on an object without a key, whose later pages are a route of the query that
+// shows it; and the union in a deferred part, whose retry asks the part again.
+const ROUTES = `import { Later, startPages, startQuery, type Board, type Issue } from './graphql';
+
+export function BoardItems({ board }: { board: Board }) {
+  const feed = startPages(board, (board, after: string | null = null) => board.items({ first: 20, after }), (page) => page.pageInfo.endCursor);
+  return <ul>{feed.pages.flatMap((page) => page.nodes ?? []).map((item) => <li>{item?.__typename}</li>)}</ul>;
+}
+
+export function BoardPage({ name }: { name: string }) {
+  const board = startQuery().board({ name });
+  return board && <BoardItems board={board} />;
+}
+
+function Timeline({ issue }: { issue: Issue }) {
+  return <ul>{issue.timelineItems({ first: 20 }).nodes?.map((item) => <li>{item?.__typename}</li>)}</ul>;
+}
+
+export function IssuePage({ number }: { number: number }) {
+  const issue = startQuery().issue({ number });
+  return issue && <article><h1>{issue.title}</h1><Later pending="…" fallback={(error, retry) => <button onClick={retry}>again</button>}><Timeline issue={issue} /></Later></article>;
+}
+`;
+
 let root: string;
 let config: ResolvedConfig;
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-big-schema-')));
   // Where a start keeps its record of what it generated (node_modules/.cache/tactiql).
   mkdirSync(join(root, 'node_modules'));
+  // The runtime, which a feed's pages read their types from.
+  mkdirSync(join(root, 'node_modules', '@tactiql'));
+  symlinkSync(join(import.meta.dirname, '..', '..', 'runtime'), join(root, 'node_modules', '@tactiql', 'runtime'));
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'schema.graphql'), schema.sdl);
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [] },
+    compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', strict: true, noEmit: true, skipLibCheck: true, types: [] },
     include: ['src'],
   }));
   writeFileSync(join(root, 'src', 'shapes.ts'), SHAPES);
+  writeFileSync(join(root, 'src', 'routes.tsx'), ROUTES);
   config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' });
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -107,13 +135,8 @@ describe('a schema of GitHub’s size', () => {
   it('the document and artifact of an operation at an abstract position, and the module\'s lists of types, stay within their budget', async () => {
     const compiler = await Compiler.create(config);
     try {
-      const code = compiler.transform(join(root, 'src', 'shapes.ts'))!.code ?? '';
-      const declared = declarationsIn(code);
-      // The artifact: its declaration, compact or not; the document: in its first object.
-      const artifacts = Object.fromEntries([...declared].filter(([name]) => name.startsWith('$tactiql_')).map(([name, text]) => {
-        const object = text.slice(text.indexOf('{'));
-        return [name.slice('$tactiql_'.length), { artifact: text.length, document: (JSON.parse(object.slice(0, closing(object) + 1)) as { document: string }).document.length }];
-      }));
+      const declared = declarationsIn(compiler.transform(join(root, 'src', 'shapes.ts'))!.code ?? '');
+      const artifacts = measured(declared);
       expect(Object.keys(artifacts).sort()).toEqual([`shapes_act_${schema.mutation}Mutation`, 'shapes_nodeTitleQuery', 'shapes_timelineActorsQuery', 'shapes_timelineQuery'].sort());
       // Bytes today, a ceiling: they may only go down.
       const over = Object.entries(BUDGET).flatMap(([name, budget]) => {
@@ -122,12 +145,30 @@ describe('a schema of GitHub’s size', () => {
       });
       const lists = declared.get('$tactiqlTypes')?.length ?? 0;
       if (lists > LISTS_BUDGET) over.push(`lists: ${lists} B, budget ${LISTS_BUDGET} B`);
+
+      // A route's pages and a part's retry are in the artifact of the query that holds them.
+      const routes = declarationsIn(compiler.transform(join(root, 'src', 'routes.tsx'))!.code ?? '');
+      const held = measured(routes);
+      expect(Object.keys(held).sort()).toEqual(['routes_BoardItems_feedPagesQuery', 'routes_BoardPageQuery', 'routes_IssuePageQuery']);
+      for (const [name, budget] of Object.entries(ROUTES_BUDGET)) {
+        const bytes = name === 'lists' ? routes.get('$tactiqlTypes')?.length ?? 0 : held[`routes_${name}Query`]!.artifact;
+        if (bytes > budget) over.push(`${name}: ${bytes} B, budget ${budget} B`);
+      }
       expect(over).toEqual([]);
     } finally {
       compiler.close();
     }
   }, compileLimit(8));
 });
+
+/** Each artifact's bytes: its declaration, compact or not; and its document's, in its first object (none for a feed whose pages are routes). */
+function measured(declared: Map<string, string>): Record<string, { artifact: number; document: number }> {
+  return Object.fromEntries([...declared].filter(([name]) => name.startsWith('$tactiql_')).map(([name, text]) => {
+    const object = text.slice(text.indexOf('{'));
+    const document = (JSON.parse(object.slice(0, closing(object) + 1)) as { document?: string }).document ?? '';
+    return [name.slice('$tactiql_'.length), { artifact: text.length, document: document.length }];
+  }));
+}
 
 /** The end of the object, array or call that starts `text`: the index of its closing character. */
 function closing(text: string): number {
@@ -159,7 +200,7 @@ function declarationsIn(code: string): Map<string, string> {
 /**
  * Bytes as compiled today, as ceilings. The Node position read by `__typename` selects
  * `__typename id` once for every Node type (its document wrote them again for each of the 300
- * types: 19,618 B, 154 B now; the artifact 21,127 B, 449 B). The union selects
+ * types: 19,618 B, 154 B now; the artifact 21,127 B, 443 B). The union selects
  * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
  * artifacts are compact: each entry once for the types that share it, the names of the types in
  * the module's lists, and in `nullable` each shape of an interface's members once for the members
@@ -169,11 +210,23 @@ function declarationsIn(code: string): Map<string, string> {
  * `actor { login }` included.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> = {
-  nodeTitle: { artifact: 449, document: 154 },
-  timeline: { artifact: 762, document: 299 },
-  timelineActors: { artifact: 11555, document: 9582 },
+  nodeTitle: { artifact: 443, document: 154 },
+  timeline: { artifact: 756, document: 299 },
+  timelineActors: { artifact: 11549, document: 9582 },
   mutation: { artifact: 1602, document: 1019 },
 };
 
 /** The module's lists of types (`$tactiqlTypes`), which its compact artifacts point at. */
-const LISTS_BUDGET = 8447;
+const LISTS_BUDGET = 8445;
+
+/**
+ * The artifacts that hold a route's pages and a part's retry, and their module's lists. The
+ * route's pages artifact names the union's 40 types in `typenames`, `open`, `nullable` and
+ * `keys`, and is written compact on its own, inside the artifact that holds it (7,961 B when it
+ * was written as it is). A part's retry holds its operation's name, id and document, and no field by type.
+ */
+const ROUTES_BUDGET: Record<'BoardPage' | 'IssuePage' | 'lists', number> = {
+  BoardPage: 1996,
+  IssuePage: 1688,
+  lists: 926,
+};
