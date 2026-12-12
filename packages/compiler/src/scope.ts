@@ -4,7 +4,7 @@
  * module (`nogql print <file>`, `nogql why`, where a nested feed's first page is sent).
  * The answers are the whole project's, in the order `Compiler.check()` lists operations.
  *
- * Operations by name. An operation's name is its module's name (`moduleNameOf`), then
+ * Operations by name. An operation's name is its module's name (`Compiler.moduleNameFor`), then
  * `_` and the name of the function it is started in (an identifier, a property's name,
  * `Class_method`), then a suffix made of fixed words (`Query`, `PagesQuery`, `Mutation`,
  * `Subscription`), names written in the module (the binding of a feed, a mutation's field)
@@ -41,7 +41,7 @@
  * reaches one, or a project whose imports could not be resolved, analyses the whole project
  * instead, and says so (`questionScope`).
  */
-import { ANY_MEMBER, moduleNameOf, PROTOTYPE, type ModuleAnalysis } from './analyze.ts';
+import { ANY_MEMBER, PROTOTYPE, type ModuleAnalysis } from './analyze.ts';
 import type { Ast } from './backend.ts';
 import { isIdentifierName, tokenize } from './callers.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
@@ -311,7 +311,7 @@ export function mayNameOperation(compiler: Compiler, file: string, names: readon
   if (source === undefined) return true;
   const text = source.text;
   if (computesNames(compiler, source)) return true;
-  const module = moduleNameOf(file);
+  const module = compiler.moduleNameFor(file);
   // Names are made of the module's names, each character GraphQL does not allow written `_`.
   const own = indexed?.tokens ?? tokenize(text);
   const renamed = new Set(fields);
@@ -380,7 +380,7 @@ export function modulesNamingFunction(compiler: Compiler, name: string): string[
   // A number names a property (`{ 0x1: fn }` is "1") the text need not spell.
   const numeric = /^\d+$/.test(name);
   return sources.filter((file) => {
-    if (numeric || found.has(file) || moduleNameOf(file) === name) return true;
+    if (numeric || found.has(file) || compiler.moduleNameFor(file) === name) return true;
     const source = index.textOf(file)?.source ?? compiler.sourceFileOf(file);
     return source === undefined || computesNames(compiler, source);
   });

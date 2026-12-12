@@ -84,6 +84,7 @@ export {
   renderSnapshot,
   SNAPSHOT_HEADER,
   snapshotDiagnostic,
+  renamedNote,
   snapshotFile,
   snapshotOf,
   snapshotState,

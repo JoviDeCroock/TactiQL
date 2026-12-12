@@ -18,6 +18,15 @@ declare module 'react' {
   export function useRef<T>(initial: T): { current: T };
   export function useId(): string;
   export function useSyncExternalStore<T>(subscribe: (change: () => void) => () => void, snapshot: () => T): T;
+  // Class components (QA of Dec 11).
+  export class Component<P = {}, S = {}> {
+    constructor(props: P);
+    readonly props: Readonly<P>;
+    state: Readonly<S>;
+    setState(state: Partial<S>): void;
+    render(): unknown;
+  }
+  export class PureComponent<P = {}, S = {}> extends Component<P, S> {}
   // Code splitting, and the wrappers a lazily loaded component may be made with.
   export interface ExoticComponent<P> {
     (props: P): JSX.Element | null;
@@ -60,4 +69,42 @@ declare module 'preact/hooks' {
   export function useContext<T>(context: Context<T>): T;
   export function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
   export function useState<S>(initial: S | (() => S)): [S, (value: S | ((previous: S) => S)) => void];
+}
+// zustand 5's API, the shapes the store fixtures use (kept*.tsx), without its mutator types.
+declare module 'zustand' {
+  type SetState<T> = (partial: T | Partial<T> | ((state: T) => T | Partial<T> | void), replace?: false) => void;
+  export interface StoreApi<T> {
+    setState: SetState<T>;
+    getState: () => T;
+    getInitialState: () => T;
+    subscribe: (listener: (state: T, previousState: T) => void) => () => void;
+  }
+  export type StateCreator<T> = ((set: SetState<T>, get: () => T, api: StoreApi<T>) => T) & { $$storeMutators?: unknown };
+  type ExtractState<S> = S extends { getState: () => infer T } ? T : never;
+  export type UseBoundStore<S extends StoreApi<unknown>> = { (): ExtractState<S>; <U>(selector: (state: ExtractState<S>) => U): U } & S;
+  export function create<T>(): (initializer: StateCreator<T>) => UseBoundStore<StoreApi<T>>;
+  export function create<T>(initializer: StateCreator<T>): UseBoundStore<StoreApi<T>>;
+}
+declare module 'zustand/middleware' {
+  import type { StateCreator } from 'zustand';
+  export function devtools<T>(initializer: StateCreator<T>, options?: { name?: string }): StateCreator<T>;
+  export function persist<T>(initializer: StateCreator<T>, options: { name: string }): StateCreator<T>;
+  export function subscribeWithSelector<T>(initializer: StateCreator<T>): StateCreator<T>;
+}
+declare module 'zustand/middleware/immer' {
+  import type { StateCreator } from 'zustand';
+  export function immer<T>(initializer: StateCreator<T>): StateCreator<T>;
+}
+// TanStack Table 8's API, the shapes the table fixtures use (table*.tsx).
+declare module '@tanstack/react-table' {
+  export interface ColumnDef<T> { id?: string; header?: string; accessorFn?: (row: T) => unknown }
+  export interface ColumnHelper<T> {
+    accessor<K extends keyof T>(key: K, column?: { header?: string }): ColumnDef<T>;
+    accessor<V>(read: (row: T) => V, column: { id: string; header?: string }): ColumnDef<T>;
+  }
+  export function createColumnHelper<T>(): ColumnHelper<T>;
+  export interface Row<T> { id: string; original: T; getValue(column: string): unknown }
+  export interface Table<T> { getRowModel(): { rows: Row<T>[] } }
+  export function getCoreRowModel<T>(): (table: Table<T>) => unknown;
+  export function useReactTable<T>(options: { data: readonly T[]; columns: ColumnDef<T>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
 }
