@@ -468,8 +468,13 @@ export function TodoLines({ limit }: { limit: number }) {
   back with `?? []`), a member of what it returns (`into: data.messages`), or
   `into: current.data.value!`. The runtime finds where it shows, so the new item shows there
   (and, when the list's object has key fields, in the other lists of that object's field read
-  with the same arguments). A list made in the code (`feed.pages.flatMap(...)`, a filtered
-  copy, a `?? []` written at the call) is in no query: NOGQL1127.
+  with the same arguments). A `const` that holds the read is the read: `into: labels` where
+  `const labels = issue.labels({ first: 10 })?.nodes ?? []`, or `nodes` of
+  `const { nodes } = issue.labels({ first: 10 }) ?? { nodes: [] }`, when the object it is
+  read on is a name and its arguments are literals or constants. A `let`, a parameter, or a
+  read on anything else is refused, naming its declaration (NOGQL1127): write the read at
+  `into`. A list made in the code (`feed.pages.flatMap(...)`, a filtered copy, a `?? []`
+  written at the call) is in no query: NOGQL1127.
   A feed is followed to its `startPages()` wherever it comes from: the same module, a
   hook that returns it, a prop it is handed down as (through every component that renders
   the one inserting), a context it is provided through (to every provider); where it cannot

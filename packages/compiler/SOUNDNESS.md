@@ -543,6 +543,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `methodFix` | 2 | nodes | the statement declaring an imported API object (a fix only) |
 | `isTakenMethod` | 1 | identity |  |
 | `handedOut` | 1 | nodes | a const's initializer (`api.live(...)`), in whichever file it is |
+| `listLocal` | 1 | own |  |
 | `libraryHook` | 1 | own |  |
 | `throughLiveField` | 1 | nodes | a class field's initializer |
 | `copiedData` | 1 | nodes | the pattern and initializer around a rest binding |

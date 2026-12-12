@@ -96,6 +96,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     expect(mutationAsks(insert, operations.filter((operation) => operation.kind === 'query')).filter((ask) => ask.asked !== 'no')).toEqual([]);
   });
 
+  it('follows a const that holds the list, or the nodes a destructuring took of the connection, to its read', () => {
+    const { diagnostics, code } = transform('LabelsLocal');
+    expect(diagnostics).toEqual([]);
+    const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
+    expect(code).toContain(`{ insert: { into: ${list}, value: label, existing: true } }`);
+    expect(code).toContain(`{ remove: { from: ${list}, value: label } }`);
+    // The declarations stay reads of the page's query.
+    expect(code).toContain('const labels = issue.labels_d9e13e3d?.nodes ?? [];');
+    expect(code).toContain('const { nodes } = issue.labels_d9e13e3d ?? { nodes: [] };');
+  });
+
+  it('refuses a let, a parameter, a read on no name and arguments that are not literals, naming the declaration', () => {
+    const { diagnostics } = transform('LabelsLocalErrors');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}: ${diagnostic.message}`)).toEqual([
+      'NOGQL1127[derived] 17: "list" is not a list the compiler can follow, so addLabelsToLabelable() cannot insert into it: "list" is a parameter ' +
+        '(line 16, "list: readonly (Label | null)[]"): which list it is depends on each caller. Write the list\'s read at the option itself, in the ' +
+        'function that reads it (like into: issue.labels({ first: 10 })?.nodes).',
+      'NOGQL1127[derived] 23: "shown" is not a list the compiler can follow, so addLabelsToLabelable() cannot insert into it: "shown" is declared with ' +
+        'let or var (line 12, "let shown = issue.labels({ first: 10 })?.nodes ?? []"), and assigned again at line 13: it can hold another list by the ' +
+        'time the call runs. Write the read at the option itself (into: issue.labels({ first: 10 })?.nodes), or declare "shown" with const, assigned the list\'s read once.',
+      'NOGQL1127[derived] 24: "deep" holds repository?.issue({ number: 1 })?.labels({ first: 10 })?.nodes (line 14, "const deep = repository?.issue({ ' +
+        'number: 1 })?.labels({ f..."), but "repository?.issue({ number: 1 })", the object "labels" is read on there, is no name the call can use again, ' +
+        'so addLabelsToLabelable() cannot insert into it. Write the read at the option itself (into: repository?.issue({ number: 1 })?.labels({ first: 10 })?.nodes).',
+      'NOGQL1127[derived] 25: "sized" holds issue.labels({ first })?.nodes (line 15, "const sized = issue.labels({ first })?.nodes ?? []"), but the ' +
+        'arguments of "labels" there are not literals or constants, so addLabelsToLabelable() cannot insert into it. Write the read at the option itself (into: issue.labels({ first })?.nodes).',
+    ]);
+  });
+
   it('refuses an insert into the edges of a connection whose edges have a field of their own, and says what works', () => {
     expect(found('Stargazers')).toEqual(['NOGQL1129[edge] error 14']);
     expect(transform('Stargazers').diagnostics[0]!.message).toBe(

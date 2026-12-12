@@ -5389,6 +5389,7 @@ export class ModuleAnalysis {
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
       firstCall: (node) => this.firstCall(node),
       feedOrigin: (node) => memo(() => this.feedOriginOf(node)),
+      listLocal: (node) => this.listLocal(node),
       definitionLists: (node) => {
         // Data of a definition (or of a function returning its own query's data), whole: the
         // consumer fragments readers read it through, spread where it lands in the operation.
@@ -5431,6 +5432,52 @@ export class ModuleAnalysis {
     if (!this.isConstName(variable.name) || variable.name.kind !== k.Identifier || !variable.initializer) return false;
     // `api.live(definition, arg)` at module level: what it hands out is in its signals.
     return this.handedOut(variable.initializer, depth + 1);
+  }
+
+  /**
+   * A name at `insert.into` or `remove.from` that holds query data (see `ListOptionsHost.listLocal`):
+   * the read a `const` of this module's code was assigned, without a `??` fallback, and the
+   * member a destructuring took of it (`nodes` of `const { nodes } = issue.labels(...) ?? {}`);
+   * or why a `let`, a `var` or a parameter is no list the compiler can follow, naming its
+   * declaration. Followed as every read is (`resolve`).
+   */
+  private listLocal(expression: Ast.Node): ReturnType<ListOptionsHost['listLocal']> {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (node.kind !== k.Identifier) return undefined;
+    const name = (node as Ast.Identifier).text;
+    const declaration = this.declarationOf(node);
+    // Its own code's: a declaration in this module, in a function (query data is read in one).
+    if (!declaration || declaration.getSourceFile().fileName !== this.file || !this.functionOf(declaration)) return undefined;
+    const data = this.facts.carried(this.typeAt(node)).some((type) => this.schema.type(type) && isCompositeType(this.schema.type(type)));
+    if (!data) return undefined;
+    const write = (read: string) => `Write the read at the option itself (${read}), or declare "${name}" with const, assigned the list's read once.`;
+    if (declaration.kind === k.Parameter) {
+      return { refused: `"${name}" is a parameter (line ${this.lineOf(declaration)}, "${this.codeLine(declaration)}"): which list it is depends on each caller. Write the list's read at the option itself, in the function that reads it (like into: issue.labels({ first: 10 })?.nodes).` };
+    }
+    let variable: Ast.VariableDeclaration | undefined;
+    let member: string | undefined;
+    if (declaration.kind === k.VariableDeclaration) variable = declaration as Ast.VariableDeclaration;
+    else if (declaration.kind === k.BindingElement && declaration.parent?.kind === k.ObjectBindingPattern && declaration.parent.parent?.kind === k.VariableDeclaration) {
+      const element = declaration as Ast.BindingElement;
+      if (element.dotDotDotToken) return undefined;
+      variable = declaration.parent.parent as Ast.VariableDeclaration;
+      member = this.nameOfProperty(element.propertyName ?? element.name);
+      if (member === undefined) return undefined;
+    } else return undefined;
+    if (!variable.initializer) return undefined;
+    const initializer = this.skipOuter(variable.initializer);
+    const binary = initializer.kind === k.BinaryExpression ? initializer as Ast.BinaryExpression : undefined;
+    const read = binary && binary.operatorToken.kind === k.QuestionQuestionToken ? this.skipOuter(binary.left) : initializer;
+    if (!this.isConstName(declaration.kind === k.BindingElement ? (declaration as Ast.BindingElement).name as Ast.Node : variable.name)) {
+      const again = this.reassigned(variable);
+      const assigned = Array.isArray(again) && again.length ? `, and assigned again at line ${this.lineOf(again[0]!)}` : '';
+      return { refused: `"${name}" is declared with let or var (line ${this.lineOf(variable)}, "${this.codeLine(variable.parent ?? variable)}")${assigned}: it can hold another list by the time the call runs. ${write(`into: ${this.shortText(read)}`)}` };
+    }
+    // Query data, as every read is followed: not a copy the code made of it.
+    const found = this.resolve(node);
+    if (!found.targets.length || found.why) return undefined;
+    return { read, ...(member !== undefined ? { member } : {}), declaration: `line ${this.lineOf(variable)}, "${this.codeLine(variable.parent ?? variable)}"` };
   }
 
   /** An argument value that is a literal, or a constant the checker knows (`PAGE`, `PAGE + 1`): never a variable. */

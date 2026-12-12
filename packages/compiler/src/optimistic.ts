@@ -1116,6 +1116,14 @@ export interface ListOptionsHost extends OptimisticHost {
    * module of the definition and the consumer fragment spread there. Undefined for anything else.
    */
   definitionLists(node: Ast.Node): readonly { file: string; spread: string }[] | undefined;
+  /**
+   * A name that holds query data at `insert.into` or `remove.from`: the read a `const` was
+   * assigned (`issue.labels({ first: 10 })?.nodes` of `const labels = ... ?? []`), and the
+   * member a destructuring took of it (`nodes` of `const { nodes } = issue.labels(...) ?? {}`),
+   * with the declaration's line; `refused`: why a `let`, a `var` or a parameter is not
+   * followed, naming its declaration. Undefined for anything else.
+   */
+  listLocal(node: Ast.Node): { read: Ast.Node; member?: string; declaration: string } | { refused: string } | undefined;
   /** Where query data comes from, asked once the module is resolved. */
   dataSources(node: Ast.Node): () => readonly DataSource[];
   /** An insert to check against what its list's items read, once the project is linked. */
@@ -1563,19 +1571,54 @@ function readList(
     return { access, call, receiver, name, parents, definition };
   };
   let read = accessOf(target);
+  /** A field of the schema read on its receiver, as the list has to be. */
+  const isField = (each: ReturnType<typeof accessOf>) =>
+    !!each.access && !!each.receiver && each.name !== undefined && !!each.definition && each.parents.every((parent) => !!host.schema.field(parent, each.name!));
   // A connection's `nodes` or `edges` (GitHub's `issue.labels({ first: 10 })?.nodes`): the list is the connection's field.
-  if (read.receiver && (read.name === 'nodes' || read.name === 'edges') && read.parents.length === 1 && connectionOf(host, read.parents[0]!)) {
-    const inner = host.skipOuter(read.receiver);
+  const connectionField = (outerRead: ReturnType<typeof accessOf>, at: Ast.Node, own: boolean) => {
+    if (!(outerRead.receiver && (outerRead.name === 'nodes' || outerRead.name === 'edges') && outerRead.parents.length === 1 && connectionOf(host, outerRead.parents[0]!))) return undefined;
+    const inner = host.skipOuter(outerRead.receiver);
     const field = accessOf(inner);
     const type = field.definition && getNamedType(field.definition.type);
-    if (field.definition && type?.name === read.parents[0] && !isListType(getNullableType(field.definition.type))) {
-      host.notRead(target);
-      target = inner;
-      read = field;
+    if (!(field.definition && type?.name === outerRead.parents[0] && !isListType(getNullableType(field.definition.type)))) return undefined;
+    if (own) host.notRead(at);
+    return { inner, field };
+  };
+  // A const that holds the read (`const labels = issue.labels({ first: 10 })?.nodes ?? []`, `const { nodes } = issue.labels(...) ?? {}`):
+  // its read stands for it, and the name is rewritten whole, the declaration a read like any other.
+  const local = read.access ? undefined : host.listLocal(outer);
+  if (local && 'refused' in local) {
+    host.report(code, into, `"${host.text(into)}" is not a list the compiler can follow, so ${where} cannot ${verb} it: ${local.refused}`, recipe('derived'));
+    return undefined;
+  }
+  let held: { declaration: string; read: string } | undefined;
+  if (local) {
+    let candidate = accessOf(local.read);
+    let at: Ast.Node = local.read;
+    if (local.member === undefined) {
+      const redirected = connectionField(candidate, at, false);
+      if (redirected) ({ inner: at, field: candidate } = redirected);
+    } else {
+      // A member of the connection it holds: its nodes or edges, nothing else.
+      const type = candidate.definition && getNamedType(candidate.definition.type);
+      const connected = type && !isListType(getNullableType(candidate.definition!.type)) && connectionOf(host, type.name);
+      if (!connected || (local.member !== 'nodes' && local.member !== 'edges')) candidate = accessOf(outer);
+    }
+    if (isField(candidate)) {
+      target = at;
+      read = candidate;
+      held = { declaration: local.declaration, read: host.text(local.read) };
+    }
+  }
+  if (!held) {
+    const redirected = connectionField(read, target, true);
+    if (redirected) {
+      target = redirected.inner;
+      read = redirected.field;
     }
   }
   const { access, call, receiver, name, parents, definition } = read;
-  if (!access || !receiver || name === undefined || !definition || parents.some((parent) => !host.schema.field(parent, name))) {
+  if (!isField(read) || !access || !receiver || name === undefined || !definition) {
     // A list a definition returns, as it was handed out: the runtime finds where it shows.
     const lists = host.definitionLists(target);
     if (!lists) {
@@ -1651,8 +1694,10 @@ function readList(
     // list a fragment reads, the values at `fields`, which it compares with the field's
     // arguments in each query's document.
     const where = paths ? `, paths: ${json(paths)}` : `, fields: ${json(argumentPaths)}`;
+    // A const that holds the read: the name, whole, by the holder it was read on (a name, checked below).
+    if (held) host.edit(host.start(outer), outer.end, root ? `{ parent: null${fields} }` : `{ parent: ${host.text(receiver)}${fields} }`);
     // Through the end of the read: `?.nodes` after the connection goes with it.
-    if (root) {
+    else if (root) {
       if (!argument) host.edit(host.start(target), outer.end, `{ parent: null${fields} }`);
       else {
         // The argument stays where it is, with what is compiled inside it.
@@ -1668,12 +1713,24 @@ function readList(
       }
     }
   };
-  host.notRead(target);
+  if (held) {
+    // The holder is named again where the call is, and the arguments are what the key says: a name, and literals or constants.
+    const holder = root ? undefined : host.skipOuter(receiver);
+    const why = !constant ? `the arguments of "${name}" there are not literals or constants`
+      : holder && holder.kind !== k.Identifier ? `"${host.text(receiver)}", the object "${name}" is read on there, is no name the call can use again`
+      : undefined;
+    if (why) {
+      host.report(code, into,
+        `"${host.text(into)}" holds ${held.read} (${held.declaration}), but ${why}, so ${where} cannot ${verb} it. ` +
+        `Write the read at the option itself (${named.split('.')[1]}: ${held.read}).`, recipe('derived'));
+      return { element };
+    }
+  } else host.notRead(target);
   if (!root) host.readsKeys(receiver);
   if (constant) {
     const sortKey = (arg: Argument) => `(${arg.name}: ${printValue(arg.value)})`;
     args.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
-    host.notRead(access);
+    if (!held) host.notRead(access);
     emit(host.responseKey(name, args));
     return { element, check };
   }

@@ -37,7 +37,7 @@ const scratch = join(here, '.scratch', `relay-connections-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
 const scalars = { DateTime: 'string' };
-const PAGES = ['LabelsByConnection', 'LabelsByNodes', 'LabelsByEdges', 'LabelsCounted', 'LabelsQuiet'] as const;
+const PAGES = ['LabelsByConnection', 'LabelsByNodes', 'LabelsByEdges', 'LabelsCounted', 'LabelsQuiet', 'LabelsLocal'] as const;
 
 /** The fixture compiled by tsrs, the pages and the generated modules written as an app's build would. */
 async function compile(out: string) {
@@ -217,7 +217,9 @@ const drop = (name: string) => (container: HTMLElement) => [...container.querySe
 describe('an insert into a Relay connection, as GitHub declares one', () => {
   it('compiles the connection, its nodes and its edges; refuses an edge field, a keyless holder and data without a read field', () => {
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}[${diagnostic.recipe}]`);
-    expect(errors.sort()).toEqual(['LabelsData.tsx NOGQL1129[data]', 'Reactors.tsx NOGQL1127[keyless]', 'Stargazers.tsx NOGQL1129[edge]']);
+    expect(errors.sort()).toEqual([
+      'LabelsData.tsx NOGQL1129[data]', ...Array(4).fill('LabelsLocalErrors.tsx NOGQL1127[derived]'), 'Reactors.tsx NOGQL1127[keyless]', 'Stargazers.tsx NOGQL1129[edge]',
+    ]);
     const warnings = diagnostics.filter((diagnostic) => diagnostic.severity === 'warning').map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}`);
     expect(warnings.filter((warning) => warning.includes('NOGQL1363'))).toEqual(['LabelsCounted.tsx NOGQL1363', 'LabelsCounted.tsx NOGQL1363']);
     const counted = Object.fromEntries(operations.filter((operation) => (operation as LinkedOperation).counted).map((operation) => [operation.name, (operation as LinkedOperation).counted]));
@@ -251,6 +253,15 @@ describe('an insert into a Relay connection, as GitHub declares one', () => {
       expect(held).toEqual({ shows: 'bug docs ui | bug docs ui | 2 labels, after cursor:L2', asked: ['LabelsCounted_addLabelsToLabelableMutation'] });
       expect(after).toEqual({ shows: 'bug docs ui | bug docs ui | 3 labels, after cursor:L3', asked: ['LabelsCounted_addLabelsToLabelableMutation', 'LabelsCountedQuery'] });
       expect(server.issue(2)).toBe('bug docs ui');
+    });
+
+    it(`${cacheName}: an insert into the const that holds the nodes, and a remove from the nodes a destructuring took, change the issue's list`, async () => {
+      const added = await run(exchanges(), 'LabelsLocal', add('ui'));
+      expect(added.held).toEqual({ shows: 'ui bug | bug docs ui', asked: ['LabelsLocal_addLabelsToLabelableMutation'] });
+      expect(added.after).toEqual({ shows: 'bug ui | bug docs ui', asked: ['LabelsLocal_addLabelsToLabelableMutation', 'LabelsLocalQuery'] });
+      const removed = await run(exchanges(), 'LabelsLocal', drop('bug'));
+      expect(removed.held).toEqual({ shows: ' | bug docs ui', asked: ['LabelsLocal_removeLabelsFromLabelableMutation'] });
+      expect(removed.after).toEqual({ shows: ' | bug docs ui', asked: ['LabelsLocal_removeLabelsFromLabelableMutation', 'LabelsLocalQuery'] });
     });
 
     it(`${cacheName}: an existing label (query data) with refetch: false shows at once and asks nothing again, whatever the result has`, async () => {
