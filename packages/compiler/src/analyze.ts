@@ -22312,12 +22312,26 @@ export class ModuleAnalysis {
     return { inputs, receiver };
   }
 
-  /** Ask about the inputs of all calls in the module together (see `spreadsFor`). */
-  private prefetchInputs(calls: readonly CallLike[], tags: readonly Ast.TaggedTemplateExpression[]): void {
+  /** Ask for the locations the module will check before following any one read.
+   * A callback inside an argument, for example, is visited by spreadsByReference
+   * before sinkFlows gets to the same value. */
+  private prefetchLocations({ calls, tags, casts, accesses }: NonNullable<ModuleAnalysis['collected']>, flows: readonly Ast.Node[]): void {
     try {
       const k = this.kind;
+      const locations = new Set(flows);
+      // mayHoldSchema looks through wrappers. A cast or non-null assertion
+      // and its operand can have different types. Ask for each at its own site.
+      for (const flow of flows) if (this.isWrapper(flow)) locations.add(this.skipOuter(flow));
+      for (const cast of casts) {
+        locations.add(cast);
+        locations.add((cast as Ast.AsExpression).expression);
+      }
+      for (const access of accesses) {
+        if (access.kind !== k.ElementAccessExpression) continue;
+        const key = (access as Ast.ElementAccessExpression).argumentExpression;
+        if (this.literalKey(key) === undefined) locations.add(key);
+      }
       const inputs: Ast.Node[] = [];
-      const callees: Ast.Node[] = [];
       for (const node of calls) {
         const { inputs: parts, receiver } = this.callInputs(node);
         for (const input of parts) inputs.push(input.expression);
@@ -22325,15 +22339,19 @@ export class ModuleAnalysis {
         // callInputs takes object literals apart. bindCallbacks also checks the whole argument.
         if (this.isCallLike(node)) {
           for (const arg of node.arguments ?? []) if (this.skipOuter(arg).kind === k.ObjectLiteralExpression) inputs.push(arg);
-          // checkIndirectCalls may also need the callee's type to diagnose a handoff.
-          if (node.kind === k.CallExpression && node.arguments?.length) callees.push(this.skipOuter(node.expression));
+          if (node.kind === k.CallExpression) {
+            if (node.arguments?.length) locations.add(this.skipOuter(node.expression));
+            // ensureConsumers checks the result of every non-operation call.
+            if (!this.operationsByCall.get(keyOf(node))) locations.add(node);
+          }
         }
       }
       for (const tag of tags) inputs.push(...this.tagInputs(tag));
-      this.prefetchTypes([...new Set([...inputs, ...callees])]);
+      for (const input of inputs) locations.add(input);
+      this.prefetchTypes([...locations]);
       this.facts.prefetchInputs(inputs.map((node) => this.typeAt(node)));
     } catch {
-      // Asked call by call in `spreadsFor`, as before this prefetch.
+      // Each analysis still asks for any missing type at the point of use.
     }
   }
 
@@ -26967,13 +26985,8 @@ export class ModuleAnalysis {
    * read; calls into code out of sight are checked by `spreadsFor` with what the
    * callee declares.
    */
-  private sinkFlows(flows: readonly Ast.Node[]): void {
+  private sinkFlows(candidates: readonly Ast.Node[]): void {
     const k = this.kind;
-    const candidates = flows.filter(
-      (node) => node.kind !== k.ObjectLiteralExpression && node.kind !== k.ArrayLiteralExpression && !this.isFunctionLiteral(node) &&
-        !this.primitiveOnly(node),
-    );
-    this.prefetchTypes(candidates);
     for (const node of candidates) {
       // The helper's actual reads already selected these fields, even when its declared input is an unbounded record.
       if (this.indexedInputs.has(keyOf(node))) continue;
@@ -27428,7 +27441,11 @@ export class ModuleAnalysis {
   run(): this {
     if (this.ran) return this;
     this.ran = true;
-    const { accesses, bindings, stores, calls, tags, flows, casts } = this.prepare();
+    const collected = this.prepare();
+    const { accesses, bindings, stores, calls, tags, casts } = collected;
+    const flows = collected.flows.filter((node) => node.kind !== this.kind.ObjectLiteralExpression &&
+      node.kind !== this.kind.ArrayLiteralExpression && !this.isFunctionLiteral(node) && !this.primitiveOnly(node));
+    this.prefetchLocations(collected, flows);
     this.checkExecutorUses(accesses, bindings);
     this.checkApiMethods(accesses, bindings);
 
@@ -27457,7 +27474,6 @@ export class ModuleAnalysis {
         this.resolveBindingElement(binding);
       }
     }
-    this.prefetchInputs(calls, tags);
     // Callbacks are found by what a callee and the values handed to it are declared as
     // (see `callbackSlot`, `passCallbacks`, `bindCallbacks`): look those names up together.
     this.prefetchSymbols(calls.flatMap((call) => {

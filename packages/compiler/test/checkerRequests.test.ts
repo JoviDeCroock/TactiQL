@@ -63,4 +63,30 @@ export function page(consumer: Function) {
     expect(requests('getSignaturesOfType', 'batchRequests')).toBeLessThan(32);
     expect(requests('getSymbolAtLocation', 'getSymbolsAtLocations')).toBeLessThan(24);
   }, compileLimit(1));
+
+  it('checks wrapped list elements together and diagnoses the data in the last one', async () => {
+    const items = Array.from({ length: 48 }, () => '(n!)');
+    const { result, requests } = await check(`import { startQuery } from './graphql';
+declare const n: number | null;
+export function page(consumer: Function) {
+  const todo = startQuery().todo({ id: 'x' });
+  consumer([${items.join(', ')}, (todo!)]);
+}`);
+    expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['NOGQL1007', 5]]);
+    expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
+  }, compileLimit(1));
+
+  it('checks computed reads together and selects every field the key can name', async () => {
+    const reads = Array.from({ length: 48 }, () => 'todo[key]');
+    const { result, requests } = await check(`import { startQuery } from './graphql';
+export function page(key: 'text' | 'done') {
+  const todo = startQuery().todo({ id: 'x' })!;
+  return [${reads.join(', ')}];
+}`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations).toHaveLength(1);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(result.operations[0]!.document).toMatch(/\bdone\b/);
+    expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
+  }, compileLimit(1));
 });
