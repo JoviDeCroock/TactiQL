@@ -184,9 +184,14 @@ to the call itself is a callback, followed as any; items it returns are rows aga
 (`getSubRows`), TACTIQL1001. A helper the library makes (`const column = createColumnHelper<Todo>()`)
 holds no data of a query when it is a const of the module, not exported, made by calls of a package
 given no data, and every use is a call of one of its methods given none, also through a function
-that names data declared outside it (`sealedHelper`): what it makes (`column.columns([...])`,
-`column.display({ cell })`) is no list that lost data, and its functions are followed where it
-meets the data. Fixtures: `soundness/src/soundness/libraryCallbackReach.tsx`,
+that names data declared outside it (`sealedHelper`, `handsData`), whose result goes only where
+nothing puts data in it (`quietPlace`: a method call given none, a list or object that goes on the
+same way, a package's function, a const used only so; not a `let`, a return, or project code). What
+it makes (`column.columns([...])`, `column.display({ cell })`) is no list that lost data, and its
+functions are followed where it meets the data. A helper some code may hand rows to keeps what it
+says about them: `sealedHelperKept.tsx` has one export for each way, and each selects or is said.
+(A read of rows put in such a helper is said by the usual paths too, before `sealedHelper` is
+asked: turning each exclusion off one at a time silences none of them.) Fixtures: `soundness/src/soundness/libraryCallbackReach.tsx`,
 `libraryCallbackReachErrors.tsx`, and the real TanStack Table 8 and 9 forms in
 `libraries/src/libraries/` (compiled by `test/libraries.test.ts` against the packages'
 declarations and React's). A string where the declared type takes
@@ -485,7 +490,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `libraryKeys` | 8 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper); the declaration of the call that made a curried function (lodash/fp's), for its generic signature |
 | `childKeys` | 2 | nodes | the declaration of a library component a child element renders (its generic signature, and that it has no body) |
 | `curriedSource` | 1 | path | whether the name a curried function is called by is declared in another module (then refused by name), else its const's initializer in this module |
-| `sealedHelper` | 3 | mixed | the helper's own declaration and its uses (own); for a name a function handed to it closes over, only the file and position of its declaration, whether it is declared inside that function |
+| `sealedHelper` | 2 | mixed | the helper's own declaration, checked to be in M (own), and whether a name is that declaration (identity) |
+| `handsData` | 1 | path | whether a name a function in an argument closes over is declared in M, and only then where in M: inside that function or not |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
 | `libraryColumn` | 2 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
 | `madeColumns` | 1 | path |  |

@@ -18164,10 +18164,11 @@ export class ModuleAnalysis {
   }
 
   /**
-   * A `const` of this module made by a library call that no code hands data to: every use of it is a call of one of its
-   * methods given no schema data, outside the functions it is given (`const column = createColumnHelper<Todo>()`, used as
-   * `column.accessor('text', { cell: (info) => ... })`). Whatever its type arguments name, it holds no data of a query:
-   * the functions it is given are called with the data where what it makes meets it. Not exported, not handed anywhere.
+   * A `const` of this module made by a library call that no code hands data to (`const column =
+   * createColumnHelper<Todo>()`): every use of it is a call of one of its methods given no schema data, and what each
+   * returns goes only where nothing puts data in it either (`quietPlace`: `column.accessor('text', { cell })` in a list of
+   * columns handed to the table). Whatever its type arguments name, it holds no data of a query: the functions it is
+   * given are called with the data where what it makes meets it. Not exported, not a `let`, not handed to project code.
    */
   private sealedHelper(node: Ast.Node): boolean {
     const k = this.kind;
@@ -18183,48 +18184,7 @@ export class ModuleAnalysis {
     const statement = variable.parent?.parent;
     const exported = statement?.kind === k.VariableStatement &&
       ((statement as Ast.VariableStatement).modifiers ?? []).some((modifier) => modifier.kind === k.ExportKeyword);
-    // Data in an argument. A function there hands data only through a name of data declared outside it (`(id) =>
-    // todos.filter(...)`): what it is given (`(info) => info.row.original`) is data where what it makes meets it.
-    const handsData = (argument: Ast.Node): boolean => {
-      let found = false;
-      const own = (each: Ast.Node) => this.skipOuter(each).kind === k.Identifier && same(this.declarationOf(this.skipOuter(each)), variable);
-      const closes = (fn: Ast.Node): boolean => {
-        let closed = false;
-        const look = (each: Ast.Node): void => {
-          if (closed) return;
-          if (each.kind === k.Identifier && !(each.parent?.kind === k.PropertyAccessExpression && same((each.parent as Ast.PropertyAccessExpression).name, each))) {
-            const declared = this.declarationOf(each);
-            const inside = !!declared && declared.getSourceFile().fileName === this.file && declared.pos >= fn.pos && declared.end <= fn.end;
-            if (!inside && !own(each) && this.heldTypenames(this.typeAt(each)).length > 0) closed = true;
-            return;
-          }
-          each.forEachChild(look);
-        };
-        fn.forEachChild(look);
-        return closed;
-      };
-      const visit = (each: Ast.Node): void => {
-        if (found) return;
-        if (this.isFunctionLiteral(each)) {
-          if (closes(each)) found = true;
-          return;
-        }
-        // What it makes itself (`column.columns([column.accessor('text')])`): only its arguments are looked into.
-        const callee = each.kind === k.CallExpression ? this.skipOuter((each as Ast.CallExpression).expression) : undefined;
-        if (callee?.kind === k.PropertyAccessExpression && own((callee as Ast.PropertyAccessExpression).expression)) {
-          for (const inner of (each as Ast.CallExpression).arguments) visit(inner);
-          return;
-        }
-        if ((each.kind === k.Identifier || each.kind === k.PropertyAccessExpression || each.kind === k.ElementAccessExpression ||
-          each.kind === k.CallExpression) && !own(each) && this.heldTypenames(this.typeAt(each)).length > 0) {
-          found = true;
-          return;
-        }
-        each.forEachChild(visit);
-      };
-      visit(argument);
-      return found;
-    };
+    const own = (each: Ast.Node) => this.skipOuter(each).kind === k.Identifier && same(this.declarationOf(this.skipOuter(each)), variable);
     if (exported || variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer) return false;
     // Made by calls of a package, given no data (`createColumnHelper<Todo>()`, `columnsOf<Todo>().group('a')`): not by the
     // schema module (`startQuery().todos()`), and not a library handed rows (`useTable({ data: todos })`).
@@ -18233,7 +18193,7 @@ export class ModuleAnalysis {
     while (made?.kind === k.CallExpression) {
       const call = made as Ast.CallExpression;
       // (Each function the callee may be is a package's: `mayBeProjectFunction`, which the schema module is not.)
-      if (this.mayBeProjectFunction(call.expression) || call.arguments.some(handsData)) return false;
+      if (this.mayBeProjectFunction(call.expression) || call.arguments.some((argument) => this.handsData(argument, own))) return false;
       const callee = this.skipOuter(call.expression);
       made = callee.kind === k.CallExpression ? callee
         : callee.kind === k.PropertyAccessExpression ? this.skipOuter((callee as Ast.PropertyAccessExpression).expression)
@@ -18244,13 +18204,114 @@ export class ModuleAnalysis {
     const free = this.usesOf(variable.name as Ast.Identifier).every((use) => {
       let access = use.parent;
       while (access && (access.kind === k.NonNullExpression || access.kind === k.ParenthesizedExpression)) access = access.parent;
-      const call = access?.parent;
       return access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, use) &&
-        call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, access) &&
-        !(call as Ast.CallExpression).arguments.some(handsData);
+        access.parent?.kind === k.CallExpression && same((access.parent as Ast.CallExpression).expression, access) && this.quietPlace(use, own, 0);
     });
     this.sealed.set(key, free);
     return free;
+  }
+
+  /**
+   * Whether schema data is in an argument: a value whose type holds a schema type, outside what a helper `own` makes
+   * (`column.columns([column.accessor('text')])`, only whose arguments are looked into). A function there hands data
+   * only through a name of data declared outside it (`(id) => todos.filter(...)`): what it is given (`(info) =>
+   * info.row.original`) is data where what it makes meets it.
+   */
+  private handsData(argument: Ast.Node, own: (node: Ast.Node) => boolean): boolean {
+    const k = this.kind;
+    let found = false;
+    const closes = (fn: Ast.Node): boolean => {
+      let closed = false;
+      const look = (each: Ast.Node): void => {
+        if (closed) return;
+        if (each.kind === k.Identifier && !(each.parent?.kind === k.PropertyAccessExpression && same((each.parent as Ast.PropertyAccessExpression).name, each))) {
+          const declared = this.declarationOf(each);
+          const inside = !!declared && declared.getSourceFile().fileName === this.file && declared.pos >= fn.pos && declared.end <= fn.end;
+          if (!inside && !own(each) && this.heldTypenames(this.typeAt(each)).length > 0) closed = true;
+          return;
+        }
+        each.forEachChild(look);
+      };
+      fn.forEachChild(look);
+      return closed;
+    };
+    const visit = (each: Ast.Node): void => {
+      if (found) return;
+      if (this.isFunctionLiteral(each)) {
+        if (closes(each)) found = true;
+        return;
+      }
+      const callee = each.kind === k.CallExpression ? this.skipOuter((each as Ast.CallExpression).expression) : undefined;
+      if (callee?.kind === k.PropertyAccessExpression && own((callee as Ast.PropertyAccessExpression).expression)) {
+        for (const inner of (each as Ast.CallExpression).arguments) visit(inner);
+        return;
+      }
+      if ((each.kind === k.Identifier || each.kind === k.PropertyAccessExpression || each.kind === k.ElementAccessExpression ||
+        each.kind === k.CallExpression) && !own(each) && this.heldTypenames(this.typeAt(each)).length > 0) {
+        found = true;
+        return;
+      }
+      each.forEachChild(visit);
+    };
+    visit(argument);
+    return found;
+  }
+
+  /**
+   * Where a helper's value goes, nothing puts data in it (see `sealedHelper`): a call of its methods given no data
+   * (`group.add(...todos)` is one that is), whose result goes on the same way; a member read; an item of a list or object
+   * that goes on the same way; an argument of a package's function (`useTable({ columns })`) or a tag of the DOM or a
+   * package; a `const` whose every use is such a place; what a function handed to a package's function returns
+   * (`useMemo(() => [...], [])`), where that call's result goes on the same way; a statement of its own. Anything else
+   * (a `let`, a return, a function or component of the project) may put data in it.
+   */
+  private quietPlace(expression: Ast.Node, own: (node: Ast.Node) => boolean, depth: number): boolean {
+    const k = this.kind;
+    if (depth > 8) return false;
+    let at: Ast.Node = expression;
+    let parent = at.parent;
+    while (parent && (parent.kind === k.ParenthesizedExpression || parent.kind === k.NonNullExpression || parent.kind === k.AsExpression ||
+      parent.kind === k.SatisfiesExpression)) {
+      at = parent;
+      parent = parent.parent;
+    }
+    if (!parent) return false;
+    if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, at)) {
+      const call = parent.parent;
+      if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, parent)) return true;
+      return !(call as Ast.CallExpression).arguments.some((argument) => this.handsData(argument, own)) && this.quietPlace(call, own, depth + 1);
+    }
+    if (parent.kind === k.ArrayLiteralExpression || parent.kind === k.SpreadElement || parent.kind === k.SpreadAssignment) return this.quietPlace(parent, own, depth + 1);
+    if ((parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, at)) || parent.kind === k.ShorthandPropertyAssignment) {
+      return !!parent.parent && this.quietPlace(parent.parent, own, depth + 1);
+    }
+    if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && ((parent as Ast.CallExpression).arguments ?? []).some((argument) => same(argument, at))) {
+      return !this.mayBeProjectFunction((parent as Ast.CallExpression).expression);
+    }
+    if (parent.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute) {
+      const tag = parent.parent.parent?.parent as Ast.JsxOpeningLikeElement | undefined;
+      if (!tag?.tagName) return false;
+      return (tag.tagName.kind === k.Identifier && /^[a-z]/.test((tag.tagName as Ast.Identifier).text)) || !this.mayBeProjectFunction(tag.tagName);
+    }
+    if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, at)) {
+      const name = (parent as Ast.VariableDeclaration).name;
+      if (name.kind !== k.Identifier || !this.isConstName(name)) return false;
+      return this.usesOf(name as Ast.Identifier).every((use) => this.quietPlace(use, own, depth + 1));
+    }
+    // Returned by a function handed to a package's function (`useMemo(() => [column.display(...)], [])`).
+    let fn: Ast.Node | undefined = this.isFunctionLiteral(parent) && same((parent as FnNode).body, at) ? parent : undefined;
+    if (!fn && parent.kind === k.ReturnStatement) {
+      fn = parent.parent;
+      while (fn && !this.isFunctionLiteral(fn) && fn.kind !== k.FunctionDeclaration && fn.kind !== k.MethodDeclaration) fn = fn.parent;
+      if (fn && !this.isFunctionLiteral(fn)) return false;
+    }
+    if (fn) {
+      let outer = fn.parent;
+      while (outer && (outer.kind === k.ParenthesizedExpression)) outer = outer.parent;
+      return outer?.kind === k.CallExpression && !this.mayBeProjectFunction((outer as Ast.CallExpression).expression) &&
+        this.quietPlace(outer, own, depth + 1);
+    }
+    return parent.kind === k.ExpressionStatement;
   }
 
   /**
@@ -18265,8 +18326,9 @@ export class ModuleAnalysis {
     const passed = this.returnSources(call.arguments ?? []);
     if (typeof passed === 'string') return { targets: EMPTY.targets, why: passed };
     const given = this.union([receiver, ...passed]);
-    // Made from a helper no code hands data to, given none itself (`column.accessor('text')`): it holds none either.
-    if (receiver && this.sealedHelper(receiver) && !given.targets.length && !given.why &&
+    // Made from a helper no code hands data to, given none itself (`column.accessor('text')`), and going only where nothing
+    // puts data in it (`quietPlace`; not `const group = helper.group(); group.add(...todos)`): it holds none either.
+    if (receiver && this.sealedHelper(receiver) && !given.targets.length && !given.why && this.quietPlace(call, (node) => this.sealedHelper(node), 0) &&
       passed.every((node) => this.resolve(node).sealed || !this.heldTypenames(this.typeAt(node)).length)) return { targets: EMPTY.targets, sealed: true };
     const targets = this.compatible(this.boxedTargets(given, 0), typenames);
     // Given a value that is being worked out (`m.get(key)` while `m` is filled with what it returns): that path adds nothing.

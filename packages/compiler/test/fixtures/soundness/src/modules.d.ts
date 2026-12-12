@@ -175,8 +175,17 @@ declare module 'row-grid' {
     render?: (info: CellInfo<T, V>) => unknown;
     compare?: (a: Row<T>, b: Row<T>) => number;
   }
-  export interface Columns<T> { column<V = unknown>(def: Column<T, V>): Column<T, V> }
-  export function columnsOf<T>(): Columns<T>;
+  export interface Columns<T> {
+    column<V = unknown>(def: Column<T, V>): Column<T, V>;
+    // A helper that may also keep rows (sealedHelperKept.tsx): handed some, it gives them back.
+    add(...items: T[]): void;
+    from(source: () => readonly T[]): void;
+    group(): Columns<T>;
+    rows(): T[];
+    readonly current: T | undefined;
+    each(visit: (item: T) => void): void;
+  }
+  export function columnsOf<T>(items?: readonly T[]): Columns<T>;
   export function useGrid<T>(options: { items: readonly T[]; columns: readonly Column<T, any>[]; childrenOf?: (item: T) => readonly T[] | undefined }): { rows: Row<T>[] };
 }
 // ramda 0.32 (types-ramda), the declarations of `sortBy`, `indexBy` and `prop` it takes data first and keys before it.
