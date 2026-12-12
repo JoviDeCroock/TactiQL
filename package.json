@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "build": "tsc -b --singleThreaded",
-    "typecheck": "tsc -b --singleThreaded && tsc --singleThreaded -p packages/runtime/tsconfig.test.json",
+    "typecheck": "tsc -b --singleThreaded && tsc --singleThreaded -p packages/runtime/tsconfig.test.json && tsc --singleThreaded -p packages/compiler/tsconfig.test.json && tsc --singleThreaded -p packages/cli/tsconfig.test.json",
     "test": "pnpm typecheck && vitest run",
     "test:changed": "node scripts/test-changed.mjs",
     "test:matrix": "vitest run --config vitest.matrix.config.ts",
