@@ -20,12 +20,14 @@ import {
   formatDiff,
   formatDiffMarkdown,
   LIST_ITEM_COST,
+  loadConfig,
   parseSnapshot,
   renameNote,
   renderSnapshot,
   resolveConfig,
   writeSchemaModule,
   snapshotOf,
+  snapshotState,
   why,
   type BackendName,
   type ChangeKind,
@@ -907,4 +909,23 @@ query Q($s: String = ${quoted}) {
     const operation = parse('query Q("""what it is for""" $a: Int = 1) { f }').definitions[0] as OperationDefinitionNode;
     expect(printInline(operation.variableDefinitions![0]!)).toBe('$a: Int = 1');
   });
+});
+
+// Each example commits its operations snapshot, and `tactiql check` fails when it is stale. The
+// example's own tests run Vitest with the tactiql plugin, which must not write it (a write there
+// would hide a stale one from the `tactiql check` after it): this holds the committed file to what
+// the compiler writes, whatever ran before.
+describe("every example's committed snapshot", () => {
+  const examples = join(here, '..', '..', '..', 'examples');
+  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))('is current in the %s example', async (name) => {
+    const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
+    try {
+      const result = compiler.check();
+      expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+      const state = snapshotState(compiler, result.operations)!;
+      expect(state.current, `examples/${name}/tactiql.operations.graphql is stale: run tactiql codegen there`).toBe(state.text);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(4));
 });

@@ -239,10 +239,12 @@ export function heldStale(result: Result, data: unknown, places?: Places): strin
  * writes that place itself: it carries an object the query holds, of a type the place hangs
  * from, with a link to an object of the type (a list's field, for a list). One that shows an
  * object of the type is the cache's own: a new object makes it read the others of its type
- * again. `shown`: what the query shows, each page of a feed.
+ * again. `shown`: what the query shows, each page of a feed. `removed`: the keys of what the call
+ * removes, which belong in no place.
  */
-export function nullPlace(result: Result, places: Places, shown: readonly unknown[]): string | undefined {
-  const types = new Set([...result.objects.values()].filter(countsAsReturned).map((object) => object.typename));
+export function nullPlace(result: Result, places: Places, shown: readonly unknown[], removed?: ReadonlySet<string>): string | undefined {
+  // An object the call removes (`remove`) belongs in no list or link: an empty one is not asked for it.
+  const types = new Set([...result.objects].filter(([key, object]) => countsAsReturned(object) && !removed?.has(key)).map(([, object]) => object.typename));
   const held = new Set<string>();
   const holds = new Set<string>();
   for (const data of shown) {

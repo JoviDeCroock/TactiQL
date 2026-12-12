@@ -662,6 +662,12 @@ export class BuildSession {
     return true;
   }
 
+  /** Drops a pending `scheduleSnapshot` write: a run that turns out not to keep the snapshot (Vitest's). */
+  cancelSnapshot(): void {
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = undefined;
+  }
+
   close(): void {
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = undefined;

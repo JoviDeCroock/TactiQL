@@ -42,4 +42,4 @@ mutation BookDetails_renameBookMutation($id: ID!, $title: String!) {
     year  # for other queries
   }
 }
-# after this mutation: BookDetailsQuery: patched
+# after this mutation: BookDetailsQuery: asked again: when it holds no Book: list of Book

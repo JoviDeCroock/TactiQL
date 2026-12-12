@@ -67,7 +67,8 @@ async function compile(graphcache: boolean) {
      * Print's verdict per query after a mutation call, as `tactiql print <mutation> --json` gives
      * it (`asks`), by the project's rule. With Graphcache, beside its rule and the call's own
      * asks, Graphcache's own: it asks a query with a list of a type the result is an object of
-     * again itself when that object is new to it, whatever `refetch` says (9.0.3).
+     * again itself when that object is new to it, whatever `refetch` says (9.0.3): beside what
+     * print says (tactiql's ask of an empty list of the type), not in its place.
      */
     const rules = new Map(result.operations.filter((each) => each.kind === 'mutation').map((each) => [each.name, compiler.afterMutation(each, queries)] as const));
     const verdicts = (operation: LinkedOperation) => {
@@ -76,8 +77,10 @@ async function compile(graphcache: boolean) {
       if (!graphcache) return said;
       return said.map((verdict) => {
         const lists = (LISTS[verdict.query] ?? []).filter((type) => operation.typenames.includes(type));
-        return lists.length && verdict.asked === 'no'
-          ? { ...verdict, asked: 'may' as const, why: [`it can hold ${lists.join(', ')} (Graphcache's own: a list of it, asked when the result is one it has not seen)`] }
+        // Beside what tactiql asks (an empty list of the type: `list of Comment`), which print says: each is its own.
+        const own = `it can hold ${lists.join(', ')} (Graphcache's own: a list of it, asked when the result is one it has not seen)`;
+        return lists.length && verdict.asked !== 'yes'
+          ? { ...verdict, asked: 'may' as const, why: [...(verdict.asked === 'may' ? verdict.why : []), own] }
           : verdict;
       });
     };
