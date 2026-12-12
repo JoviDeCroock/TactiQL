@@ -123,7 +123,7 @@ how the cache learns about a mutation.
   effect after the screen's render commits, and a result that lands in between finds no
   reader of the screen's query: urql's document cache lets go of that query's result and
   asks nothing. tactiql counts the screen as mounted from its commit, so the outcome does not
-  depend on when the result lands: a query the refetch rule (or `refetch: false`) leaves
+  depend on when the result lands: a query the refetch rule (or `refetch: false`, [Lists](mutations.md#lists-remove-and-insert)) leaves
   alone keeps what the screen shows, and one the rule asks again is sent once, for the
   mutation (the request log's reason `mutation`), not as a new `mount`. Keeping it takes
   `afterCacheExchange()`, which answers the hook's read with what the screen shows and lets
@@ -194,6 +194,22 @@ how the cache learns about a mutation.
   development it says which line to add, once, when a reader still waits on such an ask a
   few seconds later or when such an answer comes. `tactiql init` writes the line into a client it makes, and names the file
   of a Graphcache client of yours that lacks it.
+
+A Graphcache client, with the options `tactiql codegen` writes and the exchange after the cache:
+
+```ts
+// src/client.ts
+import { afterCacheExchange } from '@tactiql/runtime';
+import { cacheExchange } from '@urql/exchange-graphcache';
+import { Client, fetchExchange } from 'urql';
+import { graphcache } from './graphql.cache';
+
+const updates = {}; // your Graphcache updates, as before
+export const client = new Client({
+  url: '/graphql',
+  exchanges: [cacheExchange({ ...graphcache, updates }), afterCacheExchange(), fetchExchange],
+});
+```
 
 ## Coming from Apollo Client
 

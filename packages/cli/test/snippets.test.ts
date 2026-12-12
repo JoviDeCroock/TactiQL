@@ -170,7 +170,9 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
   const serverComponents = options.serverComponents ? { serverComponents: true } : {};
   // Samples of <Later>: the example's server answers @defer, its SDL does not declare it.
   const later = [...files.values()].some((text) => text.includes('<Later')) ? { later: 'defer' } : {};
-  writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later }));
+  // Samples of Graphcache's options from the schema: the module next to the generated one.
+  const graphcache = [...files.values()].some((text) => text.includes("from './graphql.cache'")) ? { graphcache: true } : {};
+  writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later, ...graphcache }));
   // Next.js and the libraries are not installed next to the example: the types of what the samples import from them.
   mkdirSync(join(dir, 'root'), { recursive: true });
   writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);
@@ -181,6 +183,11 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
   if (signals) {
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
     symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
+  }
+  // Samples of Graphcache: the package, as the runtime has it.
+  if ([...files.values()].some((text) => text.includes("from '@urql/exchange-graphcache'"))) {
+    mkdirSync(join(dir, 'node_modules', '@urql'), { recursive: true });
+    symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@urql', 'exchange-graphcache')), join(dir, 'node_modules', '@urql', 'exchange-graphcache'));
   }
   // Samples of Preact's signals in a component (useSignal): the package, as the runtime has it.
   if ([...files.values()].some((text) => text.includes("from '@preact/signals'"))) {

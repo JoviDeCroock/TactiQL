@@ -1105,6 +1105,8 @@ import { graphcache } from './graphql.cache';
 cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys }
 ```
 
+(A whole client with it: [Coming from urql and Graphcache](adopting.md#coming-from-urql-and-graphcache).)
+
 - `possibleTypes`: each interface and union with its object types. Graphcache (8.1 and
   newer: older ones ignore it, TACTIQL1250) matches fragments by it instead of guessing, and
   no longer warns "Heuristic Fragment Matching". It turns no partial results on.
