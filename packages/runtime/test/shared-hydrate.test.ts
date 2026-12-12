@@ -100,6 +100,14 @@ describe('<Hydrate> without a render scope (renderToString, a worker, a test)', 
       expect(sent).not.toContain('ada@example.invalid');
       expect(sent).not.toContain(String(keyOf(customer, { token: 'tok-ada' })));
       expect(grace.props.results).toEqual({});
+      // Development says so once, with the fix as code.
+      HydrateNow({ api: shared });
+      expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+        'tactiql: <Hydrate> sends nothing of connect({ url: "http://127.0.0.1:9/graphql", shared: true }), and the browser asks for it ' +
+          'again: the api holds every request\'s results, and outside React Server Components nothing tells which of them this ' +
+          'page\'s render ran. Make the api where the request is handled (an Express route, a worker\'s fetch, Vite\'s SSR entry) ' +
+          'and give it to this <Hydrate>: const api = connect({ url: "http://127.0.0.1:9/graphql" }); ... <Hydrate api={api}>',
+      ]);
     } finally {
       warn.mockRestore();
     }

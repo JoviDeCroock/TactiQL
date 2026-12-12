@@ -243,10 +243,12 @@ const notedSharedUnscoped = new WeakSet<Hydration>();
 function noteSharedUnscoped(hydration: Hydration): void {
   if (process.env.NODE_ENV === 'production' || notedSharedUnscoped.has(hydration)) return;
   notedSharedUnscoped.add(hydration);
+  const url = JSON.stringify(hydration.config.url);
   console.warn(
-    `tactiql: <Hydrate> sends nothing of connect({ url: ${JSON.stringify(hydration.config.url)}, shared: true }) here: an api made for every ` +
-      'request holds every request\'s results, and outside React Server Components nothing tells which this page\'s render ran. ' +
-      'The browser asks for them. To send them, make an api per request for this page (connect({ url }) where the page renders).',
+    `tactiql: <Hydrate> sends nothing of connect({ url: ${url}, shared: true }), and the browser asks for it again: the api holds ` +
+      'every request\'s results, and outside React Server Components nothing tells which of them this page\'s render ran. ' +
+      `Make the api where the request is handled (an Express route, a worker's fetch, Vite's SSR entry) and give it to this <Hydrate>: ` +
+      `const api = connect({ url: ${url} }); ... <Hydrate api={api}>`,
   );
 }
 
