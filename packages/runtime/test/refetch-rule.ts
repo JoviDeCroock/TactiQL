@@ -899,11 +899,12 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
   };
 
   it('asks the same for an insert with refetch: false whether a second reader of the list mounts as the result lands or after: no request for the mount', async () => {
-    // The insert asks its list once it settles, refetch: false included, and Graphcache asks a
-    // list of the type of an object new to it by itself: one request, for the mutation, either way.
-    for (const [name, exchanges] of [
-      ['document cache', documentCache],
-      ['Graphcache', () => [graphcache(), afterCacheExchange()]],
+    // With the document cache an insert with refetch: false asks nothing: the comment the server
+    // returns takes the row's place. Graphcache asks a list of the type of an object new to it by
+    // itself: one request, for the mutation. Either way, the same as the result lands or after.
+    for (const [name, exchanges, asked] of [
+      ['document cache', documentCache, []],
+      ['Graphcache', () => [graphcache(), afterCacheExchange()], ['CommentsQuery']],
     ] as const) {
       const early = await insertWhileMounting(exchanges(), true);
       const late = await insertWhileMounting(exchanges(), false);
@@ -912,8 +913,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
       for (const outcome of [early, late]) {
         expect({ text: outcome.text, asked: outcome.asked, sent: outcome.sent }, `${name} ${outcome.order.join(' ')}`).toEqual({
           text: 'comments: t1 OPEN first/second;comments: t1 OPEN first/second;',
-          asked: ['CommentsQuery'],
-          sent: ['mutation addComment (call)', 'query CommentsQuery (mutation: addComment)'],
+          asked,
+          sent: ['mutation addComment (call)', ...asked.map(() => 'query CommentsQuery (mutation: addComment)')],
         });
       }
     }
