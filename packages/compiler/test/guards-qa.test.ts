@@ -107,6 +107,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     });
   });
 
+  it('a guard of query data is said only where deciding it first could leave a field out: not around what it reads, nor the items of a list it tests for size, nor a fallback field of the object its left side reads', () => {
+    const said = surfaces('t1342', at('t1342', 'todo.summary'), [at('t1342', 'q.todos.length > 0'), at('t1342', 'q.todos.length > 1'), at('t1342', 'q.todos.some'), at('t1342', 'q.viewer.todoCount')]);
+    // SameList and ReadAround say nothing; OnItems tests the items' data, OtherObject's fallback is on another object.
+    expect(said).toMatchObject({
+      fields: [
+        'todos.comments_253c1bf9: q.todos.some((todo) => todo.done) @28:13 (query data)',
+        'todo: q.viewer.todoCount > 0 @34:13 (query data)',
+        'todo.comments_8cdfba64: q.viewer.todoCount > 0 @34:13 (query data)',
+        'todo.comments_8cdfba64.text: q.viewer.todoCount > 0 @34:13 (query data)',
+      ],
+      summary: ['q.todos.some((todo) => todo.done) @28:13: todos.comments_253c1bf9', 'q.viewer.todoCount > 0 @34:13: todo, todo.comments_8cdfba64, todo.comments_8cdfba64.text'],
+      read: ['t1342_ReadAroundQuery: '],
+      guard: [
+        't1342_OnItemsQuery: q.todos.some((todo) => todo.done) (query data): todos.comments_253c1bf9',
+        't1342_OtherObjectQuery: q.viewer.todoCount > 0 (query data): todo, todo.comments_8cdfba64, todo.comments_8cdfba64.text',
+      ],
+      notes: ['TACTIQL1342 @28:13 [own-query]', 'TACTIQL1342 @34:13 [own-query]'],
+      dev: { first: ['TACTIQL1342 @28:13', 'TACTIQL1342 @34:13'], again: 0 },
+    });
+  });
+
+  it('an early return on data of the object the rest renders is said nowhere; one on another object is', () => {
+    expect(compiler.notes(compiler.transform(module('t1342exit'))!.operations).map((note) => `${note.code} ${place(note)} ${note.message.slice(1, note.message.indexOf('" is'))}`))
+      .toEqual(['TACTIQL1342 @14:7 q.viewer.todoCount === 0', 'TACTIQL1342 @14:7 q.viewer.todoCount === 0']);
+  });
+
   /** The notes of each function of a module, by its line: `line: guard (why) [recipe]`. */
   const notesOf = (name: string) => compiler.notes(compiler.transform(module(name))!.operations)
     .map((note) => `${note.line}:${note.column} [${note.recipe}] ${note.message.slice(0, note.message.indexOf(', so the query'))}`);

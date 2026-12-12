@@ -32,7 +32,7 @@ import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
-import { compactArtifact, TypeLists } from './compact.ts';
+import { TypeLists, writeArtifact } from './compact.ts';
 import { during } from './doing.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
@@ -4363,14 +4363,9 @@ export class Compiler implements AnalysisHost {
     for (const operation of analysis.operations) {
       const linked = linkedOf.get(operation)!;
       const artifact = this.artifact(operation, linked, { strip, verify, pages: analysis.isFeed(operation) });
-      const compact = core ? compactArtifact(artifact, lists) : undefined;
-      if (compact) {
-        compacted = true;
-        const rest = Object.fromEntries(Object.entries(artifact).filter(([name]) => !Object.hasOwn(compact, name)));
-        declarations += `const ${analysis.artifactBinding(operation)} = ${analysis.binding('$tactiqlArtifact')}(${JSON.stringify(rest)}, ${JSON.stringify(compact)}, ${analysis.binding('$tactiqlTypes')});`;
-      } else {
-        declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
-      }
+      const written = core ? writeArtifact(artifact, lists, analysis.binding('$tactiqlArtifact'), analysis.binding('$tactiqlTypes')) : undefined;
+      if (written?.compact) compacted = true;
+      declarations += `const ${analysis.artifactBinding(operation)} = ${written?.code ?? JSON.stringify(artifact)};`;
     }
     if (compacted) {
       declarations = `import { compactArtifact as ${analysis.binding('$tactiqlArtifact')} } from ${JSON.stringify(core)};const ${analysis.binding('$tactiqlTypes')} = ${JSON.stringify(lists.lists)};` + declarations;

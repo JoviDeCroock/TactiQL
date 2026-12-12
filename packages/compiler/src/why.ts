@@ -1039,7 +1039,11 @@ class Why {
     const out: WhyDroppedGuard[] = [];
     // A list is above a guard when it is on the way to the place it guards, or read in its root before the guard (`todos.map((todo) => todo.done && ...)`).
     type Above = (depth: number, guard: { start: number }) => boolean;
-    const places: { file: string; root: RootIR; context: GuardContext; around: WhyDroppedGuard['around']; at: readonly string[]; caller: ChainLink | undefined; above: Above }[] = [];
+    // `prefix`: where the root is in the operation; `guarded`: the field read, or the object handed over.
+    const places: {
+      file: string; root: RootIR; context: GuardContext; around: WhyDroppedGuard['around']; at: readonly string[]; caller: ChainLink | undefined; above: Above;
+      prefix: readonly string[]; guarded: readonly string[]; read: boolean;
+    }[] = [];
     for (const [index, link] of chain.entries()) {
       const analysis = this.compiler.analyze(link.root.file);
       if (!analysis || index < from) continue;
@@ -1050,6 +1054,9 @@ class Why {
         around: placeAround(analysis, link, this.position(analysis.handedAt(link.spread.start, link.spread.end).start, analysis)),
         at: link.path,
         caller: chain[index - 1],
+        prefix: chain[index - 1]?.path ?? [],
+        guarded: link.path,
+        read: false,
         above: (depth, guard) => {
           const from = chain[index - 1]?.path.length ?? 0;
           return depth <= from || this.readBefore(link.root, link.path.slice(from, depth), guard.start, depth - from);
@@ -1065,6 +1072,9 @@ class Why {
         around: read.around,
         at: path.slice(0, -1),
         caller: chain.at(-1),
+        prefix: path.slice(0, from),
+        guarded: path,
+        read: true,
         above: (depth, guard) => depth <= from || this.readBefore(read.root, path.slice(from, depth), guard.start, depth - from),
       });
     }
@@ -1072,6 +1082,7 @@ class Why {
       const analysis = this.compiler.analyze(place.file)!;
       for (const guard of place.context.guards) {
         if (kept(place.file, guard)) continue;
+        if (!guard.argument && guard.why === 'query data' && this.savesNothing(analysis, place, guard)) continue;
         let why = guard.why;
         let passed: WhyDroppedGuard['passed'];
         if (guard.argument) {
@@ -1096,6 +1107,47 @@ class Why {
       }
     }
     return out;
+  }
+
+  /**
+   * Whether a guard of query data would save nothing decided before the fetch, so that the field
+   * is not "fetched whatever it says": the guard reads the field it guards (`items.length > 0 &&
+   * items.map(...)` around `items`); it reads only a list or object the guarded field is in,
+   * which it can test for size or presence and nothing below (no items, nothing is fetched for
+   * them; `variants.length > 1` around `v.options`); or it is the left side of `||` or `??` on
+   * data of the object whose field is the right side (`v.options.join(' / ') || v.name`); or it
+   * is an early return that reads the object the field is on, or one above it (`if (!order ||
+   * order.lines.length === 0) return ...` before `order.totalWithTax`): the rest of the
+   * component renders that object, and only its data decides the return.
+   */
+  private savesNothing(
+    analysis: ModuleAnalysis,
+    place: { root: RootIR; around: WhyDroppedGuard['around']; prefix: readonly string[]; guarded: readonly string[]; read: boolean },
+    guard: { start: number; end: number; exit?: true },
+  ): boolean {
+    const read: string[][] = [];
+    for (const each of analysis.readsIn(guard.start, guard.end)) {
+      for (const land of each.lands) {
+        const at = land.root === place.root ? rootPath(place.root, land.set) : undefined;
+        if (at) read.push([...place.prefix, ...at, land.key]);
+      }
+    }
+    if (!read.length) return false;
+    const within = (inner: readonly string[], outer: readonly string[]) => inner.length >= outer.length && outer.every((key, index) => inner[index] === key);
+    const { guarded } = place;
+    if (place.read && read.some((path) => path.length === guarded.length && within(path, guarded))) return true;
+    // A list or object above what it guards, and nothing read below it: its size or presence.
+    if (read.some((path) => within(guarded, path) && !read.some((other) => other.length > path.length && within(other, path)))) return true;
+    if (guard.exit && read.some((path) => path.length > 1 && within(guarded, path.slice(0, -1)))) return true;
+    if (!place.read) return false;
+    // The right side is the field alone (`|| v.name`, not `|| v.comments(...).map(...)`), on an object below the root.
+    const after = analysis.sourceText.slice(guard.end);
+    const operator = /^[\s)]*(?:\|\||\?\?)[\s(]*/.exec(after);
+    const right = operator ? after.slice(operator[0].length) : '';
+    const object = guarded.slice(0, -1);
+    return !!operator && object.length > 0 && right.startsWith(place.around.text) &&
+      /^[\s)]*(?:[}\],;:?]|\|\||\?\?|$)/.test(right.slice(place.around.text.length)) &&
+      read.some((path) => path.length > object.length && within(path, object));
   }
 
   /** What a spread passes for a fragment's prop named by a guard (`detailed`, `props.detailed`, `!detailed`), and why the query cannot compute it. */
@@ -1172,9 +1224,13 @@ class Why {
           if (!inRoot) continue;
           let context = contexts.get(read.start);
           if (!context) contexts.set(read.start, (context = analysis.readContext(read.start, true)));
-          if (!context.guards.length) continue;
           const rootPath = [...inRoot, land.key];
           const full = [...place.path, ...rootPath];
+          // A read no guard is around: the field is fetched for it, whatever the others' guards say.
+          if (!context.guards.length) {
+            free.add(full.join('.'));
+            continue;
+          }
           const around = { text: analysis.sourceText.slice(read.start, read.end), file: analysis.file, ...this.position(read.start, analysis) };
           const guarded = { file: analysis.file, root: place.root, context, around, path: rootPath };
           consider(full.join('.'), this.droppedAlong(operation, place.chain, this.conditions(operation, full), full, guarded, place.chain.length), [land.field], full.slice(0, -1));

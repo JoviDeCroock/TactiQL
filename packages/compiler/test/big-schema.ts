@@ -2,7 +2,9 @@
  * A schema of GitHub's size and shape, generated from a seed (GitHub's own is not in the repository):
  * about 300 object types that implement `Node`, an `Actor` interface of five, a timeline union of 40
  * of the Node types, and a mutation per action, each with an input and a keyless payload that
- * returns the `Node` it acted on (GitHub has 1,400 to 1,600 types; this has about 1,700).
+ * returns the `Node` it acted on (GitHub has 1,400 to 1,600 types; this has about 1,700). A
+ * `Board` without a key holds a page of the timeline, and `@defer` is declared: a feed read again
+ * by its parent's path (a route) and a deferred part at the union, as `<Later>` asks for them.
  */
 
 /** mulberry32: the same seed, the same schema. */
@@ -46,6 +48,7 @@ export function bigSchema(seed = 1): BigSchema {
   const actors = ['User', 'Bot', 'Organization', 'Mannequin', 'EnterpriseUserAccount'];
   const timeline = nodes.slice(0, 40);
   const parts: string[] = [
+    'directive @defer(if: Boolean! = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT',
     'interface Node {\n  id: ID!\n}',
     'interface Actor {\n  login: String!\n  url: String!\n}',
     'enum State {\n  OPEN\n  CLOSED\n  MERGED\n}',
@@ -57,7 +60,9 @@ export function bigSchema(seed = 1): BigSchema {
     parts.push(`type ${node} implements Node {\n  id: ID!\n  title: String\n  createdAt: DateTime!\n  state: State\n  actor: Actor\n  subject: ${other}\n  count: Int!\n}`);
   }
   parts.push(`union TimelineItem = ${timeline.join(' | ')}`);
-  parts.push('type TimelineConnection {\n  totalCount: Int!\n  nodes: [TimelineItem]\n}');
+  parts.push('type PageInfo {\n  endCursor: String\n  hasNextPage: Boolean!\n}');
+  parts.push('type TimelineConnection {\n  totalCount: Int!\n  nodes: [TimelineItem]\n  pageInfo: PageInfo!\n}');
+  parts.push('type Board {\n  name: String!\n  items(first: Int, after: String): TimelineConnection!\n}');
   parts.push('type Issue implements Node {\n  id: ID!\n  title: String!\n  number: Int!\n  author: Actor\n  timelineItems(first: Int, after: String): TimelineConnection!\n}');
   const mutations: string[] = [];
   for (let index = 0; index < 750; index++) {
@@ -67,7 +72,7 @@ export function bigSchema(seed = 1): BigSchema {
     parts.push(`type ${type}Payload {\n  clientMutationId: String\n  subject: Node\n  actor: Actor\n}`);
     mutations.push(`  ${field}(input: ${type}Input!): ${type}Payload`);
   }
-  parts.push('type Query {\n  node(id: ID!): Node\n  issue(number: Int!): Issue\n  viewer: User!\n}');
+  parts.push('type Query {\n  node(id: ID!): Node\n  issue(number: Int!): Issue\n  board(name: String!): Board\n  viewer: User!\n}');
   parts.push(`type Mutation {\n${mutations.join('\n')}\n}`);
   const sdl = `${parts.join('\n\n')}\n`;
   return { sdl, mutation: mutations[0]!.trim().split('(')[0]!, types: (sdl.match(/^(type|interface|union|enum|input|scalar) /gm) ?? []).length };

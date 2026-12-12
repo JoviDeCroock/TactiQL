@@ -266,3 +266,29 @@ export function compactArtifact(artifact: Record<string, unknown>, lists: TypeLi
   lists.adopt(trial);
   return out;
 }
+
+/**
+ * An artifact as compiled code: `call(rest, compact, types)` when `compactArtifact` writes it
+ * compact, its JSON otherwise. The pages artifact of each of its routes is written the same way,
+ * on its own: a route's pages name the types of their positions as a feed's do.
+ */
+export function writeArtifact(artifact: Record<string, unknown>, lists: TypeLists, call: string, types: string): { code: string; compact: boolean } {
+  const routes = artifact.routes as Record<string, unknown>[] | undefined;
+  const pages = routes?.map((route) => writeArtifact(route.pages as Record<string, unknown>, lists, call, types));
+  const compact = compactArtifact(artifact, lists);
+  const rest = compact ? Object.fromEntries(Object.entries(artifact).filter(([name]) => !Object.hasOwn(compact, name))) : artifact;
+  let code = JSON.stringify(rest);
+  if (routes && pages?.some((each) => each.compact)) {
+    // `routes` and a route's `pages` are written last (see `artifact` in compiler.ts): the order of keys stays.
+    const route = (each: Record<string, unknown>, index: number) => {
+      const { pages: _, ...others } = each;
+      return `${JSON.stringify(others).slice(0, -1)},"pages":${pages[index]!.code}}`;
+    };
+    const { routes: _, ...others } = rest;
+    code = `${JSON.stringify(others).slice(0, -1)},"routes":[${routes.map(route).join(',')}]}`;
+  }
+  return {
+    code: compact ? `${call}(${code}, ${JSON.stringify(compact)}, ${types})` : code,
+    compact: !!compact || !!pages?.some((each) => each.compact),
+  };
+}

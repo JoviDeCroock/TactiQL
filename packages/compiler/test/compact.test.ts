@@ -4,12 +4,12 @@
  * expanded by the runtime's getters, equals the artifact written as it is. The artifact as it is
  * is the oracle.
  */
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compactArtifact as expanding } from '../../runtime/src/compact.ts';
-import { compactArtifact, TypeLists } from '../src/compact.ts';
+import { compactArtifact, TypeLists, writeArtifact } from '../src/compact.ts';
 import { Compiler, loadConfig, resolveConfig, type ResolvedConfig } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { bigSchema } from './big-schema.ts';
@@ -73,17 +73,37 @@ function sorted(value: unknown): unknown {
 const roots: string[] = [];
 afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
+/** A project on the big schema, with the runtime its pages read their types from. */
+function bigProject(sdl: string): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
+  roots.push(root);
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 'node_modules', '@tactiql'), { recursive: true });
+  symlinkSync(join(import.meta.dirname, '..', '..', 'runtime'), join(root, 'node_modules', '@tactiql', 'runtime'));
+  writeFileSync(join(root, 'schema.graphql'), sdl);
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', strict: true, noEmit: true, skipLibCheck: true, types: [] },
+    include: ['src'],
+  }));
+  return root;
+}
+
+/** A feed of the union on an object without a key: its later pages are a route of the query that shows it. */
+const ROUTES = `import { startPages, startQuery, type Board } from './graphql';
+export function BoardItems({ board }: { board: Board }) {
+  const feed = startPages(board, (board, after: string | null = null) => board.items({ first: 20, after }), (page) => page.pageInfo.endCursor);
+  return <ul>{feed.pages.flatMap((page) => page.nodes ?? []).map((item) => <li>{item?.__typename}</li>)}</ul>;
+}
+export function BoardPage({ name }: { name: string }) {
+  const board = startQuery().board({ name });
+  return board && <BoardItems board={board} />;
+}
+`;
+
 describe('compact artifacts expand to the artifacts they replace', () => {
   it('on a schema of GitHub’s size', async () => {
     const schema = bigSchema();
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
-    roots.push(root);
-    mkdirSync(join(root, 'src'));
-    writeFileSync(join(root, 'schema.graphql'), schema.sdl);
-    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-      compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [] },
-      include: ['src'],
-    }));
+    const root = bigProject(schema.sdl);
     writeFileSync(join(root, 'src', 'shapes.ts'), `import { startMutation, startQuery } from './graphql';
 export function nodeTitle(id: string) {
   const node = startQuery().node({ id });
@@ -103,6 +123,20 @@ export function timelineActors(number: number) {
     const artifacts = await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
     const { compacted } = roundTrip(artifacts);
     expect(compacted).toBe(4);
+  }, compileLimit(8));
+
+  it('in the pages artifact of a route, which is written compact on its own', async () => {
+    const root = bigProject(bigSchema().sdl);
+    writeFileSync(join(root, 'src', 'routes.tsx'), ROUTES);
+    const artifacts = (await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }))).filter((artifact) => artifact.routes);
+    expect(artifacts.map((artifact) => artifact.name)).toEqual(['routes_BoardPageQuery']);
+    for (const artifact of artifacts) {
+      const lists = new TypeLists();
+      const written = writeArtifact(artifact, lists, '$artifact', '$types');
+      expect(written.code).toMatch(/"pages":\$artifact\(/);
+      const read = new Function('$artifact', '$types', `return ${written.code};`)(expanding, lists.lists) as Record<string, unknown>;
+      expect(JSON.parse(JSON.stringify(read))).toEqual(artifact);
+    }
   }, compileLimit(8));
 
   it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('in the %s example', async (name) => {

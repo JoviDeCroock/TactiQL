@@ -3594,7 +3594,10 @@ const entries = {
       'state, a value a parent passes for a child\'s prop that is any of these. The code works; this note says what it costs ' +
       'when the guard covers a component, a hook or function given the data, a list, or a field with arguments, for every ' +
       'item of a list it is in (a call that could move before startQuery() says how: const ok = isAdmin();). A guard on whether ' +
-      'an object is there, a type check, a module constant and one around a single field are not noted. Notes are made by ' +
+      'an object is there, a type check, a module constant and one around a single field are not noted, nor one that would ' +
+      'save nothing decided first: around what it reads itself (items.length > 0 && items.map(...)), around the items of a list ' +
+      'it tests only for size or presence, a fallback field of the object its left side reads (v.options.join() || v.name), ' +
+      'and a field read with no guard too. Notes are made by ' +
       'tactiql check and a dev server, not in compiler.transform\'s diagnostics. Asked on ' +
       'the guard or a read under it, tactiql why says the same; print --fields names it on every field (ignoredGuard). ' +
       'For a component, the part can read its object again by its key, startQuery(todo) in it: a request of its own, sent ' +
