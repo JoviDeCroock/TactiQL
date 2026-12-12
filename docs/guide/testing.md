@@ -41,8 +41,10 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   todo: ({ id }) => (id === '2' ? { ... } : null)`), and an argument the object has as a field
   (`id`) is its value. A feed's page field ends: the first page (the page function's default:
   `after = null`, `page = 1`) has the rows and says a next page exists (`hasNextPage: true`,
-  `next: 2`), every later page has none (`({ after }) => (after ? { edges: [], ... } : { ... })`),
-  so "load more" ends after one page. The first line renders the screen with the props it
+  `next: 2`), every later page has none (`({ after }) => (after != null ? { edges: [], ... } : { ... })`),
+  so "load more" ends after one page. The test reads the page where the operation sends it
+  (`input.skip`, `options?.skip` when the argument may be null) and compares it with the first
+  page's value (`page !== 1`), and a count beside the rows (`totalItems`) is that one row. The first line renders the screen with the props it
   must be given (`<CharacterList filter={{}} />`), a line for each one that becomes a variable
   (`// filter: FilterCharacter; sent as $filter of CharacterList_feedPagesQuery`) or that has
   no value to write (`undefined as never`, which the test provides), and for a module-level

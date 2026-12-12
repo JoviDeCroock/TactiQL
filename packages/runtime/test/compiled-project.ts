@@ -25,8 +25,11 @@ export function fixtureTsconfig(jsxImportSource: Framework) {
   });
 }
 
-/** Compiles `files` (under src/) against `sdl` and imports `entry` from the output; a diagnostic of a code in `allowed` is no error. */
-export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}, allowed: readonly string[] = []) {
+/**
+ * Compiles `files` (under src/) against `sdl` and imports `entry` from the output; a diagnostic of a code in `allowed` is no error.
+ * `inspect` is given the compiler before it closes, and the project's directory.
+ */
+export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}, allowed: readonly string[] = [], inspect?: (compiler: Compiler, root: string) => void) {
   const root = join(scratch, `${name}-${framework}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
@@ -56,6 +59,7 @@ export async function build(name: string, framework: Framework, sdl: string, fil
       const pointed = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, 'src', file), pointed);
     }
+    inspect?.(compiler, root);
     const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;
     // `out`: the compiled modules, for a test that imports another one than `entry`.
     return { exports, compiled, notes, out: join(out, 'src') };
