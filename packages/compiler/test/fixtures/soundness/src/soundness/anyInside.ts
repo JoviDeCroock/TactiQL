@@ -25,3 +25,13 @@ export function MutableList() {
   const todos: Todo[] = [...startQuery().todos({ limit: 2 })];
   return Array.isArray(todos) ? todos.map((todo) => todo.text) : [];
 }
+// A method taking any is no place of the data: what the object holds stays typed.
+interface Shelf {
+  items: readonly Todo[];
+  pick(item: any): void;
+}
+const identity = <T,>(value: T): T => value;
+export function ShelfMethod() {
+  const shelf = identity<Shelf>({ items: startQuery().todos({ limit: 2 }), pick() {} });
+  return shelf.items.map((todo) => todo.text);
+}

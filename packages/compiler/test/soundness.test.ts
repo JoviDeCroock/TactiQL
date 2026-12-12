@@ -2215,6 +2215,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ['StateOf', 'remove-any'], ['TypeArgument', 'remove-any'], ['PromiseOf', 'remove-any'], ['MapOf', 'remove-any'], ['Alias', 'remove-any'],
     ['AliasCast', 'remove-any'], ['Member', 'remove-any'], ['Predicate', 'narrowed-any'],
     ['PredicateObject', 'narrowed-any'], ['Asserted', 'narrowed-any'], ['IsArray', 'narrowed-any'], ['IsArrayUnknown', 'narrowed-any'],
+    ['BoxItems', 'remove-any'], ['BoxArgument', 'remove-any'], ['NestedArgument', 'remove-any'], ['TreeArgument', 'remove-any'],
   ])('reports schema data given a type with any at or below its place, where it takes that type: %s', (name, recipe) => {
     const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
     const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
@@ -2223,11 +2224,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(own).toEqual([`TACTIQL1160[${recipe}]`]);
   });
 
+  it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
+    const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    expect(compile('anyInsideErrors.ts').diagnostics.filter((d) => d.line > start && d.line <= end).map((d) => d.code)).toEqual(['TACTIQL1013']);
+  });
+
   it('reports schema data copied by Object.assign into an object typed any, where it is copied', () => {
     expect(compile('anyInsideAssigned.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['6:30 TACTIQL1160[remove-any]']);
   });
 
-  it.each(['Plain', 'Annotated', 'Destructured', 'Parameter', 'Satisfied', 'MutableList'])(
+  it.each(['Plain', 'Annotated', 'Destructured', 'Parameter', 'Satisfied', 'MutableList', 'ShelfMethod'])(
     'follows schema data where its type keeps it, as the fixes of TACTIQL1160 leave it: %s', async (name) => {
       expect(compile('anyInside.ts').diagnostics).toEqual([]);
       expect(documents('anyInside.ts')[`anyInside_${name}Query`]).toMatch(/\btext\b/);
