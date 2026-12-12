@@ -1,35 +1,4 @@
 #!/usr/bin/env node
-/**
- * Runs the tests a change can break, instead of the whole suite: `pnpm test:changed [base]`
- * (base: `origin/main`). It builds first (tests of the CLI, the plugins and the examples run
- * the built packages), then runs, with the root config:
- *
- * - the test files changed since the base (committed, staged, unstaged or new);
- * - the tests that import a changed source module, directly or not (`vitest related`);
- * - the tests that read a changed file by path, which no import shows (`readersOf` below):
- *   a fixture project, a project under a test directory, an example, the README, the guide
- *   (docs/guide), the agents' guide and topics, the docs; also where the test builds the path at run time from a name
- *   it hands a helper or a loop, or reaches it through a helper of its own;
- * - the contract tests, always: the CLI's commands and the config, which a change anywhere in
- *   the compiler can move (the snippets of the README, the guide and the agents' guide are
- *   compiled by snippets.test, which runs when one of them changes);
- * - the link check of the README and the guide, when any markdown file or skill changes: a
- *   heading or a file they link to may have moved.
- *
- * - the whole edit matrix (`pnpm test:matrix`), named but not run, when the build session, the
- *   compiler's dependency code or a plugin changed (`matrixReasons` below): it takes hours and
- *   runs alone on a quiet machine.
- *
- * A change to how tests run (a vitest config, a package's manifest or tsconfig, the lockfile)
- * concerns every test: it says so, and `pnpm test` is the run for it. A changed file no test
- * reads it names too. `--audit` lists every file of the repository a change to which would run
- * no test (today: the skills, the docs site's own files, .gitignore), so a test that reaches a
- * file some new way shows there. Before a merge run the whole suite (`pnpm test`), and the Next
- * e2e (`pnpm --filter nogql-example-next test:e2e`) when packages/next, the runtime's
- * hydration or server modules, the plugins or examples/next changed.
- *
- * `--list` prints what it would run, and why, without running it.
- */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -60,7 +29,7 @@ const testFiles = () => {
       const walk = (at) => {
         for (const entry of readdirSync(at, { withFileTypes: true })) {
           if (entry.isDirectory()) {
-            if (entry.name !== 'fixtures' && entry.name !== 'node_modules') walk(join(at, entry.name));
+            if (entry.name !== 'fixtures' && entry.name !== 'node_modules' && entry.name !== '.scratch') walk(join(at, entry.name));
           } else if (entry.name.endsWith('.test.ts')) out.push(relative(root, join(at, entry.name)));
         }
       };
@@ -100,25 +69,7 @@ function textOf(test) {
   return text;
 }
 
-/**
- * The tests that read `file` by path, which no import shows, or undefined for a source module of
- * the packages (`vitest related` finds the tests importing it) and a change to how tests run.
- * A test reads a file by path when its text (with its helpers', `textOf`) names:
- *
- * - a fixture project (`<package>/test/fixtures/<name>/`): `fixtures/<name>`, `'fixtures',
- *   '<name>'`, or `'<name>'` in a test that also joins `'fixtures'`: a name handed to a helper
- *   or a loop (notes-hold.test's `['guards-qa', backend]`, fixes.test's `fixIn('soundness', …)`);
- * - any other directory under a package's or an example's test directory (`<seg>/`):
- *   `'<seg>'` or `<seg>/` in a test of that directory, `'<package>', 'test', '<seg>'` in any
- *   (the plugins share unplugin/test/fixture and vite-plugin/test/vitest-fixture); a snapshot
- *   file, the test it is of;
- * - an example: the example's own tests, and a test naming `examples/<name>` or walking every
- *   example (`readdirSync(examples)`: examples.test, fields, fixtures, scope, test-modules and
- *   the todos example's fixtures.test);
- * - the README, the guide (docs/guide), the agents' guide and its topics, the skills, the docs
- *   site: their names;
- * - anything else: its file name.
- */
+// Match paths the import graph misses, including names passed to a fixture helper.
 function readersOf(file) {
   const named = (names, among = all) => among.filter((test) => names.some((name) => (typeof name === 'string' ? textOf(test).includes(name) : name(textOf(test)))));
   const fixture = /^(packages|examples)\/([^/]+)\/test\/fixtures\/([^/]+)/.exec(file);
@@ -209,7 +160,9 @@ if (matrixReasons.length) console.log(`  and the edit matrix (pnpm test:matrix, 
 if (list) process.exit(0);
 
 const run = (command, rest) => spawnSync(command, rest, { cwd: root, stdio: 'inherit' }).status ?? 1;
-let status = run('pnpm', ['build']);
-if (status === 0 && reasons.size) status = run('pnpm', ['exec', 'vitest', 'run', ...reasons.keys()]);
-if (status === 0 && sources.length) status = run('pnpm', ['exec', 'vitest', 'related', '--run', '--passWithNoTests', ...sources]);
-process.exit(status);
+const build = run('pnpm', ['build']);
+if (build !== 0) process.exit(build);
+
+// Vitest includes test files passed to related. A contract test may also import a changed module.
+const tests = [...reasons.keys()];
+process.exit(run('pnpm', ['exec', 'vitest', ...(sources.length ? ['related', '--run', ...sources] : ['run']), ...tests]));

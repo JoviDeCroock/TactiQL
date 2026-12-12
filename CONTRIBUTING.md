@@ -15,7 +15,7 @@ Coding agents: [AGENTS.md](AGENTS.md) has the rules for working in this reposito
 | `pnpm test` | the type check, then every test: before a merge |
 | `pnpm test:changed [base]` | the tests a change since `base` (default `origin/main`) can break, after a build: the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide or doc by path (also through a helper, or by a name they build the path from), and the CLI and config contract tests every time. `--list` prints what it would run, and why; `--audit`, the files a change to which runs no test |
 | `pnpm test:compiler` | the compiler's tests (no build needed: they import its sources) |
-| `pnpm test:runtime` | the runtime's tests |
+| `pnpm test:runtime` | build the runtime, then run its tests |
 | `pnpm test:cli` | a build, then the CLI's tests |
 | `pnpm test:plugins` | a build, then the Vite, unplugin and Next plugins' tests |
 | `pnpm test:examples` | a build, then the examples' tests |
@@ -24,7 +24,9 @@ Coding agents: [AGENTS.md](AGENTS.md) has the rules for working in this reposito
 
 A change to how tests run (a vitest config, a package's `package.json` or tsconfig, the lockfile) concerns every test: `pnpm test:changed` names it, and `pnpm test` is the run for it, as before a merge. The Next end-to-end test (`pnpm --filter nogql-example-next test:e2e`) is not part of `pnpm test`: run it when `packages/next`, the runtime's server or hydration modules, the plugins or `examples/next` change.
 
-**Next to other test runs.** A run takes half the cores (`NOGQL_TEST_WORKERS`: a count, or a share such as `100%` on a machine of one's own), so two or three full runs on one machine each finish. A test's limit is a hang detector, ten times what it takes alone on a quiet machine (`vitest.shared.ts`), and a test whose speed is what it checks counts round trips or its own CPU time, never the time on the clock: a run beside others is slower, not red. On a laptop, keep it awake for a long run (`caffeinate -i -s pnpm test` on macOS): a sleep in the middle of one fails tests that were working.
+Vitest defaults to four workers or half the available cores, whichever is smaller. Set `NOGQL_TEST_WORKERS` to a count or percentage. The runner caps it at half the cores, with a minimum of one worker. Use `NOGQL_TEST_WORKERS=2` when sharing a machine. Each worker limits Go and Rayon to one thread of work so nested compilers and bundlers share the CPU.
+
+Timeouts allow ten times a test's quiet run time, with a one-minute minimum. Scaling tests count checker requests or CPU time. On macOS, use `caffeinate -i -s pnpm test` to keep the machine awake.
 
 ## Compiler boundaries
 

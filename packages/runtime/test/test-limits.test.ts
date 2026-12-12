@@ -1,26 +1,26 @@
-/**
- * Every limit of a test or a hook is `compileLimit(seconds alone on a quiet machine)` from
- * vitest.shared.ts (ten times that, at least 60 s), not a number of its own (AGENTS.md): a
- * number is one machine's guess at one load, and several runs share this machine. This test
- * reads every test file of the repository and fails for a number (or a constant that holds
- * one) given as the limit of `it`, `test`, `describe` or a hook (with `.each`, `.skipIf`,
- * `.only` and the like), or as the timeout of `vi.waitFor`. The waits inside a test
- * (`until(…, ms)`) are not limits of vitest's and are not read.
- */
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import { testWorkers } from '../../../vitest.shared.ts';
+
+it('keeps workers within half the cores and limits their native tools', () => {
+  expect(testWorkers('', 1)).toBe(1);
+  expect(testWorkers('', 16)).toBe(4);
+  expect(testWorkers('2', 10)).toBe(2);
+  expect(testWorkers('25%', 8)).toBe(2);
+  expect(testWorkers('100%', 9)).toBe(4);
+  expect(testWorkers('20', 8)).toBe(4);
+  expect(process.env.GOMAXPROCS).toBe('1');
+  expect(process.env.RAYON_NUM_THREADS).toBe('1');
+});
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 // Rolldown's parser reads TypeScript (TypeScript 7's package has no parser API).
 const { parseAst } = createRequire(join(root, 'packages', 'unplugin', 'package.json'))('rolldown/parseAst') as {
   parseAst(code: string, options: { lang: 'ts' | 'tsx' }): Node;
 };
-
-/** The exceptions, by `file:line`, each with why its limit is not a compile limit. */
-const ALLOWED: Record<string, string> = {};
 
 interface Node {
   type: string;
@@ -116,9 +116,7 @@ function numberLimits(file: string): string[] {
   return found;
 }
 
-it('gives every test and hook a compileLimit(), not a number of its own, but for the exceptions named here', () => {
+it('uses compileLimit for test and hook timeouts', () => {
   const found = testFolders().flatMap((folder) => files(folder)).flatMap(numberLimits);
-  expect(found.filter((site) => !(site in ALLOWED)), 'use compileLimit(seconds alone on a quiet machine) from vitest.shared.ts').toEqual([]);
-  // An exception whose site is gone, or moved, goes from the list too.
-  expect(Object.keys(ALLOWED).filter((site) => !found.includes(site))).toEqual([]);
+  expect(found, 'use compileLimit(seconds alone on a quiet machine) from vitest.shared.ts').toEqual([]);
 });

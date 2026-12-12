@@ -7,9 +7,9 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, SchemaModel, schemaTable, screenFixtureOf, type BackendName } from '../../compiler/src/index.ts';
-import { app, cleanCompiled, compileFixtures } from './compiled.ts';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type Compiler, SchemaModel, schemaTable, screenFixtureOf, type BackendName } from '../../compiler/src/index.ts';
+import { app, cleanCompiled, fixtureCompiler, compileFixtures } from './compiled.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 
 const React = await import('react');
@@ -38,26 +38,27 @@ const evaluate = (code: string) => new Function('mockClient', `return ${code};`)
 afterAll(() => cleanCompiled());
 
 describe.each<BackendName>(['typescript', 'tsrs'])('screen fixtures of the test app, rendered (%s)', (backend) => {
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await fixtureCompiler(backend);
+  });
+  afterAll(() => compiler?.close());
+
   it('renders each screen on the mockClient fixture printed for it', async () => {
-    const compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend, keyFields: false }));
     const screens: { dir: string; file: string; name: string; code: string; operations: string[] }[] = [];
-    try {
-      const walk = (path: string): string[] => (statSync(path).isDirectory() ? readdirSync(path).flatMap((name) => walk(join(path, name))) : [path]);
-      for (const dir of dirs) {
-        for (const file of walk(join(app, 'src', dir))) {
-          if (!/\.tsx$/.test(file) || /errors|preact/i.test(file)) continue;
-          for (const match of readFileSync(file, 'utf8').matchAll(/export function ([A-Z]\w*)\(\)/g)) {
-            const fixture = screenFixtureOf(compiler, match[1]!, { files: [file] });
-            if (fixture) screens.push({ dir, file, name: match[1]!, code: fixture.code, operations: fixture.operations });
-          }
+    const walk = (path: string): string[] => (statSync(path).isDirectory() ? readdirSync(path).flatMap((name) => walk(join(path, name))) : [path]);
+    for (const dir of dirs) {
+      for (const file of walk(join(app, 'src', dir))) {
+        if (!/\.tsx$/.test(file) || /errors|preact/i.test(file)) continue;
+        for (const match of readFileSync(file, 'utf8').matchAll(/export function ([A-Z]\w*)\(\)/g)) {
+          const fixture = screenFixtureOf(compiler, match[1]!, { files: [file] });
+          if (fixture) screens.push({ dir, file, name: match[1]!, code: fixture.code, operations: fixture.operations });
         }
       }
-    } finally {
-      compiler.close();
     }
     const results: { screen: string; errors: string[]; html: string }[] = [];
     for (const dir of dirs) {
-      const { out, errors: failed } = await compileFixtures(backend, dir, 'helpers.ts', 'TodoItem.tsx');
+      const { out, errors: failed } = compileFixtures(compiler, dir, 'helpers.ts', 'TodoItem.tsx');
       // A module the compiler reports an error in is not compiled: its screen is not rendered.
       for (const screen of screens.filter((each) => each.dir === dir && !failed.some((error) => error.file === each.file))) {
         const module = join(out, screen.file.slice(join(app, 'src', dir).length));

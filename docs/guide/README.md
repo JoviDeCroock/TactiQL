@@ -14,7 +14,7 @@ The full documentation, in reading order. New to NoGQL? Start with the
 | [Server rendering](server.md) | React server components, `<Hydrate>`, server actions, signed-in apps |
 | [Testing and debugging](testing.md) | The fixture client, `requestLog`, components given data, why a query fetched |
 | [Costs and data flow](costs.md) | The operations snapshot, `nogql diff` in pull requests, what the compiler can follow |
-| [Adopting NoGQL](adopting.md) | Moving an urql, Graphcache or Relay app over one screen at a time |
+| [Adopting NoGQL](adopting.md) | Moving an urql, Graphcache, Apollo Client or Relay app over one screen at a time |
 | [The CLI and coding agents](cli.md) | Every `nogql` command, and the loop an agent runs with them |
 | [Errors and how to fix them](errors.md) | Every `NOGQL` code with its fix |
 | [Examples](examples.md) | Nine runnable apps in reading order, and where each feature is shown |

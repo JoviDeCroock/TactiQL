@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Compiler, resolveConfig, SchemaModel, schemaTable, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
+import { fixtureTsconfig } from './compiled-project.ts';
 import { setRuntimeGuard } from '../src/index.ts';
 import { mockClientOf, mockLive, type SchemaTable } from '../src/testing.ts';
 import { until } from './scenarios.ts';
@@ -204,19 +205,10 @@ async function compile(backend: BackendName, verify: boolean): Promise<Built> {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource: 'preact',
-      strict: true, noEmit: true, skipLibCheck: true, types: [],
-      paths: { '@nogql/runtime': [join(sources, 'index.ts')], '@nogql/runtime/*': [join(sources, '*.ts')] },
-    },
-    include: ['src'],
-  }));
+  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/preact', signals: true });
   const compiler = await Compiler.create(config);
-  compiler.writeSchemaModule();
-  compiler.update({ created: [config.output] });
   const diagnostics = compiler.check().diagnostics;
   const code = new Map<string, string>();
   for (const file of ['graphql.ts', ...Object.keys(FILES)]) {

@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildSchema, graphql } from 'graphql';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
+import { fixtureTsconfig } from './compiled-project.ts';
 import { setRuntimeGuard } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -69,24 +70,6 @@ export const client = new Client({
 });
 `;
 
-const TSCONFIG = (paths: boolean) =>
-  JSON.stringify({
-    compilerOptions: {
-      target: 'es2023',
-      lib: ['es2023', 'dom'],
-      module: 'esnext',
-      moduleResolution: 'bundler',
-      jsx: 'react-jsx',
-      jsxImportSource: 'preact',
-      strict: true,
-      noEmit: true,
-      skipLibCheck: true,
-      types: [],
-      ...(paths ? { paths: { '@nogql/runtime': [join(sources, 'index.ts')], '@nogql/runtime/*': [join(sources, '*.ts')] } } : {}),
-    },
-    include: ['src'],
-  });
-
 export interface Sent {
   operation: string;
   variables: Record<string, unknown>;
@@ -116,12 +99,10 @@ export async function project(name: string, backend: BackendName, files: Record<
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), TSCONFIG(true));
+  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
   for (const [file, text] of Object.entries({ 'client.ts': CLIENT, ...files })) writeFileSync(join(root, 'src', file), text);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/preact', signals: true, keyFields: false });
   const compiler = await Compiler.create(config);
-  compiler.writeSchemaModule();
-  compiler.update({ created: [config.output] });
   const sent: Sent[] = [];
   const value = rootValue();
   return {
@@ -133,7 +114,7 @@ export async function project(name: string, backend: BackendName, files: Record<
     build(options: { verify: boolean; exchange?: unknown }) {
       const out = join(root, `out-${++builds}`);
       mkdirSync(join(out, 'src'), { recursive: true });
-      writeFileSync(join(out, 'tsconfig.json'), TSCONFIG(false));
+      writeFileSync(join(out, 'tsconfig.json'), fixtureTsconfig('preact'));
       for (const file of ['graphql.ts', 'client.ts', ...Object.keys(files)]) {
         const path = join(root, 'src', file);
         const result = file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: options.verify });

@@ -200,8 +200,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     root = write(backend, FILES);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     compiler = await Compiler.create(config);
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
   }, compileLimit(24));
   afterAll(() => compiler?.close());
 

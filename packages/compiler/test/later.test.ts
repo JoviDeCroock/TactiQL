@@ -455,8 +455,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
   const compile = async (config: Partial<NogqlConfig>) => {
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, ...config }));
     try {
-      compiler.writeSchemaModule();
-      compiler.update();
       return compiler.transform(join(dir, 'src', 'later', 'page.tsx'))!;
     } finally {
       compiler.close();
@@ -503,8 +501,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
     }
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, later: 'defer' }));
     try {
-      compiler.writeSchemaModule();
-      compiler.update();
       const said = (name: string) => compiler.transform(join(dir, 'src', 'later', name))!.diagnostics
         .map((diagnostic) => `${diagnostic.code} ${relative(dir, diagnostic.file)}:${diagnostic.line} ${diagnostic.message}`);
       expect(said('twoLabels.tsx')).toEqual([
@@ -554,8 +550,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
   it('api.live() data in <Later>: the live query has the part (step 2); what a computed or an effect also reads comes with the first part', async () => {
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, keyFields: false, signals: true, later: 'defer' }));
     try {
-      compiler.writeSchemaModule();
-      compiler.update();
       const result = compiler.transform(join(dir, 'src', 'signalsLater.tsx'))!;
       expect(result.diagnostics).toEqual([]);
       expect(result.code).toContain('<Later pending="…" $parts={[{ label: "signalsLater_Signals_Comments", of: current, has: [["comments_41d61a09","*","body"]] }]}>');
@@ -576,8 +570,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
   it('the oracle: a signals component renders with the live query\'s first part, <Later>\'s children once their part came', async () => {
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, keyFields: false, signals: true, later: 'defer' }));
     try {
-      compiler.writeSchemaModule();
-      compiler.update();
       const { code } = compiler.transform(join(dir, 'src', 'signalsLater.tsx'))!;
       const { document } = compiler.check().operations.find((operation) => operation.name === 'queries_todoQueryQuery')!;
       const schema = buildSchema(readFileSync(join(dir, 'schema.graphql'), 'utf8'));

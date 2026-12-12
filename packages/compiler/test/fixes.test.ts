@@ -1,13 +1,6 @@
-/**
- * Machine fixes (`fix.edits`) whose program is not a recipe's: a fix in another module than the
- * diagnostic (NOGQL1135, NOGQL1186), a fix only offered when a module-level api is held
- * (NOGQL1120), and one in the config file (NOGQL1147). Each is applied as `nogql check --fix` applies it (applyFixes), and the project is
- * checked again: the code is gone, no error is left where it was, and the same fields are selected.
- * The fixes of the recipes are applied in recipes.test.ts.
- */
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { applyFixes, Compiler, loadConfig, resolveConfig, signalsFix, type BackendName, type Diagnostic, type NogqlConfig } from '../src/index.ts';
@@ -24,7 +17,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
   const fixIn = async (fixture: string, code: string, config: NogqlConfig, change?: (root: string) => void) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), `nogql-fixes-${fixture}-`)));
     projects.push(root);
-    cpSync(join(fixtures, fixture), root, { recursive: true });
+    const source = join(fixtures, fixture);
+    // The export fixes need just the importing module, its dependencies and the fixture declarations.
+    const include = fixture === 'app' ? 'src/ambient/' : fixture === 'soundness' ? 'src/soundness/moduleClassHidden' : undefined;
+    cpSync(source, root, {
+      recursive: true,
+      filter(path) {
+        const name = relative(source, path).replaceAll('\\', '/');
+        return !include || !name.startsWith('src/') || name.endsWith('.d.ts') || name.startsWith(include) || include.startsWith(name + '/');
+      },
+    });
     change?.(root);
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...config }));
     try {
@@ -57,9 +59,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
     const errors = (diagnostics: readonly Diagnostic[]) => show(diagnostics.filter((diagnostic) => diagnostic.severity === 'error' && diagnostic.code !== 'NOGQL1135')).sort();
     expect(errors(after.diagnostics)).toEqual(errors(before.diagnostics));
     expect(errors(classes.after.diagnostics)).toEqual(errors(classes.before.diagnostics));
-    // The query that could not compute its argument now passes it: theme is a variable of it.
-    const passed = after.operations.filter((operation) => operation.document.includes('note(locale:'));
-    expect(passed.length).toBeGreaterThan(0);
+    const other = after.operations.find((operation) => operation.name.endsWith('_OtherModuleQuery'));
+    expect(other?.document).toContain('note(locale: $theme)');
+    expect(classes.after.operations.find((operation) => operation.name.endsWith('_HiddenQuery'))?.document).toContain('avatar(size: $');
   });
 
   it('NOGQL1186: makes a client per request with cache(), and calls it where it is used', async () => {

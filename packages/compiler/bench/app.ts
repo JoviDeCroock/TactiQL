@@ -163,10 +163,10 @@ export interface EditCost {
 
 /**
  * An edit as a dev server that loaded the whole app sees it: the session is told, and the
- * edited module and those it reports are compiled again. The edit is undone after, and
- * the session brought back up to date.
+ * edited module and those it reports are compiled again. Restore the original app
+ * unless the caller is about to discard the session and its files.
  */
-export function measureEdit(session: BuildSession, root: string, edit: Edit, counts: Map<string, number>): EditCost {
+export function measureEdit(session: BuildSession, root: string, edit: Edit, counts: Map<string, number>, { restore = true } = {}): EditCost {
   const compiler = session.compiler!;
   const path = join(root, 'src', edit.file);
   const sources = new Set(compiler.sourceFiles());
@@ -179,8 +179,10 @@ export function measureEdit(session: BuildSession, root: string, edit: Edit, cou
   const used = process.cpuUsage(cpuBefore);
   const checkerAfter = checkerCpu(compiler);
   const requests = [...counts.values()].reduce((sum, count) => sum + count, 0);
-  undo();
-  for (const file of [path, ...session.changed([{ file: path, event: 'update' }])]) if (sources.has(file)) session.transform(file, readFileSync(file, 'utf8'));
+  if (restore) {
+    undo();
+    for (const file of [path, ...session.changed([{ file: path, event: 'update' }])]) if (sources.has(file)) session.transform(file, readFileSync(file, 'utf8'));
+  }
   return {
     requests,
     cpu: (used.user + used.system) / 1e6,

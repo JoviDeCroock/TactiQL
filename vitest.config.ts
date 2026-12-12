@@ -8,7 +8,6 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, '**/.scratch/**'],
     // Preact's frames end with the test that asked for them (see the file).
     setupFiles: ['packages/runtime/test/preact-frames.ts'],
-    // Half the cores and wide limits (see vitest.shared.ts): NOGQL_TEST_WORKERS=100% on a machine of one's own.
     ...sharedTestOptions,
   },
 });

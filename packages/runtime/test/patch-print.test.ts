@@ -53,8 +53,6 @@ async function compile(graphcache: boolean) {
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache });
   const compiler = await Compiler.create(config);
   try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
     const result = compiler.check();
     const out = join(root, 'out', 'src');
     mkdirSync(out, { recursive: true });

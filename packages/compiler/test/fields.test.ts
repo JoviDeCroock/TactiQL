@@ -15,7 +15,7 @@ import {
   resolveConfig,
   whyFile,
   type FieldRow,
-  type ReadIndex,
+  type LinkedOperation,
 } from '../src/index.ts';
 import type { BackendName } from '../src/backend.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
@@ -24,13 +24,22 @@ const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
 const examples = join(here, '..', '..', '..', 'examples');
 
-/** Rows of every operation of a project whose `because` is empty: none, or a way the compiler adds a field has no kind. */
-function emptyRows(compiler: Compiler, index: ReadIndex): string[] {
+function checkReasons(compiler: Compiler, operations: readonly LinkedOperation[]) {
+  const index = readIndex(compiler);
   const empty: string[] = [];
-  for (const operation of compiler.check().operations) {
-    for (const row of operationFields(compiler, operation, index).rows) if (!row.because.length) empty.push(`${operation.name} ${row.path}`);
+  const kinds = new Set<string>();
+  for (const operation of operations) {
+    for (const row of operationFields(compiler, operation, index).rows) {
+      if (!row.because.length) empty.push(`${operation.name} ${row.path}`);
+      for (const entry of row.because) {
+        kinds.add(entry.kind);
+        // A null check or type narrowing on the object itself never guards a field.
+        if ('ignoredGuard' in entry && entry.ignoredGuard) expect(entry.ignoredGuard.text).not.toMatch(/__typename/);
+      }
+    }
   }
-  return empty;
+  expect(empty).toEqual([]);
+  return kinds;
 }
 
 describe('every kind of because is one the sources add', () => {
@@ -74,38 +83,27 @@ describe('every kind of because is one the sources add', () => {
 
 describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, on %s', (backend) => {
   let compiler: Compiler;
-  let index: ReadIndex;
+  let operations: readonly LinkedOperation[];
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend }));
-    index = readIndex(compiler);
+    operations = compiler.check().operations;
   }, compileLimit(30));
   afterAll(() => compiler.close());
 
   const fields = (name: string) => {
-    const operation = compiler.check().operations.find((each) => each.name === name)!;
+    const operation = operations.find((each) => each.name === name)!;
     return operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
   };
 
   it('gives every field of every operation of the fixture app a reason, of every kind', () => {
-    expect(emptyRows(compiler, index)).toEqual([]);
-    const kinds = new Set<string>();
-    for (const operation of compiler.check().operations) {
-      for (const row of operationFields(compiler, operation, index).rows) for (const entry of row.because) kinds.add(entry.kind);
-    }
+    const kinds = checkReasons(compiler, operations);
     expect([...kinds].sort()).toEqual([...BECAUSE_KINDS].sort());
   }, compileLimit(30));
 
   it('gives every field of every operation of the soundness fixtures a reason, and names no null test as a guard', async () => {
-    // The fixtures only soundness.test.ts reads, in a project of their own (fixtures/soundness).
     const own = await Compiler.create(resolveConfig({ root: join(app, '..', 'soundness'), schema: 'schema.graphql', backend }));
     try {
-      const ownIndex = readIndex(own);
-      expect(emptyRows(own, ownIndex)).toEqual([]);
-      for (const operation of own.check().operations) {
-        for (const row of operationFields(own, operation, ownIndex).rows) {
-          for (const entry of row.because) if ('ignoredGuard' in entry && entry.ignoredGuard) expect(entry.ignoredGuard.text).not.toMatch(/__typename/);
-        }
-      }
+      checkReasons(own, own.check().operations);
     } finally {
       own.close();
     }
@@ -150,12 +148,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
     // `isTokenValid() && query.viewer?.name`: a call, so the query is sent whatever it returns.
     const call = fields('policy_UndecidedQuery').rows.find((row) => row.path === 'viewer');
     expect(guarded(call)).toEqual([{ text: 'isTokenValid()', file: join(app, 'src', 'policy.tsx'), line: 36, column: 10, why: 'a call' }]);
-    // A null test or narrowing of the read's own object is no guard: `{todo.author && todo.author.name}`.
-    for (const operation of compiler.check().operations) {
-      for (const row of operationFields(compiler, operation, index).rows) {
-        for (const guard of guarded(row) ?? []) expect(guard.text).not.toMatch(/__typename/);
-      }
-    }
   }, compileLimit(30));
 
   /** The guards reported on an operation's fields, `text @line: why` by path, and how many fields have one. */
@@ -224,7 +216,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field of the exampl
   it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))('%s', async (name) => {
     const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend });
     try {
-      expect(emptyRows(compiler, readIndex(compiler))).toEqual([]);
+      checkReasons(compiler, compiler.check().operations);
     } finally {
       compiler.close();
     }

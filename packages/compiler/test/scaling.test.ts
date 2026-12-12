@@ -1,17 +1,8 @@
-/**
- * Scaling: compile time grows linearly with the size of a module and of the project.
- * Each test compiles two sizes, one twice the other, and compares them: linear work
- * takes about twice the CPU time and asks the checker about twice as often (less, with
- * what is cached), work that grows with the square four times. What is compared is
- * counted, not timed on the clock: the round trips to the checker process, and the CPU
- * time of this process (the compiler's own work: a round trip waits without using any).
- * Neither grows when other test runs share the machine, as the time on the clock does.
- */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
 import { ModuleAnalysis } from '../src/analyze.ts';
@@ -53,15 +44,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     return counter;
   };
 
-  /**
-   * Compiles the project `files(size)` makes at `size` and at twice that, `run` doing the
-   * work measured, after a first run of a small size warms up the code: the CPU time of
-   * this process (`cpu`) and the round trips of the larger over those of the smaller. The
-   * lower of two runs of each size counts (a run on an efficiency core, or with its caches
-   * taken by another process, costs more CPU time), and the best of up to three such rounds.
-   */
-  const growth = async (files: (size: number) => Record<string, string>, size: number, run: (compiler: Compiler, root: string) => void) => {
-    const measure = async (n: number, runs = 2) => {
+  // Compare two sizes once for deterministic request counts. Only CPU measurements need
+  // a warmup and repeated samples to account for scheduling on different cores.
+  const growth = async (metric: 'requests' | 'cpu', files: (size: number) => Record<string, string>, size: number, run: (compiler: Compiler, root: string) => void) => {
+    const measure = async (n: number, runs: number) => {
       let best = { ms: Infinity, requests: 0 };
       for (let attempt = 0; attempt < runs; attempt++) {
         const { root, compiler } = await compilerFor(files(n));
@@ -78,18 +64,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
       }
       return best;
     };
+    const compare = async (runs: number) => {
+      const small = await measure(size, runs);
+      const large = await measure(size * 2, runs);
+      return { cpu: large.ms / small.ms, requests: large.requests / Math.max(1, small.requests), small, large };
+    };
+    if (metric === 'requests') return compare(1);
     await measure(Math.max(1, Math.floor(size / 8)), 1);
-    // Work that grows faster than its input costs more in every round; a round on a busy
-    // machine may cost more by chance. The round with the lowest ratio counts, and a
-    // round already near twice the CPU time ends the measuring.
-    let best: { cpu: number; requests: number; small: { ms: number; requests: number }; large: { ms: number; requests: number } } | undefined;
-    for (let round = 0; round < 3 && !(best && best.cpu < 2.5); round++) {
-      const small = await measure(size);
-      const large = await measure(size * 2);
-      const result = { cpu: large.ms / small.ms, requests: large.requests / Math.max(1, small.requests), small, large };
-      if (!best || result.cpu < best.cpu) best = result;
+    let best = await compare(2);
+    for (let round = 1; round < 3 && best.cpu >= 2.5; round++) {
+      const result = await compare(2);
+      if (result.cpu < best.cpu) best = result;
     }
-    return best!;
+    return best;
   };
 
   it('asks once per snapshot about the declaration and properties shared by eight callers', async () => {
@@ -141,7 +128,7 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
     } finally {
       compiler.close();
     }
-    const growing = await growth(files, 300, (compiler, root) => {
+    const growing = await growth('cpu', files, 300, (compiler, root) => {
       compiler.transform(join(root, 'src', 'Owner.ts'));
       compiler.transform(join(root, 'src', 'Bulk.ts'));
     });
@@ -201,7 +188,7 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
     } finally {
       compiler.close();
     }
-    const growing = await growth(files, 100, (compiler, root) => {
+    const growing = await growth('cpu', files, 100, (compiler, root) => {
       for (let n = 0; n < 40; n++) compiler.transform(join(root, 'src', `site${n}.ts`));
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
@@ -257,7 +244,7 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     } finally {
       compiler.close();
     }
-    const growing = await growth(files, 100, (compiler, root) => {
+    const growing = await growth('requests', files, 100, (compiler, root) => {
       for (let n = 0; n < 40; n++) compiler.transform(join(root, 'src', `site${n}.ts`));
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.5);
@@ -295,7 +282,7 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     const plain = await requests(false);
     const made = await requests(true);
     expect(made, `${made} round trips with factories, ${plain} with plain functions`).toBeLessThanOrEqual(plain * 1.05 + 10);
-    const growing = await growth(files(true), 100, (compiler, root) => {
+    const growing = await growth('requests', files(true), 100, (compiler, root) => {
       compiler.transform(join(root, 'src', 'site.ts'));
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
@@ -516,8 +503,6 @@ export function page() {
     const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/react' });
     const compiler = await Compiler.create(config);
     try {
-      compiler.writeSchemaModule();
-      compiler.update({ created: [config.output] });
       let result: ReturnType<Compiler['transform']>;
       const counts = await countCalls(['fieldSitesIn'], () => {
         result = compiler.transform(join(root, 'src', 'App.tsx'));
@@ -581,7 +566,7 @@ export function page() {
     // Not a request per read: as many for twice as many reads. The CPU time is not compared:
     // at tens of milliseconds it varies more with the machine than with the size (on the
     // clock, from 1.2x to 6x for twice the reads), and the requests are what grew with the square.
-    const growing = await growth(files, 800, (compiler, root) => compiler.transform(join(root, 'src', 'Many.ts')));
+    const growing = await growth('requests', files, 800, (compiler, root) => compiler.transform(join(root, 'src', 'Many.ts')));
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.5);
   });
 
@@ -605,7 +590,7 @@ export function page() {
       expect(owner.operations[0]!.document.replace(/\s+/g, ' ')).toMatch(/todo[^{]*\{[^}]*\bdone\b/);
     };
     let size = 0;
-    const growing = await growth((count) => ((size = count), files(count)), 100, (compiler, root) => recompile(size)(compiler, root));
+    const growing = await growth('cpu', (count) => ((size = count), files(count)), 100, (compiler, root) => recompile(size)(compiler, root));
     expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(3);
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
@@ -661,7 +646,7 @@ export function page() {
     } finally {
       compiler.close();
     }
-    const growing = await growth(files, 40, (compiler, root) => {
+    const growing = await growth('requests', files, 40, (compiler, root) => {
       const leaf = join(root, 'src', 'Leaf.tsx');
       compiler.transform(leaf);
       writeFileSync(leaf, `import type { User } from './graphql';\nexport function Leaf({ user, size }: { user: User; size: number }) {\n  return <i title={user.avatar({ size })}>{user.name}</i>;\n}\n`);
@@ -689,38 +674,12 @@ export function page() {
     } finally {
       compiler.close();
     }
-    const growing = await growth(files, 40, (compiler, root) => {
+    const growing = await growth('requests', files, 40, (compiler, root) => {
       why(compiler, join(root, 'src', 'Row0.tsx'), 3, 20);
       operationsNamed(compiler, ['Page0Query'], true);
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
   });
-});
-
-// ---------------------------------------------------------------------------
-// Edits in a build session (AH-3)
-// ---------------------------------------------------------------------------
-
-/**
- * What an edit costs a build session that handed out every module (a dev server that
- * loaded the whole app), in checker requests, which do not depend on how busy the machine
- * is: on the bench's generated app (`bench/app.ts`) at 40 and at 160 features (200 and 800
- * modules). An edit costs what it changes:
- *
- * - a utility module or a module of hooks whose documents do not change: the same at both
- *   sizes (the modules that list the file are compiled again, and nothing else is);
- * - a leaf component: its page and the hook whose query spreads its fragment, the same at
- *   both sizes;
- * - a field no query selected before: with urql's document cache its page's query and the
- *   hook's, the same at both sizes (no mutation result carries it: no query it would spare a
- *   request holds it alone); with Graphcache every mutation result of the type selects it too;
- * - a component every feature renders, or that field with Graphcache: proportional to the
- *   modules whose documents change;
- * - a global declaration file: a cold compile of every module (each may read it).
- */
-const sessionRoots: string[] = [];
-afterAll(() => {
-  for (const root of sessionRoots) rmSync(root, { recursive: true, force: true });
 });
 
 interface Measured {
@@ -731,19 +690,21 @@ interface Measured {
 
 async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[], graphcache = false): Promise<Measured> {
   const root = mkdtempSync(join(tmpdir(), `nogql-scaling-${features}-`));
-  sessionRoots.push(root);
-  generate(root, features);
   const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache } });
-  await session.start(root, { serve: true, production: false });
   try {
+    generate(root, features);
+    await session.start(root, { serve: true, production: false });
     const counts = countEditRequests(session.compiler!);
     for (const file of session.compiler!.sourceFiles()) session.transform(file, readFileSync(file, 'utf8'));
     const handOut = [...counts.values()].reduce((sum, count) => sum + count, 0);
     const out: Measured = { handOut, edits: {} };
-    for (const name of edits) out.edits[name] = measureEdit(session, root, EDITS[name], counts);
+    for (const [index, name] of edits.entries()) {
+      out.edits[name] = measureEdit(session, root, EDITS[name], counts, { restore: index + 1 < edits.length });
+    }
     return out;
   } finally {
     session.close();
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -759,15 +720,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit costs a session
   let smallGraphcache: Measured;
   let largeGraphcache: Measured;
 
-  it('measures the app at 40 and at 160 features', { timeout: compileLimit(49) }, async () => {
+  beforeAll(async () => {
     small = await measure(backend, 40, [...edits, 'global']);
     large = await measure(backend, 160, edits);
-    const rows = [...edits, 'global' as const].map((name) => {
-      const at = (measured: Measured) => measured.edits[name];
-      return `${name.padEnd(12)} ${String(at(small)?.requests ?? '-').padStart(6)} ${String(at(large)?.requests ?? '-').padStart(6)}   ${EDITS[name].what}`;
-    });
-    console.log(`checker requests on ${backend}, 40 and 160 features (handing out every module: ${small.handOut}, ${large.handOut})\n${rows.join('\n')}`);
-  });
+  }, compileLimit(49));
 
   it('measures the field no query selected with Graphcache, at 40 and at 160 features', { timeout: compileLimit(30) }, async () => {
     smallGraphcache = await measure(backend, 40, ['sharedField'], true);

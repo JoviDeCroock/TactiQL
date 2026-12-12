@@ -73,8 +73,6 @@ async function compile(out: string) {
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'tsrs', signals: true });
   const compiler = await Compiler.create(config);
   try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
     const { diagnostics } = compiler.check();
     mkdirSync(out, { recursive: true });
     for (const file of ['graphql.ts', 'Feed.tsx', 'History.tsx']) {
