@@ -36,6 +36,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 // `@tactiql/next` puts Next.js's request store here (see `request.ts`).
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
+import { setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
@@ -66,6 +67,12 @@ export interface BrowserClientConfig {
  */
 export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
   exchanges?: Exchange[];
+  /**
+   * The values of the config's operation directives (`operationDirectives`), sent with every
+   * operation the compiler wrote them on: `{ inContext: { country: 'CA' } }`. A value not given
+   * is not sent. The generated `connect` types them.
+   */
+  directives?: DirectiveValues;
   /**
    * These options are the signed-in visitor's (their cookie or token in `fetchOptions`): the
    * queries client components run while the server renders them to HTML, under a
@@ -550,7 +557,7 @@ function aborted(signal: AbortSignal, under: Hydration[]): void {
  * `<Hydrate>`; restored results are handed out without a request.
  */
 export function createClient(given: ConnectOptions, tab?: string): Client {
-  const { clientComponentsAsVisitor, shared, session, stream, signal, ...options } = given;
+  const { clientComponentsAsVisitor, shared, session, stream, signal, directives, ...options } = given;
   if (clientComponentsAsVisitor && shared) {
     throw new Error(
       'tactiql: connect({ clientComponentsAsVisitor: true, shared: true }): an api made once for every request is no visitor\'s. ' +
@@ -605,6 +612,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const exchanges: Exchange[] = [tracking(hydration), ...withAfterCache(options.exchanges ?? [cacheExchange, fetchExchange])];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
   const client = new Client({ ...options, exchanges });
+  setDirectiveValues(client, directives);
   hydrations.set(client, hydration);
   clientsOf.set(hydration, client);
   // On a server, every reader, also one urql gives a request already on its way (its operation goes no further).

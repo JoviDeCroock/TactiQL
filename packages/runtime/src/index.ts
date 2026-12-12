@@ -2,6 +2,7 @@ import { gql, type AnyVariables, type Client, type CombinedError, type DocumentI
 import type { NullableShape, OptimisticShape } from './optimistic.ts';
 import type { FeedError } from './errors.ts';
 import { completeResult } from './client.ts';
+import { sentWith } from './directives.ts';
 
 /**
  * What the compiler passes to the runtime for every operation: the document a
@@ -532,7 +533,7 @@ export async function fetchQuery<Data = unknown>(
   context?: Partial<OperationContext>,
 ): Promise<Data> {
   // The query's answer, not what a cache has of it in part (see `cachePartial`).
-  const result = await completeResult(client.query(toDocument<Data>(artifact), variables ?? {}, withTypenames(artifact, context)));
+  const result = await completeResult(client.query(toDocument<Data>(artifact), sentWith(client, artifact, variables ?? {}), withTypenames(artifact, context)));
   if (result?.error) throw result.error;
   return result?.data as Data;
 }

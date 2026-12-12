@@ -60,6 +60,7 @@ import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
+import { sentWith } from './directives.ts';
 import { currentRender } from '@tactiql/runtime/request';
 import * as optimism from './optimistic.ts';
 import { createPages, type PageCallback, type PagesThen, type PageVariables } from './pages.ts';
@@ -1106,6 +1107,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     handle?: object,
   ): unknown => {
     const client = hooks.useClient('startQuery');
+    // The client's values of the config's operation directives: sent, and in the request's key.
+    variables = sentWith(client, artifact, variables);
     const query = toDocument(artifact);
     const partial = !!options?.partial;
     const keep = !!options?.keepPrevious;

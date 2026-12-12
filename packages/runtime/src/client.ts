@@ -23,6 +23,7 @@ import { createClient, isClient, isSharedClient, refuseInSharedCache, streams, t
 import { followParts, pageError, place } from './parts.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry, type SubscriptionOptions } from './index.ts';
 import { now } from './clock.ts';
+import { sentWith } from './directives.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
 import { answerOnItsWay, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
@@ -78,9 +79,25 @@ export function chainOfDefinition(compiled: CompiledFeedDefinition): { next: (pa
   return compiled.previous ? { next: compiled.previous, backward: true } : { next: compiled.next!, backward: false };
 }
 
-/** The variables of a definition's first request for an argument: a feed definition's first page. */
-export function firstVariables(compiled: CompiledDefinition | CompiledFeedDefinition, arg: unknown): readonly [Record<string, unknown>, unknown] {
-  return isFeedDefinition(compiled) ? compiled.variables(undefined, arg) : (compiled as CompiledDefinition).variables(arg);
+/** The variables of a definition's first request for an argument, as the client sends them: a feed definition's first page. */
+export function firstVariables(client: Client, compiled: CompiledDefinition | CompiledFeedDefinition, arg: unknown): readonly [Record<string, unknown>, unknown] {
+  return isFeedDefinition(compiled) ? pageVariables(client, compiled, undefined, arg) : definitionVariables(client, compiled as CompiledDefinition, arg);
+}
+
+/**
+ * A definition's variables for an argument as the client sends them: the definition's, and the
+ * client's values of the config's operation directives (see directives.ts). With the argument
+ * applied its default, as `variables` gives it.
+ */
+export function definitionVariables(client: Client, compiled: CompiledDefinition, arg: unknown): readonly [Record<string, unknown>, unknown] {
+  const [variables, param] = compiled.variables(arg);
+  return [sentWith(client, compiled.artifact, variables), param];
+}
+
+/** A feed definition's variables of a page (its parameter, the argument) as the client sends them. */
+export function pageVariables(client: Client, compiled: CompiledFeedDefinition, param: unknown, arg: unknown): readonly [Record<string, unknown>, unknown] {
+  const [variables, resolved] = compiled.variables(param, arg);
+  return [sentWith(client, compiled.artifact, variables), resolved];
 }
 
 /**
@@ -878,6 +895,8 @@ export function mutationExecutor(client: Client): Mutate {
   tagRequests(client);
   const mutate: Mutate = (artifact, field, variables = NO_VARIABLES, options) => {
     if (!artifact || field === undefined) notCompiled('startMutation');
+    // The client's values of the config's operation directives, as they are when it is sent.
+    variables = sentWith(client, artifact, variables);
     const literal = options?.optimistic;
     if (process.env.NODE_ENV !== 'production') {
       if (literal !== undefined && !artifact.optimistic) {
@@ -994,6 +1013,7 @@ export function completes(result: OperationResult, previous: OperationResult | u
 function subscriptionStream(client: Client): Subscribe {
   const subscribe: Subscribe = (artifact, field, variables = NO_VARIABLES, options) => {
     if (!artifact || field === undefined) notCompiled('connect(client).subscription');
+    variables = sentWith(client, artifact, variables);
     const sent = sentVariables(variables);
     return {
       [Symbol.asyncIterator](): AsyncIterator<unknown> {
@@ -1138,7 +1158,7 @@ export function connect(client: Client | ConnectOptions): Api {
       if (signal?.aborted) return Promise.reject(abortReason(signal));
       let variables: Record<string, unknown>;
       try {
-        [variables] = firstVariables(compiled, compiled.arity ? arg : undefined);
+        [variables] = firstVariables(client, compiled, compiled.arity ? arg : undefined);
       } catch {
         // The definition's default threw: there is nothing to send. The render that runs
         // it throws the same error to its boundary; a route loader must not throw instead.
@@ -1197,7 +1217,7 @@ export function connect(client: Client | ConnectOptions): Api {
     async fetch(value, ...rest) {
       const compiled = definition(value, 'fetch');
       const [arg, options] = split(compiled, rest);
-      const [variables, param] = compiled.variables(arg);
+      const [variables, param] = definitionVariables(client, compiled, arg);
       if (!skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
       return compiled.read(await run(compiled.artifact, variables, options as FetchOptions | undefined), param);
     },
@@ -1207,7 +1227,7 @@ export function connect(client: Client | ConnectOptions): Api {
       // What the callback captures is evaluated with the variables, when the call runs, and
       // handed to its read: a later call changing those bindings does not reach this one.
       const [values, captured] = (variables as CompiledDefinition['variables'])(undefined);
-      return (read as CompiledDefinition['read'])(await run(artifact as OperationArtifact, values, options), captured);
+      return (read as CompiledDefinition['read'])(await run(artifact as OperationArtifact, sentWith(client, artifact as OperationArtifact, values), options), captured);
     },
 
     pages(value, ...rest) {
@@ -1219,7 +1239,7 @@ export function connect(client: Client | ConnectOptions): Api {
       const iterate = async function* (): AsyncGenerator<unknown, void, undefined> {
         let param: unknown;
         for (let index = 0; ; index++) {
-          const [variables, resolved] = compiled.variables(param, arg);
+          const [variables, resolved] = pageVariables(client, compiled, param, arg);
           // Page one is what a client's `startPages(definition, arg)` renders first: `<Hydrate>` sends it.
           if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
           const page = compiled.read(await run(compiled.artifact, variables, options, index ? 'page' : 'call'), resolved, arg);
@@ -1263,7 +1283,7 @@ export function connect(client: Client | ConnectOptions): Api {
       const start = (arg: unknown) => {
         const previous = current;
         previous?.stop();
-        const [variables, param] = compiled.variables(arg);
+        const [variables, param] = definitionVariables(client, compiled, arg);
         const { key } = createRequest(query, variables);
         // The previous argument's data the listener keeps until this one's is in: the overlays patch it meanwhile.
         const kept = previous?.raw !== undefined ? previous : previous?.kept;

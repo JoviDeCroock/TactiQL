@@ -571,6 +571,8 @@ function askPart(place: Place, retry: PartRetry, object: Record<string, unknown>
   const given = (query.variables ?? {}) as Record<string, unknown>;
   const variables: Record<string, unknown> = {};
   for (const name of retry.variables) if (given[name] !== undefined) variables[name] = given[name];
+  // The values of the config's operation directives the query was sent with, not the client's now.
+  for (const name of Object.keys(retry.directives ?? {})) if (given[name] !== undefined) variables[name] = given[name];
   for (const [name, field] of Object.entries(retry.keys)) variables[name] = own[field];
   const asked: PartAsked = { query, path: place.path, by: retry.by };
   const done = (answer: OperationResult | undefined, failure?: unknown) => {
