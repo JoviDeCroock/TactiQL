@@ -695,6 +695,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `libraryArgument` | 1 | path |  |
 | `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
 | `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |
+| `anyStands` | 1 | path |  |
 | `importEdits` | 1 | path |  |
 | `namespaceImportEdits` | 2 | path |  |
 | `adhocCaptures` | 3 | nodes | the kind of a captured name's declaration, and whether it is a `let` |
