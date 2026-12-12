@@ -456,12 +456,14 @@ export class BuildSession {
       if (known === undefined) writing.set(name, (known = files.some((file) => SOURCE.test(file) && compiler.writesMember(file, [name]))));
       return known;
     });
+    // The base names of the changed sources, once (see `ModuleDependencies.baseNames`).
+    const changedNames = new Set(files.filter((file) => SOURCE.test(file)).map((file) => compiler.baseNameKey(file)));
     for (const [id, last] of this.handed) {
       if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
       // A module that starts writing a member under a name it looked up across the project.
       else if (last.depends.names.length && writers(last.depends.names)) candidates.add(id);
       // A module named apart from the files of its name, one of which came or went.
-      else if (last.depends.baseNames.length && files.some((file) => SOURCE.test(file) && last.depends.baseNames.includes(compiler.baseNameKey(file)))) candidates.add(id);
+      else if (last.depends.baseNames.some((name) => changedNames.has(name))) candidates.add(id);
     }
     // A query in an unrelated module can change the fields returned by a mutation
     // or subscription even when there is no import between them.
