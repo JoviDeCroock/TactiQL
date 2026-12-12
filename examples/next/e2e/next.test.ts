@@ -2242,8 +2242,39 @@ const UNCHECKED_WAYS = ['props', 'list', 'context', 'promise'] as const;
 function addUnchecked(): { remove(): void } {
   const dir = join(root, UNCHECKED);
   mkdirSync(dir, { recursive: true });
+  // Types that say less than the code reads: the compiler selects text by the declaration's
+  // shape, and the JavaScript reads a field the document lacks, which only the guard can catch.
   writeFileSync(join(dir, 'secret.js'), 'export const secret = (value) => value.secret;\n');
-  writeFileSync(join(dir, 'secret.d.ts'), 'export declare function secret(value: object): string;\n');
+  writeFileSync(join(dir, 'secret.d.ts'), 'export declare function secret(value: { text: string }): string;\n');
+  // A parameter typed object says it may read anything: refused when it compiles (NOGQL1352).
+  writeFileSync(join(dir, 'opaque.js'), 'export const opaque = (value) => value.secret;\n');
+  writeFileSync(join(dir, 'opaque.d.ts'), 'export declare function opaque(value: object): string;\n');
+  writeFileSync(
+    join(dir, 'Refused.tsx'),
+    `'use client';
+import type { Todo } from '../../graphql';
+import { opaque } from './opaque.js';
+
+export function Refused({ todo }: { todo: Todo }) {
+  return <p>{todo.text}{opaque(todo)}</p>;
+}
+`,
+  );
+  mkdirSync(join(dir, 'refused'), { recursive: true });
+  writeFileSync(
+    join(dir, 'refused', 'page.tsx'),
+    `import { getApi } from '../../../api';
+import { todoById } from '../../../queries';
+import { Refused } from '../Refused';
+
+export const dynamic = 'force-dynamic';
+
+export default async function RefusedPage() {
+  const todo = await getApi().fetch(todoById, 't1');
+  return todo && <Refused todo={todo} />;
+}
+`,
+  );
   writeFileSync(
     join(dir, 'Readers.tsx'),
     `'use client';
@@ -4560,6 +4591,12 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         const faces = await (await fetch(`${server.url}/e2e/faces`)).text();
         const sizes = [...(/<p id="faces">(.*?)<\/p>/.exec(faces)?.[1] ?? '').matchAll(/src="[^"?]*\/(\d+)\?u=ada" width="(\d+)"/g)].map((match) => [match[1], match[2]]);
         expect(sizes).toEqual([['24', '24'], ['96', '96']]);
+        // The same read through a parameter typed object never reaches the guard: it does not compile.
+        const before = server.output().length;
+        const refused = await fetch(`${server.url}/unchecked/refused`);
+        await refused.text();
+        await untilProgress(() => server.output().slice(before).includes('NOGQL1352'), () => server.output(), COMPILING);
+        expect(refused.status).toBe(500);
       } finally {
         routes.remove();
         await server.stop();
