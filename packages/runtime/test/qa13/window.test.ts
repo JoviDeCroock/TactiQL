@@ -162,8 +162,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect({ text: container.textContent, requests: sentTo(server), errors }).toEqual({ text: 'first;viewer me;hello', requests: [], errors: [] });
   });
 
-  // QA13 finding 5.
-  open(5, ALL)('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
+  it('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
     const { server, log, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
     expect(container.textContent).toBe('');
@@ -178,8 +177,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect(sentTo(server)).toEqual([]);
   });
 
-  // QA13 finding 5.
-  open(5, GRAPHCACHE)('the reader gone and back before the rest, then the rest: the part, and nothing asked', async () => {
+  it('the reader gone and back before the rest, then the rest: the part, and nothing asked', async () => {
     const { server, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
     await show('t1');
@@ -190,8 +188,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect(sentTo(server)).toEqual([]);
   });
 
-  // QA13 finding 6.
-  open(6, GRAPHCACHE)('the reader gone and back before the rest, and the rest never comes: once the page loaded the query is asked once and the part shows', async () => {
+  it('the reader gone and back before the rest, and the rest never comes: once the page loaded the query is asked once and the part shows', async () => {
     const { server, container, show, loaded } = await hydrateShell();
     await show(undefined);
     await show('t1');
@@ -209,6 +206,43 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     }
   });
 
+  it('the browser\'s own response, its reader gone before the part and back: the first part the cache kept shows with its <Later> pending, never the Suspense fallback, also when the new first part replaces it; the query is asked once more, and its part shows', async () => {
+    newPage();
+    pageState.ready = 'complete';
+    const server = createDeferServer();
+    const held = [gate(), gate()];
+    server.hold = (request) => held[request]?.promise;
+    const api = apiOf((input, init) => server.fetch(input, init), { exchanges: exchanges() });
+    let fallbacks = 0;
+    const Fallback = () => {
+      fallbacks++;
+      return 'loading page;';
+    };
+    const tree = (id: string | undefined) => under(api.client, id ? createElement(Suspense, { fallback: createElement(Fallback) }, createElement(TodoPage, { id })) : null);
+    const container = document.createElement('div');
+    const root = ReactDOM.createRoot(container as unknown as Element);
+    leave = async () => {
+      held.forEach((each) => each.release());
+      await React.act(async () => root.unmount());
+    };
+    const show = (id: string | undefined) => React.act(async () => root.render(tree(id)));
+    await show('t1');
+    await until(() => expect(container.textContent).toBe('first;viewer me;Loading comments…'));
+    await show(undefined);
+    await until(() => expect(server.aborted).toEqual([0]));
+    const before = fallbacks;
+    await show('t1');
+    // What the cache kept of the response that ended with its reader: the first part, pending.
+    expect({ text: container.textContent, requests: sentTo(server).length }).toEqual({ text: 'first;viewer me;Loading comments…', requests: 2 });
+    await until(() => expect(server.payloads[1]).toHaveLength(1));
+    await React.act(async () => void (await quiet()));
+    expect(container.textContent).toBe('first;viewer me;Loading comments…');
+    held[1]!.release();
+    await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
+    await quiet();
+    expect({ fallbacks: fallbacks - before, requests: sentTo(server) }).toEqual({ fallbacks: 0, requests: ['TodoPageQuery {"id":"t1"}', 'TodoPageQuery {"id":"t1"}'] });
+  });
+
   it('the reader gone before the rest, back after it: the part at once, nothing asked', async () => {
     const { server, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
@@ -221,8 +255,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect(sentTo(server)).toEqual([]);
   });
 
-  // QA13 finding 5.
-  open(5, ALL)('variables changed and changed back before the rest: one request, for the other todo; back on the first, its first part, then the part from the rest', async () => {
+  it('variables changed and changed back before the rest: one request, for the other todo; back on the first, its first part, then the part from the rest', async () => {
     const { server, container, show, restCame, loaded } = await hydrateShell();
     await show('t2');
     await until(() => expect(container.textContent).toBe('second;viewer me;hiyo'));
@@ -336,8 +369,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect({ text: container.textContent, requests: sentTo(server) }).toEqual({ text: 'newer;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'] });
   });
 
-  // QA13 finding 6.
-  open(6, ALL)('a refetch() answered in the window, then the page loads without the rest: the refetch\'s answer is complete, nothing more is asked, nothing said', async () => {
+  it('a refetch() answered in the window, then the page loads without the rest: the refetch\'s answer is complete, nothing more is asked, nothing said', async () => {
     const { server, container, loaded } = await hydrateShell();
     let settled = 'waiting';
     await React.act(async () => void refetch(seen.data!).then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`)));

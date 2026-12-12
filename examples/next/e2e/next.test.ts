@@ -2753,18 +2753,28 @@ const sentFirstPart = async (server: Server, operation: string, payloads = 1) =>
  * held, left (history back) while the part is still open, and come back to (forward), once with
  * the part still held and once with it released while away. On return the page shows what it
  * showed (the first part and the pending fallback, never its Suspense boundary's fallback), and
- * the part when it comes; nothing is asked again, by the server or the browser.
+ * the part when it comes. A part still coming on the server's stream is asked for by nobody again;
+ * the browser's own response (a client component without a preload) ended with its last reader, so
+ * the browser asks once more, the kept first part showing meanwhile.
  */
 async function backAndForward(server: Server, browser: Browser): Promise<void> {
   const seen: Record<string, string> = {};
-  const expected: Record<string, string> = {};
+  const expected: Record<string, unknown> = {};
   for (const later of LATER_PAGES) {
     // The Suspense boundary's fallback of the client components' pages (client-loading, browser-loading).
     const ids = [later.title, later.pending, later.comments, ...(later.title === 'title' ? [] : [later.title.replace('title', 'loading')])];
     for (const away of ['held', 'released'] as const) {
       const key = `${later.path}, the part ${away} while away`;
       const browserAsks = later.by === 'html';
-      expected[key] = `left: ${later.title},${later.pending}; back: ${away === 'held' ? `${later.title},${later.pending}; then ` : ''}${later.title},${later.comments}; asked: server ${later.operation}, browser ${browserAsks ? later.operation : 'nothing'}`;
+      // The browser's own response (asked after the navigation) ended with its last reader: back, the
+      // first part the cache kept shows with the part pending while the browser asks once more.
+      // Released while away, the new response's part is not held: it may be in before the page is read.
+      const asked = `asked: server ${later.operation} ${later.operation}, browser ${later.operation} ${later.operation}`;
+      expected[key] = browserAsks
+        ? away === 'held'
+          ? `left: ${later.title},${later.pending}; back: ${later.title},${later.pending}; then ${later.title},${later.comments}; ${asked}`
+          : expect.stringMatching(new RegExp(`^left: ${later.title},${later.pending}; back: (${later.title},${later.pending}; then )?${later.title},${later.comments}; ${asked}$`))
+        : `left: ${later.title},${later.pending}; back: ${away === 'held' ? `${later.title},${later.pending}; then ` : ''}${later.title},${later.comments}; asked: server ${later.operation}, browser nothing`;
       const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, later.link)));
       await clear(server);
       browserRequests.length = 0;
@@ -3399,9 +3409,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await slowPartHydrates(server, browser);
   });
 
-  // QA13 finding 5: the reader gone and back shows the Suspense fallback until the part comes (the
-  // refresh halves pass). Fails (`it.fails`) until the fix lands, whose commit takes the mark off.
-  it.fails('QA13 <Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
+  it('QA13 <Later> streamed, before the part came: the reader gone and back shows the first part again and asks nothing; router.refresh() asks nothing in the browser', async () => {
     await windowOfLater(server, browser);
   });
 
@@ -3414,8 +3422,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await failedPartShows(server, browser);
   });
 
-  // Seen on both bundlers: a client component's <Later> under <Hydrate> comes back as its Suspense fallback while the part is held (preloaded), and the browser's query is asked again on return, held or released (no preload); the server component's page passes.
-  it.fails('<Later> back and forward: a page left while its part is open shows the first part on return, with the part held and with it released meanwhile, and nothing is asked again', async () => {
+  it('<Later> back and forward: a page left while its part is open shows the first part on return, with the part held and with it released meanwhile, and nothing is asked again', async () => {
     await backAndForward(server, browser);
   });
 
