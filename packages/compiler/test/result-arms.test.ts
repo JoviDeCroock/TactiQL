@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 
@@ -52,6 +53,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the arms of a function that 
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'), { recursive: true });
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     writeFileSync(join(root, 'src', 'arms.tsx'), ARMS);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     const compiler = await Compiler.create(config);

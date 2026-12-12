@@ -108,3 +108,39 @@ declare module '@tactiql/runtime/react' {
 declare module '@tactiql/runtime/testing' {
   export function mock<T>(data: unknown): T;
 }
+
+declare module '@tactiql/runtime/signals' {
+  import type { ReadonlySignal } from '@preact/signals-core';
+  export type { ReadonlySignal } from '@preact/signals-core';
+  export const connect: unknown;
+  export interface LiveOptions {
+    requestPolicy?: 'cache-first' | 'cache-and-network' | 'network-only';
+    partial?: boolean;
+    keepPrevious?: boolean;
+    context?: object;
+  }
+  export interface Live<T> {
+    readonly data: ReadonlySignal<T | undefined>;
+    readonly loading: ReadonlySignal<boolean>;
+    readonly error: ReadonlySignal<Error | undefined>;
+    dispose(): void;
+  }
+  export interface LiveFeed<T> {
+    readonly pages: ReadonlySignal<readonly T[]>;
+    readonly hasMore: ReadonlySignal<boolean>;
+    readonly loading: ReadonlySignal<boolean>;
+    readonly error: ReadonlySignal<Error | undefined>;
+    loadMore(): Promise<void>;
+    retry(): Promise<void>;
+    dispose(): void;
+  }
+  export interface LivePreviousFeed<T> {
+    readonly pages: ReadonlySignal<readonly T[]>;
+    readonly hasPrevious: ReadonlySignal<boolean>;
+    readonly loading: ReadonlySignal<boolean>;
+    readonly error: ReadonlySignal<Error | undefined>;
+    loadPrevious(): Promise<void>;
+    retry(): Promise<void>;
+    dispose(): void;
+  }
+}

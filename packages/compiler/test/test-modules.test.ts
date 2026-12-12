@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isTestModule, TEST_GLOBS } from '../src/config.ts';
 import { Compiler, loadConfig, registry, resolveConfig, why, writeSchemaModule, type BackendName, type TactiqlConfig } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
@@ -121,6 +122,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('test modules on %s', (backen
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
     for (const name of ['jsx.d.ts', 'modules.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, 'src', name)), { recursive: true });
       writeFileSync(join(root, 'src', name), text);

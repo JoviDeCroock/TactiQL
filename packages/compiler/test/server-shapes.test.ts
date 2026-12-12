@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, loadNextOptions, resolveConfig, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
 import { DECLARATIONS, hook as hookText, NEXT_CONFIG, QUERIES, shapes } from './fixtures/server-shapes.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Inside the package, so the project resolves what the fixture resolves. */
@@ -26,6 +27,7 @@ beforeAll(() => {
   // The schema module is generated (and git-ignored in the fixture): written here, not copied,
   // so this file does not depend on another test having compiled the fixture first.
   writeSchemaModule(resolveConfig({ root, schema: 'schema.graphql', keyFields: false, serverComponents: true }));
+  cpSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   writeFileSync(join(root, 'src', 'shapes.d.ts'), DECLARATIONS);
   writeFileSync(join(root, 'src', 'queries.ts'), `${readFileSync(join(fixture, 'src', 'queries.ts'), 'utf8')}${QUERIES}`);
   writeFileSync(join(root, 'next.config.mjs'), NEXT_CONFIG);
@@ -124,6 +126,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the server runs outside
     mkdirSync(join(other, 'src'), { recursive: true });
     for (const file of ['schema.graphql', 'src/react.ts', 'src/env.d.ts']) cpSync(join(here, 'fixtures', 'rsc', file), join(other, file));
     writeSchemaModule(resolveConfig({ root: other, schema: 'schema.graphql', keyFields: false, serverComponents: true }));
+    cpSync(runtimeStub, join(other, 'src', 'runtime.d.ts'));
     writeFileSync(join(other, 'src', 'queries.ts'), `${readFileSync(join(here, 'fixtures', 'rsc', 'src', 'queries.ts'), 'utf8')}${QUERIES}`);
     writeFileSync(join(other, 'tsconfig.json'), JSON.stringify({
       compilerOptions: { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, skipLibCheck: true, types: [] },

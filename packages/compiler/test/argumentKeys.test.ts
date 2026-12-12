@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { Compiler, fieldModules, operationFields, readIndex, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const schema = buildSchema(readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
@@ -177,6 +178,7 @@ export function Spread() {
 function project(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'tactiql-keys-'));
   mkdirSync(join(root, 'src'));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
   // A list with arguments on an object, for insert.into.
   writeFileSync(join(root, 'schema.graphql'), `${readFileSync(join(fixture, 'schema.graphql'), 'utf8')}\nextend type User {\n  tasks(limit: Int!): [Todo!]!\n}\n`);

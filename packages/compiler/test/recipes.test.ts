@@ -1,11 +1,12 @@
 // Check the diagnostic and its recipe before the edit, then the selected fields after it.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, findTopic, registry, resolveConfig, TOPIC_NAMES, TOPICS, type BackendName, type TactiqlConfig as Config, type Diagnostic, type Recipe } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const path = join(root, 'src', 'recipes', 'recipe.tsx');
@@ -371,6 +372,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes in the world of muta
   beforeAll(async () => {
     world = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-recipes-')));
     mkdirSync(join(world, 'src'));
+    copyFileSync(runtimeStub, join(world, 'src', 'runtime.d.ts'));
     writeFileSync(join(world, 'schema.graphql'), SDL);
     writeFileSync(join(world, 'tsconfig.json'), JSON.stringify({
       compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true, types: [] },

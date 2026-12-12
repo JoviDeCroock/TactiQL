@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, generatedFiles, resolveConfig, SchemaModel } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 
@@ -66,6 +67,7 @@ function project(): string {
   const root = mkdtempSync(join(tmpdir(), 'tactiql-abstract-keys-'));
   scratch.push(root);
   mkdirSync(join(root, 'src'));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
   writeFileSync(join(root, 'schema.graphql'), ACTOR_SDL);
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', name), text);

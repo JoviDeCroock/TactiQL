@@ -7,6 +7,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests as countEditRequests, EDITS, generate, measureEdit, type EditCost } from '../bench/app.ts';
 import { ModuleAnalysis } from '../src/analyze.ts';
 import { BuildSession, Compiler, operationsNamed, resolveConfig, why, type BackendName } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
@@ -15,6 +16,7 @@ const HOOK = `import { startQuery } from './graphql';\nexport function useData()
 function project(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'tactiql-scaling-'));
   mkdirSync(join(root, 'src'));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, name), join(root, name));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', name), text);
   return root;

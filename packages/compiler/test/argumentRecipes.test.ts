@@ -7,13 +7,14 @@
  * The world: `Chip` reads a user's avatar at a size, `Feed` pages a user's todos and
  * `Tasks` shows a user's tasks and inserts into them.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/backend.ts';
 import { Compiler, infoOf, resolveConfig, type Diagnostic } from '../src/index.ts';
 import { KEY_RECIPES } from '../src/link.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const SDL = `
 type Query { viewer: User node(id: ID!): Node }
@@ -61,6 +62,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help of each reason a si
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-key-recipes-')));
     mkdirSync(join(root, 'src'));
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     writeFileSync(join(root, 'schema.graphql'), SDL);
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
       compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true, types: [] },

@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { moduleNamesFor } from '../src/analyze.ts';
 import { Compiler, resolveConfig } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const root = '/app';
 const names = (files: string[], packages: string[] = []) => {
@@ -194,6 +195,7 @@ describe('module names', () => {
       copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'schema.graphql'));
       copyFileSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
       mkdirSync(file('sized'), { recursive: true });
+      copyFileSync(runtimeStub, file('runtime.d.ts'));
       writeFileSync(file('sized/avatar.ts'), "import type { User } from '../graphql';\n\nexport class Sizes {\n  static size = 40;\n}\nexport function sizedAvatar(user: User) {\n  return user.avatar({ size: Sizes.size });\n}\n");
       writeFileSync(file('avatars.ts'), "import { startQuery } from './graphql';\nimport { sizedAvatar } from './sized/avatar';\n\nexport const avatars = () => startQuery().viewer?.todos.map((todo) => sizedAvatar(todo.author));\n");
       // The app's own text that looks like a name is the app's: no emitter wrote it.

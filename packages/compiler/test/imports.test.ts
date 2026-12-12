@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type BackendName, type TactiqlConfig } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 
@@ -17,6 +18,8 @@ const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app')
 function project(files: Record<string, string>): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-imports-')));
   for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, name), join(root, name));
+  mkdirSync(join(root, 'src'));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, 'src', name)), { recursive: true });
     writeFileSync(join(root, 'src', name), text);

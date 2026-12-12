@@ -36,6 +36,7 @@ import {
   type SnapshotDiff,
 } from '../src/index.ts';
 import { printInline } from '../src/print.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
@@ -230,6 +231,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
     mkdirSync(join(root, 'src'));
     for (const name of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(APP)) writeFileSync(join(root, 'src', name), text);
     present = new Set(Object.keys(APP).map((name) => join(root, 'src', name)));
     // The fixture's own src/graphql.ts is generated and not committed: write the project's.

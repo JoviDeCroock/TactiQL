@@ -7,12 +7,13 @@
  * the schema file. A read that does reach what is wrong (an interface's field that a type claiming the interface
  * lacks) is TACTIQL2007 at the read.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, SchemaModel } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 // GitHub's shape (Shopify's Storefront API has it too): Project implements Node and deprecates its id. And a
 // type that claims an interface and leaves out one of its fields (Project implements Named, with no name).
@@ -53,6 +54,7 @@ function world(sdl: string, module: string): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-schema-')));
   worlds.push(root);
   mkdirSync(join(root, 'src'));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [] },
