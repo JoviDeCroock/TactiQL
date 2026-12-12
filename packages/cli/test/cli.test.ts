@@ -259,11 +259,11 @@ describe('nogql CLI', () => {
     expect(status).toBe(0);
     expect(json.read).toMatchObject({ field: 'done', text: 't.done' });
     expect(json.landings).toEqual([
-      { root: { kind: 'fragment', name: 'List_onSelect_t', file: 'src/callbacks/List.tsx' }, on: 'Todo', field: 'done', key: 'done', path: ['done'] },
+      { root: { kind: 'fragment', name: 'callbacks_List_onSelect_t', file: 'src/callbacks/List.tsx' }, on: 'Todo', field: 'done', key: 'done', path: ['done'] },
     ]);
     expect(json.operations).toEqual([{
-      operation: { name: 'ListQuery', kind: 'query', id: expect.any(String), file: 'src/callbacks/List.tsx' },
-      via: ['Row_todo', 'List_onSelect_t'],
+      operation: { name: 'callbacks_ListQuery', kind: 'query', id: expect.any(String), file: 'src/callbacks/List.tsx' },
+      via: ['callbacks_Row_todo', 'callbacks_List_onSelect_t'],
       path: [expect.stringMatching(/^todos_/), 'done'],
       conditions: [],
     }]);
@@ -557,17 +557,17 @@ describe('nogql CLI', () => {
   });
 
   it('print: a fragment as its operations send it, and where each merged fragment landed', async () => {
-    // Row_todo spreads what List's callback reads (`t.done`); the spread is merged into it.
+    // callbacks_Row_todo spreads what List's callback reads (`t.done`); the spread is merged into it.
     const { stdout } = await nogql('print', 'src/callbacks/Row.tsx', 'src/callbacks/List.tsx');
-    expect(stdout).toContain('# merges List_onSelect_t from src/callbacks/List.tsx (List, what Row passes to onSelect) into Row_todo\n');
-    expect(stdout).toContain('# Row_todo in src/callbacks/Row.tsx, as ListQuery sends it\nfragment Row_todo on Todo {\n  __typename\n  done\n  id\n  text\n}');
-    expect(stdout).not.toContain('...List_onSelect_t');
+    expect(stdout).toContain('# merges callbacks_List_onSelect_t from src/callbacks/List.tsx (List, what Row passes to onSelect) into callbacks_Row_todo\n');
+    expect(stdout).toContain('# callbacks_Row_todo in src/callbacks/Row.tsx, as callbacks_ListQuery sends it\nfragment callbacks_Row_todo on Todo {\n  __typename\n  done\n  id\n  text\n}');
+    expect(stdout).not.toContain('...callbacks_List_onSelect_t');
     const { json } = await nogql('print', 'src/callbacks/Row.tsx', '--json');
-    const row = json.fragments.find((fragment: { name: string }) => fragment.name === 'Row_todo');
-    expect(row.document).toContain('...List_onSelect_t');
-    expect(row.sent).toEqual([{ document: expect.stringContaining('  done\n'), operations: ['ListQuery'] }]);
-    const list = (await nogql('print', 'src/callbacks/List.tsx', '--json')).json.operations.find((operation: { name: string }) => operation.name === 'ListQuery');
-    expect(list.fragments).toContainEqual(expect.objectContaining({ name: 'List_onSelect_t', merged: true, into: ['Row_todo'] }));
+    const row = json.fragments.find((fragment: { name: string }) => fragment.name === 'callbacks_Row_todo');
+    expect(row.document).toContain('...callbacks_List_onSelect_t');
+    expect(row.sent).toEqual([{ document: expect.stringContaining('  done\n'), operations: ['callbacks_ListQuery'] }]);
+    const list = (await nogql('print', 'src/callbacks/List.tsx', '--json')).json.operations.find((operation: { name: string }) => operation.name === 'callbacks_ListQuery');
+    expect(list.fragments).toContainEqual(expect.objectContaining({ name: 'callbacks_List_onSelect_t', merged: true, into: ['callbacks_Row_todo'] }));
   });
 
   it('print: when a query is not sent, in the terms of the source', async () => {

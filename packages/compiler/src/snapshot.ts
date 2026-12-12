@@ -179,7 +179,7 @@ export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState,
     code: codes.snapshotStale,
     recipe: 'run-codegen',
     message: `${display(state.file)} is not what the operations are (from line ${line + 1}): the pull request's diff would not show what the app sends. ` +
-      'Run "nogql codegen" and commit it ("nogql diff" says what changed).',
+      'Run "nogql codegen" and commit it ("nogql diff" says what changed).' + (renamedNote(state) ? ` ${renamedNote(state)}` : ''),
     file: state.file,
     start: Math.min(start, state.current.length),
     end: Math.min(start + (was[line]?.length ?? 0), state.current.length),
@@ -187,6 +187,24 @@ export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState,
     column: 1,
     fix: { description: `Write ${display(state.file)} again`, edits: [{ file: state.file, start: 0, end: state.current.length, text: state.text }] },
   };
+}
+
+/**
+ * `Renamed, because ...: A is now B, ...`: operations of the file whose module's name took a
+ * directory, since another module of its file name came; empty when none is (or the file does
+ * not read as a snapshot). What NOGQL1340 and `nogql codegen` say of a stale snapshot.
+ */
+export function renamedNote(state: SnapshotState): string {
+  let renamed: OperationDiff[];
+  try {
+    renamed = diffSnapshots(parseSnapshot(state.current!), parseSnapshot(state.text)).operations.filter((operation) => operation.status === 'renamed');
+  } catch {
+    return '';
+  }
+  if (!renamed.length) return '';
+  const shown = renamed.slice(0, 3).map((operation) => `${operation.renamed!.from} is now ${operation.name}`);
+  const more = renamed.length > shown.length ? `, and ${renamed.length - shown.length} more` : '';
+  return `Renamed, because another module has the same file name, so the module's name took a directory: ${shown.join(', ')}${more}; the persisted ids changed with the names.`;
 }
 
 /** The snapshot of these operations (those only tests start are left out, as in the manifest). */
@@ -979,7 +997,13 @@ export interface OperationDiff {
   name: string;
   kind: string;
   at: string;
-  status: 'added' | 'removed' | 'changed';
+  status: 'added' | 'removed' | 'changed' | 'renamed';
+  /**
+   * `renamed`: the operation of the same place, kind and request that had another name: its
+   * module's name took a directory because another module of its base name came (`because`,
+   * the project's other files of that base name, the new ones where it can tell).
+   */
+  renamed?: { from: string; because?: string[] };
   /** The persisted id's prefix, before and after: changed whenever the document is. */
   id?: { before: string; after: string };
   changes: Change[];
@@ -1038,12 +1062,32 @@ const perItem = (field: SnapshotField): string[] => {
   return note ? note.slice('per item of '.length).split(' › ') : [];
 };
 
-/** What changed between two snapshots, operation by operation, the most expensive first. */
-export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
+/**
+ * What changed between two snapshots, operation by operation, the most expensive first.
+ * `namesakes`: the other files of a file's base name (the place's file, as the snapshot names
+ * it), what a renamed operation's `because` says.
+ */
+export function diffSnapshots(before: Snapshot, after: Snapshot, namesakes?: (file: string) => string[]): SnapshotDiff {
   const old = new Map(before.operations.map((operation) => [operation.name, operation]));
   const now = new Map(after.operations.map((operation) => [operation.name, operation]));
   const operations: OperationDiff[] = [];
+  const renames = renamesOf(before, after, old, now);
   for (const operation of after.operations) {
+    const from = renames.get(operation.name);
+    if (from) {
+      const changes = diffOperation(from, operation, (name) => old.has(name) && now.has(name));
+      const because = namesakes?.(operation.at.split(' › ')[0]!) ?? [];
+      operations.push({
+        name: operation.name,
+        kind: operation.kind,
+        at: operation.line ?? operation.at,
+        status: 'renamed',
+        renamed: { from: from.name, ...(because.length ? { because } : {}) },
+        ...(from.id !== operation.id ? { id: { before: from.id, after: operation.id } } : {}),
+        changes,
+      });
+      continue;
+    }
     const previous = old.get(operation.name);
     if (!previous) {
       // Its parts' retry operations are said on its line: requests of its own, persisted with it.
@@ -1063,13 +1107,40 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): SnapshotDiff {
       changes,
     });
   }
+  const renamed = new Set([...renames.values()].map((operation) => operation.name));
   for (const operation of before.operations) {
-    if (now.has(operation.name)) continue;
+    if (now.has(operation.name) || renamed.has(operation.name)) continue;
     operations.push({ name: operation.name, kind: operation.kind, at: operation.at, status: 'removed', changes: [{ kind: 'removed-operation', field: rootsOf(operation) }] });
   }
   const cost = (diff: OperationDiff) => Math.min(...diff.changes.map((change) => CHANGE_KINDS.indexOf(change.kind)), CHANGE_KINDS.length);
   operations.sort((a, b) => cost(a) - cost(b) || compare(a.name, b.name));
   return { operations };
+}
+
+/**
+ * The operations that came by another name, by their new name: one that went, of the same
+ * place (`src/actions.ts › toggle`) and kind, sending the same root fields; of several, the one
+ * whose name ends as the new one's does the longest.
+ */
+function renamesOf(before: Snapshot, after: Snapshot, old: Map<string, SnapshotOperation>, now: Map<string, SnapshotOperation>): Map<string, SnapshotOperation> {
+  const gone = before.operations.filter((operation) => !now.has(operation.name));
+  const renames = new Map<string, SnapshotOperation>();
+  const taken = new Set<SnapshotOperation>();
+  const tail = (a: string, b: string) => {
+    let length = 0;
+    while (length < a.length && length < b.length && a[a.length - 1 - length] === b[b.length - 1 - length]) length++;
+    return length;
+  };
+  for (const operation of after.operations) {
+    if (old.has(operation.name)) continue;
+    const roots = rootsOf(operation);
+    const candidates = gone.filter((each) => !taken.has(each) && each.at === operation.at && each.kind === operation.kind && rootsOf(each) === roots);
+    const from = candidates.sort((a, b) => tail(b.name, operation.name) - tail(a.name, operation.name) || compare(a.name, b.name))[0];
+    if (!from) continue;
+    taken.add(from);
+    renames.set(operation.name, from);
+  }
+  return renames;
 }
 
 /** An operation's root fields, folded: what a new request asks for. */
@@ -1306,20 +1377,36 @@ function summaryLine(diff: SnapshotDiff, base: DiffBase): string {
   if (!diff.operations.length) return `nogql diff against ${against}: no operation changes.`;
   const added = diff.operations.filter((operation) => operation.status === 'added').length;
   const removed = diff.operations.filter((operation) => operation.status === 'removed').length;
-  const changed = diff.operations.length - added - removed;
-  const parts = [changed && plural(changed, 'operation') + ' changed', added && plural(added, 'new request'), removed && plural(removed, 'request') + ' removed'].filter(Boolean);
+  const renamed = diff.operations.filter((operation) => operation.status === 'renamed').length;
+  const changed = diff.operations.length - added - removed - renamed;
+  const parts = [
+    changed && plural(changed, 'operation') + ' changed',
+    added && plural(added, 'new request'),
+    removed && plural(removed, 'request') + ' removed',
+    renamed && plural(renamed, 'operation') + ' renamed',
+  ].filter(Boolean);
   return `nogql diff against ${against}: ${parts.join(', ')}.`;
 }
 
 function operationLines(operation: OperationDiff): string[] {
   const lines = [`${operation.name}${operation.kind === 'query' ? '' : ` (${operation.kind})`}   ${operation.at}`];
+  if (operation.renamed) lines.push(`  ${renamedLine(operation.renamed)}`);
   for (const change of operation.changes) {
     lines.push(`  ${headline(change)}`);
     if (change.provenance) lines.push(`      ${change.provenance}`);
     if (change.everyItem) lines.push(`      why every item: ${change.everyItem}`);
   }
-  if (operation.id) lines.push(`  persisted id  ${operation.id.before} → ${operation.id.after}${operation.changes.length ? '' : ' (the document changed: whitespace, order or a fragment)'}`);
+  const why = operation.changes.length ? '' : operation.renamed ? ' (the name is in the document)' : ' (the document changed: whitespace, order or a fragment)';
+  if (operation.id) lines.push(`  persisted id  ${operation.id.before} → ${operation.id.after}${why}`);
   return lines;
+}
+
+/** `renamed: was X; its module's name took a directory, since src/admin/List.tsx has the same file name`. */
+function renamedLine(renamed: NonNullable<OperationDiff['renamed']>): string {
+  const because = renamed.because?.length
+    ? `, since ${renamed.because.join(', ')} ${renamed.because.length === 1 ? 'has' : 'have'} the same file name`
+    : ', since another module has the same file name';
+  return `renamed: was ${renamed.from}; its module's name took a directory${because}`;
 }
 
 /** A pull request comment: a summary line per operation, details folded. */
@@ -1330,7 +1417,8 @@ export function formatDiffMarkdown(diff: SnapshotDiff, base: DiffBase): string {
   for (const operation of diff.operations) {
     const first = operation.changes[0];
     const more = operation.changes.length > 1 ? ` (and ${plural(operation.changes.length - 1, 'more change')})` : '';
-    const summary = `<code>${escapeHtml(operation.name)}</code>: ${first ? escapeHtml(headline(first)) : 'persisted id changed'}${more}`;
+    const lead = operation.renamed ? `renamed from ${operation.renamed.from}` : first ? headline(first) : 'persisted id changed';
+    const summary = `<code>${escapeHtml(operation.name)}</code>: ${escapeHtml(lead)}${operation.renamed && first ? ` (and ${plural(operation.changes.length, 'change')})` : more}`;
     lines.push('<details>', `<summary>${summary}</summary>`, '', '```text', ...operationLines(operation), '```', '</details>', '');
   }
   return `${lines.join('\n').trimEnd()}\n`;

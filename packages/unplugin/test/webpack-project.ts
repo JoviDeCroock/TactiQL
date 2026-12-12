@@ -50,15 +50,17 @@ export function compiler(tool: 'webpack' | 'rspack', name: string): { root: stri
   return { root, compiler: create(options) as Compiler };
 }
 
-/** The builds of a watch: how many ended, and the bundle after each. */
+/** The builds of a watch: how many ended, and the bundle and the warnings after each. */
 export function watch(compiler: Compiler, root: string, options: object) {
   const bundles: string[] = [];
   const errors: string[] = [];
+  const warnings: string[] = [];
   const watching = compiler.watch(options, (error, stats) => {
     if (error || stats?.hasErrors()) errors.push(String(error ?? stats!.toString({ all: false, errors: true })));
+    warnings.push(stats?.toString({ all: false, warnings: true }) ?? '');
     bundles.push(readFileSync(join(root, 'dist', 'main.js'), 'utf8'));
   });
-  return { bundles, errors, close: () => new Promise<void>((resolve) => watching.close(resolve)) };
+  return { bundles, errors, warnings, close: () => new Promise<void>((resolve) => watching.close(resolve)) };
 }
 
 export async function until(condition: () => boolean, timeout = 60_000): Promise<boolean> {

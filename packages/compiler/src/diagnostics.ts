@@ -274,6 +274,51 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'keep-the-order',
+        when: 'State keeps a list of objects across renders, to reorder or filter it',
+        title: 'Keep the order as ids, and look each row up in the current data',
+        before: 'const [order, setOrder] = useState(todos);\nconst rows = order;',
+        after: 'const [order, setOrder] = useState(() => todos.map((todo) => todo.id));\n' +
+          'const rows = order.flatMap((id) => todos.filter((todo) => todo.id === id));',
+        setup: 'declare function useState<S>(initial: S | (() => S)): [S, (value: S) => void];\n' +
+          'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n' +
+          '  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}<button onClick={() => setOrder([...order].reverse())} /></ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'store-ids-or-rows',
+        when: 'A store (zustand, or any hook made by a call) is given schema objects',
+        title: 'Put ids or plain objects in the store, not the query\'s objects',
+        before: 'type Row = Todo;\nexport function Loader() {\n  const todos = startQuery().todos({ limit: 3 });\n' +
+          '  useRows((state) => state.setRows)(todos);\n  return null;\n}',
+        after: 'type Row = { id: string; text: string };\nexport function Loader() {\n  const todos = startQuery().todos({ limit: 3 });\n' +
+          '  useRows((state) => state.setRows)(todos.map((todo) => ({ id: todo.id, text: todo.text })));\n  return null;\n}',
+        setup: 'declare function create<T>(init: (set: (partial: Partial<T>) => void) => T): <U>(select: (state: T) => U) => U;\n' +
+          'const useRows = create<{ rows: readonly Row[]; setRows: (rows: readonly Row[]) => void }>((set) => ({ rows: [], setRows: (rows) => set({ rows }) }));\n' +
+          '{{recipe}}\nexport function List() {\n  return <ul>{useRows((state) => state.rows).map((row) => <li key={row.id}>{row.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'plain-rows',
+        when: 'A function handed to a library (a table\'s column, a chart\'s accessor) reads schema data the library gives it',
+        title: 'Give the library plain rows made from the query\'s data, typed by that row',
+        before: 'const helper = createColumnHelper<Todo>();\nconst columns = [helper.accessor((todo) => todo.author.name, { id: \'author\' })];\nconst rows = todos;',
+        after: 'type Row = { id: string; author: string };\nconst helper = createColumnHelper<Row>();\nconst columns = [helper.accessor((row) => row.author, { id: \'author\' })];\n' +
+          'const rows = todos.map((todo): Row => ({ id: todo.id, author: todo.author.name }));',
+        setup: "import { createColumnHelper, useReactTable } from '@tanstack/react-table';\n" +
+          'export function Table() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n  return <p>{useReactTable({ data: rows, columns }).rows.length}</p>;\n}',
+        reads: ['User.name'],
+      },
+      {
+        id: 'function-component',
+        when: 'A class component reads this.props',
+        title: 'Write the class as a function component that takes its props as a parameter',
+        before: 'class Title extends Component<{ todo: Todo }> {\n  render() {\n    return <h1>{this.props.todo.text}</h1>;\n  }\n}',
+        after: 'function Title({ todo }: { todo: Todo }) {\n  return <h1>{todo.text}</h1>;\n}',
+        setup: "import { Component } from 'react';\n{{recipe}}" + page('Title', 'todo', "todo({ id: '1' })"),
+        reads: ['Todo.text'],
+      },
+      {
         id: 'drop-the-cast',
         when: 'A cast, or a round trip through unknown, hides where the value comes from',
         title: 'Use the value itself, typed with the generated types',
@@ -3666,18 +3711,21 @@ const entries = {
   },
   NOGQL2001: {
     title: 'Two operations or fragments have the same name',
-    rule: 'Rename one of the functions or files',
+    rule: 'Rename one of the functions',
     explanation:
-      'Operation and fragment names come from module and function names. Two modules with the same file name exporting ' +
-      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names. So do the ' +
-      'labels of the parts of a response (`<Later>`: the function and the component inside it, after the module), which ' +
-      'a response tells its parts apart by.',
+      'Operation and fragment names come from module and function names, and GraphQL documents need unique names. A ' +
+      'module is named by its file, after the directories that tell it apart from other modules of that file name ' +
+      '(src/users/List.tsx and src/orders/List.tsx are users_List and orders_List), so two names are the same only when ' +
+      'one module names two functions alike (in different scopes), or names joined by `_` meet: the function Page of ' +
+      'src/a/list.ts and the function list_Page of src/a.ts are both a_list_Page. So do the labels of the parts of a ' +
+      'response (`<Later>`: the function and the component inside it, after the module), which a response tells its ' +
+      'parts apart by.',
     recipes: [
       {
         id: 'rename',
-        title: 'Rename one of the functions or modules',
-        before: 'src/a/List.tsx: export function List()\nsrc/b/List.tsx: export function List()',
-        after: 'src/a/List.tsx: export function List()\nsrc/b/TodoList.tsx: export function TodoList()',
+        title: 'Rename one of the functions',
+        before: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function list_Page()',
+        after: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function ListPage()',
       },
     ],
   },

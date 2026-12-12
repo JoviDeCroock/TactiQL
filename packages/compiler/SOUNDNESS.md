@@ -45,6 +45,7 @@ The **Takes** column says which of three things a place uses:
 | --- | --- | --- | --- | --- |
 | `isExternalCallLike` | 1 | outside | Inside: followed where it is called. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
 | `isExternalCall` | 1 | outside | Inside, as above. | `soundness/src/soundness/castIntoLibrary.ts` |
+| `libraryCallbackOf` | 1 | outside | Grouping and wording only (`groupKept`): whether a function handed to a call is handed to code out of sight. What it reads is reported whatever this says. A value of project functions is inside. | `soundness/src/soundness/tableColumns.tsx` |
 | `libraryArgument` | 1 | outside | Whether a cast `as any` is an argument of a library call, for NOGQL1160's wording. A value of project functions is inside. | `soundness/src/soundness/castIntoLibrary.ts` |
 | `unbound` | 1 | outside | Whether `.bind` is `Function.prototype`'s (outside) or a `bind` the project declares. | `soundness/src/soundness/actionsBoundMethod.ts` |
 | `mayBeProjectFunction` | 1 | outside | Every call signature of the value's type, not one: any declared in the project, or none, says it may be the project's. | `soundness/src/soundness/qa8ProtoLooseReader.ts` |
@@ -443,6 +444,12 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `calleesOf` | 1 | nodes | the body of the function a call runs |
 | `isSignalMember` | 1 | nodes | the class around a member's declaration |
 | `calleeTarget` | 1 | nodes | a const's initializer |
+| `holderOfHookCall` | 2 | nodes | (grouping only, `groupKept`) whether the hook a call runs is declared with code, and whether an imported hook is a store: a module-level `const use… = call(...)` |
+| `holderOfIdentifier` | 1 | nodes | (grouping only) an imported name's declaration: a store, or a binding of a state hook's call |
+| `isClassComponent` | 1 | path |  |
+| `libraryCallbackOf` | 1 | nodes | (grouping only) whether the function a call runs is the project's, with a body |
+| `libraryCallbackReading` | 2 | own |  |
+| `sliceOf` | 1 | identity |  |
 | `accumulates` | 1 | identity |  |
 | `importedLet` | 1 | nodes | whether an imported binding is a `let` |
 | `queryDataIn` | 1 | own |  |
@@ -522,6 +529,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `selectIndexedParameter` | 1 | identity |  |
 | `sink` | 1 | nodes | an imported list's declaration (`importedRegistry`) |
 | `checkSerialized` | 1 | nodes | a callee's declared return type syntax (a type predicate) |
+| `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `storeInProperty` | 1 | own |  |
 | `libraryArgument` | 1 | path |  |
 | `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
@@ -542,7 +550,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 
 ## The host
 
-`hostFor` in `src/compiler.ts` builds each analysis's `AnalysisHost`. It records three kinds of use:
+`hostFor` in `src/compiler.ts` builds each analysis's `AnalysisHost`. It records four kinds of use:
 
 - **analyses**: files whose analysis answered. M's output depends on everything that analysis
   depends on.
@@ -550,6 +558,9 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
   importing one of them changes the answer.
 - **names**: member names looked up across the project. A module that starts writing a member of
   that name changes the answer.
+- **base names**: the file names (`List` of `src/users/List.tsx`, in any case) whose modules the
+  module's name is told apart from. A file of that name that comes or goes changes the answer; it
+  reads paths only, no code.
 
 | Member | Records |
 | --- | --- |
@@ -562,6 +573,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `batch` | nothing: the checker's answers, batched |
 | `locate` | nothing: the line and column of a position in a file, for a related location |
 | `position` | nothing: the line and column of a node, for a message |
+| `moduleName` | base names: the module's own (the paths of the project's files of that name) |
 | `identityOf` | nothing: the schema and the config |
 | `keyFieldsOf` | nothing: the schema and the config |
 | `keyless` | nothing: the config |
@@ -595,6 +607,34 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 The members that record nothing but read another module's code are the gaps a kept analysis
 must close first: `heldValues`, `implementationsByType.has`, `writesByType`, and the
 positions `locate` and `position` give. Today the import closures cover them.
+
+A dev server asks the session what a change affects (`BuildSession.changed`), and the session
+holds every use. Webpack, Rspack and Next's loader hold only the files a module's output
+depends on (`SessionResult.dependencies`) and compile it again when one of them changes. An
+answer with **importers** or **names** can change through a file outside that list, so such a
+module is marked `watchesEveryFile` and compiled again at every change. What each tool needed
+the mark for:
+
+- **Turbopack** (`next dev`): a route added that hands a keyed helper a key of its own edits no
+  file the helper depends on. With the mark, the loader makes the helper depend on the
+  project's directories, and Turbopack compiles it again (the Next e2e "reports the error of a
+  keyed helper when a route added while it runs hands it a key whose field takes arguments").
+- **`next dev` on webpack**: that e2e passes without the mark. When a route comes or goes,
+  next dev compiles every module of its server compiler again.
+- **webpack and Rspack**: a module whose one caller moves to a copy of its module is compiled
+  with no caller, and then depends only on its importers. When the caller comes back, it edits
+  a file the module does not depend on (`packages/unplugin/test/webpack.test.ts`: a keyed
+  helper's NOGQL1343 warning stayed). Two things hide most other cases:
+  - webpack builds a module that failed again at every compilation;
+  - a helper with any caller left depends on every file its search read.
+
+The edit matrix's webpack model (`test/editMatrix.ts`) compiles every module of the project at
+each step. Webpack compiles only the modules in its graph, and a module that leaves the graph
+keeps the dependencies of the last build it was in. So the model is stricter than webpack when
+the module that moves is the other module's only importer. Real webpack compiled
+`returnedFnMakers.ts` again when `returnedFns.ts` came back; the model reports it stale. When
+another importer keeps the module in the graph, webpack keeps the stale warning too, as the
+model says.
 
 Linking reads other modules' analyses too, through `LinkHost` (in the compiler's `bind`) and
 `TestReadsHost` (`testReadsHost`). It records them as `linkUses`: `fragmentOf`, `inProject`,
