@@ -50,8 +50,8 @@ const warnedLists = new Set<string>();
 /**
  * Development: a list of objects with key fields in the result (`Todo.tags`) is not written,
  * as a mutation's is not (the patch writes its items by key, never which items a list has):
- * where `refetch` does not ask the queries of the items' type, the screen keeps its list, said
- * once per type and field.
+ * where `refetch` does not ask the queries of the object that has the list, the screen keeps
+ * its list, said once per type and field.
  */
 function warnKeyedLists(value: unknown, keyFields: readonly string[], byType: AcceptOptions['keys'] = {}, refetch: readonly string[] = []): void {
   const keyed = (data: unknown): data is Record<string, unknown> => {
@@ -67,13 +67,15 @@ function warnKeyedLists(value: unknown, keyFields: readonly string[], byType: Ac
     seen.add(data);
     for (const [name, field] of Object.entries(data)) {
       if (keyed(data) && Array.isArray(field)) {
-        const types = [...new Set(field.filter(keyed).map((item) => item.__typename as string))].sort();
-        const id = `${data.__typename as string}.${name}`;
-        if (types.length && !types.every((type) => refetch.includes(type)) && !warnedLists.has(id)) {
+        // The list is the object's field: the queries that hold the object (a todo whose list is
+        // empty holds no item) are the ones to ask again.
+        const owner = data.__typename as string;
+        const id = `${owner}.${name}`;
+        if (field.some(keyed) && !refetch.includes(owner) && !warnedLists.has(id)) {
           warnedLists.add(id);
           console.warn(
             `tactiql: api.accept writes no list of objects with key fields (${id}): a screen that shows it keeps its list. ` +
-              `Pass { refetch: [${types.map((type) => `'${type}'`).join(', ')}] } to ask the queries that hold one.`,
+              `Pass { refetch: ['${owner}'] } to ask the queries that hold a ${owner} again.`,
           );
         }
       }
