@@ -18248,6 +18248,9 @@ export class ModuleAnalysis {
     }
     if ((value.members || value.lazy) && depth < 4) {
       const members = new Map<string, readonly Returned[]>();
+      // The summary of each named member needs its own type, including
+      // literal members that the flow checks can leave out.
+      if (value.members && value.members.size > 1) this.prefetchTypes([...value.members.values()].flat());
       for (const [member, nodes] of value.members ?? []) {
         const summary = this.summarize(fn, name, nodes, [...path, member], depth + 1);
         if (summary.length) members.set(member, summary);
@@ -21643,10 +21646,32 @@ export class ModuleAnalysis {
     const written = this.writtenAt(node);
     // (Another value given to a name that held it, `column = other`, changes nothing it holds.)
     if (written) return node.kind === k.Identifier ? undefined : written;
-    // A function or a primitive holds no items to change (`const render = (todo) => ...` handed on).
-    if (plain(node)) return undefined;
     const parent = node.parent;
     if (!parent) return undefined;
+    // Calling a function, testing a condition or using a name in a type
+    // cannot write to an item. Only ask about the type if the use can pass it on.
+    switch (parent.kind) {
+      case k.ExpressionStatement:
+      case k.ExportSpecifier:
+      case k.ExportAssignment:
+      case k.TypeQuery:
+      case k.TypeOfExpression:
+      case k.PrefixUnaryExpression:
+      case k.IfStatement:
+      case k.WhileStatement:
+      case k.DoStatement:
+      case k.SwitchStatement:
+      case k.CaseClause:
+      case k.TemplateSpan:
+      case k.ForInStatement:
+        return undefined;
+      case k.CallExpression:
+      case k.NewExpression:
+        if (same((parent as Ast.CallExpression).expression, node)) return undefined;
+        break;
+    }
+    // A function or a primitive holds no items to change (`const render = (todo) => ...` handed on).
+    if (plain(node)) return undefined;
     switch (parent.kind) {
       case k.PropertyAccessExpression:
       case k.ElementAccessExpression: {
@@ -21723,7 +21748,6 @@ export class ModuleAnalysis {
       case k.CallExpression:
       case k.NewExpression: {
         const call = parent as Ast.CallExpression;
-        if (same(call.expression, node)) return undefined;
         const member = this.calleeMember(call.expression);
         const owner = member?.receiver && this.skipOuter(member.receiver);
         const builtin = owner?.kind === k.Identifier ? (owner as Ast.Identifier).text : undefined;
@@ -21789,20 +21813,6 @@ export class ModuleAnalysis {
         if (this.isExternalCall(call as Ast.CallExpression)) return plain(call) ? undefined : next(call);
         return parent;
       }
-      case k.ExpressionStatement:
-      case k.ExportSpecifier:
-      case k.ExportAssignment:
-      case k.TypeQuery:
-      case k.TypeOfExpression:
-      case k.PrefixUnaryExpression:
-      case k.IfStatement:
-      case k.WhileStatement:
-      case k.DoStatement:
-      case k.SwitchStatement:
-      case k.CaseClause:
-      case k.TemplateSpan:
-      case k.ForInStatement:
-        return undefined;
       default:
         return parent;
     }
