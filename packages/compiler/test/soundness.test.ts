@@ -3186,14 +3186,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       HeldFn: '{ { author { name } text } }', Imported: '{ { done text } }', RowId: '{ { id } }', ArrowRendered: '{ { text } }',
     });
     // A renderer whose parameter does not carry the row (TACTIQL1352, where it is given), columns handed in as a prop
-    // (TACTIQL1055 at the value), and a renderer of another module (TACTIQL1055 at its name; was silent, also for TanStack's
+    // (TACTIQL1352 at the value, its functions named), and a renderer of another module (TACTIQL1055 at its name; was silent, also for TanStack's
     // `cell`).
     // A renderer typed any in another module's list is said at the name that hands the list (was: silent).
-    expect(errors('classGridErrors.tsx')).toEqual(['12:92 TACTIQL1352', '16:100 TACTIQL1352', '25:93 TACTIQL1352', '30:55 TACTIQL1055', '37:63 TACTIQL1055',
+    expect(errors('classGridErrors.tsx')).toEqual(['12:92 TACTIQL1352', '16:100 TACTIQL1352', '25:93 TACTIQL1352', '30:55 TACTIQL1352', '37:63 TACTIQL1352',
       '48:93 TACTIQL1352', '55:92 TACTIQL1055', '59:92 TACTIQL1055', '63:88 TACTIQL1055', '70:55 TACTIQL1055']);
     const said = (line: number) => compile('classGridErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(said(25)).toContain('"PlainCell" is given as "cellRenderer", which "Grid" types any, beside the rows "[...todos]"');
-    expect(said(30)).toContain('"columns" may hold functions (valueGetter, cellRenderer) that "Grid" calls with the rows of "[...todos]"');
+    // (cellRenderer, which AG Grid types any, too.)
+    expect(said(30)).toContain('Cannot tell which fields "Grid" reads on "[...todos]": "columns" may hold functions it calls with the data (valueGetter, cellRenderer)');
     expect(said(55)).toContain('"OtherCell" is a function of another module, given as "cellRenderer" to "Grid"');
     expect(said(55)).toContain('Write it in this module (cellRenderer: (...) => ...)');
     expect(said(70)).toContain('"untypedColumns" is a list of another module handed to "Grid" with the rows of "[...todos]", and its function');
@@ -3233,9 +3234,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     });
     // The rows a later prop or spread takes the place of select nothing of the columns.
     for (const name of ['LaterProp', 'LaterPropFn', 'LaterSpread', 'LaterSpreadFn']) expect(fields('gridSpreads.tsx', `gridSpreads_${name}Query2`), name).toEqual([]);
-    // A parameter of the whole props: TACTIQL1007 at the spread. Columns from a parameter: TACTIQL1055 at them, the rows in
+    // A parameter of the whole props: TACTIQL1007 at the spread. Columns from a parameter: TACTIQL1352 at them, the rows in
     // the rest followed. A parameter spread as a library's arguments: TACTIQL1007 at it, with the arguments one by one.
-    expect(errors('gridSpreadsErrors.tsx')).toEqual(['8:26 TACTIQL1007', '15:34 TACTIQL1007', '24:34 TACTIQL1055', '31:42 TACTIQL1055', '40:20 TACTIQL1007']);
+    expect(errors('gridSpreadsErrors.tsx')).toEqual(['8:26 TACTIQL1007', '15:34 TACTIQL1007', '24:34 TACTIQL1352', '31:42 TACTIQL1352', '40:20 TACTIQL1007']);
     // Said once for the spread, by the name of the rows, not of the first member that holds data.
     expect(compile('gridSpreadsErrors.tsx').diagnostics[0]!.message).toContain('Cannot see what "props" passes as "rowData" here');
     const args = compile('gridSpreadsErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === 40)!;
@@ -3383,11 +3384,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('a const of columns the walk does not open, or one a call makes, is said where it is handed (TACTIQL1352, its functions and strings in one)', () => {
     // A const of this module the grid may write (see the host's listWriter) or of another module, and a call's result:
-    // their strings and functions are not seen. Opening a package component's const (as written) turns AntdConst into a
-    // selection of text, MuiConst too.
-    expect(errors('libraryGrids.tsx').filter((each) => /^(1\d|2\d|41):/.test(each))).toEqual(['16:72 TACTIQL1352', '24:72 TACTIQL1352', '24:72 TACTIQL1001', '28:72 TACTIQL1352', '28:72 TACTIQL1001', '41:69 TACTIQL1352']);
+    // their strings and functions are not seen. A const of columns written in this module or another (AntdConst,
+    // MuiConst, AntdImported) is opened as written and selects the field it names (were TACTIQL1352, and TACTIQL1001 for
+    // AntdImported); another module's list is said once, TACTIQL1055, for the functions its items may hold.
+    expect(errors('libraryGrids.tsx').filter((each) => /^(1\d|2\d|41):/.test(each))).toEqual(['24:72 TACTIQL1352', '24:72 TACTIQL1001', '28:72 TACTIQL1055']);
+    const selected = reportedDocuments('libraryGrids.tsx');
+    for (const name of ['AntdConst', 'MuiConst', 'AntdImported']) expect(selected[`libraryGrids_${name}Query`]).toMatch(/\btext\b/);
     // The functions antd calls with the rows (render) and the strings that name fields (dataIndex), said once.
-    const message = compile('libraryGrids.tsx').diagnostics.find((diagnostic) => diagnostic.line === 16)!.message;
+    const message = compile('libraryGrids.tsx').diagnostics.find((diagnostic) => diagnostic.line === 24)!.message;
     expect(message).toMatch(/\brender\b/);
     expect(message).toMatch(/\bdataIndex\b/);
   });

@@ -25,7 +25,7 @@ export function PlainRendered() {
   return <Grid<Todo> rowData={[...todos]} columnDefs={[{ headerName: 'Value', cellRenderer: PlainCell }]} />;
 }
 
-// Columns given as a prop: what their functions read is not followed from here, TACTIQL1055 at the value.
+// Columns given as a prop: what their functions read is not followed from here, TACTIQL1352 at the value.
 function Table({ todos, columns }: { todos: readonly Todo[]; columns: ColDef<Todo>[] }) {
   return <Grid<Todo> rowData={[...todos]} columnDefs={columns} />;
 }

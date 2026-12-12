@@ -27966,6 +27966,8 @@ export class ModuleAnalysis {
     const k = this.kind;
     const node = context.node;
     if (input.nested?.length || input.spread) return false;
+    // What this call has said (a renderer of another module, TACTIQL1055): then the fallback below does not say it again.
+    const saidBefore = this.diagnostics.length;
     const signature = this.signatureOf(node);
     if (this.checker.isUnknownSignature(signature) || !signature.declaration) return false;
     const declaration = signature.declaration.resolve();
@@ -28330,6 +28332,8 @@ export class ModuleAnalysis {
      * from here: TACTIQL1001, with plain rows. Every read of an item either selects a field or is said.
      */
     const untied = (fn: FnNode, declaredTypes: readonly Sync.Type[], written: Ast.Node = fn): void => {
+      // A function beside the data, by name too (`cellRenderer: TextCell`): followed or said here, so not the fallback's.
+      followedFunction = true;
       const typeOf = (at: Ast.Node) => this.withoutNullish(this.typeAt(at));
       const isItem = (at: Ast.Node) => this.facts.direct(typeOf(at)).some((typename) => typenames.includes(typename));
       const holdsData = (at: Ast.Node) => heldIn(typeOf(at)).length > 0;
@@ -28717,9 +28721,10 @@ export class ModuleAnalysis {
     }
     // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
-    // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field): which
-    // fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-    if (!call && !names.size && !followedFunction && !unknown.length && !opaque.length && (!beside.length || beside.some((each) => !each.empty))) {
+    // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
+    // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
+    if (!call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
+      (!beside.length || beside.some((each) => !each.empty))) {
       const at = plainOther[0]?.value ?? beside.find((each) => !each.empty)?.value ?? input.expression;
       if (!this.reportedKeys.has(keyOf(at))) {
         this.reportedKeys.add(keyOf(at));
