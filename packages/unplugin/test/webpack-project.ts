@@ -7,13 +7,13 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import nogqlRspack from '../src/rspack.ts';
-import nogqlWebpack from '../src/webpack.ts';
+import tactiqlRspack from '../src/rspack.ts';
+import tactiqlWebpack from '../src/webpack.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 /** Where the projects are made: the test removes it. */
-export const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-webpack-')));
+export const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-webpack-')));
 
 /** The field the edit adds to the fragment, as the bundle's document has it. */
 export const DONE = /fragment todo_describeTodo_todo on Todo \{\\n {2}__typename\\n {2}done\\n/;
@@ -36,7 +36,7 @@ export function compiler(tool: 'webpack' | 'rspack', name: string, options: { ve
     entry: './src/app.ts',
     output: { path: join(root, 'dist'), filename: 'main.js' },
     resolve: { extensions: ['.ts', '.js'] },
-    externals: [({ request }: { request?: string }, callback: (error?: Error, result?: string) => void) => (request?.startsWith('@nogql/') ? callback(undefined, `commonjs ${request}`) : callback())],
+    externals: [({ request }: { request?: string }, callback: (error?: Error, result?: string) => void) => (request?.startsWith('@tactiql/') ? callback(undefined, `commonjs ${request}`) : callback())],
     module: {
       rules: [
         tool === 'webpack'
@@ -44,7 +44,7 @@ export function compiler(tool: 'webpack' | 'rspack', name: string, options: { ve
           : { test: /\.ts$/, loader: 'builtin:swc-loader', options: { jsc: { parser: { syntax: 'typescript' } } } },
       ],
     },
-    plugins: [(tool === 'webpack' ? nogqlWebpack : nogqlRspack)({ config: { schema: 'schema.graphql' }, ...options })],
+    plugins: [(tool === 'webpack' ? tactiqlWebpack : tactiqlRspack)({ config: { schema: 'schema.graphql' }, ...options })],
   };
   const create = tool === 'webpack' ? require('webpack') : require('@rspack/core').rspack;
   return { root, compiler: create(settings) as Compiler };

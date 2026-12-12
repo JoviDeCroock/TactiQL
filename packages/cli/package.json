@@ -1,7 +1,7 @@
 {
-  "name": "@nogql/cli",
+  "name": "@tactiql/cli",
   "version": "0.0.0",
-  "description": "nogql command line: schema codegen, checking and persisted operation manifests",
+  "description": "tactiql command line: schema codegen, checking and persisted operation manifests",
   "keywords": [
     "graphql",
     "urql",
@@ -20,7 +20,7 @@
   },
   "type": "module",
   "bin": {
-    "nogql": "./bin/nogql.js"
+    "tactiql": "./bin/tactiql.js"
   },
   "exports": {
     ".": {
@@ -40,6 +40,6 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@nogql/compiler": "workspace:*"
+    "@tactiql/compiler": "workspace:*"
   }
 }

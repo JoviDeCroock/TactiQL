@@ -1,4 +1,4 @@
-import { Provider } from '@nogql/runtime/preact';
+import { Provider } from '@tactiql/runtime/preact';
 import { Suspense } from 'preact/compat';
 import { Notes } from './Notes';
 import { me, session, token } from './session';

@@ -2168,7 +2168,7 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
   ] as const;
 
   // A component that suspends on its first load starts its operation more than once (a
-  // render that suspends starts over; nogql reads the cache first): the log shows one
+  // render that suspends starts over; tactiql reads the cache first): the log shows one
   // request, and marks each other entry for what it was. Without a cache too: a feed's page
   // one, which the render's request brought, hears of later answers instead of subscribing.
   for (const [cacheName, makeClient] of clients) {

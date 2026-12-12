@@ -49,12 +49,12 @@ interface GeneratedRecord {
 }
 
 /**
- * Where the record of a generated module is kept: the nearest `node_modules/.cache/nogql` above
+ * Where the record of a generated module is kept: the nearest `node_modules/.cache/tactiql` above
  * the config's root (never next to the module, which apps commit). Undefined without one.
  */
 function recordFile(root: string, output: string): string | undefined {
   for (let directory = root; ; directory = dirname(directory)) {
-    if (existsSync(join(directory, 'node_modules'))) return join(directory, 'node_modules', '.cache', 'nogql', `${sha256(output).slice(0, 16)}.json`);
+    if (existsSync(join(directory, 'node_modules'))) return join(directory, 'node_modules', '.cache', 'tactiql', `${sha256(output).slice(0, 16)}.json`);
     if (dirname(directory) === directory) return undefined;
   }
 }

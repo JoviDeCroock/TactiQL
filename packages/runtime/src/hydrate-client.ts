@@ -6,8 +6,8 @@
 import { createContext, createElement, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Context, Provider } from 'urql';
 import type { Client } from '@urql/core';
-// `@nogql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
-import { useInsertHTML, type InsertHTML } from '@nogql/runtime/insert-html';
+// `@tactiql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
+import { useInsertHTML, type InsertHTML } from '@tactiql/runtime/insert-html';
 import { replacedInSession } from './client.ts';
 import { flush, followRest, htmlPassClient, isClient, mountBoundary, nameTab, openStream, restore, servesThisRequest, streamedScript, tabId, visitorClient, type HydrationPayload, type SentResult } from './hydration.ts';
 

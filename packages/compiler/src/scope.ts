@@ -1,7 +1,7 @@
 /**
  * Questions about one part of the project, answered without analysing all of it: which
- * operations have a name (`nogql print <Name>`), and which include the fragments of a
- * module (`nogql print <file>`, `nogql why`, where a nested feed's first page is sent).
+ * operations have a name (`tactiql print <Name>`), and which include the fragments of a
+ * module (`tactiql print <file>`, `tactiql why`, where a nested feed's first page is sent).
  * The answers are the whole project's, in the order `Compiler.check()` lists operations.
  *
  * Operations by name. An operation's name is its module's name (`Compiler.moduleNameFor`), then

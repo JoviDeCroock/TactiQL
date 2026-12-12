@@ -1,25 +1,25 @@
 /**
- * `withNogql(nextConfig)`: the nogql compiler in a Next.js build, for webpack and Turbopack.
+ * `withTactiql(nextConfig)`: the tactiql compiler in a Next.js build, for webpack and Turbopack.
  *
  * Next.js compiles the server graph (server components, route handlers, server actions)
  * and the client graph separately. A definition fetched in a server component holds what
  * client components read of its data, so both graphs must get the same documents:
  *
- * - webpack: `@nogql/unplugin`'s webpack plugin in every compiler Next makes, sharing one
+ * - webpack: `@tactiql/unplugin`'s webpack plugin in every compiler Next makes, sharing one
  *   `BuildSession` (Next runs them in one process when the config has a `webpack` function).
- * - Turbopack: `@nogql/next/loader` in `turbopack.rules`, for the project's modules. Turbopack
+ * - Turbopack: `@tactiql/next/loader` in `turbopack.rules`, for the project's modules. Turbopack
  *   runs loaders in worker processes, each with a compiler that sees the whole project.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '@nogql/compiler';
-import nogqlWebpack from '@nogql/unplugin/webpack';
+import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '@tactiql/compiler';
+import tactiqlWebpack from '@tactiql/unplugin/webpack';
 import { optionsVariable, type LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
 
-export interface NogqlNextOptions extends BuildOptions {
+export interface TactiqlNextOptions extends BuildOptions {
   /** Where the config is looked up, and what paths resolve against: the directory `next` runs in by default. */
   root?: string;
 }
@@ -52,13 +52,13 @@ interface WebpackCompilationLike {
 function watchProject(session: () => BuildSession) {
   return {
     apply(compiler: WebpackCompilerLike) {
-      compiler.hooks.thisCompilation.tap('nogql', (compilation) => {
+      compiler.hooks.thisCompilation.tap('tactiql', (compilation) => {
         const current = session();
         if (current.compiler) {
           const changes = projectFiles(current).changes();
           if (changes.length) current.changed(changes);
         }
-        compilation.hooks.finishModules.tap('nogql', () => {
+        compilation.hooks.finishModules.tap('tactiql', () => {
           if (!current.compiler) return;
           for (const directory of projectFiles(current).roots) compilation.contextDependencies.add(directory);
         });
@@ -81,24 +81,24 @@ interface WebpackContextLike {
 }
 
 /**
- * `<Hydrate>`'s way to add HTML while a server renders (see `@nogql/runtime/insert-html`):
+ * `<Hydrate>`'s way to add HTML while a server renders (see `@tactiql/runtime/insert-html`):
  * Next's `useServerInsertedHTML`, so the results of queries client components fetched
  * during the server's HTML pass reach the browser with the HTML instead of being asked again.
  */
-const INSERT_HTML = '@nogql/runtime/insert-html';
+const INSERT_HTML = '@tactiql/runtime/insert-html';
 
 /**
- * Which render `<Hydrate>` is in and when its response ended (see `@nogql/runtime/request`):
+ * Which render `<Hydrate>` is in and when its response ended (see `@tactiql/runtime/request`):
  * Next's request store and `after()`, for the visitor's options of the HTML pass.
  */
-const REQUEST = '@nogql/runtime/request';
+const REQUEST = '@tactiql/runtime/request';
 
 /**
- * What a module's output depends on beside its own files and withNogql's options, for the
- * loader's `stamp`: `@nogql/next` as it is installed (its version, its loader's code) and the
+ * What a module's output depends on beside its own files and withTactiql's options, for the
+ * loader's `stamp`: `@tactiql/next` as it is installed (its version, its loader's code) and the
  * project's config file, which no module's output names as a dependency.
  */
-function inputs(root: string, config: NogqlNextOptions['config']): string {
+function inputs(root: string, config: TactiqlNextOptions['config']): string {
   const parts: string[] = [];
   const configFile = typeof config === 'object' ? undefined : findConfigFile(root, config);
   for (const path of [fileURLToPath(new URL('../package.json', import.meta.url)), fileURLToPath(new URL('./loader.js', import.meta.url)), configFile]) {
@@ -110,24 +110,24 @@ function inputs(root: string, config: NogqlNextOptions['config']): string {
   return parts.join('\0');
 }
 
-/** The modules nogql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
+/** The modules tactiql compiles: the project's TypeScript and JavaScript, not `node_modules`. */
 const SOURCES = '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}';
 
 /**
  * Where the builds of a Next.js config write the manifest of the build that is running,
  * relative to the root: in its build directory, so that `next dev` never writes the file a
- * production build wrote. `process.env.NOGQL_MANIFEST` names it in the app's code.
+ * production build wrote. `process.env.TACTIQL_MANIFEST` names it in the app's code.
  */
 export function buildManifestOf(nextConfig: NextConfigLike): string {
   const distDir = typeof nextConfig.distDir === 'string' && nextConfig.distDir ? nextConfig.distDir : '.next';
-  return join(distDir, 'nogql', 'persisted-operations.json');
+  return join(distDir, 'tactiql', 'persisted-operations.json');
 }
 
-export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, options: NogqlNextOptions = {}): C {
+export function withTactiql<C extends NextConfigLike>(nextConfig: C = {} as C, options: TactiqlNextOptions = {}): C {
   const root = options.root ?? process.cwd();
   const buildManifest = options.buildManifest ?? buildManifestOf(nextConfig);
   // With serverComponents, the route files are where the server starts running the project's
-  // code; `nogql check` reads the same options of next.config.* with the same function.
+  // code; `tactiql check` reads the same options of next.config.* with the same function.
   const next = nextOptionsOf(nextConfig);
   // One session for every webpack compiler of this process: the same documents on both sides.
   let session: BuildSession | undefined;
@@ -152,10 +152,10 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
   return {
     ...nextConfig,
     // Inlined into the app's code: a route handler reads the manifest of its own build.
-    env: { ...(nextConfig.env as Record<string, string> | undefined), NOGQL_MANIFEST: buildManifest },
+    env: { ...(nextConfig.env as Record<string, string> | undefined), TACTIQL_MANIFEST: buildManifest },
     turbopack: {
       ...nextConfig.turbopack,
-      resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@nogql/next/insert-html', [REQUEST]: '@nogql/next/request' },
+      resolveAlias: { ...nextConfig.turbopack?.resolveAlias, [INSERT_HTML]: '@tactiql/next/insert-html', [REQUEST]: '@tactiql/next/request' },
       rules: {
         ...nextConfig.turbopack?.rules,
         [SOURCES]: {
@@ -166,9 +166,9 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
     },
     webpack(config: WebpackConfigLike, context: WebpackContextLike) {
       // Webpack's persistent cache keeps a module's output until its files change or Next.js's
-      // own keys of the config do: withNogql's options (an environment variable of next.config)
+      // own keys of the config do: withTactiql's options (an environment variable of next.config)
       // and the project's config file are neither.
-      if (config.cache && typeof config.cache === 'object') config.cache.version = `${config.cache.version ?? ''}|nogql:${loader.stamp}`;
+      if (config.cache && typeof config.cache === 'object') config.cache.version = `${config.cache.version ?? ''}|tactiql:${loader.stamp}`;
       config.plugins ??= [];
       config.resolve ??= {};
       const aliases: [string, string][] = [
@@ -180,10 +180,10 @@ export function withNogql<C extends NextConfigLike>(nextConfig: C = {} as C, opt
         else config.resolve.alias = { ...config.resolve.alias, [`${name}$`]: alias };
       }
       const current = shared(context.dev);
-      config.plugins.push(nogqlWebpack({ ...options, buildManifest, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
+      config.plugins.push(tactiqlWebpack({ ...options, buildManifest, root, session: current, production: !context.dev, verify: options.verify ?? context.dev }), watchProject(() => current));
       return typeof nextConfig.webpack === 'function' ? nextConfig.webpack(config, context) : config;
     },
   };
 }
 
-export default withNogql;
+export default withTactiql;

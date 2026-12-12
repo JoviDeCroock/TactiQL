@@ -44,8 +44,8 @@ export function Selected({ limit }: { limit: number }) {
 it('says once when state holds an object of an earlier result of its query', async () => {
   const { exports, compiled } = await build('held-state', 'react', sdl, { 'App.tsx': app }, 'App.tsx');
   // The check, after the state and the query's data are declared.
-  expect(compiled['App.tsx']).toContain('$nogqlHeld(selected, [todos], "selected", "Selected");');
-  expect(compiled['App.tsx']).toContain('verifyHeld as $nogqlHeld');
+  expect(compiled['App.tsx']).toContain('$tactiqlHeld(selected, [todos], "selected", "Selected");');
+  expect(compiled['App.tsx']).toContain('verifyHeld as $tactiqlHeld');
   const schema = buildSchema(sdl);
   const rootValue = {
     todos: ({ limit }: { limit: number }) =>
@@ -61,7 +61,7 @@ it('says once when state holds an object of an earlier result of its query', asy
   const { Provider, QueryBoundary } = view.bindings;
   const render = (limit: number) =>
     view.render(view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading', fallback: (error: Error) => `failed: ${error.message}` }, view.h(exports.Selected, { limit }))));
-  const said = () => warn.mock.calls.map((call) => String(call[0])).filter((message) => message.startsWith('nogql: "selected"'));
+  const said = () => warn.mock.calls.map((call) => String(call[0])).filter((message) => message.startsWith('tactiql: "selected"'));
   try {
     render(2);
     await until(() => expect(view.text()).toBe('todo 1todo 2none'));
@@ -76,7 +76,7 @@ it('says once when state holds an object of an earlier result of its query', asy
     await until(() => expect(view.text()).toBe('todo 1todo 2todo 3todo 2 by ada'));
     await until(() => expect(said()).toHaveLength(1));
     expect(said()[0]).toBe(
-      'nogql: "selected" in Selected holds a Todo of an earlier result of App_SelectedQuery: it shows the values it had when it was set. ' +
+      'tactiql: "selected" in Selected holds a Todo of an earlier result of App_SelectedQuery: it shows the values it had when it was set. ' +
         'Keep its id in state and look it up in the current data to show the current one.',
     );
     // Once per component and state, however often it renders.

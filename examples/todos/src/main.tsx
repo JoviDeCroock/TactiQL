@@ -1,4 +1,4 @@
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { createClient } from './client';

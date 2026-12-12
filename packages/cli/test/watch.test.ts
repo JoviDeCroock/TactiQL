@@ -1,5 +1,5 @@
 /**
- * `nogql check --watch`: a check when it starts, then one per change, printing what
+ * `tactiql check --watch`: a check when it starts, then one per change, printing what
  * changed; it follows the config file; Ctrl-C ends it with the exit code of the last check.
  * With `--poll` it has no file system events and finds an edit by looking.
  */
@@ -12,9 +12,9 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'nogql.js');
+const bin = join(here, '..', 'bin', 'tactiql.js');
 const fixture = join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture');
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-watch-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-watch-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const BROKEN = "import type { User } from './graphql';\n\ndeclare function loadUser(): User;\n\nexport function untraceable() {\n  return loadUser().name;\n}\n";
@@ -23,8 +23,8 @@ const BROKEN = "import type { User } from './graphql';\n\ndeclare function loadU
 function watching(name: string, json: boolean, options: readonly string[] = []) {
   const root = join(scratch, name);
   cpSync(fixture, root, { recursive: true });
-  writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@nogql/runtime', backend: 'typescript' }));
-  rmSync(join(root, 'nogql.config.ts'));
+  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }));
+  rmSync(join(root, 'tactiql.config.ts'));
   const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : []), ...options], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
   let stdout = '';
   let stderr = '';
@@ -45,7 +45,7 @@ function watching(name: string, json: boolean, options: readonly string[] = []) 
   return { root, child, exited, until, lines, output: () => ({ stdout, stderr }) };
 }
 
-describe('nogql check --watch', { timeout: compileLimit(3) }, () => {
+describe('tactiql check --watch', { timeout: compileLimit(3) }, () => {
   it('--json: one line per check, with what changed; the config followed; Ctrl-C exits with the last state', async () => {
     const watch = watching('json', true);
     try {
@@ -57,7 +57,7 @@ describe('nogql check --watch', { timeout: compileLimit(3) }, () => {
       // Events that change nothing, as the copy's own arrive late on a busy machine: a module, the config and the
       // tsconfig saved with the same bytes, the directory touched. No check, no line: what `changed` lists differs
       // from what the last check read.
-      for (const file of ['src/queries.ts', 'nogql.config.json', 'tsconfig.json']) writeFileSync(join(watch.root, file), readFileSync(join(watch.root, file)));
+      for (const file of ['src/queries.ts', 'tactiql.config.json', 'tsconfig.json']) writeFileSync(join(watch.root, file), readFileSync(join(watch.root, file)));
       const now = new Date();
       utimesSync(join(watch.root, 'src'), now, now);
       writeFileSync(join(watch.root, 'src', 'broken.ts'), BROKEN);
@@ -66,18 +66,18 @@ describe('nogql check --watch', { timeout: compileLimit(3) }, () => {
       expect(at).toBe(1);
       const broken = watch.lines()[at]!;
       expect(broken.changed).toEqual(['src/broken.ts']);
-      expect(broken.diagnostics).toEqual([expect.objectContaining({ code: 'NOGQL1001', file: 'src/broken.ts' })]);
+      expect(broken.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1001', file: 'src/broken.ts' })]);
 
       // A config that does not load: the last one stays, and the line says why.
-      const config = join(watch.root, 'nogql.config.json');
+      const config = join(watch.root, 'tactiql.config.json');
       const good = readFileSync(config, 'utf8');
       writeFileSync(config, '{ "schema": ');
       const failed = await watch.until(() => watch.lines().find((line) => line.configError));
       expect(failed.configError).toContain('could not be loaded');
-      expect(failed.changed).toEqual(['nogql.config.json']);
+      expect(failed.changed).toEqual(['tactiql.config.json']);
       // Followed when it loads again: keyFields: false leaves id out of the query.
       writeFileSync(config, JSON.stringify({ ...JSON.parse(good), keyFields: false }));
-      const followed = await watch.until(() => watch.lines().find((line) => line.changed.includes('nogql.config.json') && !line.configError));
+      const followed = await watch.until(() => watch.lines().find((line) => line.changed.includes('tactiql.config.json') && !line.configError));
       expect(viewer(followed)!.id).not.toBe(viewer(first)!.id);
 
       watch.child.kill('SIGINT');
@@ -101,7 +101,7 @@ describe('nogql check --watch', { timeout: compileLimit(3) }, () => {
       writeFileSync(contact, BROKEN);
       const at = await watch.until(() => { const index = watch.lines().findIndex((line) => !line.ok); return index < 0 ? undefined : index; });
       expect(at).toBe(1);
-      expect(watch.lines()[at]).toMatchObject({ changed: ['src/contact.ts'], diagnostics: [expect.objectContaining({ code: 'NOGQL1001', file: 'src/contact.ts' })] });
+      expect(watch.lines()[at]).toMatchObject({ changed: ['src/contact.ts'], diagnostics: [expect.objectContaining({ code: 'TACTIQL1001', file: 'src/contact.ts' })] });
       watch.child.kill('SIGINT');
       expect(await watch.exited).toBe(1);
       expect(watch.output().stderr).toBe('');
@@ -116,7 +116,7 @@ describe('nogql check --watch', { timeout: compileLimit(3) }, () => {
       await watch.until(() => (/Checked the project: 0 error\(s\)/.test(watch.output().stderr) ? true : undefined));
       writeFileSync(join(watch.root, 'src', 'broken.ts'), BROKEN);
       await watch.until(() => (/src\/broken\.ts changed: 1 error\(s\)/.test(watch.output().stderr) ? true : undefined));
-      expect(watch.output().stderr).toContain('error NOGQL1001');
+      expect(watch.output().stderr).toContain('error TACTIQL1001');
       rmSync(join(watch.root, 'src', 'broken.ts'));
       await watch.until(() => (/src\/broken\.ts: no problems now/.test(watch.output().stderr) ? true : undefined));
       watch.child.kill('SIGINT');

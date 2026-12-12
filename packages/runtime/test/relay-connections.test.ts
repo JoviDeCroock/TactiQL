@@ -2,7 +2,7 @@
  * Inserts into and removes from a Relay connection as GitHub declares one (the compiler's
  * fixture `connections`: `Issue.labels` a nullable `LabelConnection`, its `edges` and `nodes`
  * nullable lists of nullable items), compiled by tsrs and run with React on urql's document
- * cache and on Graphcache with the `keys` nogql generates. Each of the three ways a page names
+ * cache and on Graphcache with the `keys` tactiql generates. Each of the three ways a page names
  * the list (`issue.labels({ first: 10 })`, its `?.nodes`, its `?.edges`) takes a label the
  * repository has (query data as the value), a new one (a literal), and a remove from that list
  * alone: the repository's own list of labels keeps it. Requests are counted by operation: an
@@ -55,7 +55,7 @@ async function compile(out: string) {
     for (const file of ['graphql.ts', ...PAGES.map((page) => `${page}.tsx`)]) {
       const path = join(root, 'src', file);
       const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-      const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+      const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource react */\n' : '') + resolved);
     }
     writeFileSync(join(out, 'graphql.cache.ts'), generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields: ['id'], schema: false }));
@@ -72,7 +72,7 @@ const pages: Record<string, unknown> = { ...Object.fromEntries(PAGES.map((page) 
 const generated = (await import(pathToFileURL(join(out, 'graphql.cache.ts')).href)) as { graphcache: Record<string, unknown> };
 
 /**
- * What `nogql print` says is asked again after the mutation `name`: the queries it names as asked or
+ * What `tactiql print` says is asked again after the mutation `name`: the queries it names as asked or
  * maybe asked. Each query the runtime asks after a mutation has to be one of them (see `run`).
  */
 const printed = (name: string) => {
@@ -244,9 +244,9 @@ async function run(exchanges: Exchange[], page: keyof typeof pages & string, cli
     await act(() => quiet(30));
     await until(() => expect(server.flight).toBe(0));
     const after = { shows: shown(container), asked: [...server.asked] };
-    // nogql print never says less than the runtime does: each query asked after the mutation is one print names.
+    // tactiql print never says less than the runtime does: each query asked after the mutation is one print names.
     const mutation = after.asked[0]!;
-    expect(after.asked.slice(1).filter((name) => !printed(mutation).includes(name)), `asked after ${mutation} but not in nogql print`).toEqual([]);
+    expect(after.asked.slice(1).filter((name) => !printed(mutation).includes(name)), `asked after ${mutation} but not in tactiql print`).toEqual([]);
     // Why each query was asked after the mutation, as the request log says.
     const rules = log.filter((entry) => entry.kind === 'query' && entry.outcome === 'network' && entry.cause?.rule !== undefined).map((entry) => `${entry.operation}: ${entry.cause!.rule}`);
     return { before, held, after, server, rules };
@@ -294,12 +294,12 @@ describe('an insert into a Relay connection, as GitHub declares one', () => {
   it('compiles the connection, its nodes and its edges; refuses an edge field, a keyless holder and data without a read field', () => {
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}[${diagnostic.recipe}]`);
     expect(errors.sort()).toEqual([
-      'LabelsData.tsx NOGQL1129[data]', ...Array(4).fill('LabelsLocalErrors.tsx NOGQL1127[derived]'), 'Reactors.tsx NOGQL1127[keyless]', 'Stargazers.tsx NOGQL1129[edge]',
-      'StargazersEdgeErrors.tsx NOGQL1129[edge]', 'StargazersEdgeErrors.tsx NOGQL1129[edge]', 'StargazersEdgeErrors.tsx NOGQL1129[literal]',
+      'LabelsData.tsx TACTIQL1129[data]', ...Array(4).fill('LabelsLocalErrors.tsx TACTIQL1127[derived]'), 'Reactors.tsx TACTIQL1127[keyless]', 'Stargazers.tsx TACTIQL1129[edge]',
+      'StargazersEdgeErrors.tsx TACTIQL1129[edge]', 'StargazersEdgeErrors.tsx TACTIQL1129[edge]', 'StargazersEdgeErrors.tsx TACTIQL1129[literal]',
     ]);
     const warnings = diagnostics.filter((diagnostic) => diagnostic.severity === 'warning').map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}`);
-    expect(warnings.filter((warning) => warning.includes('NOGQL1363'))).toEqual(['LabelsCounted.tsx NOGQL1363', 'LabelsCounted.tsx NOGQL1363']);
-    expect(warnings.filter((warning) => warning.includes('NOGQL1364'))).toEqual(['LabelsLiveCounted.tsx NOGQL1364', 'LabelsLiveCounted.tsx NOGQL1364']);
+    expect(warnings.filter((warning) => warning.includes('TACTIQL1363'))).toEqual(['LabelsCounted.tsx TACTIQL1363', 'LabelsCounted.tsx TACTIQL1363']);
+    expect(warnings.filter((warning) => warning.includes('TACTIQL1364'))).toEqual(['LabelsLiveCounted.tsx TACTIQL1364', 'LabelsLiveCounted.tsx TACTIQL1364']);
     const counted = Object.fromEntries(operations.filter((operation) => (operation as LinkedOperation).counted).map((operation) => [operation.name, (operation as LinkedOperation).counted]));
     expect(counted).toEqual({ LabelsCounted_addLabelsToLabelableMutation: { insert: true }, LabelsCounted_removeLabelsFromLabelableMutation: { remove: true } });
   });
@@ -361,7 +361,7 @@ describe('an insert into a Relay connection, as GitHub declares one', () => {
       ]);
     });
 
-    it(`${cacheName}: a count beside the rows events change stays the one from before them (NOGQL1364), unless refetch asks the list on each event`, async () => {
+    it(`${cacheName}: a count beside the rows events change stays the one from before them (TACTIQL1364), unless refetch asks the list on each event`, async () => {
       expect(await live(exchanges(), 'LabelsLiveCounted', [['labelAdded', 2, 'L3'], ['labelRemoved', 2, 'L1']])).toEqual([
         { shows: 'bug docs |  | 2 labels', asked: [] },
         { shows: 'bug docs ui |  | 2 labels', asked: [] },

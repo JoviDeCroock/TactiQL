@@ -1,5 +1,5 @@
 /**
- * `nogql check --watch`: checks the project, then again on every change, printing what
+ * `tactiql check --watch`: checks the project, then again on every change, printing what
  * changed. Changes are found the way a dev server finds them (`BuildSession.changed`): the
  * project's files, the tsconfig and what it extends, the schema, the config file and the
  * modules it imports, packages that appear. The file system's events say when to look; every
@@ -8,7 +8,7 @@
  */
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { BuildSession, formatDiagnostic, type CheckResult, type Diagnostic, type ResolvedConfig } from '@nogql/compiler';
+import { BuildSession, formatDiagnostic, type CheckResult, type Diagnostic, type ResolvedConfig } from '@tactiql/compiler';
 
 /** What the watch needs of the CLI's context. */
 export interface WatchContext {

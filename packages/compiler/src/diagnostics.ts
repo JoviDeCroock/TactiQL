@@ -47,7 +47,7 @@ export interface Diagnostic {
   /** How to fix it: the call site's own advice, or the chosen recipe. */
   help?: string | undefined;
   /**
-   * The id of the registry's recipe for this cause (`nogql explain <code>` lists them all):
+   * The id of the registry's recipe for this cause (`tactiql explain <code>` lists them all):
    * the place that reports a code with several causes names the one that fixes it.
    */
   recipe?: string | undefined;
@@ -57,132 +57,132 @@ export interface Diagnostic {
 }
 
 export const codes = {
-  untraceable: 'NOGQL1001',
-  argsNotCalled: 'NOGQL1002',
-  argsNotLiteral: 'NOGQL1003',
-  notHoistable: 'NOGQL1004',
-  dynamicInFragment: 'NOGQL1005',
-  slotNotTraceable: 'NOGQL1007',
-  typeCondition: 'NOGQL1008',
-  notKnownWhenSent: 'NOGQL1009',
-  executorNotCalled: 'NOGQL1010',
-  missingArgument: 'NOGQL1011',
-  unknownArgument: 'NOGQL1012',
-  computedKey: 'NOGQL1013',
-  responseKeyCollision: 'NOGQL1014',
-  guardNotHoistable: 'NOGQL1015',
-  structuralArguments: 'NOGQL1016',
-  structuralDepth: 'NOGQL1017',
-  callbackData: 'NOGQL1018',
-  tooManyPassedThrough: 'NOGQL1040',
-  callbackUnbound: 'NOGQL1055',
-  callbackReturn: 'NOGQL1056',
-  pagesCallbacks: 'NOGQL1060',
-  startInPages: 'NOGQL1061',
-  queryRootEscapes: 'NOGQL1062',
-  pagesShape: 'NOGQL1063',
-  pageReadsNothing: 'NOGQL1064',
-  pageParameterData: 'NOGQL1065',
-  refetchTarget: 'NOGQL1066',
-  optimisticLiteral: 'NOGQL1070',
-  optimisticKey: 'NOGQL1071',
-  optimisticTypename: 'NOGQL1072',
-  optimisticArguments: 'NOGQL1073',
-  optimisticList: 'NOGQL1074',
-  optimisticTarget: 'NOGQL1075',
-  impossibleType: 'NOGQL1085',
-  definitionPlacement: 'NOGQL1090',
-  definitionShape: 'NOGQL1091',
-  definitionReads: 'NOGQL1092',
-  startInDefinition: 'NOGQL1093',
-  duplicateDefinition: 'NOGQL1094',
-  notADefinition: 'NOGQL1095',
-  serializedData: 'NOGQL1096',
-  adhocCallback: 'NOGQL1097',
-  watchListener: 'NOGQL1098',
-  streamUse: 'NOGQL1099',
-  errorsWithoutPartial: 'NOGQL1100',
-  rootGuardNotDecided: 'NOGQL1101',
-  queryOutsideComponent: 'NOGQL1102',
-  fixtureNeedsMock: 'NOGQL1110',
-  apiMethodNotCalled: 'NOGQL1120',
-  optimisticPatch: 'NOGQL1125',
-  removeTarget: 'NOGQL1126',
-  insertTarget: 'NOGQL1127',
-  insertArguments: 'NOGQL1128',
-  insertValue: 'NOGQL1129',
-  insertFeedUnchecked: 'NOGQL1276',
-  pagesBothWays: 'NOGQL1295',
-  insertAt: 'NOGQL1296',
-  insertAskedAnyway: 'NOGQL1360',
-  eventRead: 'NOGQL1361',
-  eventObject: 'NOGQL1362',
-  insertCounted: 'NOGQL1363',
-  eventCounted: 'NOGQL1364',
-  ambientNotExported: 'NOGQL1135',
-  ambientContext: 'NOGQL1136',
-  ambientProvider: 'NOGQL1137',
-  ambientContextOutsideRender: 'NOGQL1138',
-  contextData: 'NOGQL1139',
-  livePlacement: 'NOGQL1145',
-  liveArgument: 'NOGQL1146',
-  liveOption: 'NOGQL1147',
-  liveHandoff: 'NOGQL1148',
-  liveOwnResult: 'NOGQL1149',
-  feedDefinitionUse: 'NOGQL1150',
-  hookInServerComponent: 'NOGQL1185',
-  connectPerProcess: 'NOGQL1186',
-  visitorWithoutVisitor: 'NOGQL1270',
-  privateCacheNotPrefetched: 'NOGQL1271',
-  helperOnScalar: 'NOGQL1161',
-  typedAny: 'NOGQL1160',
-  nestedNoRefetchPath: 'NOGQL1165',
-  refetchFromType: 'NOGQL1166',
-  nestedCapture: 'NOGQL1167',
-  pageDefault: 'NOGQL1168',
-  pagesSource: 'NOGQL1169',
-  pagesForeignData: 'NOGQL1170',
-  refetchConfig: 'NOGQL1171',
-  nothingRead: 'NOGQL1175',
-  castBack: 'NOGQL1215',
-  pagesSourceNullable: 'NOGQL1235',
-  connectSignalValue: 'NOGQL1245',
-  graphcacheVersion: 'NOGQL1250',
-  importCasing: 'NOGQL1260',
-  stripWithGraphcache: 'NOGQL1261',
-  testReadsMore: 'NOGQL1320',
-  snapshotStale: 'NOGQL1340',
-  snapshotMissing: 'NOGQL1341',
-  guardDropped: 'NOGQL1342',
-  wideKey: 'NOGQL1343',
-  laterRead: 'NOGQL1344',
-  laterDefersNothing: 'NOGQL1345',
-  laterNotBuilt: 'NOGQL1346',
-  laterNoDefer: 'NOGQL1347',
-  keyedNotHere: 'NOGQL1348',
-  keyedPerItem: 'NOGQL1349',
-  mutationPromiseMember: 'NOGQL1350',
-  wholeRead: 'NOGQL1351',
-  libraryAny: 'NOGQL1352',
-  optimisticValue: 'NOGQL1370',
-  optimisticValueKept: 'NOGQL1371',
-  duplicateName: 'NOGQL2001',
-  fragmentCycle: 'NOGQL2002',
-  invalidDocument: 'NOGQL2003',
-  missingFragment: 'NOGQL2004',
-  argumentConflict: 'NOGQL2005',
-  untypeableSchema: 'NOGQL2006',
-  incompleteImplementation: 'NOGQL2007',
-  executorKey: 'NOGQL1030',
-  reducerNotTraceable: 'NOGQL1031',
-  executorSpread: 'NOGQL1032',
-  overlappingRewrite: 'NOGQL1033',
+  untraceable: 'TACTIQL1001',
+  argsNotCalled: 'TACTIQL1002',
+  argsNotLiteral: 'TACTIQL1003',
+  notHoistable: 'TACTIQL1004',
+  dynamicInFragment: 'TACTIQL1005',
+  slotNotTraceable: 'TACTIQL1007',
+  typeCondition: 'TACTIQL1008',
+  notKnownWhenSent: 'TACTIQL1009',
+  executorNotCalled: 'TACTIQL1010',
+  missingArgument: 'TACTIQL1011',
+  unknownArgument: 'TACTIQL1012',
+  computedKey: 'TACTIQL1013',
+  responseKeyCollision: 'TACTIQL1014',
+  guardNotHoistable: 'TACTIQL1015',
+  structuralArguments: 'TACTIQL1016',
+  structuralDepth: 'TACTIQL1017',
+  callbackData: 'TACTIQL1018',
+  tooManyPassedThrough: 'TACTIQL1040',
+  callbackUnbound: 'TACTIQL1055',
+  callbackReturn: 'TACTIQL1056',
+  pagesCallbacks: 'TACTIQL1060',
+  startInPages: 'TACTIQL1061',
+  queryRootEscapes: 'TACTIQL1062',
+  pagesShape: 'TACTIQL1063',
+  pageReadsNothing: 'TACTIQL1064',
+  pageParameterData: 'TACTIQL1065',
+  refetchTarget: 'TACTIQL1066',
+  optimisticLiteral: 'TACTIQL1070',
+  optimisticKey: 'TACTIQL1071',
+  optimisticTypename: 'TACTIQL1072',
+  optimisticArguments: 'TACTIQL1073',
+  optimisticList: 'TACTIQL1074',
+  optimisticTarget: 'TACTIQL1075',
+  impossibleType: 'TACTIQL1085',
+  definitionPlacement: 'TACTIQL1090',
+  definitionShape: 'TACTIQL1091',
+  definitionReads: 'TACTIQL1092',
+  startInDefinition: 'TACTIQL1093',
+  duplicateDefinition: 'TACTIQL1094',
+  notADefinition: 'TACTIQL1095',
+  serializedData: 'TACTIQL1096',
+  adhocCallback: 'TACTIQL1097',
+  watchListener: 'TACTIQL1098',
+  streamUse: 'TACTIQL1099',
+  errorsWithoutPartial: 'TACTIQL1100',
+  rootGuardNotDecided: 'TACTIQL1101',
+  queryOutsideComponent: 'TACTIQL1102',
+  fixtureNeedsMock: 'TACTIQL1110',
+  apiMethodNotCalled: 'TACTIQL1120',
+  optimisticPatch: 'TACTIQL1125',
+  removeTarget: 'TACTIQL1126',
+  insertTarget: 'TACTIQL1127',
+  insertArguments: 'TACTIQL1128',
+  insertValue: 'TACTIQL1129',
+  insertFeedUnchecked: 'TACTIQL1276',
+  pagesBothWays: 'TACTIQL1295',
+  insertAt: 'TACTIQL1296',
+  insertAskedAnyway: 'TACTIQL1360',
+  eventRead: 'TACTIQL1361',
+  eventObject: 'TACTIQL1362',
+  insertCounted: 'TACTIQL1363',
+  eventCounted: 'TACTIQL1364',
+  ambientNotExported: 'TACTIQL1135',
+  ambientContext: 'TACTIQL1136',
+  ambientProvider: 'TACTIQL1137',
+  ambientContextOutsideRender: 'TACTIQL1138',
+  contextData: 'TACTIQL1139',
+  livePlacement: 'TACTIQL1145',
+  liveArgument: 'TACTIQL1146',
+  liveOption: 'TACTIQL1147',
+  liveHandoff: 'TACTIQL1148',
+  liveOwnResult: 'TACTIQL1149',
+  feedDefinitionUse: 'TACTIQL1150',
+  hookInServerComponent: 'TACTIQL1185',
+  connectPerProcess: 'TACTIQL1186',
+  visitorWithoutVisitor: 'TACTIQL1270',
+  privateCacheNotPrefetched: 'TACTIQL1271',
+  helperOnScalar: 'TACTIQL1161',
+  typedAny: 'TACTIQL1160',
+  nestedNoRefetchPath: 'TACTIQL1165',
+  refetchFromType: 'TACTIQL1166',
+  nestedCapture: 'TACTIQL1167',
+  pageDefault: 'TACTIQL1168',
+  pagesSource: 'TACTIQL1169',
+  pagesForeignData: 'TACTIQL1170',
+  refetchConfig: 'TACTIQL1171',
+  nothingRead: 'TACTIQL1175',
+  castBack: 'TACTIQL1215',
+  pagesSourceNullable: 'TACTIQL1235',
+  connectSignalValue: 'TACTIQL1245',
+  graphcacheVersion: 'TACTIQL1250',
+  importCasing: 'TACTIQL1260',
+  stripWithGraphcache: 'TACTIQL1261',
+  testReadsMore: 'TACTIQL1320',
+  snapshotStale: 'TACTIQL1340',
+  snapshotMissing: 'TACTIQL1341',
+  guardDropped: 'TACTIQL1342',
+  wideKey: 'TACTIQL1343',
+  laterRead: 'TACTIQL1344',
+  laterDefersNothing: 'TACTIQL1345',
+  laterNotBuilt: 'TACTIQL1346',
+  laterNoDefer: 'TACTIQL1347',
+  keyedNotHere: 'TACTIQL1348',
+  keyedPerItem: 'TACTIQL1349',
+  mutationPromiseMember: 'TACTIQL1350',
+  wholeRead: 'TACTIQL1351',
+  libraryAny: 'TACTIQL1352',
+  optimisticValue: 'TACTIQL1370',
+  optimisticValueKept: 'TACTIQL1371',
+  duplicateName: 'TACTIQL2001',
+  fragmentCycle: 'TACTIQL2002',
+  invalidDocument: 'TACTIQL2003',
+  missingFragment: 'TACTIQL2004',
+  argumentConflict: 'TACTIQL2005',
+  untypeableSchema: 'TACTIQL2006',
+  incompleteImplementation: 'TACTIQL2007',
+  executorKey: 'TACTIQL1030',
+  reducerNotTraceable: 'TACTIQL1031',
+  executorSpread: 'TACTIQL1032',
+  overlappingRewrite: 'TACTIQL1033',
 } as const;
 
 export interface Recipe {
   /** Stable within its code: what a diagnostic's `recipe` names, so tools can tell causes apart. */
   readonly id: string;
-  /** The situation it is for, in one line; `nogql explain` lists it. Needed where a code has several recipes. */
+  /** The situation it is for, in one line; `tactiql explain` lists it. Needed where a code has several recipes. */
   readonly when?: string;
   /** What the change does, in a few words. */
   readonly title: string;
@@ -204,10 +204,10 @@ export interface CodeInfo {
   readonly title: string;
   /** What to do whatever the cause, in a few words: the agent guide's table row. */
   readonly rule: string;
-  /** Why nogql needs this, in one paragraph. */
+  /** Why tactiql needs this, in one paragraph. */
   readonly explanation: string;
   readonly recipes: readonly Recipe[];
-  /** The topic of the agents' guide (`nogql agents <topic>`) its causes belong to. */
+  /** The topic of the agents' guide (`tactiql agents <topic>`) its causes belong to. */
   readonly topic?: Topic;
 }
 
@@ -244,10 +244,10 @@ const withViewer = (setup = '') => `${AVATAR}${setup}export function Page() {\n 
  * What every code means and how to fix it, a recipe per cause. Kept apart from `codes`
  * so that call sites only ever pass a code (and, for a code with several causes, the id
  * of the recipe for theirs); a code without an entry still works, with just its message.
- * The agent guide and `nogql explain` are generated from this.
+ * The agent guide and `tactiql explain` are generated from this.
  */
 const entries = {
-  NOGQL1001: {
+  TACTIQL1001: {
     title: 'Read cannot be traced to a query',
     rule: 'Read data from startQuery() or a parameter, through code the compiler follows',
     explanation:
@@ -398,7 +398,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1002: {
+  TACTIQL1002: {
     title: 'Field with arguments read without calling it',
     rule: 'Call fields that take arguments',
     explanation:
@@ -427,7 +427,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1003: {
+  TACTIQL1003: {
     title: 'Arguments are not an object literal',
     rule: 'Pass arguments as an object literal the compiler can read',
     explanation:
@@ -488,7 +488,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1004: {
+  TACTIQL1004: {
     title: 'Argument is not known when the query starts',
     rule: 'Compute arguments before the query starts, without calls or query data',
     explanation:
@@ -554,13 +554,13 @@ const entries = {
         title: 'Read the value into a const before api.query(), and pass that',
         before: 'return api.query((query) => query.todos({ limit: filter.limit }).filter((todo) => matches(todo.text, filter)));',
         after: 'const limit = filter.limit;\nreturn api.query((query) => query.todos({ limit }).filter((todo) => matches(todo.text, filter)));',
-        setup: "import type { Client } from '@nogql/runtime/react';\ndeclare function matches(text: string, filter: { limit: number; text: string }): boolean;\n" +
+        setup: "import type { Client } from '@tactiql/runtime/react';\ndeclare function matches(text: string, filter: { limit: number; text: string }): boolean;\n" +
           'export function load(client: Client, filter: { limit: number; text: string }) {\n  const api = connect(client);\n  {{recipe}}\n}',
         reads: ['Query.todos', 'Todo.text'],
       },
     ],
   },
-  NOGQL1005: {
+  TACTIQL1005: {
     title: 'Value in a fragment is not a fragment argument',
     rule: 'Use literals, props, or values every query computes',
     explanation:
@@ -643,7 +643,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1007: {
+  TACTIQL1007: {
     title: 'Cannot see what is passed to a fragment prop, or what reads it',
     rule: 'Hand data to code the compiler sees, or type it',
     explanation:
@@ -782,7 +782,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1008: {
+  TACTIQL1008: {
     title: 'No GraphQL type for a parameter',
     rule: 'Type a parameter with one schema type, union or interface',
     explanation:
@@ -799,7 +799,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1009: {
+  TACTIQL1009: {
     title: 'Argument is not known when the mutation or subscription is sent',
     topic: 'mutations',
     rule: 'Compute the arguments before the call',
@@ -828,7 +828,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1010: {
+  TACTIQL1010: {
     title: 'Mutation or subscription field is not called directly',
     topic: 'mutations',
     rule: 'Call mutation and subscription fields where they are used',
@@ -846,7 +846,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1011: {
+  TACTIQL1011: {
     title: 'Required fragment argument is not passed',
     rule: 'Pass the prop, or give it a literal default',
     explanation:
@@ -873,7 +873,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1012: {
+  TACTIQL1012: {
     title: 'Fragment argument value is not known when the query starts',
     rule: 'Pass a literal, a prop, or a value known at the start',
     explanation:
@@ -1026,7 +1026,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1013: {
+  TACTIQL1013: {
     title: 'Computed key on schema data does not name a field',
     rule: 'Read fields by name, or type the key',
     explanation:
@@ -1057,7 +1057,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1014: {
+  TACTIQL1014: {
     title: 'Two field reads get the same response key',
     rule: 'Read one of the two fields from its own query',
     explanation:
@@ -1076,7 +1076,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1015: {
+  TACTIQL1015: {
     title: 'Query argument is guarded by something not known when the query starts',
     rule: 'Guard arguments with values known before the query starts',
     explanation:
@@ -1108,7 +1108,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1016: {
+  TACTIQL1016: {
     title: 'Field with arguments read as a plain property through a structural type',
     rule: 'Call the field where the data is; pass the result',
     explanation:
@@ -1127,7 +1127,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1017: {
+  TACTIQL1017: {
     title: 'Structural type nests deeper than the compiler follows',
     rule: 'Take the schema type where a structural type nests without end',
     explanation:
@@ -1145,7 +1145,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1018: {
+  TACTIQL1018: {
     title: 'Callback or component passed by reference could get data from anywhere',
     rule: 'Hand it only to code that passes it your data',
     explanation:
@@ -1200,7 +1200,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1030: {
+  TACTIQL1030: {
     title: 'Mutation or subscription field is picked by a key the compiler cannot read',
     topic: 'mutations',
     rule: 'Call the field by name',
@@ -1219,7 +1219,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1031: {
+  TACTIQL1031: {
     title: 'Subscription reducer cannot be followed',
     rule: 'Pass a subscription one reducer, inline or declared in the project',
     explanation:
@@ -1237,7 +1237,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1032: {
+  TACTIQL1032: {
     title: 'A mutation or subscription call does not have its arguments and options where they go',
     topic: 'mutations',
     rule: 'Pass the arguments object, then one options object',
@@ -1286,7 +1286,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1033: {
+  TACTIQL1033: {
     title: 'Two rewrites of the same code overlap',
     rule: 'Give each call its own statement',
     explanation:
@@ -1303,7 +1303,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1040: {
+  TACTIQL1040: {
     title: 'Component passes too many props on for the query to follow',
     rule: 'Pass a child\'s argument from the component that starts the query',
     explanation:
@@ -1319,7 +1319,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1055: {
+  TACTIQL1055: {
     title: 'Cannot see which function is passed for a callback that gets schema data',
     rule: 'Pass a function written here or declared in the project',
     explanation:
@@ -1495,7 +1495,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1056: {
+  TACTIQL1056: {
     title: 'A callback returns data it does not get through its parameters',
     rule: 'A callback returns data from its parameters',
     explanation:
@@ -1528,7 +1528,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1060: {
+  TACTIQL1060: {
     title: 'startPages() is not given two inline functions',
     topic: 'pagination',
     rule: 'Write both functions inline',
@@ -1549,7 +1549,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1061: {
+  TACTIQL1061: {
     title: 'An operation is started inside a startPages() function',
     topic: 'pagination',
     rule: 'Start other operations in the component',
@@ -1567,7 +1567,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1062: {
+  TACTIQL1062: {
     title: 'The query root of a page is used other than to read from it',
     topic: 'pagination',
     rule: 'Read fields from a query root where it is given',
@@ -1586,7 +1586,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1063: {
+  TACTIQL1063: {
     title: 'A startPages() function has a shape the runtime cannot call',
     topic: 'pagination',
     rule: 'Page functions are plain, synchronous, of at most two parameters',
@@ -1604,7 +1604,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1064: {
+  TACTIQL1064: {
     title: 'The page function reads nothing from its query',
     topic: 'pagination',
     rule: 'Return from a page function what it reads',
@@ -1622,7 +1622,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1065: {
+  TACTIQL1065: {
     title: 'The page parameter holds schema data',
     topic: 'pagination',
     rule: 'Make the page parameter a cursor, an offset or an id',
@@ -1640,7 +1640,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1066: {
+  TACTIQL1066: {
     title: 'refetch() is not given what startQuery() or startPages() returned',
     topic: 'pagination',
     rule: 'Refetch what startQuery() or startPages() returned',
@@ -1659,7 +1659,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1070: {
+  TACTIQL1070: {
     title: 'The optimistic value, remove or insert is not written where the compiler can read it',
     topic: 'mutations',
     rule: 'Write the value and options as literals in the call',
@@ -1719,7 +1719,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1071: {
+  TACTIQL1071: {
     title: 'An object in the optimistic value has no key fields',
     topic: 'mutations',
     rule: 'Write the key of the object that changes',
@@ -1753,7 +1753,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1072: {
+  TACTIQL1072: {
     title: 'The optimistic value does not say which type its object is',
     topic: 'mutations',
     rule: 'Write the __typename as a literal the field can return',
@@ -1788,14 +1788,14 @@ const entries = {
       },
     ],
   },
-  NOGQL1073: {
+  TACTIQL1073: {
     title: 'A field with arguments that returns objects with key fields, or one in a patch, is in the optimistic value',
     topic: 'mutations',
     rule: 'Leave the field out',
     explanation:
       'A field that takes arguments has a value per set of arguments. In an optimistic value, one that returns a scalar or an ' +
       'object without key fields can be written: `reactors: { totalCount: n }`, one value for every set of arguments, or ' +
-      '`reactors: (args) => ({ totalCount: n })`, a value per set (NOGQL1370 says which). One that returns objects with key ' +
+      '`reactors: (args) => ({ totalCount: n })`, a value per set (TACTIQL1370 says which). One that returns objects with key ' +
       'fields returns other objects per set of arguments, which a value cannot pick; in a `patch`, none can be written. ' +
       'The field shows its new value when the mutation returns.',
     recipes: [
@@ -1807,7 +1807,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1074: {
+  TACTIQL1074: {
     title: 'The optimistic value writes a list of objects',
     topic: 'mutations',
     rule: 'Leave the list out, or change the objects in it',
@@ -1820,7 +1820,7 @@ const entries = {
       'new object. A list a mutation returns refreshes when it does. A list of objects without key fields under an object ' +
       'with them (`reactionGroups`) is a value of that object: it is written whole, as a list literal (spreading lists, ' +
       '`...(c ? [] : [{ ... }])`) or `xs.map((x) => ({ ... }))`, and replaces the list each query shows, so the compiler has ' +
-      'to see its items (NOGQL1370 checks them). ' +
+      'to see its items (TACTIQL1370 checks them). ' +
       "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
@@ -1867,7 +1867,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1075: {
+  TACTIQL1075: {
     title: 'The optimistic value names a field the result does not have',
     topic: 'mutations',
     rule: 'Optimistic values hold only fields of the result type',
@@ -1893,7 +1893,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1085: {
+  TACTIQL1085: {
     title: 'A field is read on schema data that cannot have it',
     rule: 'Narrow data by __typename, to a type it can be',
     explanation:
@@ -1926,7 +1926,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1090: {
+  TACTIQL1090: {
     title: 'A definition is not a module-level const with an inline callback',
     rule: 'Define it as a module-level const, function inline',
     explanation:
@@ -1954,7 +1954,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1091: {
+  TACTIQL1091: {
     title: 'A definition takes more than one argument',
     rule: 'Pass several values as one object',
     explanation:
@@ -1971,7 +1971,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1092: {
+  TACTIQL1092: {
     title: 'A definition reads something other than its argument and module constants',
     rule: 'Read only the argument and module constants',
     explanation:
@@ -1990,7 +1990,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1093: {
+  TACTIQL1093: {
     title: 'An operation is started inside a definition or api.query()',
     rule: 'Read from the query root the definition is given',
     explanation:
@@ -2008,7 +2008,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1094: {
+  TACTIQL1094: {
     title: 'Two definitions are the same query',
     rule: 'Run the definition that already asks for the same fields',
     explanation:
@@ -2030,7 +2030,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1095: {
+  TACTIQL1095: {
     title: 'A definition is run without its name',
     rule: 'Run a definition by its declared name',
     explanation:
@@ -2049,13 +2049,13 @@ const entries = {
       },
     ],
   },
-  NOGQL1096: {
+  TACTIQL1096: {
     title: 'Schema data is serialized without reading its fields',
     rule: 'Read the fields you send',
     explanation:
       'The compiler selects the fields code reads. console.log() prints every field the object has at runtime ' +
-      '(JSON.stringify() and Response.json() are NOGQL1351, and a library typed to take any value, postMessage() ' +
-      'included, is NOGQL1352: errors whatever else reads the data). When nothing else reads a ' +
+      '(JSON.stringify() and Response.json() are TACTIQL1351, and a library typed to take any value, postMessage() ' +
+      'included, is TACTIQL1352: errors whatever else reads the data). When nothing else reads a ' +
       'field of the data, only its key fields are fetched, and the output silently lacks the rest. This is a warning, and ' +
       'only when this module selects nothing on the data, so logging data that is read anyway stays quiet. The data of a ' +
       'definition is fetched with what all its readers read, so there what is sent depends on the other readers.',
@@ -2081,7 +2081,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1097: {
+  TACTIQL1097: {
     title: 'api.query() is not given an inline function of the query root',
     rule: 'Give api.query() an inline function of the query root alone',
     explanation:
@@ -2109,7 +2109,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1098: {
+  TACTIQL1098: {
     title: 'The listener of api.watch() is not written inline',
     rule: 'Write the listener of api.watch() inline',
     explanation:
@@ -2128,7 +2128,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1099: {
+  TACTIQL1099: {
     title: 'A subscription of connect(client) is not read with for await',
     rule: 'Loop over the events with for await',
     explanation:
@@ -2146,7 +2146,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1100: {
+  TACTIQL1100: {
     title: '`errorsOf()` is given a query not started with `partial: true`',
     rule: 'Start the query with { partial: true }',
     explanation:
@@ -2174,7 +2174,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1101: {
+  TACTIQL1101: {
     title: 'A guard around a root field cannot be decided when the query starts (warning)',
     rule: 'Compute the condition before the query starts',
     explanation:
@@ -2193,7 +2193,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1102: {
+  TACTIQL1102: {
     title: '`startQuery()` is called in a function that is neither a component nor a hook (warning)',
     rule: 'Start queries in components and hooks',
     explanation:
@@ -2212,7 +2212,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1110: {
+  TACTIQL1110: {
     title: 'A plain object passed to a component that reads fields with arguments',
     topic: 'testing',
     rule: 'Wrap the fixture in mock()',
@@ -2220,22 +2220,22 @@ const entries = {
       'Data made in the code (an object literal, a const holding one) may be passed to a component that receives ' +
       'schema data, in a test say: it selects nothing. But the compiled component reads a field with arguments by its ' +
       'response key (`todo.comments({ first: 3 })` compiles to `todo.comments_253c1bf9`), which a plain object does not ' +
-      'have. `mock()` from @nogql/runtime/testing answers those reads from the field it names: `{ comments: [...] }`, or ' +
-      'a function of the arguments. `nogql print --fixture <Component>` prints the object to start from.',
+      'have. `mock()` from @tactiql/runtime/testing answers those reads from the field it names: `{ comments: [...] }`, or ' +
+      'a function of the arguments. `tactiql print --fixture <Component>` prints the object to start from.',
     recipes: [
       {
         id: 'wrap-in-mock',
         title: 'Wrap the fixture in mock()',
         before: "export const fixture = <Item todo={{ id: '1', text: 'Write tests', comments: [] } as unknown as Todo} />;",
         after: "export const fixture = <Item todo={mock<Todo>({ id: '1', text: 'Write tests', comments: [] })} />;",
-        setup: "import { mock } from '@nogql/runtime/testing';\n" +
+        setup: "import { mock } from '@tactiql/runtime/testing';\n" +
           'function Item({ todo }: { todo: Todo }) {\n  return <li>{todo.text}{todo.comments({ first: 2 }).length}</li>;\n}\n' +
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Item todo={todo} />;\n}\n{{recipe}}",
         reads: ['Todo.comments'],
       },
     ],
   },
-  NOGQL1120: {
+  TACTIQL1120: {
     title: 'A method of connect(client) is not called on it',
     rule: 'Call methods on what connect(client) returned',
     explanation:
@@ -2254,7 +2254,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1125: {
+  TACTIQL1125: {
     title: 'The optimistic value of a mutation that returns no object is not a typed patch',
     topic: 'mutations',
     rule: 'Name the object with __typename and its key fields',
@@ -2289,7 +2289,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1126: {
+  TACTIQL1126: {
     title: 'remove does not name an object, or remove.from is not a list of a query or a feed',
     topic: 'mutations',
     rule: 'Remove query data, or a literal with __typename and key',
@@ -2338,7 +2338,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1127: {
+  TACTIQL1127: {
     title: 'insert.into is not a list of a query',
     topic: 'mutations',
     rule: 'Insert into a list read from a query',
@@ -2383,7 +2383,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1128: {
+  TACTIQL1128: {
     title: 'The arguments of insert.into do not trace to a query',
     topic: 'mutations',
     rule: 'Name the list the way the component reads it',
@@ -2403,7 +2403,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1129: {
+  TACTIQL1129: {
     title: 'insert.value is not an object of the list, or lacks a field the list reads',
     topic: 'mutations',
     rule: 'Insert a literal with every field the list reads',
@@ -2499,7 +2499,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1271: {
+  TACTIQL1271: {
     title: "A private cache's entry stale too soon to be prefetched (note)",
     topic: 'server-components',
     rule: "Give a 'use cache: private' that fetches a stale of 30 seconds or more",
@@ -2520,7 +2520,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1295: {
+  TACTIQL1295: {
     title: 'A feed is given both { next } and { previous }',
     topic: 'pagination',
     rule: 'A feed pages one way: { next } or { previous }',
@@ -2542,7 +2542,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1296: {
+  TACTIQL1296: {
     title: 'An insert into a feed read from its end does not say which end',
     topic: 'mutations',
     rule: "Insert into a { previous } feed with at: 'end' (a new item) or at: 'start'",
@@ -2563,7 +2563,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1360: {
+  TACTIQL1360: {
     title: 'An insert with refetch: false whose result has no object to take the row\'s place asks its list anyway (warning)',
     topic: 'mutations',
     rule: 'Insert with refetch: false where the mutation returns the new object, or leave refetch: false out',
@@ -2595,7 +2595,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1361: {
+  TACTIQL1361: {
     title: 'The items of the list a subscription inserts into read a field with a value of their own query',
     topic: 'mutations',
     rule: 'Read the fields of a list events go into with literals or constants',
@@ -2627,7 +2627,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1362: {
+  TACTIQL1362: {
     title: 'The events of a subscription have no object for its insert or remove',
     topic: 'mutations',
     rule: 'Insert or remove what each event is',
@@ -2668,7 +2668,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1363: {
+  TACTIQL1363: {
     title: 'An insert or remove with refetch: false into a connection whose count or cursors a page reads asks its list anyway (warning)',
     topic: 'mutations',
     rule: 'Leave refetch: false out where a page reads the count or cursors of the list beside its rows',
@@ -2689,14 +2689,14 @@ const entries = {
       },
     ],
   },
-  NOGQL1364: {
+  TACTIQL1364: {
     title: 'A subscription inserts into or removes from a connection whose count or cursors a page reads, and asks nothing (warning)',
     topic: 'mutations',
     rule: 'Refetch the list on each event, or read the count where no list the events change shows it',
     explanation:
       'A subscription\'s event goes into a list, or out of it, as the server\'s, and asks nothing again. What else the row changes ' +
       'is the server\'s to say: the connection\'s `totalCount` (any field of its own but its lists and `pageInfo`) and the row\'s ' +
-      'cursor. A mutation\'s list is asked again for them once it succeeds (NOGQL1363); an event has no request to do it, so a page ' +
+      'cursor. A mutation\'s list is asked again for them once it succeeds (TACTIQL1363); an event has no request to do it, so a page ' +
       'that reads one of them beside the rows shows the count from before the events, and the neighbour\'s cursor, until the ' +
       'list is next asked (a refetch, a poll, new variables). This warning names the field and the page.',
     recipes: [
@@ -2716,13 +2716,13 @@ const entries = {
       },
     ],
   },
-  NOGQL1276: {
+  TACTIQL1276: {
     title: 'An insert into a feed the compiler cannot follow to its startPages() is not checked (warning)',
     topic: 'mutations',
     rule: 'Provide the context it is read from, hand a feed down as a prop, or start it in a hook',
     explanation:
       'The value of `insert: { into: feed }` has to have every field the feed\'s items read, or the list cannot show it until ' +
-      'the server answers (NOGQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
+      'the server answers (TACTIQL1129). The compiler finds those reads at the feed\'s startPages(): in the same module, through a ' +
       'hook that returns the feed, through the props it is handed down as, to every component that renders the one inserting, ' +
       'and through a context it is provided in, to every provider of the context. A feed it cannot follow there (kept in a ' +
       'store, read from a context no component of the project provides, a prop of a component nothing in the project renders) ' +
@@ -2751,7 +2751,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1135: {
+  TACTIQL1135: {
     title: 'A value every query computes for itself is not exported',
     rule: 'Export it',
     explanation:
@@ -2767,7 +2767,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1136: {
+  TACTIQL1136: {
     title: 'A context read is not of a module-level context',
     rule: 'Create contexts once, at the top of a module',
     explanation:
@@ -2786,7 +2786,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1137: {
+  TACTIQL1137: {
     title: 'A context is provided between the query and a read of it',
     rule: 'Provide the context above the component that starts the query',
     explanation:
@@ -2821,7 +2821,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1138: {
+  TACTIQL1138: {
     title: 'A context is read where a query starts outside components',
     rule: 'Pass the value as the definition\'s argument',
     explanation:
@@ -2841,7 +2841,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1139: {
+  TACTIQL1139: {
     title: 'Schema data passed through a context cannot be followed',
     rule: 'Provide query data from a module-level context',
     explanation:
@@ -2909,7 +2909,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1145: {
+  TACTIQL1145: {
     title: 'A live query is not bound to a module-level const',
     rule: 'Bind a live query to a module-level const',
     explanation:
@@ -2926,7 +2926,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1146: {
+  TACTIQL1146: {
     title: 'The argument of a live query is neither a value nor a signal',
     rule: 'Pass a value or the signal itself',
     explanation:
@@ -2949,12 +2949,12 @@ const entries = {
       },
     ],
   },
-  NOGQL1147: {
+  TACTIQL1147: {
     title: 'api.live() needs signals: true',
     rule: 'Turn the option on',
     explanation:
-      'Live queries are signals of @preact/signals-core. Only with signals: true in nogql.config.ts does the generated module take ' +
-      'connect from @nogql/runtime/signals, whose api has live(); without it, an app that does not use signals never loads them.',
+      'Live queries are signals of @preact/signals-core. Only with signals: true in tactiql.config.ts does the generated module take ' +
+      'connect from @tactiql/runtime/signals, whose api has live(); without it, an app that does not use signals never loads them.',
     recipes: [
       {
         id: 'turn-option',
@@ -2964,7 +2964,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1148: {
+  TACTIQL1148: {
     title: 'A live query is handed somewhere the compiler cannot follow',
     rule: 'Read it in a component, an effect or a computed',
     explanation:
@@ -2989,7 +2989,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1149: {
+  TACTIQL1149: {
     title: 'A field argument computed from the live query that fetches it',
     rule: 'Read it with a second definition',
     explanation:
@@ -3009,7 +3009,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1150: {
+  TACTIQL1150: {
     title: 'A feed definition is run for one result, or a definition read page by page',
     rule: 'Read a feed definition with startPages(), api.pages(), api.preload() or api.live(), and a definition of one result with the others',
     explanation:
@@ -3037,7 +3037,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1185: {
+  TACTIQL1185: {
     title: 'A hook in a server component',
     topic: 'server-components',
     rule: 'Await data in server components; start queries in client ones',
@@ -3072,7 +3072,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1186: {
+  TACTIQL1186: {
     title: 'A client made once for every request of a server',
     topic: 'server-components',
     rule: 'Make the client per request, with cache()',
@@ -3089,7 +3089,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1270: {
+  TACTIQL1270: {
     title: "A client flagged as the visitor's made where no visitor is known",
     topic: 'auth',
     rule: "Flag only a client made per request from the visitor's cookies or headers",
@@ -3121,7 +3121,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1160: {
+  TACTIQL1160: {
     title: 'Schema data typed any',
     rule: 'Never type schema data any',
     explanation:
@@ -3132,7 +3132,7 @@ const entries = {
       'holds for what a function typed any returns where it is handed schema data (directly, or as what a function it is ' +
       'given returns): an import that does not resolve, a name its module does not export, a package declared without ' +
       'types, a value annotated any. Data handed to code out of sight that takes any or unknown and whose result is not ' +
-      'used (JSON.stringify, a library) is another matter: NOGQL1096.',
+      'used (JSON.stringify, a library) is another matter: TACTIQL1096.',
     recipes: [
       {
         id: 'remove-any',
@@ -3172,7 +3172,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1215: {
+  TACTIQL1215: {
     title: 'Schema data typed unknown is cast or narrowed back',
     rule: 'Type the parameter with what it reads',
     explanation:
@@ -3191,7 +3191,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1161: {
+  TACTIQL1161: {
     title: 'A helper is given a result of a definition that may not be an object, away from where it starts',
     rule: 'Ask about the const startQuery() returned',
     explanation:
@@ -3219,7 +3219,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1165: {
+  TACTIQL1165: {
     title: 'A list read with its parent has no way to read its entity again',
     topic: 'pagination',
     rule: 'Give a nested list a way to read its parent again',
@@ -3253,7 +3253,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1166: {
+  TACTIQL1166: {
     title: 'refetchFrom does not lead to the entity the list belongs to',
     topic: 'pagination',
     rule: 'refetchFrom returns the entity the list belongs to',
@@ -3273,7 +3273,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1167: {
+  TACTIQL1167: {
     title: 'A list read with its parent captures what the parent cannot know',
     topic: 'pagination',
     rule: 'A nested list captures only what its parent can supply',
@@ -3292,7 +3292,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1168: {
+  TACTIQL1168: {
     title: 'The page parameter of a list read with its parent has no constant default',
     topic: 'pagination',
     rule: 'Give a nested list\'s page parameter a literal default',
@@ -3310,7 +3310,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1169: {
+  TACTIQL1169: {
     title: 'The first argument of startPages() is not schema data the function received',
     topic: 'pagination',
     rule: 'Read it from data the function received',
@@ -3328,7 +3328,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1170: {
+  TACTIQL1170: {
     title: 'The page function of a list read with its parent reads other data',
     topic: 'pagination',
     rule: 'Read the page parameter, props and literals',
@@ -3359,7 +3359,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1171: {
+  TACTIQL1171: {
     title: "The config's refetch names a field that does not fit the schema",
     rule: 'Name a Query field that takes the type\'s key fields',
     explanation:
@@ -3374,7 +3374,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1175: {
+  TACTIQL1175: {
     title: 'Nothing is read from a query (warning)',
     rule: 'Read something from every query you start',
     explanation:
@@ -3401,7 +3401,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1235: {
+  TACTIQL1235: {
     title: 'The source of a nested feed may be null or undefined',
     topic: 'pagination',
     rule: 'Start a nested list where its parent is there',
@@ -3420,7 +3420,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1245: {
+  TACTIQL1245: {
     title: 'connect() is given the value of a signal of clients, once',
     topic: 'auth',
     rule: 'Pass connect() the signal, not its value',
@@ -3439,7 +3439,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1250: {
+  TACTIQL1250: {
     title: 'The installed Graphcache ignores the generated possibleTypes (warning)',
     rule: 'Update Graphcache to 8.1 or later',
     explanation:
@@ -3463,7 +3463,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1260: {
+  TACTIQL1260: {
     title: 'An import names a file in other case',
     rule: "Write the file's name as it is on disk",
     explanation:
@@ -3482,7 +3482,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1261: {
+  TACTIQL1261: {
     title: 'Graphcache with persisted.stripDocuments',
     rule: 'Keep the documents for Graphcache; send ids with @urql/exchange-persisted',
     explanation:
@@ -3501,7 +3501,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1320: {
+  TACTIQL1320: {
     topic: 'testing',
     title: 'A test reads a field the app does not fetch',
     rule: "Read in a test only what the app reads, or start the test's own query",
@@ -3529,17 +3529,17 @@ const entries = {
       },
     ],
   },
-  NOGQL1340: {
+  TACTIQL1340: {
     topic: 'costs',
     title: 'The operations snapshot is not what the operations are',
-    rule: 'Run `nogql codegen` and commit the snapshot with the change',
+    rule: 'Run `tactiql codegen` and commit the snapshot with the change',
     explanation:
-      'The operations snapshot (nogql.operations.graphql, the config\'s "snapshot") lists every request the app sends, field ' +
+      'The operations snapshot (tactiql.operations.graphql, the config\'s "snapshot") lists every request the app sends, field ' +
       'by field, with where each field is read and how many times it is fetched, so that the pull request\'s diff shows what ' +
       'a change costs: a field fetched for every item of a list, a new request, a mutation\'s response grown by a read ' +
       'elsewhere. It is generated, like a lockfile: a file that does not match the code means the diff a reviewer reads is ' +
-      'not what the app will send. `nogql codegen` writes it (after a merge conflict in it too: it never reads the old one), ' +
-      'and so do the dev plugins while the dev server runs; `nogql diff` says what changed against the base branch.',
+      'not what the app will send. `tactiql codegen` writes it (after a merge conflict in it too: it never reads the old one), ' +
+      'and so do the dev plugins while the dev server runs; `tactiql diff` says what changed against the base branch.',
     recipes: [
       {
         id: 'run-codegen',
@@ -3557,13 +3557,13 @@ const entries = {
       },
     ],
   },
-  NOGQL1341: {
+  TACTIQL1341: {
     topic: 'costs',
     title: 'The config asks for an operations snapshot that is not there',
-    rule: 'Run `nogql codegen` and commit the file it writes',
+    rule: 'Run `tactiql codegen` and commit the file it writes',
     explanation:
       'The config names the operations snapshot (`snapshot: true` or a path), and the file is missing: deleted, or never ' +
-      'written. Without it the pull request\'s diff does not show what a change costs, and `nogql diff` has nothing to ' +
+      'written. Without it the pull request\'s diff does not show what a change costs, and `tactiql diff` has nothing to ' +
       'compare the next change with. A config that does not name it keeps the snapshot only when the file exists.',
     recipes: [
       {
@@ -3571,7 +3571,7 @@ const entries = {
         when: 'The project keeps the snapshot',
         title: 'Write it and commit it',
         before: '$ git status\nnothing to commit',
-        after: '$ nogql codegen\nWrote nogql.operations.graphql',
+        after: '$ tactiql codegen\nWrote tactiql.operations.graphql',
       },
       {
         id: 'turn-off',
@@ -3582,7 +3582,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1342: {
+  TACTIQL1342: {
     topic: 'later-parts',
     title: 'What a guard covers is fetched whatever it says (note)',
     rule: 'Decide the guard before the query starts, give the part its own query, or keep it and say so',
@@ -3595,10 +3595,10 @@ const entries = {
       'when the guard covers a component, a hook or function given the data, a list, or a field with arguments, for every ' +
       'item of a list it is in (a call that could move before startQuery() says how: const ok = isAdmin();). A guard on whether ' +
       'an object is there, a type check, a module constant and one around a single field are not noted. Notes are made by ' +
-      'nogql check and a dev server, not in compiler.transform\'s diagnostics. Asked on ' +
-      'the guard or a read under it, nogql why says the same; print --fields names it on every field (ignoredGuard). ' +
+      'tactiql check and a dev server, not in compiler.transform\'s diagnostics. Asked on ' +
+      'the guard or a read under it, tactiql why says the same; print --fields names it on every field (ignoredGuard). ' +
       'For a component, the part can read its object again by its key, startQuery(todo) in it: a request of its own, sent ' +
-      'only where it is shown (the note names the config line when the type needs one, refetch: { Board: \'board\' }; nogql agents again). A ' +
+      'only where it is shown (the note names the config line when the type needs one, refetch: { Board: \'board\' }; tactiql agents again). A ' +
       'component given only its object\'s key fields is not noted: it fetches nothing the guard would save.',
     recipes: [
       {
@@ -3650,9 +3650,9 @@ const entries = {
       {
         id: 'fetch-anyway',
         when: 'Showing the part at once is worth fetching it for every item',
-        title: 'Keep it, and say so where it is: a nogql-ignore comment on the line before (or the config\'s diagnostics)',
+        title: 'Keep it, and say so where it is: a tactiql-ignore comment on the line before (or the config\'s diagnostics)',
         before: '{todo.done && <Details todo={todo} />}',
-        after: '{/* nogql-ignore NOGQL1342: shown at once, fetched with the list */}\n    {todo.done && <Details todo={todo} />}',
+        after: '{/* tactiql-ignore TACTIQL1342: shown at once, fetched with the list */}\n    {todo.done && <Details todo={todo} />}',
         setup:
           'function Details({ todo }: { todo: Todo }) {\n  return <ul>{todo.comments({ first: 3 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;\n}\n' +
           'export function Page() {\n  const todos = startQuery().todos({ limit: 20 });\n  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}\n    {{recipe}}\n  </li>)}</ul>;\n}',
@@ -3660,7 +3660,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1343: {
+  TACTIQL1343: {
     title: 'A key typed so that it names many fields, or a list or an object, selects each of them',
     rule: 'Type the key as the fields it reads',
     explanation:
@@ -3669,7 +3669,7 @@ const entries = {
       'for every item. It compiles and works; this warning says what it costs when the key can name more than one field and ' +
       'one of them is a list or an object, or more ' +
       'than five fields (a union written by hand names the two or three a column or a sort reads: past five it is most ' +
-      'often keyof the type). A key typed `string` is the names the calls of its function pass (or NOGQL1013), and is not said.',
+      'often keyof the type). A key typed `string` is the names the calls of its function pass (or TACTIQL1013), and is not said.',
     recipes: [
       {
         id: 'narrow-key',
@@ -3682,7 +3682,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1344: {
+  TACTIQL1344: {
     topic: 'later-parts',
     title: 'A read inside <Later> runs before the part arrives',
     rule: 'Read it in a component rendered inside <Later>, given the object',
@@ -3704,7 +3704,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1345: {
+  TACTIQL1345: {
     topic: 'later-parts',
     title: '<Later> defers nothing',
     rule: 'Put the component that reads the slow fields inside <Later>, or use QueryBoundary',
@@ -3728,7 +3728,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1346: {
+  TACTIQL1346: {
     topic: 'later-parts',
     title: "A mutation's or a subscription's result has no part that comes later",
     rule: 'Render it outside <Later>, or give the slow part a query of its own',
@@ -3751,7 +3751,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1347: {
+  TACTIQL1347: {
     topic: 'later-parts',
     title: 'The schema does not declare @defer',
     rule: "Say `later: 'defer'` in the config if the server answers @defer; else give the slow part its own query",
@@ -3760,7 +3760,7 @@ const entries = {
       'SDL without `directive @defer` is a server that may not (graphql-js 17 with experimentalExecuteIncrementally, ' +
       'GraphQL Yoga and Apollo Server do; many do not). A server that answers it while its SDL leaves the directive ' +
       "out is said in the config, `later: 'defer'`, and the directive counts as declared (the documents are validated " +
-      'with it). Without it, the recipe for a slow part is a query of its own (nogql agents later-parts).',
+      'with it). Without it, the recipe for a slow part is a query of its own (tactiql agents later-parts).',
     recipes: [
       {
         id: 'config-later',
@@ -3770,7 +3770,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1348: {
+  TACTIQL1348: {
     topic: 'later-parts',
     title: 'startQuery(object) cannot ask this object again by its key',
     rule: 'Give the type a way to be asked by its key, or read the object where it is given',
@@ -3818,7 +3818,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1349: {
+  TACTIQL1349: {
     topic: 'again',
     title: 'startQuery(object) in every row of a list is a request per row (note)',
     rule: 'Show it on demand, read it with the list, or keep it and say so',
@@ -3828,8 +3828,8 @@ const entries = {
       'api.fetch(definition) in a server component, too: the note is where its rows are rendered). The code works; this note ' +
       'says what it costs. Behind a guard (state, a prop, even query data: {todo.done && <Details todo={todo} />}) a row ' +
       'asks only when it shows the part, and the guard is what decides it. Reading todo itself instead of the result asks ' +
-      'it with the list, in one request. Notes are made by nogql check and a dev server; the operations snapshot and nogql ' +
-      'diff say it on the operation: "asked once per item of todos that renders Details". More: nogql agents again.',
+      'it with the list, in one request. Notes are made by tactiql check and a dev server; the operations snapshot and tactiql ' +
+      'diff say it on the operation: "asked once per item of todos that renders Details". More: tactiql agents again.',
     recipes: [
       {
         id: 'on-demand',
@@ -3848,13 +3848,13 @@ const entries = {
       {
         id: 'fetch-anyway',
         when: 'A request per row is what you want (each row loads on its own)',
-        title: "Keep it, and say so where it is: a nogql-ignore comment on the line before (or the config's diagnostics)",
+        title: "Keep it, and say so where it is: a tactiql-ignore comment on the line before (or the config's diagnostics)",
         before: '<Details todo={todo} />',
-        after: '{/* nogql-ignore NOGQL1349: each row loads on its own */}\n<Details todo={todo} />',
+        after: '{/* tactiql-ignore TACTIQL1349: each row loads on its own */}\n<Details todo={todo} />',
       },
     ],
   },
-  NOGQL1350: {
+  TACTIQL1350: {
     topic: 'mutations',
     title: "A member read off a mutation's promise, not off its result",
     rule: 'Await the call first: (await mutation.addTodo(...)).author',
@@ -3881,7 +3881,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1351: {
+  TACTIQL1351: {
     title: 'Schema data is handed whole to a function that reads every field',
     rule: 'Name the fields it gets',
     explanation:
@@ -3913,7 +3913,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1352: {
+  TACTIQL1352: {
     title: 'Schema data is handed to a library typed to read any field',
     rule: 'Hand it the fields it needs as a plain object',
     explanation:
@@ -3945,7 +3945,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1370: {
+  TACTIQL1370: {
     title: 'A value written whole in an optimistic value lacks a field the queries read, or is one value for a field read with several sets of arguments',
     topic: 'mutations',
     rule: 'Write every field the queries read in it, and a function of the arguments where they differ',
@@ -3984,7 +3984,7 @@ const entries = {
       },
     ],
   },
-  NOGQL1371: {
+  TACTIQL1371: {
     title: 'With refetch: false, a value written whole stays where a query reads it with a variable argument (warning)',
     topic: 'mutations',
     rule: 'Leave refetch: false out, or accept that those queries keep the value until their next answer',
@@ -4004,7 +4004,7 @@ const entries = {
       },
     ],
   },
-  NOGQL2001: {
+  TACTIQL2001: {
     title: 'Two operations or fragments have the same name',
     rule: 'Rename one of the functions',
     explanation:
@@ -4024,7 +4024,7 @@ const entries = {
       },
     ],
   },
-  NOGQL2002: {
+  TACTIQL2002: {
     title: 'Fragment spreads itself',
     rule: 'Start a query per level of a recursive component',
     explanation:
@@ -4042,14 +4042,14 @@ const entries = {
       },
     ],
   },
-  NOGQL2003: {
+  TACTIQL2003: {
     title: 'The generated document is not valid GraphQL',
-    rule: 'Read it differently, or report it with nogql why',
+    rule: 'Read it differently, or report it with tactiql why',
     explanation:
       'The compiler validates every document it builds against the schema. When the invalid part comes from a read in ' +
       'the code (a field two types of a union return with different types, say), the error is at that read and says how ' +
       'to read it instead. At the operation, with no read to point at, it is a compiler bug. Documents are validated ' +
-      'against the server\'s schema as it is: what graphql-js says of the schema itself is a note of nogql check, never this error.',
+      'against the server\'s schema as it is: what graphql-js says of the schema itself is a note of tactiql check, never this error.',
     recipes: [
       {
         id: 'read-in-own-query',
@@ -4062,18 +4062,18 @@ const entries = {
         id: 'report-bug',
         when: 'At the operation, with no read to point at: the compiler built a wrong document',
         title: 'Look at the document, and report a bug with it',
-        before: 'nogql check',
-        after: 'nogql print <OperationName>   # report a bug with the document',
+        before: 'tactiql check',
+        after: 'tactiql print <OperationName>   # report a bug with the document',
       },
     ],
   },
-  NOGQL2004: {
+  TACTIQL2004: {
     title: 'Spread fragment was not found',
     rule: 'Include the module in tsconfig.json',
     explanation:
       'An operation spreads a fragment from another module that the analysis of that module did not produce, usually ' +
       'because the module is not part of the TypeScript project. When it is (the message says so), it is a compiler bug: ' +
-      'report it with the document nogql print shows.',
+      'report it with the document tactiql print shows.',
     recipes: [
       {
         id: 'include-module',
@@ -4086,12 +4086,12 @@ const entries = {
         id: 'report-bug',
         when: 'The module is part of the project, and its analysis made no fragment of that name',
         title: 'Report it with the document; meanwhile read what you need where the data is',
-        before: 'nogql check',
-        after: 'nogql print <OperationName>   # report a bug with the document',
+        before: 'tactiql check',
+        after: 'tactiql print <OperationName>   # report a bug with the document',
       },
     ],
   },
-  NOGQL2005: {
+  TACTIQL2005: {
     title: 'One field read with two sets of arguments on one object',
     rule: 'Read it where both are rendered, or use one set of values',
     explanation:
@@ -4195,12 +4195,12 @@ const entries = {
       },
     ],
   },
-  NOGQL2006: {
+  TACTIQL2006: {
     title: 'The schema has a field codegen cannot type',
     rule: 'Download the schema again, or add what it is missing',
     explanation:
-      'NoGQL compiles against the server\'s schema as it is: a rule of schema validity graphql-js reports that does not concern ' +
-      'the documents (an implementation\'s field deprecated where the interface\'s is not) is a note of nogql check, not an ' +
+      'TactiQL compiles against the server\'s schema as it is: a rule of schema validity graphql-js reports that does not concern ' +
+      'the documents (an implementation\'s field deprecated where the interface\'s is not) is a note of tactiql check, not an ' +
       'error. A field whose type the schema files do not define, or that returns a union with no member types, has no value ' +
       'the generated module could type, so the compiler does not start; the error names each such type and field, at its ' +
       'place in the schema file. A schema cut by hand, or two files of which one was left out of the config\'s schema, does this.',
@@ -4221,12 +4221,12 @@ const entries = {
       },
     ],
   },
-  NOGQL2007: {
+  TACTIQL2007: {
     title: "A read of an interface's field that a type implementing it does not have",
     rule: 'Read it where the value is narrowed to a type that has it',
     explanation:
       'The schema says a type implements an interface but leaves out one of the interface\'s fields (graphql-js calls such a ' +
-      'schema invalid; NoGQL compiles against it as it is and says so in a note of nogql check). A query can still select the ' +
+      'schema invalid; TactiQL compiles against it as it is and says so in a note of tactiql check). A query can still select the ' +
       'field on the interface, but the server\'s answer for that type has no value for it. The generated types say the same: ' +
       'the field is not on that type. Narrow the value by __typename to the types that have the field, and read it there.',
     recipes: [
@@ -4264,7 +4264,7 @@ export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'rela
 /** Whether a code has one recipe, so its call sites need not choose. */
 type Single<C extends Code> = Entries[C]['recipes'] extends readonly [Recipe] ? true : false;
 
-/** Lowercase code, so `nogql explain nogql1001` works too. */
+/** Lowercase code, so `tactiql explain tactiql1001` works too. */
 export function infoOf(code: string): CodeInfo | undefined {
   return registry[code.toUpperCase()];
 }
@@ -4305,7 +4305,7 @@ export function enrich(diagnostic: Diagnostic): Diagnostic {
   if (!info) return diagnostic;
   diagnostic.title ??= info.title;
   const recipe = recipeOf(diagnostic);
-  if (diagnostic.recipe !== undefined && !recipe) throw new Error(`nogql: ${diagnostic.code} has no recipe "${diagnostic.recipe}"`);
+  if (diagnostic.recipe !== undefined && !recipe) throw new Error(`tactiql: ${diagnostic.code} has no recipe "${diagnostic.recipe}"`);
   if (recipe) diagnostic.recipe = recipe.id;
   diagnostic.help ??= recipe ? formatRecipe(recipe) : formatRecipes(info);
   return diagnostic;
@@ -4383,7 +4383,7 @@ export function formatDiagnostic(diagnostic: Diagnostic, options: string | Forma
   return lines.join('\n');
 }
 
-/** The registry entry for a code, as `nogql explain` prints it. */
+/** The registry entry for a code, as `tactiql explain` prints it. */
 export function formatExplanation(code: string): string | undefined {
   const info = infoOf(code);
   if (!info) return undefined;

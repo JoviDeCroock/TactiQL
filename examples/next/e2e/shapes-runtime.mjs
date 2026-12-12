@@ -3,7 +3,7 @@
 // Usage: node e2e/shapes-runtime.mjs <phase: main|proxy|edge|c77> [port]; the proxy (c20), instrumentation
 // (c21, it stops the server from serving) and c77 (a compile error Next.js reports on every route) run apart.
 // Writes the shapes into examples/.shapes (a copy of examples/next with serverComponents off,
-// so no NOGQL1185 stops a module from compiling), requests each route, invokes the actions,
+// so no TACTIQL1185 stops a module from compiling), requests each route, invokes the actions,
 // and prints one JSON line per request: whether the runtime's guard error was logged.
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ mkdirSync(dir, { recursive: true });
 for (const entry of ['next.config.ts', 'package.json', 'schema.graphql', 'tsconfig.json', 'next-env.d.ts', 'src', 'node_modules']) {
   cpSync(join(example, entry), join(dir, entry), { recursive: true, verbatimSymlinks: true });
 }
-writeFileSync(join(dir, 'nogql.config.ts'), readFileSync(join(example, 'nogql.config.ts'), 'utf8').replace('serverComponents: true', 'serverComponents: false'));
+writeFileSync(join(dir, 'tactiql.config.ts'), readFileSync(join(example, 'tactiql.config.ts'), 'utf8').replace('serverComponents: true', 'serverComponents: false'));
 for (const entry of readdirSync(join(dir, 'src', 'app'))) if (entry !== 'layout.tsx' && entry !== 'graphql') rmSync(join(dir, 'src', 'app', entry), { recursive: true, force: true });
 
 const own = { c20: 'proxy', c21: 'edge', c77: 'c77' };

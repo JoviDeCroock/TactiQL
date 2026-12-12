@@ -15,7 +15,7 @@ export function CountryCard({ code }: { code: string }) {
   return <h1>{country.name}</h1>;
 }`;
 
-export const config = `import { defineConfig } from '@nogql/compiler';
+export const config = `import { defineConfig } from '@tactiql/compiler';
 
 export default defineConfig({
   schema: 'schema.graphql',
@@ -23,14 +23,14 @@ export default defineConfig({
   tsconfig: 'tsconfig.app.json',
 });`;
 
-export const vite = `import nogql from '@nogql/vite-plugin';
+export const vite = `import tactiql from '@tactiql/vite-plugin';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-export default defineConfig({ plugins: [nogql(), react()] });`;
+export default defineConfig({ plugins: [tactiql(), react()] });`;
 
 export const main = `import { Client, cacheExchange, fetchExchange } from '@urql/core';
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { CountryCard } from './CountryCard';
 import { QueryRoot } from './QueryRoot';
@@ -46,7 +46,7 @@ createRoot(document.getElementById('root')!).render(
   </Provider>,
 );`;
 
-export const countryTest = `import { Provider } from '@nogql/runtime/react';
+export const countryTest = `import { Provider } from '@tactiql/runtime/react';
 import { prerender } from 'react-dom/static';
 import { expect, it } from 'vitest';
 import { CountryCard } from './CountryCard';

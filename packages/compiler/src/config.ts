@@ -18,7 +18,7 @@ export interface PersistedConfig {
   stripDocuments?: boolean | 'production';
 }
 
-export interface NogqlConfig {
+export interface TactiqlConfig {
   /** Project root. Defaults to the directory of the config file. */
   root?: string;
   /** GraphQL SDL file(s) describing the schema. */
@@ -29,7 +29,7 @@ export interface NogqlConfig {
   tsconfig?: string;
   /** Type checker to run on. Defaults to `typescript`, falling back to `tsrs`. */
   backend?: BackendName;
-  /** Module providing `startQuery` at runtime. Defaults to `@nogql/runtime/react`. */
+  /** Module providing `startQuery` at runtime. Defaults to `@tactiql/runtime/react`. */
   runtime?: string;
   /** TypeScript types for custom scalars. */
   scalars?: Record<string, string>;
@@ -66,16 +66,16 @@ export interface NogqlConfig {
   /**
    * Queries as signals: `connect(client)` also returns `live(definition, arg)`, the
    * definition's result as `@preact/signals` signals. Takes `connect` from
-   * `@nogql/runtime/signals`, which needs `@preact/signals-core` (installed with
+   * `@tactiql/runtime/signals`, which needs `@preact/signals-core` (installed with
    * `@preact/signals` or `@preact/signals-react`). Off by default.
    */
   signals?: boolean;
   /**
    * React Server Components (the Next.js app router): modules are server components unless
    * a `'use client'` module imports them. A hook (`startQuery()` and the rest) in a server
-   * module is an error (NOGQL1185), a module-level `connect()` there a warning (NOGQL1186),
+   * module is an error (TACTIQL1185), a module-level `connect()` there a warning (TACTIQL1186),
    * and development builds check what client components read of props a server component
-   * passed. Off by default; `@nogql/next` does not turn it on for you.
+   * passed. Off by default; `@tactiql/next` does not turn it on for you.
    *
    * What the server runs starts at the files the framework runs: in a Next.js project, its
    * route files by their place (`app/.../page.tsx`, `route.ts`, `proxy.ts`, ...), with the
@@ -100,18 +100,18 @@ export interface NogqlConfig {
   /**
    * Which modules are tests (globs, relative to the root). A test reads what the app fetches
    * and nothing more: a read of the app's data in a test adds no field to the app's operation
-   * (a field the app does not fetch is NOGQL1320), and an operation only tests start is left
+   * (a field the app does not fetch is TACTIQL1320), and an operation only tests start is left
    * out of the persisted manifest and of `graphql.cache.ts`. Default: `TEST_GLOBS`; `[]`: no
    * module is a test (every read adds to its operation, as before).
    */
   tests?: string[];
   /**
-   * The operations snapshot (`nogql.operations.graphql`): every request the app sends, field
+   * The operations snapshot (`tactiql.operations.graphql`): every request the app sends, field
    * by field, with where each field is read and how many times it is fetched, so a pull
-   * request's diff shows what a change costs (`nogql diff` says it in words). `nogql codegen`
-   * and the dev plugins keep it current; `nogql check` fails when it is stale. A path: the
+   * request's diff shows what a change costs (`tactiql diff` says it in words). `tactiql codegen`
+   * and the dev plugins keep it current; `tactiql check` fails when it is stale. A path: the
    * file (relative to the root). `false`: none. Not set: kept when the file exists
-   * (`nogql codegen --snapshot` writes it the first time).
+   * (`tactiql codegen --snapshot` writes it the first time).
    */
   snapshot?: boolean | string;
   /**
@@ -120,9 +120,9 @@ export interface NogqlConfig {
    */
   later?: 'defer';
   /**
-   * Diagnostics to leave out, by code: `{ NOGQL1342: 'off' }`. Only notes and warnings can be
+   * Diagnostics to leave out, by code: `{ TACTIQL1342: 'off' }`. Only notes and warnings can be
    * turned off (an error means the code does not do what it reads as). For one place, write
-   * `// nogql-ignore NOGQL1342` (in JSX, `{/* nogql-ignore NOGQL1342 *\/}`) on the line before it.
+   * `// tactiql-ignore TACTIQL1342` (in JSX, `{/* tactiql-ignore TACTIQL1342 *\/}`) on the line before it.
    */
   diagnostics?: Record<string, 'off'>;
 }
@@ -133,7 +133,7 @@ export interface NogqlConfig {
  * folders (at its root: `src/app/e2e/` is a route of the app), stories.
  */
 /** The operations snapshot's file name when the config does not name one. */
-export const SNAPSHOT_FILE = 'nogql.operations.graphql';
+export const SNAPSHOT_FILE = 'tactiql.operations.graphql';
 
 export const TEST_GLOBS: readonly string[] = [
   '**/*.{test,spec}.*',
@@ -174,29 +174,29 @@ export interface ResolvedConfig {
   configFiles: readonly string[];
   /** Undefined: when the project's package depends on Graphcache. */
   graphcache: boolean | 'schema' | undefined;
-  /** Globs (relative to the root) of the modules that are tests (see `NogqlConfig.tests`). */
+  /** Globs (relative to the root) of the modules that are tests (see `TactiqlConfig.tests`). */
   tests: readonly string[];
   /**
    * The operations snapshot's file, and whether the config asks for it (`true` or a path);
    * undefined with `snapshot: false`. Not asked for: kept only when the file exists.
    */
   snapshot: { file: string; explicit: boolean } | undefined;
-  /** `'defer'`: `@defer` counts as declared (see `NogqlConfig.later`). */
+  /** `'defer'`: `@defer` counts as declared (see `TactiqlConfig.later`). */
   later: 'defer' | undefined;
-  /** The notes and warnings left out, by code (see `NogqlConfig.diagnostics`). */
+  /** The notes and warnings left out, by code (see `TactiqlConfig.diagnostics`). */
   off: ReadonlySet<string>;
   /** The file loadConfig read the config from. */
   configFile?: string | undefined;
 }
 
 /**
- * The entries of `@nogql/runtime` the generated schema module can import from (they
+ * The entries of `@tactiql/runtime` the generated schema module can import from (they
  * export `startQuery` and the rest), with what each is for.
  */
 export const RUNTIME_ENTRIES: Readonly<Record<string, string>> = {
-  '@nogql/runtime/react': 'React; the default',
-  '@nogql/runtime/preact': 'Preact',
-  '@nogql/runtime': 'no view library: definitions and connect(), for Workers and scripts',
+  '@tactiql/runtime/react': 'React; the default',
+  '@tactiql/runtime/preact': 'Preact',
+  '@tactiql/runtime': 'no view library: definitions and connect(), for Workers and scripts',
 };
 
 /** What to tell someone whose `runtime` setting does not provide what the generated module imports. */
@@ -205,15 +205,15 @@ export function runtimeHelp(): string {
   return `Set "runtime" to ${entries}, or to a module of your own that exports the same functions and types.`;
 }
 
-export function defineConfig(config: NogqlConfig): NogqlConfig {
+export function defineConfig(config: TactiqlConfig): TactiqlConfig {
   return config;
 }
 
 /**
- * `next`: the options of the Next.js config, from `withNogql()` or `next.config.*` (see
+ * `next`: the options of the Next.js config, from `withTactiql()` or `next.config.*` (see
  * `loadConfig`); Next.js's defaults in a Next.js project without them.
  */
-export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), next?: NextOptions): ResolvedConfig {
+export function resolveConfig(config: TactiqlConfig, cwd: string = process.cwd(), next?: NextOptions): ResolvedConfig {
   const root = resolve(cwd, config.root ?? '.');
   const abs = (path: string) => (isAbsolute(path) ? path : resolve(root, path));
   const persisted = config.persisted === true ? {} : config.persisted || undefined;
@@ -221,13 +221,13 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
   const output = abs(config.output ?? 'src/graphql.ts');
   // The output is overwritten on every run; make sure that can only hit a generated module.
   if (schema.includes(output) || !/\.[cm]?tsx?$/.test(output)) {
-    throw new Error(`nogql: "output" must be a TypeScript file of its own, but is ${output}. It is where the generated schema module is written.`);
+    throw new Error(`tactiql: "output" must be a TypeScript file of its own, but is ${output}. It is where the generated schema module is written.`);
   }
-  const runtime = config.runtime ?? '@nogql/runtime/react';
+  const runtime = config.runtime ?? '@tactiql/runtime/react';
   // A misspelt entry of the runtime package: the generated module would import names that
   // do not exist, and only the type checker would say so.
-  if (runtime.startsWith('@nogql/runtime/') && !RUNTIME_ENTRIES[runtime]) {
-    throw new Error(`nogql: "runtime" is "${runtime}", which is not an entry of @nogql/runtime. ${runtimeHelp()}`);
+  if (runtime.startsWith('@tactiql/runtime/') && !RUNTIME_ENTRIES[runtime]) {
+    throw new Error(`tactiql: "runtime" is "${runtime}", which is not an entry of @tactiql/runtime. ${runtimeHelp()}`);
   }
   return {
     root,
@@ -265,12 +265,12 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
 function keysOf(keys: unknown): Readonly<Record<string, readonly string[] | null>> {
   if (keys === undefined) return {};
   if (typeof keys !== 'object' || keys === null || Array.isArray(keys)) {
-    throw new Error(`nogql: "keys" is ${JSON.stringify(keys)}. It names types with their key fields, or null for none: keys: { Repository: ['nameWithOwner'], Money: null }.`);
+    throw new Error(`tactiql: "keys" is ${JSON.stringify(keys)}. It names types with their key fields, or null for none: keys: { Repository: ['nameWithOwner'], Money: null }.`);
   }
   for (const [type, fields] of Object.entries(keys)) {
     if (fields === null) continue;
     if (!Array.isArray(fields) || !fields.length || fields.some((field) => typeof field !== 'string')) {
-      throw new Error(`nogql: "keys" gives ${type} ${JSON.stringify(fields)}. Give a type its key fields, keys: { ${type}: ['id'] }, or null when it has none: keys: { ${type}: null }.`);
+      throw new Error(`tactiql: "keys" gives ${type} ${JSON.stringify(fields)}. Give a type its key fields, keys: { ${type}: ['id'] }, or null when it has none: keys: { ${type}: null }.`);
     }
   }
   return keys as Record<string, readonly string[] | null>;
@@ -278,15 +278,15 @@ function keysOf(keys: unknown): Readonly<Record<string, readonly string[] | null
 
 function laterOf(later: unknown): 'defer' | undefined {
   if (later === undefined || later === 'defer') return later;
-  throw new Error(`nogql: "later" is ${JSON.stringify(later)}. The only setting is 'defer' (the server answers @defer although its SDL does not declare it): later: 'defer'.`);
+  throw new Error(`tactiql: "later" is ${JSON.stringify(later)}. The only setting is 'defer' (the server answers @defer although its SDL does not declare it): later: 'defer'.`);
 }
 
 /** The codes `diagnostics` turns off; a value other than `'off'`, or a key that is not a code, is a config error. */
-function offCodes(diagnostics: NogqlConfig['diagnostics']): ReadonlySet<string> {
+function offCodes(diagnostics: TactiqlConfig['diagnostics']): ReadonlySet<string> {
   const off = new Set<string>();
   for (const [code, value] of Object.entries(diagnostics ?? {})) {
-    if (!/^NOGQL\d{4}$/.test(code)) throw new Error(`nogql: "diagnostics" has "${code}", which is not a code. Name one as nogql prints it: { NOGQL1342: 'off' }.`);
-    if (value !== 'off') throw new Error(`nogql: "diagnostics" sets ${code} to ${JSON.stringify(value)}. The only setting is 'off': { ${code}: 'off' }.`);
+    if (!/^TACTIQL\d{4}$/.test(code)) throw new Error(`tactiql: "diagnostics" has "${code}", which is not a code. Name one as tactiql prints it: { TACTIQL1342: 'off' }.`);
+    if (value !== 'off') throw new Error(`tactiql: "diagnostics" sets ${code} to ${JSON.stringify(value)}. The only setting is 'off': { ${code}: 'off' }.`);
     off.add(code);
   }
   return off;
@@ -303,19 +303,19 @@ export function isTestModule(config: Pick<ResolvedConfig, 'root' | 'tests'>, fil
   return config.tests.some((glob) => matchesGlob(path, glob));
 }
 
-const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
+const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 
 /**
  * The config of the project in `cwd`. With `serverComponents` in a Next.js project, and no
- * `next` options handed over (as `withNogql()` does), its `next.config.*` is loaded for them:
- * `nogql check` sees the routes where the build does.
+ * `next` options handed over (as `withTactiql()` does), its `next.config.*` is loaded for them:
+ * `tactiql check` sees the routes where the build does.
  */
 export async function loadConfig(cwd: string = process.cwd(), file?: string, next?: NextOptions): Promise<ResolvedConfig> {
   const path = findConfigFile(cwd, file);
   if (!path || !existsSync(path)) {
-    throw new Error(`nogql: no config found in ${cwd}. Create a nogql.config.ts that exports { schema: "schema.graphql" }.`);
+    throw new Error(`tactiql: no config found in ${cwd}. Create a tactiql.config.ts that exports { schema: "schema.graphql" }.`);
   }
-  let config: NogqlConfig;
+  let config: TactiqlConfig;
   if (path.endsWith('.json')) {
     config = JSON.parse(readFileSync(path, 'utf8'));
   } else {
@@ -328,7 +328,7 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
       next = await loadNextOptions(root);
     } catch (error) {
       // Next.js's defaults are right for most projects: say what was not read, and go on.
-      console.warn(`nogql: could not load the Next.js config of ${root} (${(error as Error).message}); routes are looked for with Next.js's defaults (distDir ".next", pageExtensions tsx, ts, jsx, js).`);
+      console.warn(`tactiql: could not load the Next.js config of ${root} (${(error as Error).message}); routes are looked for with Next.js's defaults (distDir ".next", pageExtensions tsx, ts, jsx, js).`);
     }
   }
   return { ...resolveConfig(config, dirname(path), next), configFile: path, configFiles: configModules(path) };
@@ -341,12 +341,12 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
  * a dev server to show while it keeps the last config that loaded (`previous`).
  */
 export function reloadConfig(file: string, options: { next?: NextOptions; previous?: ResolvedConfig } = {}): ResolvedConfig {
-  let config: NogqlConfig;
+  let config: TactiqlConfig;
   if (file.endsWith('.json')) {
     try {
       config = JSON.parse(readFileSync(file, 'utf8'));
     } catch (error) {
-      throw new Error(`nogql: the config ${file} could not be loaded: ${(error as Error).message}`);
+      throw new Error(`tactiql: the config ${file} could not be loaded: ${(error as Error).message}`);
     }
   } else {
     const script = `const m = await import(${JSON.stringify(pathToFileURL(file).href)}); process.stdout.write(JSON.stringify(m.default ?? m));`;
@@ -361,11 +361,11 @@ export function reloadConfig(file: string, options: { next?: NextOptions; previo
       // Node prints the source line and a caret first: the error is the first line that names one.
       const lines = output.split('\n');
       const message = lines.find((line) => /^\w*Error\b|^\w+: /.test(line)) ?? lines[0];
-      throw new Error(`nogql: the config ${file} could not be loaded: ${message}`);
+      throw new Error(`tactiql: the config ${file} could not be loaded: ${message}`);
     }
   }
   const resolved = resolveConfig(config, dirname(file), options.next);
-  // Without the Next.js options handed over (`withNogql()`), the routes were found with
+  // Without the Next.js options handed over (`withTactiql()`), the routes were found with
   // those of `next.config.*`, which this process does not load again: they stay.
   const next = !options.next && resolved.next && options.previous?.next ? options.previous.next : resolved.next;
   return { ...resolved, next, configFile: file, configFiles: configModules(file) };
@@ -399,7 +399,7 @@ function configModules(file: string): string[] {
 }
 
 /** The config file of a project: the one it was loaded from, else the first of the names loadConfig looks for in its root. */
-/** The config file of the project in `cwd` (`file`, resolved, else the first of nogql.config.* there), before it is loaded. */
+/** The config file of the project in `cwd` (`file`, resolved, else the first of tactiql.config.* there), before it is loaded. */
 export function findConfigFile(cwd: string, file?: string): string | undefined {
   return file ? resolve(cwd, file) : CONFIG_FILES.map((name) => resolve(cwd, name)).find((candidate) => existsSync(candidate));
 }
@@ -409,7 +409,7 @@ export function configFileOf(config: ResolvedConfig): string | undefined {
 }
 
 /**
- * `signals: true` written into a config file (NOGQL1147). In JSON, the edit is checked by
+ * `signals: true` written into a config file (TACTIQL1147). In JSON, the edit is checked by
  * parsing the result: the same object, with signals true. In a module, only the object
  * literal `export default` or `export default defineConfig(...)` is given, with no spread
  * (one could set signals after it) and no other mention of signals than `signals: false`;

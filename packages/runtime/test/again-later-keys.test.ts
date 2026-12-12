@@ -8,7 +8,7 @@
  * - on Graphcache with custom `keyFields` and the generated `graphql.cache.ts`: a `Todo` keyed by
  *   `slug` alone (no `id`, no `node`: asked again by `todoBySlug`, `refetch: { Todo: 'todoBySlug' }`).
  *   Each row is asked once, by its slug, and a mutation whose result is the todo updates the
- *   row's own query in place, without a request: Graphcache keys it as nogql does.
+ *   row's own query in place, without a request: Graphcache keys it as tactiql does.
  */
 import { rmSync } from 'node:fs';
 import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/core';

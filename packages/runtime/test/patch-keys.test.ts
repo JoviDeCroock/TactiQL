@@ -2,11 +2,11 @@
  * `patch` of types keyed by something else than `id` (QA9's untried list): the compiler's
  * fixture `patch-keys`, compiled with tsrs under `keyFields: ['id', 'code']` (an Account is
  * keyed by its code alone, a Ledger by its id and code together), run with React on urql's
- * document cache and on Graphcache with the `keys` nogql generates (`graphql.cache.ts`), each
+ * document cache and on Graphcache with the `keys` tactiql generates (`graphql.cache.ts`), each
  * with and without `afterCacheExchange()`. Both mutations answer `Boolean!`: the patch alone
  * says what changed. The patch shows in the list, in the query by key and in the ledger while
  * the mutation is on its way, stays once it succeeds and goes once it fails. A patch without
- * the key field is refused when compiled (NOGQL1071), and print says which queries it asks.
+ * the key field is refused when compiled (TACTIQL1071), and print says which queries it asks.
  */
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -50,7 +50,7 @@ async function compile(out: string) {
     for (const file of ['graphql.ts', 'Accounts.tsx']) {
       const path = join(root, 'src', file);
       const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-      const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+      const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
     }
     writeFileSync(join(out, 'graphql.cache.ts'), generateGraphcacheModule(SchemaModel.fromSDL(sdl), { keyFields, schema: false }));
@@ -148,7 +148,7 @@ async function run(exchanges: Exchange[], call: 'rename' | 'bump', fails: boolea
 describe('a patch of types keyed by keyFields other than id', () => {
   it('compiles; a patch without the key field is refused; print says which queries it asks', () => {
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-    expect(errors.map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}`)).toEqual(['Unkeyed.tsx NOGQL1071']);
+    expect(errors.map((diagnostic) => `${diagnostic.file.split('/').pop()} ${diagnostic.code}`)).toEqual(['Unkeyed.tsx TACTIQL1071']);
     expect(errors[0]!.message).toContain('has no code');
     const queries = operations.filter((operation) => operation.kind === 'query');
     const rename = operations.find((operation) => operation.name === 'Accounts_rename_renameMutation') as LinkedOperation;

@@ -160,7 +160,7 @@ export function againScenarios(view: View, bindings: AgainBindings): void {
     server.gone.add('t2');
     render(server.client(), h(List, null));
     await until(() => expect(view.text()).toBe(
-      'error: nogql: Todo id "t2" is not there any more: again_DetailsQuery asked for it again by its key and the server answered null.;'));
+      'error: tactiql: Todo id "t2" is not there any more: again_DetailsQuery asked for it again by its key and the server answered null.;'));
   });
 
   describe('while the todo is an insert not on the server yet (its key from temporaryId())', () => {

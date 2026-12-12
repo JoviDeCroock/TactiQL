@@ -1,7 +1,7 @@
 import type { Todo } from '../graphql';
 
 // Registries another module (registryItemPlugin.ts) changes through an item, a loop, a callback, a copy
-// or an object holding them: each read with data is NOGQL1055 naming where.
+// or an object holding them: each read with data is TACTIQL1055 naming where.
 export interface ItemColumn {
   title: string;
   cell: (todo: Todo) => unknown;

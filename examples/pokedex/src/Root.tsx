@@ -1,4 +1,4 @@
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { useState, type ReactNode } from 'react';
 import { createClient } from './client';
 import { QueryBoundary } from './graphql';

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer, createServerModuleRunner, type Plugin, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogql from '../src/index.ts';
+import tactiql from '../src/index.ts';
 import { projectFiles, unwatched, viteWatch, watched } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -40,7 +40,7 @@ async function serve(root: string, warnings?: string[], plugins: Plugin[] = []):
     logLevel: 'silent',
     ...(warnings ? { customLogger: { info: quiet, warn: (message: string) => void warnings.push(message), warnOnce: (message: string) => void warnings.push(message), error: quiet, clearScreen: quiet, hasErrorLogged: () => false, hasWarned: false } } : {}),
     appType: 'custom',
-    plugins: [nogql(), ...plugins],
+    plugins: [tactiql(), ...plugins],
     // Polling (see watching.ts): what the watcher reports does not wait on the machine's file events.
     server: { middlewareMode: true, ws: false, watch: viteWatch },
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -83,10 +83,10 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     const warnings: string[] = [];
     const server = await serve(root, warnings);
     const code = async () => (await server.transformRequest('/src/guarded.ts'))!.code;
-    const notes = () => warnings.filter((warning) => warning.includes('NOGQL1342'));
+    const notes = () => warnings.filter((warning) => warning.includes('TACTIQL1342'));
     try {
       expect(await code()).toContain('"one"');
-      expect(notes()).toEqual([expect.stringContaining(`NOGQL1342: "user.handle === 'ada'" is query data`)]);
+      expect(notes()).toEqual([expect.stringContaining(`TACTIQL1342: "user.handle === 'ada'" is query data`)]);
       // Saved again with the guard still there: compiled again, not printed again.
       writeFileSync(join(root, 'src', 'guarded.ts'), guarded('two'));
       expect(await until(code, '"two"')).toContain('"two"');
@@ -137,7 +137,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
 
   it('a live query: a reader edited in another module changes its document, and the module as loaded again asks for the new field', async () => {
     const root = project('signals');
-    writeFileSync(join(root, 'nogql.config.ts'), "export default { schema: 'schema.graphql', runtime: '@nogql/runtime', signals: true };\n");
+    writeFileSync(join(root, 'tactiql.config.ts'), "export default { schema: 'schema.graphql', runtime: '@tactiql/runtime', signals: true };\n");
     writeFileSync(join(root, 'src', 'live.ts'), [
       "import { connect } from './graphql';",
       "import { viewer } from './queries';",
@@ -183,7 +183,7 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
 
   it('a hot update of a module disposes its live queries; the module that reads them runs again with the new ones', async () => {
     const root = project('hot');
-    writeFileSync(join(root, 'nogql.config.ts'), "export default { schema: 'schema.graphql', runtime: '@nogql/runtime', signals: true };\n");
+    writeFileSync(join(root, 'tactiql.config.ts'), "export default { schema: 'schema.graphql', runtime: '@tactiql/runtime', signals: true };\n");
     writeFileSync(join(root, 'src', 'live.ts'), [
       "import { connect } from './graphql';",
       "import { viewer } from './queries';",
@@ -209,8 +209,8 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     try {
       // What the dev server serves: the module disposes its live query when it is replaced.
       const served = (await server.transformRequest('/src/live.ts'))!.code;
-      expect(served).toMatch(/import\.meta\.hot\.data\.nogqlLive = \[current\]/);
-      expect((await server.transformRequest('/src/shown.ts'))!.code).not.toContain('nogqlLive');
+      expect(served).toMatch(/import\.meta\.hot\.data\.tactiqlLive = \[current\]/);
+      expect((await server.transformRequest('/src/shown.ts'))!.code).not.toContain('tactiqlLive');
 
       const live = async () => ((await runner.import('/src/live.ts')) as { current: Live }).current;
       const shown = (await runner.import('/src/shown.ts')) as { read(): unknown };
@@ -258,10 +258,10 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     }
   });
 
-  it('reloads a module whose import resolved nowhere (NOGQL1160) when the file it imports is created, and its document has the field', async () => {
+  it('reloads a module whose import resolved nowhere (TACTIQL1160) when the file it imports is created, and its document has the field', async () => {
     // The import of ./contactLine names no file: the callee is typed any, handed the user, and what it reads is lost
-    // (NOGQL1160). Creating the file is a change of no file the module imported, and Vite reloads only the modules that
-    // failed in its own resolution then (the nogql error came first): the compiler lists where the file could appear.
+    // (TACTIQL1160). Creating the file is a change of no file the module imported, and Vite reloads only the modules that
+    // failed in its own resolution then (the tactiql error came first): the compiler lists where the file could appear.
     const root = project('appears');
     const reloaded: string[] = [];
     let created = false;
@@ -293,14 +293,14 @@ describe('vite dev server', { timeout: compileLimit(5) }, () => {
     };
     try {
       const before = await transformed();
-      expect(before).toContain('NOGQL1160');
+      expect(before).toContain('TACTIQL1160');
       expect(before).toContain("the module './contactLine' it is imported from does not resolve");
       writeFileSync(join(root, 'src', 'contactLine.ts'), "import type { User } from './graphql';\nexport const contactLine = (user: User) => `@${user.handle}`;\n");
       created = true;
       for (const started = Date.now(); !reloaded.includes('src/later.ts') && Date.now() - started < 60_000;) await new Promise((resolve) => setTimeout(resolve, 50));
       expect(reloaded).toContain('src/later.ts');
       const after = await transformed();
-      expect(after).not.toContain('NOGQL1160');
+      expect(after).not.toContain('TACTIQL1160');
       expect(/"document":\s*"((?:[^"\\]|\\.)*)"/.exec(after)?.[1]).toContain('handle');
     } finally {
       await server.close();

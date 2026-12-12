@@ -1,5 +1,5 @@
 /**
- * The operations snapshot and `nogql diff`: each kind of change as a pair of projects (the
+ * The operations snapshot and `tactiql diff`: each kind of change as a pair of projects (the
  * base, and the base with one edit), on both backends, in the three formats; the snapshot
  * file is the same whatever order the modules come in and after a rebuild, one read added is
  * one line added (with the line above it that says where it is read), and the file names
@@ -33,7 +33,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
-/** Inside the package, so that the generated module resolves `@nogql/runtime` and reads are typed. */
+/** Inside the package, so that the generated module resolves `@tactiql/runtime` and reads are typed. */
 const scratch = join(here, '.scratch');
 const outputs = join(here, '__snapshots__', 'diff');
 const BASE: DiffBase = { ref: 'origin/main', commit: '0123456789abcdef', mergeBase: true };
@@ -246,7 +246,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
   const run = async (each: Case, reversed: boolean) => {
     const before = project(reversed ? each.edit : {});
     const after = project(reversed ? {} : each.edit);
-    // As nogql diff reads them: the base's file as git show gives it, the working tree compiled (with its lines).
+    // As tactiql diff reads them: the base's file as git show gives it, the working tree compiled (with its lines).
     const diff = diffSnapshots(parseSnapshot(renderSnapshot(before)), after);
     // The same changes as between the two files; only where they are told differs (lines, not places).
     const placeless = (each: typeof diff) => each.operations.map(({ at, ...operation }) => ({
@@ -329,7 +329,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
     expect(queries.replace(/\s+/g, ' ')).toContain(LIST_ITEM_COST);
   });
 
-  it("nogql agents costs shows the diff of the guide's list cost and of a mutation's response as they are printed", () => {
+  it("tactiql agents costs shows the diff of the guide's list cost and of a mutation's response as they are printed", () => {
     const topic = readFileSync(join(here, '..', '..', 'cli', 'topics', 'costs.md'), 'utf8');
     expect(topic).toContain(readFileSync(join(outputs, 'list-field-find.txt'), 'utf8'));
     const shared = readFileSync(join(outputs, 'shared.txt'), 'utf8');
@@ -435,7 +435,7 @@ export function Details({ todo }: { todo: Todo | undefined }) {
     project({});
   });
 
-  it('a guard the query cannot keep is said where the field is: why every row pays, in the NOGQL1342 note\'s words', async () => {
+  it('a guard the query cannot keep is said where the field is: why every row pays, in the TACTIQL1342 note\'s words', async () => {
     const sidebar = (state: 'before' | 'after') => ({
       'Sidebar.tsx': `import { startQuery } from './graphql';
 
@@ -459,7 +459,7 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
       '    #@ read at src/Sidebar.tsx › Sidebar · fetched whatever "open" says (declared after startQuery()) in src/Sidebar.tsx › Sidebar\n    avatar(size: 24)\n',
     );
     // The note says the same guard, with the same reason.
-    const notes = compiler.notes(compiler.check().operations).filter((diagnostic) => diagnostic.code === 'NOGQL1342');
+    const notes = compiler.notes(compiler.check().operations).filter((diagnostic) => diagnostic.code === 'TACTIQL1342');
     expect(notes.map((note) => note.message)).toEqual([expect.stringContaining('"open" is declared at line 5, after startQuery(), so the query cannot keep it as a condition')]);
     const diff = diffSnapshots(parseSnapshot(renderSnapshot(kept)), dropped);
     expect(diff.operations[0]!.changes).toEqual([expect.objectContaining({
@@ -498,11 +498,11 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     // A subscription no edit touches: its event lists where queries read the fields it selects for them (`for other queries`), which edits elsewhere move.
     writeFileSync(join(dev, 'src', 'Latest.tsx'), LATEST);
     for (const name of ['Comments.tsx', 'List.test.tsx']) rmSync(join(dev, 'src', name), { force: true });
-    rmSync(join(dev, 'nogql.operations.graphql'), { force: true });
+    rmSync(join(dev, 'tactiql.operations.graphql'), { force: true });
     const session = new BuildSession({ config: { root: dev, schema: 'schema.graphql', backend, snapshot: true } });
     await session.start(dev, { serve: true, production: false });
     try {
-      const file = join(dev, 'nogql.operations.graphql');
+      const file = join(dev, 'tactiql.operations.graphql');
       const whole = () => renderSnapshot(snapshotOf(session.compiler!, session.compiler!.check().operations));
       const handOut = (files: readonly string[]) => {
         for (const each of files) if (existsSync(each)) session.transform(each, readFileSync(each, 'utf8'));
@@ -581,7 +581,7 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
 });
 
 describe("a mutation call's patch in the snapshot", () => {
-  // The optimistic values' fixtures: patch beside any mutation (`nogql print <mutation>` lists the same queries).
+  // The optimistic values' fixtures: patch beside any mutation (`tactiql print <mutation>` lists the same queries).
   const optimistic = join(here, 'fixtures', 'optimistic');
   let compiler: Compiler;
   beforeAll(async () => {

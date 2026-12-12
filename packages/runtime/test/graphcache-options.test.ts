@@ -29,14 +29,14 @@ const SDL = `
 `;
 
 const project = {
-  id: 'p1', name: 'nogql', page: { hasNextPage: false }, usage: { drafts: 3 },
+  id: 'p1', name: 'tactiql', page: { hasNextPage: false }, usage: { drafts: 3 },
   events: [{ __typename: 'Opened', id: 'e1', at: 'now', title: 'It broke' }, { __typename: 'Closed', id: 'e2', at: 'later', reason: 'fixed' }],
   actors: [{ __typename: 'User', id: 'u1', name: 'Ada' }, { __typename: 'Bot', id: 'b1', model: 'x' }],
 };
 const executable = buildSchema(SDL);
 const root = { project: () => project };
 
-// As nogql writes documents: `__typename` everywhere, a type condition per narrowed type.
+// As tactiql writes documents: `__typename` everywhere, a type condition per narrowed type.
 const query = gql`
   query ProjectQuery($id: ID!) {
     project(id: $id) { __typename id name page { __typename hasNextPage } usage { __typename drafts }

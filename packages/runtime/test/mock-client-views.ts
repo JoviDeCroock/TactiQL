@@ -139,14 +139,14 @@ export function mockClientScenarios(view: View, bindings: Bindings): void {
   ];
   describe.each(caches)('%s', (_name, exchanges) => {
     const client = (fixture: MockFixture) => mockClient(fixture, exchanges() ? { exchanges: exchanges()! } : {});
-    const viewer = (more: object = {}) => ({ id: 'u1', name: 'Ada', email: 'ada@example.com', project: ({ id }: { id: string }) => ({ id, name: 'nogql', description: 'A client', ...more }) });
+    const viewer = (more: object = {}) => ({ id: 'u1', name: 'Ada', email: 'ada@example.com', project: ({ id }: { id: string }) => ({ id, name: 'tactiql', description: 'A client', ...more }) });
 
     it('renders what the query selects, and a read of a field the fixture has but the query does not select throws', async () => {
       const fixture = { query: { viewer: viewer() } };
       view.render(app(client(fixture), h(Screen, { id: 'p1' })));
-      await until(() => expect(view.text()).toBe('Ada: nogql'));
+      await until(() => expect(view.text()).toBe('Ada: tactiql'));
       view.render(app(client(fixture), h(Screen, { id: 'p1', read: (data: Record<string, any>) => data.viewer.email })));
-      await until(() => expect(view.text()).toMatch(/^failed: nogql: "email" was read from the data of ProjectScreenQuery/));
+      await until(() => expect(view.text()).toMatch(/^failed: tactiql: "email" was read from the data of ProjectScreenQuery/));
     });
 
     it('shows a failing field as the first load\'s error, or as partial data with errorsOf()', async () => {
@@ -167,7 +167,7 @@ export function mockClientScenarios(view: View, bindings: Bindings): void {
       view.render(app(client(fixture), h(Suspense, { fallback: 'suspended' }, h(Screen, { id: 'p1' }))));
       await until(() => expect(view.text()).toMatch(/loading|suspended/));
       release();
-      await until(() => expect(view.text()).toBe('Ada: nogql'));
+      await until(() => expect(view.text()).toBe('Ada: tactiql'));
     });
 
     it('loads page two from the same field function, and patches a row from a mutation', async () => {

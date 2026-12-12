@@ -1,5 +1,5 @@
 /**
- * Live feeds: `api.live(feedDefinition, arg)` compiled by the nogql compiler on both
+ * Live feeds: `api.live(feedDefinition, arg)` compiled by the tactiql compiler on both
  * backends and run on this runtime against an in-process GraphQL server, with urql's
  * document cache and with Graphcache, as a development build (the development check and
  * guard on) and as a production build. The pages are signals read in effects and in Preact
@@ -49,12 +49,12 @@ const schema = buildSchema(SDL);
 
 /** The project's client: urql over the server below, with the cache exchange the test sets. */
 const CLIENT = `import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-const g = globalThis as unknown as { __nogqlExchange?: Exchange; __nogqlFetch: typeof fetch };
+const g = globalThis as unknown as { __tactiqlExchange?: Exchange; __tactiqlFetch: typeof fetch };
 export const client = new Client({
   url: 'http://localhost/graphql',
-  exchanges: [g.__nogqlExchange ?? cacheExchange, fetchExchange],
+  exchanges: [g.__tactiqlExchange ?? cacheExchange, fetchExchange],
   preferGetMethod: false,
-  fetch: (...args) => g.__nogqlFetch(...args),
+  fetch: (...args) => g.__tactiqlFetch(...args),
 });
 `;
 
@@ -79,7 +79,7 @@ export const feed = api.live(todoFeed, filter);
 export const kept = api.live(todoFeed, filter, { keepPrevious: true });
 `,
   // A test's mockLive() of the feed, as print --fixture writes it: it reads nothing of the feed.
-  'mocked.ts': `import { mock, mockLive } from '@nogql/runtime/testing';
+  'mocked.ts': `import { mock, mockLive } from '@tactiql/runtime/testing';
 import type { TodoConnection } from './graphql';
 import { feed } from './queries';
 
@@ -207,7 +207,7 @@ async function compile(backend: BackendName, verify: boolean): Promise<Built> {
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/preact', signals: true });
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/preact', signals: true });
   const compiler = await Compiler.create(config);
   const diagnostics = compiler.check().diagnostics;
   const code = new Map<string, string>();
@@ -226,16 +226,16 @@ async function fresh(built: Built, verify: boolean, exchange?: 'graphcache') {
   const out = join(scratch, `out-${++builds}`);
   mkdirSync(out, { recursive: true });
   for (const [file, text] of built.code) {
-    const resolved = text.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
+    const resolved = text.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
       `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
     writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
   }
   const api = server();
-  const g = globalThis as unknown as { __nogqlExchange?: unknown; __nogqlFetch: unknown };
-  g.__nogqlExchange = exchange === 'graphcache'
+  const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: unknown };
+  g.__tactiqlExchange = exchange === 'graphcache'
     ? graphcache({ keys: { TodoConnection: () => null, TodoEdge: () => null, PageInfo: () => null } })
     : undefined;
-  g.__nogqlFetch = api.fetch;
+  g.__tactiqlFetch = api.fetch;
   setRuntimeGuard(verify);
   const load = async <T,>(entry: string) => (await import(pathToFileURL(join(out, entry)).href)) as T;
   return { ...api, load };
@@ -272,9 +272,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live feeds, compiled (%s)', 
     [dev, prod] = [await compile(backend, true), await compile(backend, false)];
   }, compileLimit(60));
 
-  it('reports a live feed\'s argument read once, one made in a function, and one handed on (NOGQL1146, 1145, 1148)', () => {
+  it('reports a live feed\'s argument read once, one made in a function, and one handed on (TACTIQL1146, 1145, 1148)', () => {
     expect(dev.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/errors.ts')).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual([
-      '4 NOGQL1146', '6 NOGQL1145', '9 NOGQL1148',
+      '4 TACTIQL1146', '6 TACTIQL1145', '9 TACTIQL1148',
     ]);
   });
 

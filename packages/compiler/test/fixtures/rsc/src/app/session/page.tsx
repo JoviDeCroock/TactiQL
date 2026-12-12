@@ -8,7 +8,7 @@ interface ClientSignal {
 }
 declare const session: ClientSignal;
 
-/** A browser session's api in a module the server runs: NOGQL1186, with what a server does instead. */
+/** A browser session's api in a module the server runs: TACTIQL1186, with what a server does instead. */
 // @ts-ignore: connect(signal) needs signals: true, which this fixture does not set; the check is the same.
 export const api = connect(session);
 

@@ -1,6 +1,6 @@
 import { type User } from '../graphql';
 
-// moduleClassHidden.ts as NOGQL1135 advises: the class exported.
+// moduleClassHidden.ts as TACTIQL1135 advises: the class exported.
 export class Sizes {
   static avatar = 40;
 }

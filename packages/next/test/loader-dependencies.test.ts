@@ -12,10 +12,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-loader-dependencies-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-loader-dependencies-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** Runs the loader on a module as webpack would: the files and directories it was told of. */
@@ -23,7 +23,7 @@ function load(options: LoaderOptions, file: string): Promise<{ files: string[]; 
   const files: string[] = [];
   const directories: string[] = [];
   return new Promise((resolve, reject) => {
-    nogqlLoader.call({
+    tactiqlLoader.call({
       resourcePath: file,
       mode: 'development',
       getOptions: () => options,

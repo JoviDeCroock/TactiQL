@@ -142,8 +142,8 @@ describe('structured cloning of guarded data', () => {
     port1.close();
     port2.close();
 
-    const sender = new BroadcastChannel('nogql-clone-test');
-    const receiver = new BroadcastChannel('nogql-clone-test');
+    const sender = new BroadcastChannel('tactiql-clone-test');
+    const receiver = new BroadcastChannel('tactiql-clone-test');
     const viaChannel = received(receiver);
     sender.postMessage(data.todos);
     expect(await viaChannel).toEqual(raw.todos);

@@ -621,7 +621,7 @@ interface Rule {
   /**
    * Mounted queries of a type the mutation can return that this result's data has none of
    * (`assignee: null`): the cache asks them not, and the request log says why (`the result
-   * names no Member`), as `nogql print` says when they are asked.
+   * names no Member`), as `tactiql print` says when they are asked.
    */
   readonly absent?: ReadonlyMap<number, string> | undefined;
   /** The result the verdicts are of: Graphcache's ask goes by it (see `heldStale`). */
@@ -809,14 +809,14 @@ function storeOf(client: Client): Store {
 }
 
 /**
- * What urql dispatches, for `emptyAnswer`. A mutation the app sends past nogql
+ * What urql dispatches, for `emptyAnswer`. A mutation the app sends past tactiql
  * (`client.mutation`) runs too: Graphcache answers the queries sent meanwhile as it does
- * during one of nogql's. Counted from when urql dispatches it until its results end (after
- * its result, or when the app lets go of it: urql tears no mutation down). nogql's own are
+ * during one of tactiql's. Counted from when urql dispatches it until its results end (after
+ * its result, or when the app lets go of it: urql tears no mutation down). tactiql's own are
  * counted by `start` (their context says so). A query torn down was not sent during one any more.
  */
 function observeOperations(store: Store): void {
-  const raw = (operation: Operation) => operation.kind === 'mutation' && !operation.context.nogqlMutation;
+  const raw = (operation: Operation) => operation.kind === 'mutation' && !operation.context.tactiqlMutation;
   const running = new Map<number, number>();
   pipe(store.client.operations$, subscribe((operation: Operation) => {
     // A request urql lets go of answers nothing any more (it drops the answer): it was sent
@@ -906,14 +906,14 @@ function release(store: Store): void {
 function mark(store: Store, operation: Operation): Operation {
   if (operation.kind !== 'query' || (store.stamping === undefined && !store.tracking)) return operation;
   const context: Record<string, unknown> = {};
-  if (store.stamping !== undefined) context.nogqlStamp = { at: -1, run: store.stamping } satisfies Stamp;
+  if (store.stamping !== undefined) context.tactiqlStamp = { at: -1, run: store.stamping } satisfies Stamp;
   if (store.tracking) {
     // An operation made from a marked one (urql's refetches are) calls the fetch it had first.
-    const before = operation.context.nogqlSent as Sent | undefined;
+    const before = operation.context.tactiqlSent as Sent | undefined;
     const sent: Sent = { at: -1, fetch: before ? before.fetch : operation.context.fetch };
-    context.nogqlSent = sent;
+    context.tactiqlSent = sent;
     // The request's stamp: which request of `pending` an answer delivered with it is (see `answeredBy`).
-    if (context.nogqlStamp) stampOfSent.set(sent, context.nogqlStamp as Stamp);
+    if (context.tactiqlStamp) stampOfSent.set(sent, context.tactiqlStamp as Stamp);
     const key = operation.key;
     context.fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
       sent.at = store.tick;
@@ -977,7 +977,7 @@ function flush(store: Store): void {
     if (relevant.length && relevant.every((claim) => !claim.allow)) {
       // `refetch: false`, or other types named: the cache let go of its result all the same.
       store.dropped.add(operation.key);
-      // The request log lists it under the mutation's `skipped`, in `nogql print`'s words.
+      // The request log lists it under the mutation's `skipped`, in `tactiql print`'s words.
       const option = relevant.length === 1 ? relevant[0]!.option : undefined;
       const name = option ? nameOfDocument(operation.query) : undefined;
       if (option && name) skippedBy(store.client, option.why?.after, name, operation.variables ?? {}, leftAlone(option.refetch));
@@ -2246,14 +2246,14 @@ function checkPromise(store: Store, overlay: Overlay, key: number, data: unknown
     broken.add(inserted);
     if (inserted.event) {
       console.warn(
-        `nogql: an event of ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''}, ` +
+        `tactiql: an event of ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''}, ` +
           `and the server's list ${holding ? `has it at ${index} of ${holding.length}` : 'does not have it'}: the list shows the server's order now. ` +
           'Insert at the end the server adds to (a newest-last list: at: \'end\'), or into a list ordered as the events come.',
       );
       continue;
     }
     console.warn(
-      `nogql: ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''} with refetch: false, ` +
+      `tactiql: ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''} with refetch: false, ` +
         `and the server's list ${holding ? `has it at ${index} of ${holding.length}` : 'does not have it'}. With refetch: false the row stays where ` +
         'insert.at put it until the list is next asked: leave refetch: false out where the server may put it elsewhere (a filter, another order).',
     );
@@ -2646,7 +2646,7 @@ function refetchTypes(store: Store, types: readonly string[], why = currentReaso
   for (const view of [...store.views]) {
     const named = view.typenames?.filter((typename) => types.includes(typename));
     if (!named?.length) continue;
-    // The request log's `cause.rule`: what `nogql print` says of the query.
+    // The request log's `cause.rule`: what `tactiql print` says of the query.
     const tagged = why?.cause ? { ...why, cause: { ...why.cause, types: named, rule: refetchNames(types, named) } } : undefined;
     for (const [key] of view.shown()) {
       // Asked again: the cache holds its result once more.
@@ -2659,10 +2659,10 @@ function refetchTypes(store: Store, types: readonly string[], why = currentReaso
 
 const typesText = (types: readonly string[]) => `[${types.map((type) => `'${type}'`).join(', ')}]`;
 
-/** Why a call's `refetch` asks a query (`refetch: ['Ticket'] names Ticket`), in `nogql print`'s words. */
+/** Why a call's `refetch` asks a query (`refetch: ['Ticket'] names Ticket`), in `tactiql print`'s words. */
 const refetchNames = (types: readonly string[], named: readonly string[]) => `refetch: ${typesText(types)} names ${named.join(', ')}`;
 
-/** Why a call's `refetch` leaves alone a query the cache would have asked, in `nogql print`'s words. */
+/** Why a call's `refetch` leaves alone a query the cache would have asked, in `tactiql print`'s words. */
 const leftAlone = (refetch: false | readonly string[]) =>
   refetch === false ? 'refetch: false' : refetch.length ? `it holds none of the types refetch: ${typesText(refetch)} names` : 'refetch: [] names no type';
 
@@ -2705,8 +2705,8 @@ function activate(store: Store): void {
   // An answer `afterCacheExchange()` drops (an answer to a later request of its key passed
   // already) shows nowhere: its request is not on its way any more, and what it held is reviewed.
   const unheard = onSuperseded(client, (operation) => {
-    const stamp = operation.context.nogqlStamp as Stamp | undefined;
-    const sent = operation.context.nogqlSent as Sent | undefined;
+    const stamp = operation.context.tactiqlStamp as Stamp | undefined;
+    const sent = operation.context.tactiqlSent as Sent | undefined;
     if (sent) unwire(store, operation.key, sent);
     if (stamp?.run !== run || !store.keys.get(operation.key)?.pending.delete(stamp.at)) return;
     queueMicrotask(() => {
@@ -2728,7 +2728,7 @@ function passed(store: Store, run: number, operation: Operation): void {
   // A teardown says nothing: a binding that subscribes again can still get the answer
   // of a request that was in flight.
   if (operation.kind !== 'query') return;
-  const stamp = operation.context.nogqlStamp as Stamp | undefined;
+  const stamp = operation.context.tactiqlStamp as Stamp | undefined;
   const network = NETWORK.has(operation.context.requestPolicy);
   if (stamp?.run === run) {
     // Numbered every time it is sent: urql sends an operation again when it is subscribed to again.
@@ -2776,7 +2776,7 @@ export function received(client: Client, key: number, result: Received): void {
   if (store.patchedAt.size || store.fieldsPatchedAt.size) checkSoon(store);
   if (!store?.overlays.length || result.stale) return;
   const state = keyState(store, key);
-  const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
+  const stamp = result.operation?.context.tactiqlStamp as Stamp | undefined;
   let at = -1;
   const hit = (result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
   if (hit) {
@@ -2798,7 +2798,7 @@ export function received(client: Client, key: number, result: Received): void {
     if (stamp.at < 0) stamp.at = ++store.clock;
     // Graphcache hands out an answer with the latest operation it saw for the key: when that
     // one's request is still on its way, the answer is another request's, the oldest one.
-    const sent = result.operation?.context.nogqlSent as Sent | undefined;
+    const sent = result.operation?.context.tactiqlSent as Sent | undefined;
     const delivered = answeredBy(store, state, result);
     // Else: the answer `answered` counted when it reached the cache, now shown; or another one,
     // which is not the answer of a request whose answer reached the cache already.
@@ -2857,7 +2857,7 @@ export function answered(client: Client, key: number, result: Received): void {
   fresh(store, key, result);
   if (!store?.overlays.length || result.stale || result.error || result.data == null) return;
   if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
-  const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
+  const stamp = result.operation?.context.tactiqlStamp as Stamp | undefined;
   const state = keyState(store, key);
   const delivered = answeredBy(store, state, result);
   const at = delivered.length ? delivered[0]! : stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at, state.inCache) : -1;
@@ -2917,7 +2917,7 @@ function unwire(store: Store, key: number, sent: Sent): void {
 function fresh(store: Store, key: number, result: Received): void {
   const operation = result.operation;
   if (operation) store.variables.set(key, { variables: operation.variables as Record<string, unknown> | undefined, document: operation.query });
-  let sent = operation?.context?.nogqlSent as Sent | undefined;
+  let sent = operation?.context?.tactiqlSent as Sent | undefined;
   const hit = (operation?.context?.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
   if (hit) return;
   // The requests whose response had come when the client delivered the result (see `instrument`),
@@ -3632,10 +3632,10 @@ function quietRule(overlay: Overlay, key: number): string | undefined {
   return inserted.event ? eventRule(inserted.at) : inserted.promised ? promisedRule(inserted.at) : APPENDED;
 }
 
-/** The request log's words for a list an event of a subscription went into, as `nogql print` says them. */
+/** The request log's words for a list an event of a subscription went into, as `tactiql print` says them. */
 const eventRule = (at: 'start' | 'end') => `an event's row: it is at the ${at} until the list is next asked`;
 
-/** The request log's words for a list a call inserted into with `refetch: false`, as `nogql print` says them. */
+/** The request log's words for a list a call inserted into with `refetch: false`, as `tactiql print` says them. */
 const promisedRule = (at: 'start' | 'end') => `you said refetch: false; the row is at the ${at} until the list is next asked`;
 
 /**
@@ -3737,7 +3737,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);
-      // An insert's list is asked by nogql itself once the result settled (rule 4): left alone
+      // An insert's list is asked by tactiql itself once the result settled (rule 4): left alone
       // only where the cache asked it (urql's document cache), not with Graphcache.
       const asked = new Set([...(rule?.ops ?? [])].map((operation) => operation.key));
       const inserting = overlay.inserts.some((inserted) => !inserted.quiet);
@@ -3846,7 +3846,7 @@ function eventInsert(store: Store, artifact: OperationArtifact, root: unknown, d
     if (process.env.NODE_ENV !== 'production' && !lists.full) {
       lists.full = true;
       console.warn(
-        `nogql: an event of ${artifact.name} goes at the end of a ${inserted.type} list bounded by first: ${inserted.full}, which shows all of it, ` +
+        `tactiql: an event of ${artifact.name} goes at the end of a ${inserted.type} list bounded by first: ${inserted.full}, which shows all of it, ` +
           'so it is not shown: the server\'s list would not have it either. A list that grows as events come is a feed: startPages() with { previous }, read from its end.',
       );
     }
@@ -4064,7 +4064,7 @@ function unblock(store: Store, overlay: Overlay): void {
  * A `remove` (from every list) whose result has none of the types it removes (`deleteTodo`
  * answers `true`): the cache's rule is not asked, and so says nothing. The queries on screen
  * that can hold a type it removes, but hold none of the objects it removes, are not asked for
- * it; the request log says so (`it holds no Todo the call removes`), as `nogql print` says
+ * it; the request log says so (`it holds no Todo the call removes`), as `tactiql print` says
  * they are asked when they do. Where the result has one, the cache's rule decides and says.
  */
 function leftByRemove(store: Store, overlay: Overlay, data: unknown, shown: ReadonlyMap<number, unknown>): void {
@@ -4285,13 +4285,13 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
   // A condition's arm that is nothing (`c ? { ... } : null`) and an empty list name no object on purpose.
   if (asArray(overlay.literal).some(isObject) && !overlay.own.size) {
     console.warn(
-      `nogql: the optimistic value of ${overlay.name} names no object: each object in it needs its key fields ` +
+      `tactiql: the optimistic value of ${overlay.name} names no object: each object in it needs its key fields ` +
         '(and __typename when the field returns an interface or union, or the mutation returns a scalar), with values that are not null.',
     );
   }
   if (asArray(overlay.patch).some(isObject) && !overlay.patched.size) {
     console.warn(
-      `nogql: the patch of ${overlay.name} names no object: each object in it needs its __typename and key fields, with values ` +
+      `tactiql: the patch of ${overlay.name} names no object: each object in it needs its __typename and key fields, with values ` +
         'that are not null.',
     );
   }
@@ -4299,20 +4299,20 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
   const describe = (entities: Iterable<Entity>) => [...entities].map((entity) => `${entity.typename} ${JSON.stringify(entity.keys)}`).join(', ');
   if (overlay.own.size && !shown.some(([, data]) => contains(data, overlay.own, store.typenames))) {
     console.warn(
-      `nogql: the optimistic value of ${overlay.name} matched nothing on screen (${describe(overlay.own.values())}). Optimistic ` +
+      `tactiql: the optimistic value of ${overlay.name} matched nothing on screen (${describe(overlay.own.values())}). Optimistic ` +
         'values change objects that mounted queries show, found by their key fields; an object being created has no id yet: show it ' +
         'with insert: { into, value }.',
     );
   }
   if (overlay.patched.size && !shown.some(([, data]) => contains(data, overlay.patched, store.typenames))) {
     console.warn(
-      `nogql: the patch of ${overlay.name} matched nothing on screen (${describe(overlay.patched.values())}). A patch changes ` +
+      `tactiql: the patch of ${overlay.name} matched nothing on screen (${describe(overlay.patched.values())}). A patch changes ` +
         'objects that mounted queries show, found by their key fields (the root by the fields it writes).',
     );
   }
   // What the other overlays show counts: an object an earlier insert shows can be removed.
   if (overlay.removed.size && !shown.some(([key, data]) => contains(patchWith(store, key, data, applicable(store, key, overlay)), overlay.removed, store.typenames))) {
-    console.warn(`nogql: remove in ${overlay.name} matched nothing on screen (${describe(overlay.removed.values())}).`);
+    console.warn(`tactiql: remove in ${overlay.name} matched nothing on screen (${describe(overlay.removed.values())}).`);
   }
   for (const inserted of overlay.inserts) {
     for (const [key, data] of shown) apply(data, merge([overlay]), store.typenames, shapesOf(store, key), [], key, store.variables.get(key));
@@ -4320,9 +4320,9 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
     if (inserted.shown || (inserted.feed !== undefined && pageOf(inserted) === undefined && feedOf(inserted.feed))) continue;
     console.warn(
       inserted.missing
-        ? `nogql: the object ${overlay.name} inserts is shown in no list: the list's items select "${inserted.missing}", which ` +
+        ? `tactiql: the object ${overlay.name} inserts is shown in no list: the list's items select "${inserted.missing}", which ` +
             'insert.value does not have. Write every field the list\'s items read (a nested object may be query data, like the viewer).'
-        : `nogql: insert in ${overlay.name} found its list in nothing on screen: the list is shown by no mounted query.`,
+        : `tactiql: insert in ${overlay.name} found its list in nothing on screen: the list is shown by no mounted query.`,
     );
   }
 }

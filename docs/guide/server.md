@@ -7,7 +7,7 @@ React server components, `<Hydrate>`, server actions and signed-in apps.
 With React server components (Next.js's app router), a server component awaits a
 definition and passes the data on as props; a client component that needs live data runs
 the same definition with `startQuery()`, and `<Hydrate>` hands it what the server fetched.
-Set `serverComponents: true` in the config, and in Next.js wrap the config in `withNogql()`
+Set `serverComponents: true` in the config, and in Next.js wrap the config in `withTactiql()`
 ([Next.js](setup.md#nextjs)). See [`examples/next`](../../examples/next).
 
 Preact has no server components and no `<Hydrate>` yet. A Preact app renders on the server
@@ -31,7 +31,7 @@ import { defineQuery } from './graphql';
 export const todo = defineQuery((query, id: string) => query.todo({ id }));
 
 // src/app/todos/[id]/page.tsx
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { QueryBoundary } from '../../../graphql';
 import { todo } from '../../../queries';
@@ -111,7 +111,7 @@ fragment Author_todo on Todo { author { id name } id }
   mutated or accepted after that; two results of one request go by when the server
   fetched them. Results of `api.query()`
   and failed results are not sent. A query no server component fetched is requested where
-  the client component renders; in Next.js (with `withNogql()`) what the server's HTML pass
+  the client component renders; in Next.js (with `withTactiql()`) what the server's HTML pass
   fetched streams in the HTML, so the browser does not request it again, whichever client
   `<Hydrate>` has (its own, or a Provider's made by `connect(options)`). A Provider client
   the server shares between requests (made once, at module level) holds what each request
@@ -142,7 +142,7 @@ fragment Author_todo on Todo { author { id name } id }
   keep the client and cost nothing. Not seen: a switch before the tab's first `<Hydrate>`
   (the old account mounted none); give `session` then.
 - **Server components have no hooks**: `startQuery()` and the other hooks in a function
-  the server runs are an error (NOGQL1185): a function a route exports (re-exports included:
+  the server runs are an error (TACTIQL1185): a function a route exports (re-exports included:
   `export { default } from './Impl'`, `export * from`, through barrels), a server action
   (the exports of a `'use server'` module, or a function whose body starts with `'use
   server'`, whoever imports it: a client component's button, usually), or one a server
@@ -163,14 +163,14 @@ fragment Author_todo on Todo { author { id name } id }
   `opengraph-image.tsx` under `app/` or `src/app/`, route groups, parallel and intercepting
   routes included, private `_folders` not; `proxy`/`middleware` and `instrumentation` beside
   it), with the `pageExtensions` and `distDir` of `next.config.*`, whoever else imports them
-  (a test, a story, another route). `withNogql()` hands those to the compiler and `nogql
+  (a test, a story, another route). `withTactiql()` hands those to the compiler and `tactiql
   check` reads `next.config.*`. Elsewhere (another framework), a route is a module nothing
   in the project imports but tests; `serverComponents: { entries: ['src/routes/*.tsx'] }`
   names more. Dev servers (Vite, webpack, Turbopack) report it on the edit that causes it,
   without a restart: a route file created, a module that starts rendering the component a
   page hands it, though it does not import the module with the hook.
 - **One client per request**: `connect({ url })` at the top of a module a server imports
-  serves every request with one cache (NOGQL1186, a warning); wrap it in React's `cache()`.
+  serves every request with one cache (TACTIQL1186, a warning); wrap it in React's `cache()`.
   `connect(options)` makes the urql client: urql's `cacheExchange` and `fetchExchange` (or
   the `exchanges` you pass), with the exchange that hands out what `<Hydrate>` sent before the last one.
   The browser's client gets the `url`, `preferGetMethod` and `requestPolicy`; `fetchOptions`
@@ -270,7 +270,7 @@ export const getServiceApi = cache(() =>
   data, also when one of them waits long. A handle that finds nothing (a request that
   was aborted) gives the anonymous client, silently. The browser never looks a handle up.
   Without the flag the HTML pass is an anonymous visitor, as before: what the API refuses
-  it renders as the `Suspense` fallback and the browser asks again. In development nogql
+  it renders as the `Suspense` fallback and the browser asks again. In development tactiql
   says so, once per query, naming the flag. Or leave the flag out and fetch it in the
   server component, where the api has its options: `void api.preload(definition, arg)`.
   Each `<Hydrate>`'s HTML pass is its own api's: a page's `<Hydrate>` of the visitor's api
@@ -282,12 +282,12 @@ export const getServiceApi = cache(() =>
   with it would be rendered into a page every visitor gets. `<Hydrate>` refuses a flagged
   api, with an error in the server's log, where there is no visitor (a prerender: at build
   time, for revalidation, a static shell, a `'use cache'` scope) and when it is given the
-  same one in two requests; `nogql check` warns (NOGQL1270) of a flagged `connect()` at a
+  same one in two requests; `tactiql check` warns (TACTIQL1270) of a flagged `connect()` at a
   module's top level, or in a function that neither reads `cookies()` or `headers()` (also
   through a function of the project it calls, such as a `getSession()`) nor takes a
   request. It finds the flag where the options are written: in the call, a constant, a
   spread, under `satisfies` or `as const`, in a function that returns them. Where it cannot
-  see them, NOGQL1186 comes without its automatic fix, which would make such a client per
+  see them, TACTIQL1186 comes without its automatic fix, which would make such a client per
   request with its flag. Neither the check nor `<Hydrate>` can tell where a token comes
   from: an api made in a function that reads the cookie but is given the server's own
   token is the visitor's as far as either can see.
@@ -321,7 +321,7 @@ export const getServiceApi = cache(() =>
   its own token can switch accounts without a full load instead, with `connect(signal)`
   ([Sign-in and sign-out](definitions.md#sign-in-and-sign-out-connectsignal)). That api is the
   browser's: it takes no options, so `clientComponentsAsVisitor` and `shared` are not
-  for it, and a module the server runs never makes it (NOGQL1186). Set its signal only in
+  for it, and a module the server runs never makes it (TACTIQL1186). Set its signal only in
   the browser: in the HTML pass a `'use client'` module's signal is one for the server
   process, every visitor's. A urql `Provider` above `<Hydrate>` gives the client
   `<Hydrate>` uses in the browser (made by `connect(options)`: `connect({ url }).client`).
@@ -333,10 +333,10 @@ export const getServiceApi = cache(() =>
   answered with the first one's data, and its `<Hydrate>` sends nothing the first one
   sent. In development `<Hydrate>` says so once, naming the fix,
   `cache(() => connect({ url }))`. An api of public data made once on purpose says so:
-  `connect({ url, shared: true })` (no warning, no NOGQL1186). It is an explicit word, not
+  `connect({ url, shared: true })` (no warning, no TACTIQL1186). It is an explicit word, not
   inferred from an api without `fetchOptions`: no options does not mean public data.
   `shared` and `clientComponentsAsVisitor` together throw. `shared: true` is the app's
-  promise that the api fetches the same for every visitor; in development nogql reports,
+  promise that the api fetches the same for every visitor; in development tactiql reports,
   as an error once per url, what it can see of a broken one: `fetchOptions` given as a
   function that returns other options from one request to the next, and the api made
   again with options it had before after others (per request, with each visitor's; a hot
@@ -402,13 +402,13 @@ Where a flagged api (`clientComponentsAsVisitor: true`) is used, by Next.js's re
 | Render | `<Hydrate>` | `api.fetch` / `api.preload` |
 | --- | --- | --- |
 | A request (the page, a route handler, `generateMetadata`, a server action) | Files the visitor's options; the HTML pass renders client components as the visitor. | As the visitor. |
-| A runtime prefetch (`<Link prefetch>` to a route with Partial Prefetching that reads `cookies()`) | Sends what the server fetched to that visitor's router; no HTML pass runs. | As the visitor: the render is that visitor's alone. A prefetch holds only what cookies and caches give: a fetch inside `'use cache: private'` (with `cacheLife({ stale: 60 })`, 30 s or more) is in it; one outside stays a hole until the navigation. A dev server notes a private cache whose `stale` is under 30 s (NOGQL1271). A client component's query is in it when the server preloads it there: `void api.preload(definition, arg)` inside the `'use cache: private'` that renders its `<Hydrate>` (the visitor's api); the navigation then asks nothing in the browser. |
+| A runtime prefetch (`<Link prefetch>` to a route with Partial Prefetching that reads `cookies()`) | Sends what the server fetched to that visitor's router; no HTML pass runs. | As the visitor: the render is that visitor's alone. A prefetch holds only what cookies and caches give: a fetch inside `'use cache: private'` (with `cacheLife({ stale: 60 })`, 30 s or more) is in it; one outside stays a hole until the navigation. A dev server notes a private cache whose `stale` is under 30 s (TACTIQL1271). A client component's query is in it when the server preloads it there: `void api.preload(definition, arg)` inside the `'use cache: private'` that renders its `<Hydrate>` (the visitor's api); the navigation then asks nothing in the browser. |
 | `'use cache: private'` | As in a request: never stored in a server cache across requests. | As the visitor. |
 | The build, a static shell, `generateStaticParams`, revalidation | Refused (an error in the log); client components render as an anonymous visitor. | Not reached: reading `cookies()` makes the part dynamic. |
 | `'use cache'`, `unstable_cache()` | Refused. | Throws, where the api is made or fetches: the entry would answer every visitor. Mark it `'use cache: private'`, or fetch outside and pass in what the cached part needs. |
 | Next.js's development validation of a page (after the response) | Its HTML pass sends nothing; what the payload holds renders. | — |
 
-A render type a later Next.js adds counts as a prerender (refused) until nogql knows it.
+A render type a later Next.js adds counts as a prerender (refused) until tactiql knows it.
 
 ---
 

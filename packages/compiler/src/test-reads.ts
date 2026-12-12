@@ -4,10 +4,10 @@
  * a context the app provides) makes fragments like any reader, but the app's operation links
  * them as selecting nothing (see `Compiler.appLinker`): the persisted document is the one the
  * app's modules make. Each read those fragments hold is checked here instead, against that
- * document: a field it does not have, with those arguments, is NOGQL1320 at the read.
+ * document: a field it does not have, with those arguments, is TACTIQL1320 at the read.
  *
  * The path of a read in the operation's response is the path to the test's fragment through
- * the operation's spreads (as `nogql why` finds it), then the read's own path in the fragment.
+ * the operation's spreads (as `tactiql why` finds it), then the read's own path in the fragment.
  * A test fragment that renders an app component with the data (a spread of a fragment of an
  * app module) is checked whole, at the place it renders it.
  */
@@ -137,7 +137,7 @@ function problem(analysis: ModuleAnalysis, start: number, end: number, read: str
 }
 
 /**
- * NOGQL1320 for each read in a test module of an app operation's data that the operation's
+ * TACTIQL1320 for each read in a test module of an app operation's data that the operation's
  * document (as the app's modules make it) does not have.
  */
 export function testReadProblems(host: TestReadsHost, operation: OperationIR, document: string): Diagnostic[] {

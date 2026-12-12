@@ -23,11 +23,11 @@ describe('linker', () => {
     const link = (inProject: boolean) =>
       new Linker({ schema, fragmentOf: () => undefined, inProject: () => inProject, position: () => '' }).link(operation(), 'inline').problems;
     const outside = link(false);
-    expect(outside.map((problem) => problem.code)).toEqual(['NOGQL2004']);
+    expect(outside.map((problem) => problem.code)).toEqual(['TACTIQL2004']);
     // The registry's recipe (include the module in tsconfig.json) is the help.
     expect(outside[0]!.help).toBeUndefined();
     const inside = link(true);
-    expect(inside.map((problem) => problem.code)).toEqual(['NOGQL2004']);
+    expect(inside.map((problem) => problem.code)).toEqual(['TACTIQL2004']);
     expect(inside[0]!.message).toContain('that module is part of the project, and its analysis made no fragment of that name');
     expect(inside[0]!.help).toContain('This is a compiler bug, not a problem with your setup');
     expect(inside[0]!.help).not.toContain('tsconfig');

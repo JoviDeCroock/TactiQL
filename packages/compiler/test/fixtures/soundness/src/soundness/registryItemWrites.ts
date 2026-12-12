@@ -28,7 +28,7 @@ import {
   commaPushed,
 } from './registryItemColumns';
 
-// Each registry is changed elsewhere (registryItemPlugin.ts, or below): reading it with data is NOGQL1055.
+// Each registry is changed elsewhere (registryItemPlugin.ts, or below): reading it with data is TACTIQL1055.
 const first = () => startQuery().todos({ limit: 1 })[0]!;
 export function InLoop() {
   const todo = first();

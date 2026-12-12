@@ -1,11 +1,11 @@
 /**
- * `@nogql/runtime/request` in a Next.js build (an alias `withNogql()` adds): which render a
+ * `@tactiql/runtime/request` in a Next.js build (an alias `withTactiql()` adds): which render a
  * server component is in, from Next.js's store for the work of one render (a request, a
  * prerender, a `'use cache'` scope), and `after()` to release what `<Hydrate>` filed for
  * the HTML pass when the response ended.
  */
 // Not from 'next/server': this module is in the client components' bundle too (with
-// `<Hydrate>`, in `@nogql/runtime/react`), where webpack builds refuse an import of `after`
+// `<Hydrate>`, in `@tactiql/runtime/react`), where webpack builds refuse an import of `after`
 // from it. It runs on the server only.
 import { after } from 'next/dist/server/after';
 import { workUnitAsyncStorage } from 'next/dist/server/app-render/work-unit-async-storage.external';
@@ -18,7 +18,7 @@ export interface RenderScope {
 
 /**
  * Every render Next.js 16.5 names (the `type` of its work unit store), and what it is to
- * nogql: whose its output is. A test reads the installed Next.js's types and fails, naming
+ * tactiql: whose its output is. A test reads the installed Next.js's types and fails, naming
  * it, on one missing here; until then an unknown one is a prerender (refused, never a visitor's).
  */
 export const STORE_KINDS: Record<string, RenderScope['kind']> = {
@@ -69,7 +69,7 @@ export function afterResponse(release: () => void): boolean {
 const signals = new WeakMap<object, AbortController>();
 
 /**
- * The signal of the visitor's response this render belongs to (see `@nogql/runtime/request`):
+ * The signal of the visitor's response this render belongs to (see `@tactiql/runtime/request`):
  * aborted once Next.js closed the response (a redirect or a not-found page answered early, the
  * visitor left, or the last byte went out), which tears down the request's queries still open.
  * Undefined where the render is no visitor's response (a prerender or a cache entry serves

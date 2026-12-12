@@ -2,7 +2,7 @@
  * The options Turbopack's loader runs with. Turbopack's persistent dev cache runs cached loader
  * tasks again with the options of the config they were cached under, after that config changed
  * (examples/next/e2e/upstream/turbopack-stale-loader-options): a worker is called with two
- * option sets. The loader runs with withNogql's current options whatever a call carries, and a
+ * option sets. The loader runs with withTactiql's current options whatever a call carries, and a
  * worker holds one session per project.
  */
 import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,13 +11,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { BuildSession } from '@nogql/compiler';
-import { withNogql } from '../src/index.ts';
-import nogqlLoader, { isCall, optionsVariable, sessionCount, wroteAfterScheduling, type LoaderOptions, type Traced } from '../src/loader.ts';
+import { BuildSession } from '@tactiql/compiler';
+import { withTactiql } from '../src/index.ts';
+import tactiqlLoader, { isCall, optionsVariable, sessionCount, wroteAfterScheduling, type LoaderOptions, type Traced } from '../src/loader.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-next-loader-options-')));
-const SNAPSHOT = 'nogql.operations.graphql';
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-next-loader-options-')));
+const SNAPSHOT = 'tactiql.operations.graphql';
 const config = { schema: 'schema.graphql', snapshot: true };
 const roots: string[] = [];
 afterEach(() => {
@@ -43,7 +43,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
 async function compile(root: string, options: LoaderOptions, files = readdirSync(join(root, 'src')).filter((name) => name.endsWith('.ts') && !name.includes('.spec.')).map((name) => join(root, 'src', name))): Promise<void> {
   for (const resourcePath of files) {
     await new Promise<void>((resolve, reject) => {
-      nogqlLoader.call(
+      tactiqlLoader.call(
         {
           resourcePath,
           mode: 'development',
@@ -59,17 +59,17 @@ async function compile(root: string, options: LoaderOptions, files = readdirSync
   }
 }
 
-/** The options withNogql gives Turbopack's rule (and puts where the loader finds them). */
+/** The options withTactiql gives Turbopack's rule (and puts where the loader finds them). */
 function ruleOptions(root: string, options: { snapshot?: boolean }): LoaderOptions {
-  const rules = withNogql({}, { root, config, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
+  const rules = withTactiql({}, { root, config, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
   return Object.values(rules)[0]!.loaders[0]!.options;
 }
 
 describe("Turbopack's loader, called with options of an earlier config", { timeout: compileLimit(2) }, () => {
-  it("runs with withNogql's current options and one session, whichever options a call carries", async () => {
+  it("runs with withTactiql's current options and one session, whichever options a call carries", async () => {
     const root = project('current');
     const traced = join(scratch, 'current-trace.jsonl');
-    vi.stubEnv('NOGQL_NEXT_LOADER_TRACE', traced);
+    vi.stubEnv('TACTIQL_NEXT_LOADER_TRACE', traced);
     const start = vi.spyOn(BuildSession.prototype, 'start');
     // The config now says snapshot: false; a task cached under the config before it (which
     // said nothing of the snapshot) runs first, then the current ones.
@@ -83,7 +83,7 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     expect(start).toHaveBeenCalledTimes(1);
     expect(sessionCount(root)).toBe(1);
     expect(snapshot(root)).toBeUndefined();
-    // NOGQL_NEXT_LOADER_TRACE: each call, the options it carried and those it ran with.
+    // TACTIQL_NEXT_LOADER_TRACE: each call, the options it carried and those it ran with.
     const calls = readFileSync(traced, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Traced).filter(isCall);
     // The stale calls carried snapshot: true (the default); every call ran with snapshot: false.
     expect(new Set(calls.map(({ given, used, current }) => JSON.stringify([given, used, current])))).toEqual(new Set(['[true,false,true]', '[false,false,true]']));
@@ -109,7 +109,7 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
   });
 
-  it('without withNogql, keeps the session of the first options it was called with', async () => {
+  it('without withTactiql, keeps the session of the first options it was called with', async () => {
     const root = project('alone');
     const start = vi.spyOn(BuildSession.prototype, 'start');
     await compile(root, { root, config, snapshot: false });
@@ -127,12 +127,12 @@ describe("the loader's trace of next dev's snapshot writes", { timeout: compileL
   it('says of each call whether it scheduled a write: a module of the project does, a file the project does not compile does not', async () => {
     const root = project('scheduled');
     const traced = join(scratch, 'scheduled-trace.jsonl');
-    vi.stubEnv('NOGQL_NEXT_LOADER_TRACE', traced);
+    vi.stubEnv('TACTIQL_NEXT_LOADER_TRACE', traced);
     const outside = join(scratch, 'outside.js');
     writeFileSync(outside, 'export const outside = 1;\n');
     const options = ruleOptions(root, { snapshot: true });
     await compile(root, options);
-    // Last: a call that compiles nothing, as Turbopack hands a worker the generated module or NoGQL's own dist.
+    // Last: a call that compiles nothing, as Turbopack hands a worker the generated module or TactiQL's own dist.
     await compile(root, options, [outside]);
     const calls = lines(traced).filter(isCall);
     expect(calls.filter((call) => call.file === outside).map((call) => call.scheduled)).toEqual([false]);
@@ -155,28 +155,28 @@ describe("the loader's trace of next dev's snapshot writes", { timeout: compileL
   });
 });
 
-describe("withNogql's stamp, which the bundlers' persistent caches are keyed by", () => {
-  /** What withNogql makes of Next.js's webpack config: its cache's version. */
+describe("withTactiql's stamp, which the bundlers' persistent caches are keyed by", () => {
+  /** What withTactiql makes of Next.js's webpack config: its cache's version. */
   function webpackVersion(root: string, options: { verify?: boolean } = {}): string {
     const config = { cache: { type: 'filesystem', version: 'next' } as { version?: string } };
-    withNogql({}, { root, ...options }).webpack!(config as never, { dev: true, isServer: false });
+    withTactiql({}, { root, ...options }).webpack!(config as never, { dev: true, isServer: false });
     return config.cache.version!;
   }
 
-  it("changes with withNogql's options and with the project's config file, which no module names as a dependency", () => {
+  it("changes with withTactiql's options and with the project's config file, which no module names as a dependency", () => {
     const root = project('stamp');
     const stampOf = (options: { verify?: boolean } = {}) => {
-      const rules = withNogql({}, { root, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
+      const rules = withTactiql({}, { root, ...options }).turbopack!.rules as Record<string, { loaders: { options: LoaderOptions }[] }>;
       return Object.values(rules)[0]!.loaders[0]!.options.stamp;
     };
     const first = stampOf();
     expect(stampOf()).toBe(first);
     expect(stampOf({ verify: false })).not.toBe(first);
     // Webpack's cache: Next.js's version of it, and the stamp.
-    expect(webpackVersion(root)).toBe(`next|nogql:${first}`);
-    appendFileSync(join(root, 'nogql.config.ts'), '// Edited.\n');
+    expect(webpackVersion(root)).toBe(`next|tactiql:${first}`);
+    appendFileSync(join(root, 'tactiql.config.ts'), '// Edited.\n');
     expect(stampOf()).not.toBe(first);
-    expect(webpackVersion(root)).not.toBe(`next|nogql:${first}`);
+    expect(webpackVersion(root)).not.toBe(`next|tactiql:${first}`);
   });
 });
 

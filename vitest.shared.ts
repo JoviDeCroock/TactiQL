@@ -1,6 +1,6 @@
 import { availableParallelism } from 'node:os';
 
-export function testWorkers(env = process.env.NOGQL_TEST_WORKERS, cores = availableParallelism()): number {
+export function testWorkers(env = process.env.TACTIQL_TEST_WORKERS, cores = availableParallelism()): number {
   const limit = Math.max(1, Math.floor(cores / 2));
   if (env && /^\d+%?$/.test(env) && parseInt(env, 10) > 0) {
     const count = env.endsWith('%') ? Math.floor(cores * parseInt(env, 10) / 100) : Number(env);

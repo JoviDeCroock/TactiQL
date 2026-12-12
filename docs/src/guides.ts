@@ -1,7 +1,7 @@
 export const repository = 'https://github.com/JoviDeCroock/NoGQL';
 export const guides = [
-  { path: 'why', title: 'Why NoGQL?', summary: 'Decide when your components should own their data requirements.' },
-  { path: 'get-started', title: 'Install NoGQL', summary: 'Connect a React app to the public Countries API.' },
+  { path: 'why', title: 'Why TactiQL?', summary: 'Decide when your components should own their data requirements.' },
+  { path: 'get-started', title: 'Install TactiQL', summary: 'Connect a React app to the public Countries API.' },
   { path: 'queries', title: 'Queries and fragments', summary: 'Pass data to a child and fetch its fields with the parent.' },
   { path: 'mutations', title: 'Mutations', summary: 'Update a row and show pending, success, and error states.' },
   { path: 'pagination', title: 'Pagination', summary: 'Load more rows and retry a failed page.' },
@@ -12,5 +12,5 @@ export const guides = [
 
 export const base = import.meta.env.BASE_URL;
 export function metadata(title: string, description: string) {
-  return { title: `${title} · NoGQL`, meta: [{ name: 'description', content: description }] };
+  return { title: `${title} · TactiQL`, meta: [{ name: 'description', content: description }] };
 }

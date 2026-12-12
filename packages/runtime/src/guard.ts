@@ -16,7 +16,7 @@ declare const process: { env: { NODE_ENV?: string; VITEST?: string } };
 
 /**
  * Whether this runs under a test runner (Vitest, Jest): a missing read there is most often
- * a test's, which the compiler checks but never adds to the app's document (NOGQL1320).
+ * a test's, which the compiler checks but never adds to the app's document (TACTIQL1320).
  */
 function inTestRun(): boolean {
   try {
@@ -27,7 +27,7 @@ function inTestRun(): boolean {
 }
 
 /**
- * What NOGQL1320 says at a test's read of a field the app does not fetch (see test-reads.ts
+ * What TACTIQL1320 says at a test's read of a field the app does not fetch (see test-reads.ts
  * of the compiler): the same sentence here.
  */
 export function testReadAdvice(operation: string): string {
@@ -165,14 +165,14 @@ function message(key: string, origin: Origin, object?: object): string {
       // A condition every query computes for itself from a context: the reader is under another provider.
       const names = contexts.join(', ');
       return (
-        `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
+        `tactiql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
         `the operation selects it only under a condition read from ${names} where the query starts, and ${started(artifact)} with ${values}. ` +
         `A provider of ${names} between that component and this one gives this read another value. ` +
         `Provide ${names} above the component that starts the query, or pass the value as a prop.`
       );
     }
     return (
-      `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
+      `tactiql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
       `the operation selects it only under a condition, and ${started(artifact)} with ${values}. ` +
       (origin.run.live
         ? `The condition around this read changed after the live query computed its variables. ${LIVE_ADVICE}`
@@ -181,15 +181,15 @@ function message(key: string, origin: Origin, object?: object): string {
     );
   }
   return (
-    `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
+    `tactiql: "${key}" was read from the data of ${artifact.name}${where}, but the response has no "${key}": ` +
     'the compiler did not see this read, so the operation does not select it. ' +
     (inTestRun() ? `If this read is in a test: ${testReadAdvice(artifact.name)} ` : '') +
     'Reads the compiler cannot trace usually go through `any`, a cast, or code outside the TypeScript project. ' +
-    'Type the value with the generated types so the read is traced (`nogql why <file>:<line>:<column>` shows where a read ends up). ' +
+    'Type the value with the generated types so the read is traced (`tactiql why <file>:<line>:<column>` shows where a read ends up). ' +
     `If "${key}" is local state rather than data from the server, keep it on a plain object: { ...data, ${key}: value }. ` +
     // The guard only exists in development builds, where a build or test cache can hold a module compiled before.
     'Or the running code was compiled before this read was written (a stale build or test cache): restart the dev ' +
-    'server, or clear the test cache (vitest --clearCache); `nogql print` shows the document as the source is now.'
+    'server, or clear the test cache (vitest --clearCache); `tactiql print` shows the document as the source is now.'
   );
 }
 
@@ -486,8 +486,8 @@ function verify(check: Check, origin: Origin): void {
     const field = check.key.replace(/_[0-9a-f]{8}$/, '');
     const where = origin.path.length ? ` at ${origin.path.join('.')}` : '';
     throw new Error(
-      `nogql: "${field}" is read from the data of ${artifact.name}${where} under "${check.key}", which another site's value is under: ` +
-        `the site at ${keyed.site} renders this component and passes it the key "${keyed.key}" for it in the prop $nogql, which did not reach ` +
+      `tactiql: "${field}" is read from the data of ${artifact.name}${where} under "${check.key}", which another site's value is under: ` +
+        `the site at ${keyed.site} renders this component and passes it the key "${keyed.key}" for it in the prop $tactiql, which did not reach ` +
         'the component. Render the component by name in JSX there, and pass its props on without rebuilding them (cloneElement, ' +
         'createElement or a wrapper that builds new props drop it).',
     );
@@ -528,7 +528,7 @@ function verify(check: Check, origin: Origin): void {
       // A value every query computes for itself from a context: the reader is under another provider.
       const names = contexts.join(', ');
       throw new Error(
-        `nogql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
+        `tactiql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
           `with ${sent} for it, read from ${names} where the query starts: a provider of ${names} between that component and this one ` +
           `gives this read another value. Provide ${names} above the component that starts the query, or pass the value as a prop.`,
       );
@@ -536,14 +536,14 @@ function verify(check: Check, origin: Origin): void {
     const dropped = droppedKeys(artifact, check, origin.path, named, actual, (bound) => ('variable' in bound ? sentValue(bound.variable) : bound.value));
     if (dropped) {
       throw new Error(
-        `nogql: "${field}" is read from the data of ${artifact.name}${where} under "${check.key}", which holds it for ${path} = ${show(expected.value)}, ` +
+        `tactiql: "${field}" is read from the data of ${artifact.name}${where} under "${check.key}", which holds it for ${path} = ${show(expected.value)}, ` +
           `with ${path} = ${show(actual)}: the site at ${dropped.site} renders this component with ${path} = ${show(actual)} and passes it the key ` +
-          `"${dropped.key}" for it in the prop $nogql, which did not reach the component. Render the component by name in JSX there, and pass ` +
+          `"${dropped.key}" for it in the prop $tactiql, which did not reach the component. Render the component by name in JSX there, and pass ` +
           'its props on without rebuilding them (cloneElement, createElement or a wrapper that builds new props drop it).',
       );
     }
     throw new Error(
-      `nogql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
+      `tactiql: "${field}" is read from the data of ${artifact.name}${where} with ${path} = ${show(actual)}, but ${started(artifact)} ` +
         `with ${sent} for it: the value changed after that, so the response holds "${field}" for the old value. ` +
         (origin.run.live
           ? LIVE_ADVICE
@@ -586,7 +586,7 @@ export function verifyHeld(held: unknown, current: readonly unknown[], name: str
     heldSaid.add(said);
     const typename = typeof (raw as { __typename?: unknown }).__typename === 'string' ? (raw as { __typename: string }).__typename : 'an object';
     console.warn(
-      `nogql: "${name}" in ${component} holds ${typename === 'an object' ? typename : `a ${typename}`} of an earlier result of ${origin.run.artifact.name}: ` +
+      `tactiql: "${name}" in ${component} holds ${typename === 'an object' ? typename : `a ${typename}`} of an earlier result of ${origin.run.artifact.name}: ` +
         'it shows the values it had when it was set. Keep its id in state and look it up in the current data to show the current one.',
     );
     return;

@@ -1,7 +1,7 @@
 {
-  "name": "@nogql/runtime",
+  "name": "@tactiql/runtime",
   "version": "0.0.0",
-  "description": "Runtime for nogql compiled operations, built on urql",
+  "description": "Runtime for tactiql compiled operations, built on urql",
   "keywords": [
     "graphql",
     "urql",

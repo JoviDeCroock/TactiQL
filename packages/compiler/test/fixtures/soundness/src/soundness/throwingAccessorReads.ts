@@ -2,7 +2,7 @@ import { startQuery } from '../graphql';
 
 // A getter of the project runs on any read of its property, however written (QA13 #1, #2): by a key, a constant's key,
 // an object's spread, a pattern, a rest element, an assignment's pattern. A value hoisted past one that throws gets
-// NOGQL1015, as past `broken.count`. So does `x == undefined` where `undefined` is a parameter (#3), and a spread of a
+// TACTIQL1015, as past `broken.count`. So does `x == undefined` where `undefined` is a parameter (#3), and a spread of a
 // class of the project that extends Array (#4).
 const broken = {
   get count(): number {

@@ -1,7 +1,7 @@
 import { startMutation, useAction } from '../graphql';
 
 // An action that returns a member of its mutation's result (AN's audit): what the caller reads of it is selected under that
-// member. A mutation's call is a promise: `mutation.addTodo(...).author` is NOGQL1350 (actionMembersRefused.ts), the member
+// member. A mutation's call is a promise: `mutation.addTodo(...).author` is TACTIQL1350 (actionMembersRefused.ts), the member
 // is taken after `await` or in `.then`.
 function useAddDone() {
   const mutation = startMutation();

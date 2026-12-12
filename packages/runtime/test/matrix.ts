@@ -402,7 +402,7 @@ export function matrixScenarios(view: View, bindings: any) {
 
     // Forced: another query's answer moves the user the screen reads to one whose fields the
     // cache lacks. Graphcache asks the screen's query again by itself, misses inside its loop
-    // guard and sends nothing (urql handed the last result out again as stale): nogql asks it
+    // guard and sends nothing (urql handed the last result out again as stale): tactiql asks it
     // once, the request the cache meant to send, and the screen shows the server's data.
     it.skipIf(cache !== 'graphcache').each([['a component', false], ["a feed's page", true]] as const)(
       "%s whose query the cache's own dropped ask left waiting is asked once",
@@ -789,7 +789,7 @@ export function matrixScenarios(view: View, bindings: any) {
               stalled = true;
               // A render longer than the hold: React yields after it and goes on in a later task.
               busy(100);
-              // A busy machine between the two: a task that runs after nogql's first timer and
+              // A busy machine between the two: a task that runs after tactiql's first timer and
               // before React goes on takes longer than the hold too. The failure stays held
               // until the render pass that got it ends, whatever the clock says.
               setTimeout(() => busy(100), 0);
@@ -807,7 +807,7 @@ export function matrixScenarios(view: View, bindings: any) {
     it('skipped definition preload, fetch and watch send nothing', async () => {
       const { client, requests } = server();
       const api = connect(client);
-      const def = { __nogql: true, artifact: skipQuery, arity: 1, variables: (show: boolean) => [{ id: 'A', show }, show], read: (root: any, show: boolean) => show ? root.user_12345678 : null };
+      const def = { __tactiql: true, artifact: skipQuery, arity: 1, variables: (show: boolean) => [{ id: 'A', show }, show], read: (root: any, show: boolean) => show ? root.user_12345678 : null };
       await api.preload(def as never, false as never);
       expect(await api.fetch(def as never, false as never)).toBeNull();
       const states: unknown[] = [];

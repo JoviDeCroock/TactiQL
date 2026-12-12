@@ -134,7 +134,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
 
   it('disposes the module-level live queries of a module a hot update replaces, in a dev server with hot updates only', () => {
     const hot = compiler.transform(file('queries.ts'), undefined, { hot: true })!.code!;
-    expect(hot.trimEnd().split('\n').at(-1)).toBe('if (import.meta.hot) { import.meta.hot.data.nogqlLive?.forEach((live) => live.dispose()); import.meta.hot.data.nogqlLive = [todo, list, viewer]; import.meta.hot.prune((data) => data.nogqlLive?.forEach((live) => live.dispose())); }');
+    expect(hot.trimEnd().split('\n').at(-1)).toBe('if (import.meta.hot) { import.meta.hot.data.tactiqlLive?.forEach((live) => live.dispose()); import.meta.hot.data.tactiqlLive = [todo, list, viewer]; import.meta.hot.prune((data) => data.tactiqlLive?.forEach((live) => live.dispose())); }');
     expect(compiler.transform(file('queries.ts'))!.code).not.toContain('import.meta.hot');
     // A module without live queries is left as it was.
     expect(compiler.transform(file('Detail.tsx'), undefined, { hot: true })!.code).not.toContain('import.meta.hot');
@@ -162,10 +162,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(operation('queries_todoQueryQuery').document).not.toContain('avatar(size: 8)');
   });
 
-  it('connect(signal): its live queries are read like any other, NOGQL1145 holds, and a signal read once is NOGQL1245', () => {
+  it('connect(signal): its live queries are read like any other, TACTIQL1145 holds, and a signal read once is TACTIQL1245', () => {
     const result = compiler.transform(file('session.tsx'))!;
     const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
-    expect(result.diagnostics.map(at)).toEqual(['18:17 NOGQL1145', '23:29 NOGQL1245', '24:31 NOGQL1245']);
+    expect(result.diagnostics.map(at)).toEqual(['18:17 TACTIQL1145', '23:29 TACTIQL1245', '24:31 TACTIQL1245']);
     // What the component reads of the live query is fetched.
     expect(result.operations.find((operation) => operation.name === 'session_sessionQueryQuery')?.document).toContain('text');
     const once = result.diagnostics.find((diagnostic) => diagnostic.line === 23)!;
@@ -180,28 +180,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     const at = (diagnostic: Diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
     expect(diagnostics.map(at)).toEqual([
       // Made in a component: its readers cannot be found by a name.
-      '13:17 NOGQL1145',
+      '13:17 TACTIQL1145',
       // The signal read once, and a function.
-      '16:42 NOGQL1146',
-      '17:44 NOGQL1146',
+      '16:42 TACTIQL1146',
+      '17:44 TACTIQL1146',
       // The signal read once inside an expression, an object, a call; another live query's data read once.
-      '38:47 NOGQL1146',
-      '39:47 NOGQL1146',
-      '40:47 NOGQL1146',
-      '41:47 NOGQL1146',
-      '42:46 NOGQL1146',
+      '38:47 TACTIQL1146',
+      '39:47 TACTIQL1146',
+      '40:47 TACTIQL1146',
+      '41:47 TACTIQL1146',
+      '42:46 TACTIQL1146',
       // Put in an object, given to a function out of sight, read under a key, kept in a let.
-      '20:25 NOGQL1148',
-      '21:10 NOGQL1148',
-      '22:24 NOGQL1148',
-      '23:12 NOGQL1148',
+      '20:25 TACTIQL1148',
+      '21:10 TACTIQL1148',
+      '22:24 TACTIQL1148',
+      '23:12 TACTIQL1148',
       // A plain object in a signal, given to a component that reads a field with arguments.
-      '29:38 NOGQL1110',
+      '29:38 TACTIQL1110',
       // A field argument computed from the live query's own data.
-      '33:48 NOGQL1149',
+      '33:48 TACTIQL1149',
       // A value of the reader's own passed on as a field argument to a function; the live query's own data.
-      '50:39 NOGQL1012',
-      '55:39 NOGQL1149',
+      '50:39 TACTIQL1012',
+      '55:39 TACTIQL1149',
     ]);
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(13)).toContain('Bind api.live() to a module-level const');
@@ -231,7 +231,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     // Each suggests what to hand on instead.
     expect(message(20)).toContain('computed(() => ({ text: todo.data.value?.text }))');
     // Through a namespace import too.
-    expect(compiler.transform(file('namespaced.ts'))!.diagnostics.map(at)).toEqual(['12:24 NOGQL1148']);
+    expect(compiler.transform(file('namespaced.ts'))!.diagnostics.map(at)).toEqual(['12:24 TACTIQL1148']);
   });
 
   it('fetches every field its readers read: compiled readers run on what the document fetched, with the development guard on', () => {
@@ -282,7 +282,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
     expect(code).toContain('"comments_253c1bf9"');
     const source = stripTypeScriptTypes(code!.replace(/import[^;]*;/g, '').replace(/\bexport\s+(?=function|const)/g, ''));
     const signal = <T>(value: T) => ({ value, peek: () => value });
-    const run = new Function('signal', 'mock', '$nogqlVerify', `${source}\nreturn rendered();`);
+    const run = new Function('signal', 'mock', '$tactiqlVerify', `${source}\nreturn rendered();`);
     expect(run(signal, mock, verifyArguments)).toBe('Write tests: 3 comments');
   });
 
@@ -331,8 +331,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('aliases of live queries acro
 
   it('reports a live query, or its data signal, kept in a class field where it is kept, once, and not the reads through the field', () => {
     expect(compiler.check().diagnostics.map((diagnostic) => `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      'src/classField.ts:5:10 NOGQL1148',
-      'src/classField.ts:13:10 NOGQL1148',
+      'src/classField.ts:5:10 TACTIQL1148',
+      'src/classField.ts:13:10 TACTIQL1148',
     ]);
   });
 
@@ -378,7 +378,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('aliases of live queries acro
  * A live query has no render to compute its variables in: they are computed where it runs,
  * and it follows the signals they read (see the runtime's live tests). Its own signals are
  * never variables of its own operation: a condition on them selects the field, an argument
- * computed from them is NOGQL1149 (in liveErrors.tsx above).
+ * computed from them is TACTIQL1149 (in liveErrors.tsx above).
  */
 describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on %s', (backend) => {
   const vars = join(here, 'fixtures', 'live-vars');
@@ -536,17 +536,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('variables of live queries on
 describe('the generated module and api.live', () => {
   const sdl = 'type Query { hello: String }';
 
-  it('has live only with signals: true, taking connect from @nogql/runtime/signals', () => {
-    const plain = generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@nogql/runtime/react' });
+  it('has live only with signals: true, taking connect from @tactiql/runtime/signals', () => {
+    const plain = generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@tactiql/runtime/react' });
     expect(plain).not.toContain('signals');
     expect(plain).not.toContain('live<');
-    const live = generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@nogql/runtime/react', signals: true });
-    expect(live).toContain('import { connect as $connect } from "@nogql/runtime/signals";');
+    const live = generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@tactiql/runtime/react', signals: true });
+    expect(live).toContain('import { connect as $connect } from "@tactiql/runtime/signals";');
     expect(live).toContain('live<R, P extends $Params>(definition: $QueryDefinition<R, P>, ...rest: $LiveRest<P>): $Live<R>;');
     // A feed definition's pages as signals.
     expect(live).toContain('live<R, P extends $Params>(definition: $PagesDefinition<R, P>, ...rest: $LiveRest<P>): $LiveFeed<R>;');
     // The definitions stay the framework-free core's.
-    expect(live).toContain('import { defineQuery as $defineQuery, definePages as $definePages } from "@nogql/runtime";');
+    expect(live).toContain('import { defineQuery as $defineQuery, definePages as $definePages } from "@tactiql/runtime";');
   });
 
   it.each<BackendName>(['typescript', 'tsrs'])('api.live() without signals: true is an error that names the option (%s)', async (backend) => {
@@ -554,8 +554,8 @@ describe('the generated module and api.live', () => {
     const compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend, keyFields: false }));
     try {
       const { diagnostics } = compiler.transform(join(app, 'src', 'definitions', 'liveOption.ts'))!;
-      expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1147']);
-      expect(diagnostics[0]!.message).toContain('api.live() needs signals: true in nogql.config.ts');
+      expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1147']);
+      expect(diagnostics[0]!.message).toContain('api.live() needs signals: true in tactiql.config.ts');
     } finally {
       compiler.close();
     }

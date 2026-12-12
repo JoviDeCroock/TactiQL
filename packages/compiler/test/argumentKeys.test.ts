@@ -1,7 +1,7 @@
 /**
  * Two spreads on one object with different arguments (see `KeyPlan` in link.ts): the later
  * site's fields are aliased under keys of its own, the compiler passes it those keys in the
- * hidden prop `$nogql`, and its component reads them there. Each shape is compiled on both
+ * hidden prop `$tactiql`, and its component reads them there. Each shape is compiled on both
  * backends, in both `fragmentArguments` modes, and rendered against a GraphQL server built
  * from the fixture schema, with the development guard and the argument check on: every
  * size asked for is the size shown.
@@ -110,7 +110,7 @@ export function Guarded({ big, n }: { big: boolean; n: number }) {
 }
 `;
 
-/** Shapes that keep NOGQL2005: the keys could not be shown to reach the reader, or the key is taken as the compiler writes it. */
+/** Shapes that keep TACTIQL2005: the keys could not be shown to reach the reader, or the key is taken as the compiler writes it. */
 const refused = `import { startMutation, startPages, startQuery, temporaryId, type User } from './graphql';
 
 export function Chip({ user, size }: { user: User; size: number }) {
@@ -175,7 +175,7 @@ export function Spread() {
 `;
 
 function project(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), 'nogql-keys-'));
+  const root = mkdtempSync(join(tmpdir(), 'tactiql-keys-'));
   mkdirSync(join(root, 'src'));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
   // A list with arguments on an object, for insert.into.
@@ -214,7 +214,7 @@ let loaded = 0;
  * the graphql module and React are stand-ins, and the query runs against the server.
  */
 async function load(code: string, documents: (artifact: Artifact) => string = (artifact) => artifact.document) {
-  const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code)?.[1] ?? '$nogqlVerify';
+  const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code)?.[1] ?? '$tactiqlVerify';
   const startQuery = (artifact: Artifact, variables?: Record<string, unknown>) => {
     const variableValues = JSON.parse(JSON.stringify(variables ?? {}));
     const result = executeSync({ schema, document: parse(documents(artifact), { experimentalFragmentArguments: true }), rootValue: rootValue(), variableValues });
@@ -232,7 +232,7 @@ async function load(code: string, documents: (artifact: Artifact) => string = (a
   writeFileSync(path, source);
   return (await import(/* @vite-ignore */ path)) as Record<string, (props?: unknown) => unknown>;
 }
-const scratch = mkdtempSync(join(tmpdir(), 'nogql-keys-run-'));
+const scratch = mkdtempSync(join(tmpdir(), 'tactiql-keys-run-'));
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site, on %s', (backend) => {
   let root: string;
@@ -294,24 +294,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
     }
   });
 
-  it('keeps NOGQL2005 where the keys could not reach the reader, saying why', () => {
+  it('keeps TACTIQL2005 where the keys could not reach the reader, saying why', () => {
     for (const mode of ['inline', 'native'] as const) {
       const result = compile(mode, 'Refused.tsx');
       const errors = failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.split('\n').at(-1)}`);
       const at = (text: string) => refused.split('\n').findIndex((line) => line.includes(text)) + 1;
       expect(errors, mode).toEqual([
         // Components by their names, not their fragments'.
-        expect.stringMatching(new RegExp(`^${at('{Chip({ user')} NOGQL2005 Chip is given the same object at .*: Chip is not rendered by name in JSX here`)),
-        expect.stringMatching(new RegExp(`^${at('<Whole user')} NOGQL2005 .* through Chip .* through Whole .*Whole hands its props object on as a whole \\("Object\\.keys\\(props\\)"\\)`)),
-        expect.stringMatching(new RegExp(`^${at('<Rest user')} NOGQL2005 .*Rest takes the rest of its props in its body \\("\\{ user, size, \\.\\.\\.rest \\} = props"\\).*destructure the props in the parameter list instead`)),
-        expect.stringMatching(new RegExp(`^${at('<Helper user')} NOGQL2005 .*: Helper passes the value on to avatarOf in a call`)),
-        expect.stringMatching(new RegExp(`^${at('<Tasks user={viewer} limit={2}')} NOGQL2005 .*Tasks names "user\\.tasks\\(\\{ limit \\}\\)" in insert\\.into`)),
-        expect.stringMatching(new RegExp(`^${at('<Feed user={viewer} size={2}')} NOGQL2005 .*is the page of a feed of Feed's data`)),
+        expect.stringMatching(new RegExp(`^${at('{Chip({ user')} TACTIQL2005 Chip is given the same object at .*: Chip is not rendered by name in JSX here`)),
+        expect.stringMatching(new RegExp(`^${at('<Whole user')} TACTIQL2005 .* through Chip .* through Whole .*Whole hands its props object on as a whole \\("Object\\.keys\\(props\\)"\\)`)),
+        expect.stringMatching(new RegExp(`^${at('<Rest user')} TACTIQL2005 .*Rest takes the rest of its props in its body \\("\\{ user, size, \\.\\.\\.rest \\} = props"\\).*destructure the props in the parameter list instead`)),
+        expect.stringMatching(new RegExp(`^${at('<Helper user')} TACTIQL2005 .*: Helper passes the value on to avatarOf in a call`)),
+        expect.stringMatching(new RegExp(`^${at('<Tasks user={viewer} limit={2}')} TACTIQL2005 .*Tasks names "user\\.tasks\\(\\{ limit \\}\\)" in insert\\.into`)),
+        expect.stringMatching(new RegExp(`^${at('<Feed user={viewer} size={2}')} TACTIQL2005 .*is the page of a feed of Feed's data`)),
         // Props handed on whole to a child that needs a value of them: that one error, with the fix.
-        expect.stringMatching(new RegExp(`^${at('<Inner {...props} />')} NOGQL1012 .*it is not passed by name here: only the spread attribute could hold it.*\\(<Inner size=\\{size\\} />\\)\\.$`)),
+        expect.stringMatching(new RegExp(`^${at('<Inner {...props} />')} TACTIQL1012 .*it is not passed by name here: only the spread attribute could hold it.*\\(<Inner size=\\{size\\} />\\)\\.$`)),
       ]);
       // Each refusal's help ends with its cause's recipe.
-      const helps = failures(result.diagnostics).filter((diagnostic) => diagnostic.code === 'NOGQL2005').map((diagnostic) => diagnostic.help!.split('\n').filter((line) => /^\S.*:$/.test(line)).at(-1));
+      const helps = failures(result.diagnostics).filter((diagnostic) => diagnostic.code === 'TACTIQL2005').map((diagnostic) => diagnostic.help!.split('\n').filter((line) => /^\S.*:$/.test(line)).at(-1));
       expect(helps, mode).toEqual([
         'Render the component by name in JSX, where the compiler can pass it keys of its own:',
         'Destructure the props the component uses instead of handing the object on:',
@@ -326,27 +326,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
   it('finds the sites of a component in other modules, imported without its name or under another', () => {
     const elsewhere = compile('inline', 'Elsewhere.tsx');
     expect(failures(elsewhere.diagnostics)).toEqual([]);
-    expect(elsewhere.code).toMatch(/<Avatar user=\{viewer\} size=\{2\} \$nogql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\} \/>/);
-    expect(elsewhere.code).toMatch(/<Face user=\{viewer\} size=\{4\} \$nogql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\} \/>/);
+    expect(elsewhere.code).toMatch(/<Avatar user=\{viewer\} size=\{2\} \$tactiql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\} \/>/);
+    expect(elsewhere.code).toMatch(/<Face user=\{viewer\} size=\{4\} \$tactiql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\} \/>/);
     // Each child reads its key through the prop.
-    expect(compile('inline', 'Badge.tsx').code).toContain('export default function ({ user, size, $nogql: $nogqlKeys }');
-    expect(compile('inline', 'Badge.tsx').code).toContain('$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"');
+    expect(compile('inline', 'Badge.tsx').code).toContain('export default function ({ user, size, $tactiql: $tactiqlKeys }');
+    expect(compile('inline', 'Badge.tsx').code).toContain('$tactiqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"');
   });
 
   it('says at the read, in development, that a site passed keys the component did not get', async () => {
     const { code } = compile('inline');
     // A site's keys dropped on the way, as a wrapper that rebuilds the props would drop them.
-    const dropped = code!.replace(/(<Card user=\{viewer\} size=\{96\}) \$nogql=\{[^}]*\}\}/, '$1');
+    const dropped = code!.replace(/(<Card user=\{viewer\} size=\{96\}) \$tactiql=\{[^}]*\}\}/, '$1');
     expect(dropped).not.toBe(code);
     const droppedModule = await load(dropped);
     expect(() => droppedModule.Unrelated!()).toThrow(/"avatar" is read from the data of Keys_UnrelatedQuery at viewer under "avatar_8958ccf1".*the site at Keys\.tsx:\d+:\d+ renders this component and passes it the key "avatar_[0-9a-f]{8}"/);
     // The same child twice: the value check finds the site.
-    const twice = code!.replace(/(<Chip user=\{viewer\} size=\{128\}) \$nogql=\{[^}]*\}\}/, '$1');
+    const twice = code!.replace(/(<Chip user=\{viewer\} size=\{128\}) \$tactiql=\{[^}]*\}\}/, '$1');
     expect(twice).not.toBe(code);
     const twiceModule = await load(twice);
     expect(() => twiceModule.Twice!()).toThrow(/with size = 128: the site at Keys\.tsx:\d+:\d+ renders this component with size = 128 and passes it the key/);
     // A list under a key of its own: dropped, the list of the other site is read.
-    const thread = code!.replace(/(<Thread todo=\{todo\} count=\{3\}) \$nogql=\{[^}]*\}\}/, '$1');
+    const thread = code!.replace(/(<Thread todo=\{todo\} count=\{3\}) \$tactiql=\{[^}]*\}\}/, '$1');
     expect(thread).not.toBe(code);
     const threadModule = await load(thread);
     expect(() => threadModule.Nested!()).toThrow(/"comments" is read .* with first = 3: the site at Keys\.tsx:\d+:\d+ renders this component with first = 3 and passes it the key "comments_[0-9a-f]{8}"/);
@@ -358,7 +358,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
     expect(() => changedModule.Nested!()).toThrow(new RegExp(`"avatar" is read from the data of Keys_NestedQuery at todo_58c353e4\\.${own}\\.0\\.author with size = 4, but .* with 3 for it`));
   });
 
-  it('says which key a read is under at each site, and why, in nogql why and nogql print', () => {
+  it('says which key a read is under at each site, and why, in tactiql why and tactiql print', () => {
     const line = components.split('\n').findIndex((text) => text.includes('<figure>')) + 1;
     const column = components.split('\n')[line - 1]!.indexOf('avatar') + 1;
     const result = why(compilers.inline, join(root, 'src', 'Keys.tsx'), line, column)!;
@@ -378,7 +378,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
       ['todo_58c353e4.author.avatar_8958ccf1', ['size: 16'], false],
       [expect.stringMatching(/^todo_58c353e4\.author\.avatar_[0-9a-f]{8}$/), ['size: 64'], true],
     ]);
-    // nogql print: the document says it at the field.
+    // tactiql print: the document says it at the field.
     const printed = compile('inline', 'Keys.tsx', false).operations.find((operation) => operation.name === 'Keys_UnrelatedQuery')!;
     expect(printed.annotated).toMatch(/avatar_[0-9a-f]{8}: avatar\(size: 96\) +# own key of the site at Keys\.tsx:\d+:\d+: avatar\(size: 24\) is read on this object at Keys\.tsx:\d+:\d+/);
   });
@@ -404,7 +404,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
     expect(avatars).toHaveLength(2);
   });
 
-  it('lists the key of each operation in nogql why on a read the same child makes at a site with keys of its own and at one without', () => {
+  it('lists the key of each operation in tactiql why on a read the same child makes at a site with keys of its own and at one without', () => {
     // Chip's read: under the shared key in Unrelated and in Twice's first site, under keys of its own at Twice's later sites.
     const line = components.split('\n').findIndex((text) => text.includes('width={size}')) + 1;
     const column = components.split('\n')[line - 1]!.indexOf('avatar') + 1;

@@ -1,5 +1,5 @@
 /**
- * `next dev`: the loader prints a note (NOGQL1342) once, on the compile that brings it, not again
+ * `next dev`: the loader prints a note (TACTIQL1342) once, on the compile that brings it, not again
  * on every compile while it stays, as the Vite dev server does (vite-plugin/test/dev.test.ts). The
  * loader is called as webpack and Turbopack call it, on the Vite plugin's test project.
  */
@@ -9,10 +9,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-loader-notes-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-loader-notes-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A module whose guard the query cannot keep: `user.handle === 'ada'` is query data. */
@@ -32,7 +32,7 @@ const guarded = (marker: string, extra = '') => [
 function load(options: LoaderOptions, file: string, code: string, mode: string): Promise<{ code: string; warnings: string[] }> {
   const warnings: string[] = [];
   return new Promise((resolve, reject) => {
-    nogqlLoader.call({
+    tactiqlLoader.call({
       resourcePath: file,
       mode,
       getOptions: () => options,
@@ -59,11 +59,11 @@ describe('next dev: notes', { timeout: compileLimit(1) }, () => {
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
     const file = join(root, 'src', 'guarded.ts');
     const options: LoaderOptions = { root, config: { schema: 'schema.graphql' } };
-    const notes = (warnings: string[]) => warnings.filter((warning) => warning.includes('NOGQL1342'));
+    const notes = (warnings: string[]) => warnings.filter((warning) => warning.includes('TACTIQL1342'));
 
     const first = await load(options, file, save(file, guarded('one')), 'development');
     expect(first.code).toContain("'one'");
-    expect(notes(first.warnings)).toEqual([expect.stringContaining(`NOGQL1342: "user.handle === 'ada'" is query data`)]);
+    expect(notes(first.warnings)).toEqual([expect.stringContaining(`TACTIQL1342: "user.handle === 'ada'" is query data`)]);
     // Saved again with the guard still there: compiled again, not printed again.
     const again = await load(options, file, save(file, guarded('two')), 'development');
     expect(again.code).toContain("'two'");
@@ -86,6 +86,6 @@ describe('next dev: notes', { timeout: compileLimit(1) }, () => {
     const file = join(root, 'src', 'guarded.ts');
     const built = await load({ root, config: { schema: 'schema.graphql' } }, file, save(file, guarded('one')), 'production');
     expect(built.code).toContain("'one'");
-    expect(built.warnings.filter((warning) => warning.includes('NOGQL1342'))).toEqual([]);
+    expect(built.warnings.filter((warning) => warning.includes('TACTIQL1342'))).toEqual([]);
   });
 });

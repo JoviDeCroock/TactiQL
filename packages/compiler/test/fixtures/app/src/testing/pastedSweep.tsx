@@ -1,4 +1,4 @@
-import { mock } from '@nogql/runtime/testing';
+import { mock } from '@tactiql/runtime/testing';
 import { startMutation, useAction, type Todo, type User } from '../graphql';
 
 // Pasted fixtures given to components that group what they get and read it through a
@@ -34,7 +34,7 @@ export function PastedGrouped({ todos }: { todos: readonly Todo[] }) {
   );
 }
 
-// An empty list as the prop: its methods are no callbacks it holds (was NOGQL1055 naming "concat").
+// An empty list as the prop: its methods are no callbacks it holds (was TACTIQL1055 naming "concat").
 export function PastedPlain({ todos }: { todos: readonly Todo[] }) {
   return <ul>{todos.map((todo) => <li>{todo.text}</li>)}</ul>;
 }

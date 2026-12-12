@@ -4,7 +4,7 @@
  * client: the list, the live query and the preload all run on it, and requestLog sees each
  * request with its reason. mockLive() puts data in the live query without a request.
  */
-import { lineOf, mock, mockLive, requestLog } from '@nogql/runtime/testing';
+import { lineOf, mock, mockLive, requestLog } from '@tactiql/runtime/testing';
 import { render } from 'preact';
 import { afterAll, expect, it, vi } from 'vitest';
 import { App } from '../src/App';

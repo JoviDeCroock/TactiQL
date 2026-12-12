@@ -1,6 +1,6 @@
 /**
- * What `nogql print <mutation>` says is asked again after a mutation call (`asks` of
- * `nogql print --json`: `mutationAsks`, from all the call says, its `refetch` included)
+ * What `tactiql print <mutation>` says is asked again after a mutation call (`asks` of
+ * `tactiql print --json`: `mutationAsks`, from all the call says, its `refetch` included)
  * against what the request log says was asked, on the compiler's help desk fixture compiled
  * as an app compiles it, every query of the fixture mounted. Each call is a call site of the
  * fixture (the operation is per call site): the fixture's own, and two more this test adds
@@ -134,7 +134,7 @@ async function compile(backend: 'typescript' | 'tsrs', out?: string, graphcache 
       writeFileSync(join(out, 'graphql.ts'), `export { startQuery, startMutation, startPages } from ${JSON.stringify(join(here, '../src/react.ts'))};\n`);
       for (const name of ['TicketPage', 'Timeline', 'BellMenu', 'ViewerBadge', 'places', 'mutations']) {
         const result = compiler.transform(join(root, 'src', `${name}.tsx`), undefined, { verify: true });
-        writeFileSync(join(out, `${name}.tsx`), result!.code!.replace(/from\s*"@nogql\/runtime(?:\/react)?"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`));
+        writeFileSync(join(out, `${name}.tsx`), result!.code!.replace(/from\s*"@tactiql\/runtime(?:\/react)?"/g, `from ${JSON.stringify(join(here, '../src/index.ts'))}`));
       }
     }
     const queries = queriesOf(operations);
@@ -148,7 +148,7 @@ async function compile(backend: 'typescript' | 'tsrs', out?: string, graphcache 
 /** The artifact literals a compiled module carries, by operation name. */
 function artifactsIn(code: string): Map<string, Record<string, unknown>> {
   const out = new Map<string, Record<string, unknown>>();
-  for (const match of code.matchAll(/const \$nogql_(\w+) = /g)) {
+  for (const match of code.matchAll(/const \$tactiql_(\w+) = /g)) {
     const start = match.index! + match[0].length;
     try {
       const artifact = JSON.parse(code.slice(start, code.indexOf('};', start) + 1)) as Record<string, unknown>;
@@ -208,7 +208,7 @@ function queriesOf(linked: readonly LinkedOperation[]) {
   return linked.filter((operation) => operation.kind === 'query');
 }
 
-describe('nogql print <mutation> against the request log, on the help desk fixture', () => {
+describe('tactiql print <mutation> against the request log, on the help desk fixture', () => {
   it('print says the same compiled by either backend', () => {
     for (const scenario of scenarios) {
       const verdicts = (linked: readonly LinkedOperation[]) => mutationAsks(callOf(linked, scenario.field, scenario.refetch), queriesOf(linked));
@@ -287,8 +287,8 @@ describe('nogql print <mutation> against the request log, on the help desk fixtu
         log.stop();
         await act(async () => screen.unmount());
       }
-      // With `NOGQL_PRINT_TABLE=<file>`, the table goes to that file (a passing test's console is not shown).
-      if (process.env.NOGQL_PRINT_TABLE) appendFileSync(process.env.NOGQL_PRINT_TABLE, `[${cache}]\n${table.join('\n')}\n\n`);
+      // With `TACTIQL_PRINT_TABLE=<file>`, the table goes to that file (a passing test's console is not shown).
+      if (process.env.TACTIQL_PRINT_TABLE) appendFileSync(process.env.TACTIQL_PRINT_TABLE, `[${cache}]\n${table.join('\n')}\n\n`);
       expect(disagreements).toEqual([]);
     }, compileLimit(3));
   }

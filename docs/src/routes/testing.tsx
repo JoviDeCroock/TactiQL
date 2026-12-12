@@ -11,15 +11,15 @@ export function Component() {
     <h2>Render a screen without a server</h2>
     <p>In the <a href={base + 'get-started'}>Countries app</a>, install Vitest and print a fixture for the screen. The generated <code>graphql.testing.ts</code> provides a client typed against your schema. If you added a child that reads the capital, include its value in the fixture too.</p>
     <Code file="Terminal">{`npm install -D vitest
-npx --no -- nogql print --fixture CountryCard`}</Code>
+npx --no -- tactiql print --fixture CountryCard`}</Code>
     <Code file="src/CountryCard.test.tsx">{countryTest}</Code>
-    <p>Run <code>npx vitest run</code>. This React 19 test waits for the query before checking the rendered HTML. Vitest reads the app’s Vite config. If you use a separate Vitest config, add <code>nogql()</code> there as well.</p>
-    <p>For a child that only receives a <code>Country</code> prop, pass <code>{'mock<Country>({ name: "Belgium", capital: "Brussels" })'}</code> from <code>@nogql/runtime/testing</code>. A screen that starts a query needs a client in its Provider.</p>
+    <p>Run <code>npx vitest run</code>. This React 19 test waits for the query before checking the rendered HTML. Vitest reads the app’s Vite config. If you use a separate Vitest config, add <code>tactiql()</code> there as well.</p>
+    <p>For a child that only receives a <code>Country</code> prop, pass <code>{'mock<Country>({ name: "Belgium", capital: "Brussels" })'}</code> from <code>@tactiql/runtime/testing</code>. A screen that starts a query needs a client in its Provider.</p>
     <h2>Explain an unexpected field</h2>
     <p>If a request contains a field you didn’t expect, print the operation with <code>--fields --json</code> to find the reader that selected it. To trace in the other direction, give <code>why</code> the file and line of a read in your component.</p>
-    <Code file="Terminal · installation example">{`npx --no -- nogql print CountryCardQuery --fields --json
-npx --no -- nogql why src/CountryCard.tsx:6 --brief`}</Code>
+    <Code file="Terminal · installation example">{`npx --no -- tactiql print CountryCardQuery --fields --json
+npx --no -- tactiql why src/CountryCard.tsx:6 --brief`}</Code>
     <h2>Fix a failed check</h2>
-    <p>Run <code>npx --no -- nogql check</code> from the app directory. Follow the source location and suggested edit. For example, NOGQL1010 means a mutation field was stored before it was called. Keep the executor and call its field directly in the handler. Get the explanation for your error with <code>npx --no -- nogql explain</code> followed by its code.</p>
+    <p>Run <code>npx --no -- tactiql check</code> from the app directory. Follow the source location and suggested edit. For example, TACTIQL1010 means a mutation field was stored before it was called. Keep the executor and call its field directly in the handler. Get the explanation for your error with <code>npx --no -- tactiql explain</code> followed by its code.</p>
   </Guide>;
 }

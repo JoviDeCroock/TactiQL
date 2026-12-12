@@ -20,7 +20,7 @@ the character page is a query held in signals instead of a hook.
    list over.
 3. **Queries as signals:** [`src/queries.ts`](src/queries.ts#L28-L47). `defineQuery()` names one
    character by id; [`api.live(characterDetails, characterId)`](src/queries.ts#L42) holds it as
-   signals (`signals: true` in [the config](nogql.config.ts#L9)), its argument a signal that
+   signals (`signals: true` in [the config](tactiql.config.ts#L9)), its argument a signal that
    follows the route, and it runs only while a component reads it.
    [`CharacterPage`](src/CharacterPage.tsx#L7-L16) reads `.loading`, `.error` and hands
    `.data` to [`CharacterDetails`](src/CharacterDetails.tsx#L10-L27), which takes the signal of
@@ -30,11 +30,11 @@ the character page is a query held in signals instead of a hook.
 
 The feed's query, from what the list and the card read of its pages:
 
-<!-- $ nogql print queries_characterListPagesQuery -->
+<!-- $ tactiql print queries_characterListPagesQuery -->
 ```graphql
 # queries_characterListPagesQuery (query) in src/queries.ts
 # id: 7279ff899036225685d1c8d5408d6d3b008f48240e4e46f3af6555093b9a45bf
-# $page: Int = $nogql_param
+# $page: Int = $tactiql_param
 # $filter: FilterCharacter = filter
 # typenames: Character, Characters, Info
 # includes CharacterCard_character from src/CharacterCard.tsx (CharacterCard)
@@ -63,13 +63,13 @@ fragment CharacterCard_character on Character {
   species
   status
 }
-# why each field: nogql print queries_characterListPagesQuery --json --fields
+# why each field: tactiql print queries_characterListPagesQuery --json --fields
 ```
 
 `CharacterDetails` reads a signal it was given as a prop, two modules from the definition;
-`nogql why` follows it to the live query's operation:
+`tactiql why` follows it to the live query's operation:
 
-<!-- $ nogql why src/CharacterDetails.tsx:15 -->
+<!-- $ tactiql why src/CharacterDetails.tsx:15 -->
 ```text
 src/CharacterDetails.tsx:15:20: current.name
   selects Character.name in fragment CharacterDetails_character (src/CharacterDetails.tsx) at name
@@ -86,16 +86,16 @@ lists are filtered with `character && <CharacterCard … />`.
 
 ```sh
 pnpm install
-pnpm --filter nogql-example-rick-and-morty dev      # http://localhost:5173
-pnpm --filter nogql-example-rick-and-morty check    # nogql check
-pnpm --filter nogql-example-rick-and-morty test     # the app on the fixture client
+pnpm --filter tactiql-example-rick-and-morty dev      # http://localhost:5173
+pnpm --filter tactiql-example-rick-and-morty check    # tactiql check
+pnpm --filter tactiql-example-rick-and-morty test     # the app on the fixture client
 ```
 
 - [`test/App.test.tsx`](test/App.test.tsx): the app on `mockClient()`, no network. The app's
   client is a signal ([`src/client.ts`](src/client.ts)) that queries.ts connects to
   (`connect(client)`) and Root provides, so the test sets it, `client.value = mockClient(fixture)`,
   and the list, the live query and the preload all run on it. The fixture ([`test/fixture.ts`](test/fixture.ts)) began as
-  `nogql print --fixture App`; `requestLog(client.value)` says that reaching the end of the list asks for page 2, the status
+  `tactiql print --fixture App`; `requestLog(client.value)` says that reaching the end of the list asks for page 2, the status
   signal starts the list over, and a hover preloads the character whose page then asks for
   nothing. `mockLive(character, mock<Character>(…))` puts data in the live query directly.
 - [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, in happy-dom,

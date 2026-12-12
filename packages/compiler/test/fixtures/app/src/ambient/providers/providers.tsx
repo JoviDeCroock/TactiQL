@@ -7,7 +7,7 @@ function Note({ todo }: { todo: Todo }) {
   return <i>{todo.note({ locale: useContext(Locale) })}</i>;
 }
 
-// The provider in the component that starts the query (NOGQL1137 before this round too).
+// The provider in the component that starts the query (TACTIQL1137 before this round too).
 export function Owner() {
   const todo = startQuery().todo({ id: 't1' });
   return <Locale value="fr">{todo && <Note todo={todo} />}</Locale>;

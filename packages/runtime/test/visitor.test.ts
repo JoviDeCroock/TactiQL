@@ -22,22 +22,22 @@ import { resetHydration } from '../src/testing.ts';
 afterEach(resetHydration);
 
 /** The framework's way to insert HTML: one per request, in a context, as Next.js gives it. */
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@nogql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
 
-/** The framework's render store and `after()`, as `@nogql/next` gives them: set by each test's "request". */
+/** The framework's render store and `after()`, as `@tactiql/next` gives them: set by each test's "request". */
 const framework = vi.hoisted(() => ({
   scope: undefined as { kind: 'request' | 'private' | 'prerender' | 'cache'; name?: string } | undefined,
   /** What `after()` was given: run when the test ends the response. */
   released: [] as (() => void)[],
   hasAfter: true,
 }));
-vi.mock('@nogql/runtime/request', () => ({
+vi.mock('@tactiql/runtime/request', () => ({
   currentRender: () => framework.scope,
   requestSignal: () => undefined,
   afterResponse: (release: () => void) => {
@@ -163,7 +163,7 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = fetchBefore;
   framework.scope = undefined;
-  (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for('nogql.visitors')]?.clear();
+  (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for('tactiql.visitors')]?.clear();
   vi.restoreAllMocks();
 });
 
@@ -305,7 +305,7 @@ describe('the HTML pass of a signed-in page', () => {
     expect(visitorsFiled()).toBe(1);
     fileVisitor(visitorApi(server.fetch, 'tok-ada').client, () => false, now + 5 * VISITOR_TTL);
     // Leave nothing for the next test.
-    (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for('nogql.visitors')]!.clear();
+    (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for('tactiql.visitors')]!.clear();
   });
 
   it('a handle that finds nothing (released already: an aborted request) is the url-only client, silently', async () => {
@@ -363,7 +363,7 @@ describe('the HTML pass of a signed-in page', () => {
       expect(htmlPassClient(config, handle, undefined)).toBe(tabClient(config));
     } finally {
       delete (globalThis as { window?: unknown }).window;
-      (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for('nogql.visitors')]!.clear();
+      (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for('tactiql.visitors')]!.clear();
     }
   });
 
@@ -426,7 +426,7 @@ describe('an api that cannot be a visitor\'s', () => {
     const service = visitorApi(server.fetch, 'tok-service', false);
     framework.scope = { kind: 'cache', name };
     try {
-      expect(() => visitorApi(server.fetch, 'tok-ada')).toThrow(`nogql: an api with clientComponentsAsVisitor: true was made inside ${where}`);
+      expect(() => visitorApi(server.fetch, 'tok-ada')).toThrow(`tactiql: an api with clientComponentsAsVisitor: true was made inside ${where}`);
       await expect(outside.fetch(viewer)).rejects.toThrow(`fetched Me_viewerQuery inside ${where}, whose result is kept for every visitor`);
       expect(() => outside.preload(viewer)).toThrow("Mark it 'use cache: private'");
       expect(await service.fetch(viewer)).toMatchObject({ name: 'Service' });
@@ -460,7 +460,7 @@ describe('an api that cannot be a visitor\'s', () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    // The mistake as an app writes it: getApi reads the session (no NOGQL1270), but keeps each member's api.
+    // The mistake as an app writes it: getApi reads the session (no TACTIQL1270), but keeps each member's api.
     const kept = new Map<string, ReturnType<typeof visitorApi>>();
     const getApi = (token: string) => {
       let api = kept.get(token);
@@ -492,7 +492,7 @@ describe('a prerender (Next.js Cache Components)', () => {
     const server = membersApi();
     globalThis.fetch = server.fetch as typeof fetch;
     const service = connect({ url: 'http://localhost/api/graphql', fetch: server.fetch, preferGetMethod: false, fetchOptions: { headers: { authorization: 'Bearer tok-service' } } });
-    // Calls from nogql's code (urql's development build stamps its debug events with Date.now(); its production build does not).
+    // Calls from tactiql's code (urql's development build stamps its debug events with Date.now(); its production build does not).
     const ours: string[] = [];
     const record = (what: string, real: () => number) => () => {
       const stack = new Error().stack!.split('\n').slice(2);

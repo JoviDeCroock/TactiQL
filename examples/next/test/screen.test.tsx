@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 /**
  * One screen with a feed paged by a click (Feed), a live query and a mutation with an
- * optimistic value (LiveStatus), on one mockClient(): the fixture is the two that `nogql
+ * optimistic value (LiveStatus), on one mockClient(): the fixture is the two that `tactiql
  * print --fixture Feed` and `--fixture LiveStatus` print, with functions where an answer
  * depends on the arguments (the next page, the todo toggled). requestLog(client) says what
  * each click sent, and why.
  */
-import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog, type RequestEntry } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { lineOf, requestLog, type RequestEntry } from '@tactiql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { cacheExchange, mapExchange } from 'urql';

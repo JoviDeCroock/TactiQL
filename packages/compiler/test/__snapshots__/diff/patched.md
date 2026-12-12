@@ -1,4 +1,4 @@
-**nogql diff against origin/main (merge base 012345678)**: 2 operations changed.
+**tactiql diff against origin/main (merge base 012345678)**: 2 operations changed.
 
 <details>
 <summary><code>Add_addTodoMutation</code>: + text   in the response: src/Details.tsx:5, src/List.tsx:5, src/Page.tsx:5 read Todo.text (mutationResults: 'shared') (and 1 more change)</summary>

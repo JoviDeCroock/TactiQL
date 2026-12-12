@@ -4,8 +4,8 @@
  */
 import { cache, createElement, type ReactNode } from 'react';
 import type { Client } from '@urql/core';
-// `@nogql/next` puts Next.js's request store and `after()` here (see `request.ts`).
-import { afterResponse, currentRender, type RenderScope } from '@nogql/runtime/request';
+// `@tactiql/next` puts Next.js's request store and `after()` here (see `request.ts`).
+import { afterResponse, currentRender, type RenderScope } from '@tactiql/runtime/request';
 import { HydrateClient } from './hydrate-client.ts';
 import { processUniqueId } from './clock.ts';
 import { fileVisitor, isSharedClient, isVisitorClient, restOfHydration, serverOnlyOptions, settled, sharedRender, takeHydration } from './hydration.ts';
@@ -64,7 +64,7 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
   if (everyRequest.has(client) && !isSharedClient(client)) {
     if (visitor) {
       tell(client, console.error,
-        'nogql: <Hydrate> was given an api with clientComponentsAsVisitor: true in two requests: it is made once for every request, so ' +
+        'tactiql: <Hydrate> was given an api with clientComponentsAsVisitor: true in two requests: it is made once for every request, so ' +
           'it cannot hold one visitor\'s credentials. Client components render without them (as an anonymous visitor). Make it per ' +
           'request: export const getApi = cache(async () => connect({ url, fetchOptions, clientComponentsAsVisitor: true })) from React, ' +
           'reading cookies() or headers() inside.');
@@ -72,7 +72,7 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
     }
     if (process.env.NODE_ENV !== 'production') {
       tell(client, console.warn,
-        'nogql: <Hydrate> was given the same api in two requests: it is made once for every request (at module level, or kept ' +
+        'tactiql: <Hydrate> was given the same api in two requests: it is made once for every request (at module level, or kept ' +
           'outside a request), so its cache hands one request\'s data to the next and the second page gets nothing sent. Make it per ' +
           'request: export const getApi = cache(() => connect({ url })) from React, and call getApi() where you need it. An api of ' +
           'public data made once on purpose says so: connect({ url, shared: true }).');
@@ -82,7 +82,7 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
     // A runtime prefetch and 'use cache: private' render for this visitor (`private`), as the request does.
     if (sharedRender(scope)) {
       tell(client, console.error,
-        `nogql: <Hydrate> was given an api with clientComponentsAsVisitor: true in a render whose output serves other visitors ` +
+        `tactiql: <Hydrate> was given an api with clientComponentsAsVisitor: true in a render whose output serves other visitors ` +
           `(Next.js's ${scope!.name ?? scope!.kind}: at build time, for revalidation, a static shell, or a 'use cache' scope): there is no ` +
           'visitor, so it was not used, and client components render as an anonymous visitor. An api for prerendered pages holds the ' +
           'server\'s own credentials and must not have the flag; a visitor\'s api reads cookies() or headers(), which makes the route ' +

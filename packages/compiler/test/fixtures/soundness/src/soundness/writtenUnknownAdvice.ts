@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// What NOGQL1055 says to write for writtenUnknown.ts: the method declared in a class, or a function the compiler sees written there.
+// What TACTIQL1055 says to write for writtenUnknown.ts: the method declared in a class, or a function the compiler sees written there.
 class Base {
   render(todo: Todo): unknown {
     return todo.text;

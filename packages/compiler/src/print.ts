@@ -38,7 +38,7 @@ export interface PrintOptions {
    * can be (`... on Bot { id }`), whatever the code narrows to. Empty for an object type.
    */
   keyFragments?: ((type: string) => readonly KeyFragment[]) | undefined;
-  /** Print each field's `note` as a comment after it, for `nogql print`; never in a document that is sent. */
+  /** Print each field's `note` as a comment after it, for `tactiql print`; never in a document that is sent. */
   notes?: boolean | undefined;
 }
 
@@ -128,11 +128,11 @@ function withoutRepeats(inline: SelectionSet, fields: ReadonlyMap<string, FieldN
 }
 
 /**
- * Whether inline fragments print the fields they repeat (`NOGQL_PRINT_REPEATS=1`): the documents
+ * Whether inline fragments print the fields they repeat (`TACTIQL_PRINT_REPEATS=1`): the documents
  * as they were, which the test that every document fetches what it did compares against.
  */
 function printRepeats(): boolean {
-  return typeof process === 'object' && process.env.NOGQL_PRINT_REPEATS === '1';
+  return typeof process === 'object' && process.env.TACTIQL_PRINT_REPEATS === '1';
 }
 
 /**

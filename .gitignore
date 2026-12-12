@@ -2,7 +2,7 @@ node_modules
 dist
 *.tsbuildinfo
 .DS_Store
-.nogql
+.tactiql
 packages/compiler/test/fixtures/*/src/graphql.ts
 packages/compiler/test/fixtures/*/src/graphql.*.ts
 .gstack/
@@ -12,8 +12,8 @@ examples/todos/test/printed/src/graphql.ts
 examples/todos/test/printed/src/graphql.*.ts
 examples/todos/test/flows/src/graphql.ts
 examples/todos/test/flows/src/graphql.*.ts
-examples/*/src/nogql-fixtures
-examples/*/src/nogql-screens
-examples/todos/test/printed/src/nogql-fixtures
+examples/*/src/tactiql-fixtures
+examples/*/src/tactiql-screens
+examples/todos/test/printed/src/tactiql-fixtures
 packages/compiler/test/.scratch
 packages/cli/test/.scratch

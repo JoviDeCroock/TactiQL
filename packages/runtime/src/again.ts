@@ -21,7 +21,7 @@ import type { Client } from '@urql/core';
 import { watch, type View } from './optimistic.ts';
 
 /** What `temporaryId()` starts with: never a key the server gives. */
-export const TEMPORARY_KEY = 'nogql:temporary:';
+export const TEMPORARY_KEY = 'tactiql:temporary:';
 
 /** Whether a key field's value is one `temporaryId()` made. */
 export function isTemporaryKey(value: unknown): boolean {
@@ -116,7 +116,7 @@ export function createAgain(useClient: (entry: string) => Client, hooks: AgainHo
     if (value === null || value === undefined) {
       const typename = typeof source.__typename === 'string' ? source.__typename : 'The object';
       const key = keys.map((name) => `${name} ${JSON.stringify(source[name])}`).join(', ');
-      throw new Error(`nogql: ${typename} ${key} is not there any more: ${artifact.name} asked for it again by its key and the server answered null.`);
+      throw new Error(`tactiql: ${typename} ${key} is not there any more: ${artifact.name} asked for it again by its key and the server answered null.`);
     }
     if (typeof value === 'object' && typeof root === 'object' && root !== null) roots.set(value, root);
     return value as T;
