@@ -64,6 +64,12 @@ export interface FieldNode {
    * with (none without such a read), so the result carries what each query shows.
    */
   whole?: true | undefined;
+  /**
+   * An object of a type without key fields, read with arguments, patched in an optimistic value
+   * (`labels: { totalCount: n + 1 }`): linking repeats what is written below it once per set of
+   * literal arguments the project's queries read it with, so the result carries each.
+   */
+  perSet?: true | undefined;
 }
 
 export interface SpreadNode {
@@ -525,6 +531,8 @@ export interface ValueCheck {
    * it: one value is right only where the project reads the field with one set of arguments.
    */
   readonly plain: readonly ValuePlain[];
+  /** An object patched per set of arguments (`perSet`): only its arguments are checked, the rest of what queries read there stays. */
+  readonly part?: true;
 }
 
 /** A field with arguments an optimistic value writes as one value: the types it is a field of, and where. */
@@ -625,11 +633,12 @@ export interface OptimisticShape {
 
 /**
  * A field of an object with key fields written as a value in an optimistic value. `whole`: a
- * list, or a field with arguments, which replaces what each query shows, built to what that query
- * selects below it; otherwise an object of a type without key fields, whose written fields are
- * patched (`values` and `fields` below it, like an object's). `args`: a field with arguments,
- * which each query reads under a response key of its own: the value is the same for every set
- * of arguments, or a function the runtime calls with each set.
+ * list, or a field with arguments that is not an object, which replaces what each query shows,
+ * built to what that query selects below it; otherwise an object of a type without key fields,
+ * whose written fields are patched (`values` and `fields` below it, like an object's). `args`: a
+ * field with arguments, which each query reads under a response key of its own: the value is the
+ * same for every set of arguments, or a function the runtime calls with each set (for an object
+ * patched, the object it returns is patched under each).
  */
 export interface OptimisticValue {
   whole?: true;

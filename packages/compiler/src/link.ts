@@ -1795,6 +1795,21 @@ class OperationLink {
     };
     const visit = (set: SelectionSet): void => {
       for (const field of [...set.fields.values()]) {
+        if (field.perSet && !field.args.length) {
+          // Patched for every set of arguments: what is written, once per literal set the project reads it with.
+          set.fields.delete(field.key);
+          for (const args of argumentSets(set.type, field.name).sets) {
+            const key = `${field.name}_${hash(printArguments(args)).slice(0, 8)}`;
+            const node: FieldNode = { ...field, key, args, set: field.set && cloneSet(field.set), perSet: undefined };
+            const existing = set.fields.get(key);
+            // The mutation's own read of it with these arguments: what is written is selected there too.
+            if (existing?.set && node.set) for (const [name, child] of node.set.fields) if (!existing.set.fields.has(name)) existing.set.fields.set(name, child);
+            if (!existing) set.fields.set(key, node);
+            const target = existing ?? node;
+            if (target.set) visit(target.set);
+          }
+          continue;
+        }
         if (field.whole) {
           const definition = fieldOf(set.type, field.name);
           if (definition?.args.length && !field.args.length) {

@@ -946,13 +946,16 @@ function valueField(
   const list = isListType(getNullableType(definition.type));
   const args = definition.args.length > 0;
   const at = `${where}.${name}`;
-  const whole = list || args;
+  // An object with arguments is patched like one without, once per set of them (`perSet`).
+  const perSet = args && composite && !list;
+  const whole = list || (args && !perSet);
   const targets: SelectionSet[] = [];
   for (const { owner, set } of owners) {
     const target = owner === set.type ? set : inlineSet(set, owner);
     let selected = target.fields.get(name);
     if (!selected) target.fields.set(name, (selected = { key: name, name, args: [], set: composite ? createSelectionSet(named.name) : undefined, cond: null, note: 'in an optimistic value' }));
     if (whole) selected.whole = true;
+    if (perSet) selected.perSet = true;
     if (selected.set) targets.push(selected.set);
   }
   let written: Ast.Node[] = [entry.value];
@@ -974,7 +977,7 @@ function valueField(
   const own = !check;
   check ??= { values: [], data: [], plain: [] };
   if (args && !fn) check.plain.push({ owners: owners.map((each) => each.owner), field: name, start: host.start(entry.property), end: entry.property.end });
-  const out: OptimisticValue = whole ? { whole: true, ...(args ? { args: true } : {}) } : {};
+  const out: OptimisticValue = whole ? { whole: true, ...(args ? { args: true } : {}) } : args ? { args: true } : {};
   let ok = true;
   if (composite) {
     for (const value of written) {
@@ -1006,7 +1009,7 @@ function valueField(
                 if (each) check.values.push(each);
                 else ok = false;
               } else {
-                const part = partObject(host, one, named.name, targets, at, check);
+                const part = partObject(host, one, named.name, targets, at, check, perSet);
                 if (part) Object.assign(out, part);
                 else ok = false;
               }
@@ -1021,7 +1024,7 @@ function valueField(
   }
   if (!ok) return undefined;
   // A field with arguments is checked even with nothing in it to check: a read of it with a variable argument is (NOGQL1371).
-  if (own && whole && (args || check.values.length || check.data.length || check.plain.length)) {
+  if (own && (whole || perSet) && (args || check.values.length || check.data.length || check.plain.length)) {
     host.valueCheck!({
       where: /\w+\(\)/.exec(where)?.[0] ?? where,
       path: at.replace(/^.*\w+\(\)\.?/, '') || name,
@@ -1030,6 +1033,7 @@ function valueField(
       start: host.start(entry.property),
       end: entry.property.end,
       ...check,
+      ...(perSet ? { part: true as const } : {}),
     });
   }
   return out;
@@ -1256,6 +1260,7 @@ function partObject(
   targets: readonly SelectionSet[],
   where: string,
   check: { values: WrittenObject[]; data: { text: string; sources: () => readonly DataSource[] }[]; plain: ValuePlain[] },
+  perSet = false,
 ): OptimisticValue | undefined {
   const node = host.skipOuter(value) as Ast.ObjectLiteralExpression;
   const written = valueProperties(host, node, where);
@@ -1289,6 +1294,14 @@ function partObject(
         `"${name}" of ${concrete} in ${where} ${definition.args.length ? 'takes arguments and ' : 'is a list of objects that '}` +
         `returns ${named.name}, which has key fields: write the ${named.name} objects where the result returns them, or leave "${name}" ` +
         'out: it shows the new value when the mutation returns.', 'field');
+      continue;
+    }
+    if (perSet && composite) {
+      // Below a field with arguments, written per set of them: an object with key fields is not found on screen there.
+      ok = false;
+      host.report(codes.optimisticList, entry.property,
+        `"${name}" of ${concrete} in ${where} returns ${named.name}, which has key fields, below a field read with arguments: ` +
+        `write the ${named.name} object where the result returns it, or leave "${name}" out: it shows the new value when the mutation returns.`, 'field');
       continue;
     }
     for (const set of sets) {

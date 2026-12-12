@@ -92,10 +92,10 @@ export interface OptimisticShape {
 
 /**
  * A field of an object with key fields written as a value. `whole`: a list, or a field with
- * arguments, which replaces what each query shows, built to what that query selects; otherwise an
- * object without key fields, whose written fields are patched. `args`: a field with arguments,
- * read under a response key per set of them (`reactors_1a2b3c4d`): one value for all, or a
- * function the runtime calls with each set.
+ * arguments that is not an object, which replaces what each query shows, built to what that query
+ * selects; otherwise an object without key fields, whose written fields are patched. `args`: a
+ * field with arguments, read under a response key per set of them (`reactors_1a2b3c4d`): one
+ * value for all, or a function the runtime calls with each set (an object patched under each).
  */
 export interface OptimisticValue {
   readonly whole?: true;
@@ -167,13 +167,32 @@ class Part {
   }
 }
 
+/**
+ * An object without key fields read with arguments, patched under each response key a query reads
+ * it with (`labels_1a2b3c4d`): `written` (an object, or a function of the arguments), and once the
+ * result is in, what it carries by response key.
+ */
+class Parts {
+  readonly written: unknown;
+  readonly value: OptimisticValue;
+  readonly carried: ReadonlyMap<string, Part> | undefined;
+  constructor(written: unknown, value: OptimisticValue, carried?: ReadonlyMap<string, Part>) {
+    this.written = written;
+    this.value = value;
+    this.carried = carried;
+  }
+}
+
+/** Whether a written field is one with arguments, which queries read under an alias of its name. */
+const byArguments = (field: unknown): boolean => (field instanceof Whole && field.args) || field instanceof Parts;
+
 /** The field of an object's written fields a response key shows: the field itself, or one with arguments under an alias (`reactors_1a2b3c4d`). */
 function writtenAt(fields: ReadonlyMap<string, unknown> | undefined, key: string): { readonly field: unknown } | undefined {
   if (!fields) return undefined;
   if (fields.has(key)) return { field: fields.get(key) };
   const alias = ALIAS.exec(key);
   const field = alias ? fields.get(alias[1]!) : undefined;
-  return field instanceof Whole && field.args ? { field } : undefined;
+  return byArguments(field) ? { field } : undefined;
 }
 
 /** An object the overlay names: its typename and key values, and the fields it sets. */
@@ -1023,9 +1042,28 @@ function collectValue(written: unknown, holder: Record<string, unknown> | undefi
     for (const key of Object.keys(holder)) if (key === name || (value.args && ALIAS.exec(key)?.[1] === name)) carried.set(key, holder[key]);
     return new Whole(written, !!value.args, carried);
   }
+  if (value.args) {
+    if (typeof written !== 'function' && !isObject(written)) return written === null ? null : undefined;
+    if (!holder) return new Parts(written, value);
+    // The result's object under each response key it has: its fields (what the call wrote, as the result has them).
+    const carried = new Map<string, Part>();
+    for (const key of Object.keys(holder)) {
+      const source = holder[key];
+      if ((key !== name && ALIAS.exec(key)?.[1] !== name) || !isObject(source)) continue;
+      const each = collectPart(isObject(written) ? written : source, source, true, value, out);
+      if (each) carried.set(key, each);
+    }
+    return new Parts(written, value, carried);
+  }
   if (!isObject(written)) return written === null ? null : undefined;
   const source = holder ? holder[name] : written;
   if (!isObject(source)) return source === null ? null : undefined;
+  return collectPart(written, source, !!holder, value, out);
+}
+
+/** The written fields of an object patched (see `Part`), as `source` has them: the written object, or the result's. */
+function collectPart(written: Record<string, unknown>, source: Record<string, unknown>, result: boolean, value: OptimisticValue, out: Map<string, Entity>): Part {
+  const holder = result ? source : undefined;
   const fields = new Map<string, unknown>();
   for (const key of Object.keys(written)) {
     if (key === '__typename' || written[key] === undefined) continue;
@@ -1280,6 +1318,10 @@ function apply(
     if (field instanceof Refs) return arrange(field, current, path, trail, typed) ?? visit(current, path, trail, typed);
     if (field instanceof Whole) return whole(field, current, own, name, path, typed) ?? visit(current, path, trail, typed);
     if (field instanceof Part) return part(field, current, own, path, trail, typed);
+    if (field instanceof Parts) {
+      const each = partAt(field, own, name);
+      return each ? part(each, current, own, path, trail, typed) : visit(current, path, trail, typed);
+    }
     used.push(own, name, field);
     return equal(field, current) ? current : field;
   };
@@ -1396,6 +1438,19 @@ function apply(
       } else out[name] = given;
     }
     return out;
+  };
+
+  /**
+   * What an object read with arguments shows at a response key: the result's where it carries the
+   * key, else the written object (a function's for the query's arguments), and the key is marked
+   * as one the result does not carry.
+   */
+  const partAt = (field: Parts, own: string | undefined, key: string): Part | undefined => {
+    const carried = field.carried?.get(key);
+    if (carried) return carried;
+    if (field.carried) used.push(UNCARRIED, own, key);
+    const given = valueFor(field.written, key);
+    return isObject(given) ? collectPart(given, given, false, field.value, new Map()) : undefined;
   };
 
   /** An object without key fields written in an object with them: its written fields, where the query shows it. */
@@ -1725,9 +1780,11 @@ function apply(
           const shown = whole(field, template[name], target, name, at(path, name), at(typed, name));
           if (shown === undefined) return undefined;
           out[name] = shown;
-        } else if (field instanceof Part) {
+        } else if (field instanceof Part || field instanceof Parts) {
           if (!isObject(template[name])) return undefined;
-          out[name] = part(field, template[name], target, at(path, name), undefined, at(typed, name));
+          const each = field instanceof Part ? field : partAt(field, target, name);
+          if (!each) return undefined;
+          out[name] = part(each, template[name], target, at(path, name), undefined, at(typed, name));
         } else if (field instanceof Refs) {
           // From the list the data shows of the object; a shape has none.
           const arranged = arrange(field, template[name], at(path, name), undefined, at(typed, name));
@@ -1964,7 +2021,7 @@ function contains(data: unknown, entities: ReadonlyMap<string, Entity>, typename
 
 /** Whether an object of data shows a written field: under its name, or one with arguments under an alias of it. */
 const shows = (object: Record<string, unknown>, name: string, field: unknown): boolean =>
-  name in object || (field instanceof Whole && field.args && Object.keys(object).some((key) => ALIAS.exec(key)?.[1] === name));
+  name in object || (byArguments(field) && Object.keys(object).some((key) => ALIAS.exec(key)?.[1] === name));
 
 /** The query root, as a `patch` of `Query` names it: an object without key fields. */
 const isRoot = (entity: Entity): boolean => Object.keys(entity.keys).length === 0;
@@ -2727,7 +2784,7 @@ const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): 
  * mutation, and asks for it once unless the call said `refetch: false`.
  */
 function uncarriedShown(store: Store, overlay: Overlay, key: number, data: unknown): string | undefined {
-  if (!overlay.confirmed || ![...overlay.entities.values()].some((entity) => [...entity.fields.values()].some((field) => field instanceof Whole || field instanceof Part))) return undefined;
+  if (!overlay.confirmed || ![...overlay.entities.values()].some((entity) => [...entity.fields.values()].some((field) => field instanceof Whole || field instanceof Part || field instanceof Parts))) return undefined;
   const used: unknown[] = [];
   apply(data, merge([overlay]), store.typenames, shapesOf(store, key), used, key, store.variables.get(key));
   const at = used.indexOf(UNCARRIED);

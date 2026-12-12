@@ -12,6 +12,10 @@
  * function of the arguments is called for each and the result carries both; with a variable one
  * (`first: $size`), the mutation cannot repeat the read, so the query is asked again once and
  * shows the written value until that answers (with `refetch: false`, it keeps it).
+ *
+ * A connection read with arguments (`labels(first: 2)`), an object without key fields, is patched
+ * under the response key the page reads it with: its count changes at once, its nodes (which have
+ * key fields) stay as the page shows them, and the server's count shows once the mutation returns.
  */
 import { rmSync } from 'node:fs';
 import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/core';
@@ -37,14 +41,17 @@ const sdl = /* GraphQL */ `
   enum ReactionContent { THUMBS_UP HEART }
   type ReactionGroup { content: ReactionContent! viewerHasReacted: Boolean! reactors(first: Int): ReactorConnection! }
   type ReactorConnection { totalCount: Int! }
-  type Issue implements Node & Reactable { id: ID! title: String! reactionGroups: [ReactionGroup!] comments: [IssueComment!]! }
+  type Issue implements Node & Reactable { id: ID! title: String! reactionGroups: [ReactionGroup!] comments: [IssueComment!]! labels(first: Int): LabelConnection! }
+  type Label implements Node { id: ID! name: String! }
+  type LabelConnection { totalCount: Int! nodes: [Label!]! }
+  type AddLabelPayload { issue: Issue }
   type IssueComment implements Node & Reactable { id: ID! body: String! reactionGroups: [ReactionGroup!] }
   type Reaction implements Node { id: ID! content: ReactionContent! }
   type AddReactionPayload { reaction: Reaction subject: Reactable }
   type RemoveReactionPayload { reaction: Reaction subject: Reactable }
   input ReactionInput { subjectId: ID! content: ReactionContent! }
   type Query { issue(id: ID!): Issue }
-  type Mutation { addReaction(input: ReactionInput!): AddReactionPayload removeReaction(input: ReactionInput!): RemoveReactionPayload }
+  type Mutation { addReaction(input: ReactionInput!): AddReactionPayload removeReaction(input: ReactionInput!): RemoveReactionPayload addLabel(issueId: ID!, name: String!): AddLabelPayload }
 `;
 
 /** The bar: what each subject shows, and its toggle (in `handles`, by the subject's id). */
@@ -120,6 +127,29 @@ const variable = (options = '') => bar(
   options,
 );
 
+/** The issue's labels: the first two and the count; `add` writes one more to the count. */
+const labels = `import { startMutation, type Issue } from './graphql';
+
+export const adds: ((name: string) => Promise<unknown>)[] = [];
+
+export function Labels({ issue }: { issue: Issue }) {
+  const mutation = startMutation();
+  const labels = issue.labels({ first: 2 });
+  adds[0] = (name) => mutation.addLabel({ issueId: issue.id, name }, { optimistic: { issue: { id: issue.id, labels: { totalCount: labels.totalCount + 1 } } } });
+  return <p>{labels.totalCount}: {labels.nodes.map((label) => label.name).join(',')};</p>;
+}
+`;
+const labelPage = `import { startQuery } from './graphql';
+import { Labels } from './Labels';
+export { graphcache } from './graphql.cache';
+export { adds } from './Labels';
+
+export function IssuePage({ id }: { id: string }) {
+  const issue = startQuery().issue({ id });
+  return issue ? <Labels issue={issue} /> : null;
+}
+`;
+
 /**
  * The server: an issue with a thumbs-up group (2 reactors), and a comment with none. Each reaction
  * the viewer adds comes with another user's (`crowd`), so the server's count is not the one the
@@ -137,7 +167,15 @@ function createServer() {
     id,
     reactionGroups: () => groups[id]!.map((group) => ({ content: group.content, viewerHasReacted: group.viewer, reactors: () => ({ totalCount: group.count }) })),
   });
-  const issue = () => ({ ...reactable('i1', 'Issue'), title: 'Reactions', comments: [{ ...reactable('c1', 'IssueComment'), body: 'First' }] });
+  const names = ['bug', 'docs'];
+  const labelsOf = ({ first }: { first?: number }) => ({ totalCount: names.length, nodes: names.slice(0, first ?? names.length).map((name) => ({ id: `l-${name}`, name })) });
+  const issue = () => ({ ...reactable('i1', 'Issue'), title: 'Reactions', comments: [{ ...reactable('c1', 'IssueComment'), body: 'First' }], labels: labelsOf });
+  // Each label the viewer adds comes with another user's (`crowd`).
+  const addLabel = ({ name }: { name: string }) => {
+    names.push(name);
+    for (let n = 0; n < server.crowd; n++) names.push(`${name}-${n}`);
+    return { issue: issue() };
+  };
   const react = (add: boolean) => ({ input }: { input: { subjectId: string; content: string } }) => {
     const list = groups[input.subjectId]!;
     let group = list.find((each) => each.content === input.content);
@@ -146,7 +184,7 @@ function createServer() {
     group.viewer = add;
     return { reaction: { id: `r-${input.subjectId}-${input.content}`, content: input.content }, subject: reactable(input.subjectId, input.subjectId === 'i1' ? 'Issue' : 'IssueComment') };
   };
-  const rootValue = { issue, addReaction: react(true), removeReaction: react(false) };
+  const rootValue = { issue, addReaction: react(true), removeReaction: react(false), addLabel };
   const waiting: (() => void)[] = [];
   const server = {
     requests: [] as string[],
@@ -312,6 +350,31 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', ...Array<string>(asking).fill('IssuePageQuery')]);
         if (cache === 'Graphcache' && again) expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({ operation: 'IssuePageQuery', reason: 'mutation', cause: { name: 'addReaction', rule: 'writes Issue.reactionGroups' } });
         if (cache === 'document cache') expect(asked()).toEqual(Array<string>(asking).fill('ReactionGroup has no key fields'));
+      } finally {
+        stop();
+      }
+    }, compileLimit(3));
+
+    it('patches a connection\'s count under the response key the page reads it with, keeps its nodes, then shows the server\'s', async () => {
+      const { exports, compiled } = await project('labels', { 'Labels.tsx': labels, 'IssuePage.tsx': labelPage });
+      const add = /Labels_addLabelMutation[\s\S]*?"document":"([^"]*)"/.exec(compiled['Labels.tsx']!)?.[1] ?? '';
+      expect(add).toMatch(/labels_[0-9a-f]{8}: labels\(first: 2\) \{\\n {8}__typename\\n {8}totalCount\\n {6}\}/);
+      const { server, log, view, settled, asked, stop } = await mount(framework, exports, cache);
+      try {
+        await until(() => expect(view.text()).toBe('2: bug,docs;'));
+        await settled();
+        server.hold = ['Mutation'];
+        server.crowd = 1;
+        const adding = exports.adds[0]('ui');
+        await until(() => expect(server.waiting()).toBe(1));
+        expect(view.text()).toBe('3: bug,docs;');
+        server.release();
+        await adding;
+        await settled();
+        // Another user's label came too: the server's count.
+        expect(view.text()).toBe('4: bug,docs;');
+        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'Labels_addLabelMutation']);
+        expect(asked()).toEqual([]);
       } finally {
         stop();
       }

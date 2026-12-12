@@ -1088,6 +1088,11 @@ export class Compiler implements AnalysisHost {
           sources.push({ set: read.owner, root: read.root, path: read.path.slice(0, -1) });
         }
         listType = check.type;
+        // An object patched per set of arguments keeps what it does not write: only its arguments are checked.
+        if (check.value.check.part) {
+          if (check.value.first) diagnostics.push(...this.valueArguments(operation, check.value.check, analysis, readers, describe));
+          continue;
+        }
         // An object with key fields a query reads under the field (a connection's nodes): a value
         // written whole cannot hold it, the objects are found by their key fields.
         const keyed = this.keyedBelow(itemFields, sources, check.type, check.value.only);
@@ -1095,17 +1100,14 @@ export class Compiler implements AnalysisHost {
           const once = `${check.value.check.start}:keyed`;
           if (valueReported.has(once)) continue;
           valueReported.add(once);
-          const definition = this.schema.field(check.type, check.value.only);
-          const list = !!definition && isListType(getNullableType(definition.type));
+          // Only a list is written whole here: an object, with arguments or without, is patched.
           const reader = describe(keyed.reader);
           const message = `"${check.value.only}" in the optimistic value of ${check.where} would be written whole, and ${reader.text} reads ${keyed.type} under it ` +
-            `(${[check.value.only, keyed.path].filter(Boolean).join('.')}), which has key fields: a value written whole replaces what each query shows there, and ` +
-            `cannot hold objects found by their key fields. Leave "${check.value.only}" out: it shows what the mutation returns` +
-            (list ? ' (lists of objects with key fields change with insert and remove).' : '.');
+            `(${[check.value.only, keyed.path].filter(Boolean).join('.')}), which has key fields: a list written whole replaces what each query shows there, and ` +
+            `cannot hold objects found by their key fields. Leave "${check.value.only}" out: it shows what the mutation returns ` +
+            '(lists of objects with key fields change with insert and remove).';
           const { start, end } = check.value.check;
-          const diagnostic = list
-            ? analysis.diagnostic('error', codes.optimisticList, start, end, message, { recipe: 'field' })
-            : analysis.diagnostic('error', codes.optimisticArguments, start, end, message, { recipe: 'arguments' });
+          const diagnostic = analysis.diagnostic('error', codes.optimisticList, start, end, message, { recipe: 'field' });
           diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${keyed.type} is read here`)];
           diagnostics.push(diagnostic);
           continue;

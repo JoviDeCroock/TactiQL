@@ -383,7 +383,7 @@ export function Reactions({ todo }: { todo: Todo }) {
   what each of them shows, and the server's list replaces the written one when it returns.
 - An object without key fields (not a list) under one with them is patched instead: the
   fields written change, the rest stay.
-- A field with arguments that returns a scalar or objects without key fields
+- A field with arguments that returns a scalar or a list of objects without key fields
   (`avatar(size: 32)`) is written the same way. One value, `avatar: url`, shows under every
   set of arguments, which is right while the project reads the field with one set. Once it
   reads it with more (`avatar({ size: 32 })` in one component, `avatar({ size: 64 })` in
@@ -392,11 +392,15 @@ export function Reactions({ todo }: { todo: Todo }) {
   each). Adding a read with other arguments anywhere in the project makes NOGQL1370 ask for
   the function at the call, naming the new read. A field with arguments that returns objects
   with key fields cannot be written, nor can any in a `patch` (NOGQL1073).
-- Nor can a list or a field whose readers read an object with key fields under it, like the
-  nodes of a connection (`todoPages({ first: 10 }).edges[0].node.text`): those objects are
-  found by their key fields, and a value written whole would replace them. NOGQL1073 or
-  NOGQL1074 names the reader; where every query reads only values under it (a count), it is
-  written whole.
+- One that returns an object without key fields, like a connection, is patched under each set
+  of arguments the project reads it with: `issue.labels({ first: 10 })` and a value
+  `labels: { totalCount: count + 1 }` change the count every query shows and keep the
+  connection's nodes as they are. The nodes have key fields: they are not written there
+  (NOGQL1074), they change with `insert` and `remove`. The rules for one value or a function
+  of the arguments, and for a read with a variable argument, are the same.
+- A list whose readers read an object with key fields under it cannot be written whole: those
+  objects are found by their key fields, and the list would replace them. NOGQL1074 names the
+  reader; where every query reads only values in its items, it is written whole.
 - A read with a variable argument (`avatar({ size })`) cannot be repeated in the mutation:
   its result does not carry what that query shows. The query shows the written value, never
   the one from before, and is asked again once after the mutation succeeds, whatever

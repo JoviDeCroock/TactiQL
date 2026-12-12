@@ -4,16 +4,18 @@
  * (`reactors(first: 0)`). Checked against what the project's queries read there, per type the
  * holder can be (NOGQL1370): a missing field, one value for a field read with several sets of
  * arguments (the message names each read). Query data that does not select a field is the
- * 'data' recipe's, in recipes.test.ts. With
+ * 'data' recipe's, in recipes.test.ts. An object read with arguments (a connection) is patched
+ * per set of them instead: what it does not write stays. With
  * `refetch: false`, a read with a variable argument keeps the written value (NOGQL1371). A
  * component serving two types writes `__typename: subject.__typename`; a `string` is NOGQL1072.
- * Each case is a project of its own: a read anywhere in it changes what a value needs.
+ * Each case sets the project's files (one compiler per backend, checked again incrementally): a
+ * read anywhere in it changes what a value needs.
  */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '../src/backend.ts';
 import { Compiler, resolveConfig, type Diagnostic } from '../src/index.ts';
@@ -78,7 +80,11 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-async function check(backend: BackendName, files: Record<string, string>): Promise<{ diagnostics: Diagnostic[]; documents: string[] }> {
+/**
+ * One compiler per backend, created in the describe's hook (its limit is the cold compile's), on a project whose files
+ * each case sets: `check` writes the files a case has, removes the others, and checks again incrementally.
+ */
+async function open(backend: BackendName) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-optimistic-reactions-')));
   roots.push(root);
   mkdirSync(join(root, 'src'));
@@ -90,28 +96,53 @@ async function check(backend: BackendName, files: Record<string, string>): Promi
     },
     include: ['src'],
   }));
-  for (const [name, text] of Object.entries({ 'react.d.ts': JSX, 'Page.tsx': page, ...files })) writeFileSync(join(root, 'src', name), text);
+  const at = (name: string) => join(root, 'src', name);
+  const present = new Map<string, string>([['react.d.ts', JSX], ['Page.tsx', page]]);
+  for (const [name, text] of present) writeFileSync(at(name), text);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, keys: { ReactionGroup: null } });
   const compiler = await Compiler.create(config);
-  try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
+  compiler.writeSchemaModule();
+  compiler.update({ created: [config.output] });
+  compiler.check();
+  const check = (files: Record<string, string>): { diagnostics: Diagnostic[]; documents: string[] } => {
+    const wanted = new Map<string, string>([['react.d.ts', JSX], ['Page.tsx', page], ...Object.entries(files)]);
+    const changed: string[] = [];
+    const created: string[] = [];
+    const deleted: string[] = [];
+    for (const name of [...present.keys()]) {
+      if (wanted.has(name)) continue;
+      rmSync(at(name));
+      present.delete(name);
+      deleted.push(at(name));
+    }
+    for (const [name, text] of wanted) {
+      if (present.get(name) === text) continue;
+      (present.has(name) ? changed : created).push(at(name));
+      writeFileSync(at(name), text);
+      present.set(name, text);
+    }
+    compiler.update({ changed, created, deleted });
     const result = compiler.check();
     return { diagnostics: result.diagnostics, documents: result.operations.map((operation) => operation.document) };
-  } finally {
-    compiler.close();
-  }
+  };
+  return { check, close: () => compiler.close() };
 }
 
 const show = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe ?? ''}] ${diagnostic.message}`);
 
 describe.each<BackendName>(['typescript', 'tsrs'])('values written whole in an optimistic value, on %s', (backend) => {
+  let project: Awaited<ReturnType<typeof open>>;
+  beforeAll(async () => {
+    project = await open(backend);
+  }, compileLimit(4));
+  afterAll(() => project.close());
+  const check = (_backend: BackendName, files: Record<string, string>) => project.check(files);
   it('takes a complete list for both types the subject can be, and selects reactors(first: 0) as the queries read it', async () => {
     const { diagnostics, documents } = await check(backend, { 'Bar.tsx': bar({ groups: complete }) });
     expect(show(diagnostics)).toEqual([]);
     const mutation = documents.find((document) => document.startsWith('mutation'))!;
     expect(mutation).toMatch(/reactionGroups \{\s+__typename\s+content\s+reactors_468f3050: reactors\(first: 0\) \{\s+__typename\s+totalCount\s+\}\s+viewerHasReacted/);
-  }, compileLimit(4));
+  });
 
   it('names a field a query reads that an object of the value lacks, and the component that reads it', async () => {
     const groups = "groups.map((g) => ({ content: g.content, reactors: { totalCount: 1 } }))";
@@ -120,7 +151,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('values written whole in an o
     expect(found.map((diagnostic) => diagnostic.recipe)).toContain('fill');
     expect(show(found).join('\n')).toMatch(/viewerHasReacted/);
     expect(show(found).join('\n')).toMatch(/Bar/);
-  }, compileLimit(4));
+  });
 
   it('needs nothing for a type no query reads the list on', async () => {
     // Only the comment's bar reads viewerHasReacted: a value written for an Issue need not have it.
@@ -150,7 +181,7 @@ export function Page({ id }: { id: string }) {
 `;
     const { diagnostics } = await check(backend, { 'Page.tsx': both, 'IssueBar.tsx': issueBar, 'CommentBar.tsx': commentBar });
     expect(show(diagnostics)).toEqual([]);
-  }, compileLimit(4));
+  });
 
   it('asks for a function of the arguments once the project reads the field with two sets, naming each read', async () => {
     const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups: complete, also: "' / ' + g.reactors({ first: 10 }).totalCount" }) });
@@ -163,7 +194,7 @@ export function Page({ id }: { id: string }) {
     expect(show((await check(backend, { 'Bar.tsx': bar({ groups: each, also: "' / ' + g.reactors({ first: 10 }).totalCount" }) })).diagnostics)).toEqual([]);
     const same = "groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))";
     expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also: "' / ' + g.reactors({ first: 10 }).totalCount" }) })).diagnostics)).toEqual([]);
-  }, compileLimit(8));
+  });
 
   it('warns that a read with a variable argument keeps the written value with refetch: false, and says nothing without it', async () => {
     const same = "groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))";
@@ -172,14 +203,14 @@ export function Page({ id }: { id: string }) {
     expect(kept.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity}`)).toEqual(['NOGQL1371 warning']);
     expect(kept.diagnostics[0]!.message).toMatch(/reads reactors\(first: size\)/);
     expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also }) })).diagnostics)).toEqual([]);
-  }, compileLimit(8));
+  });
 
-  it('does not write a connection whole where a query reads its nodes, which have key fields (NOGQL1073), and does where none does', async () => {
-    const timeline = `import { startMutation, type Issue } from './graphql';
+  it('patches a connection read with arguments once per set where a query reads its nodes, and refuses its nodes written (NOGQL1074)', async () => {
+    const timeline = (written: string) => `import { startMutation, type Issue } from './graphql';
 export function Timeline({ issue }: { issue: Issue }) {
   const mutation = startMutation();
   const clear = () => mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } }, {
-    optimistic: { subject: { __typename: 'Issue', id: issue.id, timeline: { totalCount: 0, nodes: [] } } },
+    optimistic: { subject: { __typename: 'Issue', id: issue.id, timeline: ${written} } },
   });
   return <p onClick={clear}>{issue.timeline({ first: 5 }).totalCount} {issue.timeline({ first: 5 }).nodes.map((comment) => comment.body).join(', ')}</p>;
 }
@@ -191,17 +222,20 @@ export function Page({ id }: { id: string }) {
   return issue ? <Timeline issue={issue} /> : null;
 }
 `;
-    const { diagnostics } = await check(backend, { 'Page.tsx': both, 'Timeline.tsx': timeline });
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`), show(diagnostics).join('\n')).toEqual(['NOGQL1073[arguments]']);
-    expect(diagnostics[0]!.message).toMatch(/reads IssueComment under it \(timeline\.nodes\)/);
-    // Where only its count is read, it is written whole.
-    const counted = timeline.replace(" {issue.timeline({ first: 5 }).nodes.map((comment) => comment.body).join(', ')}", '');
-    expect(show((await check(backend, { 'Page.tsx': both, 'Timeline.tsx': counted })).diagnostics)).toEqual([]);
-  }, compileLimit(4));
+    // The count is patched under the response key the page reads it with; the nodes stay as the page has them.
+    const counted = await check(backend, { 'Page.tsx': both, 'Timeline.tsx': timeline('{ totalCount: issue.timeline({ first: 5 }).totalCount + 1 }') });
+    expect(show(counted.diagnostics)).toEqual([]);
+    const mutation = counted.documents.find((document) => document.startsWith('mutation'))!;
+    expect(mutation).toMatch(/timeline_[0-9a-f]{8}: timeline\(first: 5\) \{\s+__typename\s+totalCount\s+\}/);
+    expect(mutation).not.toMatch(/nodes/);
+    const { diagnostics } = await check(backend, { 'Page.tsx': both, 'Timeline.tsx': timeline('{ totalCount: 0, nodes: [] }') });
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`), show(diagnostics).join('\n')).toEqual(['NOGQL1074[field]']);
+    expect(diagnostics[0]!.message).toMatch(/"nodes" of TimelineConnection .* returns IssueComment, which has key fields/);
+  });
 
   it('takes subject.__typename, and reports a __typename typed string', async () => {
     const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups: complete, typename: 'String(subject.__typename)' }) });
     expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`)).toEqual(['NOGQL1072[literal]']);
     expect(diagnostics[0]!.message).toMatch(/subject\.__typename/);
-  }, compileLimit(4));
+  });
 });
