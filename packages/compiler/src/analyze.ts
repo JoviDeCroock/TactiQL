@@ -29662,11 +29662,22 @@ export class ModuleAnalysis {
       const start = node.getStart(this.sourceFile);
       return this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= start && diagnostic.end <= node.end);
     };
-    for (const each of calls) {
-      if (each.kind !== k.CallExpression && each.kind !== k.NewExpression) continue;
-      const call = each as Ast.CallExpression;
-      const args = call.arguments ?? [];
-      if (!args.length) continue;
+    // Every type and signature below in a few round trips to the checker, not one per call: the types of the arguments a
+    // predicate can narrow and of type arguments, then the signatures of the calls that may narrow.
+    const withArguments = calls.filter((each) => (each.kind === k.CallExpression || each.kind === k.NewExpression) &&
+      ((each as Ast.CallExpression).arguments ?? []).length > 0) as Ast.CallExpression[];
+    // A type predicate narrows a reference (`todos`, `props.todos`, `rows[0]`), not a value written in place.
+    const reference = (argument: Ast.Node) => {
+      const inner = this.skipOuter(argument);
+      return inner.kind === k.Identifier || inner.kind === k.PropertyAccessExpression || inner.kind === k.ElementAccessExpression;
+    };
+    this.prefetchTypes(withArguments.flatMap((call) => [...call.arguments.filter(reference), ...(call.typeArguments ?? [])]));
+    // An argument holding schema data or typed unknown (or any), which may hold it.
+    const mayNarrow = (call: Ast.CallExpression) => call.kind === k.CallExpression && call.arguments.some((argument) =>
+      reference(argument) && (this.typeAt(argument).flags & (TypeFlags.Unknown | TypeFlags.Any) || this.carriedAt(argument).length));
+    this.prefetchSignatures(withArguments.filter(mayNarrow));
+    for (const call of withArguments) {
+      const args = call.arguments;
       const callee = this.skipOuter(call.expression);
       if (call.typeArguments?.some((argument) => this.anyStands(this.typeAt(argument)))) {
         // An argument holding schema data whose own type the type arguments write with any at or below where it holds it
@@ -29693,7 +29704,7 @@ export class ModuleAnalysis {
         continue;
       }
       // A narrowing: only an argument that holds schema data or is typed unknown, which may hold it.
-      if (call.kind !== k.CallExpression || !args.some((argument) => this.carriedAt(argument).length || this.typeAt(argument).flags & (TypeFlags.Unknown | TypeFlags.Any))) continue;
+      if (!mayNarrow(call)) continue;
       const signature = this.signatureOf(call);
       if (this.checker.isUnknownSignature(signature)) continue;
       const predicate = this.checker.getTypePredicateOfSignature(signature) as { parameterIndex?: number; type?: Sync.Type } | undefined;
