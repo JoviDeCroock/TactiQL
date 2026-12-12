@@ -27238,13 +27238,14 @@ export class ModuleAnalysis {
   private wholePart(value: Ast.Node): string[] | undefined {
     if (value.kind !== this.kind.CallExpression) return undefined;
     const type = this.withoutNullish(this.typeAt(value));
-    const typenames = this.partOfSchemaType(type);
-    if (!typenames.length) {
-      // A copy the library computes (`merge(todo, extra)`): every field of the data.
-      const copy = this.libraryCopy(value as Ast.CallExpression);
-      return Array.isArray(copy) ? [...copy] : undefined;
-    }
-    const names = this.checker.getPropertiesOfType(type).map((property) => property.name).filter((name) => name !== '__typename');
+    let typenames = this.partOfSchemaType(type);
+    // A copy the library computes (`merge(todo, extra)`, remeda's `pick(todo, ['text'])`): the data's fields it has, beside
+    // what the other arguments add (`extra`'s).
+    const copy = typenames.length ? undefined : this.libraryCopy(value as Ast.CallExpression);
+    if (Array.isArray(copy)) typenames = [...copy];
+    if (!typenames.length) return undefined;
+    const names = this.checker.getPropertiesOfType(type).map((property) => property.name).filter((name) => name !== '__typename' &&
+      (!copy || typenames.every((typename) => !!this.schema.field(typename, name))));
     const leaves = names.every((name) => typenames.every((typename) => {
       const field = this.schema.field(typename, name);
       return !!field && !field.args.length && !isCompositeType(getNamedType(field.type));

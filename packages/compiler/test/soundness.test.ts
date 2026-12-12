@@ -3224,9 +3224,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('follows a library copy of schema data typed by a type the library computes from it (merge, mergeRight, set)', () => {
     // Was: ramda's mergeRight, remeda's merge and set, es-toolkit's merge selected nothing of what was read of the copy and said nothing.
     const name = 'libraryCopies.ts';
-    expect(errors(name)).toEqual(['25:22 TACTIQL1351', '30:19 TACTIQL1352']);
+    expect(errors(name)).toEqual(['25:22 TACTIQL1351', '35:19 TACTIQL1352']);
     const docs = reportedDocuments(name);
-    expect(['MergeRight', 'Merge', 'MergeLater', 'SetField'].filter((fn) => !/\btext\b/.test(docs[`libraryCopies_${fn}Query`] ?? ''))).toEqual([]);
+    expect(['MergeRight', 'Merge', 'MergeLater', 'SetField', 'PickValues'].filter((fn) => !/\btext\b/.test(docs[`libraryCopies_${fn}Query`] ?? ''))).toEqual([]);
   });
 
   it('selects a key a library names through a type parameter constrained to an item of the data (ramda pluck, library sweep R3)', () => {

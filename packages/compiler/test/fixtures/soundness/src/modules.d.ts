@@ -219,6 +219,7 @@ declare module 'remeda' {
   export function merge<T, Source>(data: T, source: Source): Merge<T, Source>;
   export function merge<Source>(source: Source): <T>(data: T) => Merge<T, Source>;
   export function set<T, K extends keyof T>(data: T, key: K, value: T[K]): { [P in keyof T]: T[P] };
+  export function pick<T extends object, const Keys extends readonly (keyof T)[]>(data: T, keys: Keys): { [P in Keys[number]]: T[P] };
 }
 declare module 'any-copy' {
   export function mergeAll<T extends object, S extends object>(target: T, source: S): Record<string, T[keyof T] | S[keyof S]>;
