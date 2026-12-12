@@ -30,10 +30,10 @@ Commit the tarballs in `vendor/tactiql/` with your `package.json` and lockfile. 
 and rerun the installer. Changed tarballs get new names. Remove old ones once nothing
 in the app references them.
 
-`tactiql init` finds the schema (or introspects an
-endpoint: `--schema <url>`), writes `tactiql.config.ts`, generates `src/graphql.ts`, adds the
-Vite plugin and prints every decision it took and the first component to write; `--dry-run`
-writes nothing. In an app that already uses urql, see [Adopting TactiQL in an app that uses
+`tactiql init` finds the schema (or takes it from `--schema`: an SDL file, a saved introspection
+result in `.json`, or an endpoint's `<url>` to introspect), writes `tactiql.config.ts`, generates
+`src/graphql.ts`, adds the Vite plugin and prints every decision it took and the first component
+to write; `--dry-run` writes nothing. In an app that already uses urql, see [Adopting TactiQL in an app that uses
 urql](adopting.md#adopting-tactiql-in-an-app-that-uses-urql); in one on Apollo Client, see
 [Coming from Apollo Client](adopting.md#coming-from-apollo-client).
 
@@ -90,7 +90,7 @@ type-check under 5.x. `backend` in the config picks one.
 
 | Config | Default | |
 | --- | --- | --- |
-| `schema` | | GraphQL SDL file(s) |
+| `schema` | | GraphQL SDL file(s), or an introspection result (`.json`: `{ "__schema" }` or `{ "data": { "__schema" } }`, saved with `inputValueDeprecation: true` or its deprecated arguments are missing), alone or with SDL files that `extend` it |
 | `output` | `src/graphql.ts` | The generated module you import `startQuery` and types from |
 | `tsconfig` | `tsconfig.json` | |
 | `backend` | the project's `typescript` 7.1 or newer, else `tsrs` | Type checker to run on |

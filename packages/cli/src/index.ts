@@ -97,9 +97,10 @@ const COMMANDS: Record<string, Command> = {
     usage: 'tactiql init [--schema <file-or-url> [--header "Name: value"]...] [--dry-run] [--agents]',
     summary: 'Set TactiQL up in a project, an existing urql app included: config, schema module, Vite plugin',
     details:
-      'Finds the schema (schema.graphql or another *.graphql file, here or in src/, graphql/, schema/); --schema <url>\n' +
-      'introspects an endpoint into schema.graphql, sending each --header (write "Authorization: Bearer $TOKEN": the\n' +
-      'shell reads it from your environment; tactiql writes it nowhere). Writes tactiql.config.ts (pointing at the tsconfig\n' +
+      'Finds the schema (schema.graphql or another *.graphql file, here or in src/, graphql/, schema/); --schema <file>\n' +
+      'takes an SDL file or a saved introspection result (.json); --schema <url> introspects an endpoint into\n' +
+      'schema.graphql, sending each --header (write "Authorization: Bearer $TOKEN": the shell reads it from your\n' +
+      'environment; tactiql writes it nowhere). Writes tactiql.config.ts (pointing at the tsconfig\n' +
       'that includes the generated module: a tsconfig.json that only references tsconfig.app.json is followed), the\n' +
       'generated module and src/QueryRoot.tsx; adds tactiql() to the Vite config when the edit is unambiguous and prints\n' +
       'the two lines otherwise; finds the app\'s urql Provider and client and adds no second one. Prints every decision\n' +
@@ -965,8 +966,13 @@ async function run(
         const config = compiler.config;
         const file = resolve(context.cwd, args[0] ?? config.persisted?.manifest ?? 'persisted-operations.json');
         if (ok) {
-          mkdirSync(dirname(file), { recursive: true });
-          writeFileSync(file, manifestText(result.operations, config.root));
+          try {
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, manifestText(result.operations, config.root));
+          } catch (error) {
+            const why = (error as NodeJS.ErrnoException).code === 'EISDIR' ? 'it is a directory' : (error as Error).message;
+            throw new UsageError(`Cannot write the manifest to ${context.display(file)}: ${why}. Give the file to write, like dist/persisted-operations.json.`);
+          }
         }
         if (context.json) {
           context.emit({

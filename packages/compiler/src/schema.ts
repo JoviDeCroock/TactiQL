@@ -11,6 +11,7 @@ import {
   specifiedScalarTypes,
   validateSchema,
   type DocumentNode,
+  type GraphQLError,
   type TypeNode,
   getIntrospectionQuery,
   printSchema,
@@ -58,7 +59,14 @@ export class SchemaModel {
    */
   static fromSDL(sdl: string, files?: readonly SchemaFile[]): SchemaModel {
     codegenWork.schemaBuilds++;
-    const document = parse(sdl);
+    let document: DocumentNode;
+    try {
+      document = parse(sdl);
+    } catch (error) {
+      // A file that is not SDL: where, and what the parser expected there.
+      const offset = (error as GraphQLError).positions?.[0];
+      throw new Error(`tactiql: ${place(offset, sdl, files) || 'the schema'} is not GraphQL SDL: ${(error as GraphQLError).message} A schema file is SDL (.graphql), or an introspection result (.json).`);
+    }
     let schema: GraphQLSchema;
     try {
       // `assumeValid` skips the rules of SDL too (a directive nobody declared, say): `problems` runs them.
@@ -105,11 +113,12 @@ export class SchemaModel {
    * declare it, so the directive is declared here (documents are validated with it).
    */
   static fromFiles(files: readonly string[], later?: 'defer'): SchemaModel {
-    const texts = files.map((file) => readFileSync(file, 'utf8'));
+    const read = files.map((file) => schemaText(file));
+    const texts = read.map((entry) => entry.text);
     const sdl = texts.join('\n\n');
     let start = 0;
     const places = files.map((file, index) => {
-      const place = { file, start, text: texts[index]! };
+      const place = { file, start, text: texts[index]!, introspection: read[index]!.introspection };
       start += texts[index]!.length + 2;
       return place;
     });
@@ -321,6 +330,101 @@ export interface SchemaFile {
   readonly file: string;
   readonly start: number;
   readonly text: string;
+  /** Read from an introspection result: `text` is its SDL, printed here, so a line in it is no line of the file. */
+  readonly introspection?: boolean;
+}
+
+/**
+ * A schema file's SDL: the file's text, or, for an introspection result (a `.json` file, or text
+ * that starts with `{`: `{ "__schema": … }` or the response `{ "data": { "__schema": … } }`), the
+ * SDL of the schema it describes. What it cannot say is a `tactiql:` error naming the file.
+ */
+function schemaText(file: string): { text: string; introspection: boolean } {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (error) {
+    throw new Error(`tactiql: cannot read the schema file ${displayed(file)}: ${(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : (error as Error).message}. The config's "schema" names SDL files (.graphql) or introspection results (.json).`);
+  }
+  if (!/\.json$/i.test(file) && !text.trimStart().startsWith('{')) return { text, introspection: false };
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    const { at, why } = notJson(text);
+    throw new Error(`tactiql: ${displayed(file)}:${at} is not JSON: ${why}. A .json schema file is an introspection result: { "__schema": … } or { "data": { "__schema": … } }.`);
+  }
+  const body = json as { __schema?: unknown; data?: { __schema?: unknown } } | null;
+  const introspection = body?.__schema ? body : body?.data?.__schema ? body.data : undefined;
+  if (!introspection) {
+    throw new Error(`tactiql: ${displayed(file)} is JSON but no introspection result: it has no "__schema"${body?.data ? ' (nor has its "data")' : ''}. Save the response to the introspection query ({ "__schema": … } or { "data": { "__schema": … } }), or the schema's SDL as a .graphql file.`);
+  }
+  try {
+    return { text: `${printSchema(buildClientSchema(introspection as IntrospectionQuery, { assumeValid: true }))}\n`, introspection: true };
+  } catch (error) {
+    throw new Error(`tactiql: ${displayed(file)} is not an introspection result graphql-js can read: ${(error as Error).message}`);
+  }
+}
+
+/** Where JSON.parse stops in `text` (`3:15`) and why (`unexpected ","`), for a message that names the file. */
+export function notJson(text: string): { at: string; why: string } {
+  const offset = jsonError(text);
+  return { at: lineColumn(text, offset), why: offset >= text.length ? 'it ends early' : `unexpected ${JSON.stringify(text[offset])}` };
+}
+
+/** A JSON string, number or literal, from `lastIndex`. */
+const JSON_TOKEN = /(?:"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/y;
+
+/** Where JSON.parse stopped in `text` (its message has no position for every error): the offset of the first character that is not JSON. */
+function jsonError(text: string): number {
+  let at = 0;
+  const space = () => {
+    while (/\s/.test(text[at] ?? '')) at++;
+  };
+  const fail = (): never => {
+    throw at;
+  };
+  const value = (): void => {
+    space();
+    const char = text[at];
+    if (char === '{' || char === '[') {
+      const close = char === '{' ? '}' : ']';
+      at++;
+      space();
+      if (text[at] === close) return void at++;
+      for (;;) {
+        if (close === '}') {
+          space();
+          if (text[at] !== '"') fail();
+          value();
+          space();
+          if (text[at] !== ':') fail();
+          at++;
+        }
+        value();
+        space();
+        if (text[at] === close) return void at++;
+        if (text[at] !== ',') fail();
+        at++;
+      }
+    }
+    JSON_TOKEN.lastIndex = at;
+    const token = JSON_TOKEN.exec(text);
+    if (!token) fail();
+    at += token![0].length;
+  };
+  try {
+    value();
+    space();
+    return at;
+  } catch (offset) {
+    return offset as number;
+  }
+}
+
+function lineColumn(text: string, offset: number): string {
+  const before = text.slice(0, offset).split('\n');
+  return `${before.length}:${before.at(-1)!.length + 1}`;
 }
 
 /** A schema codegen cannot type (TACTIQL2006): thrown when the compiler starts, with the places in the schema files. */
@@ -336,10 +440,13 @@ function place(offset: number | undefined, sdl: string, files: readonly SchemaFi
   const at = owner ? offset - owner.start : offset;
   const before = text.slice(0, at).split('\n');
   const file = owner ? (isAbsolute(owner.file) ? displayed(owner.file) : owner.file) : 'the schema';
+  // An introspection result's SDL is printed here: its lines are none of the file's.
+  if (owner?.introspection) return `${file} (introspection)`;
   return `${file}:${before.length}:${before.at(-1)!.length + 1}`;
 }
 
-function displayed(file: string): string {
+/** A file as a message names it: relative to the working directory when it is under it. */
+export function displayed(file: string): string {
   const near = relative(process.cwd(), file);
   return near.startsWith('..') || isAbsolute(near) ? file : near;
 }
