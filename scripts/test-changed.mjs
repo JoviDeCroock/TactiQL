@@ -16,6 +16,10 @@
  * - the link check of the README and the guide, when any markdown file or skill changes: a
  *   heading or a file they link to may have moved.
  *
+ * - the whole edit matrix (`pnpm test:matrix`), named but not run, when the build session, the
+ *   compiler's dependency code or a plugin changed (`matrixReasons` below): it takes hours and
+ *   runs alone on a quiet machine.
+ *
  * A change to how tests run (a vitest config, a package's manifest or tsconfig, the lockfile)
  * concerns every test: it says so, and `pnpm test` is the run for it. A changed file no test
  * reads it names too. `--audit` lists every file of the repository a change to which would run
@@ -144,6 +148,21 @@ function readersOf(file) {
   return named([file.slice(file.lastIndexOf('/') + 1)]);
 }
 
+/**
+ * Why a change runs the whole edit matrix, if it does: the build session (`build.ts`), the
+ * compiler's dependency code (a change to `compiler.ts` whose lines or functions name it), a
+ * plugin's code, or the matrix itself.
+ */
+const DEPENDENCY_CODE = /\b(dependsOf|dependencyOf|changes|affected|hostFor|analysisUses|linkUses|newUses|writesMember|filesSpelling|reachedFrom|serverChanges|importClosure|unresolvedImports)\b/;
+function matrixReason(file) {
+  if (file === 'packages/compiler/src/build.ts' || file === 'vitest.matrix.config.ts') return file;
+  if (/^packages\/(unplugin|vite-plugin|next)\/src\//.test(file)) return `${file} (a plugin)`;
+  if (/^packages\/compiler\/test\/(editMatrix\.ts|[^/]+\.matrix\.ts)$/.test(file)) return `${file} (the matrix)`;
+  if (file === 'packages/compiler/src/compiler.ts' && DEPENDENCY_CODE.test(git('diff', '-U0', base, '--', file).join('\n'))) return `${file} (its dependency code)`;
+  return undefined;
+}
+const matrixReasons = changed.map(matrixReason).filter(Boolean);
+
 const reasons = new Map();
 const add = (test, why) => {
   if (!reasons.has(test)) reasons.set(test, why);
@@ -186,6 +205,7 @@ if (setup.length) console.log(`  ${setup.join(', ')} changed: that concerns ever
 for (const [test, why] of reasons) console.log(`  ${test}  (${why})`);
 if (sources.length) console.log(`  and the tests importing: ${sources.join(', ')}`);
 if (unread.length) console.log(`  read by no test: ${unread.join(', ')}`);
+if (matrixReasons.length) console.log(`  and the edit matrix (pnpm test:matrix, hours: run it alone on a quiet machine; not run here), for: ${matrixReasons.join(', ')}`);
 if (list) process.exit(0);
 
 const run = (command, rest) => spawnSync(command, rest, { cwd: root, stdio: 'inherit' }).status ?? 1;
