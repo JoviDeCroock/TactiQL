@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,4 +16,25 @@ export function linkRuntime(root: string): void {
   if (existsSync(link)) return;
   mkdirSync(dirname(link), { recursive: true });
   symlinkSync(join(here, '..', '..', 'runtime'), link, 'dir');
+}
+
+/**
+ * Installs the built runtime into a project as npm does: its files copied under node_modules (so its declarations are
+ * a package's by their path), the packages it imports linked beside it.
+ */
+export function copyRuntime(root: string): void {
+  const runtime = join(here, '..', '..', 'runtime');
+  const target = join(root, 'node_modules', '@tactiql', 'runtime');
+  if (existsSync(target)) return;
+  mkdirSync(target, { recursive: true });
+  for (const name of ['package.json', 'dist']) cpSync(join(runtime, name), join(target, name), { recursive: true });
+  const installed = join(runtime, 'node_modules');
+  const names = readdirSync(installed).filter((name) => !name.startsWith('.'))
+    .flatMap((name) => (name.startsWith('@') ? readdirSync(join(installed, name)).map((inner) => `${name}/${inner}`) : [name]));
+  for (const name of names) {
+    const link = join(root, 'node_modules', name);
+    if (existsSync(link)) continue;
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(join(installed, name), link, 'dir');
+  }
 }

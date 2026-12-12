@@ -29,6 +29,8 @@ interface Output {
   dependents: readonly string[];
 }
 
+const DECLARATION = /\.d\.[cm]?ts$/;
+
 /** Compiled TypeScript reads response keys its types do not name: type-check the sources, not this. */
 const NO_CHECK = '// @ts-nocheck: compiled by tactiql; type-check the sources instead\n';
 
@@ -45,12 +47,15 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
     ? args.map((file) => {
         const path = resolve(context.cwd, file);
         if (!existsSync(path)) throw new UsageError(`${file}: no such file.`);
+        if (DECLARATION.test(path)) throw new UsageError(`${file} is a declaration file: tactiql transform writes modules, and a declaration file has nothing to compile.`);
         if (!compiler.analyze(path)) throw new UsageError(`${file} is not a module of the TypeScript project ${context.display(config.tsconfig)}.`);
         return path;
       })
-    // The whole project: its modules, declaration files and the generated schema module, those of a package
-    // it shares as source outside the root included (a monorepo's), not those of installed packages.
-    : compiler.projectFiles().filter((file) => !file.split(sep).includes('node_modules') && existsSync(file));
+    // The whole project: its modules and the generated schema module, those of a package it shares as source outside
+    // the root included (a monorepo's, through tsconfig paths or a workspace link), not those of installed packages.
+    // No declaration file, wherever it is: a linked package's (a workspace's @tactiql/runtime, whose real path is
+    // outside node_modules) is the package's, and the project's own have nothing to compile.
+    : compiler.projectFiles().filter((file) => !file.split(sep).includes('node_modules') && !DECLARATION.test(file) && existsSync(file));
   // The root is where the config lives, not a fence: a module of the project outside it (a monorepo's shared
   // package) is written by its path from the directory above both, as tsc's outDir does without a rootDir.
   const base = files.reduce((above, file) => commonDirectory(above, dirname(file)), root);
@@ -61,7 +66,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
   const outputs: Output[] = [];
   for (const file of files) {
     const code = readFileSync(file, 'utf8');
-    const result = /\.d\.[cm]?ts$/.test(file) || file === config.output ? undefined : compiler.transform(file, code, { verify: options.verify, stripDocuments: strip });
+    const result = file === config.output ? undefined : compiler.transform(file, code, { verify: options.verify, stripDocuments: strip });
     diagnostics.push(...(result?.diagnostics ?? []));
     operations.push(...(result?.operations ?? []));
     const path = relative(base, file);

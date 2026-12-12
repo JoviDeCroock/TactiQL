@@ -212,10 +212,12 @@ const COMMANDS: Record<string, Command> = {
     usage: 'tactiql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
     summary: 'Write the compiled modules, for build systems without a plugin (a plain tsc pipeline)',
     details:
-      'Compiles the given modules, or the whole project (its modules, declaration files and the generated schema\n' +
-      'module), into --out-dir at the same paths relative to the project root, with a source map next to each\n' +
-      'compiled module; then compile that directory with anything. Compiled TypeScript reads response keys its types\n' +
-      'do not name, so it starts with // @ts-nocheck: type-check the sources (npx --no -- tsc --noEmit), not the output.\n' +
+      'Compiles the given modules, or the whole project (its modules and the generated schema module, not its\n' +
+      'declaration files nor those of linked packages), into --out-dir at the same paths relative to the project root\n' +
+      '(a shared package\'s modules outside it: by their path from the directory above both), with a source map next\n' +
+      'to each compiled module; then compile that directory with anything. Compiled TypeScript reads response keys\n' +
+      'its types do not name, so it starts with // @ts-nocheck: type-check the sources (npx --no -- tsc --noEmit),\n' +
+      'not the output.\n' +
       '--stdout prints one compiled module. Nothing is written when there are errors (exit code 1).\n' +
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
       '--verify compiles the development check of hoisted arguments in. The manifest: "tactiql persist".\n' +
