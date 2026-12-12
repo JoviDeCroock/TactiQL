@@ -126,9 +126,10 @@ how the cache learns about a mutation.
 - **Key fields** are one list for every type: `keyFields: ['id']` by default. A type keyed
   by another field adds it to the list (`['id', 'slug']`: each type selects the names it
   has), and `keyFields: false` selects only what the code reads (Graphcache then warns
-  about objects without a key). There is no per-type setting yet. The generated
+  about objects without a key). A type of its own goes in `keys`: `{ Repository:
+  ['nameWithOwner'] }`, or `{ ReactionGroup: null }` for one without a key. The generated
   `graphql.cache.ts` gives Graphcache the same `keys` ([the cache](mutations.md#the-cache)): drop the
-  hand-written `() => null` lines.
+  hand-written `keys` entries.
 - **Interfaces and unions**: the generated `graphql.cache.ts` gives Graphcache their
   `possibleTypes`, so it matches fragments on them without guessing ("Heuristic Fragment
   Matching"). With `graphcache: 'schema'` it has the whole schema, and also answers a query

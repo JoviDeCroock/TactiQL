@@ -282,6 +282,8 @@ export interface AnalysisHost {
   identityOf(type: string): readonly string[];
   /** The key fields printing adds to every selection set of a type (`keyFields` in the config). */
   keyFieldsOf(type: string): readonly string[];
+  /** Whether the config's `keys` says a type has no key (`keys: { Money: null }`). */
+  keyless(type: string): boolean;
   /** The `Query` field the config's `refetch` names for a type, which reads one of it again by its key. */
   refetchFieldOf(type: string): string | undefined;
 }
@@ -4396,6 +4398,14 @@ export class ModuleAnalysis {
     if (!type) {
       this.report('error', codes.keyedNotHere, source, `No GraphQL type covers ${typenames.join(' | ')}, the types "${text}" may be: ` +
         `pass one object of one type.`, { recipe: 'given-object' });
+      return undefined;
+    }
+    const keyless = typenames.find((one) => this.host.keyless(one));
+    if (keyless !== undefined) {
+      this.report('error', codes.keyedNotHere, call,
+        `${START_QUERY}(${text}) reads ${keyless} again by its key, and the config says ${keyless} has none (keys: { ${keyless}: null }), so ` +
+        `nothing says which ${keyless} to ask for. Read what ${own} shows from "${text}" itself: it comes with the query of the component ` +
+        `that renders ${own}, in the same request.`, { recipe: 'read-with-parent' });
       return undefined;
     }
     // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)

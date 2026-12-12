@@ -82,7 +82,9 @@ export interface OptimisticHost {
  * config's order. The one place that decides what identifies an object: selections add
  * them, the runtime tells objects apart by them, Graphcache's generated `keys` use them.
  */
-export function keyFieldsOf(schema: SchemaModel, keyFields: readonly string[], type: string): readonly string[] {
+export function keyFieldsOf(schema: SchemaModel, keyFields: readonly string[], type: string, keys: Readonly<Record<string, readonly string[] | null>> = {}): readonly string[] {
+  // The config's `keys` for the type: its own key fields, or none (`null`).
+  if (Object.hasOwn(keys, type)) return keys[type] ?? [];
   return keyFields.filter((name) => schema.field(type, name)?.args.length === 0);
 }
 
@@ -90,8 +92,38 @@ export function keyFieldsOf(schema: SchemaModel, keyFields: readonly string[], t
  * The fields that find an object of `type` on screen for an optimistic value: the
  * configured key fields, or `id` when the config turns adding them to selections off.
  */
-export function identityFields(schema: SchemaModel, keyFields: readonly string[], type: string): readonly string[] {
-  return keyFieldsOf(schema, keyFields.length ? keyFields : ['id'], type);
+export function identityFields(schema: SchemaModel, keyFields: readonly string[], type: string, keys: Readonly<Record<string, readonly string[] | null>> = {}): readonly string[] {
+  return keyFieldsOf(schema, keyFields.length ? keyFields : ['id'], type, keys);
+}
+
+/**
+ * What is wrong with the config's `keys` for the schema: each names an object type, and each
+ * key field is a field of it without arguments that holds a scalar or an enum (a key is a value
+ * the object has, never an object). Empty when nothing is.
+ */
+export function keysProblems(schema: SchemaModel, keys: Readonly<Record<string, readonly string[] | null>>): string[] {
+  const problems: string[] = [];
+  for (const [type, fields] of Object.entries(keys)) {
+    const named = schema.type(type);
+    if (!named) {
+      problems.push(`keys: { ${type}: ... }: there is no type ${type} in the schema.`);
+      continue;
+    }
+    if (!isObjectType(named)) {
+      const members = schema.isAbstract(type) ? ` Name each type it can be (${schema.possibleTypes(type).slice(0, 3).join(', ')}${schema.possibleTypes(type).length > 3 ? ', ...' : ''}).` : '';
+      problems.push(`keys: { ${type}: ... }: ${type} is not an object type; keys are an object type's.${members}`);
+      continue;
+    }
+    for (const name of fields ?? []) {
+      const field = schema.field(type, name);
+      if (!field) problems.push(`keys: { ${type}: [...] }: ${type} has no field "${name}".`);
+      else if (field.args.length) problems.push(`keys: { ${type}: [...] }: ${type}.${name} takes arguments; a key field takes none.`);
+      else if (isCompositeType(getNamedType(field.type))) {
+        problems.push(`keys: { ${type}: [...] }: ${type}.${name} is ${String(field.type)}, an object; a key field holds a value (a scalar or an enum) of ${type} itself.`);
+      }
+    }
+  }
+  return problems;
 }
 
 /** Option names whose value the compiler reads in the call: hidden ones (a variable, a spread, a computed name) are errors. */

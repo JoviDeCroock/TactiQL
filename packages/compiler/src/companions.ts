@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { minifyIntrospectionQuery } from '@urql/introspection';
-import { coerceInputLiteral, getNamedType, introspectionFromSchema, isAbstractType, isInputObjectType, isObjectType, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType } from 'graphql';
+import { coerceInputLiteral, getNamedType, introspectionFromSchema, isAbstractType, isInputObjectType, isObjectType, parse, TypeInfo, visit, visitWithTypeInfo, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType } from 'graphql';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { keyFieldsOf } from './optimistic.ts';
 import type { SchemaModel } from './schema.ts';
@@ -14,6 +14,8 @@ const POSSIBLE_TYPES_SINCE = [8, 1, 0] as const;
 export interface GraphcacheOptions {
   /** The `keyFields` config; empty when it is `false` (then no `keys`: Graphcache's own defaults). */
   keyFields: readonly string[];
+  /** The `keys` config: a type's own key fields, or `null` for none (`() => null`). */
+  keys?: Readonly<Record<string, readonly string[] | null>> | undefined;
   /** `graphcache: 'schema'`: add the minified introspection of the whole schema. */
   schema: boolean;
 }
@@ -61,10 +63,12 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
     .map((type) => `    ${type.name}: [${model.possibleTypes(type.name).map((name) => `'${name}'`).join(', ')}],`);
   const keys: string[] = [];
   let composite = false;
-  if (options.keyFields.length) {
+  // With `keyFields: false`, Graphcache's own defaults, except for the types `keys` names.
+  const keyed = options.keyFields.length > 0;
+  if (keyed || Object.keys(options.keys ?? {}).length) {
     for (const type of types) {
-      if (!isObjectType(type) || roots.has(type.name)) continue;
-      const fields = keyFieldsOf(model, options.keyFields, type.name);
+      if (!isObjectType(type) || roots.has(type.name) || (!keyed && !Object.hasOwn(options.keys!, type.name))) continue;
+      const fields = keyFieldsOf(model, options.keyFields, type.name, options.keys);
       if (!fields.length) keys.push(`    ${type.name}: () => null,`);
       else if (!graphcacheDefault(model, type.name, fields)) {
         composite = true;
@@ -98,8 +102,9 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
   out += 'export const graphcache = {\n';
   out += '  /** Each interface and union with its object types: fragments match by the schema, not by guessing. */\n';
   out += `  possibleTypes: {${possible.length ? `\n${possible.join('\n')}\n  ` : ''}} as Record<string, string[]>,\n`;
-  if (options.keyFields.length) {
-    out += "  /** What nogql identifies objects by (the config's keyFields): `() => null` for a type with none of them. */\n";
+  if (keys.length || keyed) {
+    const configured = Object.keys(options.keys ?? {}).length ? "the config's keyFields and keys" : "the config's keyFields";
+    out += `  /** What nogql identifies objects by (${configured}): \`() => null\` for a type with none of them. */\n`;
     out += `  keys: {${keys.length ? `\n${keys.join('\n')}\n  ` : ''}},\n`;
   }
   if (options.schema) {
@@ -110,6 +115,64 @@ export function generateGraphcacheModule(model: SchemaModel, options: Graphcache
   }
   out += '};\n';
   return out;
+}
+
+/**
+ * Whether an object type without key fields, not named in the config's `keys`, is one the
+ * keyless note names: not a root, nor what a mutation or subscription returns, nor a type
+ * Graphcache embeds without a word (`PageInfo`, a name that ends in `Connection` or `Edge`).
+ */
+function keylessCounts(model: SchemaModel, keysOf: (type: string) => readonly string[], configured: Readonly<Record<string, unknown>>): (name: string) => boolean {
+  const roots = [model.queryType, model.mutationType, model.subscriptionType];
+  const results = new Set<string>();
+  for (const root of [model.mutationType, model.subscriptionType]) {
+    const type = root ? model.schema.getType(root) : undefined;
+    if (isObjectType(type)) for (const field of Object.values(type.getFields())) results.add(getNamedType(field.type).name);
+  }
+  const quiet = (name: string) => roots.includes(name) || results.has(name) || name === 'PageInfo' || name.endsWith('Connection') || name.endsWith('Edge');
+  return (name) => !quiet(name) && !Object.hasOwn(configured, name) && !keysOf(name).length;
+}
+
+/**
+ * The object types the documents select that have no key fields and that the config's `keys`
+ * does not name, sorted: Graphcache keeps each inside the object that holds it. Each type an
+ * interface or union can be counts (an `Actor` may be a `Mannequin`); see `keylessCounts` for
+ * the ones that do not.
+ */
+export function keylessSelected(model: SchemaModel, documents: readonly string[], keysOf: (type: string) => readonly string[], configured: Readonly<Record<string, unknown>>): string[] {
+  const counts = keylessCounts(model, keysOf, configured);
+  const found = new Set<string>();
+  for (const document of documents) {
+    const info = new TypeInfo(model.schema);
+    visit(parse(document), visitWithTypeInfo(info, {
+      SelectionSet() {
+        const type = info.getType() && getNamedType(info.getType()!);
+        if (!type) return;
+        for (const each of model.possibleTypes(type.name)) {
+          if (counts(each)) found.add(each);
+        }
+      },
+    }));
+  }
+  return [...found].sort();
+}
+
+/**
+ * The schema's object types the keyless note could name (see `keylessCounts`), sorted, by the
+ * config's `keyFields` and `keys`: what `nogql init` names before any operation selects one.
+ */
+export function keylessInSchema(model: SchemaModel, config: { readonly keyFields: readonly string[]; readonly keys: Readonly<Record<string, readonly string[] | null>> }): string[] {
+  const counts = keylessCounts(model, (type) => keyFieldsOf(model, config.keyFields, type, config.keys), config.keys);
+  return Object.values(model.schema.getTypeMap()).filter((type) => isObjectType(type) && !type.name.startsWith('__') && counts(type.name)).map((type) => type.name).sort();
+}
+
+/** The note `nogql check` prints once for them, in a project that uses Graphcache. */
+export function keylessNote(names: readonly string[]): string | undefined {
+  if (!names.length) return undefined;
+  const shown = names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
+  return `${shown} ${names.length > 1 ? 'have' : 'has'} no key (no id, and no keys in the config): Graphcache keeps each inside the object that ` +
+    `holds it, and startQuery(object) cannot read one again. Give a type its key fields, keys: { ${names[0]}: ['<field>'] }, or say it ` +
+    `has none, keys: { ${names[0]}: null }, which ends this note for it.`;
 }
 
 /** A single-quoted JavaScript string of a JSON text. */
