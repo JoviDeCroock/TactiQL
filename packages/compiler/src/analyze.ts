@@ -22323,7 +22323,7 @@ export class ModuleAnalysis {
         // callInputs takes object literals apart. bindCallbacks also checks the whole argument.
         if (this.isCallLike(node)) {
           for (const arg of node.arguments ?? []) if (this.skipOuter(arg).kind === k.ObjectLiteralExpression) inputs.push(arg);
-          // checkIndirectCalls asks about the callee of each call with arguments.
+          // checkIndirectCalls may also need the callee's type to diagnose a handoff.
           if (node.kind === k.CallExpression && node.arguments?.length) callees.push(this.skipOuter(node.expression));
         }
       }
@@ -26285,19 +26285,24 @@ export class ModuleAnalysis {
     for (const node of calls) {
       if (node.kind !== k.CallExpression) continue;
       const call = node as Ast.CallExpression;
+      const member = this.calleeMember(call.expression);
+      const indirect = member?.name === 'call' || member?.name === 'apply';
       // A copy or a literal holding the data, handed to a callee typed `Function` (`consumer({ ...todo })`): a literal
       // argument is taken apart into what it holds before `sinkInput` sees it.
+      const literals: Ast.Node[] = [];
+      for (const argument of call.arguments) {
+        const value = this.skipOuter(argument.kind === k.SpreadElement ? (argument as Ast.SpreadElement).expression : argument);
+        if (value.kind === k.ObjectLiteralExpression || value.kind === k.ArrayLiteralExpression) literals.push(value);
+      }
+      if (!indirect && !literals.length) continue;
       if (call.arguments.length && this.blindCallee(this.skipOuter(call.expression))) {
-        for (const argument of call.arguments) {
-          const value = this.skipOuter(argument.kind === k.SpreadElement ? (argument as Ast.SpreadElement).expression : argument);
-          if (value.kind !== k.ObjectLiteralExpression && value.kind !== k.ArrayLiteralExpression) continue;
+        for (const value of literals) {
           const found = this.copiedData(value);
           if (found.length && !reported(value)) this.reportBlind(this.skipOuter(call.expression), value, found);
         }
         continue;
       }
-      const member = this.calleeMember(call.expression);
-      if (!member || (member.name !== 'call' && member.name !== 'apply')) continue;
+      if (!indirect) continue;
       const invoked = this.invokedBy(call);
       if (!invoked) continue;
       const reflect = member.receiver.kind === k.Identifier && (member.receiver as Ast.Identifier).text === 'Reflect';
