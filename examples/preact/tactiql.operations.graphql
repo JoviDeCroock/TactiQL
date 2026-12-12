@@ -35,12 +35,14 @@ query AllTodos_feedPagesQuery($offset: Int) {
   }
 }
 
-# LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id 4c3aee9d0ca4
+# LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id 7d89c2287151
 subscription LatestTodo_todoAddedSubscription {
   todoAdded {
     #@ for other queries (Todo.author): src/TodoItem.tsx › TodoItem
     author {  # for other queries
       id  # key
+      #@ for other queries (User.name): src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList, src/Viewer.tsx › Avatar and 2 more
+      name  # for other queries
     }
     #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList
     id  # key · for other queries
@@ -51,12 +53,14 @@ subscription LatestTodo_todoAddedSubscription {
   }
 }
 
-# LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx › LatestTodo · id 4b30479e89d4
+# LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx › LatestTodo · id 4b0106871b29
 subscription LatestTodo_todoAddedSubscription2 {
   todoAdded {
     #@ for other queries (Todo.author): src/TodoItem.tsx › TodoItem
     author {  # for other queries
       id  # key
+      #@ for other queries (User.name): src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList, src/Viewer.tsx › Avatar and 2 more
+      name  # for other queries
     }
     #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList
     id  # key · for other queries
