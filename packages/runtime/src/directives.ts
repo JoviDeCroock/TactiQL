@@ -95,7 +95,25 @@ export function sameDirectives(client: Client, values: DirectiveValues | false):
   return [...names].every((name) => own[name] === given[name]);
 }
 
+/** By client, the directives its operations were written with (what `<Hydrate>` without `directives` is told by). */
+const namedBy = new WeakMap<Client, Set<string>>();
+
 /** `withDirectives` with the values of the client. */
 export function sentWith(client: Client, operation: { readonly directives?: DirectiveVariables | undefined }, variables: Record<string, unknown>): Record<string, unknown> {
+  if (operation.directives) {
+    let names = namedBy.get(client);
+    if (!names) namedBy.set(client, (names = new Set()));
+    for (const [directive] of Object.values(operation.directives)) names.add(directive);
+  }
   return withDirectives(variables, operation, valuesOf.get(client));
+}
+
+/**
+ * The config's operation directives a client is known to have, sorted: those it
+ * was given values of, and those its operations were written with. Empty for a project
+ * without them (or a client that asked nothing yet and was given none).
+ */
+export function directivesOfClient(client: Client): string[] {
+  const names = new Set([...Object.keys(valuesOf.get(client) ?? {}), ...(namedBy.get(client) ?? [])]);
+  return [...names].sort();
 }

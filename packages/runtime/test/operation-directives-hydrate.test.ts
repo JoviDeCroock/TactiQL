@@ -55,8 +55,15 @@ describe('<Hydrate directives>: what the browser\'s client sends, written at the
     const { fetch } = server();
     const api = canadaApi(fetch);
     await api.fetch(exports.product, 'p1');
-    const unsaid = payloadOf(await Hydrate({ api, url: '/graphql' } as never));
-    expect(unsaid.config).toEqual({ url: '/graphql', serverUrl: 'http://127.0.0.1:9/graphql', preferGetMethod: false });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let unsaid: HydrationPayload;
+    try {
+      unsaid = payloadOf(await Hydrate({ api, url: '/graphql' } as never));
+    } finally {
+      warn.mockRestore();
+    }
+    // Not said: none, as with false (and development says so, see below).
+    expect(unsaid.config).toEqual({ url: '/graphql', serverUrl: 'http://127.0.0.1:9/graphql', preferGetMethod: false, directives: false });
     await api.fetch(exports.product, 'p2');
     const none = payloadOf(await Hydrate({ api, url: '/graphql', directives: false } as never));
     expect(none.config.directives).toBe(false);
@@ -78,6 +85,36 @@ describe('<Hydrate directives>: what the browser\'s client sends, written at the
     expect(Object.values(payload.directives ?? {}).join()).not.toMatch(/CA|FR/);
     const plain = exports.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false });
     await plain.fetch(exports.product, 'p1');
-    expect(payloadOf(await Hydrate({ api: plain } as never)).directives).toBeUndefined();
+    expect(payloadOf(await Hydrate({ api: plain, directives: false } as never)).directives).toBeUndefined();
+  });
+
+  it('development: <Hydrate> without `directives` of an api whose operations have them (a JavaScript app, a cast) says so once, naming the api and the prop, never a value', async () => {
+    const { fetch } = server();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // The api's values given, nothing asked yet; then an api without values whose operations are written with them.
+      const valued = canadaApi(fetch);
+      const asked = exports.connect({ url: 'http://127.0.0.1:9/other', fetch, preferGetMethod: false });
+      await asked.fetch(exports.product, 'p1');
+      for (const api of [valued, asked, valued]) expect(payloadOf(await Hydrate({ api } as never)).config.directives).toBe(false);
+      const said = warn.mock.calls.map(([message]) => String(message));
+      expect(said).toEqual([
+        'tactiql: <Hydrate api={api}> of the api of http://127.0.0.1:9/graphql is given no `directives`, and its operations are written with ' +
+          'the config\'s operation directives (@inContext): the browser\'s client sends none of their values, as with directives={false}. ' +
+          'Say what it sends, as you say its url: <Hydrate api={api} directives={{ ... }}>, the values the browser may know, or directives={false}.',
+        expect.stringContaining('of the api of http://127.0.0.1:9/other is given no `directives`'),
+      ]);
+      for (const message of said) expect(message).not.toMatch(/\b(CA|FR)\b/);
+      // Said (false or values): nothing to say. An api that neither has values nor asked anything: nothing to tell by.
+      warn.mockClear();
+      const quiet = exports.connect({ url: 'http://127.0.0.1:9/quiet', fetch, preferGetMethod: false });
+      expect(payloadOf(await Hydrate({ api: quiet } as never)).config).toEqual({ url: 'http://127.0.0.1:9/quiet', preferGetMethod: false });
+      await quiet.fetch(exports.product, 'p1');
+      await Hydrate({ api: quiet, directives: false } as never);
+      await Hydrate({ api: quiet, directives: { inContext: { country: 'US' } } } as never);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

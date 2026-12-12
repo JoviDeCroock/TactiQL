@@ -36,7 +36,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 // `@tactiql/next` puts Next.js's request store here (see `request.ts`).
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
-import { copyDirectives, directiveValuesOf, fingerprintsOf, setDirectiveValues, type DirectiveValues } from './directives.ts';
+import { copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
@@ -373,6 +373,8 @@ interface Hydration {
 }
 
 const hydrations = new WeakMap<Client, Hydration>();
+/** Development: the clients whose `<Hydrate>` was told it was given no `directives` (once each). */
+const unsaidDirectives = new WeakSet<Client>();
 
 const onServer = () => typeof window === 'undefined';
 
@@ -836,6 +838,23 @@ export function takeHydration(client: Client, url?: string, directives?: Directi
   // What the browser's client sends for the config's operation directives: what `<Hydrate directives>`
   // says, never the api's own values. Without the prop a boundary's client is the one above it.
   if (directives !== undefined) config = { ...config, directives: directives && copyDirectives(directives) };
+  else {
+    // Not said (a JavaScript app, a cast: the types require it of an api whose config names them): the
+    // browser's client sends none of their values, as with `false`, and development says so.
+    const named = directivesOfClient(client);
+    if (named.length) {
+      config = { ...config, directives: false };
+      if (process.env.NODE_ENV !== 'production' && !unsaidDirectives.has(client)) {
+        unsaidDirectives.add(client);
+        console.warn(
+          `tactiql: <Hydrate api={api}> of the api of ${hydration.config.url} is given no \`directives\`, and its operations are written ` +
+            `with the config's operation directives (${named.map((name) => `@${name}`).join(', ')}): the browser's client sends none of ` +
+            'their values, as with directives={false}. Say what it sends, as you say its url: ' +
+            '<Hydrate api={api} directives={{ ... }}>, the values the browser may know, or directives={false}.',
+        );
+      }
+    }
+  }
   // Development: what the server's values were, by fingerprint only, for the browser to tell its own apart.
   const fingerprints = process.env.NODE_ENV !== 'production' ? fingerprintsOf(directiveValuesOf(client)) : undefined;
   return {
