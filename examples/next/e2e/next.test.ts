@@ -3560,7 +3560,6 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     const operations = Object.values(manifest).map((document) => /^(?:query|mutation) (\w+)/.exec(document)?.[1]);
     expect(operations.sort()).toEqual([
       'Compose_onSubmit_addTodoMutation',
-      'Feed_feedPagesQuery',
       'LiveStatus_toggleTodoMutation',
       'RowQuery',
       // Routes of the test (see FIXTURES): e2e_faces_page_lead, e2e_nested_page_Later, viewer_me. A module that shares
@@ -3963,7 +3962,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     expect($(page, '#feed')!.children.length).toBe(2);
     click(page, '#more');
     await until(() => $(page, '#feed')!.children.length === 4, 10_000);
-    expect(names(await log(server)).filter((name) => name === 'Feed_feedPagesQuery').length).toBeGreaterThanOrEqual(2);
+    // Page one preloaded by the page on the server, the next from the browser.
+    expect(names(await log(server)).filter((name) => name === 'queries_inboxPagesQuery').length).toBeGreaterThanOrEqual(2);
     await page.close();
   });
 
@@ -3973,7 +3973,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('asks for each query once per page: server components, the HTML pass and the browser', async () => {
     const pages: [string, (page: BrowserPage) => boolean, Requests][] = [
-      ['/', (page) => isHydrated($(page, '#feed')), { server: ['queries_allTodosQuery'], html: ['Feed_feedPagesQuery'], browser: [] }],
+      // The feed's page one, preloaded by the page with the request's api beside its list: Feed reads
+      // what <Hydrate> sent, so the HTML pass asks nothing (it would ask without the api's
+      // credentials, which development warns about) and neither does the browser.
+      ['/', (page) => isHydrated($(page, '#feed')), { server: ['queries_allTodosQuery', 'queries_inboxPagesQuery'], html: [], browser: [] }],
       [
         '/todos/t1',
         (page) => isHydrated($(page, '#toggle')) && isHydrated($(page, '#open')),
@@ -3988,7 +3991,8 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     ];
     for (const [path, ready, expected] of pages) {
       const { page, requests } = await load(server, browser, path, ready);
-      expect({ path, ...requests }).toEqual({ path, ...expected });
+      // Once each: a page's server components may start theirs side by side, in any order.
+      expect({ path, ...requests, server: [...requests.server].sort() }).toEqual({ path, ...expected, server: [...expected.server].sort() });
       expect(page.virtualConsolePrinter.readAsString(), path).not.toMatch(/error|hydrat/i);
       await page.close();
     }

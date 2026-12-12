@@ -99,7 +99,9 @@ src/app/todos/[id]/LiveStatus.tsx:21:31: todo.status
 ```
 
 Then [`src/app/page.tsx`](src/app/page.tsx) (a list read on the server, and a client
-[`Feed`](src/app/Feed.tsx) that loads in the browser and shows a page that failed with Retry),
+[`Feed`](src/app/Feed.tsx) whose first page the page preloads with the request's api, so the
+server's HTML pass asks nothing; later pages load in the browser, and a page that failed shows
+Retry),
 [`OpenTodos`](src/app/todos/[id]/OpenTodos.tsx) (a slow query streamed in its own `Suspense`
 boundary), [`search/`](src/app/search) (a union of todos and people, narrowed in a client
 component), and [`inbox/`](src/app/inbox): a feed definition (`inbox`, `definePages` in
