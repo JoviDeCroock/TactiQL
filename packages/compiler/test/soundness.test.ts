@@ -2209,7 +2209,38 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it.each([
-    ['GroupAnnotated', ['todo 2']], ['GroupAnnotatedUntyped', ['todo 2']], ['MapGroupAnnotated', ['todo 2']], ['FromAnnotated', ['false', 'true']],
+    ['CastList', 'remove-any'], ['CastArrayOf', 'remove-any'], ['CastReadonly', 'remove-any'], ['CastReadonlyArray', 'remove-any'],
+    ['CastTuple', 'remove-any'], ['CastPartial', 'remove-any'], ['AngleList', 'remove-any'], ['Annotated', 'remove-any'],
+    ['Destructured', 'remove-any'], ['Parameter', 'type-parameter'], ['Returned', 'remove-any'], ['ReturnedAny', 'remove-any'],
+    ['StateOf', 'remove-any'], ['TypeArgument', 'remove-any'], ['PromiseOf', 'remove-any'], ['MapOf', 'remove-any'], ['Alias', 'remove-any'],
+    ['AliasCast', 'remove-any'], ['Member', 'remove-any'], ['Predicate', 'narrowed-any'],
+    ['PredicateObject', 'narrowed-any'], ['Asserted', 'narrowed-any'], ['IsArray', 'narrowed-any'], ['IsArrayUnknown', 'narrowed-any'],
+  ])('reports schema data given a type with any at or below its place, where it takes that type: %s', (name, recipe) => {
+    const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    const own = compile('anyInsideErrors.ts').diagnostics.filter((d) => d.line > start && d.line <= end).map((d) => `${d.code}[${d.recipe}]`);
+    expect(own).toEqual([`TACTIQL1160[${recipe}]`]);
+  });
+
+  it('reports schema data copied by Object.assign into an object typed any, where it is copied', () => {
+    expect(compile('anyInsideAssigned.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['6:30 TACTIQL1160[remove-any]']);
+  });
+
+  it.each(['Plain', 'Annotated', 'Destructured', 'Parameter', 'Satisfied', 'MutableList'])(
+    'follows schema data where its type keeps it, as the fixes of TACTIQL1160 leave it: %s', async (name) => {
+      expect(compile('anyInside.ts').diagnostics).toEqual([]);
+      expect(documents('anyInside.ts')[`anyInside_${name}Query`]).toMatch(/\btext\b/);
+      expect((await run('anyInside.ts', name)).value).toEqual(['todo 1', 'todo 2']);
+    });
+
+  it('follows schema data into useState without a type argument, as the fix of TACTIQL1160 leaves it', () => {
+    expect(compile('anyInsideState.ts').diagnostics).toEqual([]);
+    expect(documents('anyInsideState.ts').anyInsideState_StateOfQuery).toMatch(/\btext\b/);
+  });
+
+  it.each([
+    ['GroupAnnotated', ['todo 2']],['GroupAnnotatedUntyped', ['todo 2']], ['MapGroupAnnotated', ['todo 2']], ['FromAnnotated', ['false', 'true']],
   ])('follows a callback annotated with the schema type into a library call generic in it: %s', async (name, value) => {
     expect(compile('annotatedLibraryCallbacks.ts').diagnostics).toEqual([]);
     expect((await run('annotatedLibraryCallbacks.ts', name)).value).toEqual(value);
