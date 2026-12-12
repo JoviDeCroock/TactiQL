@@ -3124,6 +3124,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('libraryQuiet.ts').diagnostics).toEqual([]);
   });
 
+  it('says that an entry imported from a module that does not resolve compiles nothing (NOGQL1353)', () => {
+    // Was nothing: the call is not the generated startQuery(), so the module had no query and no diagnostic.
+    expect(errors('unresolvedGenerated.ts')).toEqual(['3:28 NOGQL1353']);
+    expect(compile('unresolvedGenerated.ts').diagnostics[0]!.message).toContain('Import it from the generated schema module, "../graphql" from here');
+  });
+
   it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
     // Was (9787e5e3, on TanStack Table and lodash in an app on GitHub's schema): an `accessorFn` in a const or written in
     // the call, and `map(todos, 'author.name')`, selected nothing and said nothing; columns made in `useMemo` or by a

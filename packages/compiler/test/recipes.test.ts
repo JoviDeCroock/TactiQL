@@ -78,6 +78,8 @@ export const notCompiled: Record<string, string> = {
   'NOGQL2006/add-definition': 'a schema file change; the schema error is thrown when the compiler starts: schema.test.ts',
   'NOGQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',
   'NOGQL1250/stop-generating': 'a nogql.config.ts change',
+  'NOGQL1353/install-runtime': 'a package to install: test/unresolved-runtime.test.ts reports a generated module whose runtime does not resolve, and not one whose does',
+  'NOGQL1353/import-generated': 'an import that does not resolve breaks the program the recipes compile in: soundness.test.ts reports it (unresolvedGenerated.ts)',
   'NOGQL1260/file-name-case': 'a file on disk in another case than the import: imports.test.ts "reports an import that names a file in other case, with the spelling on disk (NOGQL1260)"',
   'NOGQL1261/persisted-exchange': 'a nogql.config.ts change (documents stripped) and a client module using Graphcache: imports.test.ts "reports Graphcache in a project that strips documents (NOGQL1261)"',
   'NOGQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',
