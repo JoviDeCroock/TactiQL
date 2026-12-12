@@ -55,8 +55,8 @@ import {
 } from './client.ts';
 import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
-import { followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, restComing, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
@@ -196,6 +196,8 @@ interface Awaited {
   stop?: () => void;
   /** When its failure was first handed out here, if it failed: it is held from then (see `moment`). */
   failed?: Moment;
+  /** What the cache kept of a response in parts left midway: handed out until the new response's first part (see `awaitResult`). */
+  kept?: OperationResult;
 }
 
 /** When a failure was first handed out: the moment (see `moment`) and the time. */
@@ -350,6 +352,8 @@ interface Stream {
    * variables: an event of this stream arriving before its cleanup is not theirs.
    */
   refetch: readonly string[] | undefined;
+  /** Its `insert` and `remove`, given as `refetch` is, and the overlay of each list its events went into (see `event`). */
+  lists: optimism.EventLists;
 }
 
 /** What a call site has received: from which stream, and whether anything yet. */
@@ -633,8 +637,15 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // An operation with parts is answered by its first payload (see parts.ts). What a cache
       // hands out lacking a part (the first payloads urql's document cache kept of a response torn
       // down midway; Graphcache's read of what it has) is not one, and nothing more comes to it:
-      // with no request of it on its way, the network is asked (`stale`, `parts`).
-      const kept = parts && policy !== 'network-only' && !readingNow(client, key) && partsMissing(client, key, parts, readCache(client, query, variables, context));
+      // with no request of it on its way, the network is asked (`stale`, `parts`). A reader that
+      // comes back shows at least what it showed when it left: the first part the cache kept,
+      // with its <Later> pending, until the new response's first part replaces it.
+      const read = parts && policy !== 'network-only' && !readingNow(client, key) ? readCache(client, query, variables, context) : undefined;
+      const kept = !!parts && partsMissing(client, key, parts, read);
+      if (kept && read && read.data != null && !read.error) {
+        started.kept = { ...read, hasNext: true };
+        askedAgain(client, key);
+      }
       const later = (result: OperationResult) => partCame(client, key, result);
       const asked = kept
         ? because({ reason: 'stale', cause: { name: 'parts' } }, () => firstPart(client.query(query, variables, { ...context, requestPolicy: 'network-only' }), 'network-only', later))
@@ -670,7 +681,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         });
       requests.set(key, (entry = started));
     }
-    if (!entry.result) throw entry.promise;
+    if (!entry.result) {
+      if (entry.kept) return entry.kept;
+      throw entry.promise;
+    }
     // Every render that asks for it gets the result until one of them commits. React
     // keeps no state of a component that suspends before it mounts: each retry starts
     // over and asks again, and so does every sibling under the same boundary. Handing
@@ -1018,11 +1032,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     site.field = field;
     site.reducer = reducer;
     const refetch = options?.refetch;
+    const insert = options?.insert;
+    const remove = options?.remove;
     const [state, setState] = hooks.useState<Received>(() => NOTHING_RECEIVED);
 
     hooks.useEffect(() => {
       if (pause) return () => {};
-      const stream: Stream = { client, key: request.key, context, refetch };
+      const stream: Stream = { client, key: request.key, context, refetch, lists: { insert, remove, overlays: new Map() } };
       site.open = stream;
       let previous: OperationResult | undefined;
       // Logged `mount` (reasons.ts): the component subscribes because it rendered; one the code
@@ -1036,7 +1052,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         previous = result;
         // Its objects patch what is on screen, as a mutation's result does.
         if (!answer.error) {
-          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch));
+          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch, stream.lists));
         }
         setState((current) => {
           if (site.open !== stream) return current;
@@ -1055,9 +1071,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // A commit that shows the open stream (the same variables) gives it this render's option.
     useLayoutEffect(() => {
       const open = site.open;
-      if (open && open.client === client && open.key === request.key && open.context === context) open.refetch = refetch;
+      if (open && open.client === client && open.key === request.key && open.context === context) {
+        open.refetch = refetch;
+        open.lists.insert = insert;
+        open.lists.remove = remove;
+      }
       return () => {};
-    }, [site, client, request.key, context, refetch]);
+    }, [site, client, request.key, context, refetch, insert, remove]);
 
     // Until the effect opens the stream for what this render asks for, what was
     // received belongs to another stream (other variables, or before a pause).
@@ -1249,6 +1269,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           loading: (key) => site.loading || !!running.get(client)?.has(key),
           // `keepPrevious`: the request on screen loads while the previous arguments' data shows.
           replacing: () => (site.request && site.shown && site.request.key !== site.shown.key ? [site.request.key] : []),
+          // A response still arriving in parts (`<Later>`): an event's insert waits for its list there.
+          coming: () => (site.shown?.open ? [site.shown.key] : []),
           changed: () => {
             const shown = site.shown;
             if (shown && optimism.patch(client, shown.key, shown.data, artifact.nullable) !== site.handed) site.update();
@@ -1333,12 +1355,16 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // the network, in the browser (see parts.ts): a refetch, a poll, a re-ask after a mutation,
     // new arguments with `keepPrevious` and a server's render show what they bring once complete.
     const inParts = result.operation?.key === key && !!result.hasNext;
-    // A first part a server sent (`stream: true`) is one too, though the client's cache hands it out.
-    const firstPart = inParts && parts && (result.operation!.context.meta?.cacheOutcome !== 'hit' || isRestoredPart(result)) && (!had || !!had.open) && !(keep && !had && (site.good ?? site.shown));
+    // A first part a server sent (`stream: true`) is one too, though the client's cache hands it out:
+    // also to a reader that left and came back, or whose variables came back, while its rest is on
+    // its way (the cache's read of it until the rest comes, `restComing`). It shows what it showed.
+    const restHeld = inParts && restComing(client, key);
+    const firstPart = inParts && parts && (result.operation!.context.meta?.cacheOutcome !== 'hit' || isRestoredPart(result) || restHeld) && (!had || !!had.open) && !(keep && !had && (site.good ?? site.shown));
     // Graphcache reads a response in parts that ended without a part as `partial` (the part's
     // fields missing): all of it that comes, an answer (its <Later> says the part did not arrive).
     const ended = !!parts && cachePartial(result) && result.operation?.key === key && partsEnded(client, key);
-    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result) || ended) && (!inParts || firstPart);
+    // Graphcache reads a first part whose rest is on its way as `partial` (the part's fields missing).
+    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result) || ended || (firstPart && restHeld)) && (!inParts || firstPart);
     if (!answered && had) {
       // Rendered again before the hook caught up (it does once the render commits): the
       // result this call site already received. `awaitResult` hands a result over once,

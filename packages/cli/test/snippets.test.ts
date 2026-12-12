@@ -32,24 +32,27 @@ afterAll(() => {
 
 /**
  * What the samples need beyond the example's schema: the subscription sample in the
- * guide subscribes to the todos of one list, the optimistic samples call a mutation
+ * guide subscribes to the todos of one list, and the lists sample to a todo's comments added and
+ * deleted, the optimistic samples call a mutation
  * that returns a payload wrapper and one that returns a scalar, and the patch samples write
  * counts no mutation returns (a user's `todoCount`; the root's `openCount` is the example's),
  * the reactions sample writes a todo's reactions, a list without key fields, whole,
  * and the pagination samples read the list of a board, which has no id, and a chat's
- * messages, read from their end (`last`, `before`, `hasPreviousPage`, `startCursor`).
+ * messages, read from their end (`last`, `before`, `hasPreviousPage`, `startCursor`); the
+ * connection sample adds labels to an issue as GitHub's schema has them (a nullable
+ * connection of nullable `edges` and `nodes`, with a `totalCount`).
  */
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
   const extended = schema
-    .replace('  todoAdded: Todo!', '  todoAdded(listId: ID): Todo!')
+    .replace('  todoAdded: Todo!', '  todoAdded(listId: ID): Todo!\n  commentAdded(todo: ID!): Comment!\n  commentDeleted(todo: ID!): ID!')
     .replace(
       '  deleteTodo(id: ID!): Boolean!\n',
       '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n  react(todoId: ID!, emoji: String!): Todo!\n',
     )
     .replace('  comments(first: Int): [Comment!]!\n}', '  comments(first: Int): [Comment!]!\n  reactions: [Reaction!]!\n}')
     .replace('  avatar(size: Int!): String!\n', '  avatar(size: Int!): String!\n  todoCount: Int!\n');
-  if (!extended.includes('todoAdded(listId') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount') || !extended.includes('reactions:')) {
+  if (!extended.includes('todoAdded(listId') || !extended.includes('commentAdded') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount') || !extended.includes('reactions:')) {
     throw new Error('The example schema changed: update snippetSchema()');
   }
   // A type without an id or a Query field that takes its key: a list of it reads later pages by its parent's path.
@@ -61,11 +64,21 @@ function snippetSchema(): string {
     .replace('type Mutation {\n', 'type Mutation {\n  sendMessage(channel: ID!, text: String!): Message!\n')
     .replace('  hasNextPage: Boolean!\n  endCursor: String\n', '  hasNextPage: Boolean!\n  endCursor: String\n  hasPreviousPage: Boolean!\n  startCursor: String\n');
   if (!chat.includes('messages(channel') || !chat.includes('sendMessage') || !chat.includes('startCursor')) throw new Error('The example schema changed: update snippetSchema()');
-  return `${chat}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
+  // GitHub's labels: an issue's and a repository's, nullable connections of nullable lists.
+  const labels = chat
+    .replace('  viewer: User!\n', '  viewer: User!\n  repository(owner: String!, name: String!): Repository\n')
+    .replace('type Mutation {\n', 'type Mutation {\n  addLabelsToLabelable(input: LabelsInput!): LabelsPayload\n  removeLabelsFromLabelable(input: LabelsInput!): LabelsPayload\n');
+  if (!labels.includes('repository(owner') || !labels.includes('addLabelsToLabelable')) throw new Error('The example schema changed: update snippetSchema()');
+  return `${labels}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
     'type Reaction {\n  emoji: String!\n  count: Int!\n  viewerHasReacted: Boolean!\n}\n' +
     'type Board {\n  name: String!\n  todoPages(first: Int!, after: String): TodoConnection!\n}\n' +
     'type Message {\n  id: ID!\n  text: String!\n}\ntype MessageEdge {\n  cursor: String!\n  node: Message!\n}\n' +
-    'type MessageConnection {\n  edges: [MessageEdge!]!\n  pageInfo: PageInfo!\n}\n';
+    'type MessageConnection {\n  edges: [MessageEdge!]!\n  pageInfo: PageInfo!\n}\n' +
+    'type Label implements Node {\n  id: ID!\n  name: String!\n  color: String!\n}\ntype LabelEdge {\n  cursor: String!\n  node: Label\n}\n' +
+    'type LabelConnection {\n  edges: [LabelEdge]\n  nodes: [Label]\n  pageInfo: PageInfo!\n  totalCount: Int!\n}\n' +
+    'type Issue implements Node {\n  id: ID!\n  title: String!\n  labels(first: Int, after: String): LabelConnection\n}\n' +
+    'type Repository implements Node {\n  id: ID!\n  issue(number: Int!): Issue\n  labels(first: Int, after: String): LabelConnection\n}\n' +
+    'input LabelsInput {\n  labelableId: ID!\n  labelIds: [ID!]!\n}\ntype LabelsPayload {\n  labelable: Issue\n}\n';
 }
 
 interface Snippets {

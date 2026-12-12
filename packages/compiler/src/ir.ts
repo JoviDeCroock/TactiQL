@@ -470,6 +470,8 @@ export interface OperationIR {
   removeFromFeed?: readonly string[] | undefined;
   /** Where the feeds of `remove: { from: feed }` come from, asked once the module is resolved. */
   removeFeeds?: readonly (() => FeedOrigin)[] | undefined;
+  /** `remove: { from: list, value }` of lists read from query data: each list, and the types it takes out of it. */
+  removeLists?: InsertCheck[] | undefined;
   /** Key fields of the types the options of a mutation call name (`remove`, `insert`), for the runtime. */
   entities?: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
   /** Set on the operation of `const <name> = defineQuery(...)`: the definition's name. */
@@ -559,6 +561,8 @@ export interface WrittenObject {
    * has to select what the list's items read under the field.
    */
   readonly data?: ReadonlyMap<string, readonly { readonly text: string; readonly sources: () => readonly DataSource[] }[]>;
+  /** The value is query data itself (`value: label`): it has to select what the list's items read. */
+  readonly whole?: { readonly text: string; readonly sources: () => readonly DataSource[] } | undefined;
 }
 
 /** Where query data comes from: a query or fragment, and the response keys from its root to it. */
@@ -588,10 +592,24 @@ export interface InsertCheck {
   readonly feed?: (() => FeedOrigin) | undefined;
   /** A list a definition returns: the module of the definition and the consumer fragment spread where the list lands. */
   readonly definition?: readonly { readonly file: string; readonly spread: string }[] | undefined;
-  /** Where `insert.into` is written, for a note when the feed cannot be followed. */
+  /** Where `insert.into` is written, for a note when the feed cannot be followed or the list is asked whatever `refetch` says. */
   readonly at?: { readonly start: number; readonly end: number } | undefined;
+  /** `insert.at` as written ('start' where it is left out, as the runtime reads it); undefined where it is not a literal. */
+  readonly place?: 'start' | 'end' | undefined;
+  /** A feed read from its end (`{ previous }`): an insert at its end asks nothing again. */
+  readonly previous?: true | undefined;
+  /** The list's `first` argument: a number written as one, true where it is given otherwise. An end insert into a list that shows all of it is asked. */
+  first?: number | true | undefined;
   /** The value as written: one object, or one per arm of a conditional. */
   readonly values: readonly WrittenObject[];
+  /**
+   * `insert` of a subscription: each event's object goes into the list, so the subscription
+   * selects what the list's items read of it. `field`: the payload's field that is the object,
+   * undefined where the event is the object.
+   */
+  readonly event?: { readonly field: string | undefined } | undefined;
+  /** `remove: { from: list, value }`: the types of the objects it takes out of this list (and no other). */
+  readonly removes?: readonly string[] | undefined;
 }
 
 /**

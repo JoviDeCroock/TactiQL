@@ -26,6 +26,8 @@ declare module '@nogql/runtime/react' {
   export interface StreamOptions<Typename extends string = string> {
     context?: object;
     refetch?: readonly Typename[];
+    insert?: SubscriptionOptions<Typename>['insert'];
+    remove?: SubscriptionOptions<Typename>['remove'];
   }
   export function temporaryId(): string;
   export const errorsOf: unknown;
@@ -67,14 +69,20 @@ declare module '@nogql/runtime/react' {
     readonly error: Error | undefined;
     loadPrevious(): Promise<void>;
   }
+  export type ListRead =
+    | readonly (object | null)[]
+    | { readonly edges?: readonly (object | null)[] | null; readonly nodes?: readonly (object | null)[] | null }
+    | null
+    | undefined;
+  export type FeedRead = { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
   export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never> {
     context?: object;
     optimistic?: Optimistic;
     patch?: Patch;
     refetch?: false | readonly Typename[];
-    remove?: { readonly __typename: Typename } | readonly { readonly __typename: Typename }[];
+    remove?: { readonly __typename: Typename } | readonly { readonly __typename: Typename }[] | { from: ListRead | FeedRead; value: object };
     insert?: {
-      into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[]; loadMore(): Promise<void> };
+      into: ListRead | FeedRead;
       value: object;
       at?: 'start' | 'end';
     };
@@ -83,6 +91,11 @@ declare module '@nogql/runtime/react' {
     pause?: boolean;
     context?: object;
     refetch?: readonly Typename[];
+    insert?: {
+      into: ListRead | FeedRead;
+      at?: 'start' | 'end';
+    };
+    remove?: true | Typename | { from: ListRead | FeedRead };
   }
 }
 

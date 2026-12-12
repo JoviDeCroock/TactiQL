@@ -183,4 +183,40 @@ describe('module names', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, compileLimit(1));
+
+  it('are listed in a result by the base names its code holds, as each emitter writes them', async () => {
+    // A read whose arguments are checked at run time names the fragment it reads in; a file of its base name coming
+    // or going renames that fragment, which webpack and Rspack would not compile again without this record.
+    const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-names-')));
+    const file = (name: string) => join(dir, 'src', name);
+    try {
+      copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'schema.graphql'));
+      copyFileSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+      mkdirSync(file('sized'), { recursive: true });
+      writeFileSync(file('sized/avatar.ts'), "import type { User } from '../graphql';\n\nexport class Sizes {\n  static size = 40;\n}\nexport function sizedAvatar(user: User) {\n  return user.avatar({ size: Sizes.size });\n}\n");
+      writeFileSync(file('avatars.ts'), "import { startQuery } from './graphql';\nimport { sizedAvatar } from './sized/avatar';\n\nexport const avatars = () => startQuery().viewer?.todos.map((todo) => sizedAvatar(todo.author));\n");
+      // The app's own text that looks like a name is the app's: no emitter wrote it.
+      writeFileSync(file('plain.ts'), "export const label = 'avatar_sizedAvatar_user and title_';\n");
+      const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend: 'typescript' }));
+      try {
+        const compiled = (name: string, verify: boolean) => {
+          const result = compiler.transform(file(name), compiler.sourceTextOf(file(name))!, { verify })!;
+          return { code: result.code ?? '', names: result.namesInCode, operations: result.operations.length };
+        };
+        const checked = compiled('sized/avatar.ts', true);
+        expect(checked.code).toContain('"avatar_sizedAvatar_user"');
+        expect(checked).toMatchObject({ names: ['avatar'], operations: 0 });
+        // Without the check the read compiles to its response key: no name in the code.
+        expect(compiled('sized/avatar.ts', false)).toMatchObject({ names: [] });
+        // A query's artifact holds its name and the fragments it spreads.
+        expect(compiled('avatars.ts', false)).toMatchObject({ names: ['avatar', 'avatars'], operations: 1 });
+        expect(compiled('plain.ts', true).names).toEqual([]);
+      } finally {
+        compiler.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, compileLimit(1));
 });

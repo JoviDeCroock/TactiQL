@@ -151,6 +151,32 @@ export function mutationResultTypes(schema: SchemaModel, document: string, entit
 }
 
 /**
+ * The keyed types whose object can take an inserted value's place, as the runtime looks for
+ * it: what the mutation's field returns, or a field of that (`addTodo { todo { id } }`), not
+ * in a list. Where none is the list's type, `refetch: false` leaves the row a literal, and
+ * the list is asked.
+ */
+export function carriedTypes(schema: SchemaModel, document: string, entities: ResultEntities): string[] {
+  const { operation, collect } = selectionsOf(schema, document);
+  if (operation?.operation !== 'mutation' || !schema.mutationType) return [];
+  const types = new Set<string>();
+  const keyed = (type: string) => !!entities[type]?.keys.length;
+  for (const nodes of collect([operation.selectionSet], schema.mutationType).values()) {
+    const field = schema.field(schema.mutationType, nodes[0]!.name.value);
+    if (!field || isListType(getNullableType(field.type))) continue;
+    for (const type of schema.possibleTypes(getNamedType(field.type).name)) {
+      if (keyed(type)) types.add(type);
+      for (const children of collect(nodes.map((node) => node.selectionSet), type).values()) {
+        const child = schema.field(type, children[0]!.name.value);
+        if (!child || isListType(getNullableType(child.type))) continue;
+        for (const each of schema.possibleTypes(getNamedType(child.type).name)) if (keyed(each)) types.add(each);
+      }
+    }
+  }
+  return sorted(types);
+}
+
+/**
  * The keyed types every result of a mutation names (beside those it returns itself): reached
  * from what it returns through fields that are non-null and not lists, on concrete types
  * (`addTodo { author { id } }` with `author: User!`). A query that can hold one is asked by
@@ -656,28 +682,132 @@ export interface InsertTarget {
   readonly key?: string | undefined;
   /** `into: feed`: the pages operations of the feed, where the compiler follows it to its every `startPages()`. */
   readonly feeds?: readonly string[] | undefined;
+  /**
+   * Asked nothing again, in the request log's words: an insert with `refetch: false` whose
+   * result has an object to take the row's place.
+   */
+  readonly quiet?: string | undefined;
+  /** Quiet, but an end insert into a list its `first` bounds: asked when it shows all of it (the number, or true where it is no literal). */
+  readonly full?: number | true | undefined;
+  /** At the end of a `{ previous }` feed the compiler cannot tell the paging of: asked unless it pages by cursor. */
+  readonly appends?: 'unknown' | undefined;
   /** Where the result can have no object to insert (`createThread.thread is not null`): the list is asked only when it has one (see `insertedAt`). */
   readonly when?: string | undefined;
+  /** Asked again whatever `refetch` says: a page reads what the row changes and the client cannot write (`LabelConnection.totalCount`, NOGQL1363). */
+  readonly asks?: string | undefined;
+}
+
+/** The request log's rule for an insert at the end of a `{ previous }` feed paged by cursor. */
+export const appendedRule = 'appended at the end of a { previous } feed';
+const unlessCursor = 'asked unless the feed pages by cursor (then the row is the newest and nothing is asked)';
+
+/** The request log's rule for the row of a subscription's event (`insert` of a subscription). */
+export const eventRule = (at: 'start' | 'end' | undefined) => `an event's row: it is at ${at === undefined ? 'insert.at' : `the ${at}`} until the list is next asked`;
+
+/**
+ * What each event of a subscription with `insert` or `remove` does to the lists on screen, as
+ * `nogql print` says it: the row goes in (or out) and nothing is asked.
+ */
+export function eventLines(field: string, call: { readonly insertsInto?: readonly InsertTarget[] | undefined; readonly removes?: readonly string[] | undefined; readonly removesFromFeed?: readonly string[] | undefined; readonly removesFromFeeds?: readonly string[] | undefined; readonly removesFromLists?: readonly InsertTarget[] | undefined }): string[] {
+  const lines: string[] = [];
+  for (const target of call.insertsInto ?? []) {
+    const name = target.feeds?.length ? `the feed (${target.feeds.join(', ')})` : target.list;
+    const at = target.quiet?.match(/at the (start|end)/)?.[1];
+    lines.push(`# each ${field} event inserts into ${name}${at ? ` at its ${at}` : ''}: asked again: nothing (${target.quiet ?? eventRule(undefined)})`);
+    if (target.full !== undefined) {
+      lines.push(`#   where it shows ${target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`}, the row is not shown: the server's list would not have it either`);
+    }
+  }
+  if (call.removes?.length) lines.push(`# each ${field} event removes the ${call.removes.join(' or ')} it names from every list on screen: asked again: nothing`);
+  if (call.removesFromFeed?.length) {
+    const feeds = call.removesFromFeeds?.length ? ` (${call.removesFromFeeds.join(', ')})` : '';
+    lines.push(`# each ${field} event removes the ${call.removesFromFeed.join(' or ')} it names from the feed${feeds}: asked again: nothing`);
+  }
+  for (const target of call.removesFromLists ?? []) lines.push(`# each ${field} event removes the ${target.type.replace(/ \| /g, ' or ')} it names from ${target.list}: asked again: nothing`);
+  return lines;
+}
+
+/** The request log's rule for a quiet insert with `refetch: false` (`Inserted.quiet` at run time). */
+export const promisedRule = (at: 'start' | 'end' | undefined) => `you said refetch: false; the row is at ${at === undefined ? 'insert.at' : `the ${at}`} until the list is next asked`;
+
+/** Whether the call's inserts ask again whatever `refetch` says: some list is not quiet, or is bounded. */
+export function insertsAsk(call: PatchCall): boolean {
+  if (!call.inserts) return false;
+  const targets = call.insertsInto ?? [];
+  return !targets.length || targets.some((target) => target.quiet === undefined || target.full !== undefined);
 }
 
 /**
  * The lists of a call's inserts (the compiler's checks of them), once each. `feedsOf` names the
  * pages operations a feed comes from, or nothing where the compiler cannot follow it to each.
  */
-export function insertTargets<Check extends { readonly field: string; readonly type: string; readonly parents: readonly string[]; readonly key?: string | undefined; readonly feed?: unknown }>(
+export function insertTargets<Check extends {
+  readonly field: string;
+  readonly type: string;
+  readonly parents: readonly string[];
+  readonly key?: string | undefined;
+  readonly feed?: unknown;
+  readonly place?: 'start' | 'end' | undefined;
+  readonly previous?: true | undefined;
+  readonly first?: number | true | undefined;
+  readonly event?: unknown;
+}>(
   checks: readonly Check[],
   root: string,
   feedsOf: (check: Check) => readonly string[] | undefined = () => undefined,
+  /** `refetch: false`, and whether the result has an object of the type to take the row's place: undefined without `refetch: false`. */
+  promised?: (check: Check) => boolean,
+  /** An end insert into a `{ previous }` feed: whether that feed pages by cursor (asked nothing), undefined where the compiler cannot tell. */
+  appendsTo?: (check: Check) => boolean | undefined,
+  /** Where the result can have no object to insert, by type (see `insertedAt`): `when` on the target. */
   inserted: Readonly<Record<string, { readonly when?: string | undefined }>> = {},
+  /** Why the list is asked again whatever `refetch` says (NOGQL1363): a page reads what the row changes. */
+  counted: (check: Check) => string | undefined = () => undefined,
 ): InsertTarget[] {
   const out = new Map<string, InsertTarget>();
   for (const check of checks) {
     const feeds = check.feed ? feedsOf(check) : undefined;
+    const asks = check.event ? undefined : counted(check);
+    // As the runtime decides (`Inserted.quiet`): refetch: false with an object in the result. (The end of a { previous }
+    // feed is quiet too where it pages by cursor, which the run time knows by its parameter: print says asked.)
+    // An event's row is the server's: it asks nothing, wherever it goes.
+    const promise = !!check.event || (!asks && promised?.(check));
+    const appends = check.event ? false : check.feed && check.previous && check.place === 'end' ? appendsTo?.(check) : false;
+    const quiet = check.event ? { quiet: eventRule(check.place) } : promise ? { quiet: promisedRule(check.place) } : appends ? { quiet: appendedRule } : appends === undefined ? { appends: 'unknown' as const } : {};
+    const full = promise && !check.feed && check.place !== 'start' && check.first !== undefined ? { full: check.first } : {};
+    // A result that can have null in place of the object (a create the server refused) inserts nothing then, and asks nothing.
     const when = inserted[check.type]?.when;
     const target: InsertTarget = check.feed
-      ? { list: 'the feed', type: check.type, ...(feeds ? { feeds: sorted(feeds) } : {}), ...(when ? { when } : {}) }
-      : { list: `${check.parents.join(' | ')}.${check.field}`, type: check.type, ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}), ...(when ? { when } : {}) };
-    out.set(`${target.list} ${target.key ?? ''} ${target.feeds?.join() ?? ''}`, target);
+      ? { list: 'the feed', type: check.type, ...(feeds ? { feeds: sorted(feeds) } : {}), ...quiet, ...(when ? { when } : {}) }
+      : { list: `${check.parents.join(' | ')}.${check.field}`, type: check.type, ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}), ...quiet, ...full, ...(when ? { when } : {}), ...(asks ? { asks } : {}) };
+    const id = `${target.list} ${target.key ?? ''} ${target.feeds?.join() ?? ''}`;
+    // The same list twice: asked where either is.
+    const before = out.get(id);
+    out.set(id, before && (before.quiet === undefined || target.quiet === undefined) ? { ...target, quiet: undefined, full: undefined, appends: before.appends ?? target.appends } : target);
+  }
+  return [...out.values()].map((target) => Object.fromEntries(Object.entries(target).filter(([, value]) => value !== undefined)) as unknown as InsertTarget);
+}
+
+/**
+ * The lists of a call's `remove: { from: list }` read from query data (the compiler's checks of
+ * them), once each: the list, the types it takes out of it, and why it is asked again whatever
+ * `refetch` says. A list a definition returns has no field: it is named as written.
+ */
+export function removeTargets<Check extends { readonly field: string; readonly into: string; readonly parents: readonly string[]; readonly key?: string | undefined; readonly removes?: readonly string[] | undefined }>(
+  checks: readonly Check[],
+  root: string,
+  counted: (check: Check) => string | undefined = () => undefined,
+): InsertTarget[] {
+  const out = new Map<string, InsertTarget>();
+  for (const check of checks) {
+    const asks = counted(check);
+    const target: InsertTarget = {
+      list: check.field ? `${check.parents.join(' | ')}.${check.field}` : check.into,
+      type: (check.removes ?? []).join(' | '),
+      ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}),
+      ...(asks ? { asks } : {}),
+    };
+    out.set(`${target.list} ${target.key ?? ''}`, target);
   }
   return [...out.values()];
 }
@@ -714,17 +844,51 @@ export function insertReasons(targets: readonly InsertTarget[], query: { readonl
     reasons.push({ asked: conditions.length ? 'may' : asked, why: conditions.length ? `${why} (when ${conditions.join(' and ')})` : why });
   };
   for (const target of targets) {
+    if (target.quiet !== undefined && target.full === undefined) continue;
+    if (target.full !== undefined) {
+      const bound = target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`;
+      const holds = target.key !== undefined ? !!query.document && rootKeysOf(query.document).has(target.key) : !!query.places?.open.get(target.type)?.lists.has(target.list);
+      if (holds) push(target, 'may', `inserts into ${target.list}`, `it shows ${bound}`);
+      continue;
+    }
     if (target.key !== undefined) {
       if (query.document && rootKeysOf(query.document).has(target.key)) push(target, 'yes', `inserts into ${target.list}`);
     } else if (target.list === 'the feed') {
       // A feed the compiler follows to its startPages(): that one, no other.
-      if (target.feeds) {
+      if (target.appends) {
+        if (target.feeds ? target.feeds.includes(query.name) : query.pagedBy && query.typenames.includes(target.type)) {
+          const conditions = [target.feeds ? 'it pages by offset' : 'it is the feed the call inserts into, and pages by offset', target.when].filter(Boolean);
+          reasons.push({ asked: 'may', why: `inserts into the feed (when ${conditions.join(' and ')}: by cursor the row is the newest and nothing is asked)` });
+        }
+      } else if (target.feeds) {
         if (target.feeds.includes(query.name)) push(target, 'yes', 'inserts into the feed');
       } else if (query.pagedBy && query.typenames.includes(target.type)) push(target, 'may', 'inserts into the feed', 'it is the feed the call inserts into');
     } else if (query.places?.open.get(target.type)?.lists.has(target.list)) {
       const parent = target.list.slice(0, target.list.lastIndexOf('.'));
       push(target, 'may', `inserts into ${target.list}`, `it holds the ${parent.includes(' | ') ? 'object' : parent} the call inserts into`);
     }
+  }
+  return reasons;
+}
+
+/**
+ * Why a query is asked again for a list the call's `remove: { from: list }` takes an object out
+ * of: a root list where the query selects it, a list of an object where the query can hold it.
+ * `counted`: only those asked whatever `refetch` says (NOGQL1363), with that reason.
+ */
+export function removeReasons(targets: readonly InsertTarget[], query: { readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly document?: string | undefined }, counted = false): { asked: 'yes' | 'may'; why: string }[] {
+  const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
+  for (const target of targets) {
+    if (counted && !target.asks) continue;
+    const parent = target.list.slice(0, target.list.lastIndexOf('.'));
+    // A list of an object: where the query can hold that object and the type (places name a list read with arguments by no field).
+    const holds = target.key !== undefined
+      ? !!query.document && rootKeysOf(query.document).has(target.key)
+      : target.type.split(' | ').some((type) => query.places?.open.get(type)?.lists.has(target.list) ||
+        (query.typenames.includes(type) && parent.split(' | ').some((each) => query.typenames.includes(each))));
+    if (!holds) continue;
+    const why = `${target.type} removed from ${target.list}${counted ? `: ${target.asks}` : ''}`;
+    reasons.push(target.key !== undefined ? { asked: 'yes', why } : { asked: 'may', why: `${why} (when it holds the ${parent.includes(' | ') ? 'object' : parent} the call removes from)` });
   }
   return reasons;
 }
@@ -741,6 +905,8 @@ export interface PatchCall {
   readonly removesFromFeed?: readonly string[] | undefined;
   /** The pages operations of those feeds, where the compiler follows each to its `startPages()`. */
   readonly removesFromFeeds?: readonly string[] | undefined;
+  /** The lists read from query data its `remove: { from: list }` takes objects out of: a query that holds one is asked again. */
+  readonly removesFromLists?: readonly InsertTarget[] | undefined;
 }
 
 /** Whether a query that shows a field of the patch is asked again once the mutation succeeds, and why. */
@@ -764,7 +930,7 @@ export function patchAsks(reach: PatchReach, call: PatchCall, typenamesOf: (quer
   const refetch = call.refetch ?? { kind: 'none' as const };
   return reach.queries.map((query) => {
     let ask: PatchAsk;
-    if (call.inserts && refetch.kind !== 'none') ask = { query, asked: 'yes', why: `patch writes ${reach.field}: the call inserts into a list, which asks again whatever refetch says` };
+    if (insertsAsk(call) && refetch.kind !== 'none') ask = { query, asked: 'yes', why: `patch writes ${reach.field}: the call inserts into a list, which asks again whatever refetch says` };
     else if (refetch.kind === 'false') ask = { query, asked: 'no', why: 'refetch: false' };
     else if (refetch.kind === 'types' && !refetch.types.length) ask = { query, asked: 'no', why: 'refetch: [] names no type' };
     else if (refetch.kind === 'types') {
@@ -791,7 +957,8 @@ export function patchAsks(reach: PatchReach, call: PatchCall, typenamesOf: (quer
 export function patchLines(field: string, reaches: readonly PatchReach[], call: PatchCall = {}, typenamesOf: (query: string) => readonly string[] = () => []): string[] {
   if (!reaches.length) return [];
   const refetch = call.refetch ?? { kind: 'none' as const };
-  const then = call.inserts && refetch.kind !== 'none'
+  const inserting = insertsAsk(call);
+  const then = inserting && refetch.kind !== 'none'
     ? `refetch: ${refetchText(refetch)}, but the call inserts into a list, so on success the queries that show a field it writes are asked again`
     : refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)
       ? `refetch: ${refetchText(refetch)}, so none is asked again: what it writes shows until a request sent after the mutation answers for each query (refetch(query), a poll, new variables)`
@@ -809,8 +976,8 @@ export function patchLines(field: string, reaches: readonly PatchReach[], call: 
     const asks = patchAsks(reach, call, typenamesOf);
     const said = (ask: PatchAsk) => ask.asked === 'yes' ? `asked again: ${ask.why}` : ask.asked === 'no' ? `not asked again: ${ask.why}` : `may be asked again: ${ask.why}`;
     // What the header says already goes without saying; otherwise each query says what happens to it.
-    const plain = (ask: PatchAsk) => (ask.asked === 'yes' && (refetch.kind === 'none' || call.inserts)) ||
-      (ask.asked === 'no' && !call.inserts && (refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)));
+    const plain = (ask: PatchAsk) => (ask.asked === 'yes' && (refetch.kind === 'none' || inserting)) ||
+      (ask.asked === 'no' && !inserting && (refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)));
     const first = asks[0]!;
     if (asks.every(plain)) lines.push(`#   ${reach.field}: read by ${reach.queries.join(', ')}`);
     else if (asks.every((ask) => ask.asked === first.asked && ask.why === first.why)) lines.push(`#   ${reach.field}: read by ${reach.queries.join(', ')} (${said(first)})`);
@@ -883,7 +1050,9 @@ export function mutationAsks(
   reaches: readonly PatchReach[] = [],
 ): MutationAsk[] {
   const refetch = call.refetch ?? { kind: 'none' as const };
-  const rows = refetch.kind === 'none' || refetch.kind === 'unknown' || call.inserts ? afterMutation(call.entities, call.typenames, queries, call.directResultTypes, call.namedResultTypes) : [];
+  const inserting = insertsAsk(call);
+  // An insert asks its own list, not what the cache's rule would: `refetch` decides those.
+  const rows = refetch.kind === 'none' || refetch.kind === 'unknown' ? afterMutation(call.entities, call.typenames, queries, call.directResultTypes, call.namedResultTypes) : [];
   const typenamesOf = (name: string) => queries.find((query) => query.name === name)?.typenames ?? [];
   return queries.map((query) => {
     const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
@@ -915,8 +1084,10 @@ export function mutationAsks(
       else if (call.removesFromFeeds.includes(query.name)) ruled.push({ asked: 'may', why: `${type} removed (when it holds ${theObject(type)} the call removes)` });
     }
     if (refetch.kind === 'none') reasons.push(...ruled);
+    // `remove: { from: list }`: the query that holds that list; whatever `refetch` says where a page reads its count (NOGQL1363).
+    reasons.push(...removeReasons(call.removesFromLists ?? [], query, refetch.kind !== 'none'));
     // What the patch asks of this query: with a list of types in `refetch`, that list says it alone.
-    const patched = refetch.kind === 'types' && !call.inserts ? [] : reaches.flatMap((reach) => patchAsks(reach, call, typenamesOf)).filter((ask) => ask.query === query.name && ask.asked !== 'no');
+    const patched = refetch.kind === 'types' && !inserting ? [] : reaches.flatMap((reach) => patchAsks(reach, call, typenamesOf)).filter((ask) => ask.query === query.name && ask.asked !== 'no');
     if (refetch.kind === 'unknown') {
       reasons.push(...ruled.map((reason) => ({ asked: 'may' as const, why: `${reason.why}, unless refetch (\`${refetch.text}\`) says otherwise` })));
       // A list of types asks every query that can hold one of them, whatever the result.
@@ -927,9 +1098,8 @@ export function mutationAsks(
       const held = query.typenames.filter((type) => refetch.types.includes(type));
       if (held.length) reasons.push({ asked: 'yes', why: `refetch: ${typesText(refetch.types)} names ${held.join(', ')}` });
     }
-    if (call.inserts && refetch.kind !== 'none') reasons.push(...ruled.map((reason) => ({ asked: 'may' as const, why: `${reason.why}: the call inserts into a list, which is asked whatever refetch says` })));
     for (const ask of patched) reasons.push({ asked: ask.asked as 'yes' | 'may', why: ask.why });
-    // The lists the call inserts into: asked whatever `refetch` says.
+    // The lists the call inserts into: asked whatever `refetch` says, unless the insert is quiet.
     reasons.push(...insertReasons(call.insertsInto ?? [], query));
     const asked = reasons.some((reason) => reason.asked === 'yes') ? 'yes' : reasons.length ? 'may' : 'no';
     return { query: query.name, asked, why: [...new Set(reasons.filter((reason) => asked !== 'yes' || reason.asked === 'yes').map((reason) => reason.why))] };
@@ -953,15 +1123,40 @@ export function refetchLines(
 ): string[] | undefined {
   const refetch = call.refetch;
   if (!refetch || refetch.kind === 'none') return undefined;
+  const inserting = insertsAsk(call);
+  const none = refetch.kind === 'types' && !refetch.types.length;
+  if ((refetch.kind === 'false' || none) && call.insertsInto?.length) {
+    // Each list it inserts into: left alone where the insert is quiet (`Inserted.quiet`), else asked to confirm the row.
+    const lines = [refetch.kind === 'false'
+      ? `# after ${field}: refetch: false, so no query is asked again${inserting ? ' but where the list the call inserts into is asked' : ''}:`
+      : `# after ${field}: refetch: [], so ${inserting ? 'the inserted list is asked to confirm the row; nothing else' : 'no query is asked again'}:`];
+    for (const target of call.insertsInto) {
+      const name = target.list;
+      // A result that can have null in place of the object asks nothing then (a create the server refused).
+      const when = target.when ? ` when ${target.when}` : '';
+      if (target.appends) lines.push(`#   ${name}: ${unlessCursor}${target.when ? `; only ${when.trim()}` : ''}`);
+      else if (target.asks) lines.push(`#   ${name}: asked again${when}: ${target.asks} (NOGQL1363)`);
+      else if (target.quiet === undefined) {
+        lines.push(refetch.kind === 'false'
+          ? `#   ${name}: asked again: the result has no ${target.type} to take the row's place (NOGQL1360)`
+          : `#   ${name}: asked again to confirm the row${when} (refetch: false would leave it at insert.at)`);
+      } else if (target.full === undefined) lines.push(`#   ${name}: not asked again: ${target.quiet}`);
+      else lines.push(`#   ${name}: asked when it shows ${target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`}${target.when ? ` and ${target.when}` : ''} (the row at the end would not be in its answer), else not asked again: ${target.quiet}`);
+    }
+    return lines;
+  }
+  const counted = (call.removesFromLists ?? []).filter((target) => target.asks);
+  if ((refetch.kind === 'false' || none) && counted.length) {
+    // A list the call removes from whose count a page reads: asked whatever refetch says.
+    return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again but where the list the call removes from is asked:`,
+      ...counted.map((target) => `#   ${target.list}: asked again: ${target.asks} (NOGQL1363)`)];
+  }
   if (refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)) {
-    // A result that can have no object to insert asks no list (`when createThread.thread is not null`).
-    const whens = [...new Set((call.insertsInto ?? []).map((target) => target.when))];
-    const when = whens.length === 1 && whens[0] ? ` (when ${whens[0]})` : '';
-    return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again${call.inserts ? ` but the list the call inserts into${when}` : ''}`];
+    return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again${inserting ? ' but the list the call inserts into' : ''}`];
   }
   if (refetch.kind === 'types') {
     const asked = queries.filter((query) => query.typenames.some((type) => refetch.types.includes(type)));
-    const lines = [`# after ${field}: refetch: ${typesText(refetch.types)}, so the queries that can hold one of them are asked again${call.inserts ? ', and the list the call inserts into' : ''}:`];
+    const lines = [`# after ${field}: refetch: ${typesText(refetch.types)}, so the queries that can hold one of them are asked again${inserting ? ', and the list the call inserts into' : ''}:`];
     // In the request log's words (`cause.rule`).
     for (const query of asked) lines.push(`#   ${query.name}: refetch: ${typesText(refetch.types)} names ${query.typenames.filter((type) => refetch.types.includes(type)).join(', ')}`);
     const others = queries.length - asked.length;

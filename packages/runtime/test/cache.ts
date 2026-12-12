@@ -475,17 +475,81 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     const id = temporaryId();
     const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
       insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-      refetch: false,
+      refetch: [],
     });
     await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
     await done;
     // The server's object takes the value's place. An insert refetches its list, with
-    // refetch: false too; the object stays until that is in.
+    // refetch: [] too (no type named); the object stays until that is in.
     await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
     expect(text()).toBe(`t6:o ${ALL}`);
     await until(() => expect(plain(client)).toBe(true), 1000);
     expect(text()).toBe(`t6:o ${ALL}`);
     expect(seen.texts.some((shown) => shown.includes(id) && shown.includes('t6'))).toBe(false);
+  });
+
+  // `refetch: false` with an insert: the developer's word that the server's list has the object
+  // at `at`. Nothing is asked; the row stays until the list is next asked for any reason.
+  it('with refetch: false an insert asks nothing: the object the server returned takes the value\'s place until the list is next asked', async () => {
+    const server = createServer();
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const id = temporaryId();
+      const done = seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+      await until(() => expect(text()).toBe(`${id}:o ${ALL}`));
+      await done;
+      await until(() => expect(text()).toBe(`t6:o ${ALL}`));
+      await sleep(60);
+      expect(server.requests.filter((request) => request.after >= 1 && request.operation === 'TodosQuery')).toEqual([]);
+      expect(plain(client)).toBe(false);
+      // The list's next answer (another mutation asks it again) is the server's list: it has t6 where the insert put it.
+      await seen.mutate(setDone, 'setDone', { id: 't2', done: true });
+      await until(() => expect(plain(client)).toBe(true), 1000);
+      expect(text()).toBe('t6:o t1:o t2:x t3:o t4:o t5:o');
+      expect(warn).not.toHaveBeenCalled();
+      expect(seen.texts.some((shown) => shown.includes(id) && shown.includes('t6'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('with refetch: false, the list\'s next answer that has the object elsewhere than insert.at says so in development, and shows the server\'s list', async () => {
+    const server = createServer();
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' }, refetch: false });
+      await until(() => expect(text()).toBe(`${ALL} t6:o`));
+      await seen.mutate(setDone, 'setDone', { id: 't2', done: true });
+      await until(() => expect(plain(client)).toBe(true), 1000);
+      expect(text()).toBe('t6:o t1:o t2:x t3:o t4:o t5:o');
+      expect(warn.mock.calls.flat().join('\n')).toMatch(/AddMutation inserted Todo:.*t6.* at the end .* with refetch: false, and the server's list has it at 0 of 6/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('with refetch: false, an end insert into a list bounded by first that shows all of it is asked: the row would be past its end', async () => {
+    const server = createServer();
+    start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo', args: { first: 5 } }, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' }, refetch: false });
+    await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+    await until(() => expect(text()).toBe(`t6:o ${ALL}`));
+  });
+
+  it('with refetch: false, a result without an object of the list\'s type to take the value\'s place: the list is asked', async () => {
+    const server = createServer();
+    const client = start(server.client(), h(Todos, { key: 'todos' }), h(Mutator, { key: 'mutator' }));
+    await until(() => expect(text()).toBe(ALL));
+    const id = temporaryId();
+    await seen.mutate(deleteTodo, 'deleteTodo', { id: 't5' }, { insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } }, refetch: false });
+    await until(() => expect(after(server, 'TodosQuery', 1)).toHaveLength(1));
+    await until(() => expect(plain(client)).toBe(true), 1000);
+    expect(text()).toBe('t1:o t2:o t3:o t4:o');
   });
 
   it('takes an inserted object back when the mutation fails', async () => {
@@ -521,9 +585,9 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     const atStart = seen.mutate(addTodo, 'addTodo', { text: 'a' }, { insert: { into: feed, value: { __typename: 'Todo', id: first, done: false } } });
     const atEnd = seen.mutate(addTodo, 'addTodo', { text: 'b' }, { insert: { into: feed, value: { __typename: 'Todo', id: last, done: false }, at: 'end' } });
     await until(() => expect(text()).toBe(`feed ${first}:o t1:o t2:o`));
-    // The edge has what the feed's edges select, with a cursor of its own.
+    // The edge has what the feed's edges select, with the cursor of the edge that was first: a page asked from it asks what it did.
     const edge = seen.feed!.pages[0]!.edges[0]!;
-    expect(edge.cursor).toMatch(/^nogql:cursor:/);
+    expect(edge.cursor).toBe(seen.feed!.pages[0]!.edges[1]!.cursor);
     expect(seen.feed!.hasMore).toBe(true);
     held.release();
     await Promise.all([atStart, atEnd]);
@@ -597,6 +661,172 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
   });
 
   const caches = [['document cache', () => cacheExchange], ['Graphcache', () => graphcache()]] as const;
+
+  // `insert` and `remove` of a subscription: each event's object goes into a list, or out of the
+  // lists, as the server's, and nothing is asked.
+  describe("a subscription's insert and remove", () => {
+    const TODOS = { parent: null, key: 'todos', type: 'Todo' } as const;
+    function Inserting({ at, into = TODOS }: { at?: 'start' | 'end'; into?: object }) {
+      startSubscription()(changed, 'todoChanged', {}, undefined, { insert: { into, ...(at ? { at } : {}) } });
+      return null;
+    }
+    let renders = 0;
+    function Counted() {
+      const data = startQuery(todosQuery, { limit: run });
+      renders++;
+      return h('p', null, show(data.todos));
+    }
+    const ids = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => `e${from + index}:o`).join(' ');
+
+    for (const [label, exchange] of caches) {
+      it(`puts each event's object into the list at insert.at, asks nothing, and 500 events share one overlay (${label})`, async () => {
+        const server = createServer();
+        const transport = events();
+        renders = 0;
+        const client = start(server.client(exchange(), transport.exchange), h(Counted, { key: 'todos' }), h(Inserting, { key: 'events', at: 'end' }));
+        await until(() => expect(text()).toBe(ALL));
+        await until(() => expect(transport.sinks).toHaveLength(1));
+        const asked = server.requests.length;
+        const before = renders;
+        for (let index = 0; index < 250; index++) transport.push({ id: `e${index}`, done: false });
+        await until(() => expect(text()).toBe(`${ALL} ${ids(0, 250)}`));
+        for (let index = 250; index < 500; index++) {
+          transport.push({ id: `e${index}`, done: false });
+          if (index % 50 === 49) await sleep(0);
+        }
+        await until(() => expect(text()).toBe(`${ALL} ${ids(0, 500)}`));
+        expect(overlayCount(client)).toBe(1);
+        // A render per burst of events, not per event.
+        expect(renders - before).toBeLessThanOrEqual(12);
+        // An event of a row the list shows patches it, where it is.
+        transport.push({ id: 'e3', done: true });
+        await until(() => expect(text()).toContain(' e2:o e3:x e4:o '));
+        await sleep(40);
+        expect(server.requests.length).toBe(asked);
+        expect(text().split(' ').filter((shown) => shown.startsWith('e3:'))).toHaveLength(1);
+      });
+    }
+
+    it('puts the events of connect(client).subscription into the list, or out of it, as a component\'s, and asks nothing', async () => {
+      const server = createServer();
+      const transport = events();
+      const client = start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }));
+      await until(() => expect(text()).toBe(ALL));
+      const asked = server.requests.length;
+      // `into` as the compiler writes it: where the runtime finds the list.
+      const stream = connect(client).subscription(changed, 'todoChanged', {}, { insert: { into: TODOS as never, at: 'end' } })[Symbol.asyncIterator]();
+      const next = stream.next();
+      await until(() => expect(transport.sinks).toHaveLength(1));
+      transport.push({ id: 'e1', done: false });
+      expect(await next).toEqual({ done: false, value: { __typename: 'Todo', id: 'e1', done: false } });
+      for (let index = 2; index <= 20; index++) transport.push({ id: `e${index}`, done: false });
+      await until(() => expect(text()).toBe(`${ALL} ${Array.from({ length: 20 }, (_, index) => `e${index + 1}:o`).join(' ')}`));
+      // The loop's events into the list are one entry of the optimistic store.
+      expect(overlayCount(client)).toBe(1);
+      await stream.return!();
+      const removing = connect(client).subscription(changed, 'todoChanged', {}, { remove: true })[Symbol.asyncIterator]();
+      const removed = removing.next();
+      await until(() => expect(transport.sinks).toHaveLength(1));
+      transport.push({ id: 't2', done: false });
+      await removed;
+      await until(() => expect(text()).not.toContain('t2:'));
+      await sleep(40);
+      expect(server.requests.length).toBe(asked);
+      await removing.return!();
+    });
+
+    it('puts an event at the start where insert.at is left out, and keeps it until the list is next asked', async () => {
+      const server = createServer();
+      const transport = events();
+      const client = start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }), h(Inserting, { key: 'events' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe(ALL));
+      await until(() => expect(transport.sinks).toHaveLength(1));
+      transport.push({ id: 'e1', done: false });
+      await until(() => expect(text()).toBe(`e1:o ${ALL}`));
+      // The list asked again for another reason: the server's list, which has no e1, shows.
+      await seen.mutate(setDone, 'setDone', { id: 't2', done: true });
+      await until(() => expect(plain(client)).toBe(true), 1000);
+      expect(text()).toBe('t1:o t2:x t3:o t4:o t5:o');
+    });
+
+    it('shows the row of a mutation of this page once when its event comes too, before or after the result', async () => {
+      const server = createServer();
+      const transport = events();
+      const answer = gate();
+      server.hold = (request) => (request.operation === 'AddMutation' && request.variables.text === 'held' ? answer.promise : undefined);
+      start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }), h(Inserting, { key: 'events', at: 'end' }), h(Mutator, { key: 'mutator' }));
+      await until(() => expect(text()).toBe(ALL));
+      await until(() => expect(transport.sinks).toHaveLength(1));
+      const add = (text: string) => seen.mutate(addTodo, 'addTodo', { text }, {
+        insert: { into: TODOS, value: { __typename: 'Todo', id: temporaryId(), done: false }, at: 'end' },
+        refetch: false,
+      });
+      // After the result: the event's row is the one the list shows.
+      await add('first');
+      await until(() => expect(text()).toBe(`${ALL} t6:o`));
+      transport.push({ id: 't6', done: false });
+      await sleep(30);
+      expect(text()).toBe(`${ALL} t6:o`);
+      // Before the result: the event's row and the value both show until the result says they are one.
+      const held = add('held');
+      await until(() => expect(server.todos.map((todo) => todo.id)).toContain('t7'));
+      transport.push({ id: 't7', done: false });
+      await until(() => expect(text()).toMatch(new RegExp(`^${ALL} t6:o \\S+:o t7:o$`)));
+      answer.release();
+      await held;
+      await until(() => expect(text()).toBe(`${ALL} t6:o t7:o`));
+      expect(seen.texts.filter((shown) => shown.split(' ').filter((each) => each === 't6:o').length > 1)).toEqual([]);
+    });
+
+    it('leaves the end of a list bounded by first alone where it shows all of it, and says so once in development', async () => {
+      const server = createServer();
+      const transport = events();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }), h(Inserting, { key: 'events', at: 'end', into: { ...TODOS, args: { first: 5 } } }));
+      await until(() => expect(text()).toBe(ALL));
+      await until(() => expect(transport.sinks).toHaveLength(1));
+      const asked = server.requests.length;
+      transport.push({ id: 'e1', done: false });
+      transport.push({ id: 'e2', done: false });
+      await sleep(30);
+      expect(text()).toBe(ALL);
+      expect(server.requests.length).toBe(asked);
+      expect(warn.mock.calls.filter((call) => String(call[0]).includes('bounded by first: 5'))).toHaveLength(1);
+    });
+
+    it('takes the event\'s object out of every list with remove: true, and the object whose ID the event is with a typename', async () => {
+      const server = createServer();
+      const deleted: OperationArtifact = {
+        kind: 'subscription', name: 'DeletedSubscription', id: 'DeletedSubscription', document: 'subscription DeletedSubscription { todoDeleted }', entities: { Todo: { keys: ['id'], fields: [] } },
+      };
+      function Removing() {
+        startSubscription()(changed, 'todoChanged', {}, undefined, { remove: true });
+        startSubscription()(deleted, 'todoDeleted', {}, undefined, { remove: 'Todo' });
+        return null;
+      }
+      // Each stream by its field.
+      const streams = new Map<string, { next(value: unknown): void }>();
+      const transport = subscriptionExchange({
+        forwardSubscription: (request) => ({
+          subscribe(sink: { next(value: unknown): void }) {
+            const field = String(request.query).includes('todoDeleted') ? 'todoDeleted' : 'todoChanged';
+            streams.set(field, sink);
+            return { unsubscribe: () => void streams.delete(field) };
+          },
+        }),
+      });
+      start(server.client(cacheExchange, transport), h(Todos, { key: 'todos' }), h(First, { key: 'first' }), h(Removing, { key: 'events' }));
+      await until(() => expect(text()).toBe(`${ALL}first t1:o t2:o`));
+      await until(() => expect(streams.size).toBe(2));
+      const asked = server.requests.length;
+      streams.get('todoChanged')!.next({ data: { todoChanged: { __typename: 'Todo', id: 't2', done: false } } });
+      await until(() => expect(text()).toBe('t1:o t3:o t4:o t5:ofirst t1:o t3:o'));
+      streams.get('todoDeleted')!.next({ data: { todoDeleted: 't3' } });
+      await until(() => expect(text()).toBe('t1:o t4:o t5:ofirst t1:o t4:o'));
+      await sleep(30);
+      expect(server.requests.length).toBe(asked);
+    });
+  });
 
   // A stream's options are those of the render that opened it (and of the commits that show
   // it): an event of the previous variables' stream, arriving before its cleanup, does not
@@ -808,7 +1038,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       const id = temporaryId();
       const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
         insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-        refetch: false,
+        refetch: [],
       });
       let removed: Promise<unknown> | undefined;
       try {
@@ -843,7 +1073,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       const id = temporaryId();
       const added = seen.mutate(addTodo, 'addTodo', { text: 'new' }, {
         insert: { into: { parent: null, key: 'todos', type: 'Todo' }, value: { __typename: 'Todo', id, done: false } },
-        refetch: false,
+        refetch: [],
       });
       let patched: Promise<unknown> | undefined;
       try {
@@ -1359,7 +1589,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]);
     });
 
-    it(`gives an end insert into a fully loaded feed a stable cursor, and takes it back in place (${label})`, async () => {
+    it(`gives an end insert into a fully loaded feed the last edge's cursor, stable, and takes it back in place (${label})`, async () => {
       const server = createServer();
       const hold = gate();
       server.arrive = ({ operation }) => (operation === 'AddMutation' ? hold.promise : undefined);
@@ -1377,7 +1607,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       try {
         await until(() => expect(text()).toBe(`feed ${ALL} ${id}:o`));
         const edge = seen.feed!.pages.at(-1)!.edges.at(-1)!;
-        expect(edge.cursor).toMatch(/^nogql:cursor:/);
+        expect(edge.cursor).toBe(original.at(-1)!.edges.at(-1)!.cursor);
         expect(seen.feed!.pages[0]).toBe(original[0]);
         view.render(app(client, [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })]));
         await sleep(30);
@@ -1410,13 +1640,13 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       await until(() => expect(plain(client)).toBe(true));
     });
 
-    it(`refreshes a feed with more pages after an end insert succeeded, refetch: false included (${label})`, async () => {
+    it(`refreshes a feed with more pages after an end insert succeeded, refetch: [] included (${label})`, async () => {
       const server = createServer();
       start(server.client(exchange()), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
       await until(() => expect(text()).toBe('feed t1:o t2:o'));
       expect(seen.feed!.hasMore).toBe(true);
       const value = { __typename: 'Todo', id: temporaryId(), done: false };
-      await seen.mutate(addTodo, 'addTodo', { text: 'a' }, { insert: { into: { feed: seen.feed, edge: 'TodoEdge', type: 'Todo' }, value, at: 'end' }, refetch: false });
+      await seen.mutate(addTodo, 'addTodo', { text: 'a' }, { insert: { into: { feed: seen.feed, edge: 'TodoEdge', type: 'Todo' }, value, at: 'end' }, refetch: [] });
       await until(() => expect(text()).toBe('feed t6:o t1:o'));
       await until(() => expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(1));
       await sleep(70);

@@ -25,6 +25,8 @@ export type {
   PreloadOptions,
   Insert,
   RemoveFrom,
+  ListRead,
+  FeedRead,
   RequestCause,
   RequestReason,
   RequestTag,

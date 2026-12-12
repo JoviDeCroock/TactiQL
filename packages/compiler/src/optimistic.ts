@@ -25,6 +25,7 @@ import {
   type GraphQLField,
   type GraphQLInputType,
   type GraphQLObjectType,
+  type GraphQLOutputType,
   type SelectionSetNode,
 } from 'graphql';
 import type { Ast, Sync } from './backend.ts';
@@ -53,6 +54,8 @@ export interface OptimisticHost {
   readonly schema: SchemaModel;
   /** The fields that identify an object of a type. */
   keyFieldsOf(type: string): readonly string[];
+  /** Whether the config's `keys` says the type has no key (`keys: { Team: null }`). */
+  keyless?(type: string): boolean;
   readonly sync: typeof Sync;
   readonly checker: Sync.Checker;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
@@ -1567,6 +1570,8 @@ export interface ListOptionsHost extends OptimisticHost {
   dataSources(node: Ast.Node): () => readonly DataSource[];
   /** An insert to check against what its list's items read, once the project is linked. */
   insertCheck(check: InsertCheck): void;
+  /** `remove: { from: list, value }` of a list read from query data: the list, and the types it takes out of it (`removes`). */
+  removeCheck(check: InsertCheck): void;
   /** A field an optimistic value writes whole, to check against what the queries read there once the project is linked. */
   valueCheck?(check: ValueCheck): void;
 }
@@ -1596,14 +1601,127 @@ export function listOptions(
   field: GraphQLField<unknown, unknown>,
   options: ReadOptions,
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
+  /** A subscription's: each event's object goes into the list, or out of the lists (see `eventRemove`). */
+  event?: true,
 ): { removed: string[]; fromFeed: string[]; feeds: (() => FeedOrigin)[] } {
   const where = `${field.name}()`;
   const removed: string[] = [];
   const fromFeed: string[] = [];
   const feeds: (() => FeedOrigin)[] = [];
-  if (options.remove) removeTypes(host, options.remove, where, entities, removed, fromFeed, feeds);
-  if (options.insert) insertTarget(host, options.insert, where, entities);
+  if (options.remove && event) eventRemove(host, options.remove, field, entities, removed, fromFeed, feeds);
+  else if (options.remove) removeTypes(host, options.remove, where, entities, removed, fromFeed, feeds);
+  if (options.insert) insertTarget(host, options.insert, where, entities, event && field.type);
   return { removed, fromFeed, feeds };
+}
+
+/**
+ * Where each event of a subscription that returns `type` has its object of type `element`: the
+ * event itself (''), or a field of its payload that is not a list (`reply` of `{ reply, thread }`),
+ * the first one. Undefined where it has none.
+ */
+export function eventObjectField(schema: SchemaModel, type: GraphQLOutputType, element: string): string | undefined {
+  if (isListType(getNullableType(type))) return undefined;
+  const members = schema.possibleTypes(element);
+  const fits = (name: string) => name === element || (schema.possibleTypes(name).length > 0 && schema.possibleTypes(name).every((member) => members.includes(member)));
+  const named = getNamedType(type);
+  if (fits(named.name)) return '';
+  if (!isObjectType(named)) return undefined;
+  return Object.values(named.getFields()).find((child) => !isListType(getNullableType(child.type)) && fits(getNamedType(child.type).name))?.name;
+}
+
+/** Why a type has no key, as a message says it: the config's `keys`, or the key fields it lacks. */
+function noKey(host: OptimisticHost, type: string): string {
+  return host.keyless?.(type) ? `the config says ${type} has none (keys: { ${type}: null })` : `${type} has no key fields (the keyFields config, \`id\` by default)`;
+}
+
+/** The types an event of `type` is or has (not in a list) that the config's `keys` gives no key. */
+function keylessIn(host: OptimisticHost, type: GraphQLOutputType): string[] {
+  if (isListType(getNullableType(type)) || !host.keyless) return [];
+  const named = getNamedType(type);
+  const names = [named.name, ...(isObjectType(named) ? Object.values(named.getFields()).filter((child) => !isListType(getNullableType(child.type))).map((child) => getNamedType(child.type).name) : [])];
+  return [...new Set(names.flatMap((name) => host.schema.possibleTypes(name).length ? host.schema.possibleTypes(name) : [name]))].filter((name) => host.keyless!(name));
+}
+
+/** The keyed object types each event of a subscription that returns `type` is, or has in its payload (not in a list). */
+function eventObjectTypes(host: OptimisticHost, type: GraphQLOutputType): string[] {
+  if (isListType(getNullableType(type))) return [];
+  const keyedAll = (name: string) => {
+    const members = host.schema.possibleTypes(name);
+    return members.length > 0 && members.every((member) => host.keyFieldsOf(member).length > 0) ? members : undefined;
+  };
+  const named = getNamedType(type);
+  const own = keyedAll(named.name);
+  if (own) return [...own];
+  if (!isObjectType(named)) return [];
+  for (const child of Object.values(named.getFields())) {
+    if (isListType(getNullableType(child.type))) continue;
+    const members = keyedAll(getNamedType(child.type).name);
+    if (members) return [...members];
+  }
+  return [];
+}
+
+/**
+ * `remove` of a subscription: `true` takes each event's object out of every list on screen,
+ * `'Reply'` the Reply whose ID the event is, `{ from: feed }` the event's object out of that
+ * feed only. The types it takes out, with their key fields.
+ */
+function eventRemove(host: ListOptionsHost, value: Ast.Node, field: GraphQLField<unknown, unknown>, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[], fromFeed: string[], feeds: (() => FeedOrigin)[]): void {
+  const k = host.kind;
+  const node = host.skipOuter(value);
+  const where = `${field.name}()`;
+  const objects = eventObjectTypes(host, field.type);
+  const returns = String(field.type);
+  if (node.kind === k.TrueKeyword || (node.kind === k.ObjectLiteralExpression && propertyOf(host, node, 'from'))) {
+    const from = node.kind === k.ObjectLiteralExpression ? propertyOf(host, node, 'from') : undefined;
+    if (!objects.length) {
+      const keyless = keylessIn(host, field.type);
+      host.report(codes.eventObject, value,
+        `Each ${where} event is ${returns}, with no object with key fields in it (nor in a field of it that is not a list)` +
+        `${keyless.length ? `: ${keyless.map((type) => noKey(host, type)).join(', ')}` : ''}, so ` +
+        `remove: ${host.text(value)} has nothing to take out of the lists. Where each event is the ID of what was deleted, write the name of the type it is the ID of (remove: '<type>').`, 'event-remove');
+      return;
+    }
+    if (from) {
+      host.place(from);
+      if (!host.isFeed(host.typeAt(host.skipOuter(from)))) {
+        // A list read from query data: each event's object leaves that list only.
+        const found = readList(host, from, where, 'remove', entities);
+        if (!found) return;
+        const types = objects.filter((type) => keyed(host, entities, type));
+        if (found.check) host.removeCheck(Object.assign(found.check, { removes: types }));
+        return;
+      }
+      const element = feedTarget(host, from, where, 'remove');
+      if (!element) return;
+      feeds.push(host.feedOrigin(from));
+      for (const type of objects) if (keyed(host, entities, type) && !fromFeed.includes(type)) fromFeed.push(type);
+      return;
+    }
+    for (const type of objects) if (keyed(host, entities, type) && !removed.includes(type)) removed.push(type);
+    return;
+  }
+  const name = node.kind === k.StringLiteral || node.kind === k.NoSubstitutionTemplateLiteral ? (node as Ast.StringLiteral).text : undefined;
+  if (name === undefined) {
+    host.report(codes.eventObject, value,
+      `remove of ${where} is true (each event's object leaves every list on screen), the type whose ID each event is ('Reply'), ` +
+      `or { from: feed } (the event's object leaves that feed only), written in the call: not "${host.text(value)}".`, 'event-remove');
+    return;
+  }
+  const keys = isObjectType(host.schema.schema.getType(name)) ? host.keyFieldsOf(name) : [];
+  const key = keys.length === 1 ? host.schema.field(name, keys[0]!) : undefined;
+  // The event is the ID: of the key field's type (an ID, or the Int a numeric key is).
+  const isId = !!key && !isListType(getNullableType(field.type)) && getNamedType(field.type).name === getNamedType(key.type).name;
+  if (!isId) {
+    host.report(codes.eventObject, value,
+      !key
+        ? `remove: '${name}' takes each event of ${where} as the ID of the ${name} to remove: ${keys.length ? `${name} has ${keys.length} key fields (${keys.join(', ')}), not one` : host.keyless?.(name) ? noKey(host, name) : `${name} is not an object type with key fields`}. ` +
+            (host.keyless?.(name) ? `Refetch the lists on each event (refetch: ['${name}']), or give ${name} key fields in keys.` : 'Return the removed object from the subscription and write remove: true.')
+        : `remove: '${name}' takes each event as the ID of the ${name} to remove, ${/^[AEIOU]/.test(getNamedType(key.type).name) ? 'an' : 'a'} ${getNamedType(key.type).name} as its ${keys[0]} is, but each ${where} event is ${returns}. ` +
+            (objects.length ? `Write remove: true to remove the ${objects.join(' or ')} the event is (or has).` : `Subscribe to a field that returns the ${name}'s ${keys[0]}.`), 'event-remove');
+    return;
+  }
+  if (keyed(host, entities, name) && !removed.includes(name)) removed.push(name);
 }
 
 function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, type: string): boolean {
@@ -1625,6 +1743,15 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
   if (from) {
     const objects = propertyOf(host, node, 'value');
     host.place(from);
+    if (!host.isFeed(host.typeAt(host.skipOuter(from)))) {
+      // A list read from query data (`issue.labels({ first: 10 })`, its `nodes` or `edges`): the objects leave that list only.
+      const found = readList(host, from, where, 'remove', entities);
+      if (!found) return;
+      const types: string[] = [];
+      if (objects) removeTypes(host, objects, where, entities, types, types, feeds);
+      if (found.check) host.removeCheck(Object.assign(found.check, { removes: types }));
+      return;
+    }
     if (!feedTarget(host, from, where, 'remove')) return;
     // Which feed: its startPages() calls, once the project is linked (`nogql print` asks that feed alone).
     feeds.push(host.feedOrigin(from));
@@ -1741,7 +1868,7 @@ function feedTarget(host: ListOptionsHost, named: Ast.Node, where: string, optio
   return element;
 }
 
-function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>): void {
+function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, event?: GraphQLOutputType): void {
   const k = host.kind;
   const node = host.skipOuter(insert);
   if (node.kind !== k.ObjectLiteralExpression) {
@@ -1751,8 +1878,39 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
     return;
   }
   const into = propertyOf(host, node, 'into');
-  const value = propertyOf(host, node, 'value');
+  const value = event ? undefined : propertyOf(host, node, 'value');
   if (!into) return; // the type checker says it is missing
+  /** For a subscription: where each event has the list's object, or undefined where it has none (reported). */
+  const eventOf = (element: string): InsertCheck['event'] | undefined => {
+    if (!event) return undefined;
+    const field = eventObjectField(host.schema, event, element);
+    if (field === undefined) {
+      host.report(codes.eventObject, into,
+        `Each ${where} event is ${String(event)}, with no ${element} in it (nor in a field of it that is not a list) to go into ` +
+        `"${host.text(into)}", a list of ${element}. Insert into a list of what the event is, or subscribe to a field that returns a ${element}.`, 'event-type');
+      return undefined;
+    }
+    // The row is told from the list's rows (the poster's own, a refetch's) by its key: a type without one cannot go in.
+    const members = host.schema.possibleTypes(element).length ? host.schema.possibleTypes(element) : [element];
+    const keyless = members.filter((member) => !host.keyFieldsOf(member).length);
+    if (keyless.length) {
+      host.report(codes.eventObject, into,
+        `Each ${where} event goes into "${host.text(into)}" as its own row, told from the rows the list has by its key, and ` +
+        `${keyless.map((type) => noKey(host, type)).join(', ')}: an event the list already has (the row a mutation posted, a refetch's) would show twice. ` +
+        `Leave insert out and refetch the list on each event (refetch: ['${element}']), or give ${keyless.join(' and ')} key fields.`, 'event-key');
+      return undefined;
+    }
+    keyed(host, entities, element);
+    for (const member of host.schema.possibleTypes(element)) keyed(host, entities, member);
+    return { field: field || undefined };
+  };
+  // `at` as the runtime reads it: 'start' where it is left out; undefined where it is not a literal.
+  const atNode = propertyOf(host, node, 'at');
+  const atValue = atNode && host.skipOuter(atNode);
+  const place = !atNode ? 'start' as const
+    : atValue && (atValue.kind === k.StringLiteral || atValue.kind === k.NoSubstitutionTemplateLiteral) && ['start', 'end'].includes((atValue as Ast.StringLiteral).text)
+      ? (atValue as Ast.StringLiteral).text as 'start' | 'end'
+      : undefined;
   host.place(into);
   const target = host.skipOuter(into);
   const json = JSON.stringify;
@@ -1772,141 +1930,223 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
       return;
     }
     const source = into.getSourceFile();
-    check = { where, into: host.text(into), field: '', type: element, parents: [], feed: host.feedOrigin(target), at: { start: into.getStart(source), end: into.end }, values: [] };
-  } else {
-    let access: Ast.Node | undefined;
-    let call: Ast.CallExpression | undefined;
-    if (target.kind === k.CallExpression) {
-      call = target as Ast.CallExpression;
-      const callee = host.skipOuter(call.expression);
-      if (callee.kind === k.PropertyAccessExpression) access = callee;
-    } else if (target.kind === k.PropertyAccessExpression) {
-      access = target;
-    }
-    const receiver = access && (access as Ast.PropertyAccessExpression).expression;
-    const name = access && host.nameOfProperty((access as Ast.PropertyAccessExpression).name);
-    const parents = receiver ? host.direct(host.typeAt(receiver)) : [];
-    const definition = name === undefined ? undefined : parents.length ? host.schema.field(parents[0]!, name) : undefined;
-    if (!access || !receiver || name === undefined || !definition || parents.some((parent) => !host.schema.field(parent, name))) {
-      // A list a definition returns, as it was handed out: the runtime finds where it shows.
-      const lists = host.definitionLists(target);
-      if (!lists) {
-        host.report(codes.insertTarget, into,
-          `"${host.text(into)}" is not a list the compiler can find on screen, so ${where} cannot insert into it: it is not read ` +
-          `from query data where it is named, and no definition returns it as it is (a list made in the code, like ` +
-          `feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). ${LIST_HELP}.`, 'derived');
-        return;
-      }
-      const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
-      const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
-      element = connection?.node ?? (carried.length === 1 && isCompositeType(host.schema.schema.getType(carried[0]!)) ? carried[0] : undefined);
-      if (!element) {
-        host.report(codes.insertTarget, into,
-          `"${host.text(into)}" is not one list of objects of one type (it holds ${carried.join(' | ') || 'no schema type'}), so ${where} cannot insert into it. ${LIST_HELP}.`, 'derived');
-        return;
-      }
-      host.edit(host.start(target), host.start(target), '{ list: ');
-      host.edit(target.end, target.end, `, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''} }`);
-      if (!value) return;
-      const written = insertValue(host, value, element, where, entities);
-      if (written) host.insertCheck({ where, into: host.text(into), field: '', type: element, parents: [], definition: lists, values: written });
-      return;
-    }
-    const named = getNamedType(definition.type);
-    const list = isListType(getNullableType(definition.type));
-    const connection = !list ? connectionOf(host, named.name) : undefined;
-    element = list && isCompositeType(named) ? named.name : connection?.node;
-    const root = parents.length === 1 && parents[0] === host.schema.queryType;
-    const keyless = root ? [] : parents.filter((parent) => !keyed(host, entities, parent));
-    if (!element || keyless.length) {
-      host.report(codes.insertTarget, into,
-        !element
-          ? `"${name}" of ${parents.join(' | ')} is ${String(definition.type)}, not a list of objects or a connection, so ${where} cannot insert into it. ${LIST_HELP}.`
-          : `${keyless.join(', ')} has no key fields, so the lists of "${name}" on screen cannot be told apart from those of other ` +
-            `${keyless.join(', ')} objects. ${LIST_HELP}.`, !element ? 'field' : 'keyless');
-      return;
-    }
-    check = { where, into: host.text(into), field: name, type: element, parents: root ? [host.schema.queryType!] : parents, values: [] };
-    // The arguments as the read prints them, so the response key is the one the queries use.
-    const args: Argument[] = [];
-    let constant = true;
-    const literal = call?.arguments[0] && host.skipOuter(call.arguments[0]);
-    if (literal && !(literal.kind === k.Identifier && (literal as Ast.Identifier).text === 'undefined')) {
-      if (literal.kind !== k.ObjectLiteralExpression) constant = false;
-      else {
-        for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
-          const argName = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
-            ? host.nameOfProperty((property as Ast.PropertyAssignment).name) : undefined;
-          const argValue = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
-            : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
-          const argument = argName === undefined ? undefined : definition.args.find((arg) => arg.name === argName);
-          if (argName !== undefined && !argument) continue; // the type checker reports unknown arguments
-          const value = argument && argValue ? host.constantArgument(argValue, argument.type) : undefined;
-          if (!value) constant = false;
-          else args.push({ name: argName!, value });
-        }
-      }
-    }
-    const emit = (key: string, paths?: readonly string[], argumentPaths?: readonly string[]) => {
-      check!.key = key;
-      const fields = `, key: ${json(key)}, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''}`;
-      const argument = (paths || argumentPaths) && call?.arguments[0];
-      // The runtime reads the values of the variables at `paths` from the argument, or for a
-      // list a fragment reads, the values at `fields`, which it compares with the field's
-      // arguments in each query's document.
-      const where = paths ? `, paths: ${json(paths)}` : `, fields: ${json(argumentPaths)}`;
-      if (root) {
-        if (!argument) host.edit(host.start(target), target.end, `{ parent: null${fields} }`);
-        else {
-          // The argument stays where it is, with what is compiled inside it.
-          host.edit(host.start(target), host.start(argument), `{ parent: null${fields}${where}, args: `);
-          host.edit(argument.end, target.end, ' }');
-        }
-      } else {
-        host.edit(host.start(target), host.start(target), '{ parent: ');
-        if (!argument) host.edit(receiver.end, target.end, `${fields} }`);
-        else {
-          host.edit(receiver.end, host.start(argument), `${fields}${where}, args: `);
-          host.edit(argument.end, target.end, ' }');
-        }
-      }
+    const each = event && eventOf(element);
+    if (event && !each) return;
+    check = {
+      where, into: host.text(into), field: '', type: element, parents: [], feed: host.feedOrigin(target), at: { start: into.getStart(source), end: into.end }, place,
+      ...(host.isPreviousFeed(host.typeAt(target)) ? { previous: true as const } : {}), values: [], ...(each ? { event: each } : {}),
     };
-    host.notRead(target);
-    if (!root) host.readsKeys(receiver);
-    if (constant) {
-      const sortKey = (arg: Argument) => `(${arg.name}: ${printValue(arg.value)})`;
-      args.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
-      host.notRead(access);
-      emit(host.responseKey(name, args));
-    } else {
-      const called = literal && host.firstCall(literal);
-      if (called) {
-        // Calls are not moved to where the query starts, so the list's query cannot have this value.
-        host.notRead(access);
-        host.report(codes.insertArguments, called,
-          `The arguments of "${name}" in insert.into call ${host.text((called as Ast.CallExpression).expression ?? called)}(), so they ` +
-          `cannot be the values a query on screen read the list with: write them as in the read that shows the list ` +
-          `(${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`, 'call');
-        if (value) insertValue(host, value, element, where, entities);
-        return;
-      }
-      // Arguments known when the code runs (`{ limit }`, a prop): read like the query reads
-      // them, with the same variables, so the response key is the one its list has.
-      host.keyOfRead(access, (key, paths, argumentPaths) => {
-        if (key !== undefined) emit(key, paths, argumentPaths);
-        else {
-          host.report(codes.insertArguments, call!.arguments[0] ?? into,
-            `The arguments of "${name}" in insert.into could not be read like a query reads them: write them as in the read that ` +
-            `shows the list (${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`, 'call');
-        }
-      });
+  } else {
+    // A list read from query data: the value is checked against it, and a subscription's events selected for it.
+    const found = readList(host, into, where, 'insert', entities, (element) => {
+      const each = event && eventOf(element);
+      if (event && !each) return false;
+      return { place, ...(each ? { event: each } : {}) };
+    });
+    if (!found) return;
+    element = found.element;
+    check = found.check;
+    if (!check) {
+      // Arguments the compiler cannot pair with the query's (reported): the value is checked all the same.
+      if (value) insertValue(host, value, element, where, entities);
+      return;
     }
   }
 
+  // A subscription's: its events are the values, whose reads are merged into what it selects once the project is linked.
+  if (event && check) host.insertCheck(check);
   if (!value) return;
   const written = insertValue(host, value, element, where, entities);
   // Reported where it is wrong: what it writes is checked against the list only once it is right.
   if (written && check) host.insertCheck(Object.assign(check, { values: written }));
+}
+
+/** What `readList` found: the type of the list's items, and the list to check the value against (none where it is reported). */
+interface ReadList {
+  readonly element: string;
+  readonly check?: { -readonly [K in keyof InsertCheck]: InsertCheck[K] } | undefined;
+}
+
+/**
+ * A list read from query data, named by `insert.into` or `remove.from`: a field of an object
+ * with key fields or of the query root, with its arguments (a connection, or the connection's
+ * `nodes` or `edges`, is found by the field that is the connection: its own types have no key,
+ * and need none), or a list a definition returns, as it was handed out. Rewritten into what
+ * the runtime finds the list by (`{ parent, key, type, edge }`, `{ list, type, edge }`).
+ * `admit`: what the caller adds to the check once the type of the items is known (false:
+ * reported there, nothing is rewritten). Undefined where it is reported.
+ */
+function readList(
+  host: ListOptionsHost,
+  into: Ast.Node,
+  where: string,
+  option: 'insert' | 'remove',
+  entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
+  admit: (element: string) => Partial<InsertCheck> | false = () => ({}),
+): ReadList | undefined {
+  const k = host.kind;
+  const json = JSON.stringify;
+  const code = option === 'insert' ? codes.insertTarget : codes.removeTarget;
+  const verb = option === 'insert' ? 'insert into' : 'remove from';
+  const named = option === 'insert' ? 'insert.into' : 'remove.from';
+  // `remove: { from }` has its recipes: a list the compiler cannot find, or no list, hides the object from every list instead.
+  // (Both codes have `keyless`; the other recipes are each code's own, which the type of `code` cannot tell apart.)
+  const recipe = (insert: 'derived' | 'field' | 'keyless') => (option === 'insert' ? insert : insert === 'keyless' ? 'keyless' : 'feed') as 'keyless';
+  /** Where the list read ends: `.nodes` or `.edges` after the connection is rewritten with it. */
+  const outer = host.skipOuter(into);
+  let target = outer;
+  const accessOf = (node: Ast.Node) => {
+    let access: Ast.PropertyAccessExpression | undefined;
+    let call: Ast.CallExpression | undefined;
+    if (node.kind === k.CallExpression) {
+      call = node as Ast.CallExpression;
+      const callee = host.skipOuter(call.expression);
+      if (callee.kind === k.PropertyAccessExpression) access = callee as Ast.PropertyAccessExpression;
+    } else if (node.kind === k.PropertyAccessExpression) {
+      access = node as Ast.PropertyAccessExpression;
+    }
+    const receiver = access?.expression;
+    const name = access && host.nameOfProperty(access.name);
+    const parents = receiver ? host.direct(host.typeAt(receiver)) : [];
+    const definition = name === undefined ? undefined : parents.length ? host.schema.field(parents[0]!, name) : undefined;
+    return { access, call, receiver, name, parents, definition };
+  };
+  let read = accessOf(target);
+  // A connection's `nodes` or `edges` (GitHub's `issue.labels({ first: 10 })?.nodes`): the list is the connection's field.
+  if (read.receiver && (read.name === 'nodes' || read.name === 'edges') && read.parents.length === 1 && connectionOf(host, read.parents[0]!)) {
+    const inner = host.skipOuter(read.receiver);
+    const field = accessOf(inner);
+    const type = field.definition && getNamedType(field.definition.type);
+    if (field.definition && type?.name === read.parents[0] && !isListType(getNullableType(field.definition.type))) {
+      host.notRead(target);
+      target = inner;
+      read = field;
+    }
+  }
+  const { access, call, receiver, name, parents, definition } = read;
+  if (!access || !receiver || name === undefined || !definition || parents.some((parent) => !host.schema.field(parent, name))) {
+    // A list a definition returns, as it was handed out: the runtime finds where it shows.
+    const lists = host.definitionLists(target);
+    if (!lists) {
+      host.report(code, into,
+        `"${host.text(into)}" is not a list the compiler can find on screen, so ${where} cannot ${verb} it: it is not read ` +
+        `from query data where it is named, and no definition returns it as it is (a list made in the code, like ` +
+        `feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). ` +
+        (option === 'insert' ? `${LIST_HELP}.` : 'Name the list where it is read from query data (from: issue.labels({ first: 10 })), what startPages() returned (from: feed), or hide the object from every list: remove: value.'),
+        recipe('derived'));
+      return undefined;
+    }
+    const carried = host.carried(host.typeAt(target)).filter((type) => host.schema.schema.getType(type));
+    const connection = carried.length === 1 ? connectionOf(host, carried[0]!) : undefined;
+    const element = connection?.node ?? (carried.length === 1 && isCompositeType(host.schema.schema.getType(carried[0]!)) ? carried[0] : undefined);
+    if (!element) {
+      host.report(code, into,
+        `"${host.text(into)}" is not one list of objects of one type (it holds ${carried.join(' | ') || 'no schema type'}), so ${where} cannot ${verb} it. ${LIST_HELP}.`, recipe('derived'));
+      return undefined;
+    }
+    const added = admit(element);
+    if (!added) return undefined;
+    host.edit(host.start(target), host.start(target), '{ list: ');
+    host.edit(target.end, target.end, `, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''} }`);
+    return { element, check: { where, into: host.text(into), field: '', type: element, parents: [], definition: lists, values: [], ...added } };
+  }
+  const type = getNamedType(definition.type);
+  const list = isListType(getNullableType(definition.type));
+  const connection = !list ? connectionOf(host, type.name) : undefined;
+  const element = list && isCompositeType(type) ? type.name : connection?.node;
+  const root = parents.length === 1 && parents[0] === host.schema.queryType;
+  const keyless = root ? [] : parents.filter((parent) => !keyed(host, entities, parent));
+  if (!element || keyless.length) {
+    host.report(code, into,
+      !element
+        ? `"${name}" of ${parents.join(' | ')} is ${String(definition.type)}, not a list of objects or a connection, so ${where} cannot ${verb} it. ${LIST_HELP}.`
+        : `The list "${host.text(into)}" belongs to ${keyless.length > 1 ? 'objects' : `${/^[AEIOU]/.test(keyless[0]!) ? 'an' : 'a'} ${keyless[0]}`}, and ${keyless.map((each) => noKey(host, each)).join('; ')}: ` +
+          `the lists of "${name}" on screen cannot be told apart from those of other ${keyless.join(', ')} objects, so ${where} cannot ${verb} it. ` +
+          (option === 'insert' ? 'Leave insert out: the list refreshes when the mutation returns.' : 'Hide the object from every list instead (remove: value), or leave remove out: the list refreshes when the mutation returns.'),
+      !element ? recipe('field') : recipe('keyless'));
+    return undefined;
+  }
+  const added = admit(element);
+  if (!added) return undefined;
+  const check: NonNullable<ReadList['check']> = {
+    where, into: host.text(into), field: name, type: element, parents: root ? [host.schema.queryType!] : parents, at: { start: into.getStart(into.getSourceFile()), end: into.end }, values: [], ...added,
+  };
+  // The arguments as the read prints them, so the response key is the one the queries use.
+  const args: Argument[] = [];
+  let constant = true;
+  const literal = call?.arguments[0] && host.skipOuter(call.arguments[0]);
+  if (literal && !(literal.kind === k.Identifier && (literal as Ast.Identifier).text === 'undefined')) {
+    if (literal.kind !== k.ObjectLiteralExpression) constant = false;
+    else {
+      for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+        const argName = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+          ? host.nameOfProperty((property as Ast.PropertyAssignment).name) : undefined;
+        const argValue = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+        const argument = argName === undefined ? undefined : definition.args.find((arg) => arg.name === argName);
+        if (argName !== undefined && !argument) continue; // the type checker reports unknown arguments
+        const value = argument && argValue ? host.constantArgument(argValue, argument.type) : undefined;
+        if (argName === 'first') check.first = value?.kind === 'constant' && /^\d+$/.test(value.text) ? Number(value.text) : true;
+        if (!value) constant = false;
+        else args.push({ name: argName!, value });
+      }
+    }
+  }
+  const emit = (key: string, paths?: readonly string[], argumentPaths?: readonly string[]) => {
+    check.key = key;
+    const fields = `, key: ${json(key)}, type: ${json(element)}${connection?.edge ? `, edge: ${json(connection.edge)}` : ''}`;
+    const argument = (paths || argumentPaths) && call?.arguments[0];
+    // The runtime reads the values of the variables at `paths` from the argument, or for a
+    // list a fragment reads, the values at `fields`, which it compares with the field's
+    // arguments in each query's document.
+    const where = paths ? `, paths: ${json(paths)}` : `, fields: ${json(argumentPaths)}`;
+    // Through the end of the read: `?.nodes` after the connection goes with it.
+    if (root) {
+      if (!argument) host.edit(host.start(target), outer.end, `{ parent: null${fields} }`);
+      else {
+        // The argument stays where it is, with what is compiled inside it.
+        host.edit(host.start(target), host.start(argument), `{ parent: null${fields}${where}, args: `);
+        host.edit(argument.end, outer.end, ' }');
+      }
+    } else {
+      host.edit(host.start(target), host.start(target), '{ parent: ');
+      if (!argument) host.edit(receiver.end, outer.end, `${fields} }`);
+      else {
+        host.edit(receiver.end, host.start(argument), `${fields}${where}, args: `);
+        host.edit(argument.end, outer.end, ' }');
+      }
+    }
+  };
+  host.notRead(target);
+  if (!root) host.readsKeys(receiver);
+  if (constant) {
+    const sortKey = (arg: Argument) => `(${arg.name}: ${printValue(arg.value)})`;
+    args.sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : sortKey(a) > sortKey(b) ? 1 : 0));
+    host.notRead(access);
+    emit(host.responseKey(name, args));
+    return { element, check };
+  }
+  const called = literal && host.firstCall(literal);
+  if (called) {
+    // Calls are not moved to where the query starts, so the list's query cannot have this value.
+    host.notRead(access);
+    host.report(codes.insertArguments, called,
+      `The arguments of "${name}" in ${named} call ${host.text((called as Ast.CallExpression).expression ?? called)}(), so they ` +
+      `cannot be the values a query on screen read the list with: write them as in the read that shows the list ` +
+      `(${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`, 'call');
+    return { element };
+  }
+  // Arguments known when the code runs (`{ limit }`, a prop): read like the query reads
+  // them, with the same variables, so the response key is the one its list has.
+  host.keyOfRead(access, (key, paths, argumentPaths) => {
+    if (key !== undefined) emit(key, paths, argumentPaths);
+    else {
+      host.report(codes.insertArguments, call!.arguments[0] ?? into,
+        `The arguments of "${name}" in ${named} could not be read like a query reads them: write them as in the read that ` +
+        `shows the list (${name}({ limit }) where the list is ${name}({ limit })), or as literals or constants.`, 'call');
+    }
+  });
+  return { element, check };
 }
 
 /**
@@ -2075,10 +2315,26 @@ function insertObject(
   const what = nested ? `the ${nested} in the value ${where} inserts` : `the value ${where} inserts`;
   const What = what[0]!.toUpperCase() + what.slice(1);
   if (node.kind !== k.ObjectLiteralExpression) {
-    host.report(codes.insertValue, value,
-      `Write ${what} as an object literal, like { id: temporaryId(), text }, not "${host.text(value)}": the compiler checks it has ` +
-      'the fields the list\'s items read.', 'literal');
-    return undefined;
+    // Query data of the row's type (an existing label, read from the repository's labels): what its own query selects
+    // of it has to cover what the list's items read, checked once the project is linked.
+    const types = nested ? [] : host.carried(host.typeAt(node)).filter((each) => isObjectType(host.schema.schema.getType(each)));
+    const data = types.length === 1 && host.schema.possibleTypes(type).includes(types[0]!) ? types[0] : undefined;
+    if (data === undefined) {
+      host.report(codes.insertValue, value,
+        `Write ${what} as an object literal, like { id: temporaryId(), text }, ${nested ? '' : `or pass query data of a ${type} (an object read from a query), `}` +
+        `not "${host.text(value)}": the compiler checks it has the fields the list's items read.`, 'literal');
+      return undefined;
+    }
+    const keys = host.keyFieldsOf(data);
+    if (!keys.length) {
+      host.report(codes.insertValue, node,
+        `${What} is a ${data}, and ${noKey(host, data)}: nothing tells it from the ${data} the server returns, so the list cannot ` +
+        'show it while the mutation runs. Leave insert out: the list refreshes when the mutation returns.', 'keyless');
+      return undefined;
+    }
+    entities[data] ??= { keys, fields: [] };
+    host.readsKeys(node);
+    return { type: data, start: host.start(node), end: node.end, fields: new Map(), whole: { text: host.text(node), sources: host.dataSources(node) } };
   }
   const written = new Map<string, { property: Ast.Node; value: Ast.Node }>();
   for (const property of (node as Ast.ObjectLiteralExpression).properties) {
@@ -2109,7 +2365,7 @@ function insertObject(
   if (!nested && !keys.length) {
     // The runtime tells the object it shows from the one the server returns (and from the list's own) by its key.
     host.report(codes.insertValue, node,
-      `${What} is a ${concrete}, which has no key fields (the keyFields config, \`id\` by default): nothing tells it from the ` +
+      `${What} is a ${concrete}, and ${noKey(host, concrete)}: nothing tells it from the ` +
       `${concrete} the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes ` +
       'when the mutation returns.', 'keyless');
     return undefined;

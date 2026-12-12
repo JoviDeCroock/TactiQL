@@ -11,7 +11,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, screenFixtureOf, type BackendName, type Diagnostic } from '../src/index.ts';
+import { Compiler, mutationAsks, resolveConfig, screenFixtureOf, type BackendName, type Diagnostic } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -22,7 +22,7 @@ const reactTypes = join(here, '..', '..', 'runtime', 'node_modules', '@types', '
 const scratch = join(here, '.scratch', `previous-pages-${process.pid}`);
 
 const SDL = `
-type Query { messages(channel: ID!, last: Int!, before: String): MessageConnection! todoPages(first: Int!, after: String): TodoConnection! }
+type Query { messages(channel: ID!, last: Int!, before: String): MessageConnection! todoPages(first: Int!, after: String): TodoConnection! log(fromEnd: Int!, count: Int!): [Message!]! }
 type Message { id: ID! text: String! }
 type MessageConnection { edges: [MessageEdge!]! pageInfo: PageInfo! }
 type MessageEdge { cursor: String! node: Message! }
@@ -85,6 +85,30 @@ export function Wrong() {
   const feed = startPages(history, 'general');
   const list = startPages(todos);
   return <button onClick={() => { void feed.loadMore(); void list.loadPrevious(); }}>{feed.pages.length + list.pages.length}</button>;
+}
+`,
+  // An insert at the end of a { previous } feed: by cursor it asks nothing, by offset (counted from the end) its pages are asked.
+  'Ends.tsx': `import { startMutation, startPages, temporaryId } from './graphql';
+
+export function Ends({ channel }: { channel: string }) {
+  const mutation = startMutation();
+  const chat = startPages(
+    (query, before: string | null = null) => query.messages({ channel, last: 20, before }),
+    { previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) },
+  );
+  const log = startPages(
+    (query, fromEnd: number = 0) => query.log({ fromEnd, count: 20 }),
+    { previous: (page, fromEnd) => (page.length === 20 ? fromEnd + 20 : null) },
+  );
+  const send = (text: string) => mutation.sendMessage({ channel, text }, { insert: { into: chat, value: { id: temporaryId(), text }, at: 'end' } });
+  const note = (text: string) => mutation.sendMessage({ channel, text }, { insert: { into: log, value: { id: temporaryId(), text }, at: 'end' } });
+  return (
+    <ul>
+      {chat.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}
+      {log.pages.flat().map((message) => <li key={message.id}>{message.text}</li>)}
+      <li><button onClick={() => send('hi')}>send</button><button onClick={() => note('hi')}>note</button></li>
+    </ul>
+  );
 }
 `,
   // An insert into each: a { previous } feed's names its end (NOGQL1296 without it), a forward feed's need not.
@@ -211,7 +235,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
   it('marks the pages operation of a { previous } feed with its direction (what nogql print shows); a forward feed has none', () => {
     const operations = compiler.check().operations;
     const direction = (name: string) => operations.find((candidate) => candidate.name === name)?.direction ?? 'next';
-    expect(operations.filter((candidate) => candidate.direction).map((candidate) => candidate.name).sort()).toEqual(['Chat_feedPagesQuery', 'Returns_backPagesQuery', 'Send_feedPagesQuery', 'queries_historyPagesQuery']);
+    expect(operations.filter((candidate) => candidate.direction).map((candidate) => candidate.name).sort()).toEqual(['Chat_feedPagesQuery', 'Ends_chatPagesQuery', 'Ends_logPagesQuery', 'Returns_backPagesQuery', 'Send_feedPagesQuery', 'queries_historyPagesQuery']);
     expect(direction('queries_todosPagesQuery')).toBe('next');
   });
 
@@ -234,6 +258,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     expect(diagnostics).toEqual([]);
     expect(code).toMatch(/export const history = \{ artifact: \$nogql_queries_historyPagesQuery, arity: 1, variables: .*, read: [^]*, previous: \(page\) => \(page\.pageInfo\.hasPreviousPage \? page\.pageInfo\.startCursor : null\), pages: true \};/);
     expect(code).toMatch(/export const todos = \{ artifact: [^]*, next: \(page\) => \(page\.pageInfo\.hasNextPage \? page\.pageInfo\.endCursor : null\), pages: true \};/);
+  });
+
+  it("asks nothing after an insert at the end of a { previous } feed paged by cursor, and the pages of one paged by offset (nogql print, as the runtime decides)", () => {
+    const operations = compiler.check().operations;
+    const queries = operations.filter((candidate) => candidate.kind === 'query');
+    const call = (name: string) => operations.find((candidate) => candidate.kind === 'mutation' && candidate.name.startsWith(`Ends_${name}_`))!;
+    expect(call('send').insertsInto).toEqual([{ list: 'the feed', type: 'Message', feeds: ['Ends_chatPagesQuery'], quiet: 'appended at the end of a { previous } feed' }]);
+    expect(call('note').insertsInto).toEqual([{ list: 'the feed', type: 'Message', feeds: ['Ends_logPagesQuery'] }]);
+    const asked = (name: string, query: string) => mutationAsks(call(name), queries).find((ask) => ask.query === query)!;
+    expect(asked('send', 'Ends_chatPagesQuery').why).not.toContain('inserts into the feed');
+    expect(asked('note', 'Ends_logPagesQuery')).toMatchObject({ asked: 'yes', why: expect.arrayContaining(['inserts into the feed']) });
   });
 
   it('reports { next, previous } together (NOGQL1295), with what to write instead', () => {

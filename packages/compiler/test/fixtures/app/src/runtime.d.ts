@@ -26,6 +26,8 @@ declare module '@nogql/runtime/react' {
   export interface StreamOptions<Typename extends string = string> {
     context?: object;
     refetch?: readonly Typename[];
+    insert?: SubscriptionOptions<Typename>['insert'];
+    remove?: SubscriptionOptions<Typename>['remove'];
   }
   export function temporaryId(): string;
   export const errorsOf: unknown;
@@ -84,6 +86,11 @@ declare module '@nogql/runtime/react' {
     pause?: boolean;
     context?: object;
     refetch?: readonly Typename[];
+    insert?: {
+      into: readonly object[] | { readonly edges: readonly object[] } | { readonly pages: readonly unknown[] };
+      at?: 'start' | 'end';
+    };
+    remove?: true | Typename | { from: { readonly pages: readonly unknown[] } };
   }
 }
 

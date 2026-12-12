@@ -4,7 +4,7 @@
  * delivery in a real multipart `Response` (see `incremental.ts`). Every wait is for an event:
  * a part is held at the server until the test releases it.
  */
-import { Client, cacheExchange, composeExchanges, fetchExchange } from '@urql/core';
+import { Client, cacheExchange, composeExchanges, fetchExchange, subscriptionExchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -119,14 +119,14 @@ const task = () => new Promise((resolve) => setTimeout(resolve, 0));
 export function laterScenarios(view: View, bindings: any, memo: (component: any) => any, lazy: (load: () => Promise<{ default: any }>) => any) {
   const { h } = view;
   afterEach(() => view.unmount());
-  const renders = { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0 };
+  const renders = { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0, loading: 0 };
   /**
    * What each render of a todo (the page's, a feed's row) and of its comments showed: a check that
    * something never showed counts renders instead of waiting a while.
    */
   const shownTexts: string[] = [];
   const reset = () => {
-    Object.assign(renders, { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0 });
+    Object.assign(renders, { page: 0, sibling: 0, comments: 0, pending: 0, failed: 0, loading: 0 });
     shownTexts.length = 0;
   };
   const noteTodo = (todo: object & { text: string }) => shownTexts.push(`${todo.text}${'comments' in todo ? '' : ' (no comments yet)'}`);
@@ -137,6 +137,11 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     renders.sibling++;
     return h('span', null, `viewer ${viewer.name};`);
   });
+  /** The page's Suspense fallback: counted, for a check that it never showed. */
+  function LoadingPage() {
+    renders.loading++;
+    return h('p', null, 'loading page');
+  }
   function Pending() {
     renders.pending++;
     return h('p', null, 'Loading comments…');
@@ -177,7 +182,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     );
   }
   const page = (client: unknown, id = 't1', options?: PageOptions) =>
-    h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(TodoPage, { id, options })));
+    h(bindings.Provider, { value: client }, h(bindings.QueryBoundary, { pending: h(LoadingPage, null), fallback: (error: Error) => `page failed: ${error.message}` }, h(TodoPage, { id, options })));
   /** Clicks the fallback's retry. */
   const click = () => view.reset();
 
@@ -575,7 +580,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         expect(renders.pending).toBe(pending);
         expect(server.requests).toHaveLength(2);
       });
-      it('unmounted mid-stream: the request is torn down with its last reader; mounted again, what a document cache kept of it is no answer: one request (stale: parts; mount without a cache)', async () => {
+      it('unmounted mid-stream: the request is torn down with its last reader; mounted again, it shows what the document cache kept of it (the first part, pending) and asks once (stale: parts), never the Suspense fallback; without a cache nothing is kept, the fallback shows (mount)', async () => {
         reset();
         const server = createDeferServer();
         const first = gate();
@@ -588,10 +593,18 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         view.render(h('p', null, 'away'));
         await until(() => expect(view.text()).toBe('away'));
         await until(() => expect(server.aborted).toEqual([0]));
+        const loading = renders.loading;
         view.render(page(client));
         await until(() => expect(server.requests).toHaveLength(2));
+        // Without a cache nothing was kept: the Suspense fallback shows until the new first part (counted below).
+        if (documentCache) expect(view.text()).toBe('first;viewer me;Loading comments…');
+        // The new response's first part replaces the kept one: still pending, no fallback between.
+        await until(() => expect(server.payloads[1]).toHaveLength(1));
+        await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
         second.release();
         await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+        if (documentCache) expect(renders.loading).toBe(loading);
+        else expect(renders.loading).toBeGreaterThan(loading);
         // The first request is `network`: its first part answered it.
         expect(log.sent).toEqual(['query TodoPageQuery (mount)', documentCache ? 'query TodoPageQuery (stale: parts)' : 'query TodoPageQuery (mount)']);
         first.release();
@@ -802,6 +815,40 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     });
 
     describe('mutations and values no query handed out', () => {
+      it('a subscription event that inserts into a list of a part still coming: the row shows with the part once it is in, and nothing is asked', async () => {
+        reset();
+        const server = createDeferServer();
+        const comments = gate();
+        server.hold = () => comments.promise;
+        let sink: { next(value: unknown): void } | undefined;
+        const transport = subscriptionExchange({ forwardSubscription: () => ({ subscribe: (observer: { next(value: unknown): void }) => ((sink = observer), { unsubscribe: () => {} }) }) });
+        const client = new Client({ url: 'http://localhost/graphql', exchanges: [...(documentCache ? [cacheExchange] : []), transport, fetchExchange], fetch: server.fetch, preferGetMethod: false });
+        const commentAdded: OperationArtifact = {
+          kind: 'subscription',
+          name: 'CommentAddedSubscription',
+          id: 'comment-added',
+          document: 'subscription CommentAddedSubscription { commentAdded { __typename body id } }',
+          typenames: ['Comment'],
+          entities: { Comment: { keys: ['id'], fields: ['body'] }, Todo: { keys: ['id'], fields: [] } },
+        };
+        // `startSubscription().commentAdded({ insert: { into: todo.comments({ first: 20 }), at: 'end' } })`, compiled.
+        function Listener() {
+          bindings.startSubscription()(commentAdded, 'commentAdded', {}, undefined, {
+            insert: { into: { parent: { __typename: 'Todo', id: 't1' }, key: 'comments', type: 'Comment', args: { first: 20 } }, at: 'end' },
+          });
+          return null;
+        }
+        view.render(h(bindings.Provider, { value: client }, h(Listener, null), h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(TodoPage, { id: 't1', options: { artifact: { ...todoPage, typenames: ['Comment', 'Todo', 'User'] } } }))));
+        await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
+        await until(() => expect(sink).toBeDefined());
+        sink!.next({ data: { commentAdded: { __typename: 'Comment', body: 'live', id: 'c7' } } });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(view.text()).toBe('first;viewer me;Loading comments…');
+        comments.release();
+        await until(() => expect(view.text()).toBe('first;viewer me;hellolive'));
+        expect(server.requests).toHaveLength(1);
+      });
+
       it('a mutation between parts: neither its optimistic value nor its result writes the part\'s field; the part shows once it came, the mutation\'s text stays', async () => {
         reset();
         const server = createDeferServer();
@@ -983,7 +1030,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       log.stop();
     });
 
-    it('a page left midway: the request is torn down; mounted again, one request (stale: parts), which shows the part', async () => {
+    it('a page left midway: the request is torn down; mounted again, it shows what Graphcache has (the first part, pending), never the Suspense fallback, and asks once (stale: parts), which shows the part', async () => {
       reset();
       const server = createDeferServer();
       const first = gate();
@@ -995,10 +1042,16 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       await until(() => expect(view.text()).toBe('first;viewer me;Loading comments…'));
       view.render(h('p', null, 'away'));
       await until(() => expect(server.aborted).toEqual([0]));
+      const loading = renders.loading;
       view.render(page(client));
       await until(() => expect(server.requests).toHaveLength(2));
+      // What Graphcache has of it shows, the part pending, while it asks: never the Suspense fallback.
+      expect(view.text()).toBe('first;viewer me;Loading comments…');
+      await until(() => expect(server.payloads[1]).toHaveLength(1));
+      expect(view.text()).toBe('first;viewer me;Loading comments…');
       second.release();
       await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(renders.loading).toBe(loading);
       expect(server.requests).toHaveLength(2);
       expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (stale: parts)']);
       first.release();

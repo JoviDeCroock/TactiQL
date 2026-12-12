@@ -47,7 +47,7 @@ import {
 import type { Compiler, LinkedOperation, ModuleDependencies } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { afterMutation, feedNote, insertReasons, patchAsks, patchReaches } from './refetch-rule.ts';
+import { afterMutation, feedNote, insertReasons, patchAsks, patchReaches, removeReasons } from './refetch-rule.ts';
 import { askedOnce, droppedGuard } from './guard-notes.ts';
 import { keyedSitesIn, type KeyedSite } from './why.ts';
 import { retryLine } from './later.ts';
@@ -375,7 +375,8 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
   const add = (query: string, reason: string) => reasons.set(query, [...new Set([...(reasons.get(query) ?? []), reason])]);
   const rows = afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes);
   // A call's `refetch` decides in place of the cache's rule (an insert's list is asked whatever it says).
-  const ruled = refetch.kind === 'none' || refetch.kind === 'unknown' || operation.inserts;
+  // An insert asks its own list (below), not what the cache's rule would: `refetch` decides those.
+  const ruled = refetch.kind === 'none' || refetch.kind === 'unknown';
   const left = new Map<string, string>();
   for (const row of rows) {
     if (!ruled) {
@@ -394,6 +395,12 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
     // `remove`: a query that holds the removed object is asked again (the request log's `Todo removed`).
     for (const type of operation.removes ?? []) {
       for (const query of queries) if (query.typenames.includes(type)) add(query.name, `when it holds the ${type.charAt(0).toLowerCase()}${type.slice(1)} the call removes: ${type} removed`);
+    }
+    // `remove: { from: list }`: the queries that hold that list.
+    for (const target of operation.removesFromLists ?? []) {
+      for (const query of queries) {
+        for (const reason of removeReasons([target], query)) add(query.name, reason.asked === 'yes' ? reason.why : `when it holds the list the call removes from: ${reason.why.replace(/ \(when .*\)$/, '')}`);
+      }
     }
     // `remove: { from: feed }`: that feed alone.
     for (const type of operation.removesFromFeed ?? []) {
