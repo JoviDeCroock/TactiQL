@@ -3046,8 +3046,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
       ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '62:35'].map((at) => `${at} NOGQL1351`));
     expect(exported('wholeReadErrors.ts')).toHaveLength(10);
-    // The global JSON is the global's under a project's augmentation (AugmentedGlobal), and a package's JSON is not it.
-    expect(errors('wholeReadImported.ts')).toEqual([]);
+    // The global JSON is the global's under a project's augmentation (AugmentedGlobal), and a package's JSON is not it:
+    // its stringify is a library typed to read any field, NOGQL1352 (was nothing before the library rule).
+    expect(errors('wholeReadImported.ts')).toEqual(['7:35 NOGQL1352']);
     const said = (line: number) => compile('wholeReadErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(said(29)).toContain('Name the fields: Object.assign(target, { id: todo.id, text: todo.text }).');
     expect(said(45)).toContain('"{ item: todo }" holds Todo data handed whole to JSON.stringify()');
@@ -3061,6 +3062,34 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // A list's own keys are its indices: Object.values(), Object.entries() and for...in of a list hand out its items,
     // whose reads are followed (was NOGQL1351, twice, in the review's fill4_C).
     expect(document('ValuesOfList')).toMatch(/\bdone\s+text\b/);
+  });
+
+  it('selects the fields a library names by a string of its type parameter, and refuses data where it may read any (owner #2)', () => {
+    // Was (867fe39c): each compiled clean and selected `id` only: a declared parameter typed with a type parameter, `any`,
+    // `unknown`, `object` or `{}` was taken to read nothing, so `sortBy(todos, 'text')`, an `accessorKey` and a chart's
+    // `data: any[]` read fields that were never fetched.
+    const docs = documents('libraryKeys.ts');
+    const fields = (name: string) => new Set(docs[`libraryKeys_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
+    expect(Object.fromEntries(exported('libraryKeys.ts').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]))).toEqual({
+      Sorted: ['text'], SortedByCallback: ['done'], Ordered: ['done', 'text'], Matched: ['done', 'text'], Grouped: ['done'],
+      Got: ['author', 'done', 'name'], SortedByUnion: ['done', 'text'], Table: ['text'],
+    });
+    // A key known only at run time (a parameter, columns handed in), and data handed where a library's type lets it
+    // read any field. Columns of another module are followed (TableImported selects done); NOGQL1055 there is
+    // `registryHandedOut`'s, for the functions an item of another module's list may hold.
+    expect(errors('libraryKeysErrors.ts')).toEqual(
+      ['11:24 NOGQL1013', '16:9 NOGQL1352', '21:17 NOGQL1352', '27:11 NOGQL1352', '34:51 NOGQL1013', '42:60 NOGQL1055', '50:9 NOGQL1352',
+        // Columns some code adds to are read by type (NOGQL1013), and NOGQL1001 says the list is filled where it is handed on.
+        '62:60 NOGQL1013', '62:60 NOGQL1001']);
+    expect(exported('libraryKeysErrors.ts')).toHaveLength(9);
+    expect(compile('libraryKeysErrors.ts').operations.find((operation) => operation.name === 'libraryKeysErrors_TableImportedQuery')!.document)
+      .toMatch(/\bdone\b/);
+    expect(errors('libraryAnyErrors.tsx')).toEqual(['8:26 NOGQL1352']);
+    const chart = compile('libraryAnyErrors.tsx');
+    expect(chart.diagnostics[0]!.message).toContain('Hand it the fields it needs as a plain object: [...todos].map((todo) => ({ text: todo.text })).');
+    expect(chart.operations.find((operation) => operation.name === 'libraryAnyErrors_ChartAdvisedQuery')!.document).toContain('text');
+    // The language's built-ins that only compare, keep or convert a reference, console.log and React's hooks: quiet.
+    expect(compile('libraryQuiet.ts').diagnostics).toEqual([]);
   });
 
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {

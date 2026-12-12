@@ -342,6 +342,9 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 - Write field arguments as an object literal, or a value typed with only those arguments (NOGQL1002, NOGQL1003).
   Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback
   written inline or by name, and call it (or a list's, `cells[key](todo)`), not a copy kept for later (NOGQL1055).
+- A library reads by name what its types say names a key of the data (`sortBy(todos, 'text')`, `accessorKey: 'text'`,
+  `get(todo, 'author.name')`): write the string out, or a union of literals (NOGQL1013). Data handed where a library is
+  typed to read anything (`data: any[]`, `unknown`, `object`) is NOGQL1352: hand it plain objects of the fields it needs.
 
 ## Workflow
 
