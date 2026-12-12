@@ -1,7 +1,7 @@
 /**
- * The help of NOGQL2005 for each reason a site cannot read under keys of its own
+ * The help of TACTIQL2005 for each reason a site cannot read under keys of its own
  * (`KeyRefusalCause` in link.ts): each recipe's `before` is compiled in a small project and
- * has to produce NOGQL2005 with that cause's help, and its `after` has to compile without
+ * has to produce TACTIQL2005 with that cause's help, and its `after` has to compile without
  * any diagnostic at all.
  *
  * The world: `Chip` reads a user's avatar at a size, `Feed` pages a user's todos and
@@ -51,15 +51,15 @@ void defineQuery;
 ${code}
 `;
 
-const recipes = infoOf('NOGQL2005')!.recipes;
+const recipes = infoOf('TACTIQL2005')!.recipes;
 const cases = Object.entries(KEY_RECIPES).map(([cause, id]) => ({ ...recipes.find((recipe) => recipe.id === id)!, cause }));
 
-describe.each<BackendName>(['typescript', 'tsrs'])('the help of each reason a site keeps NOGQL2005, compiled on %s', (backend) => {
+describe.each<BackendName>(['typescript', 'tsrs'])('the help of each reason a site keeps TACTIQL2005, compiled on %s', (backend) => {
   let compiler: Compiler;
   let root: string;
   const results = new Map<string, Diagnostic[]>();
   beforeAll(async () => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-key-recipes-')));
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-key-recipes-')));
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'schema.graphql'), SDL);
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
@@ -89,8 +89,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help of each reason a si
   it.each(cases.map((each) => [`${each.cause}: ${each.title}`, each] as const))('%s', (_name, each) => {
     const before = results.get(`${each.cause}_before`) ?? [];
     const after = results.get(`${each.cause}_after`) ?? [];
-    expect(before.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toContainEqual(expect.stringMatching(/^NOGQL2005 /));
-    expect(before.filter((diagnostic) => diagnostic.code === 'NOGQL2005').map((diagnostic) => diagnostic.help)).toContainEqual(expect.stringContaining(`${each.title}:`));
+    expect(before.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toContainEqual(expect.stringMatching(/^TACTIQL2005 /));
+    expect(before.filter((diagnostic) => diagnostic.code === 'TACTIQL2005').map((diagnostic) => diagnostic.help)).toContainEqual(expect.stringContaining(`${each.title}:`));
     expect(after.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([]);
   });
 });

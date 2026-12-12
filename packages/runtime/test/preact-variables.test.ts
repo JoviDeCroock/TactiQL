@@ -14,7 +14,7 @@ const { Suspense } = await import('preact/compat');
 const { Provider, startQuery } = await import('../src/preact.ts');
 
 // What the compiler produces for a component that reads the author only when `detailed`.
-const $nogql_TodoQuery: OperationArtifact = {
+const $tactiql_TodoQuery: OperationArtifact = {
   kind: 'query',
   name: 'TodoQuery',
   id: 'todo',
@@ -28,7 +28,7 @@ interface Data {
 let renders = 0;
 function Todo({ detailed }: { detailed: boolean }) {
   if (++renders > 50) throw new Error('render loop');
-  const query = (startQuery as (artifact: OperationArtifact, variables: object) => Data)($nogql_TodoQuery, { detailed });
+  const query = (startQuery as (artifact: OperationArtifact, variables: object) => Data)($tactiql_TodoQuery, { detailed });
   return h('p', null, detailed ? `${query.todo.text} by ${query.todo.author.name}` : query.todo.text);
 }
 

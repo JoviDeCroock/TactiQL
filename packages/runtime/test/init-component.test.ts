@@ -1,5 +1,5 @@
 /**
- * The first component `nogql init` prints works as printed: compiled, rendered under a Provider
+ * The first component `tactiql init` prints works as printed: compiled, rendered under a Provider
  * with the props its signature names, it asks for its field with what it was given. An argument
  * named `key`, `ref` or `children` is no prop a component receives: init names it after the field.
  */

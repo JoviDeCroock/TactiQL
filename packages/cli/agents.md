@@ -1,10 +1,10 @@
-# nogql: guide for coding agents
+# tactiql: guide for coding agents
 
-This project fetches GraphQL data with nogql: a compiler writes the queries from what the code reads.
+This project fetches GraphQL data with tactiql: a compiler writes the queries from what the code reads.
 
-## Topics: `nogql agents <topic>` prints one, from the installed version (so always current); read it before the task
+## Topics: `tactiql agents <topic>` prints one, from the installed version (so always current); read it before the task
 
-<!-- nogql:topics -->
+<!-- tactiql:topics -->
 
 ## Mental model
 
@@ -16,13 +16,13 @@ This project fetches GraphQL data with nogql: a compiler writes the queries from
    (`onSelect={(t) => go(t.id)}`) is selected where the callee calls it.
 4. A parameter typed structurally (`{ author }: { author: { name: string } }`) takes schema data and plain objects: it selects what its type names.
 5. A function (a hook) may start a query and return its data: one operation, named after the hook. What
-   each caller reads from the result is merged into it (`nogql print` and `nogql why` name the caller).
+   each caller reads from the result is merged into it (`tactiql print` and `tactiql why` name the caller).
 6. `startMutation()` / `startSubscription()` return executors: each `mutation.addTodo({ ... })` call is an
    operation selecting what is read from its result (also when a hook returns it).
 7. Arguments that are not literals become variables, computed where the query starts. Conditional reads
    (`show && todo.comments(...)`) become `@include`. Name a value to name its variable.
 8. Data is read-only server data. Keep local state next to it: `{ ...todo, editing }`.
-9. Never write GraphQL strings, `fetch` data, cast schema data to `any`, or edit `src/graphql.ts` (`nogql codegen`).
+9. Never write GraphQL strings, `fetch` data, cast schema data to `any`, or edit `src/graphql.ts` (`tactiql codegen`).
 
 ## What a query argument may be
 
@@ -33,18 +33,18 @@ Not allowed: function calls (`Number(x)`: `const n = Number(x)` before `startQue
 any value, `useInbox(useDeferredValue(x))`), query data (`todo.id` from the same query: start a second query in a
 child that takes the id), and bindings reassigned later. Arguments and the conditions of a read are computed again
 where the query starts: keep them stable and free of effects, and do not change what they read before the read
-(change a copy); in development and tests nogql checks every argument at the read and throws if it changed (Vitest
+(change a copy); in development and tests tactiql checks every argument at the read and throws if it changed (Vitest
 with the Vite plugin, else `verify: true`). In a component that receives data (a fragment), field arguments are
 literals, its own props (literal defaults) and operators over them (`n * 2`), or values every query computes (pattern 8).
 Two JSX sites passing different values onto one object (`<Chip size={24} />`, `<Card size={96} />`) compile: the later one
-reads under keys of its own, passed in a hidden prop `$nogql`, so destructure props or read them by property and pass them
-by name (`<Inner {...props} />` is NOGQL1012); other cases stay NOGQL2005, whose help gives the cause's recipe. When an argument changes,
+reads under keys of its own, passed in a hidden prop `$tactiql`, so destructure props or read them by property and pass them
+by name (`<Inner {...props} />` is TACTIQL1012); other cases stay TACTIQL2005, whose help gives the cause's recipe. When an argument changes,
 the query starts again: the component suspends and a `startPages()` list starts over; the option `keepPrevious:
 true` keeps what is on screen until the new data is in (`isStale(query)`), like `useDeferredValue`.
 
 ## Patterns
 
-Each pattern compiles as shown; documents are as `nogql print` prints them, without `__typename`.
+Each pattern compiles as shown; documents are as `tactiql print` prints them, without `__typename`.
 
 **1. A hook that owns a query, read by a list and a child component.**
 
@@ -134,16 +134,16 @@ mutation ToggleButton_toggle_toggleTodoMutation($id: ID!) { toggleTodo(id: $id) 
 ```
 
 The result patches every query showing its objects; the queries of its types refetch (`refetch: false`: none,
-`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `nogql print <mutation>` says which and why). It selects what other queries read of them where that spares them a request (a page holding the todo by id). `optimistic` has the
+`refetch: ['User']`: those; the document cache asks only those the patch cannot fill, `api.live`/`api.watch` too, and with `insert`/`remove` the list it names and what holds the removed object; `tactiql print <mutation>` says which and why). It selects what other queries read of them where that spares them a request (a page holding the todo by id). `optimistic` has the
 result's shape: the object `{ id, status }`; through a payload wrapper, the path `{ todo: { id, text } }`;
 for a scalar result, typed objects `{ __typename: 'Todo', id, status }`, or `todos.map((t) => ({ __typename: 'Todo' as const, id: t.id }))`.
 A value is object literals, conditions between them (`c ? { ... } : null`, `c && { ... }`) and, in an inserted value,
 lists (`[]`, literals, `xs.map((x) => ({ ... }))`). Lists: `{ remove: todo }` (`remove: { from: feed, value }`: that feed only),
 `{ insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer, comments: [] } } }`
 (`into`: a list read from a query, a feed, or a definition's list as `startQuery`/`api.live` handed it out; no derived array, no call in its arguments; `value`: every field the list's
-items read, `null`/`[]` for none yet, or NOGQL1129 names the reader; with `refetch: false` the list is not asked: the row stays at `at` until it next is, unless the result has no object of its type, NOGQL1360). A subscription takes `insert: { into, at }` (each event's object, asking nothing; a row read with a prop is NOGQL1361) and `remove: true | 'Comment' | { from: feed }`. Mistakes: `{ ...todo, status }`, a value in a variable
-(NOGQL1070); no `id` (NOGQL1071); a list in `optimistic` (NOGQL1074); `markAllRead({}, { optimistic })` for a field without
-arguments (NOGQL1032); a scalar result with none of `optimistic`, `remove`, `refetch` (nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
+items read, `null`/`[]` for none yet, or TACTIQL1129 names the reader; with `refetch: false` the list is not asked: the row stays at `at` until it next is, unless the result has no object of its type, TACTIQL1360). A subscription takes `insert: { into, at }` (each event's object, asking nothing; a row read with a prop is TACTIQL1361) and `remove: true | 'Comment' | { from: feed }`. Mistakes: `{ ...todo, status }`, a value in a variable
+(TACTIQL1070); no `id` (TACTIQL1071); a list in `optimistic` (TACTIQL1074); `markAllRead({}, { optimistic })` for a field without
+arguments (TACTIQL1032); a scalar result with none of `optimistic`, `remove`, `refetch` (nothing refreshes); a mirror in `useState`. The call resolves to the root field, rejects with urql's
 `CombinedError`. `useAction(fn)` gives `[run, pending, error]`; `run` never rejects.
 
 **5. A Refresh button.**
@@ -236,11 +236,11 @@ the next parameter, or `null`/`undefined` for none. Ask for one more than shown 
 first: 10, after })`, then `(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null)`. Not with
 Graphcache's `relayPagination()`. A list of something takes it first, `startPages(author, (author, after:
 string | null = null) => author.todoPages({ first: 10, after }), next)`: page one rides in `author`'s query (and
-its preload); later pages read `author` by `node(id:)`, config `refetch` or the path your query took to it, else NOGQL1165 shows the `refetchFrom` to write. `loadMore()`
+its preload); later pages read `author` by `node(id:)`, config `refetch` or the path your query took to it, else TACTIQL1165 shows the `refetchFrom` to write. `loadMore()`
 sets `loading`, resolves when the page is in or failed (never rejects; calls share it). A failed page sets
 `error` until `loadMore()` (retries) or `refetch(feed)`; `pages` and `hasMore` stay. `refetch(feed)` reloads
 from the first page while `pages` stay, and rejects when a page fails. A mutation that returns a `Todo`
-refetches each page (the list changes once all agree), unless `startPages(..., { stableUnder: ['status'] })` names every field it changes of items the feed holds (not one the paged field filters by): patched in place. A chat (opens at its end): `{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) }` with `last`/`before`; pages in list order, `hasPrevious`/`loadPrevious()` (no `loadMore()`); insert with `at: 'end'` (NOGQL1296): no refetch.
+refetches each page (the list changes once all agree), unless `startPages(..., { stableUnder: ['status'] })` names every field it changes of items the feed holds (not one the paged field filters by): patched in place. A chat (opens at its end): `{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) }` with `last`/`before`; pages in list order, `hasPrevious`/`loadPrevious()` (no `loadMore()`); insert with `at: 'end'` (TACTIQL1296): no refetch.
 
 **8. A value every query computes for itself**, read where it is used: no prop on the way down.
 
@@ -255,7 +255,7 @@ export function Avatar({ user }: { user: User }) {
 ```
 
 A query with `Avatar` in it computes `useContext(AvatarSize)` where it starts (`$size`, pattern 9); also a module const
-or signal's `.value`, and operators over these (not mixed with props: `n + CFG.size` is NOGQL1005). A prop is still the default.
+or signal's `.value`, and operators over these (not mixed with props: `n + CFG.size` is TACTIQL1005). A prop is still the default.
 
 **9. Schema data through context**: a provider, and readers anywhere below it.
 
@@ -281,7 +281,7 @@ fragment Avatar_user on User { avatar_659d836a: avatar(size: $size) id name }
 
 What any `useContext(Session)`, `use()` or `<Session.Consumer>` (its function in place or named) reads goes
 into every provider's query. The context: module-level, `null`/`[]` default; the value: query data, an object or
-`useMemo()` holding it, a fragment prop (NOGQL1139); readers' arguments: constants or values every query computes (NOGQL1005).
+`useMemo()` holding it, a fragment prop (TACTIQL1139); readers' arguments: constants or values every query computes (TACTIQL1005).
 
 ## Queries outside components
 
@@ -315,17 +315,17 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id text } }
 
 `connect(client)` also has `fetch(def, arg, { signal })` (rejects on any error, or abort), `watch(def, arg, listener)`, `query((query) =>
 ...)` (an operation per call), `mutation.field()`, `subscription.field()` (`for await`). A list: `const feed = definePages(page, next)`, read with
-`startPages(feed, arg)` or `for await (const page of api.pages(feed, arg))`, not `startQuery()`/`fetch()` (NOGQL1150). Mistakes: a second definition or a component's own `startQuery()`
-repeating one; `defineQuery()` in a function (NOGQL1090); state read in the callback, not passed as the argument (NOGQL1092); `api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` of the whole object (NOGQL1351: name the fields); `const { fetch } = api` (NOGQL1120).
+`startPages(feed, arg)` or `for await (const page of api.pages(feed, arg))`, not `startQuery()`/`fetch()` (TACTIQL1150). Mistakes: a second definition or a component's own `startQuery()`
+repeating one; `defineQuery()` in a function (TACTIQL1090); state read in the callback, not passed as the argument (TACTIQL1092); `api.preload()` while rendering, or awaited in a loader; `JSON.stringify(data)` of the whole object (TACTIQL1351: name the fields); `const { fetch } = api` (TACTIQL1120).
 **Signals** (`signals: true`): module-level `const todo = api.live(def, selected)`, read anywhere (`todo.data.value?.text`); not in a
-function (NOGQL1145), not `selected.value` (NOGQL1146), not handed on (NOGQL1148). A signal in a reader's argument reruns it (its own
-data: NOGQL1149); Vite hot updates dispose a module's previous live queries; tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (NOGQL1245). **Server components** (`serverComponents: true`; `withNogql()`): `await
-getApi().fetch(def, arg)` (or its promise, read with `use()`), `getApi = cache(() => connect({ url }))` (NOGQL1186), no hooks in what
-the server runs (NOGQL1185); live: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; `api.accept(result)`.
+function (TACTIQL1145), not `selected.value` (TACTIQL1146), not handed on (TACTIQL1148). A signal in a reader's argument reruns it (its own
+data: TACTIQL1149); Vite hot updates dispose a module's previous live queries; tests: `mockLive(todo, fixture)`; sign-in: `connect(session)` of a signal of clients, not `session.value` (TACTIQL1245). **Server components** (`serverComponents: true`; `withTactiql()`): `await
+getApi().fetch(def, arg)` (or its promise, read with `use()`), `getApi = cache(() => connect({ url }))` (TACTIQL1186), no hooks in what
+the server runs (TACTIQL1185); live: `startQuery()` in `'use client'` under `<Hydrate api={api}>`; `api.accept(result)`.
 **Signed-in apps**: the visitor's api per request, where the session is read: `cache(async () => connect({ url, fetchOptions: { headers:
 { authorization: token from (await cookies()) } }, clientComponentsAsVisitor: true }))`; the flag lets the HTML pass send client components'
 queries as the visitor (else anonymously, with a development note; or `void api.preload(def, arg)`). Never on an api with the server's own
-token, at module level, or without `cookies()`/`headers()`/a request (NOGQL1270; `<Hydrate>` refuses it in a prerender or a second request).
+token, at module level, or without `cookies()`/`headers()`/a request (TACTIQL1270; `<Hydrate>` refuses it in a prerender or a second request).
 Prerendered pages: a service api, no flag. Public data made once: `shared: true`. The GraphQL route checks the session (cookie or bearer),
 persisted ids too; sign out: a server action deletes the cookie, then `window.location.assign()`.
 
@@ -338,31 +338,31 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 ## Rules that produce errors
 
 - Read schema data only from `startQuery()`, an executor result, a parameter of the function you are in, or a
-  context (pattern 9); casts, `any`, `unknown` cast back and module variables cannot be traced (NOGQL1001, NOGQL1160, NOGQL1215).
-- Write field arguments as an object literal, or a value typed with only those arguments (NOGQL1002, NOGQL1003).
-  Call mutation and subscription fields directly; do not store `mutation.addTodo` (NOGQL1010). Pass a callback
-  written inline or by name, and call it (or a list's, `cells[key](todo)`), not a copy kept for later (NOGQL1055).
+  context (pattern 9); casts, `any`, `unknown` cast back and module variables cannot be traced (TACTIQL1001, TACTIQL1160, TACTIQL1215).
+- Write field arguments as an object literal, or a value typed with only those arguments (TACTIQL1002, TACTIQL1003).
+  Call mutation and subscription fields directly; do not store `mutation.addTodo` (TACTIQL1010). Pass a callback
+  written inline or by name, and call it (or a list's, `cells[key](todo)`), not a copy kept for later (TACTIQL1055).
 - A library call ties to the data it is handed what its types give in terms of the data's `T`: a string typed as a key of
-  `T` is fetched (`sortBy(todos, 'text')`, `accessorKey: 'text'`; write it out or a union of literals, NOGQL1013). A function
-  handed apart from the data (a column helper's accessor), or data typed to read anything (`any[]`, NOGQL1352): plain rows.
+  `T` is fetched (`sortBy(todos, 'text')`, `accessorKey: 'text'`; write it out or a union of literals, TACTIQL1013). A function
+  handed apart from the data (a column helper's accessor), or data typed to read anything (`any[]`, TACTIQL1352): plain rows.
 
 ## Workflow
 
-1. Edit, then run `nogql check <changed files> --json` in the package that has `nogql.config.*` (a monorepo's
-   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (NOGQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes` (types without a key, with Graphcache, and keys of enums or Booleans only: the config's `keys`, `nogql agents mutations`).
-   1: fix every `"severity": "error"`, run it again. 2: the command or config is wrong (`--config`, `--cwd`). Then `nogql
-   codegen` and `nogql diff`: state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
-2. When a diagnostic has `fix`, apply its `edits` as they are (`nogql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `nogql explain <code>` lists them).
-3. `nogql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
+1. Edit, then run `tactiql check <changed files> --json` in the package that has `tactiql.config.*` (a monorepo's
+   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (TACTIQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes` (types without a key, with Graphcache, and keys of enums or Booleans only: the config's `keys`, `tactiql agents mutations`).
+   1: fix every `"severity": "error"`, run it again. 2: the command or config is wrong (`--config`, `--cwd`). Then `tactiql
+   codegen` and `tactiql diff`: state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
+2. When a diagnostic has `fix`, apply its `edits` as they are (`tactiql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `tactiql explain <code>` lists them).
+3. `tactiql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
    ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled).
-4. `nogql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
+4. `tactiql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
-5. A runtime error `nogql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
-   `any` around it and type the value with the generated types (if `nogql print` selects it: a stale build, restart).
-   `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@nogql/runtime`).
+5. A runtime error `tactiql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
+   `any` around it and type the value with the generated types (if `tactiql print` selects it: a stale build, restart).
+   `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@tactiql/runtime`).
 6. Tests: a screen on `<Provider value={mockClient({ ... })}>` (generated `graphql.testing.ts`; server code: `connect(mockClient(...))`),
-   a component given data on `mock<Todo>({ ... })` (NOGQL1110: fields with arguments need it); `nogql print --fixture <Name>` prints
-   either, a list, Map or record prop as what it is, a live query it reads as one `mockLive()` (each member of an object, what children read of it themselves too). Why each request was sent: `requestLog(client)`. Vitest: `@nogql/vite-plugin`. More: `nogql agents testing`.
+   a component given data on `mock<Todo>({ ... })` (TACTIQL1110: fields with arguments need it); `tactiql print --fixture <Name>` prints
+   either, a list, Map or record prop as what it is, a live query it reads as one `mockLive()` (each member of an object, what children read of it themselves too). Why each request was sent: `requestLog(client)`. Vitest: `@tactiql/vite-plugin`. More: `tactiql agents testing`.
 
 ## Commands
 
@@ -385,6 +385,6 @@ that select it), `none` (`nearest` read), `argument` (the variable it becomes, o
 operation fetches the read, any of its lists of `{ variable, include, expr, sources: [{ file, text, range }] }`; [] is always. A diagnostic:
 `{ code, severity, title, message, help, recipe?, topic?, file, range, related, fix? }`; ranges are 1-based, UTF-16 offsets.
 
-## Rules by code (`nogql explain <code>`: the explanation, and a recipe for each cause)
+## Rules by code (`tactiql explain <code>`: the explanation, and a recipe for each cause)
 
-<!-- nogql:recipes -->
+<!-- tactiql:recipes -->

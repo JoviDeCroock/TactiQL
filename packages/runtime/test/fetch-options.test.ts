@@ -1,7 +1,7 @@
 /**
- * `context.fetchOptions` is the app's: nogql never replaces or wraps it. The client's
+ * `context.fetchOptions` is the app's: tactiql never replaces or wraps it. The client's
  * `fetchOptions` is an object the app configured, and an exchange of the app spreads it to
- * add a header, as code written against that object does: a query nogql sends goes out with
+ * add a header, as code written against that object does: a query tactiql sends goes out with
  * the client's credentials and headers, as one urql sends alone does.
  */
 import { Client, cacheExchange, fetchExchange, gql, makeOperation, mapExchange } from '@urql/core';
@@ -55,7 +55,7 @@ describe.each([['document cache', () => cacheExchange], ['Graphcache', () => gra
     expect(seen).toEqual(both);
   });
 
-  it('the same client through nogql (api.fetch): the query goes out with them too, and its fetchOptions is the object', async () => {
+  it('the same client through tactiql (api.fetch): the query goes out with them too, and its fetchOptions is the object', async () => {
     const { client, seen } = setup();
     const api = connect(client);
     const options: unknown[] = [];

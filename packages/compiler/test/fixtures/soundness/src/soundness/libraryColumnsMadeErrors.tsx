@@ -7,7 +7,7 @@ function label(todo: Todo) {
 
 const labelColumns: ColumnDef<Todo>[] = [{ id: 'label', accessorFn: (todo) => label(todo) }];
 
-// A column's function that hands the row on whole: not followed from here, so NOGQL1001 at the row, with plain rows
+// A column's function that hands the row on whole: not followed from here, so TACTIQL1001 at the row, with plain rows
 // (was: nothing selected, nothing said).
 export function RowHandedOn() {
   const todos = startQuery().todos({ limit: 3 });

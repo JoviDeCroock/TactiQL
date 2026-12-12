@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`nogql print <mutation> against the request log, for each patch scenario > [Graphcache] print's verdicts 1`] = `
+exports[`tactiql print <mutation> against the request log, for each patch scenario > [Graphcache] print's verdicts 1`] = `
 "alone, on a mutation that returns an object | CommentCountQuery: yes (patch writes Ticket.commentCount)
 alone, on a mutation that returns an object | CommentsQuery: may (it can hold Comment (Graphcache's own: a list of it, asked when the result is one it has not seen))
 alone, on a mutation that returns an object | OpenCountQuery: no
@@ -93,7 +93,7 @@ a second mutation's patch while the first is on its way | TicketsQuery: no
 a second mutation's patch while the first is on its way | calls_CallsQuery: no"
 `;
 
-exports[`nogql print <mutation> against the request log, for each patch scenario > [document] print's verdicts 1`] = `
+exports[`tactiql print <mutation> against the request log, for each patch scenario > [document] print's verdicts 1`] = `
 "alone, on a mutation that returns an object | CommentCountQuery: yes (patch writes Ticket.commentCount)
 alone, on a mutation that returns an object | CommentsQuery: yes (list of Comment)
 alone, on a mutation that returns an object | OpenCountQuery: no

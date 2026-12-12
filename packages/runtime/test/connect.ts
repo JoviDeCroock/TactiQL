@@ -107,7 +107,7 @@ export function connectScenarios(view: View, bindings: Bindings): void {
       view.render(app(client, h(List, { limit: arg + 1000 })));
       await until(() => expect(server.requests.length).toBe(2));
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0]![0]).toMatch(new RegExp(`^nogql: queries_todosQuery renders with the variables \\{"limit":${arg + 1000}\\}, \\d+ ms after a preload of it with \\{"limit":${arg}\\} that nothing has used: this render sends a second request\\.`));
+      expect(warn.mock.calls[0]![0]).toMatch(new RegExp(`^tactiql: queries_todosQuery renders with the variables \\{"limit":${arg + 1000}\\}, \\d+ ms after a preload of it with \\{"limit":${arg}\\} that nothing has used: this render sends a second request\\.`));
     } finally {
       warn.mockRestore();
     }
@@ -302,7 +302,7 @@ export function connectScenarios(view: View, bindings: Bindings): void {
     console.error = () => {};
     try {
       view.render(app(client, h(Preloads, null)));
-      await until(() => expect(view.text()).toMatch(/^error: nogql: preload\(\) was called while rendering/));
+      await until(() => expect(view.text()).toMatch(/^error: tactiql: preload\(\) was called while rendering/));
     } finally {
       console.error = error;
     }

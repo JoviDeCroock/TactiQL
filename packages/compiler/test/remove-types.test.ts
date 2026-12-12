@@ -57,7 +57,7 @@ mutation.deleteTodo({ id }, { remove: { __typename: 'Nope', id } });
 it('takes query data, or a typename and key fields as a literal, in remove and remove: { from, value }; refuses a field that is no key', () => {
   rmSync(scratch, { recursive: true, force: true });
   mkdirSync(scratch, { recursive: true });
-  const code = generateSchemaModule(SchemaModel.fromSDL(SDL), { runtime: '@nogql/runtime/react', keys: { User: ['login'], Board: null } });
+  const code = generateSchemaModule(SchemaModel.fromSDL(SDL), { runtime: '@tactiql/runtime/react', keys: { User: ['login'], Board: null } });
   expect(code).toContain(`type $Ref = $EntityRef<$Typename>\n  | { readonly __typename: 'Todo'; readonly id: string }\n  | { readonly __typename: 'User'; readonly login: string };`);
   writeFileSync(join(scratch, 'graphql.ts'), code);
   writeFileSync(join(scratch, 'check.ts'), CHECK);
@@ -66,7 +66,7 @@ it('takes query data, or a typename and key fields as a literal, in remove and r
     compilerOptions: {
       strict: true, target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx',
       noEmit: true, skipLibCheck: true, types: [], allowImportingTsExtensions: true,
-      paths: { '@nogql/runtime': path('index.ts'), '@nogql/runtime/react': path('react.ts') },
+      paths: { '@tactiql/runtime': path('index.ts'), '@tactiql/runtime/react': path('react.ts') },
     },
     include: ['check.ts', 'graphql.ts'],
   }));

@@ -1,5 +1,5 @@
 /**
- * Upstream reproduction, urql only (no NoGQL): @urql/core 6.0.4 with
+ * Upstream reproduction, urql only (no TactiQL): @urql/core 6.0.4 with
  * @urql/exchange-graphcache 9.0.3. Lift the last test as is into an issue.
  *
  * Graphcache takes a mutation without an updater whose result is an object it holds no link to

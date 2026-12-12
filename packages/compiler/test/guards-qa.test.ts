@@ -2,7 +2,7 @@
  * The guards a QA pass found said wrongly or not at all (fixtures/guards-qa, one module per
  * finding and its neighbours), on every surface a guard is said on: the rows of
  * `print --fields` (`ignoredGuard`), the summary of `print` (`guards`), `why` on the read
- * and on the guard, the note of `nogql check` and what a dev server prints on a save.
+ * and on the guard, the note of `tactiql check` and what a dev server prints on a save.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -76,14 +76,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       summary: ['todo.done @8:13: todo.text', 'todo.priority > 0 @8:51: todo.text'],
       read: ['f08_AppQuery: todo.done @8:13 (query data)', 'f08_AppQuery: todo.priority > 0 @8:51 (query data)'],
       guard: ['f08_AppQuery: todo.done (query data): todo.text', 'f08_AppQuery: todo.priority > 0 (query data): todo.text'],
-      notes: ['NOGQL1342 @8:13 [own-query]', 'NOGQL1342 @8:51 [own-query]'],
-      dev: { first: ['NOGQL1342 @8:13', 'NOGQL1342 @8:51'], again: 0 },
+      notes: ['TACTIQL1342 @8:13 [own-query]', 'TACTIQL1342 @8:51 [own-query]'],
+      dev: { first: ['TACTIQL1342 @8:13', 'TACTIQL1342 @8:51'], again: 0 },
     });
   });
 
   it('#8: three places, two guarded differently: each guard', () => {
     const said = surfaces('f08b', at('f08b', 'todo.text'), [at('f08b', 'todo.done &&'), at('f08b', 'todo.priority')]);
-    expect(said.notes).toEqual(['NOGQL1342 @9:6 [own-query]', 'NOGQL1342 @10:6 [own-query]', 'NOGQL1342 @11:6 [own-query]']);
+    expect(said.notes).toEqual(['TACTIQL1342 @9:6 [own-query]', 'TACTIQL1342 @10:6 [own-query]', 'TACTIQL1342 @11:6 [own-query]']);
     expect(said.read).toHaveLength(3);
   });
 
@@ -119,8 +119,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       summary: ['todo.status @8:11: todo.text'],
       read: ['f10_AppQuery: todo.status @8:11 (query data)'],
       guard: ['f10_AppQuery: todo.status (query data): todo.text'],
-      notes: ['NOGQL1342 @8:11 [own-query]'],
-      dev: { first: ['NOGQL1342 @8:11'], again: 0 },
+      notes: ['TACTIQL1342 @8:11 [own-query]'],
+      dev: { first: ['TACTIQL1342 @8:11'], again: 0 },
     });
   });
 
@@ -147,8 +147,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       summary: ['todo.done @8:11: todo.text'],
       read: ['f22_AppQuery: todo.done @8:11 (query data)'],
       guard: ['f22_AppQuery: todo.done (query data): todo.text'],
-      notes: ['NOGQL1342 @8:11 [own-query]'],
-      dev: { first: ['NOGQL1342 @8:11'], again: 0 },
+      notes: ['TACTIQL1342 @8:11 [own-query]'],
+      dev: { first: ['TACTIQL1342 @8:11'], again: 0 },
     });
   });
 
@@ -174,8 +174,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       summary: ['open @9:10: todo.text'],
       read: ['f17_AppQuery: open @9:10 (query data)'],
       guard: ['f17_AppQuery: open (query data): todo.text'],
-      notes: ['NOGQL1342 @9:10 [own-query]'],
-      dev: { first: ['NOGQL1342 @9:10'], again: 0 },
+      notes: ['TACTIQL1342 @9:10 [own-query]'],
+      dev: { first: ['TACTIQL1342 @9:10'], again: 0 },
     });
   });
 
@@ -194,8 +194,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
       summary: ['todo.done @8:18: todo.text'],
       read: ['f23_AppQuery: todo.done @8:18 (query data)'],
       guard: ['f23_AppQuery: todo.done (query data): todo.text'],
-      notes: ['NOGQL1342 @8:18 [own-query]'],
-      dev: { first: ['NOGQL1342 @8:18'], again: 0 },
+      notes: ['TACTIQL1342 @8:18 [own-query]'],
+      dev: { first: ['TACTIQL1342 @8:18'], again: 0 },
     });
   });
 
@@ -213,8 +213,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     ]);
   });
 
-  /** The NOGQL1343 warnings of a module: `line:column message`. */
-  const wideKeys = (name: string) => compiler.transform(module(name))!.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1343')
+  /** The TACTIQL1343 warnings of a module: `line:column message`. */
+  const wideKeys = (name: string) => compiler.transform(module(name))!.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1343')
     .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`);
 
   it('#11: a key that can name one field is that field: no warning, whatever it names', () => {
@@ -233,7 +233,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     expect(wideKeys('n15')).toEqual([]);
   });
 
-  it('the threshold, on a read written in place: a key that can name five scalar fields says nothing, six is NOGQL1343', () => {
+  it('the threshold, on a read written in place: a key that can name five scalar fields says nothing, six is TACTIQL1343', () => {
     expect(wideKeys('t1343')).toEqual([
       `11:22 "todo[k]" can read 6 fields of Todo by "k" (done, id, priority, status, summary, text), so each is selected wherever this is read. ` +
       "Type the key as the fields it reads ('done' | 'id' | 'priority'), or read each field by name.",

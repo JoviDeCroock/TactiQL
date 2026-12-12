@@ -47,7 +47,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the arms of a function that 
   });
 
   it('compile: each type its own fragment, each mutation what the callers read of it', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-arms-')));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-arms-')));
     roots.push(root);
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));

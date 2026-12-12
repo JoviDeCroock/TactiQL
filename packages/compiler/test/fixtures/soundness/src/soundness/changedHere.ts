@@ -1,7 +1,7 @@
 import { startQuery, type Todo } from '../graphql';
 
 // Objects of functions this module changes: a call of one of their functions with data is
-// an error naming where (NOGQL1055), never what the function written in the literal reads,
+// an error naming where (TACTIQL1055), never what the function written in the literal reads,
 // and the function assigned is no error of its own.
 const cells: Record<string, (todo: Todo) => unknown> = { text: (todo: Todo) => todo.text };
 cells.done = (todo: Todo) => todo.done;

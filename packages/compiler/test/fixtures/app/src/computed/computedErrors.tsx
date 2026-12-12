@@ -12,7 +12,7 @@ function Defaulted({ user, n = Date.now() }: { user: User; n?: number }) {
 }
 
 // One fragment spread twice on one object with different values, the second by a call,
-// which cannot be passed keys of its own (NOGQL2005).
+// which cannot be passed keys of its own (TACTIQL2005).
 export function Twice({ a, b }: { a: number; b: number }) {
   const viewer = startQuery().viewer;
   return viewer && <div><Doubled user={viewer} n={a} />{Doubled({ user: viewer, n: b })}</div>;

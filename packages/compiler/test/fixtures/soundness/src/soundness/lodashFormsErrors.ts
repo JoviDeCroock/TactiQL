@@ -1,12 +1,12 @@
 import { filter, flatMap, invokeMap, iteratee, map, matches, omit, pick, property, result, sortBy } from 'lodash';
 import { startQuery } from '../graphql';
 
-// A key known only at run time: the field it names cannot be selected (NOGQL1013).
+// A key known only at run time: the field it names cannot be selected (TACTIQL1013).
 export function SortedByParameter(key: string) {
   return sortBy(startQuery().todos({ limit: 2 }), key).map((todo) => todo.id);
 }
 
-// An iteratee made by another call: a function the data is handed to (NOGQL1055).
+// An iteratee made by another call: a function the data is handed to (TACTIQL1055).
 export function Matches() {
   return filter(startQuery().todos({ limit: 2 }), matches({ done: true })).length;
 }
@@ -19,7 +19,7 @@ export function Iteratee() {
   return sortBy(startQuery().todos({ limit: 2 }), iteratee('text')).length;
 }
 
-// A parameter typed `any` or a key that is not one of the data's: the library may read any field (NOGQL1352).
+// A parameter typed `any` or a key that is not one of the data's: the library may read any field (TACTIQL1352).
 export function FlatMapped() {
   return flatMap(startQuery().todos({ limit: 2 }), 'text').join();
 }
@@ -33,7 +33,7 @@ export function Resulted() {
 }
 
 // What an omit leaves is every other field, and a pick of data that may be null is typed as an omit's result: whole data
-// handed to JSON.stringify (NOGQL1351).
+// handed to JSON.stringify (TACTIQL1351).
 export function OmitStringified() {
   return JSON.stringify(omit(startQuery().todo({ id: '1' })!, ['text']));
 }

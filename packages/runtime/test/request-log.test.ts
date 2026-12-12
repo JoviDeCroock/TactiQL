@@ -232,9 +232,9 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
 
   // With nothing of K on its way, Graphcache reads K, misses, and sends nothing (the keys it
   // asks again while a query's answer passes are inside its loop guard); urql has handed K's
-  // last result out again as stale to its readers when that ask passed. nogql sees the ask
+  // last result out again as stale to its readers when that ask passed. tactiql sees the ask
   // leave the exchanges with no answer and no request, and asks K once itself.
-  it('with nothing of K on its way: Graphcache sends nothing, nogql asks K once, and says why', async () => {
+  it('with nothing of K on its way: Graphcache sends nothing, tactiql asks K once, and says why', async () => {
     const { client, sent } = setup();
     const log = requestLog(client);
     const states: { data: unknown; loading: boolean }[] = [];
@@ -297,7 +297,7 @@ describe("Graphcache's own re-ask of a query that a query's answer left without 
     const states: { loading: boolean }[] = [];
     const stop = connect(client).watch(viewerOfK, (state: { loading: boolean }) => states.push(state));
     await until(() => expect(states.at(-1)?.loading).toBe(false));
-    // Seen after nogql's own look at the ask (it subscribed first): the reader leaves at once.
+    // Seen after tactiql's own look at the ask (it subscribed first): the reader leaves at once.
     const leaving = pipe(client.operations$, subscribe((operation) => {
       if (operation.kind === 'query' && tagOf(operation)?.reasked) stop();
     }));

@@ -53,7 +53,7 @@ export interface FieldNode {
    * variable in an operation, a guard argument in a fragment.
    */
   include?: string | undefined;
-  /** Why the field is selected when no code reads it, shown by `nogql print`: `selected for the cache`. */
+  /** Why the field is selected when no code reads it, shown by `tactiql print`: `selected for the cache`. */
   note?: string | undefined;
   /** The pages operation of the nested feed whose first page this field is (`first page of <name>`). */
   firstPageOf?: OperationIR | undefined;
@@ -101,7 +101,7 @@ export interface SpreadNode {
   defer?: string | undefined;
   /** Fragment arguments, set on linked selection sets printed with the RFC syntax. */
   bindings?: readonly Argument[] | undefined;
-  /** The `lazy()` / `dynamic()` call the component is loaded through (`lazy(() => import('./Details'))`), for `nogql why`. */
+  /** The `lazy()` / `dynamic()` call the component is loaded through (`lazy(() => import('./Details'))`), for `tactiql why`. */
   through?: string | undefined;
   /**
    * Spread where a callback is called with the data: the compiler's own bookkeeping of
@@ -131,7 +131,7 @@ export interface SpreadNode {
 export const LATER_PROP = '$parts';
 
 /** The name of the hidden prop a JSX site passes its own response keys in (see `KeyPlan` in link.ts). */
-export const KEYS_PROP = '$nogql';
+export const KEYS_PROP = '$tactiql';
 
 /** A write to a module-level value (see `SpreadNode.writes`). */
 export interface AmbientWrite {
@@ -240,8 +240,8 @@ export const computedText = (computed: ComputedArgument): string =>
 
 /**
  * The advice for a field argument computed from a prop and a value every query can
- * compute (`n + CFG.size`): the same words whether the child computes it (NOGQL1005)
- * or the value is passed to it beside a prop (NOGQL1012).
+ * compute (`n + CFG.size`): the same words whether the child computes it (TACTIQL1005)
+ * or the value is passed to it beside a prop (TACTIQL1012).
  */
 export const mixedArgumentAdvice = (value: string, prop: string): string =>
   'a field argument is computed from props or from values every query can compute, not from both. ' +
@@ -415,7 +415,7 @@ export interface AmbientValue extends AmbientSource {
   readonly type: string;
   /** The source text as the reader writes it, for messages. */
   readonly text: string;
-  /** What the variable is, in the reader's terms (`!!(detailed)` for a guard on `detailed`), for `nogql print`. */
+  /** What the variable is, in the reader's terms (`!!(detailed)` for a guard on `detailed`), for `tactiql print`. */
   readonly expr: string;
   /** The name of the operation variable it becomes, before uniquing. */
   readonly hint: string;
@@ -459,11 +459,11 @@ export interface OperationIR {
   optimistic?: OptimisticShape | undefined;
   /** How the runtime finds the objects of a mutation call's `patch` option: a typed patch (see optimistic.ts). */
   patch?: OptimisticShape | undefined;
-  /** The fields `patch` writes, by type (key fields left out): what `nogql print` says it reaches. */
+  /** The fields `patch` writes, by type (key fields left out): what `tactiql print` says it reaches. */
   patchWrites?: Readonly<Record<string, readonly string[]>> | undefined;
   /** A mutation call's `refetch`, as far as the compiler can tell (see `refetchOption`), and whether it inserts into a list. */
   refetch?: RefetchOption | undefined;
-  /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (NOGQL1364). */
+  /** A subscription's `refetch` (the types whose queries refetch on each event): whether its events ask a list whose count a page reads (TACTIQL1364). */
   eventRefetch?: RefetchOption | undefined;
   insertCall?: boolean | undefined;
   /** A mutation call's `remove`: the types of the objects it removes (a query that holds one is asked again). */
@@ -490,7 +490,7 @@ export interface OperationIR {
    * 'path'`): later pages read it again by the path each parent query took to it. The
    * operation itself is never sent; linking a parent builds one per route (see
    * `derivedRoutes` in link.ts) from `entity`, what the page function reads of the entity.
-   * `advice` is what NOGQL1165 says to write when a route cannot be replayed.
+   * `advice` is what TACTIQL1165 says to write when a route cannot be replayed.
    */
   derived?: { entity: SelectionSet; advice: string } | undefined;
   /**
@@ -689,7 +689,7 @@ export interface NullableShape {
 
 /** The local binding compiled code declares for an operation's artifact. */
 export function artifactBinding(operation: OperationIR): string {
-  return `$nogql_${operation.name}`;
+  return `$tactiql_${operation.name}`;
 }
 
 export interface FragmentIR {
@@ -734,7 +734,7 @@ export function walkSelectionSets(set: SelectionSet, visit: (set: SelectionSet) 
 /**
  * An ambient value as the module starting the query computes it, with each binding by the
  * name its module exports it under (`useContext(Locale).locale`, whatever the reader
- * imports them as): for `nogql print`.
+ * imports them as): for `tactiql print`.
  */
 export const ambientText = (source: Pick<AmbientSource, 'template' | 'bindings'>): string => {
   const text = source.template.map((part) => {

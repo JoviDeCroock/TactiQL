@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// Tagged templates whose tag the compiler cannot follow, handed schema data: NOGQL1055 at the tag
+// Tagged templates whose tag the compiler cannot follow, handed schema data: TACTIQL1055 at the tag
 // (taggedTemplateCalls.ts follows the others). Was (QA12 #1): compiled, with nothing of what the tag reads fetched.
 
 type Tag = (strings: TemplateStringsArray, value: Todo) => string;

@@ -1,5 +1,5 @@
 /**
- * `nogql print --fixture <Component>`: the smallest object a component that receives
+ * `tactiql print --fixture <Component>`: the smallest object a component that receives
  * schema data reads, as a `mock()` call to paste into a test. It has every field the
  * component's fragment selects, and those of the fragments it spreads (its children),
  * each with a placeholder value of its type; a field with arguments is written by its
@@ -397,7 +397,7 @@ function collect(context: Collecting, set: SelectionSet, into: Map<string, Value
   for (const spread of set.spreads.values()) {
     const seen = context.spread.get(into) ?? new Set<string>();
     context.spread.set(into, seen);
-    // A fragment does not spread itself (NOGQL2002); the ancestors keep a broken one finite.
+    // A fragment does not spread itself (TACTIQL2002); the ancestors keep a broken one finite.
     if (seen.has(spread.name) || ancestors.includes(spread.name)) continue;
     const fragment = context.compiler.analyze(spread.file)?.fragments.get(spread.name);
     if (!fragment || !applies(context, fragment.on, type)) continue;
@@ -736,7 +736,7 @@ function sampleTest(name: string, type: GraphQLInputType, depth = 0): string {
 function pageVariables(compiler: Compiler, operation: OperationIR): Map<string, string | undefined> {
   const analysis = compiler.analyze(operation.file);
   if (!analysis?.isFeed(operation)) return new Map();
-  const paged = operation.variables.filter((variable) => /\$nogql_(param\b|p_)/.test(variable.expr));
+  const paged = operation.variables.filter((variable) => /\$tactiql_(param\b|p_)/.test(variable.expr));
   const text = analysis.sourceText.slice(operation.start, operation.end);
   const first = /\(\s*[\w$]+\s*,\s*[\w$]+\s*(?::[^=()]*?)?=\s*([^,()]+?)\s*\)\s*=>/.exec(text)?.[1];
   return new Map(paged.map((variable) => [variable.name.replace(/^\$/, ''), first]));

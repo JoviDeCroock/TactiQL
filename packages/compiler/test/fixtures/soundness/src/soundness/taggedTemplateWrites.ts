@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 
 // A tagged template's tag writes what a substitution holds (`bump\`${p}\``): the value read after the query starts
-// would be stale, NOGQL1004. Was (QA12 #1, its write side): `$n` hoisted silently.
+// would be stale, TACTIQL1004. Was (QA12 #1, its write side): `$n` hoisted silently.
 
 type Box = { n: number };
 

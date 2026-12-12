@@ -1,5 +1,5 @@
 {
-  "name": "nogql-monorepo",
+  "name": "tactiql-monorepo",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.21.0",
@@ -16,8 +16,8 @@
     "test:examples": "tsc -b --singleThreaded && vitest run examples/",
     "bench": "node --no-warnings packages/compiler/bench/compile.ts",
     "clean": "rm -rf packages/*/dist packages/*/*.tsbuildinfo",
-    "docs:dev": "pnpm --filter nogql-docs dev",
-    "docs:build": "pnpm --filter nogql-docs build"
+    "docs:dev": "pnpm --filter tactiql-docs dev",
+    "docs:build": "pnpm --filter tactiql-docs build"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

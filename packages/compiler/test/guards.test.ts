@@ -137,14 +137,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
 
   it('notes a guard dropped around a spread, a list or a field with arguments; a call that could move says the const to declare', () => {
     expect(notes()).toEqual([
-      'note NOGQL1342[compute-before] src/guards/rows.tsx:26:24',
-      'note NOGQL1342[compute-before] src/guards/rows.tsx:35:28',
-      'note NOGQL1342[own-query] src/guards/rows.tsx:47:13',
-      'note NOGQL1342[own-query] src/guards/rows.tsx:61:28',
-      'note NOGQL1342[own-query] src/guards/rows.tsx:80:58',
-      'note NOGQL1342[own-query] src/guards/Details.tsx:21:16',
-      'note NOGQL1342[own-query] src/guards/rows.tsx:99:28',
-      'note NOGQL1342[compute-before] src/guards/rows.tsx:110:23',
+      'note TACTIQL1342[compute-before] src/guards/rows.tsx:26:24',
+      'note TACTIQL1342[compute-before] src/guards/rows.tsx:35:28',
+      'note TACTIQL1342[own-query] src/guards/rows.tsx:47:13',
+      'note TACTIQL1342[own-query] src/guards/rows.tsx:61:28',
+      'note TACTIQL1342[own-query] src/guards/rows.tsx:80:58',
+      'note TACTIQL1342[own-query] src/guards/Details.tsx:21:16',
+      'note TACTIQL1342[own-query] src/guards/rows.tsx:99:28',
+      'note TACTIQL1342[compute-before] src/guards/rows.tsx:110:23',
     ]);
   });
 
@@ -154,13 +154,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
       '"open" is declared at line 24, after startQuery(), so the query cannot keep it as a condition: what <Details todo={todo} /> reads ' +
       '(text, comments) is fetched whatever it says. Declared before startQuery(), it would be @include: fetched only while it holds, and the ' +
       'whole query asked again each time it changes. Or have Details read todo again by its key, const more = startQuery(todo) in it, and read ' +
-      'from more: a request of its own, sent only where it is shown, or keep it with // nogql-ignore NOGQL1342 on the line before.',
+      'from more: a request of its own, sent only where it is shown, or keep it with // tactiql-ignore TACTIQL1342 on the line before.',
     );
   });
 
-  it('leaves out a note under a nogql-ignore comment for its code, and only there', () => {
+  it('leaves out a note under a tactiql-ignore comment for its code, and only there', () => {
     const text = readFileSync(rows, 'utf8');
-    const ignored = text.replace('        if (todo.done) return', '        // nogql-ignore NOGQL1342: shown at once\n        if (todo.done) return');
+    const ignored = text.replace('        if (todo.done) return', '        // tactiql-ignore TACTIQL1342: shown at once\n        if (todo.done) return');
     try {
       compiler.transform(rows, ignored);
       const codes = compiler.notes(compiler.check().operations).filter((diagnostic) => diagnostic.file === rows).map((diagnostic) => diagnostic.line);
@@ -171,9 +171,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
     }
   });
 
-  it('warns of a key typed so that it names an object or a list field (NOGQL1343), and selects what it did', () => {
+  it('warns of a key typed so that it names an object or a list field (TACTIQL1343), and selects what it did', () => {
     const result = compiler.transform(keyed)!;
-    const wide = result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1343');
+    const wide = result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1343');
     expect(wide.map((diagnostic) => `${diagnostic.severity}[${diagnostic.recipe}] ${diagnostic.line}:${diagnostic.column}`)).toEqual([
       'warning[narrow-key] 14:97', // comment[k], k: keyof Comment
       'warning[narrow-key] 29:39', // comment[key] in by(key: keyof Comment), passed 'body' by its only call
@@ -194,19 +194,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a dropped guard, on %s', (ba
 
 describe("the config's diagnostics", () => {
   it('turns a note off by its code, and refuses a value other than off or a key that is not a code', async () => {
-    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', diagnostics: { NOGQL1342: 'off', NOGQL1343: 'off' } }));
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', diagnostics: { TACTIQL1342: 'off', TACTIQL1343: 'off' } }));
     try {
       const checked = compiler.check();
       const codes = new Set([...checked.diagnostics, ...compiler.notes(checked.operations)].map((diagnostic) => diagnostic.code));
-      expect(codes.has('NOGQL1342')).toBe(false);
-      expect(codes.has('NOGQL1343')).toBe(false);
+      expect(codes.has('TACTIQL1342')).toBe(false);
+      expect(codes.has('TACTIQL1343')).toBe(false);
       // What the config does not name stays: the String() of a key's value (keyed.tsx).
-      expect(codes.has('NOGQL1096')).toBe(true);
+      expect(codes.has('TACTIQL1096')).toBe(true);
     } finally {
       compiler.close();
     }
-    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { NOGQL1342: 'warning' as 'off' } })).toThrow(
-      `nogql: "diagnostics" sets NOGQL1342 to "warning". The only setting is 'off': { NOGQL1342: 'off' }.`,
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1342: 'warning' as 'off' } })).toThrow(
+      `tactiql: "diagnostics" sets TACTIQL1342 to "warning". The only setting is 'off': { TACTIQL1342: 'off' }.`,
     );
     expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { guards: 'off' } })).toThrow(/"guards", which is not a code/);
   }, compileLimit(1));

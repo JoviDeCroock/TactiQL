@@ -1,5 +1,5 @@
 /**
- * Every note NOGQL1342 the guard fixtures produce says something true, checked by doing what it says:
+ * Every note TACTIQL1342 the guard fixtures produce says something true, checked by doing what it says:
  *
  * - "what X reads is fetched whatever the guard says": X costs something, so the document without X
  *   (the place replaced by `null`) is smaller. A note on a place another way fetches anyway (QA #9)

@@ -1,6 +1,6 @@
 # Turbopack runs a webpack loader with the options of an earlier config (persistent dev cache)
 
-A reproduction for Next.js, without nogql. Not filed: filing it is the repository owner's decision.
+A reproduction for Next.js, without tactiql. Not filed: filing it is the repository owner's decision.
 
 ## Report
 
@@ -14,7 +14,7 @@ A reproduction for Next.js, without nogql. Not filed: filing it is the repositor
 
 **Why it matters.** A loader whose options say what it may do (here: whether a dev server writes a file into the project) keeps doing what the old config said until `.next/dev/cache` is deleted, and a loader that keeps state per option set (a compiler per worker) runs two of them side by side.
 
-**Steps** (in this directory; with `next`, `react`, `react-dom` installed — `npm install` — or inside the NoGQL repository, which has them):
+**Steps** (in this directory; with `next`, `react`, `react-dom` installed — `npm install` — or inside the TactiQL repository, which has them):
 
 ```sh
 node run.mjs

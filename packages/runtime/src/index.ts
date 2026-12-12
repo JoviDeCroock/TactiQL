@@ -217,7 +217,7 @@ export function toDocument<Data = unknown, Variables extends AnyVariables = AnyV
     if (!artifact.document && process.env.NODE_ENV !== 'production') {
       const observed = process.env.NODE_ENV === undefined ? 'not set' : `"${process.env.NODE_ENV}"`;
       throw new Error(
-        `nogql: ${artifact.name} was compiled without its document (persisted.stripDocuments), which only works where ` +
+        `tactiql: ${artifact.name} was compiled without its document (persisted.stripDocuments), which only works where ` +
           `NODE_ENV is "production", and NODE_ENV is ${observed} here. Run it with NODE_ENV=production, or build it without ` +
           `stripDocuments (stripDocuments: 'production' strips production builds only).`,
       );
@@ -279,7 +279,7 @@ let temporaryIds = 0;
 
 /**
  * A key for an object that is being created, to show it with `insert` before the server has
- * given it one: unique in this page, and never one the server gives (it starts with `nogql:`).
+ * given it one: unique in this page, and never one the server gives (it starts with `tactiql:`).
  */
 export function temporaryId(): string {
   return `${TEMPORARY_KEY}${++temporaryIds}`;
@@ -479,17 +479,17 @@ export interface PreviousPages<T> {
  */
 export function noClient(entry: string, framework: 'react' | 'preact'): Error {
   return new Error(
-    `nogql: ${entry}() needs a urql client, and no Provider above this component gives one. ` +
-      `Render it inside <Provider value={client}> (Provider from @nogql/runtime/${framework}). ` +
+    `tactiql: ${entry}() needs a urql client, and no Provider above this component gives one. ` +
+      `Render it inside <Provider value={client}> (Provider from @tactiql/runtime/${framework}). ` +
       'In a test: <Provider value={mockClient({ query: { ... } })}>, mockClient from the generated graphql.testing.ts; ' +
-      '"nogql print --fixture <Component>" prints the fixture for a component and everything it renders.',
+      '"tactiql print --fixture <Component>" prints the fixture for a component and everything it renders.',
   );
 }
 
 export function notCompiled(entry = 'startQuery'): never {
   throw new Error(
-    `nogql: ${entry}() reached the runtime without being compiled. ` +
-      'Make sure the nogql compiler runs on this file (for example through @nogql/vite-plugin).',
+    `tactiql: ${entry}() reached the runtime without being compiled. ` +
+      'Make sure the tactiql compiler runs on this file (for example through @tactiql/vite-plugin).',
   );
 }
 
@@ -528,6 +528,6 @@ export async function fetchQuery<Data = unknown>(
 export function persistedHash(_query: string, document: object): Promise<string> {
   // Typed as any object: urql's `generateHash` passes a document node, which declares no `documentId`.
   const { documentId } = document as { documentId?: string };
-  if (!documentId) throw new Error('nogql: this document was not produced by the nogql compiler.');
+  if (!documentId) throw new Error('tactiql: this document was not produced by the tactiql compiler.');
   return Promise.resolve(documentId);
 }

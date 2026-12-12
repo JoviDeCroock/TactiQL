@@ -46,26 +46,26 @@ The **Takes** column says which of three things a place uses:
 | `isExternalCallLike` | 1 | outside | Inside: followed where it is called. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
 | `isExternalCall` | 1 | outside | Inside, as above. | `soundness/src/soundness/castIntoLibrary.ts` |
 | `libraryCallbackOf` | 1 | outside | Grouping and wording only (`groupKept`): whether a function handed to a call is handed to code out of sight. What it reads is reported whatever this says. A value of project functions is inside. | `soundness/src/soundness/tableColumns.tsx` |
-| `libraryArgument` | 1 | outside | Whether a cast `as any` is an argument of a library call, for NOGQL1160's wording. A value of project functions is inside. | `soundness/src/soundness/castIntoLibrary.ts` |
+| `libraryArgument` | 1 | outside | Whether a cast `as any` is an argument of a library call, for TACTIQL1160's wording. A value of project functions is inside. | `soundness/src/soundness/castIntoLibrary.ts` |
 | `unbound` | 1 | outside | Whether `.bind` is `Function.prototype`'s (outside) or a `bind` the project declares. | `soundness/src/soundness/actionsBoundMethod.ts` |
 | `mayBeProjectFunction` | 1 | outside | Every call signature of the value's type, not one: any declared in the project, or none, says it may be the project's. | `soundness/src/soundness/qa8ProtoLooseReader.ts` |
 | `registryHandedOut` | 3 | outside, type | Whether a list of functions is handed to code out of sight, and whether the callee is declared to take functions there. A value of project functions is inside: not handed out. Not probed. | `soundness/src/soundness/registryErrors.ts` |
-| `callbackAt` | 3 | outside, type | A callback handed to a value of several functions that calls it with schema data is refused before this: NOGQL1055 "Call or render "each" by its name". Probed; a value of library functions is outside. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
-| `guardContext` | 2 | type | Only `nogql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (nogql why) |
+| `callbackAt` | 3 | outside, type | A callback handed to a value of several functions that calls it with schema data is refused before this: TACTIQL1055 "Call or render "each" by its name". Probed; a value of library functions is outside. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
+| `guardContext` | 2 | type | Only `tactiql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (tactiql why) |
 | `checkSerialized` | 1 | type | A type predicate or `asserts` looks at the data and does not copy it, so it is no serialization warning (a warning, not a selection). | `soundness/src/soundness/erased.ts` |
 | `nestedExpected` | 2 | type | The parameter type the checker's one declares for a value nested in an argument, before inference. Not probed for a value. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `expectedAt` | 2 | type | The parameter type the checker's one declares for an input. For a value of several, `spreadEach` also selects by each function's own parameter types. | `app/src/soundness/declared.ts` |
 | `bindListedCallbacks` | 1 | type | The instantiated parameter type of a generic callee (`table<Row>(rows, columns)`). The function it binds to comes from `bindCallbacks`. | `app/src/soundness/columns.ts` |
-| `spreadFunctions` | 1 | type | Structural selection by the checker's parameter types. Each function's own parameter types are selected by `spreadEach`, and one typed `any` is NOGQL1160 (ef52e601). | `soundness/src/soundness/valueCalleeSites.tsx` |
+| `spreadFunctions` | 1 | type | Structural selection by the checker's parameter types. Each function's own parameter types are selected by `spreadEach`, and one typed `any` is TACTIQL1160 (ef52e601). | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `spreadBinders` | 1 | type | As `spreadFunctions`, for the functions bound to a callback parameter (`bindersOf`), each one's fragments spread. | `soundness/src/soundness/callbackObjects.ts` |
 | `sinkInput` | 1 | type | Only whether the checker resolved a signature at all: an input with no parameter to land in is an error or read whole. | `optimistic/src/calls/CallErrors.tsx` |
 | `unseen` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
-| `impossibleCause` | 2 | code | Wording of NOGQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
+| `impossibleCause` | 2 | code | Wording of TACTIQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
 | `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. A function's code is its body and its parameters' defaults and patterns (QA12 #3), walked by the closed list below (`codeMayThrow`). | `soundness/src/soundness/qa10Library.ts` |
 | `valueCallees` | 2 | code | The detector: compares the declaration with what the callee names (`functionsCalled`). | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `typeOnlyCallee` | 1 | code | The detector for a callee that names no function: a value, `list[i]`, `make()()`, a conditional, a loop's binding. | `soundness/src/soundness/valueCalleeSites.tsx` |
-| `spreadCallees` | 3 | code | Each function the value may be is spread (`spreadFunctions`), and one it cannot find is NOGQL1055. The checker's one is skipped only when it is the one function found. | `soundness/src/soundness/valueCalleeSites.tsx` |
-| `spreadTagged` | 2 | code | A tag of several components: each one's reads are spread, or NOGQL1055. The checker's one is skipped only when it is the one found. A tag a function typed `any` returns is refused where it is passed (`untyped`). | `app/src/soundness/pickedComponentErrors.tsx` |
+| `spreadCallees` | 3 | code | Each function the value may be is spread (`spreadFunctions`), and one it cannot find is TACTIQL1055. The checker's one is skipped only when it is the one function found. | `soundness/src/soundness/valueCalleeSites.tsx` |
+| `spreadTagged` | 2 | code | A tag of several components: each one's reads are spread, or TACTIQL1055. The checker's one is skipped only when it is the one found. A tag a function typed `any` returns is refused where it is passed (`untyped`). | `app/src/soundness/pickedComponentErrors.tsx` |
 | `spreadsFor` | 1 | code | The fragment slots of the checker's one only where no slot was decided by value (`slot && !slot.param`). `spreadCallees` has spread each before. | `soundness/src/soundness/heldCallbacks.ts` |
 | `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
 | `calleesOf` | 2 | code | A conditional, an action's `run`, then `valueCallees`, then the checker's one. | `soundness/src/soundness/returnedFns.ts` |
@@ -76,14 +76,14 @@ The **Takes** column says which of three things a place uses:
 | `transparentlyWrapped` | 1 | code | A higher-order component of the project that renders what it wraps. A callee that is a value (`valueBodies`, `typeOnlyCallee`) is none. | `app/src/soundness/pickedComponents.tsx` |
 | `passCallbacks` | 1 | code | The callee a callback parameter is handed to, for the declared type it is called with: the checker's one. Not probed for a value. | `soundness/src/soundness/registries.ts` |
 | `bindCallbacks` | 4 | code | The project function callbacks are handed to, so its side finds them (`callbacksPassed`). A value of several that calls them with schema data is refused (see `callbackAt`). | `app/src/soundness/callbacks.ts` |
-| `spreadsForTag` | 1 | type | A tagged template is a call of its tag (QA12 #1): each function the tag may be (`functionsCalled`) gets what each substitution passes, its strings first; a tag it cannot follow is NOGQL1055. The signature only for a tag of no function found, a library's or one declared without a value: what its type says each parameter takes. | `soundness/src/soundness/taggedTemplateCalls.ts` |
-| `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is NOGQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
+| `spreadsForTag` | 1 | type | A tagged template is a call of its tag (QA12 #1): each function the tag may be (`functionsCalled`) gets what each substitution passes, its strings first; a tag it cannot follow is TACTIQL1055. The signature only for a tag of no function found, a library's or one declared without a value: what its type says each parameter takes. | `soundness/src/soundness/taggedTemplateCalls.ts` |
+| `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is TACTIQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
 | `spreadsByReference` | 1 | code | As `bindCallbacks`, for a function with fragments passed by reference. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `anyParameter` | 5 | code | The function whose parameter is typed `any`. For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
 | `libraryKeys` | 4 | outside, type | Schema data handed to a library at a position typed with a type parameter `T`: the generic signature the checker's one declares says which arguments of the same call name keys of `T` (see [Libraries that read fields by name](#libraries-that-read-fields-by-name)). A method called on the call's result where that is a wrapper of the data (`_(todos).sortBy('text')`, `chain(todos)`) is the checker's one, and its declaration's interface ties its own type parameters to the data the same way. A value of project functions is followed before this; a value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryKeys.ts` |
-| `libraryReadsAnything` | 4 | outside, type | Schema data handed to a library at a position typed so it can read any field is NOGQL1352. Whether the declaration has no code and is not the runtime's or the generated module's, and its parameter type. A value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryAnyErrors.tsx` |
+| `libraryReadsAnything` | 4 | outside, type | Schema data handed to a library at a position typed so it can read any field is TACTIQL1352. Whether the declaration has no code and is not the runtime's or the generated module's, and its parameter type. A value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryAnyErrors.tsx` |
 | `libraryColumn` | 1 | outside, type | A value `libraryKeys` cannot open made by a call of code out of sight (`helper.accessor('text', ...)` of TanStack's column helper): the generic signature the checker's one declares says which arguments are at a `keyof` position, whose strings name fields; a function it is given reads the data as any callback does. A value of several functions, or a project function, is not opened: the value's type says what it holds, as before. | `soundness/src/soundness/tableColumns.tsx` |
-| `looseCalledWithData` | 1 | outside, type | A function whose own parameters are typed loose (`matches({ done: true })`, `iteratee('text')`) handed where the call's declared parameter, or the parameter at that place of a sibling overload, takes a function of the data: NOGQL1055, as a function of the data that cannot be followed. The checker's signature of the call; a value of several library functions takes its one. Not probed for that: open. | `soundness/src/soundness/lodashFormsErrors.ts` |
+| `looseCalledWithData` | 1 | outside, type | A function whose own parameters are typed loose (`matches({ done: true })`, `iteratee('text')`) handed where the call's declared parameter, or the parameter at that place of a sibling overload, takes a function of the data: TACTIQL1055, as a function of the data that cannot be followed. The checker's signature of the call; a value of several library functions takes its one. Not probed for that: open. | `soundness/src/soundness/lodashFormsErrors.ts` |
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
 | `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
@@ -121,8 +121,8 @@ following every path is 2^8 times.
 | --- | --- | --- | --- | --- |
 | `fieldWrites` | Each module keeps its functions’ completed summaries. | A recursive call writes what the previous round found. It also assumes a write under each parameter and `this` (`assumed`, which the write rule ignores). [FieldWriteCycles](src/field-writes.ts) shares provisional summaries across modules in one compiler, only within the same round and while each function they depend on is still in progress. Rounds stop when a pass finds no new writes or callbacks. Deeper than `RING_DEPTH` (4), a write can change anything under that path. | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | `callMayThrow` / `bodyMayThrow` | By body, and by call once final. | Taken not to throw; whatever was found with that waits until the walk that started the cycle ends, then gets its answer. Every function of a cycle reaches all the others, so they throw alike. | Linear. | `throws`; soundness `throwingRings.ts` |
-| `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: NOGQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
-| `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (NOGQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. Functions that hand each other the same object make fragments that spread each other on it: linked as one flat selection (`sameLevelCycle`), NOGQL2002 only for a cycle through a field (QA12 #10, `sameObjectRing.ts`). | `callbacks` (counts `calleeBodies`) |
+| `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: TACTIQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
+| `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (TACTIQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. Functions that hand each other the same object make fragments that spread each other on it: linked as one flat selection (`sameLevelCycle`), TACTIQL2002 only for a cycle through a field (QA12 #10, `sameObjectRing.ts`). | `callbacks` (counts `calleeBodies`) |
 | `returnedValues` / `propertyValues` | Not kept. | Depth-bounded (`depth`): past it, unknown. | Bounded by the depth, not by the ring. | none (measured: the same counts for 4, 8 and 12) |
 
 Before this round:
@@ -150,8 +150,8 @@ kind of type, and what the types cannot answer is a diagnostic:
 | The parameter's type | What is selected | Fixture |
 | --- | --- | --- |
 | Names the fields (an interface, an object type) | Those fields (`sink`), as before | `app/src/soundness/declared.ts` |
-| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is NOGQL1013; a field with arguments NOGQL1007. A name that is no field of the data is left to the library. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
-| Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those; given the data, or an object holding it in a property | Nothing: NOGQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
+| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is TACTIQL1013; a field with arguments TACTIQL1007. A name that is no field of the data is left to the library. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
+| Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those; given the data, or an object holding it in a property | Nothing: TACTIQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
 
 The rule ties key and data through the type parameter, so they may meet in different statements
 (`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const
@@ -159,20 +159,20 @@ is followed to its literal in this module or another (`importedRegistry`), where
 what it holds (the host's `listWriter`). A value it cannot open (a parameter, a prop,
 a call's result) is read by its type against the declared one: a union of literals at a key
 position names each field; a string there (`accessorKey` of a `ColumnDef<Todo>[]` handed in) is
-NOGQL1013 at that value, naming the member that holds it. Another module's list whose items may
-hold functions that take the data is also NOGQL1055 (`registryHandedOut`): the keys in it are
+TACTIQL1013 at that value, naming the member that holds it. Another module's list whose items may
+hold functions that take the data is also TACTIQL1055 (`registryHandedOut`): the keys in it are
 followed, the functions are not.
 
 A function in such a value, at a position its declared type calls with `T` (`accessorFn: (row:
 TData) => TValue`), reads the data's items: each path it reads of its parameter is selected, and a
-use of the parameter whole (handed on, a key computed) is NOGQL1001 with plain rows. A function
+use of the parameter whole (handed on, a key computed) is TACTIQL1001 with plain rows. A function
 handed to the call itself is a callback, followed as any. A string where the declared type takes
 any `string` (lodash's `map(todos, 'author.name')`) names a field path when its first segment is a
 field of the data. Columns the code makes beside the data (literals, functions, a const of this
 module, `useMemo` of them, a library call given none of the project's functions: `helper.accessor
 ('text')`) hold no data, so they are not data handed on (`madeColumns`). A library call given a
 function (`helper.accessor((todo) => ...)`) is not one: the function is called where the column
-meets the table, and the handoff stays what its NOGQL1001 points at. Fixtures:
+meets the table, and the handoff stays what its TACTIQL1001 points at. Fixtures:
 `soundness/src/soundness/libraryColumnsMade.tsx`, `libraryColumnsMadeErrors.tsx`.
 
 A key position is also found by the declaration's shape where the type parameter does not reach
@@ -184,15 +184,15 @@ out of sight that holds the data (`_(todos)`, `chain(todos)`: lodash's `Collecti
 the same way, with the wrapper interface's type parameters tied, up to a method that returns
 something else (`.value()`). A function whose own parameters are typed loose (`matches(...)`,
 `property(...)`, `iteratee(...)` return `(value: any) => ...`), at a place where the call's
-declaration, or a sibling overload's, takes a function of the data, is NOGQL1055
+declaration, or a sibling overload's, takes a function of the data, is TACTIQL1055
 (`looseCalledWithData`). A record that the library builds from the data (`Dictionary<T[]>` of
 `groupBy`, `keyBy`'s, a `reduce` into `Record<string, Todo[]>`) is not data. Its values are, so a
-read of them is selected, and `Object.keys` or `Object.entries` of it is not NOGQL1351. A part of
+read of them is selected, and `Object.keys` or `Object.entries` of it is not TACTIQL1351. A part of
 a schema type (`omit`'s and `pick`'s `PartialObject<T>`, `Pick<T, K>`) is the data as far as
-NOGQL1351 is concerned (`partOfSchemaType`). A `pick` of only leaf fields, of data that is not
+TACTIQL1351 is concerned (`partOfSchemaType`). A `pick` of only leaf fields, of data that is not
 nullable, handed to `JSON.stringify` selects them (`wholePart`). On data that may be null,
 `pick` returns `PartialObject<T>`, the type `omit` returns, so the two cannot be told apart, and
-NOGQL1351 stays. Fixtures, compiled against `@types/lodash` and `@types/lodash-es` as published (devDependencies of
+TACTIQL1351 stays. Fixtures, compiled against `@types/lodash` and `@types/lodash-es` as published (devDependencies of
 this package): `soundness/src/soundness/lodashForms.ts`, `lodashEsForms.tsx`,
 `lodashFormsErrors.ts`.
 
@@ -204,11 +204,11 @@ there is no list for third-party libraries):
   `preventExtensions`, `isExtensible`, `getPrototypeOf`; `String`, `Number`, `Boolean`, `isNaN`,
   `isFinite`; `alert`, `confirm`, `queueMicrotask`; `register`, `unregister` (a
   `FinalizationRegistry`'s);
-- `console.*`: prints what was fetched; NOGQL1096 warns when nothing else reads the data;
+- `console.*`: prints what was fetched; TACTIQL1096 warns when nothing else reads the data;
 - React's and Preact's hooks that do not suspend (`useMemo`, `useEffect`, ... their dependency lists);
 - `.call()`, `.apply()`, `.bind()`, `Reflect.apply()`, `Reflect.construct()`: the data goes to the
   function they run, followed or refused as that function;
-- NOGQL1351's functions (`JSON.stringify`, `Object.keys`, ...): that code says it.
+- TACTIQL1351's functions (`JSON.stringify`, `Object.keys`, ...): that code says it.
 - a declared type guard or assertion (`isComment(value: unknown): value is Comment`): it tells what the
   value is, and a read it guards is selected on the type it narrows to.
 
@@ -218,7 +218,7 @@ take a type parameter or a primitive, not "anything", and read no field.
 ## The write rule: what is followed and what is assumed
 
 An argument of a query is computed where the query starts. A write between that and the read that lands on the
-value read is NOGQL1004 (must-alias: the same place, see `placeOf`). The writes come from `fieldSitesIn`: the code of
+value read is TACTIQL1004 (must-alias: the same place, see `placeOf`). The writes come from `fieldSitesIn`: the code of
 the function itself, and what each call there writes. A guard is widened by any write that may reach it (may-alias,
 `guardWrite`), and by a call it cannot see into (`opaqueCall`).
 
@@ -290,7 +290,7 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
   call runs what the library declares. `libraryAugmented.ts` compiles by this, and with it every fixture of the
   soundness project. A member only the project's interface declares (`interface ReadonlyArray<T> { firstDone(): T }`)
   has its code in a patched prototype the compiler does not see: read or called on schema data, a getter, a method,
-  one handed a callback, it is NOGQL1007 at the access (`reportAddedMember`, `libraryAugmentedErrors.ts`).
+  one handed a callback, it is TACTIQL1007 at the access (`reportAddedMember`, `libraryAugmentedErrors.ts`).
 - **An accessor added at runtime** (`Object.defineProperty(list, '0', { get })`, on an index or any property) is outside
   the model, like a patched prototype: a property read runs what the value's type declares. QA13's `SpreadListGetter`
   compiles by this.
@@ -318,7 +318,7 @@ second time (QA13 #16). Each place, with its test:
   where it is written. A getter in it that may throw runs there only where its guards hold (usePassedUnderLaterGuard);
   one that answers otherwise is caught by the development check (`verifyArguments`), which compares the value at the
   read with the one sent.
-- **`$nogqlVerify(...)`**, in development builds only, writes a field's arguments again at the read to compare them
+- **`$tactiqlVerify(...)`**, in development builds only, writes a field's arguments again at the read to compare them
   with what was sent (`verifyNames.ts`, `verifyExact.ts`).
 - **`startQuery(object)`** reads the object's key twice (`id:` and `keyed:`) off one value: an identifier, or any other
   expression bound once (`againObjectOnce.ts`; `again.test.ts`, the coalesced and conditional objects).
@@ -338,7 +338,7 @@ definition's parameter (destructured once in `variables`), a page's variables (c
    appear in a test file other than this one.
 3. **Each fixture reaches its site.** It copies `src/` to `test/.scratch`, puts a call before each
    site, and compiles each row's fixture with that copy (typescript backend only). It also runs
-   `nogql why` where the row says so. Each row's method must have run while its fixture was
+   `tactiql why` where the row says so. Each row's method must have run while its fixture was
    analyzed.
 
 **What it costs to keep:**
@@ -718,7 +718,7 @@ every change. What each tool needed the mark for:
 - **webpack and Rspack**: a module whose one caller moves to a copy of its module is compiled
   with no caller, and then depends only on its importers. When the caller comes back, it edits
   a file the module does not depend on (`packages/unplugin/test/webpack.test.ts`: a keyed
-  helper's NOGQL1343 warning stayed). Two things hide most other cases:
+  helper's TACTIQL1343 warning stayed). Two things hide most other cases:
   - webpack builds a module that failed again at every compilation;
   - a helper with any caller left depends on every file its search read.
 - **base names**: a file of a module's name that comes or goes renames the module's operations

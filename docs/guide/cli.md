@@ -1,34 +1,34 @@
 # The CLI and coding agents
 
-Every `nogql` command, and the loop an agent runs with them.
+Every `tactiql` command, and the loop an agent runs with them.
 
 ## The CLI
 
 ```
-nogql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
+tactiql init [--agents]            config, codegen, the Vite plugin, the first component; --schema <url>: introspect
                                  (--header "Name: value"); --dry-run; --agents writes the agent guide into AGENTS.md
-nogql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
+tactiql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
                                  operations snapshot when the project keeps one (--snapshot: the first time);
                                  --check: exit 1 when a generated file is out of date, writing nothing
-nogql diff [--base <ref>]        what a change costs: the operations against the base's snapshot, most expensive
+tactiql diff [--base <ref>]        what a change costs: the operations against the base's snapshot, most expensive
                                  first; --markdown, --json, --fail-on <kinds>
-nogql check [files...]           analyze the project, or the given modules, what their queries spread, and the
+tactiql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query); --fix: apply
                                  every diagnostic's fix, say what changed, and exit as the check after it
-nogql check --watch              check the project again on every change: prints the diagnostics that changed and a
+tactiql check --watch              check the project again on every change: prints the diagnostics that changed and a
                                  summary line; --json: one line per check (the envelope plus changed, configError?);
                                  --poll [ms]: no file system events, look every ms (1000) instead
-nogql print [files|names...]     the documents: variables, their source expressions, included fragments, and
+tactiql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --json --fields: why each field is there;
                                  --fixture <Component>: a mock() to paste
                                  (--type <Name>: an interface or union value printed as that object type)
-nogql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
+tactiql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
                                  with the conditions each operation fetches it under; --brief: one row per read and
                                  operation (line, column, text, kind, operation, path, when)
-nogql persist [file]             write the persisted operations manifest
-nogql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
-nogql explain [code]             explain a diagnostic and how to fix it
-nogql agents [topic]             print the guide for coding agents, or one topic (--topics, --all)
+tactiql persist [file]             write the persisted operations manifest
+tactiql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
+tactiql explain [code]             explain a diagnostic and how to fix it
+tactiql agents [topic]             print the guide for coding agents, or one topic (--topics, --all)
 ```
 
 `check --watch` follows what a dev server follows (the project's files, files created and
@@ -41,17 +41,17 @@ sends no events (a network share, some containers), `--poll` stops listening for
 looks, every second or every `--poll <ms>`.
 
 A compiler start (`check`, a dev server, a build) generates the schema module only when the
-schema, the config or NoGQL changed, or the file is not as it was written: a record in
-`node_modules/.cache/nogql` says so. `nogql codegen --check` always generates and compares.
+schema, the config or TactiQL changed, or the file is not as it was written: a record in
+`node_modules/.cache/tactiql` says so. `tactiql codegen --check` always generates and compares.
 
 Every command has `--help` with an example. Run it in the package that has the config
-and depends on `@nogql/cli`; elsewhere it says where it looked, names the directories below
+and depends on `@tactiql/cli`; elsewhere it says where it looked, names the directories below
 that have a config, and fails. `--config <file>`
 names the config (paths in it resolve against its directory), `--cwd <dir>` the directory
 to run in. Diagnostics print with a code frame and the fix:
 
 ```
-src/errors.ts:7:10 - error NOGQL1001: Cannot tell where "todo" comes from. ...
+src/errors.ts:7:10 - error TACTIQL1001: Cannot tell where "todo" comes from. ...
   |
 7 |   return todo.text;
   |          ^^^^
@@ -61,22 +61,22 @@ help: Receive the data as a parameter instead of loading it some other way:
 ```
 
 Data lost once is reported once: when several reads follow from the same lost value (a
-context, one library call), NOGQL1001 is at the first, and the others are listed as
+context, one library call), TACTIQL1001 is at the first, and the others are listed as
 related locations, which the same fix resolves.
 
 With `--json`, a command prints exactly one JSON object on stdout, with `durationMs`,
 and nothing on stderr unless it failed to run. The exit code is 0 without errors, 1
-with errors, 2 for a usage or config problem, and 2 for an error in nogql itself. A usage
+with errors, 2 for a usage or config problem, and 2 for an error in tactiql itself. A usage
 or config problem is in the same envelope: `ok: false`, `operations: []`, `durationMs`,
 `error` (the message) and one diagnostic whose `code` is `usage`, `config` or `internal`,
 with `file` (the config file of a config problem, else `null`), `range: null` and
-`related: []`. An `internal` one is a bug in nogql: its message says what the command was
+`related: []`. An `internal` one is a bug in tactiql: its message says what the command was
 doing, the operation and the module, and `file` is that module. Report it with the
-message; `NOGQL_DEBUG=1` adds where it was thrown on stderr.
+message; `TACTIQL_DEBUG=1` adds where it was thrown on stderr.
 
 ```json
 { "version": 1, "ok": false,
-  "diagnostics": [{ "code": "NOGQL1002", "severity": "error", "title": "Field with arguments read without calling it",
+  "diagnostics": [{ "code": "TACTIQL1002", "severity": "error", "title": "Field with arguments read without calling it",
     "message": "...", "help": "...", "file": "src/App.tsx",
     "range": { "start": { "line": 7, "column": 10, "offset": 123 }, "end": { "line": 7, "column": 23, "offset": 136 } },
     "related": [],
@@ -123,8 +123,8 @@ onClick`), in a helper; never one the document carries as `@include`, and never 
 own `next` function (`hasNextPage ? endCursor : null`). `check <files> --json` adds
 `feeds`: operations of other modules that the reads of those files are part of.
 `check --json` has `notes` when there is one: strings for what is no diagnostic at a place in
-a file, the project's own (no operations snapshot kept: `nogql codegen --snapshot` writes it;
-`AGENTS.md` or `CLAUDE.md` holds another version's guide). A note at a place (NOGQL1342, NOGQL1349) is in
+a file, the project's own (no operations snapshot kept: `tactiql codegen --snapshot` writes it;
+`AGENTS.md` or `CLAUDE.md` holds another version's guide). A note at a place (TACTIQL1342, TACTIQL1349) is in
 `diagnostics`, with `"severity": "note"`; neither changes the exit code.
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
 `dependencies` are the files a module's output is computed from (what it and the modules
@@ -153,7 +153,7 @@ with the fragments `via` which it does:
   that type names are landings too, marked `structural`.
 - `untraced`: an error; `untraced` is the hop the compiler could not follow, and
   `untraced.lost` the expression where the data was lost (a library call, an array
-  method it does not follow, a function), as NOGQL1001 names it.
+  method it does not follow, a function), as TACTIQL1001 names it.
 - `structural`: a read on a plain object type (`author.name` with
   `author: { name: string }`); `selectedAt` lists the call sites that pass schema data
   in, and the field each one selects.
@@ -175,7 +175,7 @@ fetches it), what each is computed as where the query starts, and where the guar
 in the component that starts the query or in the fragment that tests it:
 
 ```
-$ nogql why src/TodoItem.tsx:18:38
+$ tactiql why src/TodoItem.tsx:18:38
 src/TodoItem.tsx:18:38: todo.author
   selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
@@ -184,7 +184,7 @@ src/TodoItem.tsx:18:38: todo.author
 ```
 
 ```
-$ nogql why src/TodoItem.tsx:5
+$ tactiql why src/TodoItem.tsx:5
 src/TodoItem.tsx:5:25: user.avatar
   selects User.avatar in fragment TodoItem_Avatar_user (src/TodoItem.tsx) at avatar_70424ad1
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo → TodoItem_Avatar_user: data.todoAdded.author.avatar_70424ad1
@@ -197,21 +197,21 @@ src/TodoItem.tsx:5:57: user.name
 ```
 
 `console.log(todo)` prints what the query fetched: the fields the code reads by name, not every field of the type. To see
-where a read lands, ask `nogql why`; handing the data whole to `JSON.stringify()` or `Object.keys()` is an error (NOGQL1351).
+where a read lands, ask `tactiql why`; handing the data whole to `JSON.stringify()` or `Object.keys()` is an error (TACTIQL1351).
 
 ## Working with coding agents
 
-Install the [NoGQL application skills](../../skills/) from your app directory with `npx skills add JoviDeCroock/NoGQL`. Choose [setup](../../skills/nogql-setup/SKILL.md) when connecting an API, [queries](../../skills/nogql-query/SKILL.md) or [mutations](../../skills/nogql-mutation/SKILL.md) when building a screen, and [pagination](../../skills/nogql-pagination/SKILL.md) for a load-more list. The [server rendering](../../skills/nogql-server/SKILL.md), [testing](../../skills/nogql-test/SKILL.md), and [diagnostic](../../skills/nogql-diagnose/SKILL.md) skills work with the same installed CLI.
+Install the [TactiQL application skills](../../skills/) from your app directory with `npx skills add JoviDeCroock/TactiQL`. Choose [setup](../../skills/tactiql-setup/SKILL.md) when connecting an API, [queries](../../skills/tactiql-query/SKILL.md) or [mutations](../../skills/tactiql-mutation/SKILL.md) when building a screen, and [pagination](../../skills/tactiql-pagination/SKILL.md) for a load-more list. The [server rendering](../../skills/tactiql-server/SKILL.md), [testing](../../skills/tactiql-test/SKILL.md), and [diagnostic](../../skills/tactiql-diagnose/SKILL.md) skills work with the same installed CLI.
 
 
-nogql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `nogql.config.*`.
+tactiql is built to be driven by an agent that edits code, runs a command and fixes what it says. Run each command in the package that has `tactiql.config.*`.
 
-- `nogql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `nogql check` notes once when they hold another version's.
-- `nogql agents` prints the guide (mental model, argument rules, the [patterns](queries.md#patterns), workflow, every diagnostic), to pipe into `CLAUDE.md`; it starts with an index of topics.
-- `nogql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`, `costs`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
-- `nogql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
-- `nogql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
-- The loop: edit; `nogql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `nogql print` and `nogql why`; then `nogql codegen` and `nogql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
+- `tactiql init --agents` writes the guide into `AGENTS.md` between markers that carry its version; `tactiql check` notes once when they hold another version's.
+- `tactiql agents` prints the guide (mental model, argument rules, the [patterns](queries.md#patterns), workflow, every diagnostic), to pipe into `CLAUDE.md`; it starts with an index of topics.
+- `tactiql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`, `costs`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
+- `tactiql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
+- `tactiql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
+- The loop: edit; `tactiql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `tactiql print` and `tactiql why`; then `tactiql codegen` and `tactiql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
 
 ---
 

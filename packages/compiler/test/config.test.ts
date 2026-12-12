@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, RUNTIME_ENTRIES } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = mkdtempSync(join(tmpdir(), 'nogql-config-'));
+const scratch = mkdtempSync(join(tmpdir(), 'tactiql-config-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A project of its own: the generated module is written into it. */
@@ -23,14 +23,14 @@ function project(name: string, runtime: string): string {
 }
 
 describe('runtime setting', () => {
-  it('lists the entries of @nogql/runtime when it names one that does not exist', () => {
-    expect(() => resolveConfig({ schema: 'schema.graphql', runtime: '@nogql/runtime/standalon' }, scratch)).toThrow(
-      'nogql: "runtime" is "@nogql/runtime/standalon", which is not an entry of @nogql/runtime. ' +
-        'Set "runtime" to "@nogql/runtime/react" (React; the default), "@nogql/runtime/preact" (Preact), "@nogql/runtime" ' +
+  it('lists the entries of @tactiql/runtime when it names one that does not exist', () => {
+    expect(() => resolveConfig({ schema: 'schema.graphql', runtime: '@tactiql/runtime/standalon' }, scratch)).toThrow(
+      'tactiql: "runtime" is "@tactiql/runtime/standalon", which is not an entry of @tactiql/runtime. ' +
+        'Set "runtime" to "@tactiql/runtime/react" (React; the default), "@tactiql/runtime/preact" (Preact), "@tactiql/runtime" ' +
         '(no view library: definitions and connect(), for Workers and scripts), or to a module of your own that exports the same functions and types.',
     );
     // The package itself has no hooks: the generated module then has definitions and connect() only.
-    expect(resolveConfig({ schema: 'schema.graphql', runtime: '@nogql/runtime' }, scratch).runtime).toBe('@nogql/runtime');
+    expect(resolveConfig({ schema: 'schema.graphql', runtime: '@tactiql/runtime' }, scratch).runtime).toBe('@tactiql/runtime');
   });
 
   it('knows every entry of the runtime package that the generated module can import from', () => {
@@ -38,13 +38,13 @@ describe('runtime setting', () => {
     // `./package.json` is for tools that read the package's version. `./testing` has fixtures for tests: it starts no queries, and is no runtime for the generated module;
     // `./insert-html` and `./request` are where a framework puts its HTML streaming hook, its render store and
     // `after()` (Next.js's), for `<Hydrate>`.
-    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => entry !== './package.json').filter((entry) => RUNTIME_ENTRIES[`@nogql/runtime${entry.slice(1)}`] || !/testing|signals|insert-html|request/.test(entry)).map((entry) => `@nogql/runtime${entry.slice(1)}`).sort());
+    expect(Object.keys(RUNTIME_ENTRIES).sort()).toEqual(Object.keys(exports).filter((entry) => entry !== './package.json').filter((entry) => RUNTIME_ENTRIES[`@tactiql/runtime${entry.slice(1)}`] || !/testing|signals|insert-html|request/.test(entry)).map((entry) => `@tactiql/runtime${entry.slice(1)}`).sort());
   });
 
   it('rejects a module of your own that lacks what the generated module imports', async () => {
     const partial = project('partial', 'export function startQuery(): never { throw new Error(); }\n');
     await expect(Compiler.create(resolveConfig({ root: partial, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }))).rejects.toThrow(
-      'nogql: the runtime "./runtime" does not export useAction, defineQuery, definePages, startPages, refetch, errorsOf, isStale, connect, FetchOptions, ' +
+      'tactiql: the runtime "./runtime" does not export useAction, defineQuery, definePages, startPages, refetch, errorsOf, isStale, connect, FetchOptions, ' +
         'WatchState, Watching, Pages, PreviousPages, PagesOptions, QueryErrorEntry, QueryOptions, RefetchOptions, Client, QueryBoundary, which the generated module imports.',
     );
     const complete = project('complete', [

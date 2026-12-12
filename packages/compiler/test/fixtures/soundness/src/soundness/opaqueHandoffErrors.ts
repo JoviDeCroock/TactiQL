@@ -1,8 +1,8 @@
 import { startQuery, type Todo } from '../graphql';
 
 // Schema data handed to a function the compiler cannot see into, however it is handed (QA13 #9): through .call(),
-// .apply() and Reflect.apply(), as a copy ({ ...todo }, a rest pattern's) or inside a literal. Typed Function: NOGQL1007;
-// typed any: NOGQL1160. Each was silent, the callee's reads not fetched. Then QA13's controls, refused before too.
+// .apply() and Reflect.apply(), as a copy ({ ...todo }, a rest pattern's) or inside a literal. Typed Function: TACTIQL1007;
+// typed any: TACTIQL1160. Each was silent, the callee's reads not fetched. Then QA13's controls, refused before too.
 export function Reflected(consumer: Function) {
   const todo = startQuery().todo({ id: '1' })!;
   return [todo.id, Reflect.apply(consumer, null, [todo])];

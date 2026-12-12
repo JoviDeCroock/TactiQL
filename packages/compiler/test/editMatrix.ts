@@ -651,7 +651,7 @@ function writeAll(writes: readonly Write[]): { file: string; event: 'create' | '
  * How a build tool decides which modules to compile again after a change, and so what it
  * holds of each. Both compile the modules whose file changed or appeared.
  *
- * - **A dev server** (Vite, Rollup's and esbuild's watch, `nogql check --watch`) also compiles
+ * - **A dev server** (Vite, Rollup's and esbuild's watch, `tactiql check --watch`) also compiles
  *   the modules the session says are affected (`BuildSession.changed`).
  * - **Webpack** (Rspack and Next too) never asks the session. It compiles again a module that
  *   was told of a file the change touched (`SessionResult.dependencies`), every module with
@@ -729,7 +729,7 @@ async function editProject(where: MatrixFinding['where'], root: string, scratch:
 
 /** Copies the fixture to a directory of its own; its real path (as the session names files). */
 function copyFixture(fixture: string, files?: readonly string[]): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-matrix-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-matrix-')));
   for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(fixture, name), join(root, name));
   if (!files) cpSync(join(fixture, 'src'), join(root, 'src'), { recursive: true });
   else for (const file of files) {
@@ -751,7 +751,7 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
     options.onFinding?.(finding);
   };
   const kinds = options.kinds ?? Object.keys(EDIT_KINDS);
-  const scratch = mkdtempSync(join(tmpdir(), 'nogql-matrix-scratch-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'tactiql-matrix-scratch-'));
   const whole = copyFixture(fixture);
   try {
     const { groups, shared } = groupsOf(whole);
@@ -815,7 +815,7 @@ export async function runMatrix(options: MatrixOptions): Promise<{ counts: Matri
         counts.entangled.push(...group.map(rel));
         if (!options.placeOnly) inWhole.push(...editsIn(group, (file) => file, new Set(listSources(whole))));
       }
-      if (process.env.NOGQL_MATRIX_TRACE) console.log(`  ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, context ${context.size}`);
+      if (process.env.TACTIQL_MATRIX_TRACE) console.log(`  ${group.map(rel).join(' ')}: ${placed ? 'own' : 'whole'} ${(performance.now() - began).toFixed(0)} ms, context ${context.size}`);
       options.onGroup?.(++done, groups.length);
     }
     // What reaches a module other than through imports: each kind of edit in every module at once.
@@ -864,7 +864,7 @@ export function cutOf(fixture: string, modules: readonly string[]): string {
  */
 export async function orderDifferences(fixture: string, backend: BackendName, config: MatrixConfig = {}): Promise<string[]> {
   const root = copyFixture(realpathSync(fixture));
-  const scratch = mkdtempSync(join(tmpdir(), 'nogql-matrix-scratch-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'tactiql-matrix-scratch-'));
   try {
     const built = async (order: 'given' | 'reversed') => {
       const build = new Build(root, backend, join(scratch, `${order}.operations.graphql`), config);

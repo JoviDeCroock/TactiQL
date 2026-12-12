@@ -1,7 +1,7 @@
 import { startMutation, startPages, startQuery, temporaryId, type Todo, type User } from '../graphql';
 
 // One field read with two sizes on one object: the later site reads under keys of its own,
-// which the compiler passes it in $nogql. Rendered with the runtime (runtime/test/react-keys.test.ts).
+// which the compiler passes it in $tactiql. Rendered with the runtime (runtime/test/react-keys.test.ts).
 
 export function Face({ user, size }: { user: User; size: number }) {
   return <i>{size}:{user.avatar({ size })}</i>;

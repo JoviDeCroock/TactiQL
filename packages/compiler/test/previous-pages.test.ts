@@ -2,9 +2,9 @@
  * Feeds read from their end: `startPages(page, { previous })` and `definePages(page, { previous })`
  * (a chat, a log). The operation is built as for `next`; the object passes through to the
  * runtime as written, a definition names its direction; `{ next, previous }` together is
- * NOGQL1295; and the generated module types the feed by its direction, so `loadMore()` on a
+ * TACTIQL1295; and the generated module types the feed by its direction, so `loadMore()` on a
  * `{ previous }` feed and `loadPrevious()` on a forward one are type errors. An insert into a
- * `{ previous }` feed names its end (NOGQL1296).
+ * `{ previous }` feed names its end (TACTIQL1296).
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -111,7 +111,7 @@ export function Ends({ channel }: { channel: string }) {
   );
 }
 `,
-  // An insert into each: a { previous } feed's names its end (NOGQL1296 without it), a forward feed's need not.
+  // An insert into each: a { previous } feed's names its end (TACTIQL1296 without it), a forward feed's need not.
   'Send.tsx': `import { startMutation, startPages, temporaryId } from './graphql';
 
 export function Send({ channel }: { channel: string }) {
@@ -179,7 +179,7 @@ function write(name: string, files: Record<string, string>): string {
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
       target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, allowImportingTsExtensions: true, skipLibCheck: true, types: [],
-      paths: { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')], react: [join(reactTypes, 'index.d.ts')], 'react/*': [join(reactTypes, '*')] },
+      paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')], react: [join(reactTypes, 'index.d.ts')], 'react/*': [join(reactTypes, '*')] },
     },
     include: ['src'],
   }));
@@ -230,7 +230,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     `);
   });
 
-  it('marks the pages operation of a { previous } feed with its direction (what nogql print shows); a forward feed has none', () => {
+  it('marks the pages operation of a { previous } feed with its direction (what tactiql print shows); a forward feed has none', () => {
     const operations = compiler.check().operations;
     const direction = (name: string) => operations.find((candidate) => candidate.name === name)?.direction ?? 'next';
     expect(operations.filter((candidate) => candidate.direction).map((candidate) => candidate.name).sort()).toEqual(['Chat_feedPagesQuery', 'Ends_chatPagesQuery', 'Ends_logPagesQuery', 'Returns_backPagesQuery', 'Send_feedPagesQuery', 'queries_historyPagesQuery']);
@@ -254,11 +254,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     expect(chat.code).toContain('{ previous: (page) => (page.pageInfo.hasPreviousPage ? page.pageInfo.startCursor : null) }');
     const { code, diagnostics } = compiler.transform(src('queries.ts'))!;
     expect(diagnostics).toEqual([]);
-    expect(code).toMatch(/export const history = \{ artifact: \$nogql_queries_historyPagesQuery, arity: 1, variables: .*, read: [^]*, previous: \(page\) => \(page\.pageInfo\.hasPreviousPage \? page\.pageInfo\.startCursor : null\), pages: true \};/);
+    expect(code).toMatch(/export const history = \{ artifact: \$tactiql_queries_historyPagesQuery, arity: 1, variables: .*, read: [^]*, previous: \(page\) => \(page\.pageInfo\.hasPreviousPage \? page\.pageInfo\.startCursor : null\), pages: true \};/);
     expect(code).toMatch(/export const todos = \{ artifact: [^]*, next: \(page\) => \(page\.pageInfo\.hasNextPage \? page\.pageInfo\.endCursor : null\), pages: true \};/);
   });
 
-  it("asks nothing after an insert at the end of a { previous } feed paged by cursor, and the pages of one paged by offset (nogql print, as the runtime decides)", () => {
+  it("asks nothing after an insert at the end of a { previous } feed paged by cursor, and the pages of one paged by offset (tactiql print, as the runtime decides)", () => {
     const operations = compiler.check().operations;
     const queries = operations.filter((candidate) => candidate.kind === 'query');
     const call = (name: string) => operations.find((candidate) => candidate.kind === 'mutation' && candidate.name.startsWith(`Ends_${name}_`))!;
@@ -269,16 +269,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     expect(asked('note', 'Ends_logPagesQuery')).toMatchObject({ asked: 'yes', why: expect.arrayContaining(['inserts into the feed']) });
   });
 
-  it('reports { next, previous } together (NOGQL1295), with what to write instead', () => {
+  it('reports { next, previous } together (TACTIQL1295), with what to write instead', () => {
     const { diagnostics } = compiler.transform(src('Both.tsx'))!;
-    expect(show(diagnostics)).toEqual(['Both.tsx:6:5 NOGQL1295', 'Both.tsx:13:3 NOGQL1295']);
+    expect(show(diagnostics)).toEqual(['Both.tsx:6:5 TACTIQL1295', 'Both.tsx:13:3 TACTIQL1295']);
     expect(diagnostics[0]!.message).toMatch(/^A feed pages one way for now: startPages\(\) takes \{ next \} or \{ previous \}, not both\..*start two feeds from its cursor/);
     expect(diagnostics[1]!.message).toMatch(/^A feed pages one way for now: definePages\(\) takes/);
   });
 
-  it("reports an insert into a { previous } feed that does not name its end (NOGQL1296); at: 'end' and a forward feed's insert compile", () => {
+  it("reports an insert into a { previous } feed that does not name its end (TACTIQL1296); at: 'end' and a forward feed's insert compile", () => {
     const { code, diagnostics } = compiler.transform(src('Send.tsx'))!;
-    expect(show(diagnostics)).toEqual(['Send.tsx:14:63 NOGQL1296']);
+    expect(show(diagnostics)).toEqual(['Send.tsx:14:63 TACTIQL1296']);
     expect(diagnostics[0]!.message).toMatch(/^"feed" is a feed read from its end \(\{ previous \}\), so the insert of .* names the end it goes to: at: 'end' for a new item/);
     expect(diagnostics[0]!.help ?? '').toContain("at: 'end'");
     void code;
@@ -291,7 +291,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feeds read from their end on
     } catch (error) {
       output = String((error as { stdout?: string }).stdout ?? error);
     }
-    // The project's own modules (Both.tsx is wrong on purpose, see NOGQL1295), not the runtime's sources it is mapped to.
+    // The project's own modules (Both.tsx is wrong on purpose, see TACTIQL1295), not the runtime's sources it is mapped to.
     const errors = output.split('\n').filter((line) => /^src\/.*error TS\d+/.test(line) && !line.startsWith('src/Both.tsx')).map((line) => line.replace(/^src\//, ''));
     expect(errors).toEqual([
       expect.stringMatching(/^Returns\.tsx\(6,27\): error TS2769/),

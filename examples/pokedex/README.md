@@ -26,11 +26,11 @@ field with arguments, every table has an aggregate. Read it after
 
 The grid's query, written from the hook, the grid and the card:
 
-<!-- $ nogql print src/usePokedex.ts -->
+<!-- $ tactiql print src/usePokedex.ts -->
 ```graphql
 # usePokedexPagesQuery (query) in src/usePokedex.ts
 # id: ad077948dc00fb0b59d52d9f75b961f9ba98bf73cf7b5e275b143fd2920d4076
-# $offset: Int = $nogql_param
+# $offset: Int = $tactiql_param
 # $pattern: String = pattern
 # $ofType: pokemontype_bool_exp = ofType
 # typenames: pokemon, pokemonsprites, pokemontype, type
@@ -76,13 +76,13 @@ fragment TypeBadge_type on type {
   id  # key
   name
 }
-# why each field: nogql print usePokedexPagesQuery --json --fields
+# why each field: tactiql print usePokedexPagesQuery --json --fields
 ```
 
 The id a card hands to "Add to team" is read in a click handler; the card is in two queries, so
 it is selected in both:
 
-<!-- $ nogql why src/PokemonCard.tsx:23 -->
+<!-- $ tactiql why src/PokemonCard.tsx:23 -->
 ```text
 src/PokemonCard.tsx:23:51: pokemon.id
   selects pokemon.id in fragment PokemonCard_pokemon (src/PokemonCard.tsx) at id
@@ -97,8 +97,8 @@ aggregate over a relation: `type.pokemontypes_aggregate({ where }).aggregate?.co
 ## Two caches
 
 [`src/client.ts`](src/client.ts#L11-L14) sets up urql's document cache, or, with
-`?cache=graphcache` in the address, Graphcache with the options nogql generates from the schema
-([`src/graphql.cache.ts`](src/graphql.cache.ts), written by `nogql codegen` because the package
+`?cache=graphcache` in the address, Graphcache with the options tactiql generates from the schema
+([`src/graphql.cache.ts`](src/graphql.cache.ts), written by `tactiql codegen` because the package
 depends on `@urql/exchange-graphcache`: the key of each type, `() => null` for the aggregates).
 Both send the same requests here, and both tests run on both.
 
@@ -112,13 +112,13 @@ again, where the document cache asks again for every query with a type the mutat
 
 ```sh
 pnpm install
-pnpm --filter nogql-example-pokedex dev      # http://localhost:5173 (?cache=graphcache)
-pnpm --filter nogql-example-pokedex check    # nogql check
-pnpm --filter nogql-example-pokedex test     # the screen on the fixture client
+pnpm --filter tactiql-example-pokedex dev      # http://localhost:5173 (?cache=graphcache)
+pnpm --filter tactiql-example-pokedex check    # tactiql check
+pnpm --filter tactiql-example-pokedex test     # the screen on the fixture client
 ```
 
 - [`test/App.test.tsx`](test/App.test.tsx): the screen on `mockClient()`, on each cache. The
-  fixture began as `nogql print --fixture App`, trimmed by hand, with `pokemon` as a function of
+  fixture began as `tactiql print --fixture App`, trimmed by hand, with `pokemon` as a function of
   its arguments; `requestLog(client)` says that the end of the grid asks for one page from offset
   24, that a type starts the feed over (`ofType` changed), and that the team is asked for once.
 - [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, in happy-dom,
@@ -126,7 +126,7 @@ pnpm --filter nogql-example-pokedex test     # the screen on the fixture client
   first, Retry, two pages, a search, a type, a Pokémon's details, a team.
 
 `schema.graphql` was fetched by introspection without descriptions (938 KB; `pnpm fetch-schema`
-refreshes it, then `pnpm codegen`). [`nogql.config.ts`](nogql.config.ts) maps Hasura's Postgres
+refreshes it, then `pnpm codegen`). [`tactiql.config.ts`](tactiql.config.ts) maps Hasura's Postgres
 scalars (`smallint`, `float8`, `jsonb`) to TypeScript types. PokéAPI's older
 `beta.pokeapi.co/graphql/v1beta` no longer answers; `graphql.pokeapi.co/v1beta2` is its
 successor, whose tables lost the `pokemon_v2_` prefix.

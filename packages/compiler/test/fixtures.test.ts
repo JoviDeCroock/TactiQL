@@ -260,7 +260,7 @@ function runFailures(compiler: Compiler, root: string): { functions: string[]; s
     if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue;
     // A module that reads only what it is given compiles to itself.
     const code = result.code ?? readFileSync(module, 'utf8');
-    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code)?.[1] ?? '$nogqlVerify';
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code)?.[1] ?? '$tactiqlVerify';
     const source = stripTypeScriptTypes(
       code
         .replace(/import\s*(?:type\s*)?\{[^}]*\}\s*from\s*'[^']*graphql';?/g, '')
@@ -314,7 +314,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
 
   printedChecks(app, backend, 200, () => compiler);
 
-  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))(
+  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))(
     'answer everything the fragment of each component of the %s example selects',
     async (example) => {
       const config = await loadConfig(join(examples, example));
@@ -459,7 +459,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of custom s
   };
 
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'nogql-fixture-scalars-'));
+    root = mkdtempSync(join(tmpdir(), 'tactiql-fixture-scalars-'));
     const names = Object.keys(scalars);
     writeFileSync(
       join(root, 'schema.graphql'),

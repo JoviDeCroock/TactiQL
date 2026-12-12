@@ -2,7 +2,7 @@ import { startQuery } from '../graphql';
 
 // A built-in mutator changes the value the query was started with, however its callee is
 // written: a dot, a literal or template key, a key the checker knows, a const alias, a
-// destructured binding, an alias of its owner, through globalThis. Each read is NOGQL1004.
+// destructured binding, an alias of its owner, through globalThis. Each read is TACTIQL1004.
 const ASSIGN = 'assign';
 const SET = 'set';
 const PUSH = 'push';

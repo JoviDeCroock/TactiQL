@@ -60,7 +60,7 @@ import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
-import { currentRender } from '@nogql/runtime/request';
+import { currentRender } from '@tactiql/runtime/request';
 import * as optimism from './optimistic.ts';
 import { createPages, type PageCallback, type PagesThen, type PageVariables } from './pages.ts';
 
@@ -218,7 +218,7 @@ const committed = new WeakSet<Client>();
  * operation of it: urql's hook carries the previous client's result over when its client
  * changes (the state of a `Provider` switch merges with it), and this tells it apart.
  */
-const CLIENT = Symbol('nogql.client');
+const CLIENT = Symbol('tactiql.client');
 
 /** The client an operation's context names (see `CLIENT`), if it names one. */
 const clientOf = (operation: Operation | undefined): Client | undefined =>
@@ -425,7 +425,7 @@ function cacheless(client: Client, query: DocumentInput, variables: Record<strin
   let answer = read(variables);
   // Nothing answered also when a request for these variables is on its way (urql does not
   // send the read then): asked again with variables nothing is sent for.
-  if (!answer || answer.operation.context.meta?.cacheOutcome === 'hit') answer = read({ ...variables, $nogqlProbe: true });
+  if (!answer || answer.operation.context.meta?.cacheOutcome === 'hit') answer = read({ ...variables, $tactiqlProbe: true });
   known = answer === null;
   cachelessFrom(client, known);
   return known;
@@ -563,7 +563,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const handed = new WeakMap<object, Handed>();
   /** The data of the last results with errors a query rendered, by client and request key (see `parentErrors`). */
   const withErrors = new WeakMap<Client, Map<number, { data: object; error: CombinedError; artifact: OperationArtifact; query: DocumentInput }>>();
-  /** The data each query rendered last and the operation (its `context.nogql.id`) that answered it, by client and request key (see `parentTag`). */
+  /** The data each query rendered last and the operation (its `context.tactiql.id`) that answered it, by client and request key (see `parentTag`). */
   const answeredWith = new WeakMap<Client, Map<number, { data: object; id: number }>>();
 
   /** The data call sites show for their previous arguments (`keepPrevious`), as received and as handed out, by client. */
@@ -1118,7 +1118,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     if (!parts && artifact.parts?.length && !hooks.streamsOnServer && !saidNoStream && process.env.NODE_ENV !== 'production' && streams(client)) {
       saidNoStream = true;
       console.warn(
-        `nogql: ${artifact.name} is rendered on the server by Preact, whose render renders the complete result: Preact has no ` +
+        `tactiql: ${artifact.name} is rendered on the server by Preact, whose render renders the complete result: Preact has no ` +
           '<Hydrate> yet to send each part with its HTML, so the api\'s stream: true is for React only. Remove it from the api ' +
           'this Preact render uses (api.fetch and api.preload there would answer with a first part).',
       );
@@ -1593,7 +1593,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     refetch(target, options) {
       if (process.env.NODE_ENV !== 'production' && hooks.isRendering?.()) {
         throw new Error(
-          'nogql: refetch() was called while rendering. Call it from an event handler or an effect, ' +
+          'tactiql: refetch() was called while rendering. Call it from an event handler or an effect, ' +
             'e.g. <button onClick={() => refetch(query)}>; rendering again must not start a request.',
         );
       }
@@ -1606,7 +1606,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const root = typeof target === 'object' && target !== null ? roots.get(target) : undefined;
       if (!root) {
         throw new Error(
-          'nogql: refetch() takes what startQuery() or startPages() returned, and this is something else ' +
+          'tactiql: refetch() takes what startQuery() or startPages() returned, and this is something else ' +
             '(a copy, part of the data, or data a component received). Pass the value startQuery() returned; ' +
             'a child component that needs to refresh its parent\'s query should take an onRefresh prop.',
         );

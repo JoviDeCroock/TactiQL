@@ -1,7 +1,7 @@
 import { startQuery, type Todo } from '../graphql';
 
 // A ring of functions that return each other's reader (sameObjectRing.ts hands the object instead): which function
-// `chooseFirst(depth)` returns is followed only so many calls deep, NOGQL1055.
+// `chooseFirst(depth)` returns is followed only so many calls deep, TACTIQL1055.
 
 type Reader = (todo: Todo) => string;
 const title: Reader = (todo) => todo.text;

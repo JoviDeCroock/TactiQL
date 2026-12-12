@@ -94,14 +94,14 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
   `<Function>_<binding>PagesQuery` (`PagesQuery` when the result is not assigned to a
   name), run once per page. The page parameter and the values it captures become
   variables, computed for each page, so they must be known when a page is requested
-  (NOGQL1004); conditions on them become `@include`.
+  (TACTIQL1004); conditions on them become `@include`.
 - The second function gets a page and its parameter and returns the next page's
   parameter, or `null` or `undefined` when there is none: a public API's `null` cursor
   (`endCursor`, `info.next`) ends the feed as it is. What it reads from the page is selected;
   keep it free of effects. Its parameter is the page's own parameter, so a fragment
-  argument or a condition computed from it is a page variable too. Both functions are written inline (NOGQL1060) and start no
-  other operation (NOGQL1061). The page parameter is a cursor, an offset or an id, never
-  schema data (NOGQL1065).
+  argument or a condition computed from it is a page variable too. Both functions are written inline (TACTIQL1060) and start no
+  other operation (TACTIQL1061). The page parameter is a cursor, an offset or an id, never
+  schema data (TACTIQL1065).
 - `startPages()` returns `{ pages, hasMore, loading, error, loadMore }`. Reads of `pages`
   (`flatMap`, `map`, passing an item to a component) select fields like reads of query
   data, and so do reads of a feed a hook returns (alone, in an object or in a tuple such as
@@ -209,7 +209,7 @@ export function Chat({ channel }: { channel: string }) {
   with its own parameter, then for each earlier page with the parameter the refreshed page
   gives, as many as were loaded, and shows them together. An object shows once, at its place
   nearest page one. A page that says there is none before it is the last one.
-- An `insert` into a `{ previous }` feed names its end ([NOGQL1296](errors.md)). `at: 'end'`
+- An `insert` into a `{ previous }` feed names its end ([TACTIQL1296](errors.md)). `at: 'end'`
   (a message sent) shows at once, at the end of page one. With cursors, the feed asks for none
   of its pages again, whatever `stableUnder` says: an item added at the end the feed is
   anchored to moves no boundary of an earlier page, so the server's object takes the value's
@@ -234,13 +234,13 @@ export function Chat({ channel }: { channel: string }) {
   `hasPrevious` and `loadPrevious()`. `preload` and `<Hydrate>` send page one, the newest: the
   browser renders it without a request, and `loadPrevious()` asks for the page before it.
 - In tests, a `mockClient()` fixture answers a `{ previous }` feed as the server would: the
-  field's function gets `last` and `before` ([Testing](testing.md#testing)). `nogql print
+  field's function gets `last` and `before` ([Testing](testing.md#testing)). `tactiql print
   --fixture` writes a fixture whose page one says there is a page before it, and whose earlier
-  page is empty and says there is none, so `loadPrevious()` ends. `nogql print` says
+  page is empty and says there is none, so `loadPrevious()` ends. `tactiql print` says
   `a feed read from its end` on the feed's pages operation (`direction: 'previous'` with
   `--json`).
 - One feed that loads both ways (a list opened in its middle) is not built yet: `{ next,
-  previous }` together is [NOGQL1295](errors.md). Start two feeds from the entry's cursor, one
+  previous }` together is [TACTIQL1295](errors.md). Start two feeds from the entry's cursor, one
   each way.
 
 A feed polls with `startPages(page, next, { pollInterval })`: every loaded page is asked
@@ -303,7 +303,7 @@ query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
   others), the body of a `for await` over `api.pages()`. The page function's body follows a
   definition's rules ([Queries outside components](definitions.md#queries-outside-components)): it reads
   the query root, the page parameter, the argument, module constants and `const` locals
-  computed from them (NOGQL1092). Several values are one object as the argument.
+  computed from them (TACTIQL1092). Several values are one object as the argument.
 - `startPages(definition, arg, options?)` is the feed `startPages()` gives, with all of the
   above: `loadMore`, `refetch(feed)`, `pollInterval`, `keepPrevious`, `partial`, `insert:
   { into: feed }`. Two components with the same argument on one client share its pages;
@@ -318,7 +318,7 @@ query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
   `return`, a throw) requests nothing more; a page with any GraphQL error rejects the loop
   with its `CombinedError`, as `api.fetch` does, and an aborted `signal` with its reason.
 - `startQuery()`, `api.fetch()` and `api.watch()` run definitions of one result, and
-  `startPages()` and `api.pages()` read feed definitions: given the other kind, NOGQL1150.
+  `startPages()` and `api.pages()` read feed definitions: given the other kind, TACTIQL1150.
 - A nested feed (`startPages(author, ...)`) is not a definition: its first page is part of
   its parent's query. Use it for a list that belongs to data a query already reads, and a
   feed definition for a list that stands on its own and is read outside components too.
@@ -379,18 +379,18 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   query, later pages are the standalone pages operation); the call's
   `refetchFrom: (query) => query.repository({ owner, name })`; the config's
   `refetch: { Board: 'board' }` (a Query field that returns the type and takes its key
-  fields as arguments, checked against the schema, NOGQL1171); `node(id:)` when the type
+  fields as arguments, checked against the schema, TACTIQL1171); `node(id:)` when the type
   implements `Node`; and last, **the path each parent's query took to it**, replayed with the
   values that request was sent with. A key reads the same entity whatever happened since; a
-  path reads whatever is there now, so it comes after them. `nogql print` notes both places:
+  path reads whatever is there now, so it comes after them. `tactiql print` notes both places:
   `# first page of AuthorTodos_feedPagesQuery` on the parent's field, and `# page one comes
-  with TodoAuthorQuery; User through node(id:)` on the pages operation; `nogql why` lists both.
+  with TodoAuthorQuery; User through node(id:)` on the pages operation; `tactiql why` lists both.
 - **The parent's path**, for a type nothing reads by its key (the example after this list).
   Each query that selects page one gets a pages operation of its own, which walks the same
   fields with the same arguments: `# page one comes with BoardScreenQuery; Board through the
   path board(name: $name)` (`--json`: `refetch.path`); the feed's own is never sent. A path can be replayed when its fields are not lists, not under `@include`/`@skip`, take
   literals or the parent's variables, and narrow by a type condition on the entity alone.
-  Otherwise it is NOGQL1165, which names the step and prints the config line and the
+  Otherwise it is TACTIQL1165, which names the step and prints the config line and the
   `refetchFrom` to write. Two places in one query (`left: project(id: $a)`, `right:
   project(id: $b)`) each get their own. The parent's result notes its entity with the route as
   it is handed out (a hook, `api.fetch()`, a live query, a preload, a restored server render);
@@ -402,14 +402,14 @@ query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   This check runs in production too. A type without key fields cannot be told apart: a new
   page-one object restarts the pages after it, as below, and nothing more.
 - **What the page function may use**: its first parameter, the page parameter with a
-  literal default (NOGQL1168: the default is written into the parent's document), and the
+  literal default (TACTIQL1168: the default is written into the parent's document), and the
   values a fragment argument may be: props and parameters of the function, literals,
   values every query computes for itself. They are specialized per spread like fragment
-  arguments (a `first` prop: `<AuthorTodos author={author} first={5} />`). Local state is NOGQL1167: a list
+  arguments (a `first` prop: `<AuthorTodos author={author} first={5} />`). Local state is TACTIQL1167: a list
   filtered by local state is its own query, `startPages((query, after = null) => …)`.
-  The source must be schema data the function received (NOGQL1169), there when the feed
-  starts (not `null` or `undefined`: NOGQL1235), and the page function reads no other
-  schema data (NOGQL1170).
+  The source must be schema data the function received (TACTIQL1169), there when the feed
+  starts (not `null` or `undefined`: TACTIQL1235), and the page function reads no other
+  schema data (TACTIQL1170).
 - **Page one is the parent's object**: no request at mount, and it updates with the
   parent. A new page-one object (the parent refetched, a mutation refreshed it) is page
   one refreshed now: when its members or its next parameter changed, the pages after it are

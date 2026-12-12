@@ -1,6 +1,6 @@
 /**
- * `startQuery(todo)`: how a type is asked again by its key, in the words NOGQL1342's note and
- * NOGQL1348 use. The way is the config's `refetch` field for the type, else `node(id:)` when
+ * `startQuery(todo)`: how a type is asked again by its key, in the words TACTIQL1342's note and
+ * TACTIQL1348 use. The way is the config's `refetch` field for the type, else `node(id:)` when
  * the type implements Node; when there is none, the config line that would make one (a Query
  * field that returns the type and takes only fields of it), or none at all.
  */

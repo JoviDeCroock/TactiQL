@@ -25,7 +25,7 @@ note, and the form shows the message of the `userErrors` entry for its field nex
 ([`test/Notes.test.tsx`](test/Notes.test.tsx), on the fixture client: the refused text
 asks nothing again, the added note asks the list again; a poll tick shows a note added elsewhere).
 
-<!-- $ nogql print src/Notes.tsx -->
+<!-- $ tactiql print src/Notes.tsx -->
 ```graphql
 # Notes_add_addNoteMutation (mutation) in src/Notes.tsx
 # id: 7c627f72c37c2c18ed01c0fa3136472edeb02f491022732caf0b6a93788bac98
@@ -45,7 +45,7 @@ mutation Notes_add_addNoteMutation($text: String!) {
     }
   }
 }
-# why each field: nogql print Notes_add_addNoteMutation --json --fields
+# why each field: tactiql print Notes_add_addNoteMutation --json --fields
 # after addNote, with urql's document cache (mounted queries):
 #   session_viewerQuery: asked again: list of Note
 

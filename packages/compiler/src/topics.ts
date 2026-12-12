@@ -1,6 +1,6 @@
 /**
- * The topics of the agents' guide (`nogql agents <topic>`): one file each next to the CLI's
- * `agents.md`. `nogql check` names the ones the files it checked use, found from their
+ * The topics of the agents' guide (`tactiql agents <topic>`): one file each next to the CLI's
+ * `agents.md`. `tactiql check` names the ones the files it checked use, found from their
  * syntax alone (imports, a few call shapes): no type is asked for.
  */
 import { dirname, resolve } from 'node:path';
@@ -28,7 +28,7 @@ export const TOPICS = {
   },
   mutations: {
     aliases: ['mutation', 'optimistic', 'insert', 'remove', 'refetch', 'actions', 'startmutation'],
-    task: 'Changing data, optimistic updates, adding or removing a list item: what is asked again after it (`nogql print <mutation>`), and where `insert` and `remove` go or the list does not change',
+    task: 'Changing data, optimistic updates, adding or removing a list item: what is asked again after it (`tactiql print <mutation>`), and where `insert` and `remove` go or the list does not change',
   },
   'client-state': {
     aliases: ['state', 'local-state', 'client-fields', 'client-only', 'selection', 'drafts', 'derived', 'computed', 'store-updater', 'updater'],
@@ -44,11 +44,11 @@ export const TOPICS = {
   },
   again: {
     aliases: ['same-object', 'refetch-by-key', 'by-key', 'keyed', 'startquery-object', 'per-row', 'on-demand'],
-    task: 'A part fetched only where it is shown: `startQuery(todo)` reads an object again by its key, a request of its own when the component mounts; behind a guard a row asks only when it shows it, in every row it is a request per row (NOGQL1349)',
+    task: 'A part fetched only where it is shown: `startQuery(todo)` reads an object again by its key, a request of its own when the component mounts; behind a guard a row asks only when it shows it, in every row it is a request per row (TACTIQL1349)',
   },
   costs: {
     aliases: ['cost', 'diff', 'snapshot', 'operations-snapshot', 'network', 'pull-request', 'review', 'performance'],
-    task: 'What a change costs on the network: the operations snapshot and `nogql diff`; a field read on one item picked out of a list is fetched for every item, and a read elsewhere can grow a mutation\'s response',
+    task: 'What a change costs on the network: the operations snapshot and `tactiql diff`; a field read on one item picked out of a list is fetched for every item, and a read elsewhere can grow a mutation\'s response',
   },
 } as const satisfies Record<string, TopicInfo>;
 
@@ -72,8 +72,8 @@ export interface TopicHost {
   compiled?(file: string): Iterable<Topic>;
 }
 
-/** A module of the project or of nogql: where names such as `mock` mean ours. */
-const ours = (specifier: string) => specifier.startsWith('.') || specifier.startsWith('@nogql/') || specifier.startsWith('/');
+/** A module of the project or of tactiql: where names such as `mock` mean ours. */
+const ours = (specifier: string) => specifier.startsWith('.') || specifier.startsWith('@tactiql/') || specifier.startsWith('/');
 
 const IMPORTS: Record<string, Topic> = {
   startPages: 'pagination',

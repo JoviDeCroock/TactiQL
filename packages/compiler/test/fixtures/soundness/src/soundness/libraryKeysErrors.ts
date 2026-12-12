@@ -36,7 +36,7 @@ export function TableOfColumns(columns: ColumnDef<Todo>[]) {
 }
 
 // Columns of another module: its const is followed (done is selected), and the functions an item of another module's
-// list may hold (`cell`) are not, which NOGQL1055 says.
+// list may hold (`cell`) are not, which TACTIQL1055 says.
 export function TableImported() {
   const todos = startQuery().todos({ limit: 2 });
   const table = useReactTable({ data: [...todos], columns: todoColumns, getCoreRowModel: getCoreRowModel() });

@@ -320,7 +320,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await settle();
     expect(sent(log)).toEqual(['mutation setStatus (call)', `query UnlistedQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
-    // No rule of nogql's decided: the cache asked it by the types it can hold.
+    // No rule of tactiql's decided: the cache asked it by the types it can hold.
     expect(queried(log)!.cause?.rule).toBe('it can hold Customer, Member, Ticket');
   });
 
@@ -334,7 +334,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await settle();
     expect(sent(log)).toEqual(['mutation markRead (call)']);
     expect(mutationOf(log).skipped).toBeUndefined();
-    expect(warn.mock.calls.map(([message]) => String(message))).toEqual([expect.stringMatching(/^nogql: markRead\(\) returns no object \(MarkRead\)/)]);
+    expect(warn.mock.calls.map(([message]) => String(message))).toEqual([expect.stringMatching(/^tactiql: markRead\(\) returns no object \(MarkRead\)/)]);
   });
 
   it("shows the server's values where an optimistic value said otherwise", async () => {
@@ -925,7 +925,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     const log = start(server.client(graphcache()), h(Comments, { key: 'c', id: 't1' }), h(Ticket, { key: 'a', artifact: ticketQuery, id: 't2', label: 'other' }));
     await shown('comments: t1 OPEN first;other: t2 Login OPEN Grace;');
     log.clear();
-    // The insert's list is asked by nogql itself, as before; nothing by type.
+    // The insert's list is asked by tactiql itself, as before; nothing by type.
     await seen.mutate(addCommentToTicket, 'addCommentToTicket', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
     await until(() => expect(text()).toBe('comments: t1 OPEN first/second;other: t2 Login OPEN Grace;'));
     await settle();

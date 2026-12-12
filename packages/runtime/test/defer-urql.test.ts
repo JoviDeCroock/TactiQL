@@ -1,5 +1,5 @@
 /**
- * What urql (6.0.4) does with a response in parts, with no nogql in between: pinned, so that
+ * What urql (6.0.4) does with a response in parts, with no tactiql in between: pinned, so that
  * a change upstream shows here first. graphql-js 17.1 behind a multipart `Response`.
  */
 import { gql, type OperationResult } from '@urql/core';

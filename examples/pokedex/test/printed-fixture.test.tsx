@@ -1,9 +1,9 @@
 /**
- * What `nogql print --fixture PokemonGrid` prints, pasted unchanged between the two markers
+ * What `tactiql print --fixture PokemonGrid` prints, pasted unchanged between the two markers
  * (packages/cli's examples test checks it is what the command prints now), rendered as its
  * first line says: the screen shows the fixture's rows, and "More" loads the page after them, which ends the feed.
  */
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';
@@ -17,7 +17,7 @@ async function until(done: () => boolean) {
   expect(done()).toBe(true);
 }
 
-// $ nogql print --fixture PokemonGrid
+// $ tactiql print --fixture PokemonGrid
 // PokemonGrid in src/PokemonGrid.tsx starts usePokedexPagesQuery: <Provider value={mockClient(fixture)}><PokemonGrid search={'search'} type={'type'} team={[]} onOpen={() => {}} onToggleTeam={() => {}} /></Provider>, or connect(mockClient(fixture)) where it gets its api
 // import { mockClient, type ClientFixture } from './graphql.testing';
 const fixture = {

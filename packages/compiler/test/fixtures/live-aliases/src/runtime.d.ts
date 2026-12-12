@@ -1,5 +1,5 @@
 // What the live fixtures need from the runtime the generated module imports (as in ../app, plus /signals).
-declare module '@nogql/runtime/react' {
+declare module '@tactiql/runtime/react' {
   export const startQuery: unknown;
   export const startPages: unknown;
   export const refetch: unknown;
@@ -101,12 +101,12 @@ declare module '@nogql/runtime/react' {
   }
 }
 
-declare module '@nogql/runtime/testing' {
+declare module '@tactiql/runtime/testing' {
   export function mock<T>(data: unknown): T;
   export function mockLive<T>(live: { readonly data: { readonly value: T | undefined } }, data: T | undefined): () => void;
 }
 
-declare module '@nogql/runtime/signals' {
+declare module '@tactiql/runtime/signals' {
   import type { ReadonlySignal } from '@preact/signals-core';
   export type { ReadonlySignal } from '@preact/signals-core';
   export const connect: unknown;

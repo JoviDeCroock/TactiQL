@@ -1,15 +1,15 @@
-# nogql agents server-components: pages of server components with live client parts
+# tactiql agents server-components: pages of server components with live client parts
 
-For React server components (Next.js's app router). Set `serverComponents: true` in `nogql.config.*`, and in
-Next.js wrap `next.config.*` in `withNogql()`. Preact has no server components and no `<Hydrate>`.
+For React server components (Next.js's app router). Set `serverComponents: true` in `tactiql.config.*`, and in
+Next.js wrap `next.config.*` in `withTactiql()`. Preact has no server components and no `<Hydrate>`.
 
 ## The rules, in the order a page is built
 
 1. **A definition** is the query both sides run: `defineQuery((query, id: string) => query.todo({ id }))`, a
-   module-level `const` with an inline callback and one argument (NOGQL1090 to NOGQL1095). Its document holds
+   module-level `const` with an inline callback and one argument (TACTIQL1090 to TACTIQL1095). Its document holds
    what every reader reads, on the server and in client components.
 2. **One api per request**: `cache(() => connect({ url, fetchOptions, session }))`; at a module's top level one cache
-   serves every request (NOGQL1186, `nogql check --fix` wraps it). `fetchOptions`, `fetch`, `exchanges` stay on the server.
+   serves every request (TACTIQL1186, `tactiql check --fix` wraps it). `fetchOptions`, `fetch`, `exchanges` stay on the server.
    `session` (signed-in apps): the session's random id, never the token, also in its browser client's `connect({ url,
    session })`; without it what arrives after a sign-in or sign-out cannot say whose it is, and is asked again.
 3. **A server component awaits the definition**: `await getApi().fetch(definition, arg)`, and passes the data
@@ -24,12 +24,12 @@ Next.js wrap `next.config.*` in `withNogql()`. Preact has no server components a
    page and streams it in the HTML, so the browser does not ask again. A feed is no definition. A list that
    belongs to a definition's object (`startPages(todo, ...)`) has its first page in the definition's query.
 7. **A mutation** from a client component: `startMutation()` with `useAction()` and `optimistic`
-   (`nogql agents mutations`). From a server action: `await getApi().mutation.toggleTodo({ id })`, then
+   (`tactiql agents mutations`). From a server action: `await getApi().mutation.toggleTodo({ id })`, then
    `revalidatePath()`, and return the changed object; the client component that called it hands the result to
    the tab's readers with `api.accept(result)` (`{ refetch: ['Todo'] }` also refetches what holds that type).
 8. **What is an error**: a hook (`startQuery()`, `startMutation()`, ...) in a function the server runs: a route's
    export, a server action, or what a server component calls or renders without a `'use client'` module on
-   the way (NOGQL1185: put `'use client'` at the top of the module that calls the hook). A `QueryBoundary` in a
+   the way (TACTIQL1185: put `'use client'` at the top of the module that calls the hook). A `QueryBoundary` in a
    server component takes a node as `fallback`, never a function.
 
 ## A page
@@ -48,7 +48,7 @@ import { defineQuery } from './graphql';
 export const todo = defineQuery((query, id: string) => query.todo({ id }));
 
 // src/app/todos/[id]/page.tsx
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { QueryBoundary } from '../../../graphql';
 import { todo } from '../../../queries';
@@ -121,9 +121,9 @@ query queries_todoQuery($id: ID!) {
 fragment Author_todo on Todo { author { id name } id }
 ```
 
-`nogql print queries_todoQuery` shows the readers merged into the definition (`# merges ... from Status`).
+`tactiql print queries_todoQuery` shows the readers merged into the definition (`# merges ... from Status`).
 
 ## Signed-in pages
 
 The api above has no visitor. Cookies, a per-member api, the server's own token for public pages,
-prerendering and `'use cache'`: `nogql agents auth`. A part that may come later than the rest: `nogql agents later-parts`.
+prerendering and `'use cache'`: `tactiql agents auth`. A part that may come later than the rest: `tactiql agents later-parts`.

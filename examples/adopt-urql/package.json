@@ -1,17 +1,17 @@
 {
-  "name": "nogql-example-adopt-urql",
+  "name": "tactiql-example-adopt-urql",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "codegen": "nogql codegen",
-    "check": "nogql check",
+    "codegen": "tactiql codegen",
+    "check": "tactiql check",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@nogql/runtime": "workspace:*",
+    "@tactiql/runtime": "workspace:*",
     "@urql/core": "^6.0.4",
     "@urql/exchange-graphcache": "^9.0.3",
     "graphql": "^17.1.0",
@@ -20,9 +20,9 @@
     "urql": "^5.0.5"
   },
   "devDependencies": {
-    "@nogql/cli": "workspace:*",
-    "@nogql/compiler": "workspace:*",
-    "@nogql/vite-plugin": "workspace:*",
+    "@tactiql/cli": "workspace:*",
+    "@tactiql/compiler": "workspace:*",
+    "@tactiql/vite-plugin": "workspace:*",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.1",

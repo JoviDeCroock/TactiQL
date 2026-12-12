@@ -62,14 +62,14 @@ const rows: Row[] = [];
 for (const features of values.features.split(',').map(Number)) {
   for (const backend of values.backend.split(',') as BackendName[]) {
     // Bundlers name modules by their real path (macOS's temporary directory is behind a link).
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-dev-bench-')));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-dev-bench-')));
     try {
       generate(root, features);
       for (const mode of values.modes.split(',') as Mode[]) {
         const snapshot = mode !== 'off';
         const samples = new Map<string, { save: number[]; snap: number[]; recompiled: number; wrote: boolean }>();
         for (let run = 0; run < runs; run++) {
-          rmSync(join(root, 'nogql.operations.graphql'), { force: true });
+          rmSync(join(root, 'tactiql.operations.graphql'), { force: true });
           const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, snapshot } });
           await session.start(root, { serve: true, production: false });
           try {

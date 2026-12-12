@@ -6,26 +6,26 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BuildSession } from '@nogql/compiler';
+import { BuildSession } from '@tactiql/compiler';
 import { build, createServer, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogql from '../src/index.ts';
+import tactiql from '../src/index.ts';
 import { viteWatch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Inside the package, so the project resolves the runtime.
 const scratch = join(here, '.scratch', `snapshot-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-const SNAPSHOT = 'nogql.operations.graphql';
+const SNAPSHOT = 'tactiql.operations.graphql';
 
 /** The Vitest fixture, with the snapshot asked for in its config. */
 function project(name: string): string {
   const root = join(scratch, name);
   mkdirSync(scratch, { recursive: true });
   cpSync(join(here, 'vitest-fixture'), root, { recursive: true });
-  const config = join(root, 'nogql.config.ts');
-  writeFileSync(config, readFileSync(config, 'utf8').replace("runtime: '@nogql/runtime',", "runtime: '@nogql/runtime',\n  snapshot: true,"));
+  const config = join(root, 'tactiql.config.ts');
+  writeFileSync(config, readFileSync(config, 'utf8').replace("runtime: '@tactiql/runtime',", "runtime: '@tactiql/runtime',\n  snapshot: true,"));
   return root;
 }
 
@@ -52,7 +52,7 @@ function serve(root: string): Promise<ViteDevServer> {
     configFile: false,
     logLevel: 'silent',
     appType: 'custom',
-    plugins: [nogql()],
+    plugins: [tactiql()],
     server: { middlewareMode: true, ws: false, watch: viteWatch },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
@@ -110,8 +110,8 @@ describe('the operations snapshot in development', { timeout: compileLimit(1) },
       root,
       configFile: false,
       logLevel: 'silent',
-      plugins: [nogql()],
-      build: { write: false, lib: { entry: join(root, 'src', 'queries.ts'), formats: ['es'] }, rollupOptions: { external: [/^@nogql\//, /^@urql\//] } },
+      plugins: [tactiql()],
+      build: { write: false, lib: { entry: join(root, 'src', 'queries.ts'), formats: ['es'] }, rollupOptions: { external: [/^@tactiql\//, /^@urql\//] } },
     });
     expect(existsSync(join(root, SNAPSHOT))).toBe(false);
   });

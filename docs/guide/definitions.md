@@ -43,7 +43,7 @@ query queries_todoQuery($id: ID!) {
 
 - The definition is one operation, named after the binding. What every reader reads is
   in it, wherever they are: a component that renders `startQuery(todo, id)`, a hook that
-  returns it, `await api.fetch(todo, id)`, an `api.watch()` listener. `nogql print` lists
+  returns it, `await api.fetch(todo, id)`, an `api.watch()` listener. `tactiql print` lists
   them (`merges TodoPage_todo ... what it reads from the definition todo`), and a fragment
   spread on the data is included as usual.
 - The callback may read only the query root, its argument, module constants (and members
@@ -58,10 +58,10 @@ query queries_todoQuery($id: ID!) {
   key. It returns what it reads: a field, a scalar, or several in an object, a tuple or
   `todos.map((todo) => ({ todo }))`, and readers' reads of them are in the operation.
 - `connect(client)` returns the same object for the same client: in a component,
-  `connect(useClient())` with urql's `useClient`. With `runtime: '@nogql/runtime'` in the
+  `connect(useClient())` with urql's `useClient`. With `runtime: '@tactiql/runtime'` in the
   config the generated module has definitions and `connect` without the hooks, for a
   Worker or a server (see `examples/worker`). With `/react` or `/preact`, compiled code
-  imports `connect` from `@nogql/runtime` itself, so a module of definitions, or one that
+  imports `connect` from `@tactiql/runtime` itself, so a module of definitions, or one that
   only runs them, loads no view library where it is imported.
 - A definition whose root reads are all excluded for an argument
   (`(query, signedIn: boolean) => (signedIn ? query.viewer : null)` with `false`) sends
@@ -71,7 +71,7 @@ query queries_todoQuery($id: ID!) {
   listener with that alone: no loading state before it.
 - Call the methods on the object: `api.fetch(todo, id)`. A method taken off it
   (`const { fetch } = api`, `const fetch = api['fetch']`, `api.watch` passed as a value) is
-  an error (NOGQL1120): the compiler finds a definition's readers by those calls.
+  an error (TACTIQL1120): the compiler finds a definition's readers by those calls.
   `api['fetch'](todo, id)`, called where it is written, is the same call.
 
 | `api.` | |
@@ -132,16 +132,16 @@ export async function firstAdded(client: Client): Promise<string> {
   render of the same definition with another argument within 5 seconds of a preload
   nothing used warns that it sends a second request: compute the argument once, from the
   route, for both.
-- Data handed whole to `JSON.stringify` or `Response.json` is an error (NOGQL1351): they
+- Data handed whole to `JSON.stringify` or `Response.json` is an error (TACTIQL1351): they
   read every field the object has, and the query has only the fields code reads by name.
   Name the fields: `JSON.stringify(todos.map((t) => ({ id: t.id, text: t.text })))`. Data
   handed to another place that takes anything (`postMessage`, `console.log`) is read there
   at runtime, where the compiler cannot see it: only the fields code reads are fetched.
-  When nothing reads a field of it, that is a warning (NOGQL1096): send the fields you mean.
+  When nothing reads a field of it, that is a warning (TACTIQL1096): send the fields you mean.
 - Costs: every preload, fetch and render of a definition fetches what all its readers
   read. A script that reads every comment of a todo makes each `TodoPage` fetch them too:
   when readers want very different fields, give them separate definitions. Two definitions
-  of the same query are a warning (NOGQL1094), only where running one in place of the other
+  of the same query are a warning (TACTIQL1094), only where running one in place of the other
   sends the same request and fetches what both readers read: arguments computed alike
   from the same constants (`size` declared in two modules is two values), readers
   that pass one fragment the same arguments, and readers of one that read nothing the
@@ -185,23 +185,23 @@ fragment Details_todo on Todo { id text }
 
 - The object is asked the way later pages of `startPages(board, ...)` are: `node(id:)` when the
   type implements Node, else the Query field the config's `refetch` names for it (`refetch: {
-  Board: 'board' }`). A type with neither is NOGQL1348, with the config line when a Query field
-  fits; a type with no key at all is NOGQL1348 too: read it from the object itself. A union whose
+  Board: 'board' }`). A type with neither is TACTIQL1348, with the config line when a Query field
+  fits; a type with no key at all is TACTIQL1348 too: read it from the object itself. A union whose
   every member has the key and implements Node is asked by `node(id:)` with a fragment per member
   (`startQuery(item)`, `item: SearchResult`); a union with a member that cannot be asked so is
-  NOGQL1348, naming that member.
+  TACTIQL1348, naming that member.
 - One request per object shown: two components mounted with the same object share it. Behind a
   guard (`{todo.done && <Details todo={todo} />}`, even on query data) a row asks only when it
-  shows the part: this is the way to fetch a part only where it is shown. In every row of a list with no guard it is a request per row: `nogql check`
-  notes it (NOGQL1349, on the element that renders the component, also when a hook of it does the
+  shows the part: this is the way to fetch a part only where it is shown. In every row of a list with no guard it is a request per row: `tactiql check`
+  notes it (TACTIQL1349, on the element that renders the component, also when a hook of it does the
   read, and for a definition's list rendered where `api.fetch(definition)` gives it, as a server
-  component's rows), and the operations snapshot and `nogql diff` say it on the operation (`# asked once per
+  component's rows), and the operations snapshot and `tactiql diff` say it on the operation (`# asked once per
   item of todos that renders Details`; `asked 2 times (todo, todo.parent) per item of todos` when
   a row hands it two different objects). Reading `todo` itself asks it with the list, in one
   request. Under a server component's list the rows' requests are the HTML pass's, and the
   browser's again after a soft navigation: a navigation's payload holds only what server
   components asked, and no HTML pass runs for it.
-- `startQuery(todo)` is a hook: in a callback of a list it is NOGQL1348; render each item with a
+- `startQuery(todo)` is a hook: in a callback of a list it is TACTIQL1348; render each item with a
   component of its own. A hook of the project may call it. `startQuery(todo, { requestPolicy })`
   takes the options of any query, and `refetch(more)`, `errorsOf(more)` and `isStale(more)` are
   those of the component's own query. The object may come from either side of `??` or `?:`,
@@ -220,18 +220,18 @@ fragment Details_todo on Todo { id text }
   result is a todo it has not seen, and it drops every other todo it holds. A todo the list
   showed only while the insert was on its way counts as not seen too (an upstream hole), so the
   new row asks once more as well. An updater for the mutation, even an empty one
-  (`updates: { Mutation: { addTodo: () => {} } }`), keeps them all; nogql's own refetch rule still
+  (`updates: { Mutation: { addTodo: () => {} } }`), keeps them all; tactiql's own refetch rule still
   asks the list. urql's document cache asks nothing more.
 - In Next.js, rows that a server component's list hands to a client component calling
   `startQuery(todo)` are asked by the HTML pass, one request per row, all at once. The browser
   hydrates them without a request; after a soft navigation it asks once per row, since the
   navigation's payload has the list but not what the HTML pass asked. Reading `todo` itself in
   the row fetches it with the list (see `examples/next`).
-- More, for coding agents: `nogql agents again`.
+- More, for coding agents: `tactiql agents again`.
 
 ## Queries as signals
 
-With `signals: true` in the config (`nogql init` sets it when `@preact/signals`,
+With `signals: true` in the config (`tactiql init` sets it when `@preact/signals`,
 `@preact/signals-react` or `@preact/signals-core` is installed), `connect(client)` also has
 `live(definition, arg?, options?)`: a definition's result as read-only signals of
 `@preact/signals-core` that any module can read. Nothing is sent until something reads them.
@@ -277,7 +277,7 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   definition runs with the new value, `data` is `undefined` and `loading` `true` until it is
   in, or with `{ keepPrevious: true }` the previous data stays, with `isStale(data)` true. An
   answer for an earlier value is dropped. Pass the signal itself, not `selectedId.value`
-  (read once, when the module loads: NOGQL1146); derive one with `computed(() => ...)`. A
+  (read once, when the module loads: TACTIQL1146); derive one with `computed(() => ...)`. A
   definition whose reads are all excluded for an argument sends nothing and is not loading:
   `data` is what its callback returns on the empty root, with that argument (another such
   argument gives what the callback returns for it).
@@ -290,7 +290,7 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   `loading` true and `isStale(current)` true; a field only the new variables select reads
   `undefined` until the answer is in, so read it with `?.` (or check `isStale`).
 - A condition on the live query's own `loading`, `error` or `data` selects the field
-  whatever it says. A field argument computed from its own data is an error (NOGQL1149):
+  whatever it says. A field argument computed from its own data is an error (TACTIQL1149):
   a query cannot depend on its own result. Make a second definition that follows the first,
   `api.live(comments, computed(() => current.data.value?.tags.length))`.
 - A value that is not a signal (a property of a module-level object, `config.locale`) is
@@ -328,10 +328,10 @@ query queries_todoQuery($id: ID!) { todo_ddac779b: todo(id: $id) { author { id n
   handed to a component as the data (`current.data.value`) or its signal (`current.data`,
   typed `ReadonlySignal<Todo | null | undefined>` when the definition's field is nullable),
   and given as the value of a context of the project. It must be a module-level `const`
-  (NOGQL1145): with a client per request (a server), run the definition there instead
+  (TACTIQL1145): with a client per request (a server), run the definition there instead
   (`api.fetch()`, `startQuery()`). Where it goes out of sight (an object, a `let`, a class
   field, a package's function, a computed key) it is an error that names the hop
-  (NOGQL1148): hand on only what is needed,
+  (TACTIQL1148): hand on only what is needed,
   `computed(() => ({ name: current.data.value?.author.name }))`.
 - React components need `@preact/signals-react` to re-render on a signal they read: its
   Babel transform, or `useSignals()` at the top of the component. A server render does not
@@ -390,7 +390,7 @@ export function TodoPages() {
   watches starts nothing. A new argument, client or variable starts again at page one;
   with `{ keepPrevious: true }` the previous pages stay meanwhile, with `isStale(shown)` true.
 - The compiler follows `shown.pages.value` as it follows a live query's `data.value`, under
-  the same rules and errors (NOGQL1145 to NOGQL1148). `mockLive(shown, [page])` puts pages
+  the same rules and errors (TACTIQL1145 to TACTIQL1148). `mockLive(shown, [page])` puts pages
   in it for a test.
 
 ### Sign-in and sign-out: `connect(signal)`
@@ -420,7 +420,7 @@ export const viewer = defineQuery((query) => query.viewer);
 export const me = api.live(viewer);
 
 // src/App.tsx
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { me, session } from './session';
 
 function Profile() {
@@ -453,7 +453,7 @@ export function App() {
 - `api.client` is the client now, or `null`. The request log says `client` for the first
   request of the new one ([Why did it fetch?](testing.md#why-did-it-fetch)).
 - `connect(session.value)` at the top of a module holds the client of that moment for good
-  (NOGQL1245). In development, a component that starts a query on another client of the
+  (TACTIQL1245). In development, a component that starts a query on another client of the
   same endpoint than the signal's value warns once; two `connect(signal)`s for two
   endpoints do not.
 - A token refreshed for the same account is not a new client: a new client is a new
@@ -464,7 +464,7 @@ export function App() {
   A request the API refused with 401 is sent again with the new token, and the data on
   screen and in the cache stays.
 - A server does not use this: a module the server runs makes a client per request
-  (NOGQL1186), and `<Hydrate>` hands what it fetched to the browser's session. That is
+  (TACTIQL1186), and `<Hydrate>` hands what it fetched to the browser's session. That is
   why the session's clients are made by `connect(options)`: it adds what `<Hydrate>`
   restores through to the client's exchanges, which a urql `new Client` fixes when it is
   made (under `<Hydrate>` one throws, naming this fix). Give them `{ session }` to have

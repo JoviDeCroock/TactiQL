@@ -1,12 +1,12 @@
 /**
  * Screens on the fixture client, no server: "Mark all done" (a typed patch of many objects and
  * of the open count no todo carries, shown at once), a toggle (a value between two literals), and the feed of every todo, which
- * polls, and adds and removes in itself at once. The fixture began as `nogql print --fixture TodoList` (and AllTodos), trimmed by hand;
+ * polls, and adds and removes in itself at once. The fixture began as `tactiql print --fixture TodoList` (and AllTodos), trimmed by hand;
  * its fields are functions over one list of todos, so a mutation changes what a refetch reads.
  * requestLog(client) says what each step sends and why.
  */
-import { Provider } from '@nogql/runtime/react';
-import { lineOf, networkError, requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { lineOf, networkError, requestLog } from '@tactiql/runtime/testing';
 import { act, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
