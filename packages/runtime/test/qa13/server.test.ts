@@ -296,6 +296,54 @@ describe('a server that streams', () => {
       });
     });
 
+    // urql gives a reader the request already on its way for the same query and variables: a
+    // request of another response may read the one this response's render sent.
+    it('an api made once, two responses reading the same query: the first ends while the second still waits, and the second gets its data from the one request', async () => {
+      const upstream = createDeferServer();
+      const part = gate();
+      upstream.hold = () => part.promise;
+      const a = new AbortController();
+      const b = new AbortController();
+      let current = a;
+      const { client } = apiOf(upstream.fetch, { stream: true, signal: () => current.signal });
+      const document = todoPage.document!;
+      await asServer(async () => {
+        const first: OperationResult[] = [];
+        pipe(client.query(document, { id: 't1' }), subscribe((result) => void first.push(result)));
+        await until(() => expect(first.map((result) => result.hasNext)).toEqual([true]));
+        current = b;
+        const second = pipe(client.query(document, { id: 't1' }), filter((result) => !result.hasNext), take(1), toPromise);
+        a.abort();
+        part.release();
+        const answer = await second;
+        expect({ requests: upstream.requests.length, aborted: upstream.aborted, comments: (answer.data as { todo: Todo }).todo.comments.length > 0 }).toEqual({ requests: 1, aborted: [], comments: true });
+        b.abort();
+      });
+    });
+
+    it('an api made once, two responses reading the same query: both end before the part, and the one request is aborted', async () => {
+      const upstream = createDeferServer();
+      upstream.hold = () => new Promise(() => {});
+      const a = new AbortController();
+      const b = new AbortController();
+      let current = a;
+      const { client } = apiOf(upstream.fetch, { stream: true, signal: () => current.signal });
+      const document = todoPage.document!;
+      await asServer(async () => {
+        const results: OperationResult[] = [];
+        pipe(client.query(document, { id: 't1' }), subscribe((result) => void results.push(result)));
+        await until(() => expect(results.map((result) => result.hasNext)).toEqual([true]));
+        current = b;
+        let ended = false;
+        pipe(client.query(document, { id: 't1' }), onEnd(() => (ended = true)), subscribe(() => {}));
+        a.abort();
+        // The second still reads it: nothing is aborted until its response ends too.
+        expect(upstream.aborted).toEqual([]);
+        b.abort();
+        await until(() => expect({ ended, requests: upstream.requests.length, aborted: upstream.aborted }).toEqual({ ended: true, requests: 1, aborted: [0] }));
+      });
+    });
+
     it('an api made once at module level, its signal a function of the request: after one request is aborted, the client holds nothing of it, and the next request asks again', async () => {
       const upstream = createDeferServer();
       upstream.hold = (request) => (request === 0 ? new Promise(() => {}) : undefined);
