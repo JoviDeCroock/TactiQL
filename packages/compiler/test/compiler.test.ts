@@ -1476,7 +1476,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "10:58 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
           "11:40 NOGQL1072: pin() is a Node, which can be Comment or Todo or User: write which one this object is, { __typename: 'Comment', ... }, so the runtime knows which objects to change.",
           "12:54 NOGQL1072: "TodoEdge" is not a type pin() can be; it can be Comment, Todo, User.",
-          "13:64 NOGQL1073: "comments" takes arguments, so its value depends on them and cannot be set optimistically. Leave it out: it shows the new value when the mutation returns.",
+          "13:64 NOGQL1073: "comments" takes arguments and returns Comment, which has key fields: the Comment each set of arguments returns is another object, which an optimistic value cannot pick. Write the Comment itself where the result returns it, { id: …, ... }, or leave "comments" out: it shows the new value when the mutation returns. (A field with arguments that returns a scalar or an object without key fields can be written: comments: value, or comments: (args) => value for each set of arguments.)",
           "14:52 NOGQL1074: addTodos() returns a list ([Todo!]!); an optimistic value changes objects that are on screen, found by their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns (insert: and remove: next to optimistic change lists while it runs).",
           "15:78 NOGQL1074: "todos" is a list of Todo, written here with objects that are not the list's own. To remove or reorder objects already in it, write it from the list itself, like user.todos.filter((todo) => ...) or [...user.todos].sort(...): each query then shows the list from its own objects. To add an object, insert it next to optimistic: insert: { into: user.todos, value: { id: temporaryId(), ... } }. Or leave it out: the list shows what the mutation returns. (A list of scalars can be written: it is replaced whole.)",
           "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "1", so the compiler sees which type each is and which fields it writes.",
@@ -5201,7 +5201,7 @@ describe('schema module', () => {
     `);
   });
 
-  it('types optimistic values per mutation: key fields required, the rest optional, scalar lists but no lists of objects or arguments', () => {
+  it('types optimistic values per mutation: key fields required, the rest optional, scalar lists, a field with arguments as a value or a function of them, but no lists of objects with key fields', () => {
     const code = generateSchemaModule(
       SchemaModel.fromSDL(`
         type Query { hello: String }
@@ -5228,7 +5228,7 @@ describe('schema module', () => {
       type $Patch = $OptimisticPatch | { readonly __typename: 'Query'; readonly hello?: string | null };
       /** What \`optimistic\` takes per object: its key fields, and the fields to show while the mutation runs. */
       type $OptimisticUser = { readonly __typename?: 'User'; readonly key: string; readonly id?: string; readonly name?: string | null };
-      type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly key: string; readonly id?: string; readonly text?: string; readonly tags?: readonly string[]; readonly owner?: $OptimisticUser | null };
+      type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly key: string; readonly id?: string; readonly text?: string; readonly tags?: readonly string[]; readonly owner?: $OptimisticUser | null; readonly comments?: readonly string[] | ((args: { first?: number | null }) => readonly string[]) };
       type $OptimisticNode = ($OptimisticTodo & { readonly __typename: 'Todo' }) | ($OptimisticUser & { readonly __typename: 'User' });
 
       "
