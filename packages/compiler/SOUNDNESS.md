@@ -162,6 +162,18 @@ NOGQL1013 at that value, naming the member that holds it. Another module's list 
 hold functions that take the data is also NOGQL1055 (`registryHandedOut`): the keys in it are
 followed, the functions are not.
 
+A function in such a value, at a position its declared type calls with `T` (`accessorFn: (row:
+TData) => TValue`), reads the data's items: each path it reads of its parameter is selected, and a
+use of the parameter whole (handed on, a key computed) is NOGQL1001 with plain rows. A function
+handed to the call itself is a callback, followed as any. A string where the declared type takes
+any `string` (lodash's `map(todos, 'author.name')`) names a field path when its first segment is a
+field of the data. Columns the code makes beside the data (literals, functions, a const of this
+module, `useMemo` of them, a library call given none of the project's functions: `helper.accessor
+('text')`) hold no data, so they are not data handed on (`madeColumns`). A library call given a
+function (`helper.accessor((todo) => ...)`) is not one: the function is called where the column
+meets the table, and the handoff stays what its NOGQL1001 points at. Fixtures:
+`soundness/src/soundness/libraryColumnsMade.tsx`, `libraryColumnsMadeErrors.tsx`.
+
 Quiet where the declared type says "anything" but the code only compares, keeps, converts or prints
 the reference (`QUIET_ANY_CALLEES` in `analyze.ts`, an explicit list of the language's built-ins;
 there is no list for third-party libraries):
@@ -402,6 +414,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `libraryKeys` | 3 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`) |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
 | `libraryColumn` | 1 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
+| `madeColumns` | 1 | path |  |
 | `addedMemberOwner` | 3 | path | whether a member is declared only by signatures of the project's interfaces, and whether the type it is read on is the library's with an interface of the project merged in (paths and kinds) |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |

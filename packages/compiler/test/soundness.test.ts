@@ -3099,6 +3099,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('libraryQuiet.ts').diagnostics).toEqual([]);
   });
 
+  it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
+    // Was (9787e5e3, on TanStack Table and lodash in an app on GitHub's schema): an `accessorFn` in a const or written in
+    // the call, and `map(todos, 'author.name')`, selected nothing and said nothing; columns made in `useMemo` or by a
+    // helper's calls were NOGQL1001 at `columns`.
+    const docs = documents('libraryColumnsMade.tsx');
+    const fields = (name: string) => new Set(docs[`libraryColumnsMade_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
+    expect(errors('libraryColumnsMade.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('libraryColumnsMade.tsx').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]))).toEqual({
+      FnColumn: ['done'], InlineFnColumn: ['author', 'name'], MemoColumns: ['done', 'text'], HelperKeys: ['done', 'text'], MappedPath: ['author', 'name'],
+    });
+    // A column's function that hands the row on whole: NOGQL1001 at the row, with plain rows.
+    expect(errors('libraryColumnsMadeErrors.tsx')).toEqual(['8:85 NOGQL1001']);
+    const handedOn = compile('libraryColumnsMadeErrors.tsx').diagnostics[0]!;
+    expect(handedOn.message).toContain('"todo" is an item of "todos" that "useReactTable" calls');
+    expect(handedOn.recipe).toBe('plain-rows');
+  });
+
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
     // Was (88e34511): BracketGetter, ConstantKeyGetter, ObjectSpreadGetter, DestructureGetter, RestGetter,
     // AssignedPatternGetter and ShadowedUndefined compiled, `1n / divisor` hoisted past the getter (or the `valueOf` that
