@@ -86,11 +86,13 @@ export {
   renderSnapshot,
   SNAPSHOT_HEADER,
   snapshotDiagnostic,
+  namesakesIn,
   renamedNote,
+  renameNote,
   snapshotFile,
   snapshotOf,
   snapshotState,
   writeSnapshot,
 } from './snapshot.ts';
-export type { Change, ChangeKind, DiffBase, OperationDiff, Snapshot, SnapshotState, SnapshotDiff, SnapshotField, SnapshotOperation } from './snapshot.ts';
+export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, Snapshot, SnapshotState, SnapshotDiff, SnapshotField, SnapshotOperation } from './snapshot.ts';
 export type { RefetchOption } from './optimistic.ts';

@@ -66,6 +66,7 @@ import {
   type ResolvedConfig,
   type WhyResult,
   snapshotDiagnostic,
+  namesakesIn,
   renamedNote,
   snapshotFile,
   snapshotState,
@@ -736,7 +737,7 @@ async function codegenSnapshot(context: Context, configFile: string | undefined,
       const state = snapshotState(compiler, result.operations, true)!;
       const stale = state.current !== state.text;
       // Operations renamed since the file was written: said where the file is, in CI too.
-      const renamed = stale && state.current !== undefined ? renamedNote(state) : '';
+      const renamed = stale && state.current !== undefined ? renamedNote(state, namesakesIn(compiler)) : '';
       return { file, stale, written: !check && writeSnapshot(state), ...(renamed ? { renamed } : {}) };
     }, schema);
   } catch (error) {
@@ -883,7 +884,7 @@ async function run(
         if (!files) {
           const errors = diagnostics.some((diagnostic) => diagnostic.severity === 'error');
           const state = errors ? undefined : snapshotState(compiler, result.operations);
-          const stale = state && snapshotDiagnostic(compiler.config, state, (file) => context.display(file));
+          const stale = state && snapshotDiagnostic(compiler.config, state, (file) => context.display(file), namesakesIn(compiler));
           if (stale) diagnostics = [...diagnostics, stale];
           const asked = compiler.config.snapshot;
           if (asked && !asked.explicit && !snapshotFile(compiler.config)) {

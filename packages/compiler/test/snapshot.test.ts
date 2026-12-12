@@ -20,6 +20,7 @@ import {
   formatDiffMarkdown,
   LIST_ITEM_COST,
   parseSnapshot,
+  renameNote,
   renderSnapshot,
   resolveConfig,
   writeSchemaModule,
@@ -29,6 +30,7 @@ import {
   type ChangeKind,
   type DiffBase,
   type Snapshot,
+  type SnapshotDiff,
 } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -432,6 +434,96 @@ export function Details({ todo }: { todo: Todo | undefined }) {
       "pages_PageQuery   src/pages/Page.tsx:4\n  renamed: was PageQuery; its module's name took a directory, since src/admin/Page.tsx has the same file name\n  persisted id",
     );
     expect(formatDiff(diff, BASE).split('\n')[0]).toMatch(/1 new request, 1 operation renamed\.$/);
+    project({});
+  });
+
+  it('says which <Later> parts, retry operations and persisted ids changed with a module that took a directory, and which module and namesake caused it', () => {
+    // A query in Story.tsx renders Live (later/Live.tsx), whose <Later> holds Comments; Feed spreads the fragment of Item (parts/Item.tsx).
+    const parts = {
+      'Story.tsx': `import { startQuery } from './graphql';
+import { Live } from './later/Live';
+
+export function Story({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return todo ? <Live todo={todo} /> : null;
+}
+`,
+      'later/Live.tsx': `import { Later, type Todo } from '../graphql';
+
+function Comments({ todo }: { todo: Todo }) {
+  return <ul>{todo.comments({ first: 2 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+export function Live({ todo }: { todo: Todo }) {
+  return <article><h1>{todo.text}</h1><Later pending="…"><Comments todo={todo} /></Later></article>;
+}
+`,
+      'parts/Item.tsx': `import type { Todo } from '../graphql';
+
+export function Item({ todo }: { todo: Todo }) {
+  return <b>{todo.done ? 'done' : 'open'}</b>;
+}
+`,
+      'Feed.tsx': `import { startQuery } from './graphql';
+import { Item } from './parts/Item';
+
+export function Feed() {
+  return <ul>{startQuery().todos({ limit: 5 }).map((todo) => <Item key={todo.id} todo={todo} />)}</ul>;
+}
+`,
+    };
+    const before = project(parts);
+    // live/Live.tsx and admin/Item.tsx come: later/Live.tsx and parts/Item.tsx take their directories.
+    const after = project({ ...parts, 'live/Live.tsx': 'export function Live() {\n  return null;\n}\n', 'admin/Item.tsx': 'export function Item() {\n  return null;\n}\n' });
+    const namesakes = (file: string) => ({ 'src/later/Live.tsx': ['src/live/Live.tsx'], 'src/parts/Item.tsx': ['src/admin/Item.tsx'] })[file] ?? [];
+    const diff = diffSnapshots(before, after, namesakes);
+    const ids = Object.fromEntries(diff.operations.map((operation) => [operation.name, operation.id!]));
+    // Both kept their names; what changed is in their documents: a part's label and its retry, a spread fragment's name.
+    expect(diff.operations.map(({ name, status, renamed, changes }) => ({ name, status, renamed, changes }))).toEqual([
+      { name: 'FeedQuery', status: 'renamed', renamed: { from: 'FeedQuery', through: [{ file: 'src/parts/Item.tsx', because: ['src/admin/Item.tsx'] }] }, changes: [] },
+      {
+        name: 'StoryQuery',
+        status: 'renamed',
+        renamed: {
+          from: 'StoryQuery',
+          parts: [{
+            from: 'Live_Comments',
+            to: 'later_Live_Comments',
+            retry: { from: 'Live_Comments_retry', to: 'later_Live_Comments_retry' },
+            file: 'src/later/Live.tsx',
+            because: ['src/live/Live.tsx'],
+          }],
+        },
+        changes: [],
+      },
+    ]);
+    expect(formatDiff(diff, BASE)).toBe(
+      'tactiql diff against origin/main (merge base 012345678): 2 operations renamed.\n\n' +
+        'FeedQuery   src/Feed.tsx:5\n' +
+        '  renamed: kept its name; the module of src/parts/Item.tsx, whose fragment it spreads, took a directory, since src/admin/Item.tsx has the same file name\n' +
+        `  persisted id  ${ids.FeedQuery!.before} → ${ids.FeedQuery!.after} (the names are in the document)\n\n` +
+        'StoryQuery   src/Story.tsx:5\n' +
+        '  renamed: <Later> Live_Comments is now later_Live_Comments, its retry Live_Comments_retry now later_Live_Comments_retry; ' +
+        'the module of src/later/Live.tsx took a directory, since src/live/Live.tsx has the same file name\n' +
+        `  persisted id  ${ids.StoryQuery!.before} → ${ids.StoryQuery!.after} (the names are in the document)\n`,
+    );
+    // What tactiql codegen --check, TACTIQL1340 and a build say: by module, with the file that caused it.
+    expect(renameNote(diff)).toBe(
+      "Renamed, because a module's name takes the directories that tell it apart from another module of its file name, and gives them back when that one goes. " +
+        `src/parts/Item.tsx, since src/admin/Item.tsx has the same file name: FeedQuery keeps its name, its persisted id ${ids.FeedQuery!.before} is now ${ids.FeedQuery!.after}. ` +
+        'src/later/Live.tsx, since src/live/Live.tsx has the same file name: <Later> Live_Comments is now later_Live_Comments, its retry Live_Comments_retry now later_Live_Comments_retry; ' +
+        `StoryQuery keeps its name, its persisted id ${ids.StoryQuery!.before} is now ${ids.StoryQuery!.after}. ` +
+        'The persisted ids changed with the names: a server that allows only known ids needs the new manifest.',
+    );
+    // Many at once: the first five, then how many more.
+    const many: SnapshotDiff = {
+      operations: Array.from({ length: 7 }, (_, index) => ({
+        name: `pages_Page${index}Query`, kind: 'query', at: `src/pages/Page${index}.tsx:4`, status: 'renamed' as const,
+        renamed: { from: `Page${index}Query` }, id: { before: 'aaaaaaaaaaaa', after: 'bbbbbbbbbbbb' }, changes: [],
+      })),
+    };
+    expect(renameNote(many)).toMatch(/: Page4Query is now pages_Page4Query\. And 2 more; "tactiql diff" lists them\. The persisted ids changed/);
+    expect(renameNote(many)).not.toContain('Page5Query');
     project({});
   });
 

@@ -197,7 +197,11 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
     generateBundle: {
       order: 'post',
       handler(output) {
-        if (!vite || vite.command !== 'build' || session.failed || !session.config.persisted) return;
+        if (!vite || vite.command !== 'build' || session.failed) return;
+        // Operations renamed since the committed snapshot: said once a build, as `tactiql codegen --check` says it.
+        const renamed = session.renameNote();
+        if (renamed) this.warn(renamed);
+        if (!session.config.persisted) return;
         const build = this.environment.config.build;
         const asset = session.manifestAsset([output.dir, build.copyPublicDir && vite.publicDir]);
         if (asset) this.emitFile({ type: 'asset', fileName: asset, source: session.manifest() });

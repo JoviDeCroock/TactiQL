@@ -2,7 +2,8 @@
  * The operations snapshot in watch mode, with the bundlers other than Vite: Rollup's watch
  * mode writes it after each build, webpack and Rspack in watch mode after each emit,
  * esbuild on a context's rebuilds; a file that would be the same is not written again, and
- * the write starts no build (no watcher loop). A one-off build writes none.
+ * the write starts no build (no watcher loop). A one-off build writes none, and says once
+ * which operations were renamed since the committed one.
  */
 import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { BuildSession } from '@tactiql/compiler';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
@@ -183,5 +185,38 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
     await bundle.generate({ format: 'esm' });
     await bundle.close();
     expect(snapshot(root)).toBeUndefined();
+  });
+});
+
+describe('a one-off build and the committed snapshot', { timeout: compileLimit(1) }, () => {
+  it('Rollup: says once which operations were renamed since the committed snapshot, as tactiql codegen --check says it', async () => {
+    const root = project('renamed');
+    // The snapshot as a dev server writes it.
+    const session = new BuildSession({ config, snapshot: true });
+    await session.start(root, { serve: true, production: false });
+    expect(session.writeSnapshot()).toBe(true);
+    session.close();
+    // Committed while another module named queries was beside src/queries.ts: its operations had the directory in front.
+    writeFileSync(join(root, SNAPSHOT), snapshot(root)!.replaceAll('# queries_', '# src_queries_'));
+    const warned: string[] = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation((message: unknown) => void warned.push(String(message)));
+    try {
+      const bundle = await rollup({
+        input: Object.fromEntries(entries.map((name) => [name, join(root, 'src', `${name}.ts`)])),
+        external,
+        plugins: [tactiqlRollup({ root, config }), typescript],
+      });
+      await bundle.generate({ dir: join(root, 'dist'), format: 'esm' });
+      await bundle.close();
+    } finally {
+      warn.mockRestore();
+    }
+    // One warning for the build, not one per module: what tactiql codegen --check would say.
+    expect(warned.filter((message) => message.includes('Renamed'))).toEqual([
+      'tactiql: tactiql.operations.graphql, the committed operations snapshot, is not what this build sends. ' +
+        "Renamed, because a module's name takes the directories that tell it apart from another module of its file name, and gives them back when that one goes. " +
+        'src/queries.ts: src_queries_viewerQuery is now queries_viewerQuery. ' +
+        'The persisted ids changed with the names: a server that allows only known ids needs the new manifest. Run "tactiql codegen" and commit it.',
+    ]);
   });
 });

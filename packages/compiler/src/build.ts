@@ -6,7 +6,19 @@ import { loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type Resol
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
-import { readSnapshot, renderSnapshot, snapshotFile, SnapshotTracker, writeSnapshot as writeSnapshotFile } from './snapshot.ts';
+import {
+  movedName,
+  namesakesIn,
+  parseSnapshot,
+  readSnapshot,
+  renamedNote,
+  renderSnapshot,
+  retryNameOf,
+  snapshotFile,
+  snapshotOf,
+  SnapshotTracker,
+  writeSnapshot as writeSnapshotFile,
+} from './snapshot.ts';
 
 /**
  * What bundler plugins share: `@tactiql/vite-plugin` and `@tactiql/unplugin` (esbuild,
@@ -162,6 +174,8 @@ export class BuildSession {
 
   /** A watch build (webpack's and Rollup's watch mode, an esbuild context's rebuilds): see `watching`. */
   private watchBuild = false;
+  /** Whether `renameNote` compared this build's names with the committed snapshot: once a session. */
+  private renamesCompared = false;
 
   constructor(options: BuildOptions = {}) {
     this.options = options;
@@ -546,6 +560,45 @@ export class BuildSession {
       writeFileSync(temporary, text);
       renameSync(temporary, file);
     }
+  }
+
+  /**
+   * What `tactiql codegen --check` says of operations renamed since the committed snapshot was
+   * written (see `renamedNote`), for the build tool to print as a warning: once a session, the
+   * first time it is asked once the build has its operations. Only when a name of this build is
+   * one of the snapshot's with directories added or taken away (an operation, or a `<Later>`
+   * part's retry operation); then the snapshot is made, as `tactiql codegen` would, to say what
+   * changed. Undefined without a committed snapshot: nothing to compare.
+   */
+  renameNote(): string | undefined {
+    const compiler = this.compiler;
+    if (this.renamesCompared || !compiler || this.failed) return undefined;
+    const file = snapshotFile(this.config);
+    const current = file && readSnapshot(file);
+    if (!file || current === undefined) return undefined;
+    this.renamesCompared = true;
+    let committed: Set<string>;
+    try {
+      committed = new Set(parseSnapshot(current).operations.flatMap((operation) => [
+        operation.name,
+        ...(operation.retries ?? []).flatMap((line) => retryNameOf(line) ?? []),
+      ]));
+    } catch {
+      return undefined;
+    }
+    const operations = [...this.operations.values()].flat();
+    for (const source of compiler.sourceFiles()) if (!this.operations.has(source)) operations.push(...compiler.operationsOf(source));
+    const names = new Set(operations.filter((operation) => !operation.test).flatMap((operation) => [
+      operation.name,
+      ...(operation.retries ?? []).flatMap((way) => (way.retry ? [way.retry.name] : [])),
+    ]));
+    const gone = [...committed].filter((name) => !names.has(name));
+    const came = [...names].filter((name) => !committed.has(name));
+    if (!gone.some((name) => came.some((other) => movedName(name, other)))) return undefined;
+    const checked = compiler.check();
+    if (checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined;
+    const note = renamedNote({ file, text: renderSnapshot(snapshotOf(compiler, checked.operations)), current }, namesakesIn(compiler));
+    return note && `tactiql: ${relative(this.config.root, file)}, the committed operations snapshot, is not what this build sends. ${note} Run "tactiql codegen" and commit it.`;
   }
 
   /** A diagnostic as a build error or warning; `code` is the text of module `id`, for the frame. */

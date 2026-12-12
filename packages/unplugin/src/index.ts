@@ -226,6 +226,9 @@ const bundlers = createUnplugin<TactiqlUnpluginOptions | undefined, false>((opti
 
     buildEnd(this: UnpluginBuildContext, error?: unknown) {
       if (error) lastBuildFailed = true;
+      // Operations renamed since the committed snapshot: said once, as `tactiql codegen --check` says it.
+      const renamed = !error && session.renameNote();
+      if (renamed) session.log(renamed);
       // Rollup and Rolldown run hooks with their own context, which says whether they watch.
       const watching = (this as { meta?: { watchMode?: boolean } }).meta?.watchMode;
       // Watch mode: the operations snapshot kept current after each build.

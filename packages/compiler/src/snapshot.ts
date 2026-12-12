@@ -31,7 +31,7 @@
  * tree and shows the lines there (`lines`, `line`: never written to the file).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, relative } from 'node:path';
+import { dirname, relative, resolve, sep } from 'node:path';
 import {
   getNullableType,
   isListType,
@@ -59,6 +59,18 @@ import { during } from './doing.ts';
 const retryLabel = (line: string) => /^<Later> (\S+):/.exec(line)?.[1] ?? line;
 /** A retry line of a part asked alone: its retry operation is sent, and persisted with the query. */
 const retriedAlone = (line: string) => /^<Later> \S+: a retry asks the part alone/.test(line);
+/** The retry operation a retry line names (`... : Live_Comments_retry · id a8324bb2329d`). */
+export const retryNameOf = (line: string) => / (\S+) · id \w+$/.exec(line)?.[1];
+/**
+ * Whether `to` is `from` with directories in front, or `from` is `to` with them: the name of a
+ * module that took the directories telling it apart from another of its file name, or gave
+ * them back (`Live_Comments`, `later_Live_Comments`).
+ */
+export const movedName = (from: string, to: string) => from !== to && (to.endsWith(`_${from}`) || from.endsWith(`_${to}`));
+/** The files a field's `#@` line names (`read at src/List.tsx › Row · from ...`). */
+const filesOf = (provenance: string | undefined) => [...(provenance ?? '').matchAll(/([^\s,`·]+\.[cm]?[jt]sx?) › /g)].map((match) => match[1]!);
+/** The file of an operation's place (`src/List.tsx › List`, or `src/List.tsx:4`). */
+const fileOfPlace = (at: string) => at.split(' › ')[0]!.replace(/:\d+$/, '');
 
 /**
  * What a reviewer is told about a field fetched for every item of a list because one item
@@ -154,7 +166,12 @@ export function writeSnapshot(state: SnapshotState): boolean {
  * differs, with the whole file as its fix; TACTIQL1341 at the config for one it asks for that is
  * not there.
  */
-export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState, display: (file: string) => string = (file) => file): Diagnostic | undefined {
+export function snapshotDiagnostic(
+  config: ResolvedConfig,
+  state: SnapshotState,
+  display: (file: string) => string = (file) => file,
+  namesakes?: (file: string) => string[],
+): Diagnostic | undefined {
   if (state.current === state.text) return undefined;
   if (state.current === undefined) {
     const file = configFileOf(config) ?? state.file;
@@ -175,12 +192,13 @@ export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState,
   let line = 0;
   while (line < was.length && was[line] === is[line]) line++;
   const start = was.slice(0, line).reduce((sum, text) => sum + text.length + 1, 0);
+  const renamed = renamedNote(state, namesakes);
   return {
     severity: 'error',
     code: codes.snapshotStale,
     recipe: 'run-codegen',
     message: `${display(state.file)} is not what the operations are (from line ${line + 1}): the pull request's diff would not show what the app sends. ` +
-      'Run "tactiql codegen" and commit it ("tactiql diff" says what changed).' + (renamedNote(state) ? ` ${renamedNote(state)}` : ''),
+      'Run "tactiql codegen" and commit it ("tactiql diff" says what changed).' + (renamed ? ` ${renamed}` : ''),
     file: state.file,
     start: Math.min(start, state.current.length),
     end: Math.min(start + (was[line]?.length ?? 0), state.current.length),
@@ -191,21 +209,71 @@ export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState,
 }
 
 /**
- * `Renamed, because ...: A is now B, ...`: operations of the file whose module's name took a
- * directory, since another module of its file name came; empty when none is (or the file does
- * not read as a snapshot). What TACTIQL1340 and `tactiql codegen` say of a stale snapshot.
+ * What TACTIQL1340, `tactiql codegen` and a build say of a snapshot whose names changed since it was
+ * written (see `renameNote`); empty when none did, or the file does not read as a snapshot.
+ * `namesakes`: the project's other files of a file's base name, what the note says caused it.
  */
-export function renamedNote(state: SnapshotState): string {
-  let renamed: OperationDiff[];
+export function renamedNote(state: SnapshotState, namesakes?: (file: string) => string[]): string {
   try {
-    renamed = diffSnapshots(parseSnapshot(state.current!), parseSnapshot(state.text)).operations.filter((operation) => operation.status === 'renamed');
+    return renameNote(diffSnapshots(parseSnapshot(state.current!), parseSnapshot(state.text), namesakes));
   } catch {
     return '';
   }
-  if (!renamed.length) return '';
-  const shown = renamed.slice(0, 3).map((operation) => `${operation.renamed!.from} is now ${operation.name}`);
-  const more = renamed.length > shown.length ? `, and ${renamed.length - shown.length} more` : '';
-  return `Renamed, because another module has the same file name, so the module's name took a directory: ${shown.join(', ')}${more}; the persisted ids changed with the names.`;
+}
+
+/** How many renames a note names before it says how many more `tactiql diff` lists. */
+const NOTE_RENAMES = 5;
+
+/**
+ * `Renamed, because ...: src/pages/Page.tsx, since src/admin/Page.tsx has the same file name:
+ * PageQuery is now pages_PageQuery. ...`: by the module whose name took a directory (or gave it
+ * back), the operations renamed, the `<Later>` parts with their retry operations, and the
+ * operations that kept their name and got another persisted id with those names. Empty when no
+ * name changed.
+ */
+export function renameNote(diff: SnapshotDiff): string {
+  const groups = new Map<string, { because?: string[]; items: string[] }>();
+  const add = (file: string, because: string[] | undefined, item: string) => {
+    const group = groups.get(file) ?? { items: [] };
+    if (!group.because?.length && because?.length) group.because = because;
+    if (!group.items.includes(item)) group.items.push(item);
+    groups.set(file, group);
+  };
+  for (const operation of diff.operations) {
+    const renamed = operation.status === 'renamed' ? operation.renamed : undefined;
+    if (!renamed) continue;
+    const own = fileOfPlace(operation.at);
+    if (renamed.from !== operation.name) add(own, renamed.because, `${renamed.from} is now ${operation.name}`);
+    for (const part of renamed.parts ?? []) {
+      add(part.file ?? own, part.because, `<Later> ${part.from} is now ${part.to}${part.retry ? `, its retry ${part.retry.from} now ${part.retry.to}` : ''}`);
+    }
+    if (renamed.from === operation.name && operation.id) {
+      const kept = `${operation.name} keeps its name, its persisted id ${operation.id.before} is now ${operation.id.after}`;
+      const causes = renamed.parts?.length ? renamed.parts.map((part) => ({ file: part.file ?? own, because: part.because })) : renamed.through ?? [];
+      add(causes[0]?.file ?? own, causes[0]?.because, kept);
+    }
+  }
+  if (!groups.size) return '';
+  let left = NOTE_RENAMES;
+  let total = 0;
+  const shown: string[] = [];
+  for (const [file, group] of groups) {
+    total += group.items.length;
+    if (left <= 0) continue;
+    const items = group.items.slice(0, left);
+    left -= items.length;
+    const since = group.because?.length ? `, since ${group.because.join(', ')} ${group.because.length === 1 ? 'has' : 'have'} the same file name` : '';
+    shown.push(`${file}${since}: ${items.join('; ')}`);
+  }
+  const more = total > NOTE_RENAMES ? ` And ${total - NOTE_RENAMES} more; "tactiql diff" lists them.` : '';
+  return `Renamed, because a module's name takes the directories that tell it apart from another module of its file name, and gives them back when that one goes. ` +
+    `${shown.join('. ')}.${more} The persisted ids changed with the names: a server that allows only known ids needs the new manifest.`;
+}
+
+/** The project's other files of a file's base name, both as the snapshot names files (relative to the root): what a rename note says caused it. */
+export function namesakesIn(compiler: Compiler): (file: string) => string[] {
+  const root = compiler.config.root;
+  return (file) => compiler.namesakesOf(resolve(root, file)).map((other) => relative(root, other).split(sep).join('/'));
 }
 
 /** The snapshot of these operations (those only tests start are left out, as in the manifest). */
@@ -1021,7 +1089,15 @@ export interface OperationDiff {
    * module's name took a directory because another module of its base name came (`because`,
    * the project's other files of that base name, the new ones where it can tell).
    */
-  renamed?: { from: string; because?: string[] };
+  renamed?: {
+    /** Its name before: its own when it kept it, and only names in its document changed (`parts`, `through`). */
+    from: string;
+    because?: string[];
+    /** Its `<Later>` parts whose label took a directory with the module of the part's component, with their retry operations. */
+    parts?: PartRename[];
+    /** It kept its name, and its document changed only with the names of these modules (a fragment it spreads): their files. */
+    through?: { file: string; because?: string[] }[];
+  };
   /** The persisted id's prefix, before and after: changed whenever the document is. */
   id?: { before: string; after: string };
   changes: Change[];
@@ -1029,6 +1105,16 @@ export interface OperationDiff {
 
 export interface SnapshotDiff {
   operations: OperationDiff[];
+}
+
+/** A `<Later>` part whose label changed with its module's name, and its retry operation's name. */
+export interface PartRename {
+  from: string;
+  to: string;
+  retry?: { from: string; to: string };
+  /** The file of the part's component, whose module's name changed; `because`, its namesakes. */
+  file?: string;
+  because?: string[];
 }
 
 interface Flat {
@@ -1090,19 +1176,20 @@ export function diffSnapshots(before: Snapshot, after: Snapshot, namesakes?: (fi
   const now = new Map(after.operations.map((operation) => [operation.name, operation]));
   const operations: OperationDiff[] = [];
   const renames = renamesOf(before, after, old, now);
+  const existed = (name: string) => old.has(name) && now.has(name);
   for (const operation of after.operations) {
     const from = renames.get(operation.name);
     if (from) {
-      const changes = diffOperation(from, operation, (name) => old.has(name) && now.has(name));
-      const because = namesakes?.(operation.at.split(' › ')[0]!) ?? [];
+      const parts = partRenames(from, operation, namesakes);
+      const because = namesakes?.(fileOfPlace(operation.at)) ?? [];
       operations.push({
         name: operation.name,
         kind: operation.kind,
         at: operation.line ?? operation.at,
         status: 'renamed',
-        renamed: { from: from.name, ...(because.length ? { because } : {}) },
+        renamed: { from: from.name, ...(because.length ? { because } : {}), ...(parts.length ? { parts } : {}) },
         ...(from.id !== operation.id ? { id: { before: from.id, after: operation.id } } : {}),
-        changes,
+        changes: parts.length ? diffOperation(relabeled(from, parts, 'before'), relabeled(operation, parts, 'after'), existed) : diffOperation(from, operation, existed),
       });
       continue;
     }
@@ -1114,16 +1201,42 @@ export function diffSnapshots(before: Snapshot, after: Snapshot, namesakes?: (fi
       continue;
     }
     // A query in both snapshots: one that came or went is its own change (new-operation, removed-operation).
-    const changes = diffOperation(previous, operation, (name) => old.has(name) && now.has(name));
+    // Its parts' labels that changed with their modules' names are a rename, not a change of what it asks.
+    const parts = partRenames(previous, operation, namesakes);
+    const changes = parts.length ? diffOperation(relabeled(previous, parts, 'before'), relabeled(operation, parts, 'after'), existed) : diffOperation(previous, operation, existed);
     if (!changes.length && previous.id === operation.id) continue;
     operations.push({
       name: operation.name,
       kind: operation.kind,
       at: operation.line ?? operation.at,
-      status: 'changed',
+      status: parts.length ? 'renamed' : 'changed',
+      ...(parts.length ? { renamed: { from: operation.name, parts } } : {}),
       ...(previous.id !== operation.id ? { id: { before: previous.id, after: operation.id } } : {}),
       changes,
     });
+  }
+  // A query that kept its name and what it asks, with another persisted id: its document has the
+  // name of a module that changed, a fragment it spreads (`List_todo` is `admin_List_todo` now).
+  // Said when a module it reads is one whose name changed here, or (from the compiler) one that
+  // has namesakes.
+  const moved = new Set<string>();
+  for (const operation of operations) {
+    if (operation.status !== 'renamed') continue;
+    if (operation.renamed!.from !== operation.name) moved.add(fileOfPlace(operation.at));
+    for (const part of operation.renamed!.parts ?? []) if (part.file) moved.add(part.file);
+  }
+  for (const operation of operations) {
+    if (operation.status !== 'changed' || operation.changes.length || !operation.id) continue;
+    // Not its own file: a module whose name changed renames its operations.
+    const own = fileOfPlace(now.get(operation.name)!.at);
+    const files = new Set(now.get(operation.name)!.fields.flatMap((field) => filesOf(field.provenance)).filter((file) => file !== own));
+    const through = [...files].sort(compare).flatMap((file) => {
+      const because = namesakes?.(file) ?? [];
+      return moved.has(file) || because.length ? [{ file, ...(because.length ? { because } : {}) }] : [];
+    });
+    if (!through.length) continue;
+    operation.status = 'renamed';
+    operation.renamed = { from: operation.name, through };
   }
   const renamed = new Set([...renames.values()].map((operation) => operation.name));
   for (const operation of before.operations) {
@@ -1165,6 +1278,80 @@ function renamesOf(before: Snapshot, after: Snapshot, old: Map<string, SnapshotO
     renames.set(operation.name, from);
   }
   return renames;
+}
+
+/** The labels of an operation's `<Later>` parts: in its fields' notes and its retry lines. */
+function labelsOf(operation: SnapshotOperation): Set<string> {
+  const labels = new Set((operation.retries ?? []).map(retryLabel));
+  for (const field of operation.fields) for (const note of field.notes) if (note.startsWith(LATER_NOTE)) labels.add(note.slice(LATER_NOTE.length));
+  return labels;
+}
+
+/**
+ * The parts of an operation whose label changed with its module's name (`Live_Comments` is
+ * `later_Live_Comments`): a label that went and one that came, one the other with directories in
+ * front. The part's file is the one of the component its label ends with, of the places that read
+ * its fields.
+ */
+function partRenames(before: SnapshotOperation, after: SnapshotOperation, namesakes?: (file: string) => string[]): PartRename[] {
+  const was = labelsOf(before);
+  const is = labelsOf(after);
+  const gone = [...was].filter((label) => !is.has(label));
+  if (!gone.length) return [];
+  const retryOf = (operation: SnapshotOperation, label: string) => {
+    const line = operation.retries?.find((each) => retryLabel(each) === label);
+    return line && retriedAlone(line) ? retryNameOf(line) : undefined;
+  };
+  const out: PartRename[] = [];
+  for (const to of [...is].filter((label) => !was.has(label)).sort(compare)) {
+    const from = gone.filter((label) => movedName(label, to)).sort((a, b) => b.length - a.length || compare(a, b))[0];
+    if (!from) continue;
+    gone.splice(gone.indexOf(from), 1);
+    const retry = { from: retryOf(before, from), to: retryOf(after, to) };
+    let file: string | undefined;
+    for (const flat of flatten(after).values()) {
+      if (flat.part !== to) continue;
+      for (const match of (flat.field.provenance ?? '').matchAll(/([^\s,`·]+\.[cm]?[jt]sx?) › ([\w$]+)/g)) {
+        if (to === match[2] || to.endsWith(`_${match[2]}`)) file ??= match[1];
+      }
+    }
+    const because = file ? namesakes?.(file) ?? [] : [];
+    out.push({
+      from,
+      to,
+      ...(retry.from && retry.to && retry.from !== retry.to ? { retry: { from: retry.from, to: retry.to } } : {}),
+      ...(file ? { file } : {}),
+      ...(because.length ? { because } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * An operation with its renamed parts' labels set aside (`before`: the new labels in place of the
+ * old ones), and no retry ids: what is left to compare once the names are.
+ */
+function relabeled(operation: SnapshotOperation, parts: readonly PartRename[], side: 'before' | 'after'): SnapshotOperation {
+  const labels = new Map(side === 'before' ? parts.map((part) => [part.from, part.to]) : []);
+  const retries = new Map(side === 'before' ? parts.flatMap((part) => (part.retry ? [[part.retry.from, part.retry.to] as const] : [])) : []);
+  return {
+    ...operation,
+    fields: operation.fields.map((field) => ({
+      ...field,
+      notes: field.notes.map((note) => (note.startsWith(LATER_NOTE) && labels.has(note.slice(LATER_NOTE.length)) ? `${LATER_NOTE}${labels.get(note.slice(LATER_NOTE.length))}` : note)),
+    })),
+    ...(operation.retries
+      ? {
+          retries: operation.retries.map((line) => {
+            const label = retryLabel(line);
+            let out = line.replace(/ · id \w+$/, '');
+            if (labels.has(label)) out = `<Later> ${labels.get(label)}:${out.slice(`<Later> ${label}:`.length)}`;
+            const name = / (\S+)$/.exec(out)?.[1];
+            return name && retries.has(name) ? `${out.slice(0, -name.length)}${retries.get(name)}` : out;
+          }),
+        }
+      : {}),
+  };
 }
 
 /** An operation's root fields, folded: what a new request asks for. */
@@ -1455,13 +1642,19 @@ function summaryLine(diff: SnapshotDiff, base: DiffBase): string {
 
 function operationLines(operation: OperationDiff): string[] {
   const lines = [`${operation.name}${operation.kind === 'query' ? '' : ` (${operation.kind})`}   ${operation.at}`];
-  if (operation.renamed) lines.push(`  ${renamedLine(operation.renamed)}`);
+  if (operation.renamed && operation.renamed.from !== operation.name) lines.push(`  ${renamedLine(operation.renamed)}`);
   for (const change of operation.changes) {
     lines.push(`  ${headline(change)}`);
     if (change.provenance) lines.push(`      ${change.provenance}`);
     if (change.everyItem) lines.push(`      why every item: ${change.everyItem}`);
   }
-  const why = operation.changes.length ? '' : operation.renamed ? ' (the name is in the document)' : ' (the same fields; the document changed: whitespace, order, a fragment, or a field it wrote twice)';
+  for (const part of operation.renamed?.parts ?? []) lines.push(`  ${partLine(part)}`);
+  if (operation.renamed?.through) lines.push(`  ${throughLine(operation.renamed.through)}`);
+  const why = operation.changes.length
+    ? ''
+    : operation.renamed
+      ? operation.renamed.from !== operation.name ? ' (the name is in the document)' : ' (the names are in the document)'
+      : ' (the same fields; the document changed: whitespace, order, a fragment, or a field it wrote twice)';
   if (operation.id) lines.push(`  persisted id  ${operation.id.before} → ${operation.id.after}${why}`);
   return lines;
 }
@@ -1474,6 +1667,23 @@ function renamedLine(renamed: NonNullable<OperationDiff['renamed']>): string {
   return `renamed: was ${renamed.from}; its module's name took a directory${because}`;
 }
 
+/** `took a directory, since src/live/Live.tsx has the same file name`; without the namesakes, it may have given one back. */
+const tookLine = (because: readonly string[] | undefined) => because?.length
+  ? `took a directory, since ${because.join(', ')} ${because.length === 1 ? 'has' : 'have'} the same file name`
+  : 'took a directory or gave it back';
+
+/** `renamed: <Later> Live_Comments is now later_Live_Comments, its retry ... now ...; the module of src/later/Live.tsx took a directory, since ...`. */
+function partLine(part: PartRename): string {
+  const module = part.file ? `the module of ${part.file}` : "its component's module";
+  return `renamed: <Later> ${part.from} is now ${part.to}${part.retry ? `, its retry ${part.retry.from} now ${part.retry.to}` : ''}; ` +
+    `${module} ${tookLine(part.because)}`;
+}
+
+/** `renamed: kept its name; the module of src/parts/Item.tsx, whose fragment it spreads, took a directory, since ...`. */
+function throughLine(through: NonNullable<NonNullable<OperationDiff['renamed']>['through']>): string {
+  return `renamed: kept its name; ${through.map((each) => `the module of ${each.file}, whose fragment it spreads, ${tookLine(each.because)}`).join('; ')}`;
+}
+
 /** A pull request comment: a summary line per operation, details folded. */
 export function formatDiffMarkdown(diff: SnapshotDiff, base: DiffBase): string {
   const lines = [`**${summaryLine(diff, base).replace(': ', '**: ')}`];
@@ -1482,7 +1692,9 @@ export function formatDiffMarkdown(diff: SnapshotDiff, base: DiffBase): string {
   for (const operation of diff.operations) {
     const first = operation.changes[0];
     const more = operation.changes.length > 1 ? ` (and ${plural(operation.changes.length - 1, 'more change')})` : '';
-    const lead = operation.renamed ? `renamed from ${operation.renamed.from}` : first ? headline(first) : 'persisted id changed';
+    const lead = operation.renamed
+      ? operation.renamed.from !== operation.name ? `renamed from ${operation.renamed.from}` : 'persisted id changed with renamed modules'
+      : first ? headline(first) : 'persisted id changed';
     const summary = `<code>${escapeHtml(operation.name)}</code>: ${escapeHtml(lead)}${operation.renamed && first ? ` (and ${plural(operation.changes.length, 'change')})` : more}`;
     lines.push('<details>', `<summary>${summary}</summary>`, '', '```text', ...operationLines(operation), '```', '</details>', '');
   }

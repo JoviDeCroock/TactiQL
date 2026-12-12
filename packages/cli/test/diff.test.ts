@@ -173,6 +173,83 @@ describe('the snapshot in codegen and check', () => {
   }, compileLimit(2));
 });
 
+describe('a rename the snapshot does not have yet', () => {
+  it('codegen --check, check and diff name the operations, <Later> parts and persisted ids that changed with a module that took a directory, and the file that caused it', () => {
+    const root = project('renames', { schema: 'schema.graphql', snapshot: true });
+    // Story's query renders Live (src/later/Live.tsx), whose <Later> holds Comments; Feed spreads Item's fragment (src/parts/Item.tsx).
+    const files: Record<string, string> = {
+      'src/Story.tsx': `import { startQuery } from './graphql';
+import { Live } from './later/Live';
+
+export function Story({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return todo ? <Live todo={todo} /> : null;
+}
+`,
+      'src/later/Live.tsx': `import { Later, type Todo } from '../graphql';
+
+function Comments({ todo }: { todo: Todo }) {
+  return <ul>{todo.comments({ first: 2 }).map((comment) => <li key={comment.id}>{comment.body}</li>)}</ul>;
+}
+
+export function Live({ todo }: { todo: Todo }) {
+  return <article><h1>{todo.text}</h1><Later pending="…"><Comments todo={todo} /></Later></article>;
+}
+`,
+      'src/parts/Item.tsx': `import type { Todo } from '../graphql';
+
+export function Item({ todo }: { todo: Todo }) {
+  return <b>{todo.done ? 'done' : 'open'}</b>;
+}
+`,
+      'src/Feed.tsx': `import { startQuery } from './graphql';
+import { Item } from './parts/Item';
+
+export function Feed() {
+  return <ul>{startQuery().todos({ limit: 5 }).map((todo) => <Item key={todo.id} todo={todo} />)}</ul>;
+}
+`,
+    };
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    }
+    expect(tactiql(root, 'codegen').status).toBe(0);
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'snapshot');
+    // A module of each file name comes, as deep: src/later/Live.tsx and src/parts/Item.tsx take their directories.
+    for (const file of ['src/live/Live.tsx', 'src/admin/Item.tsx']) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), 'export function Other() {\n  return null;\n}\n');
+    }
+    const ci = tactiql(root, 'codegen', '--check');
+    const check = tactiql(root, 'check', '--json');
+    const diff = tactiql(root, 'diff');
+    const ids = /FeedQuery keeps its name, its persisted id (\w{12}) is now (\w{12})\. .*StoryQuery keeps its name, its persisted id (\w{12}) is now (\w{12})\./.exec(ci.stdout)!;
+    const note = "Renamed, because a module's name takes the directories that tell it apart from another module of its file name, and gives them back when that one goes. " +
+      `src/parts/Item.tsx, since src/admin/Item.tsx has the same file name: FeedQuery keeps its name, its persisted id ${ids[1]} is now ${ids[2]}. ` +
+      'src/later/Live.tsx, since src/live/Live.tsx has the same file name: <Later> Live_Comments is now later_Live_Comments, its retry Live_Comments_retry now later_Live_Comments_retry; ' +
+      `StoryQuery keeps its name, its persisted id ${ids[3]} is now ${ids[4]}. ` +
+      'The persisted ids changed with the names: a server that allows only known ids needs the new manifest.';
+    // codegen --check: the note under the file it would write; check: in TACTIQL1340's message.
+    expect(ci.status).toBe(1);
+    expect(ci.stdout).toContain(`Out of date: ${SNAPSHOT}\n${note}\n`);
+    expect(check.status).toBe(1);
+    expect(check.json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1340', message: expect.stringContaining(`("tactiql diff" says what changed). ${note}`) })]);
+    // diff: each query with what changed in its document and the file that caused it.
+    expect(diff.stdout).toMatch(/^tactiql diff against main \(merge base \w{9}\): 2 operations renamed\.\n/);
+    expect(diff.stdout).toContain(
+      'FeedQuery   src/Feed.tsx:5\n' +
+        '  renamed: kept its name; the module of src/parts/Item.tsx, whose fragment it spreads, took a directory, since src/admin/Item.tsx has the same file name\n' +
+        `  persisted id  ${ids[1]} → ${ids[2]} (the names are in the document)\n\n` +
+        'StoryQuery   src/Story.tsx:5\n' +
+        '  renamed: <Later> Live_Comments is now later_Live_Comments, its retry Live_Comments_retry now later_Live_Comments_retry; ' +
+        'the module of src/later/Live.tsx took a directory, since src/live/Live.tsx has the same file name\n' +
+        `  persisted id  ${ids[3]} → ${ids[4]} (the names are in the document)\n`,
+    );
+  }, compileLimit(4));
+});
+
 describe('tactiql diff', () => {
   it("says what the working tree's change costs against the base's snapshot, in three formats", () => {
     const root = project('diff', { schema: 'schema.graphql', snapshot: true });
