@@ -550,7 +550,8 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `staysLocal` | 2 | own |  |
 | `writtenMembers` | 1 | nodes | a const's initializer |
 | `providedFunctionContexts` | 1 | nodes | a const's initializer (`createContext`) |
-| `argumentsAt` | 1 | nodes | a const's initializer (an array literal) |
+| `listItems` | 1 | nodes | a const's initializer (an array literal, `.apply()`'s list), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
+| `expandArguments` | 1 | nodes | a const's initializer (an array literal spread into a call), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
 | `passCallbacks` | 1 | nodes | the function a call runs |
 | `bindCallbacks` | 4 | nodes | the function a call runs |
 | `callbacksIn` | 3 | nodes | a variable's kind and initializer |

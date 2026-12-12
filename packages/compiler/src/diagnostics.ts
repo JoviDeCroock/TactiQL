@@ -1314,8 +1314,10 @@ const entries = {
       'calls with schema data (`columns.map((column) => column.cell(todo))`) when the list is not a `const` holding a list ' +
       'written out that nothing adds to, or a list of another module handed to a table that calls its functions. A call with ' +
       'schema data of a function that may be one of several (`cells[key](todo)`) selects what each reads; one whose functions ' +
-      'the compiler cannot follow (returned by a call, held in a `Map`, called through `.call`/`.apply`, given to a callback ' +
-      'by a function of the project) is this error, rather than a call of the first of them.',
+      'the compiler cannot follow (returned by a call, held in a `Map`, given to a callback by a function of the project) is ' +
+      'this error, rather than a call of the first of them. A function of the project run through `.call()`, `.apply()` with ' +
+      'a list written out, or `.bind()` whose result is only called is followed as the call it is; schema data handed as ' +
+      '`this`, an `.apply()` list whose items cannot be seen, or what `.bind()` returns handed on is this error.',
     recipes: [
       {
         id: 'write-loader-in-place',
@@ -1402,19 +1404,19 @@ const entries = {
       },
       {
         id: 'bind-in-function',
-        when: 'Schema data is bound to a function with .bind()',
+        when: 'Schema data is bound to a function with .bind(), and what it returns is handed on rather than called there',
         title: 'Call the function with the data in a function written there',
         before: 'const run = show.bind(null, todo);',
         after: 'const run = () => show(todo);',
         setup: 'function show(todo: Todo) {\n  return todo.text;\n}\n' +
-          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n  return <p>{run()}</p>;\n}",
+          "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  if (!todo) return null;\n  {{recipe}}\n  return <button onClick={run}>Show</button>;\n}",
         reads: ['Todo.text'],
       },
       {
         id: 'call-directly',
-        when: 'The function is called through .call() or .apply()',
+        when: 'The function is called through .apply() with a list whose items the compiler cannot see',
         title: 'Call the function directly',
-        before: 'cells.text.call(undefined, todo)',
+        before: 'cells.text.apply(undefined, [todo].slice(0, 1) as [Todo])',
         after: 'cells.text(todo)',
         setup: 'const cells = { text: (todo: Todo) => todo.text };\n' +
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{{{recipe}}}</p>;\n}",
