@@ -1010,7 +1010,7 @@ export const eventRule = (at: 'start' | 'end' | undefined) => `an event's row: i
  * What each event of a subscription with `insert` or `remove` does to the lists on screen, as
  * `tactiql print` says it: the row goes in (or out) and nothing is asked.
  */
-export function eventLines(field: string, call: { readonly insertsInto?: readonly InsertTarget[] | undefined; readonly removes?: readonly string[] | undefined; readonly removesFromFeed?: readonly string[] | undefined; readonly removesFromFeeds?: readonly string[] | undefined; readonly removesFromLists?: readonly InsertTarget[] | undefined }): string[] {
+export function eventLines(field: string, call: { readonly insertsInto?: readonly InsertTarget[] | undefined; readonly removes?: readonly string[] | undefined; readonly removesFromFeed?: readonly string[] | undefined; readonly removesFromFeeds?: readonly string[] | undefined; readonly removesFromLists?: readonly InsertTarget[] | undefined; readonly unbrought?: readonly string[] | undefined }): string[] {
   const lines: string[] = [];
   for (const target of call.insertsInto ?? []) {
     const name = target.feeds?.length ? `the feed (${target.feeds.join(', ')})` : target.list;
@@ -1026,6 +1026,12 @@ export function eventLines(field: string, call: { readonly insertsInto?: readonl
     lines.push(`# each ${field} event removes the ${call.removesFromFeed.join(' or ')} it names from the feed${feeds}: asked again: nothing`);
   }
   for (const target of call.removesFromLists ?? []) lines.push(`# each ${field} event removes the ${target.type.replace(/ \| /g, ' or ')} it names from ${target.list}: asked again: nothing`);
+  if (call.unbrought?.length) {
+    // An event asks nothing again: a read it cannot carry shows the former value until something asks.
+    const types = [...new Set(call.unbrought.map((each) => /^[_A-Za-z]\w*(?=\.)/.exec(each)?.[0] ?? /members of (\w+)/.exec(each)?.[1]).filter((type): type is string => !!type))];
+    lines.push(`# a ${field} event cannot bring what queries read of: ${call.unbrought.join(', ')}; a screen that shows it keeps the former value ` +
+      `where an event changes it (development warns where an event moves a link): refetch: [${types.map((type) => `'${type}'`).join(', ')}] asks the queries that hold one`);
+  }
   return lines;
 }
 

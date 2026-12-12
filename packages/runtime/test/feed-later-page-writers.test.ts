@@ -19,6 +19,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
+import { eventLines, type LinkedOperation } from '../../compiler/src/index.ts';
 import { build, scratch, viewOf, type Framework, withoutShapes } from './compiled-project.ts';
 import { until } from './scenarios.ts';
 
@@ -30,7 +31,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sdl = /* GraphQL */ `
   interface Node { id: ID! }
-  type User implements Node { id: ID! name: String! }
+  type User implements Node { id: ID! name: String! avatar(size: Int): String }
   type Check { name: String! ok: Boolean! }
   type Tag implements Node { id: ID! name: String! }
   type Todo implements Node { id: ID! text: String! assignee: User checks: [Check!]! tags: [Tag!]! }
@@ -41,7 +42,7 @@ const sdl = /* GraphQL */ `
   union Pinned = Board | User
   type Query { node(id: ID!): Node todos(first: Int, after: String): TodoConnection! project(id: ID!): Project board(name: String!): Board pinned: Pinned }
   type Mutation { tag(todoId: ID!, name: String!): Tag untag(todoId: ID!, tagId: ID!): Todo deleteTodo(id: ID!): Todo }
-  type Subscription { todoChanged: Todo! }
+  type Subscription { todoChanged: Todo! todoMoved: Todo! }
 `;
 
 /** A row: its text, assignee, checks and tags, and its calls (in `rows`, by the todo's id). */
@@ -78,7 +79,10 @@ export function Todos(${props ? `{ parent }: { parent: ${props} }` : ''}) {
     (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
   );
   // Each event's todo patches what is on screen.
-  const latest = startSubscription().todoChanged();
+  const subscription = startSubscription();
+  const latest = subscription.todoChanged();
+  // An event whose data the code reads nothing of: it carries what the screen reads of the todo.
+  subscription.todoMoved();
   if (latest) events.push([latest.text, latest.assignee?.name ?? '-', latest.checks.map((check) => check.name).join('+')].join(':'));
   const todos = feed.pages.flatMap((page) => page.nodes);
   calls.more = () => feed.loadMore();
@@ -146,7 +150,7 @@ type Feed = keyof typeof feeds;
  */
 function createServer() {
   const schema = buildSchema(sdl);
-  const users = { u1: { __typename: 'User', id: 'u1', name: 'Ann Lee' } };
+  const users = { u1: { __typename: 'User', id: 'u1', name: 'Ann Lee', avatar: ({ size }: { size?: number }) => `a${size}` } };
   type Row = { id: string; text: string; assignee: string | null; checks: { name: string; ok: boolean }[]; tags: { id: string; name: string }[] };
   const todos: Row[] = [
     { id: 'a1', text: 'First', assignee: null, checks: [], tags: [] },
@@ -193,11 +197,15 @@ function createServer() {
     hold: [] as string[],
     release: () => waiting.shift()?.(),
     waiting: () => waiting.length,
-    /** Changes a todo on the server (as `change` says) and sends it as an event. */
-    emit: async (id: string, change: (row: Row) => void) => {
+    /** Changes a todo on the server (as `change` says) and sends it as an event of `field` to its subscribers. */
+    emit: async (id: string, change: (row: Row) => void, field: 'todoChanged' | 'todoMoved' = 'todoChanged') => {
       change(find(id));
       for (const subscriber of subscribers) {
-        const result = await execute({ schema, document: parse(subscriber.query), rootValue: { todoChanged: todo(find(id)) }, variableValues: subscriber.variables });
+        const document = parse(subscriber.query);
+        const operation = document.definitions[0];
+        const root = operation?.kind === 'OperationDefinition' ? operation.selectionSet.selections[0] : undefined;
+        if (root?.kind !== 'Field' || root.name.value !== field) continue;
+        const result = await execute({ schema, document, rootValue: { [field]: todo(find(id)) }, variableValues: subscriber.variables });
         subscriber.next(JSON.parse(JSON.stringify(result)) as ExecutionResult);
       }
     },
@@ -292,6 +300,46 @@ describe('a pages operation without shapes', () => {
   }, compileLimit(3));
 });
 
+// Once per process, on React and the document cache: development says each once.
+describe('what an event cannot write, said in development', () => {
+  it('an event that moves a link to a user it cannot bring the avatar of keeps the former value; print and development say so, with refetch', async () => {
+    // The row reads the assignee's avatar, a field with arguments: no event can carry it for every query.
+    const withAvatar = row.replace(
+      "todo.tags.map((tag) => tag.name).join('+') || '-'].join(':');",
+      "todo.tags.map((tag) => tag.name).join('+') || '-', todo.assignee?.avatar({ size: 32 }) ?? '-'].join(':');",
+    );
+    expect(withAvatar).not.toBe(row);
+    let moved: LinkedOperation | undefined;
+    const { exports } = await build('feed-writers-avatar', 'react', sdl, { 'Row.tsx': withAvatar, ...feeds.root }, 'Page.tsx', { graphcache: true, keys: { Board: null, Check: null } }, [],
+      (compiler) => (moved = compiler.check().operations.find((operation) => operation.name === 'Todos_todoMovedSubscription')));
+    expect(moved?.unbrought).toEqual(['Todo.tags', 'User.avatar']);
+    expect(eventLines('todoMoved', moved!)).toEqual([
+      "# a todoMoved event cannot bring what queries read of: Todo.tags, User.avatar; a screen that shows it keeps the former value where an event changes it " +
+        "(development warns where an event moves a link): refetch: ['Todo', 'User'] asks the queries that hold one",
+    ]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { server, view, settled, stop } = await mount('react', exports, 'document cache');
+    try {
+      await until(() => expect(view.text()).toBe('First:-:-:-:-;'));
+      await settled();
+      await until(() => expect(server.subscribers()).toBe(2));
+      await server.emit('a1', (todo) => {
+        todo.assignee = 'u1';
+      }, 'todoMoved');
+      const said = () => warn.mock.calls.map(([message]) => String(message).replace(/_[0-9a-f]{8}/g, '')).filter((message) => message.includes('an event of'));
+      await until(() => expect(said()).toEqual([
+        'tactiql: an event of Todos_todoMovedSubscription moves todos.nodes.assignee to a User without its avatar, which a mounted query reads there: the screen keeps ' +
+          "the former value, and an event asks nothing again. Give the subscription refetch: ['User'] to ask the queries that hold a User on each event.",
+      ]));
+      await settled();
+      expect(view.text()).toBe('First:-:-:-:-;');
+    } finally {
+      warn.mockRestore();
+      stop();
+    }
+  }, compileLimit(3));
+});
+
 describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const projects = new Map<Feed, Promise<Awaited<ReturnType<typeof build>>>>();
   const project = (feed: Feed) => {
@@ -362,7 +410,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     it.each(['root', 'key', 'path', 'union'] as const)('a feed asked by its %s: an event that carries page two\'s item writes its assignee over null and its checks into an empty list', async (feed) => {
       const { exports, server, log, view, settled, stop } = await threePages(feed);
       try {
-        await until(() => expect(server.subscribers()).toBeGreaterThan(0));
+        await until(() => expect(server.subscribers()).toBe(2));
         const from = exports.seen.length;
         await server.emit('a2', (todo) => {
           todo.assignee = 'u1';
@@ -381,7 +429,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
     it('an event that carries page one\'s item writes its checks into an empty list there too: the rule is not one of later pages', async () => {
       const { exports, server, log, view, settled, stop } = await threePages('root');
       try {
-        await until(() => expect(server.subscribers()).toBeGreaterThan(0));
+        await until(() => expect(server.subscribers()).toBe(2));
         const from = exports.seen.length;
         await server.emit('a1', (todo) => {
           todo.checks = [{ name: 'review', ok: false }];
@@ -391,6 +439,39 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await settled();
         expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:review:-;Second:-:-:-;Third:-:-:old;');
         expect(rendered(exports.seen, 'First', from), JSON.stringify(log, null, 1)).toEqual(['First:-:review:-']);
+      } finally {
+        stop();
+      }
+    }, compileLimit(3));
+
+    it.each(['root', 'key', 'path', 'union'] as const)('a feed asked by its %s: an event whose data the code reads nothing of brings what the screen reads of the user it moves page two\'s assignee to', async (feed) => {
+      const { exports, server, log, view, settled, stop } = await threePages(feed);
+      try {
+        await until(() => expect(server.subscribers()).toBe(2));
+        const from = exports.seen.length;
+        await server.emit('a2', (todo) => {
+          todo.assignee = 'u1';
+        }, 'todoMoved');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:-:-;Third:-:-:old;'));
+        await settled();
+        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:-:-;Second:Ann Lee:-:-;Third:-:-:old;');
+        expect(rendered(exports.seen, 'Second', from), JSON.stringify(log, null, 1)).toEqual(['Second:Ann Lee:-:-']);
+      } finally {
+        stop();
+      }
+    }, compileLimit(3));
+
+    it('an event whose data the code reads nothing of brings what the screen reads of the user it moves page one\'s assignee to: the rule is not one of later pages', async () => {
+      const { exports, server, log, view, settled, stop } = await threePages('root');
+      try {
+        await until(() => expect(server.subscribers()).toBe(2));
+        const from = exports.seen.length;
+        await server.emit('a1', (todo) => {
+          todo.assignee = 'u1';
+        }, 'todoMoved');
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:Ann Lee:-:-;Second:-:-:-;Third:-:-:old;'));
+        await settled();
+        expect(rendered(exports.seen, 'First', from), JSON.stringify(log, null, 1)).toEqual(['First:Ann Lee:-:-']);
       } finally {
         stop();
       }

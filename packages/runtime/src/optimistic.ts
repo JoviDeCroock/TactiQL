@@ -1068,6 +1068,13 @@ const ALIAS = /^(.+)_[0-9a-f]{8}$/;
 /** In what `apply` collects for memoization: a value written whole the result did not carry, at the entity and response key that follow. */
 const UNCARRIED = Symbol('uncarried');
 
+/**
+ * Development, while `warnUnbrought` applies an event: each link `build` could not show for a
+ * field the event does not have of the object it now points at (`assignee` moved to a user whose
+ * `name` it did not bring), by the path with its members.
+ */
+let unbuilt: { path: string; typename: string; field: string }[] | undefined;
+
 /** What a value gives for a response key: the field, or for a field read with arguments (`avatar_1a2b3c4d`), the value written once for all of them. */
 function valueAt(value: Record<string, unknown>, name: string): unknown {
   // `in` first: a value may be query data, whose development guard throws on fields it does not select.
@@ -1983,7 +1990,10 @@ function apply(
       else if (Object.hasOwn(entity.keys, name)) out[name] = entity.keys[name];
       else {
         const found = writtenAt(fields, name);
-        if (!found) return undefined;
+        if (!found) {
+          unbuilt?.push({ path: typed, typename: entity.typename, field: ALIAS.exec(name)?.[1] ?? name });
+          return undefined;
+        }
         const field = found.field;
         used.push(target, name, field);
         if (field instanceof Whole) {
@@ -3825,6 +3835,7 @@ export function event(client: Client, artifact: OperationArtifact, data: unknown
     const store = storeOf(client);
     const overlay = overlayFor(store, artifact, { refetch: refetch ?? false });
     confirm(store, overlay, artifact, undefined, data, false);
+    if (process.env.NODE_ENV !== 'production' && artifact.kind === 'subscription' && !refetch?.length) warnUnbrought(store, overlay, artifact.name);
     // The root field's value: what `insert` puts in a list and `remove` takes out.
     const root = isObject(data) ? Object.values(data)[0] : undefined;
     if (lists?.insert) eventInsert(store, artifact, root, data, lists);
@@ -4325,6 +4336,33 @@ function recheck(store: Store, overlay: Overlay, shown: ReadonlyMap<number, unkn
     for (const key of [...overlay.held]) if (now.has(key)) review(store, key, now.get(key));
     sweep(store);
   }, 0);
+}
+
+/** The subscriptions and paths `warnUnbrought` has warned of: once each. */
+const warnedUnbrought = new Set<string>();
+
+/**
+ * Development: where an event moves a link on screen to an object it does not bring a field of
+ * that the mounted query reads there (`tactiql print` lists what an event cannot bring), the screen
+ * keeps the former object, and nothing asks: said once per subscription and path, with the way out.
+ */
+function warnUnbrought(store: Store, overlay: Overlay, name: string): void {
+  const found: NonNullable<typeof unbuilt> = [];
+  unbuilt = found;
+  try {
+    for (const view of store.views) for (const [key, data] of view.shown()) apply(data, merge([overlay]), store.typenames, shapesOf(store, key), [], key, store.variables.get(key));
+  } finally {
+    unbuilt = undefined;
+  }
+  for (const { path, typename, field } of found) {
+    const id = `${name} ${path}`;
+    if (warnedUnbrought.has(id)) continue;
+    warnedUnbrought.add(id);
+    console.warn(
+      `tactiql: an event of ${name} moves ${path} to a ${typename} without its ${field}, which a mounted query reads there: the screen keeps ` +
+        `the former value, and an event asks nothing again. Give the subscription refetch: ['${typename}'] to ask the queries that hold a ${typename} on each event.`,
+    );
+  }
 }
 
 function warnUnmatched(store: Store, overlay: Overlay): void {
