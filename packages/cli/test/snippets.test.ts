@@ -1,15 +1,4 @@
-/**
- * Every code sample the agent guide, the README and the guide (docs/guide) show must compile as shown and print
- * the documents shown next to it. The snippets are written into a project next to the
- * todos example (so React and the runtime resolve), on the example's schema with the
- * additions below.
- *
- * A `ts`/`tsx` block names its files with lines like `// src/TodoList.tsx` (or
- * `// vite.config.ts` for a file outside `src`, which is type-checked only). The info
- * string marks the exceptions: ```` ```tsx fragment ```` is deliberately partial code and
- * is not compiled, ```` ```tsx error NOGQL1010 ```` must fail with that code. `graphql`
- * blocks are what `nogql print` prints for the section's code.
- */
+// Each section is a project on the todos schema. Only sections showing GraphQL need print.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -30,17 +19,6 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-/**
- * What the samples need beyond the example's schema: the subscription sample in the
- * guide subscribes to the todos of one list, and the lists sample to a todo's comments added and
- * deleted, the optimistic samples call a mutation
- * that returns a payload wrapper and one that returns a scalar, and the patch samples write
- * counts no mutation returns (a user's `todoCount`; the root's `openCount` is the example's),
- * and the pagination samples read the list of a board, which has no id, and a chat's
- * messages, read from their end (`last`, `before`, `hasPreviousPage`, `startCursor`); the
- * connection sample adds labels to an issue as GitHub's schema has them (a nullable
- * connection of nullable `edges` and `nodes`, with a `totalCount`).
- */
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
   const extended = schema
@@ -158,11 +136,7 @@ function run(dir: string, command: string, ...args: string[]) {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-/**
- * Builds a project from the snippets; returns what check and print say about it. Files
- * outside `src` are written under `root/` (a `nogql.config.ts` there would replace the
- * project's own config) and type-checked only.
- */
+// Keep configuration examples under root/ so tsc sees them without replacing the project's config.
 function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents?: boolean } = {}) {
   const dir = mkdtempSync(join(scratch, 'snippets-'));
   dirs.push(dir);
@@ -206,19 +180,20 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   }
-  expect(run(dir, process.execPath, bin, 'codegen').status).toBe(0);
+  // The check generates the schema module used by tsc.
   const check = JSON.parse(run(dir, process.execPath, bin, 'check', '--json').stdout);
-  const print = sources.length
-    ? JSON.parse(run(dir, process.execPath, bin, 'print', ...sources, '--json').stdout)
-    : { operations: [], fragments: [] };
-  const tsc = run(dir, join(example, 'node_modules', '.bin', 'tsc'), '-p', '.');
+  return { dir, check, sources };
+}
+
+function printDocuments(dir: string, sources: string[]) {
+  const print = JSON.parse(run(dir, process.execPath, bin, 'print', ...sources, '--json').stdout);
   const printed = new Map<string, string>();
   for (const operation of print.operations) for (const [name, text] of definitions(operation.document)) printed.set(name, text);
   // A fragment as its operations send it (what callbacks read merged in), or as written when none includes it.
   for (const fragment of print.fragments) {
     for (const [name, text] of definitions(fragment.sent[0]?.document ?? fragment.document)) printed.set(name, text);
   }
-  return { check, printed, tsc };
+  return printed;
 }
 
 /** What the samples use of Next.js. */
@@ -275,10 +250,13 @@ function expectCompiles(markdown: string, heading: string | undefined, options: 
   // Documents describe code that compiles.
   if (shown.documents.length) expect(shown.files.size).toBeGreaterThan(0);
   if (shown.files.size) {
-    const { check, printed, tsc } = compile(shown, options);
+    const { dir, check, sources } = compile(shown, options);
     expect(check.diagnostics).toEqual([]);
     expect(check.ok).toBe(true);
+    const tsc = run(dir, join(example, 'node_modules', '.bin', 'tsc'), '-p', '.');
     expect(tsc.stdout + tsc.stderr).toBe('');
+    expect(tsc.status).toBe(0);
+    const printed = shown.documents.length ? printDocuments(dir, sources) : new Map<string, string>();
     for (const document of shown.documents) {
       const named = definitions(document);
       expect(named.size, `a graphql block in ${heading ?? 'the introduction'} names its operations`).toBeGreaterThan(0);
@@ -290,7 +268,6 @@ function expectCompiles(markdown: string, heading: string | undefined, options: 
   for (const { files, code } of shown.errors) {
     const { check } = compile({ files }, options);
     const codes = (check.diagnostics as { code: string }[]).map((diagnostic) => diagnostic.code);
-    expect(codes, `the error sample for ${code}`).toContain(code);
     expect(new Set(codes), `the error sample for ${code} fails with that code only`).toEqual(new Set([code]));
   }
 }
@@ -301,9 +278,6 @@ const showsCode = (markdown: string, heading: string | undefined): boolean => {
   return shown.files.size + shown.errors.length > 0;
 };
 
-// Each test compiles a section with the compiler and tsc: a compile, not a timing test. Its
-// limit is the repository's hang detector, also when the package's tests run on their own
-// (vitest's default of 5 s is less than a compile takes on a busy machine).
 describe('documented patterns compile and print the documents shown', { timeout: compileLimit(5) }, () => {
   const guide = readFileSync(join(here, '..', 'agents.md'), 'utf8');
   const guideSections = headings(guide).filter((heading) => showsCode(guide, heading));
@@ -391,7 +365,8 @@ describe('documented patterns compile and print the documents shown', { timeout:
 
   it('a document that differs from what print prints fails', () => {
     const markdown = "\n## Patterns\n\n```ts\n// src/Viewer.ts\nimport { startQuery } from './graphql';\nexport function Viewer() {\n  return startQuery().viewer.name;\n}\n```\n";
-    const { printed } = compile(snippets(markdown, '## Patterns'));
+    const { dir, sources } = compile(snippets(markdown, '## Patterns'));
+    const printed = printDocuments(dir, sources);
     expect([...printed.keys()]).toEqual(['ViewerQuery']);
     expect(printed.get('ViewerQuery')).toBe(definitions('query ViewerQuery {\n  viewer {\n    __typename\n    id\n    name\n  }\n}').get('ViewerQuery'));
     expect(printed.get('ViewerQuery')).not.toBe(definitions('query ViewerQuery { viewer { name } }').get('ViewerQuery'));

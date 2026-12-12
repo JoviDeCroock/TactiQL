@@ -61,8 +61,6 @@ async function compile(backend: Backend, out?: string) {
   const started = performance.now();
   const compiler = await Compiler.create(config);
   try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
     const result = compiler.check();
     const files = readdirSync(join(root, 'src')).filter((file) => /\.tsx?$/.test(file) && !file.startsWith('graphql'));
     if (out) {

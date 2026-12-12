@@ -13,8 +13,8 @@ import { stripTypeScriptTypes } from 'node:module';
 import { Window } from 'happy-dom';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, fixturesOf, generateGraphcacheModule, resolveConfig, SchemaModel, schemaTable, screenFixtureOf, type BackendName } from '../../compiler/src/index.ts';
-import { app, cleanCompiled, compileFixtures } from './compiled.ts';
+import { type Compiler, fixturesOf, generateGraphcacheModule, SchemaModel, schemaTable, screenFixtureOf, type BackendName } from '../../compiler/src/index.ts';
+import { app, cleanCompiled, fixtureCompiler, compileFixtures } from './compiled.ts';
 import { until } from './scenarios.ts';
 import { mock, mockClientOf, type SchemaTable } from '../src/testing.ts';
 
@@ -114,12 +114,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
   let module: Record<string, unknown>;
   let compiler: Compiler;
   beforeAll(async () => {
-    const { out, errors } = await compileFixtures(backend, 'keys');
+    compiler = await fixtureCompiler(backend);
+    const { out, errors } = compileFixtures(compiler, 'keys');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
       'keys/sharedErrors.tsx:10 NOGQL2005',
     ]);
     module = await import(/* @vite-ignore */ join(out, 'Faces.tsx'));
-    compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend, keyFields: false }));
   }, compileLimit(10));
   afterAll(() => compiler?.close());
 

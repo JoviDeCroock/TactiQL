@@ -1,11 +1,3 @@
-/**
- * Builds that reuse what they transformed before (Rollup's and Rolldown's watch mode,
- * esbuild's `rebuild()`) and files a module's output depends on although no read names
- * them: a constant a key is, an interface a helper takes, a `Pick<>` alias, a
- * re-exported constant argument, a union of field names; and modules that appear in the
- * project or leave it without being imported by the bundle (see the Vite plugin's
- * `deps.ts`, whose project these tests share).
- */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
@@ -19,7 +11,7 @@ import nogqlEsbuild from '../src/esbuild.ts';
 import nogqlRolldown from '../src/rolldown.ts';
 import nogqlRollup from '../src/rollup.ts';
 import { depsProject, describeFailure, documentsIn, eventually, holds, membershipSteps, scratch, typeSteps } from '../../vite-plugin/test/deps.ts';
-import { POLL, rolldownWatch as rolldownPolling, rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
+import { rolldownWatch as rolldownPolling, rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -31,23 +23,16 @@ const require = createRequire(import.meta.url);
  */
 const { watch: rollupWatch } = require('rollup') as typeof import('rollup');
 interface ChokidarWatcher {
-  add(paths: string | readonly string[]): ChokidarWatcher;
   on(event: 'all', listener: (event: string, path: string) => void): ChokidarWatcher;
   getWatched(): Record<string, string[]>;
 }
 const { chokidar } = require(join(dirname(require.resolve('rollup')), 'shared', 'index.js')) as { chokidar: { watch(paths: unknown, options?: unknown): ChokidarWatcher } };
-/** The chokidar watchers Rollup made here, where what they report goes, and a hook on each add() Rollup makes. */
-const rollupFiles: { watchers: ChokidarWatcher[]; note?: (line: string) => void; adding?: (paths: string | readonly string[]) => void } = { watchers: [] };
+const rollupFiles: { watchers: ChokidarWatcher[]; note?: (line: string) => void } = { watchers: [] };
 const chokidarWatch = chokidar.watch;
 chokidar.watch = (paths, options) => {
   const watcher = chokidarWatch(paths, options);
   rollupFiles.watchers.push(watcher);
   watcher.on('all', (event, path) => rollupFiles.note?.(`chokidar ${event} ${path}`));
-  const add = watcher.add.bind(watcher);
-  watcher.add = (paths) => {
-    rollupFiles.adding?.(paths);
-    return add(paths);
-  };
   return watcher;
 };
 /** Whether one of Rollup's chokidar watchers has the file in its set. */
@@ -163,12 +148,8 @@ function capture(state: State) {
  * step expects, not a later one. A step whose document stays the same (`same`) waits for
  * its build too, so the next step does not land in the middle of it.
  *
- * `rollup`: Rollup adds its watched directories to chokidar again after every build, and
- * chokidar takes a file it finds then as there from the start: a module a step creates at
- * that moment is in the watcher's set and reported by no event (Rollup's own gap, see
- * `a module created as Rollup adds src again`). Touching the directory does not help (it
- * reads it again, and the file is already in its list), so the step does what a user would
- * next: saves the file again, and the build after that is the one it checks.
+ * Rollup can miss a newly created module while chokidar rescans a directory.
+ * Save the file again if the watcher picked it up without reporting it.
  */
 async function watches(root: string, state: State, rollup = false): Promise<void> {
   expect(await eventually(() => state.idle || !!state.failure, 60_000)).toBe(true);
@@ -337,72 +318,39 @@ export async function read(client: Client) { return (await connect(client).fetch
   });
 });
 
-/**
- * Rollup's own gap, by its events: after every build Rollup adds the files and directories it
- * watches to chokidar again, also those it watches already, and chokidar reads a directory
- * added again as at the start (`ignoreInitial`): a module created at that moment goes into
- * its set and no event reports it. Here the module is created right as Rollup adds `src`
- * again after a build.
- */
-describe('a module created as Rollup adds src again', () => {
-  const config = { schema: 'schema.graphql', backend: 'typescript' as const };
+// Chokidar can miss the creation of a reader while it rescans src. Ignore that file
+// explicitly so this tests recovery even when the real watcher would report it.
+it('Rollup picks up an unreported reader on the next edit in one build', { timeout: compileLimit(3) }, async () => {
+  const root = depsProject('rollup-unreported');
+  const src = join(root, 'src');
+  const file = join(src, 'avatar.ts');
+  const edited = join(src, files.list!);
   const reader = membershipSteps[0]!;
+  const state = newState();
+  const watcher = rollupWatch({
+    input: Object.fromEntries(entries.map((name) => [name, join(src, files[name]!)])),
+    external,
+    plugins: [nogqlRollup({ root, config: { schema: 'schema.graphql', backend: 'typescript' } }), typescript, capture(state)],
+    output: { dir: join(root, 'dist'), format: 'esm' },
+    watch: { chokidar: { ...rollupPolling.chokidar, ignored: file } },
+  }) as unknown as Watcher;
+  listen(watcher, state);
+  try {
+    expect(await eventually(() => !!state.failure || (state.idle && watchedByRollup(edited)))).toBe(true);
+    if (state.failure) throw state.failure;
+    expect(documentsIn(state.code).viewer).not.toContain('avatar');
 
-  async function created(name: string, test: (root: string, state: State, file: string) => Promise<void>): Promise<void> {
-    const root = depsProject(name);
-    const src = join(root, 'src');
-    const file = join(src, 'avatar.ts');
-    const state = newState();
-    let armed = false;
-    rollupFiles.adding = (paths) => {
-      if (!armed || paths !== src) return;
-      armed = false;
-      reader.apply(root);
-    };
-    const watcher = rollupWatch({
-      input: Object.fromEntries(entries.map((name) => [name, join(src, files[name]!)])),
-      external,
-      plugins: [nogqlRollup({ root, config }), typescript, capture(state)],
-      output: { dir: join(root, 'dist'), format: 'esm' },
-      watch: rollupPolling,
-    }) as unknown as Watcher;
-    listen(watcher, state);
-    try {
-      expect(await eventually(() => state.idle || !!state.failure, 60_000)).toBe(true);
-      // A build, for an edit; as it ends Rollup adds src again, and the module appears then.
-      armed = true;
-      const builds = state.builds.length;
-      touch([join(src, files.queries!)]);
-      expect(await eventually(() => !armed && state.builds.length > builds)).toBe(true);
-      // chokidar has read src (the module is in its set), and a poll round more: an event it
-      // was going to give for the module, it has given.
-      expect(await eventually(() => watchedByRollup(file))).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, POLL));
-      await test(root, state, file);
-    } finally {
-      rollupFiles.adding = undefined;
-      await watcher.close();
-    }
+    const builds = state.builds.length;
+    reader.apply(root);
+    touch([edited]);
+    expect(await eventually(() => !!state.failure || (state.idle && state.builds.length > builds))).toBe(true);
+    if (state.failure) throw state.failure;
+    expect(state.changed.has(file)).toBe(false);
+    expect(state.changed.has(edited)).toBe(true);
+    expect(state.builds).toHaveLength(builds + 1);
+    const documents = documentsIn(state.code);
+    expect(holds(reader, documents), describeFailure(reader, documents)).toBe(true);
+  } finally {
+    await watcher.close();
   }
-
-  it('is in the watcher\'s set, and no event reports it', { timeout: compileLimit(3) }, async () => {
-    await created('rollup-readd-gap', async (_, state, file) => {
-      expect(state.trace.filter((line) => line.endsWith(` ${file}`))).toEqual([]);
-    });
-  });
-
-  // The build that edit starts finds the module (every build compares the project's files with
-  // those the session knows), and compiles the definition's module again although Rollup holds
-  // its text unchanged (`shouldTransformCachedModule`).
-  it('the next edit of another module gives one build, which has its read', { timeout: compileLimit(3) }, async () => {
-    await created('rollup-readd-next', async (root, state) => {
-      const changes = state.changes;
-      const builds = state.builds.length;
-      touch([join(root, 'src', files.queries!)]);
-      expect(await eventually(() => state.idle && state.builds.length > builds)).toBe(true);
-      expect(state.builds.filter((build) => build.started > changes)).toHaveLength(1);
-      const documents = documentsIn(state.builds.at(-1)!.code);
-      expect(holds(reader, documents), describeFailure(reader, documents)).toBe(true);
-    });
-  });
 });

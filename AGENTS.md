@@ -57,7 +57,7 @@ in a method that already has a row, changes the table's counts and needs a fixtu
 - Tests under `examples/next` must also pass `next build`'s type check, not only `tsc`.
 - Run the Next e2e when `packages/next`, the runtime's server or hydration modules, the plugins or
   `examples/next` change.
-- A run takes half the cores. When several agents run full suites on one machine, set
+- A run defaults to at most four workers and half the cores. When several agents run full suites on one machine, set
   `NOGQL_TEST_WORKERS=2`; never raise it above the default on a shared machine. On macOS wrap
   long runs in `caffeinate -i -s`: a sleep fails tests.
 

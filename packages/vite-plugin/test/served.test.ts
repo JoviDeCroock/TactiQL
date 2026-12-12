@@ -30,12 +30,13 @@ async function devServer(root: string): Promise<Live> {
   /** Files its watcher does not see (`Live.hide`). */
   const hidden = new Set<string>();
   const ignored = (path: string) => hidden.has(path) || (!!order && (path === root || path.startsWith(`${root}/`)));
+  const plugin = nogql();
   const server = await createServer({
     root,
     configFile: false,
     logLevel: 'silent',
     appType: 'custom',
-    plugins: [nogql(), {
+    plugins: [plugin, {
       name: 'record',
       enforce: 'pre',
       transform(code, id) {
@@ -115,7 +116,12 @@ async function devServer(root: string): Promise<Live> {
       return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
     },
     async close() {
-      await server.close();
+      try {
+        await server.close();
+      } finally {
+        // Middleware mode closes the bundle but never calls the watcher's teardown.
+        (plugin.closeWatcher as () => void)();
+      }
     },
   };
 }

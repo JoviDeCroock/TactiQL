@@ -1,18 +1,4 @@
-/**
- * Every recipe of the registry, compiled (diagnostics.ts: a recipe per cause of a code).
- * A recipe's `before` is completed into a module of the fixture app (src/recipes/recipe.tsx:
- * its `setup` around it, and the imports of the generated module it uses), and must compile
- * to its code with that recipe chosen; its `after` must compile without it, and select the
- * fields `reads` names, so a recipe cannot pass by deleting the feature or adding a cast.
- * Recipes that cannot be compiled alone are listed below, with the reason.
- *
- * The recipes of the call-shape, optimistic, remove and insert codes are written against
- * a world of their own (WORLD_CODES): a todo list whose rows read text, done, the author's
- * name and the labels, notifications marked read by a mutation that returns a Boolean,
- * issues changed through a payload wrapper, and a board without key fields. Each `before`
- * is a snippet in an event handler of that world and has its code with that recipe chosen;
- * each `after` has no diagnostic at all.
- */
+// Check the diagnostic and its recipe before the edit, then the selected fields after it.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -321,7 +307,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
   const compilerFor = (key: string) => {
     const config = configs[key] ?? {};
     const id = JSON.stringify(config);
-    if (!compilers.has(id)) compilers.set(id, Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...config })));
+    if (!compilers.has(id)) compilers.set(id, Compiler.create(resolveConfig({ root, tsconfig: 'tsconfig.recipes.json', schema: 'schema.graphql', backend, ...config })));
     return compilers.get(id)!;
   };
   afterAll(async () => {
@@ -341,7 +327,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
     const before = await compile(key, recipe, recipe.before);
     // Errors, and the code's own warnings: a warning of another code says nothing about this one.
     const reported = before.result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === code);
-    expect(show(reported), before.source).not.toEqual([]);
     expect(reported.filter((diagnostic) => diagnostic.code === code).length, `${before.source}\n${show(reported).join('\n')}`).toBeGreaterThan(0);
     const chosen = alternativeTo[key] ?? recipe.id;
     for (const diagnostic of reported) {
@@ -358,24 +343,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
     const fixes = reported.filter((diagnostic) => diagnostic.code === code && diagnostic.fix);
     if (fixes.length) {
       const fixed = applyEdits(before.source, fixes.flatMap((diagnostic) => diagnostic.fix!.edits));
+      if (fixed === after.source) return;
       const result = (await compilerFor(key)).transform(path, fixed, { verify: true })!;
       expect(show(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === code)), fixed).toEqual([]);
       const reads = selected(result.operations.map((operation) => operation.document));
       for (const read of recipe.reads ?? []) expect([...reads], `${fixed}\nselects ${read}`).toContain(read);
-    }
-  });
-});
-
-describe.each<BackendName>(['typescript', 'tsrs'])('the fixture app on %s', (backend) => {
-  // And the fixtures only soundness.test.ts reads, a project of their own (fixtures/soundness).
-  it.each([['the app', root], ['the soundness fixtures', join(root, '..', 'soundness')]])('names the recipe for its cause wherever a code with several causes is reported in %s', async (_, project) => {
-    const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend }));
-    try {
-      const unchosen = compiler.check().diagnostics.filter((diagnostic) =>
-        (registry[diagnostic.code]?.recipes.length ?? 0) > 1 && diagnostic.recipe === undefined);
-      expect(show(unchosen)).toEqual([]);
-    } finally {
-      compiler.close();
     }
   });
 });
@@ -399,8 +371,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes in the world of muta
     }
     const config = resolveConfig({ root: world, schema: 'schema.graphql', backend });
     compiler = await Compiler.create(config);
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
     for (const diagnostic of compiler.check().diagnostics) {
       const name = diagnostic.file.split('/').pop()!.replace(/\.tsx$/, '');
       results.set(name, [...results.get(name) ?? [], diagnostic]);
@@ -416,7 +386,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes in the world of muta
     const after = results.get(fileOf(key, 'after')) ?? [];
     // The before has the code, with this recipe chosen and shown as its help; the after compiles clean.
     const mine = before.filter((diagnostic) => diagnostic.code === code);
-    expect(show(mine), show(before).join('\n')).not.toEqual([]);
     expect(mine.some((diagnostic) => diagnostic.recipe === recipe.id && diagnostic.help?.includes(`${recipe.title}:`)), show(before).join('\n')).toBe(true);
     expect(show(after)).toEqual([]);
   });

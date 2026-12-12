@@ -72,8 +72,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the help of each reason a si
     }
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     compiler = await Compiler.create(config);
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
     for (const diagnostic of compiler.check().diagnostics) {
       const name = diagnostic.file.split('/').pop()!.replace(/\.tsx?$/, '');
       results.set(name, [...results.get(name) ?? [], diagnostic]);

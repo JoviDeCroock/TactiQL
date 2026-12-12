@@ -1,6 +1,6 @@
 # Adopting NoGQL
 
-Moving an urql, Graphcache or Relay app over, one screen at a time.
+Moving an urql, Graphcache, Apollo Client or Relay app over, one screen at a time.
 
 ## Adopting NoGQL in an app that uses urql
 
@@ -183,6 +183,140 @@ how the cache learns about a mutation.
   development it says which line to add, once, when a reader still waits on such an ask a
   few seconds later or when such an answer comes. `nogql init` writes the line into a client it makes, and names the file
   of a Graphcache client of yours that lacks it.
+
+## Coming from Apollo Client
+
+NoGQL runs on urql, not on Apollo Client. A screen you move over runs on a urql client of its
+own, next to the app's `ApolloClient`, and the rest of the app stays on Apollo. Move one screen
+at a time. Install and run `nogql init` as in [Adopting NoGQL in an app that uses
+urql](#adopting-nogql-in-an-app-that-uses-urql): the installer adds the urql packages, and
+init writes the config, the generated module and `src/QueryRoot.tsx`. It finds no urql
+client, so add one with `connect()` and render its `Provider` inside Apollo's:
+
+```ts
+// src/nogql.ts
+import { connect } from './graphql';
+
+/** The client of the NoGQL screens: its own cache, beside Apollo's. */
+export const api = connect({
+  url: '/graphql',
+  // What the app's Apollo `setContext` link adds, read again for each request.
+  fetchOptions: () => ({ headers: { authorization: `Bearer ${localStorage.getItem('token') ?? ''}` } }),
+});
+```
+
+```tsx fragment
+// src/main.tsx
+import { ApolloProvider } from '@apollo/client';
+import { Provider } from '@nogql/runtime/react';
+import { api } from './nogql';
+
+root.render(
+  <ApolloProvider client={apolloClient}>
+    <Provider value={api.client}>
+      <App />
+    </Provider>
+  </ApolloProvider>,
+);
+```
+
+One screen before and after:
+
+```tsx fragment
+// Before: src/TodoDetails.tsx on Apollo Client
+const TodoQuery = gql`
+  query Todo($id: ID!) {
+    todo(id: $id) { id text status author { id name } }
+  }
+`;
+
+export function TodoDetails({ id }: { id: string }) {
+  const { data, loading, error } = useQuery(TodoQuery, { variables: { id } });
+  if (loading) return <p>Loading todo…</p>;
+  if (error) return <p role="alert">{error.message}</p>;
+  if (!data?.todo) return <p>Not found</p>;
+  return <h2>{data.todo.text} ({data.todo.status}), by {data.todo.author.name}</h2>;
+}
+```
+
+```tsx
+// src/TodoDetails.tsx
+// After: on NoGQL, rendered inside <QueryRoot>
+import { startQuery } from './graphql';
+
+export function TodoDetails({ id }: { id: string }) {
+  const query = startQuery();
+  const todo = query.todo({ id });
+  if (!todo) return <p>Not found</p>;
+  return <h2>{todo.text} ({todo.status}), by {todo.author.name}</h2>;
+}
+```
+
+Loading and errors move to `<QueryRoot>`, a `QueryBoundary` (Suspense and an error boundary in
+one), as with Apollo's `useSuspenseQuery`.
+
+- **Two caches**: neither client sees the other's requests or mutations. A NoGQL screen's
+  first load sends a request even when Apollo already has the data, and the other way round.
+  Move the screens that show the same objects together, a route at a time.
+- **An Apollo mutation, NoGQL screens**: hand its result to the NoGQL client with
+  `api.accept(result)`. Every NoGQL query that shows an object of the result (found by
+  `__typename`, which Apollo adds, and `id`) shows its new fields; `{ refetch: ['Todo'] }`
+  also asks again the NoGQL queries that can hold a `Todo` in a list, for an object added or
+  removed. Without that, NoGQL screens show what they had until they fetch again.
+- **A NoGQL mutation, Apollo screens**: Apollo learns nothing of it. Ask Apollo's queries
+  that show what it changed again, `apolloClient.refetchQueries({ include: ['TodoList'] })`,
+  or write its result into Apollo's cache with `cache.writeFragment` (it has `__typename` and
+  the key fields).
+
+  ```tsx fragment
+  // An Apollo mutation: the NoGQL screens show its result.
+  const [toggle] = useMutation(ToggleTodo, { onCompleted: (data) => api.accept(data.toggleTodo) });
+
+  // A NoGQL mutation: the Apollo screens ask again.
+  await mutation.toggleTodo({ id });
+  await apolloClient.refetchQueries({ include: ['TodoList'] });
+  ```
+
+- **Links**: the NoGQL client does not go through Apollo's link chain. Its counterparts are
+  urql's client options and exchanges: `setContext` is `fetchOptions` (a function is called
+  for each request), `RetryLink` is `@urql/exchange-retry`, a token refresh is
+  `@urql/exchange-auth`, and `onError` is a `mapExchange({ onError })`. Pass exchanges as
+  `connect({ exchanges: [cacheExchange, retryExchange(options), fetchExchange] })`;
+  `connect()` adds nogql's own after the cache. `BatchHttpLink` has none: a screen's reads are
+  one query already. Subscriptions need urql's `subscriptionExchange`.
+- **The cache**: `connect()` gives the client urql's document cache, not a normalized one
+  like Apollo's `InMemoryCache`. A mutation that returns a `Todo` patches the mounted
+  queries that hold that `Todo` by key, and asks again the queries that can hold one in a list
+  ([the cache](mutations.md#the-cache)). For a normalized cache, use Graphcache ([Coming
+  from urql and Graphcache](#coming-from-urql-and-graphcache)): `typePolicies` with
+  `keyFields` become the config's `keyFields` and `keys`, and the generated `graphql.cache.ts`
+  gives Graphcache the `possibleTypes`.
+- **Going back**: delete the component; once no screen uses NoGQL, delete `src/nogql.ts`, the
+  `Provider` and the files `nogql init` wrote. Once no screen uses Apollo, delete
+  `ApolloProvider` and its client.
+
+| Apollo Client | nogql |
+| --- | --- |
+| `useQuery`, `useSuspenseQuery` | `startQuery()`, then read fields off it; loading and errors go to a `QueryBoundary` |
+| Fragments colocated with `gql`, `useFragment` | A parameter or prop typed `Todo`: what the function reads is its fragment |
+| `skip` | A condition around the reads ([Not running a query](queries.md#not-running-a-query)) |
+| `fetchPolicy` | `requestPolicy`: `'cache-first'`, `'cache-and-network'` or `'network-only'` ([Request policies](queries.md#request-policies)); `no-cache`, `cache-only` and `standby` have no counterpart |
+| `pollInterval` | `pollInterval` ([Polling](queries.md#polling)) |
+| `refetch()` of `useQuery` | `refetch(query)` ([Refetching](queries.md#refetching)) |
+| `refetchQueries` on a mutation | Mostly nothing: the queries that can hold the mutation's type in a list ask again by themselves; `{ refetch: ['Todo'] }` names other types ([the cache](mutations.md#the-cache)) |
+| `previousData` | `keepPrevious: true` and `isStale(query)` ([Keeping data on screen](queries.md#keeping-data-on-screen)) |
+| `fetchMore` with `relayStylePagination()` or `offsetLimitPagination()` | `startPages()` ([Pagination](pagination.md#pagination)) |
+| `useLazyQuery`, `client.query()` | `await api.fetch(definition, arg)` or `await api.query((query) => ...)` ([Queries outside components](definitions.md#queries-outside-components)) |
+| `useMutation` | `startMutation()`, with `useAction()` for pending and error state |
+| `optimisticResponse` | `{ optimistic: { ... } }` on the call ([Optimistic updates](mutations.md#optimistic-updates)) |
+| `update(cache, result)`, `cache.modify`, `cache.evict` | `insert` / `remove` on the call for lists, `patch` for objects the result does not return ([Lists](mutations.md#lists-remove-and-insert)) |
+| `errorPolicy: 'all'` | `partial: true` and `errorsOf()` ([Partial data](queries.md#partial-data)) |
+| `useSubscription`, `subscribeToMore` | `subscription.todoAdded(args, reducer)`, or `{ insert }` into a list ([Mutations and subscriptions](mutations.md#mutations-and-subscriptions)) |
+| `@client` fields, reactive variables (`makeVar`) | Derived values are functions of the data; the app's own state lives in React state, a context or a signal ([Client state](mutations.md#client-state)) |
+| `@defer` | `<Later>` around the components that may come later ([A slow part of a page](later.md#a-slow-part-of-a-page)) |
+| `createPersistedQueryLink` | `persisted: true` ([Persisted operations](setup.md#persisted-operations)) |
+| `MockedProvider` | `mockClient(fixture)` from the generated `graphql.testing.ts` ([Testing](testing.md#testing)) |
+| `getDataFromTree`, Apollo's Next.js integration | Server components and `<Hydrate>` ([Server components](server.md#server-components)) |
 
 ## Coming from Relay
 

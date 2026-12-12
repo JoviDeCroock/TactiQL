@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/*.d.ts", "src/graphql.ts", "src/soundness/matrixCell.ts", "src/soundness/returnedCell.ts"]
+}

@@ -13,7 +13,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import { buildSchema, graphql } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, resolveConfig, SchemaModel, schemaTable, screenFixtureOf, type BackendName, type Diagnostic } from '../../compiler/src/index.ts';
+import { Compiler, resolveConfig, SchemaModel, schemaTable, screenFixtureOf, type BackendName } from '../../compiler/src/index.ts';
+import { fixtureTsconfig } from './compiled-project.ts';
 import { mockClientOf, type SchemaTable } from '../src/testing.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { until } from './scenarios.ts';
@@ -148,26 +149,17 @@ async function compile(backend: BackendName, direction: Direction) {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SDL);
-  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx',
-      strict: true, noEmit: true, skipLibCheck: true, types: [],
-      paths: { '@nogql/runtime': [join(sources, 'index.ts')], '@nogql/runtime/*': [join(sources, '*.ts')] },
-    },
-    include: ['src'],
-  }));
+  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('react'));
   for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
   const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/react' });
   const compiler = await Compiler.create(config);
-  compiler.writeSchemaModule();
-  compiler.update({ created: [config.output] });
-  const diagnostics: Diagnostic[] = compiler.check().diagnostics;
+  const { diagnostics, operations } = compiler.check();
   const code = new Map<string, string>();
   for (const file of ['graphql.ts', ...Object.keys(files)]) {
     const path = join(root, 'src', file);
     code.set(file, (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8'));
   }
-  const documents = compiler.check().operations.map((operation) => operation.document ?? '');
+  const documents = operations.map((operation) => operation.document ?? '');
   // What `nogql print --fixture Feed` prints for the screen.
   const fixture = screenFixtureOf(compiler, 'Feed', { files: [join(root, 'src', 'Feed.tsx')] })?.code;
   compiler.close();

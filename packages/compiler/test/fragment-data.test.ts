@@ -92,8 +92,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('query data a component recei
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     compiler = await Compiler.create(config);
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
     diagnostics = compiler.check().diagnostics;
   });
   afterAll(() => {

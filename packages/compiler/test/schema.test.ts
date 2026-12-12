@@ -67,8 +67,6 @@ async function checked(module: string) {
   const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' });
   const compiler = await Compiler.create(config);
   try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [config.output] });
     return { ...compiler.check(), problems: compiler.schema.problems };
   } finally {
     compiler.close();
