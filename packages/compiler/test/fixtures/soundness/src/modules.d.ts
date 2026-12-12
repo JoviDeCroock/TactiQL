@@ -252,3 +252,18 @@ declare module 'class-grid' {
   export class Grid<TData = any> extends Component<GridProps<TData>> {}
   export function FunctionGrid<TData = any>(props: GridProps<TData>): JSX.Element;
 }
+// react-data-grid 7's types as it declares the parts the fixtures use (dataGrid*.tsx): a plain `string` key, a cell function
+// given `{ row }`, and columns typed with `NoInfer<R>`, so a function written in them gets `NoInfer<Todo>` rows.
+declare module 'data-grid' {
+  export interface RenderCellProps<TRow> { row: TRow; rowIdx: number }
+  export interface Column<TRow> {
+    readonly key: string;
+    readonly name: string;
+    readonly renderCell?: ((props: RenderCellProps<TRow>) => unknown) | null;
+  }
+  export interface DataGridProps<R> {
+    columns: readonly Column<NoInfer<R>>[];
+    rows: readonly R[];
+  }
+  export function DataGrid<R>(props: DataGridProps<R>): JSX.Element;
+}

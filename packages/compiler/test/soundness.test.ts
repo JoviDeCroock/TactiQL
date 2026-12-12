@@ -3199,6 +3199,27 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said(70)).toContain('"untypedColumns" is a list of another module handed to "Grid" with the rows of "[...todos]", and its function');
   });
 
+  it('selects what a cell function given `{ row }` reads, where the library types its columns with NoInfer (react-data-grid, Shopify trial F2b)', () => {
+    // Was: the const form selected nothing and said nothing, and the inline forms were TACTIQL1001 ("receive the data as a
+    // parameter"): a function written in the element gets `NoInfer<Todo>`, which was not taken for a Todo, and a const
+    // handed to a prop of a package's component was taken for a list the component may write.
+    const docs = documents('dataGrid.tsx');
+    const fields = (name: string) => docs[`dataGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    expect(Object.fromEntries(exported('dataGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+      Held: '{ { done text } }', Inline: '{ { text } }', InlineProps: '{ { author { name } } }',
+    });
+    // A row returned whole: TACTIQL1001 names the library and plain rows. Another module's columns are followed, and
+    // TACTIQL1055 says what of their functions is not (`registryHandedOut`); one whose function hands a row on is that one
+    // TACTIQL1055 at its name here (was: also a TACTIQL1001 placed in this module's text at the other module's position).
+    expect(errors('dataGridErrors.tsx')).toEqual(['9:84 TACTIQL1001', '15:29 TACTIQL1055', '22:29 TACTIQL1055']);
+    expect(compile('dataGridErrors.tsx').operations.find((operation) => operation.name === 'dataGridErrors_ImportedQuery')!.document).toMatch(/\btext\b/);
+    expect(compile('dataGridErrors.tsx').diagnostics[0]!.message)
+      .toContain('"row" is an item of "todos" that "DataGrid" calls "({ row }) => row" with, handed on here where the compiler does not follow it');
+    // Not "receive the data as a parameter" (Shopify trial F4): the function has it as one; the fix is plain rows.
+    expect(compile('dataGridErrors.tsx').diagnostics[0]!.message).toContain('or give the library plain rows made from the query\'s data (the guide\'s "Tables" section).');
+    expect(compile('dataGridErrors.tsx').diagnostics[0]!.recipe).toBe('plain-rows');
+  });
+
   it('selects what lodash names of schema data on its published types, by the shape of its declarations, and a record of it is not data (Vendure trial, Dec 12)', () => {
     // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
     // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,

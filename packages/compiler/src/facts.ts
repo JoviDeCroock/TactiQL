@@ -343,6 +343,11 @@ export class TypeFacts {
       } else if (type.flags & TypeFlags.TypeParameter) {
         const constraint = this.checker.getBaseConstraintOfType(type);
         names = constraint && constraint.id !== type.id ? this.direct(constraint) : NONE;
+      } else if (type.flags & TypeFlags.Substitution) {
+        // `NoInfer<Todo>`, which a library's props give a function written in them (react-data-grid's `renderCell: ({ row })
+        // => ...` gets `RenderCellContentProps<NoInfer<Todo>>`): the type it stands for.
+        const base = (type as Sync.SubstitutionType).getBaseType();
+        names = base.id !== type.id ? this.direct(base) : NONE;
       } else {
         const name = this.objectName(type);
         names = name ? [name] : NONE;

@@ -28824,6 +28824,8 @@ export class ModuleAnalysis {
     if (type.isIndexType()) return next(type.getTarget());
     if (type.isIndexedAccessType()) return next(type.getObjectType());
     if (type.isTypeParameter()) return next(type.getConstraint());
+    // `NoInfer<R>` (react-data-grid's `columns: readonly ColumnOrColumnGroup<NoInfer<R>>[]`): `R`.
+    if (type.flags & TypeFlags.Substitution) return next((type as Sync.SubstitutionType).getBaseType());
     if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
     // `T extends unknown ? keyof T : never`, `{ [K in keyof T]: [K, T[K]] }`.
     if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);

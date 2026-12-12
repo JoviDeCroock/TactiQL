@@ -225,8 +225,10 @@ rows (`cell: otherText`), is TACTIQL1055 at its name: its reads are not followed
 A function in another module's list (`columnDefs={importedColumns}`) is followed for what it
 selects; what it reads that is not followed (a row handed on, a parameter typed `any`) is one
 TACTIQL1055 at the name that hands the list here, unless `registryHandedOut`'s stands there already:
-a report at the function's own nodes would be placed in this module's text. Fixtures:
-`soundness/src/soundness/classGrid.tsx`, `classGridErrors.tsx`.
+a report at the function's own nodes would be placed in this module's text. A type the library
+wraps in `NoInfer` (react-data-grid's `columns: readonly Column<NoInfer<R>>[]`, which gives a
+function written in the element `NoInfer<Todo>` rows) is the type it wraps. Fixtures:
+`soundness/src/soundness/classGrid.tsx`, `classGridErrors.tsx`, `dataGrid.tsx`, `dataGridErrors.tsx`.
 
 A key position is also found by the declaration's shape where the type parameter does not reach
 it: a parameter whose type is a union of `string`, `number` and `symbol` (lodash's `PropertyName`,
