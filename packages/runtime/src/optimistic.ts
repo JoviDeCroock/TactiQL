@@ -61,7 +61,7 @@ import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, onScreen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { now, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
+import { now, onSuperseded, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, heldStale, listOf, membersIn, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -186,11 +186,22 @@ interface Inserted {
   readonly entity: string;
   readonly at: 'start' | 'end';
   /**
-   * `at: 'end'` into a `{ previous }` feed that pages by cursors (see `FeedInfo.appends`): an
-   * item appended at the end the feed opened with changes none of its pages but that one, and
-   * the server's object takes the value's place there. Its pages are not asked again.
+   * Its list is not asked again: `at: 'end'` into a `{ previous }` feed that pages by cursors
+   * (see `FeedInfo.appends`: an item appended at the end the feed opened with changes none of
+   * its pages but that one), or a call that says `refetch: false` (`promised`). The server's
+   * object takes the value's place, and the row stays at `at` until the list is next asked.
+   * Not quiet after all where the result has no object of the list's type to take the value's
+   * place (see `carries`), or where a list bounded by `first` shows all of it (`full`).
    */
-  readonly quiet: boolean;
+  quiet: boolean;
+  /** The call said `refetch: false`: the developer's word that the server's list has the object at `at` (checked in development by the list's next answer, see `checkPromise`). */
+  readonly promised: boolean;
+  /** At the end of a `{ previous }` feed paged by cursor: quiet whatever the result has (see `FeedInfo.appends`). */
+  readonly appended: boolean;
+  /** A subscription event's object (`subscription.field(args, { insert })`): the server's, asked nothing. */
+  readonly event?: true | undefined;
+  /** A list bounded by `first` that shows that many items: an item at its end is past it, and the list is asked. */
+  readonly full?: number | undefined;
   /** Into a feed: the page it showed in when the overlays last changed (see `feedsMoved`). */
   page?: number | undefined;
   /** Development: whether it was shown in a list, and the field it lacked where a list it was not shown in selects one. */
@@ -343,6 +354,8 @@ export interface View {
    * their answers may predate a mutation that settles meanwhile, so its overlay holds them too.
    */
   replacing?(): Iterable<number>;
+  /** Keys whose response is still arriving in parts (`<Later>`): an event's insert waits there for its list. */
+  coming?(): Iterable<number>;
 }
 
 interface Store {
@@ -811,6 +824,8 @@ function mark(store: Store, operation: Operation): Operation {
     const before = operation.context.nogqlSent as Sent | undefined;
     const sent: Sent = { at: -1, fetch: before ? before.fetch : operation.context.fetch };
     context.nogqlSent = sent;
+    // The request's stamp: which request of `pending` an answer delivered with it is (see `answeredBy`).
+    if (context.nogqlStamp) stampOfSent.set(sent, context.nogqlStamp as Stamp);
     const key = operation.key;
     context.fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
       sent.at = store.tick;
@@ -830,6 +845,9 @@ function mark(store: Store, operation: Operation): Operation {
   }
   return makeOperation(operation.kind, operation, context);
 }
+
+/** The stamp of the operation each request went to the network with (see `mark`). */
+const stampOfSent = new WeakMap<Sent, Stamp>();
 
 /**
  * The response, with `done` called once its body was read to the end, or the request failed
@@ -1806,6 +1824,107 @@ function hasList(store: Store, inserted: Inserted, key: number, data: unknown): 
   return search(data);
 }
 
+/** Where a list outside a feed is: what `hasList` and `listsIn` go by. */
+type ListAt = Pick<Inserted, 'parent' | 'place' | 'key' | 'variables' | 'argumentValues'>;
+
+/** The items of a list's value: a list, or a connection's nodes (its edges' or its own). */
+function itemsOf(value: unknown): readonly unknown[] | undefined {
+  if (Array.isArray(value)) return value;
+  if (!isObject(value)) return undefined;
+  if (Array.isArray(value.edges)) return value.edges.map((edge) => (isObject(edge) ? edge.node : edge));
+  return Array.isArray(value.nodes) ? value.nodes : undefined;
+}
+
+/** The lists outside a feed (see `ListAt`) that a query key's data shows: each as its items. */
+function listsIn(store: Store, list: ListAt, key: number, data: unknown): (readonly unknown[])[] {
+  const name = list.key;
+  if (name === undefined || !isObject(data)) return [];
+  if (list.place) {
+    if (list.place.key !== key) return [];
+    let at: unknown = data;
+    for (const step of list.place.path) at = isObject(at) || Array.isArray(at) ? (at as Record<string | number, unknown>)[step] : undefined;
+    const items = isObject(at) ? itemsOf(at[name]) : undefined;
+    return items ? [items] : [];
+  }
+  if (!sameVariables(list as Inserted, store.variables.get(key))) return [];
+  if (list.parent === null) {
+    const items = itemsOf(data[name]);
+    return items ? [items] : [];
+  }
+  const found: (readonly unknown[])[] = [];
+  const search = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(search);
+    if (!isObject(value)) return;
+    if (entityOf(value, store.typenames) === list.parent && name in value) {
+      const items = itemsOf(value[name]);
+      if (items) found.push(items);
+    }
+    Object.values(value).forEach(search);
+  };
+  search(data);
+  return found;
+}
+
+/** How many items the list shows at most on screen now (0 where it shows nowhere). */
+function shownLength(store: Store, list: ListAt): number {
+  let most = 0;
+  for (const view of store.views) for (const [key, data] of view.shown()) for (const items of listsIn(store, list, key, data)) most = Math.max(most, items.length);
+  return most;
+}
+
+const broken = new WeakSet<Inserted>();
+
+/**
+ * Development: the list's first answer from after a call that inserted with `refetch: false`
+ * checks the developer's word, that the server's list has the object at `at`. Said once per
+ * insert when it has it elsewhere, or not at all.
+ */
+function checkPromise(store: Store, overlay: Overlay, key: number, data: unknown): void {
+  for (const inserted of overlay.inserts) {
+    if (!inserted.promised || !inserted.quiet || broken.has(inserted)) continue;
+    const lists = inserted.feed !== undefined ? feedListsIn(data) : listsIn(store, inserted, key, data);
+    if (!lists.length) continue;
+    const itemKey = (item: unknown) => (isObject(item) ? entityOf(item, store.typenames) : undefined);
+    const holding = lists.find((items) => items.some((item) => itemKey(item) === inserted.entity));
+    // A feed's page that does not hold it: another page may (or, at the end of a feed with more to load, none yet).
+    if (!holding && inserted.feed !== undefined) continue;
+    const index = holding ? holding.findIndex((item) => itemKey(item) === inserted.entity) : -1;
+    const expected = inserted.at === 'start' ? 0 : holding ? holding.length - 1 : -1;
+    if (holding && index === expected) continue;
+    broken.add(inserted);
+    if (inserted.event) {
+      console.warn(
+        `nogql: an event of ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''}, ` +
+          `and the server's list ${holding ? `has it at ${index} of ${holding.length}` : 'does not have it'}: the list shows the server's order now. ` +
+          'Insert at the end the server adds to (a newest-last list: at: \'end\'), or into a list ordered as the events come.',
+      );
+      continue;
+    }
+    console.warn(
+      `nogql: ${overlay.name} inserted ${inserted.entity} at the ${inserted.at} of ${inserted.type} list ${inserted.key ?? ''} with refetch: false, ` +
+        `and the server's list ${holding ? `has it at ${index} of ${holding.length}` : 'does not have it'}. With refetch: false the row stays where ` +
+        'insert.at put it until the list is next asked: leave refetch: false out where the server may put it elsewhere (a filter, another order).',
+    );
+  }
+}
+
+/** A feed page's lists: each list or connection in its data, as its items. */
+function feedListsIn(data: unknown): (readonly unknown[])[] {
+  const found: (readonly unknown[])[] = [];
+  const search = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      found.push(value);
+      return value.forEach(search);
+    }
+    if (!isObject(value)) return;
+    const items = Array.isArray(value.edges) || Array.isArray(value.nodes) ? itemsOf(value) : undefined;
+    if (items) found.push(items);
+    Object.values(value).forEach(search);
+  };
+  search(data);
+  return found;
+}
+
 /** Whether data has any object the entities name. */
 function contains(data: unknown, entities: ReadonlyMap<string, Entity>, typenames: ReadonlyMap<string, readonly string[]>, top = true): boolean {
   // The root (a `patch` of `Query`): at the top of a query's data, where it has a field written.
@@ -2227,8 +2346,20 @@ function activate(store: Store): void {
       talkback?.(0);
     }
   });
+  // An answer `afterCacheExchange()` drops (an answer to a later request of its key passed
+  // already) shows nowhere: its request is not on its way any more, and what it held is reviewed.
+  const unheard = onSuperseded(client, (operation) => {
+    const stamp = operation.context.nogqlStamp as Stamp | undefined;
+    const sent = operation.context.nogqlSent as Sent | undefined;
+    if (sent) unwire(store, operation.key, sent);
+    if (stamp?.run !== run || !store.keys.get(operation.key)?.pending.delete(stamp.at)) return;
+    queueMicrotask(() => {
+      for (const view of store.views) for (const [key, data] of view.shown()) if (key === operation.key) review(store, key, data);
+    });
+  });
   store.stop = () => {
     store.stamping = undefined;
+    unheard();
     if (!ended) {
       ended = true;
       talkback?.(1);
@@ -2312,9 +2443,24 @@ export function received(client: Client, key: number, result: Received): void {
     // Graphcache hands out an answer with the latest operation it saw for the key: when that
     // one's request is still on its way, the answer is another request's, the oldest one.
     const sent = result.operation?.context.nogqlSent as Sent | undefined;
-    at = sent && sent.at >= 0 && !sent.settled ? oldestBut(state, stamp.at) : requestOf(state, stamp.at);
+    const delivered = answeredBy(store, state, result);
+    // Else: the answer `answered` counted when it reached the cache, now shown; or another one,
+    // which is not the answer of a request whose answer reached the cache already.
+    const known = typeof result.data === 'object' && result.data !== null ? answeredWith.get(result.data) : undefined;
+    at = delivered.length
+      ? delivered[0]!
+      : known !== undefined && state.pending.has(known)
+      ? known
+      : sent && sent.at >= 0 && !sent.settled
+      ? oldestBut(state, stamp.at, state.inCache)
+      : requestOf(state, stamp.at, state.inCache);
     state.pending.delete(at);
     seen(state, at);
+    // The others whose response had come when the client delivered it were answered before it.
+    for (const other of delivered) {
+      state.pending.delete(other);
+      seen(state, other);
+    }
     // Older answers that reached the cache without the view (see `answered`) are not on
     // their way any more: the view shows a newer one, which replaced them in the cache.
     for (const answer of [...state.inCache]) {
@@ -2357,7 +2503,32 @@ export function answered(client: Client, key: number, result: Received): void {
   if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
   const state = keyState(store, key);
-  state.inCache.push(stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at) : -1);
+  const delivered = answeredBy(store, state, result);
+  const at = delivered.length ? delivered[0]! : stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at, state.inCache) : -1;
+  state.inCache.push(...(delivered.length ? delivered : [at]).filter((one) => one < 0 || !state.inCache.includes(one)));
+  if (at >= 0 && typeof result.data === 'object' && result.data !== null) answeredWith.set(result.data, at);
+}
+
+/** The request `answered` counted an answer for, by the answer's data: the view gets that data when it shows it. */
+const answeredWith = new WeakMap<object, number>();
+
+/**
+ * The requests of `pending` whose response had come when the client delivered the result
+ * (see `instrument`), oldest first: the result is the answer of the oldest, and the others
+ * were answered before it. One answer counts for one request: two answers a normalized
+ * cache (Graphcache) hands out under the same operation, each the response of another
+ * request, count for those two. Empty when the client did not deliver it (or before the
+ * first patch, when requests are not followed to the network): the operation's stamp says.
+ */
+function answeredBy(store: Store, state: KeyState, result: Received): number[] {
+  const sents = result.operation && store.delivered.get(result as OperationResult);
+  if (!sents?.length) return [];
+  const ats: number[] = [];
+  for (const sent of sents) {
+    const stamp = stampOfSent.get(sent);
+    if (stamp?.run === store.run && state.pending.has(stamp.at)) ats.push(stamp.at);
+  }
+  return ats.sort((a, b) => a - b);
 }
 
 /**
@@ -2422,18 +2593,29 @@ function fresh(store: Store, key: number, result: Received): void {
  * operation its result carries. A normalized cache (Graphcache) gives the answer the
  * latest operation it saw for the key, which may be one it meant to answer from its own
  * data and never sent: the answer is then counted for the oldest request on its way,
- * the one least likely to let an overlay go.
+ * the one least likely to let an overlay go. One answer counts for one request: not for
+ * one whose answer was counted already (`answered`, the cache has it), while another
+ * request is on its way.
  */
-function requestOf(state: KeyState, at: number): number {
+function requestOf(state: KeyState, at: number, counted: readonly number[] = []): number {
+  if (state.pending.has(at) && !counted.includes(at)) return at;
+  let oldest: number | undefined;
+  for (const pending of state.pending) if (pending < at && !counted.includes(pending) && (oldest === undefined || pending < oldest)) oldest = pending;
+  if (oldest !== undefined) return oldest;
   if (state.pending.has(at)) return at;
-  let oldest = at;
+  oldest = at;
   for (const pending of state.pending) if (pending < oldest) oldest = pending;
   return oldest;
 }
 
-/** The oldest request on its way for the key other than `at`, or -1 (from before) when there is none. */
-function oldestBut(state: KeyState, at: number): number {
+/**
+ * The oldest request on its way for the key other than `at`, or -1 (from before) when there
+ * is none; one whose answer was counted already only when no other is on its way.
+ */
+function oldestBut(state: KeyState, at: number, counted: readonly number[] = []): number {
   let oldest = -1;
+  for (const pending of state.pending) if (pending !== at && !counted.includes(pending) && (oldest < 0 || pending < oldest)) oldest = pending;
+  if (oldest >= 0) return oldest;
   for (const pending of state.pending) if (pending !== at && (oldest < 0 || pending < oldest)) oldest = pending;
   return oldest;
 }
@@ -2470,6 +2652,7 @@ function review(store: Store, key: number, data: unknown): void {
     // from before can have overwritten it there.
     const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || [...(store.wire.get(key) ?? [])].some((sent) => !sent.left);
     if ((state.answer > overlay.settled && newEnough(store, overlay, key)) || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
+      if (process.env.NODE_ENV !== 'production' && state.answer > overlay.settled) checkPromise(store, overlay, key, data);
       overlay.held.delete(key);
       overlay.later.delete(key);
       // What the key shows is as new as the overlay: a remount need not ask again.
@@ -2659,6 +2842,8 @@ export interface Request {
   readonly remove?: unknown;
   readonly insert?: { readonly into?: unknown; readonly value?: unknown; readonly at?: 'start' | 'end' } | undefined;
   readonly refetch?: false | readonly string[] | undefined;
+  /** A subscription event's insert or remove: the server's word, asked nothing (see `event`). */
+  readonly event?: true | undefined;
 }
 
 /** The feed `insert.into` names, as `startPages()` handed it out: its page keys, first to last (see pages.ts). */
@@ -2872,6 +3057,9 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     // Its object without key fields: the list at its place.
     const place = listed && parent === undefined ? listed.place : undefined;
     if (found && (feed !== undefined ? shows?.keys.length : parent !== undefined || place)) {
+      // A list bounded by `first` that shows that many: the server's list does not have an item past its end.
+      const bound = at === 'end' && feed === undefined && isObject(into.args) && typeof into.args.first === 'number' ? into.args.first : undefined;
+      const full = bound !== undefined && request.refetch === false && shownLength(store, { parent: parent === null ? null : parent?.key, place, key: listed ? listed.key : typeof into.key === 'string' ? into.key : undefined, variables: listed ? listed.variables : variablesOf(into), argumentValues: argumentValuesOf(into) }) >= bound ? bound : undefined;
       inserts.push({
         seq,
         parent: parent === null ? null : parent?.key,
@@ -2889,7 +3077,11 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         value,
         entity: found.key,
         at,
-        quiet: at === 'end' && !!shows?.appends,
+        quiet: (at === 'end' && !!shows?.appends) || (request.refetch === false && full === undefined),
+        appended: at === 'end' && !!shows?.appends,
+        promised: request.refetch === false,
+        full,
+        ...(request.event ? { event: true as const } : {}),
         page: shows && insertPage(shows, at),
       });
     }
@@ -2958,8 +3150,9 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
       // A page of a `{ previous }` feed the item was appended to the end of: what it shows is the patch.
-      if (overlay && appendedTo(overlay, key)) {
-        verdicts.set(key, { ask: false, rule: APPENDED });
+      const quiet = overlay && quietRule(overlay, key);
+      if (quiet) {
+        verdicts.set(key, { ask: false, rule: quiet });
         continue;
       }
       if (!hasPlaces(view.places)) {
@@ -2988,7 +3181,10 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
 function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> {
   const verdicts = new Map<number, Verdict>();
   for (const view of store.views) {
-    for (const [key] of view.shown()) if (appendedTo(overlay, key)) verdicts.set(key, { ask: false, rule: APPENDED });
+    for (const [key] of view.shown()) {
+      const quiet = quietRule(overlay, key);
+      if (quiet) verdicts.set(key, { ask: false, rule: quiet });
+    }
   }
   return verdicts;
 }
@@ -2996,10 +3192,23 @@ function appendedVerdicts(store: Store, overlay: Overlay): Map<number, Verdict> 
 /** The request log's words for a page of a `{ previous }` feed an item was appended to (see `Inserted.quiet`). */
 const APPENDED = "appended at the end of a { previous } feed";
 
-/** Whether the key is a page of a `{ previous }` feed an insert of the overlay appended to (see `Inserted.quiet`). */
+/** Whether the key is a page of a feed a quiet insert of the overlay went into (see `Inserted.quiet`). */
 function appendedTo(overlay: Overlay, key: number): boolean {
-  return overlay.inserts.some((inserted) => inserted.quiet && !!destinationOf(inserted.client, inserted.feed, inserted.origin)?.keys.includes(key));
+  return quietRule(overlay, key) !== undefined;
 }
+
+/** The request log's words for a page of a feed a quiet insert went into (see `Inserted.quiet`), or undefined. */
+function quietRule(overlay: Overlay, key: number): string | undefined {
+  const inserted = overlay.inserts.find((each) => each.quiet && !!destinationOf(each.client, each.feed, each.origin)?.keys.includes(key));
+  if (!inserted) return undefined;
+  return inserted.event ? eventRule(inserted.at) : inserted.promised ? promisedRule(inserted.at) : APPENDED;
+}
+
+/** The request log's words for a list an event of a subscription went into, as `nogql print` says them. */
+const eventRule = (at: 'start' | 'end') => `an event's row: it is at the ${at} until the list is next asked`;
+
+/** The request log's words for a list a call inserted into with `refetch: false`, as `nogql print` says them. */
+const promisedRule = (at: 'start' | 'end') => `you said refetch: false; the row is at the ${at} until the list is next asked`;
 
 /**
  * `insert` and `remove`: what they name beside the result (see `decideChanged`). What it
@@ -3094,6 +3303,8 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       if (overlay.inserts.length) overlay.inserts = overlay.inserts.filter((inserted) => !insertsNothing(artifact, inserted.type, data));
       const carried = resultEntities(overlay, artifact, value, data);
       if (overlay.patched.size) uncarry(store, overlay, carried);
+      // `refetch: false`: a result without an object of the list's type to take the value's place leaves the row a literal, so the list is asked.
+      for (const inserted of overlay.inserts) if (inserted.promised && inserted.quiet && !inserted.appended && !carries(inserted, value, artifact.entities)) inserted.quiet = false;
       // Whether the refetches the cache asks for because of this result go out.
       const rule = (ruled ? decideViews(store, artifact, data, overlay) : undefined) ??
         (store.dropped.size || appending ? { verdicts: appendedVerdicts(store, overlay), ops: new Set(store.buffer), why: currentReason() } : undefined);
@@ -3133,13 +3344,129 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
  * A subscription event: its objects with key fields patch what is on screen, like a
  * mutation's result. Nothing is refetched, unless the subscription names types to.
  */
-export function event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[]): void {
+export function event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[], lists?: EventLists): void {
   if (artifact.entities) {
     const store = storeOf(client);
     const overlay = overlayFor(store, artifact, { refetch: refetch ?? false });
     confirm(store, overlay, artifact, undefined, data, false);
+    // The root field's value: what `insert` puts in a list and `remove` takes out.
+    const root = isObject(data) ? Object.values(data)[0] : undefined;
+    if (lists?.insert) eventInsert(store, artifact, root, data, lists);
+    if (lists?.remove !== undefined && lists.remove !== false) eventRemove(store, artifact, root, data, lists.remove);
   }
   if (refetch?.length) refetchTypes(storeOf(client), refetch);
+}
+
+/**
+ * A subscription stream's `insert` and `remove`, as the render that shows it gave them
+ * (compiled: `into` is the list's place, as a mutation's), and the overlay of each list its
+ * events went into, which the next event of that list joins.
+ */
+export interface EventLists {
+  insert?: { readonly into?: unknown; readonly at?: unknown } | undefined;
+  remove?: unknown;
+  readonly overlays: Map<string, unknown>;
+  /** A bounded list that shows all of it was said once (development). */
+  full?: boolean;
+}
+
+const identities = new WeakMap<object, number>();
+let identity = 0;
+const idOf = (value: unknown) => {
+  if (!isObject(value) && !Array.isArray(value)) return JSON.stringify(value ?? null);
+  let id = identities.get(value as object);
+  if (id === undefined) identities.set(value as object, (id = ++identity));
+  return `#${id}`;
+};
+
+/** Which list an event's insert names: its feed, or its parent's key (by key fields), field and arguments. */
+function listIdOf(into: Record<string, unknown>, fields: EntityFields | undefined): string {
+  if ('feed' in into) return `feed ${idOf(into.feed)}`;
+  if ('list' in into) return `list ${idOf(into.list)}`;
+  const parent = into.parent === null ? 'root' : keyOf(into.parent, fields)?.key ?? idOf(into.parent);
+  return `${parent} ${String(into.key)} ${JSON.stringify(into.args ?? null)}`;
+}
+
+/** The event's object of the list's type: what the field returns, or a field of it (a payload's), as a mutation's result takes an insert's place. */
+function eventObject(root: unknown, type: string, fields: EntityFields | undefined): Record<string, unknown> | undefined {
+  const candidates = isObject(root) ? [root, ...Object.values(root).filter(isObject)] : [];
+  const keyed = candidates.filter((candidate) => keyOf(candidate, fields, type) !== undefined);
+  // Of the list's type where it says so (a payload's `reply` beside its `thread`); a member of an interface or union otherwise.
+  return keyed.find((candidate) => candidate.__typename === type) ?? keyed[0];
+}
+
+/**
+ * `insert` of a subscription: each event's object shows in the list at `at`, once (a row the
+ * list has, the one a mutation of this page inserted too, is not added again), and nothing is
+ * asked. The events of one stream into one list join one overlay, held on the list until a
+ * request sent after the latest event answers for it; under `<Later>`, on a query whose parts
+ * are still coming, until the part shows the list. A list bounded by `first` that shows all of
+ * it gets nothing at its end: the server's list would not have the row either.
+ */
+function eventInsert(store: Store, artifact: OperationArtifact, root: unknown, data: unknown, lists: EventLists): void {
+  const into = lists.insert!.into;
+  if (!isObject(into) || typeof into.type !== 'string') return;
+  const object = eventObject(root, into.type, artifact.entities);
+  if (!object) return;
+  const at = lists.insert!.at === 'end' ? 'end' : 'start';
+  const fresh = overlayFor(store, artifact, { insert: { into, value: object, at }, refetch: false, event: true });
+  const inserted = fresh.inserts[0];
+  if (!inserted) return;
+  if (inserted.full !== undefined) {
+    if (process.env.NODE_ENV !== 'production' && !lists.full) {
+      lists.full = true;
+      console.warn(
+        `nogql: an event of ${artifact.name} goes at the end of a ${inserted.type} list bounded by first: ${inserted.full}, which shows all of it, ` +
+          'so it is not shown: the server\'s list would not have it either. A list that grows as events come is a feed: startPages() with { previous }, read from its end.',
+      );
+    }
+    return;
+  }
+  const id = listIdOf(into, artifact.entities);
+  const held = lists.overlays.get(id) as Overlay | undefined;
+  if (held && store.overlays.includes(held)) {
+    if (!held.inserts.some((each) => each.entity === inserted.entity)) held.inserts.push(inserted);
+    // Only data from a request sent after the latest event lets the list go.
+    held.settled = store.clock;
+    held.wrote = now(store.client);
+    patched(store, [inserted.type]);
+    for (const view of store.views) {
+      for (const [key, shown] of view.shown()) {
+        if (!hasList(store, inserted, key, shown)) continue;
+        held.held.add(key);
+        held.lists.add(key);
+      }
+    }
+    for (const key of coming(store, [inserted.type])) {
+      held.held.add(key);
+      held.lists.add(key);
+    }
+    rebuildTypenames(store);
+    update(store);
+    return;
+  }
+  confirm(store, fresh, artifact, root, data, false);
+  if (store.overlays.includes(fresh)) lists.overlays.set(id, fresh);
+}
+
+/**
+ * `remove` of a subscription: `true` takes the event's object (or the keyed object of its
+ * payload) out of every list, a typename the object of that type the event's ID names, and
+ * `{ from: feed }` takes it out of that feed only. Nothing is asked.
+ */
+function eventRemove(store: Store, artifact: OperationArtifact, root: unknown, data: unknown, remove: unknown): void {
+  let request: unknown;
+  if (remove === true) request = [root, ...(isObject(root) ? Object.values(root) : [])].find((candidate) => isObject(candidate) && keyOf(candidate, artifact.entities));
+  else if (typeof remove === 'string') {
+    const keys = artifact.entities?.[remove]?.keys;
+    if (keys?.length === 1 && (typeof root === 'string' || typeof root === 'number')) request = { __typename: remove, [keys[0]!]: root };
+  } else if (isObject(remove) && 'from' in remove) {
+    const value = [root, ...(isObject(root) ? Object.values(root) : [])].find((candidate) => isObject(candidate) && keyOf(candidate, artifact.entities));
+    if (value) request = { from: remove.from, value };
+  }
+  if (request === undefined) return;
+  const overlay = overlayFor(store, artifact, { remove: request, refetch: false, event: true });
+  confirm(store, overlay, artifact, root, data, false);
 }
 
 /**
@@ -3200,6 +3527,8 @@ function confirm(
 ): void {
   const covered = pending ? coveredBy(store, overlay) : [];
   const entities = carried;
+  /** Keys of responses still coming in parts that an event's insert waits on (see `coming`). */
+  let waiting: number[] = [];
   // `patch` keeps what the result does not carry: the server's values are not in it.
   for (const [key, entity] of overlay.patched) {
     const returned = entities.get(key);
@@ -3243,6 +3572,8 @@ function confirm(
     // Only where the screen does not show the result's values yet.
     const typenames = new Map(store.typenames);
     for (const entity of entities.values()) typenames.set(entity.typename, Object.keys(entity.keys));
+    // The object whose list an insert goes into (an event's: no overlay pending before it names its type).
+    for (const inserted of overlay.inserts) if (inserted.parentType) typenames.set(inserted.parentType.typename, inserted.parentType.keys);
     let shows = false;
     for (const view of store.views) {
       for (const [key, data] of view.shown()) {
@@ -3254,7 +3585,8 @@ function confirm(
     }
     // A key loading to replace what a view shows (`keepPrevious`), or a feed's later page on its
     // way, may answer with data from before: of the result's types, or of what `patch` writes.
-    if (!shows && !replacing(store, written).length) return;
+    waiting = overlay.inserts.some((inserted) => inserted.event) ? coming(store, written) : [];
+    if (!shows && !replacing(store, written).length && !waiting.length) return;
     activate(store);
     store.overlays.push(overlay);
     store.overlays.sort(bySeq);
@@ -3270,7 +3602,13 @@ function confirm(
     overlay.held.add(key);
     // The list an insert names is refetched, whatever it shows now.
     if (overlay.inserts.some((inserted) => hasList(store, inserted, key, data))) overlay.lists.add(key);
-    else if (!before(keyState(store, key), overlay) && agreesFor(store, overlay, key, data)) overlay.held.delete(key);
+    // An event's row waits on a response still coming in parts (`<Later>`) for the part with its list.
+    else if (!waiting.includes(key) && !before(keyState(store, key), overlay) && agreesFor(store, overlay, key, data)) overlay.held.delete(key);
+  }
+  // Held as its list is: data without the part agrees with it, and must not let it go.
+  for (const key of waiting) {
+    overlay.held.add(key);
+    overlay.lists.add(key);
   }
   leftByRemove(store, overlay, data, shown);
   if (!pending) shadow(store, overlay);
@@ -3305,6 +3643,17 @@ function leftByRemove(store: Store, overlay: Overlay, data: unknown, shown: Read
   }
 }
 
+/** The keys of queries that can contain one of the types whose response is still arriving in parts (`<Later>`). */
+function coming(store: Store, types: Iterable<string>): number[] {
+  const named = new Set(types);
+  const keys: number[] = [];
+  for (const view of store.views) {
+    if (!view.coming || !view.typenames?.some((typename) => named.has(typename))) continue;
+    keys.push(...view.coming());
+  }
+  return keys;
+}
+
 /** The keys views load to show in place of what they show, of queries that can contain one of the types. */
 function replacing(store: Store, types: ReadonlySet<string>): number[] {
   const keys: number[] = [];
@@ -3313,6 +3662,13 @@ function replacing(store: Store, types: ReadonlySet<string>): number[] {
     keys.push(...view.replacing());
   }
   return keys;
+}
+
+/** Whether the result has an object of the inserted value's type that takes its place (see `reconciled`). */
+function carries(inserted: Inserted, value: unknown, fields: EntityFields | undefined): boolean {
+  const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
+  const candidates = isObject(value) ? [value, ...Object.values(value).filter(isObject)] : [];
+  return candidates.some((candidate) => keyOf(candidate, fields)?.typename === typename);
 }
 
 /** Whether the result has null at every place the artifact says an insert's object is (see `OperationArtifact.inserted`). */

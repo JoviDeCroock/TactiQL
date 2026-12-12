@@ -3,7 +3,8 @@
  * `nogql print --json` gives it) against what the request log says was asked, for the calls of
  * the optimistic and list scenarios: an optimistic value, an insert into a list and into a
  * feed, a remove from a list and from a feed, the rule alone, a list result, a result that
- * moves a link, `refetch: false` and `refetch: ['Todo']`, and a failed call. The program is
+ * moves a link, `refetch: false` and `refetch: ['Todo']`, an insert with `refetch: false` (into a
+ * list and into a feed: asked nothing), and a failed call. The program is
  * the compiler's fixture `print-scenarios`, as an app writes it: a list, a todo by id, a feed
  * with its second page loaded (`loadMore()`), and an `api.live()` query read outside any
  * component; it is compiled (tsrs, the CLI's default), and runs with React against the server
@@ -129,6 +130,9 @@ const scenarios: { name: string; call: string; fails?: boolean }[] = [
   { name: "refetch: ['Todo']", call: 'typed' },
   { name: 'a union result the code narrows (retitle)', call: 'narrowed' },
   { name: 'a union result the code does not narrow (star)', call: 'unnarrowed' },
+  { name: 'an insert into a list with refetch: []', call: 'insertNone' },
+  { name: 'an insert into a list with refetch: false', call: 'insertQuiet' },
+  { name: 'an insert into a feed with refetch: false', call: 'insertIntoFeedQuiet' },
 ];
 
 /** The mutation operation of a call (one per call site: `calls_optimistic_…`, `Feed_insertIntoFeed_…`). */
@@ -188,6 +192,14 @@ describe('nogql print <mutation> against the request log: optimistic values, ins
       expect(of(typescript.operations), scenario.name).toEqual(of(operations));
     }
     report(`compiled in ${Math.round(tsrs.ms)} ms (tsrs), ${Math.round(typescript.ms)} ms (typescript)`);
+  });
+
+  it('says an insert with refetch: false asks no query again, its list included', () => {
+    for (const call of ['insertQuiet', 'insertIntoFeedQuiet']) {
+      const asks = mutationAsks(operationOf(operations, call), queriesOf(operations));
+      expect(asks.filter((ask) => ask.asked !== 'no'), call).toEqual([]);
+      expect(operationOf(operations, call).insertsInto?.map((target) => target.quiet), call).toEqual(['you said refetch: false; the row is at the start until the list is next asked']);
+    }
   });
 
   for (const cache of ['document', 'Graphcache'] as const) {

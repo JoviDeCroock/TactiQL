@@ -25,7 +25,7 @@ $ nogql print setStatus
 - The `refetch` option is for that call only: `refetch: false` asks nothing again (the patch is enough),
   `refetch: ['Todo']` asks exactly the queries that can hold those types. Return the changed fields instead of
   widening `refetch`: what the result carries, the screen shows without a request.
-- An object is patched by its key (`id`, or the config's `keys`: `{ Repository: ['nameWithOwner'] }`, `null`: none). Without one, the document cache asks the queries that can hold its type again and Graphcache keeps it inside its holder (`nogql check` notes those types).
+- An object is patched by its key (`id`, or the config's `keys`: `{ Repository: ['nameWithOwner'] }`, `null`: none; key fields tell it apart from every other one of its type anywhere, not only from its siblings: `ReactionGroup` by `content` is `null`). Without one, the document cache asks the queries that can hold its type again and Graphcache keeps it inside its holder (`nogql check` notes those types).
 
 ## Optimistic values
 
@@ -105,8 +105,14 @@ Where each goes:
 - `value` has key fields (`temporaryId()`) and every field the list's readers read, anywhere in the project
   (NOGQL1129 names the reader); `null` or `[]` for what it has none of yet, a list of literals for a list of
   objects. `at: 'start'` (default) or `'end'`; a feed shows `'end'` only once every page is loaded.
-- When the mutation succeeds, the returned object takes the value's place and the list is refetched (the
-  server may order it elsewhere). Reordering: patch a `position` field and sort what is shown.
+- On success the returned object takes the value's place, then (`nogql print` says which; Graphcache also asks for new objects):
+  no `refetch`: the list is asked (to confirm the row), and the other queries the result touches;
+  `refetch: []`: the list is asked (to confirm the row), nothing else;
+  `refetch: false`: nothing: the row stays at `at` until the list is next asked (asked anyway: NOGQL1360, a full `first` list). Reorder: patch a `position`.
+- A subscription takes `insert: { into, at }` without `value` (each event's object, the field's or its payload's) and
+  `remove: true` (the event's object) / `'Comment'` (the event is its ID) / `{ from: feed }`: nothing is asked, the row stays
+  until the list is next asked, and the subscription selects what the list's rows read (one read with a prop: NOGQL1361;
+  events with no such object: NOGQL1362). A list that grows with events is a `{ previous }` feed, `at: 'end'`.
 
 ## Server actions
 

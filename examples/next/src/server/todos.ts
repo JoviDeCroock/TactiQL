@@ -106,7 +106,7 @@ interface Held {
 }
 
 // Kept on globalThis: Next can load this module once per route bundle.
-const state = ((globalThis as { __todos?: { log: Logged[]; held?: Held | undefined; failing?: boolean } }).__todos ??= { log: [] });
+const state = ((globalThis as { __todos?: { log: Logged[]; held?: Held | undefined; failing?: boolean; open?: number } }).__todos ??= { log: [] });
 
 /** The todos' comments wait until `release()` (the tests' way to order a response's parts). */
 export function hold(): void {
@@ -127,9 +127,21 @@ export function release(): void {
   state.failing = false;
 }
 
-/** For the tests (`GET /graphql?state`): whether the comments are held or failing, and the todos as they stand. */
-export function inspect(): { held: boolean; failing: boolean; todos: string[] } {
-  return { held: !!state.held, failing: !!state.failing, todos: todos.map((todo) => `${todo.id} ${todo.status} ${todo.text}`) };
+/**
+ * For the tests (`GET /graphql?state`): whether the comments are held or failing, the todos as
+ * they stand, and how many answers in parts are still open (neither ended nor cancelled by the caller).
+ */
+export function inspect(): { held: boolean; failing: boolean; todos: string[]; open: number } {
+  return { held: !!state.held, failing: !!state.failing, todos: todos.map((todo) => `${todo.id} ${todo.status} ${todo.text}`), open: state.open ?? 0 };
+}
+
+/** An answer in parts started (`opened`), and ended or was cancelled by its caller (`closed`). */
+export function opened(): void {
+  state.open = (state.open ?? 0) + 1;
+}
+
+export function closed(): void {
+  state.open = (state.open ?? 0) - 1;
 }
 
 /**

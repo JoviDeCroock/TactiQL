@@ -1,7 +1,8 @@
 import { startMutation, startQuery, temporaryId } from './graphql';
 
 // One mutation call per scenario, without a patch: an optimistic value, an insert, a remove,
-// the rule alone, a list result, a result that moves a link, and the refetch a call can give.
+// the rule alone, a list result, a result that moves a link, and the refetch a call can give
+// (an insert with refetch: false included).
 export function Calls({ out }: { out: Record<string, unknown> }) {
   const query = startQuery();
   const mutation = startMutation();
@@ -22,6 +23,10 @@ export function Calls({ out }: { out: Record<string, unknown> }) {
     return result.__typename === 'Todo' ? result.text : result.reason;
   };
   out.unnarrowed = () => mutation.star({ id: 't1' });
+  // refetch: false with an insert: the todo the server returns takes the row's place, and the list is not asked.
+  // refetch: [] with an insert: the list is asked to confirm the row.
+  out.insertNone = () => mutation.addTodo({ text: 'none' }, { insert: { into: query.todos({ limit: 3 }), value: { id: temporaryId(), text: 'none', done: false } }, refetch: [] });
+  out.insertQuiet = () => mutation.addTodo({ text: 'kept' }, { insert: { into: query.todos({ limit: 3 }), value: { id: temporaryId(), text: 'kept', done: false } }, refetch: false });
   // The list the insert goes to, as the component shows it.
   return query.todos({ limit: 3 }).map((todo) => todo.text).join(' ');
 }

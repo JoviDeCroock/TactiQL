@@ -350,6 +350,8 @@ interface Stream {
    * variables: an event of this stream arriving before its cleanup is not theirs.
    */
   refetch: readonly string[] | undefined;
+  /** Its `insert` and `remove`, given as `refetch` is, and the overlay of each list its events went into (see `event`). */
+  lists: optimism.EventLists;
 }
 
 /** What a call site has received: from which stream, and whether anything yet. */
@@ -1022,11 +1024,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     site.field = field;
     site.reducer = reducer;
     const refetch = options?.refetch;
+    const insert = options?.insert;
+    const remove = options?.remove;
     const [state, setState] = hooks.useState<Received>(() => NOTHING_RECEIVED);
 
     hooks.useEffect(() => {
       if (pause) return () => {};
-      const stream: Stream = { client, key: request.key, context, refetch };
+      const stream: Stream = { client, key: request.key, context, refetch, lists: { insert, remove, overlays: new Map() } };
       site.open = stream;
       let previous: OperationResult | undefined;
       // Logged `mount` (reasons.ts): the component subscribes because it rendered; one the code
@@ -1040,7 +1044,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         previous = result;
         // Its objects patch what is on screen, as a mutation's result does.
         if (!answer.error) {
-          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch));
+          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch, stream.lists));
         }
         setState((current) => {
           if (site.open !== stream) return current;
@@ -1059,9 +1063,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // A commit that shows the open stream (the same variables) gives it this render's option.
     useLayoutEffect(() => {
       const open = site.open;
-      if (open && open.client === client && open.key === request.key && open.context === context) open.refetch = refetch;
+      if (open && open.client === client && open.key === request.key && open.context === context) {
+        open.refetch = refetch;
+        open.lists.insert = insert;
+        open.lists.remove = remove;
+      }
       return () => {};
-    }, [site, client, request.key, context, refetch]);
+    }, [site, client, request.key, context, refetch, insert, remove]);
 
     // Until the effect opens the stream for what this render asks for, what was
     // received belongs to another stream (other variables, or before a pause).
@@ -1253,6 +1261,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           loading: (key) => site.loading || !!running.get(client)?.has(key),
           // `keepPrevious`: the request on screen loads while the previous arguments' data shows.
           replacing: () => (site.request && site.shown && site.request.key !== site.shown.key ? [site.request.key] : []),
+          // A response still arriving in parts (`<Later>`): an event's insert waits for its list there.
+          coming: () => (site.shown?.open ? [site.shown.key] : []),
           changed: () => {
             const shown = site.shown;
             if (shown && optimism.patch(client, shown.key, shown.data, artifact.nullable) !== site.handed) site.update();

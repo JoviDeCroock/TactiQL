@@ -256,7 +256,7 @@ import { current } from './queries';
 
 export function TodoTitle() {
   if (current.loading.value) return <p>Loading</p>;
-  if (current.error.value) return <p>Could not load: {current.error.value.message}</p>;
+  if (current.error.value) return <p>The todo could not load.</p>;
   return <h1>{current.data.value?.text} by {current.data.value?.author.name}</h1>;
 }
 ```

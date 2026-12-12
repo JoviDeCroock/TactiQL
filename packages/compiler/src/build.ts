@@ -585,16 +585,21 @@ export class BuildSession {
     return writeSnapshotFile({ file, text: renderSnapshot(snapshot), current: readSnapshot(file) });
   }
 
-  /** `writeSnapshot` after changes settle: one write for a burst of saves. */
-  scheduleSnapshot(delay = 300): void {
+  /**
+   * `writeSnapshot` after changes settle: one write for a burst of saves. `written` is told, once
+   * the write ran, whether it changed the file (a test's way to wait for it).
+   */
+  scheduleSnapshot(delay = 300, written?: (wrote: boolean) => void): void {
     if (!this.compiler || this.options.snapshot === false || !snapshotFile(this.config)) return;
     clearTimeout(this.snapshotTimer);
     this.snapshotTimer = setTimeout(() => {
+      let wrote = false;
       try {
-        this.writeSnapshot();
+        wrote = this.writeSnapshot();
       } catch (error) {
         console.error(`nogql: the operations snapshot was not written: ${(error as Error).message}`);
       }
+      written?.(wrote);
     }, delay);
     this.snapshotTimer.unref?.();
   }

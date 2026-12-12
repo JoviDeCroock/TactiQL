@@ -119,4 +119,6 @@ type SaveTodoPayload {
 type Subscription {
   todoAdded(authorId: ID): Todo!
   tick: Int!
+  todoSaved: SaveTodoPayload!
+  todoDeleted: ID!
 }

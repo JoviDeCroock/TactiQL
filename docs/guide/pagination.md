@@ -57,7 +57,7 @@ export function AllTodos() {
   return (
     <section>
       <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <TodoRow key={edge.cursor} todo={edge.node} />)}</ul>
-      {feed.error && <p>{feed.error.message}</p>}
+      {feed.error && <p>The next todos could not load. <button onClick={() => feed.retry()}>Try again</button></p>}
       {feed.hasMore && <button disabled={feed.loading} onClick={() => feed.loadMore()}>More</button>}
       <button onClick={() => refetch(feed)}>Refresh</button>
     </section>
@@ -216,10 +216,16 @@ export function Chat({ channel }: { channel: string }) {
   place. The request log lists those pages under the mutation's `skipped`
   ([Why did it fetch?](testing.md#why-did-it-fetch)). With offsets counted from the end, an
   insert moves every boundary, so an offset feed's pages are asked for again, as for any
-  insert. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
+  insert, unless the call says `refetch: false`
+  ([Lists](mutations.md#lists-remove-and-insert)): then none is, and the row stays at the end
+  until the feed is next asked. `at: 'start'` shows once `hasPrevious` is false. With Graphcache, the cache itself
   asks again for the lists of a type when a mutation returns a new object of it, unless an
   updater of the mutation's field says what changes (one that changes nothing will do: the
   insert shows the message).
+- A subscription puts each new message at the end too, and asks nothing:
+  `startSubscription().messageAdded({ channel }, { insert: { into: feed, at: 'end' } })`. The
+  subscription selects what the feed's items read; a message this page sent shows once
+  ([A subscription's events in a list](mutations.md#a-subscriptions-events-in-a-list-insert-and-remove)).
 - The connection spec's trap, mirrored: `hasPreviousPage` need only be accurate when paging
   with `last`/`before`, as `hasNextPage` with `first`/`after`. Page with `last`/`before` in a
   `{ previous }` feed, and with `first`/`after` in a forward one.
@@ -316,8 +322,6 @@ query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
 - A nested feed (`startPages(author, ...)`) is not a definition: its first page is part of
   its parent's query. Use it for a list that belongs to data a query already reads, and a
   feed definition for a list that stands on its own and is read outside components too.
-
-### A list that belongs to something
 
 ### A list that belongs to something
 
