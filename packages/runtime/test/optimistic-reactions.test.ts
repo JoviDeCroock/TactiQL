@@ -14,6 +14,10 @@
  * result's values show, and the next ask of the page (`refetch(query)`) shows what else the server
  * holds.
  *
+ * Each run is held to what `tactiql print <mutation>` says (`mutationAsks`, from the project compiled
+ * for the cache it runs on): per call, a query print says is asked is asked, one it says is not
+ * is not, and each rule the log gives is one print names (`printDisagrees`).
+ *
  * Two more reads of `reactors`: with two literal sets of arguments (`first: 0`, `first: 10`), a
  * function of the arguments is called for each and the result carries both; with a variable one
  * (`first: $size`), the mutation cannot repeat the read, so the query is asked again once and
@@ -30,9 +34,10 @@ import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { mutationAsks } from '../../compiler/src/index.ts';
 import { afterCacheExchange } from '../src/index.ts';
-import { requestLog } from '../src/testing.ts';
-import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { requestLog, type RequestEntry } from '../src/testing.ts';
+import { build, checked, scratch, viewOf, type Framework } from './compiled-project.ts';
 import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -227,6 +232,48 @@ function createServer() {
 
 const caches = ['document cache', 'Graphcache'] as const;
 
+/** Each project compiled as print sees it on each cache, once for the file. */
+const printed = new Map<string, ReturnType<typeof checked>>();
+const printOf = (name: string, files: Record<string, string>, cache: (typeof caches)[number]) => {
+  const key = `${name}-${cache === 'Graphcache' ? 'graphcache' : 'document'}`;
+  let project = printed.get(key);
+  if (!project) printed.set(key, (project = checked(`reactions-print-${key}`, 'react', sdl, files, { graphcache: cache === 'Graphcache', keys: { ReactionGroup: null } })));
+  return project;
+};
+
+/**
+ * Where the log and `tactiql print` disagree, per mutation call of `log` (none: they agree), and
+ * what was compared. Print's `yes` is asked, `no` is not, `may` (the data decides) either; each
+ * rule a query was asked again by is one print gives it, by base name (`reads Issue.labels(…)`
+ * is print's `reads Issue.labels(first:)`: the log sees only the alias), as in
+ * print-against-log-scenarios.test.ts. The document cache's rule names a query it leaves alone in
+ * the call's `skipped`.
+ */
+async function printDisagrees(name: string, files: Record<string, string>, cache: (typeof caches)[number], log: readonly RequestEntry[]) {
+  const { operations, queries, rules } = await printOf(name, files, cache);
+  const disagreements: string[] = [];
+  const compared: string[] = [];
+  const base = (words: string) => words.replace(/ \(.*\)$/, '').replace(/\(.*$/, '');
+  for (const call of log.filter((entry) => entry.kind === 'mutation' && entry.outcome === 'network')) {
+    const operation = operations.find((each) => each.kind === 'mutation' && each.name.endsWith(`_${call.operation}Mutation`));
+    if (!operation) {
+      disagreements.push(`${call.operation}: no such mutation in the project`);
+      continue;
+    }
+    const asked = log.filter((entry) => entry.kind === 'query' && entry.reason === 'mutation' && entry.outcome === 'network' && entry.after === call.id);
+    const skipped = (call.skipped ?? []).map((skip) => skip.operation);
+    for (const verdict of mutationAsks(operation, queries, [], rules.get(operation.name))) {
+      const ran = asked.filter((entry) => entry.operation === verdict.query).map((entry) => entry.cause?.rule ?? '-');
+      const row = `${call.operation}(${JSON.stringify(call.variables)}) › ${verdict.query}: print ${verdict.asked} [${verdict.why.join('; ')}], log [${ran.join('; ')}]`;
+      compared.push(row);
+      if (verdict.asked === 'yes' && !ran.length && !(cache === 'document cache' && skipped.includes(verdict.query))) disagreements.push(`${row}: print asks, the log does not`);
+      if (verdict.asked === 'no' && ran.length) disagreements.push(`${row}: the log asks, print does not`);
+      for (const rule of ran) if (!verdict.why.some((why) => base(why) === base(rule))) disagreements.push(`${row}: print does not give "${rule}"`);
+    }
+  }
+  return { disagreements, compared };
+}
+
 async function mount(framework: Framework, exports: Record<string, any>, cache: (typeof caches)[number], props: Record<string, unknown> = {}) {
   const server = createServer();
   const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
@@ -274,7 +321,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
 
   describe.each(caches)('%s', (cache) => {
     it('shows a toggle at once on the issue and on its comment, a first reaction adding a group, then the server\'s values', async () => {
-      const { exports } = await project('one', { 'ReactionBar.tsx': one, 'IssuePage.tsx': page() });
+      const files = { 'ReactionBar.tsx': one, 'IssuePage.tsx': page() };
+      const { exports } = await project('one', files);
       const { server, log, view, settled, causes, stop } = await mount(framework, exports, cache);
       try {
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;'));
@@ -322,13 +370,18 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
           'cache: it can hold IssueComment, ReactionGroup, ReactorConnection',
           'cache: it can hold Issue, ReactionGroup, ReactorConnection', 'network: reads Issue.comments[]',
         ]);
+        // What `tactiql print` says of each call, against what ran.
+        const print = await printDisagrees('one', files, cache, log);
+        expect(print.disagreements, print.compared.join('\n')).toEqual([]);
+        expect(print.compared.length, JSON.stringify(log, null, 1)).toBeGreaterThan(0);
       } finally {
         stop();
       }
     }, compileLimit(3));
 
     it('with refetch: false, a toggle is one request: the result\'s values show, nothing is asked again, and refetch(query) shows the rest of the server\'s', async () => {
-      const { exports } = await project('kept', { 'ReactionBar.tsx': kept, 'IssuePage.tsx': page() });
+      const files = { 'ReactionBar.tsx': kept, 'IssuePage.tsx': page() };
+      const { exports } = await project('kept', files);
       const { server, log, view, settled, causes, stop } = await mount(framework, exports, cache);
       try {
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;'));
@@ -366,13 +419,18 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=3*;'));
         await settled();
         expect(server.requests.slice(4), JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery']);
+        // What `tactiql print` says of each call, against what ran.
+        const print = await printDisagrees('kept', files, cache, log);
+        expect(print.disagreements, print.compared.join('\n')).toEqual([]);
+        expect(print.compared.length, JSON.stringify(log, null, 1)).toBeGreaterThan(0);
       } finally {
         stop();
       }
     }, compileLimit(3));
 
     it('calls a function of the arguments for each set the project reads (first: 0, first: 10), and the result carries both', async () => {
-      const { exports } = await project('two', { 'ReactionBar.tsx': two, 'IssuePage.tsx': page() });
+      const files = { 'ReactionBar.tsx': two, 'IssuePage.tsx': page() };
+      const { exports } = await project('two', files);
       const { server, log, view, settled, asked, stop } = await mount(framework, exports, cache);
       try {
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0 / 2;c1: THUMBS_UP=0 HEART=0 / ;'));
@@ -390,6 +448,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0 / 4;c1: THUMBS_UP=0 HEART=0 / ;');
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', 'IssuePageQuery']);
         expect(asked(), JSON.stringify(log, null, 1)).toEqual(['reads Issue.comments[]']);
+        // What `tactiql print` says of each call, against what ran.
+        const print = await printDisagrees('two', files, cache, log);
+        expect(print.disagreements, print.compared.join('\n')).toEqual([]);
+        expect(print.compared.length, JSON.stringify(log, null, 1)).toBeGreaterThan(0);
       } finally {
         stop();
       }
@@ -399,7 +461,9 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       ['', 1],
       [', refetch: false', 0],
     ] as const)('a read with a variable argument (first: $size)%s: the written value shows there, never the one from before, until the query is asked again', async (options, again) => {
-      const { exports } = await project(options ? 'variable-kept' : 'variable', { 'ReactionBar.tsx': variable(options), 'IssuePage.tsx': page(' size={size}') });
+      const name = options ? 'variable-kept' : 'variable';
+      const files = { 'ReactionBar.tsx': variable(options), 'IssuePage.tsx': page(' size={size}') };
+      const { exports } = await project(name, files);
       const { server, log, view, settled, asked, stop } = await mount(framework, exports, cache, { size: 5 });
       try {
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0 / 2;c1: THUMBS_UP=0 HEART=0 / ;'));
@@ -426,13 +490,18 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', ...Array<string>(asking).fill('IssuePageQuery')]);
         if (again) expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({ operation: 'IssuePageQuery', reason: 'mutation', cause: { name: 'addReaction', rule } });
         expect(asked(), JSON.stringify(log, null, 1)).toEqual(Array<string>(asking).fill(rule));
+        // What `tactiql print` says of each call, against what ran.
+        const print = await printDisagrees(name, files, cache, log);
+        expect(print.disagreements, print.compared.join('\n')).toEqual([]);
+        expect(print.compared.length, JSON.stringify(log, null, 1)).toBeGreaterThan(0);
       } finally {
         stop();
       }
     }, compileLimit(3));
 
     it('patches a connection\'s count under the response key the page reads it with, keeps its nodes, then shows the server\'s', async () => {
-      const { exports, compiled } = await project('labels', { 'Labels.tsx': labels, 'IssuePage.tsx': labelPage });
+      const files = { 'Labels.tsx': labels, 'IssuePage.tsx': labelPage };
+      const { exports, compiled } = await project('labels', files);
       const add = /Labels_addLabelMutation[\s\S]*?"document":"([^"]*)"/.exec(compiled['Labels.tsx']!)?.[1] ?? '';
       expect(add).toMatch(/labels_[0-9a-f]{8}: labels\(first: 2\) \{\\n {8}__typename\\n {8}totalCount\\n {6}\}/);
       const { server, log, view, settled, asked, stop } = await mount(framework, exports, cache);
@@ -453,6 +522,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         expect(view.text()).toBe('4: bug,docs;');
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'Labels_addLabelMutation', 'IssuePageQuery']);
         expect(asked(), JSON.stringify(log, null, 1)).toEqual([cache === 'document cache' ? 'LabelConnection has no key fields' : 'reads Issue.labels(…)']);
+        // What `tactiql print` says of each call, against what ran.
+        const print = await printDisagrees('labels', files, cache, log);
+        expect(print.disagreements, print.compared.join('\n')).toEqual([]);
+        expect(print.compared.length, JSON.stringify(log, null, 1)).toBeGreaterThan(0);
       } finally {
         stop();
       }

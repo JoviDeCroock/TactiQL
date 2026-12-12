@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Compiler, resolveConfig } from '../../compiler/src/index.ts';
+import { Compiler, resolveConfig, type AfterMutation, type LinkedOperation, type MutationCache } from '../../compiler/src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sources = join(here, '..', 'src');
@@ -59,6 +59,32 @@ export async function build(name: string, framework: Framework, sdl: string, fil
     const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;
     // `out`: the compiled modules, for a test that imports another one than `entry`.
     return { exports, compiled, notes, out: join(out, 'src') };
+  } finally {
+    compiler.close();
+  }
+}
+
+/** The cache's rule after a mutation, as the project's cache has it (`compiler.afterMutation`). */
+export type Rule = { readonly cache: MutationCache; readonly rows: readonly AfterMutation[] };
+
+/**
+ * What `tactiql print` works from for `files`: the project's operations, its diagnostics, and the
+ * cache's rule after each mutation (with `graphcache: true` in `config`, Graphcache's), for
+ * `mutationAsks`. Compiled on its own, nothing written out or imported.
+ */
+export async function checked(name: string, framework: Framework, sdl: string, files: Record<string, string>, config: Record<string, unknown> = {}) {
+  const root = join(scratch, `${name}-${framework}`);
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'schema.graphql'), sdl);
+  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
+  for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
+  const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@tactiql/runtime/${framework}`, ...config }));
+  try {
+    const result = compiler.check();
+    const queries = result.operations.filter((operation) => operation.kind === 'query');
+    const rules = new Map<string, Rule>(result.operations.filter((operation) => operation.kind === 'mutation').map((operation) => [operation.name, compiler.afterMutation(operation, queries)] as const));
+    return { diagnostics: result.diagnostics, operations: result.operations as readonly LinkedOperation[], queries, rules };
   } finally {
     compiler.close();
   }
