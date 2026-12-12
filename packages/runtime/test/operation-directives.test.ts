@@ -11,6 +11,8 @@ import { buildSchema, graphql, parse, getOperationAST, valueFromAST, type GraphQ
 import { Window } from 'happy-dom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
+import { mockClientOf, requestLog } from '../src/testing.ts';
 import { build, viewOf } from './compiled-project.ts';
 import { until } from './scenarios.ts';
 
@@ -115,7 +117,7 @@ function server() {
 }
 
 type Exports = {
-  connect: (options: Record<string, unknown>) => any;
+  connect: (options: object) => any;
   product: unknown;
   products: unknown;
   rename: (api: unknown, id: string, title: string) => Promise<unknown>;
@@ -195,6 +197,21 @@ describe('operation directives: the client\'s values are sent with every operati
     } finally {
       view.unmount();
     }
+  });
+
+  it('mockClient(fixture, { directives }) sends them, and the request log shows them; none by default', async () => {
+    const table = schemaTable(SchemaModel.fromSDL(SDL));
+    const fixture = { query: { product: ({ id }: { id: string }) => ({ id, title: 'Kettle', price: 'fixture' }) } };
+    const ask = async (options: Record<string, unknown>) => {
+      const client = mockClientOf(table, fixture, options);
+      const log = requestLog(client);
+      expect(await exports.connect(client).fetch(exports.product, 'p1')).toEqual({ title: 'Kettle', price: 'fixture' });
+      return log.map((entry) => [entry.operation, entry.variables]);
+    };
+    expect(await ask({ directives: { inContext: { country: 'CA', language: 'FR' } } })).toEqual([
+      ['queries_productQuery', { id: 'p1', inContext_country: 'CA', inContext_language: 'FR' }],
+    ]);
+    expect(await ask({})).toEqual([['queries_productQuery', { id: 'p1' }]]);
   });
 
   it('a mutation is sent with them', async () => {

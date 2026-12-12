@@ -133,8 +133,13 @@ describe('the config\'s operationDirectives', () => {
     const optional = generatedFiles(config({ operationDirectives: { inContext: ['country'], shop: ['id', 'preview'] } }))[0]!.code;
     expect(optional).toContain('  readonly shop: { readonly id: string; readonly preview?: boolean | null };\n');
     expect(generatedFiles(config({ operationDirectives: { inContext: ['country'] } }))[0]!.code).toContain('Exclude<O, $Client> & { directives?: $Directives } : never)');
+    // mockClient(fixture, { directives }) takes the same values.
+    const testing = generatedFiles(config()).find((file) => file.path.endsWith('.testing.ts'))!.code;
+    expect(testing).toContain('$Directives } from \'./graphql.js\';\n');
+    expect(testing).toContain('export const mockClient = bindMockClient<ClientFixture, $Directives>(table);\n');
     // Without the config, nothing.
     expect(generatedFiles(resolveConfig({ root, schema: 'schema.graphql' }))[0]!.code).not.toContain('Directives');
+    expect(generatedFiles(resolveConfig({ root, schema: 'schema.graphql' })).find((file) => file.path.endsWith('.testing.ts'))!.code).not.toContain('Directives');
   });
 
   it('is checked against the schema, each error saying what the schema has', () => {

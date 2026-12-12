@@ -21,6 +21,7 @@ import { isProbe, liveMocks, mockReads } from './guard.ts';
 import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
+import type { DirectiveValues } from './directives.ts';
 import { onSuperseded } from './ledger.ts';
 import { isSentByServer, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
@@ -234,13 +235,14 @@ function newPage(): void {
 }
 
 /** `mockClient` bound to a schema's table, as `graphql.testing.ts` exports it; with `networkError` on it. */
-export interface MockClient<F> {
+export interface MockClient<F, D = DirectiveValues> {
   /**
    * A fixture kept in a `const` loses its literal types (`status: 'OPEN'` becomes `string`), and
    * then is not one: the string in this union is what the type error's first line shows of it
-   * (`defineFixture({ ... })` keeps them, as does `{ ... } satisfies ClientFixture`).
+   * (`defineFixture({ ... })` keeps them, as does `{ ... } satisfies ClientFixture`). `directives`:
+   * the values of the config's operation directives, typed as `connect({ directives })` takes them.
    */
-  (fixture: F | 'in a const, write: const fixture = defineFixture({ ... })', options?: MockClientOptions): import('@urql/core').Client;
+  (fixture: F | 'in a const, write: const fixture = defineFixture({ ... })', options?: Omit<MockClientOptions, 'directives'> & { directives?: D }): import('@urql/core').Client;
   /** An error that fails the request as a network error, when a field function of the fixture throws or rejects with it. */
   networkError: typeof networkError;
 }
@@ -249,11 +251,12 @@ export interface MockClient<F> {
  * Binds `mockClient` to a schema: what the generated `graphql.testing.ts` does,
  * `export const mockClient = bindMockClient<$Fixture>(table)`. A test imports that one.
  */
-export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>(table: SchemaTable): MockClient<F> {
-  const bound = (fixture: F | string, options?: MockClientOptions) => {
+export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>, D = DirectiveValues>(table: SchemaTable): MockClient<F, D> {
+  const bound = (fixture: F | string, options?: Omit<MockClientOptions, 'directives'> & { directives?: D }) => {
     if (typeof fixture !== 'object' || fixture === null) throw new TypeError('tactiql: mockClient() takes a fixture: mockClient({ query: { ... } }), or a const written as const fixture = { ... } satisfies ClientFixture.');
     newPage();
-    return $mockClient(table, fixture, options);
+    // The generated `$Directives` (an interface: no index signature) is the values `connect` takes.
+    return $mockClient(table, fixture, options as MockClientOptions | undefined);
   };
   return Object.assign(bound, { networkError });
 }

@@ -498,7 +498,9 @@ function codegenPlan(config: ResolvedConfig) {
       ? { path: companionPath(config.output, 'cache'), options: { keyFields: config.keyFields, keys: config.keys, schema: config.graphcache === 'schema' } }
       : undefined,
     // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
-    testing: core ? { path: companionPath(config.output, 'testing'), imports: basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js') } : undefined,
+    testing: core
+      ? { path: companionPath(config.output, 'testing'), imports: basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js'), directives: Object.keys(config.operationDirectives).length > 0 }
+      : undefined,
   };
 }
 
@@ -506,7 +508,7 @@ function filesOf(plan: ReturnType<typeof codegenPlan>, schema: SchemaModel): { p
   codegenWork.generations++;
   const files = [{ path: plan.module.path, code: generateSchemaModule(schema, plan.module.options) }];
   if (plan.cache) files.push({ path: plan.cache.path, code: generateGraphcacheModule(schema, plan.cache.options) });
-  if (plan.testing) files.push({ path: plan.testing.path, code: generateTestingModule(schema, plan.testing.imports) });
+  if (plan.testing) files.push({ path: plan.testing.path, code: generateTestingModule(schema, plan.testing.imports, plan.testing.directives) });
   return files;
 }
 
