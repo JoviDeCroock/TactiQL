@@ -127,7 +127,9 @@ how the cache learns about a mutation.
   alone keeps what the screen shows, and one the rule asks again is sent once, for the
   mutation (the request log's reason `mutation`), not as a new `mount`. Keeping it takes
   `afterCacheExchange()`, which answers the hook's read with what the screen shows and lets
-  the cache store it again; without it that query is sent again (`mount`).
+  the cache store it again; without it that query is sent again (`mount`). With Graphcache,
+  a second reader of a query that mounts while the query's ask for the mutation is on its
+  way waits on that answer, as one that subscribed first does, instead of sending its own.
 - **Refetching by type costs one request per loaded page**: a feed with 20 pages loaded
   sends 20 requests after each mutation that returns its type. Keep
   feeds that grow long on fields a frequent mutation does not return, or use Graphcache
