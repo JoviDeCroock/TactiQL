@@ -22,7 +22,7 @@ import { mockClient as $mockClient, networkError } from './mock-client.ts';
 import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import { onSuperseded } from './ledger.ts';
-import { listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
+import { isSentByServer, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
 /**
@@ -349,13 +349,15 @@ export interface RequestLog extends Array<RequestEntry> {
 /**
  * What an answer says of its request: `failed` when it has no data, with errors or without
  * (the call fails either way, see `failureOf`), unless it is a `cache-only` read that missed;
- * `cache` when a cache gave it (a `cache-only` read never reaches the network); `network`
+ * `cache` when a cache gave it (a `cache-only` read never reaches the network) or a server's
+ * render sent it with data (`<Hydrate>`, a streamed part's script: this tab sent nothing); `network`
  * otherwise.
  */
 function outcomeOf(result: OperationResult): NonNullable<RequestEntry['outcome']> {
   const data = typeof result.data === 'object' && result.data !== null;
   const cacheOnly = result.operation.context.requestPolicy === 'cache-only';
   if (!data && (result.error || !cacheOnly)) return 'failed';
+  if (isSentByServer(result)) return 'cache';
   // A read of the cache that lacks fields (`partial`) and is not stale: Graphcache hands one out as still coming when its cache lacks a deferred part.
   const read = result.operation.context.meta?.cacheOutcome;
   return cacheOnly || read === 'hit' || read === 'partial' ? 'cache' : 'network';
@@ -363,6 +365,7 @@ function outcomeOf(result: OperationResult): NonNullable<RequestEntry['outcome']
 
 /** An answer from the network: data or an error the cache did not read (whichever operation carries it). */
 function fromNetwork(result: OperationResult): boolean {
+  if (isSentByServer(result)) return false;
   const read = result.operation.context.meta?.cacheOutcome;
   return (typeof result.data === 'object' && result.data !== null || !!result.error) && read !== 'hit' && read !== 'partial';
 }
@@ -523,6 +526,11 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           entry.outcome = 'cache';
           (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}answered by #${sent.id}'s request`;
           if (print) settle(sent);
+        } else if (isSentByServer(result)) {
+          // What a server's render sent reached an operation that went out: its own answer settles it.
+          if (wentOut.has(entry)) return;
+          entry.outcome = outcome;
+          (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}sent by the server's render`;
         } else {
           // Where nogql sees what the cache forwards, an operation it never saw go out was answered by the cache.
           entry.outcome = outcome === 'network' && key !== undefined && seesForwards(client) && !wentOut.has(entry) ? 'cache' : outcome;

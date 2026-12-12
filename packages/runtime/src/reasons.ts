@@ -599,6 +599,19 @@ export function markRestComing(client: object, key: number, coming: boolean): vo
 
 export const restComing = (client: object, key: number): boolean => !!restsComing.get(client)?.has(key);
 
+/**
+ * The operations of every result a server's render sent, as the browser hands it out (see
+ * hydration.ts `resultOf`): whole, a first part or its rest. Nothing of this tab went out for it.
+ */
+const sentByServer = new WeakSet<object>();
+
+export function markSentByServer(operation: Operation): void {
+  sentByServer.add(operation);
+}
+
+/** Whether a result is one a server's render sent (see `markSentByServer`). */
+export const isSentByServer = (result: { operation?: Operation | undefined }): boolean => !!result.operation && sentByServer.has(result.operation);
+
 /** Whether a result is a first part a server sent (see `markRestoredPart`). */
 export const isRestoredPart = (result: { operation?: Operation | undefined; hasNext?: boolean }): boolean =>
   !!result.hasNext && !!result.operation && restoredParts.has(result.operation);
