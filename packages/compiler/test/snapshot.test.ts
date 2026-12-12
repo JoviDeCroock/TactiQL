@@ -5,10 +5,11 @@
  * one line added (with the line above it that says where it is read), and the file names
  * places, not lines: lines added above a read change no byte of it.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parse, print, valueFromASTUntyped, type FieldNode, type OperationDefinitionNode } from 'graphql';
 import { compileLimit } from '../../../vitest.shared.ts';
 import {
   BuildSession,
@@ -32,6 +33,7 @@ import {
   type Snapshot,
   type SnapshotDiff,
 } from '../src/index.ts';
+import { printInline } from '../src/print.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'app');
@@ -693,5 +695,145 @@ describe("a mutation call's patch in the snapshot", () => {
     // A field no query reads asks nothing again.
     expect(after('PatchOption_clearCompletedMutation').join('\n')).not.toContain('patch writes');
     expect(renderSnapshot(snapshot)).toContain('# after this mutation: PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount\n');
+  });
+});
+
+describe('arguments on one line', () => {
+  // As a version that printed each argument with graphql-js wrote them: an object past 80 columns over several lines.
+  const WRAPPED = `# CheckoutPage_setOrderShippingAddressMutation · mutation · src/pages/CheckoutPage.tsx › CheckoutPage · id d2057fd8b762
+mutation CheckoutPage_setOrderShippingAddressMutation($fullName: String) {
+  setOrderShippingAddress(input: {
+  fullName: $fullName
+  streetLine1: "1 Test Street"
+  city: "Ghent"
+  postalCode: "9000"
+  countryCode: "BE"
+}) {
+    ... on NoActiveOrderError {
+      #@ read at src/pages/CheckoutPage.tsx › CheckoutPage
+      message
+    }
+  }
+}
+# after this mutation: OrderPageQuery: asked again: when it holds the order: reads Order.shippingAddress{}
+
+# SearchPage_feedPagesQuery · query · src/pages/SearchPage.tsx › SearchPage · id ac63d3dea1ae
+query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = {
+  term: "a default long enough to wrap the variable's line"
+  groupByProduct: true
+}, $skip: Int) {
+  #@ read at src/pages/SearchPage.tsx › SearchPage › feed
+  search(input: {
+  term: $deferredTerm
+  note: """
+  a block string
+  with "quotes" and a ( bracket
+  """
+  groupByProduct: true
+  take: 12
+  skip: $skip
+}) @include(if: $skip) {
+    #@ read at src/pages/SearchPage.tsx › SearchPage
+    facetValues {  # list
+      #@ read at src/components/FacetFilters.tsx › FacetFilters · from src/pages/SearchPage.tsx › SearchPage \`first.facetValues({ a: (\`
+      count  # per item of search(input: {
+  term: $deferredTerm
+  note: """
+  a block string
+  with "quotes" and a ( bracket
+  """
+  groupByProduct: true
+  take: 12
+  skip: $skip
+}).facetValues
+    }
+  }
+}
+`;
+  const INPUT = '{ term: $deferredTerm, note: "a block string\\nwith \\"quotes\\" and a ( bracket", groupByProduct: true, take: 12, skip: $skip }';
+  const ONE_LINE = `# CheckoutPage_setOrderShippingAddressMutation · mutation · src/pages/CheckoutPage.tsx › CheckoutPage · id d2057fd8b762
+mutation CheckoutPage_setOrderShippingAddressMutation($fullName: String) {
+  setOrderShippingAddress(input: { fullName: $fullName, streetLine1: "1 Test Street", city: "Ghent", postalCode: "9000", countryCode: "BE" }) {
+    ... on NoActiveOrderError {
+      #@ read at src/pages/CheckoutPage.tsx › CheckoutPage
+      message
+    }
+  }
+}
+# after this mutation: OrderPageQuery: asked again: when it holds the order: reads Order.shippingAddress{}
+
+# SearchPage_feedPagesQuery · query · src/pages/SearchPage.tsx › SearchPage · id ac63d3dea1ae
+query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = { term: "a default long enough to wrap the variable's line", groupByProduct: true }, $skip: Int) {
+  #@ read at src/pages/SearchPage.tsx › SearchPage › feed
+  search(input: ${INPUT}) @include(if: $skip) {
+    #@ read at src/pages/SearchPage.tsx › SearchPage
+    facetValues {  # list
+      #@ read at src/components/FacetFilters.tsx › FacetFilters · from src/pages/SearchPage.tsx › SearchPage \`first.facetValues({ a: (\`
+      count  # per item of search(input: ${INPUT}).facetValues
+    }
+  }
+}
+`;
+
+  it('reads a snapshot whose arguments graphql-js wrapped as the same snapshot on one line: no change to diff', () => {
+    const wrapped = parseSnapshot(WRAPPED);
+    expect(wrapped).toEqual(parseSnapshot(ONE_LINE));
+    expect(wrapped.operations.map((operation) => operation.fields.length)).toEqual([3, 3]);
+    expect(diffSnapshots(wrapped, parseSnapshot(ONE_LINE)).operations).toEqual([]);
+    // Written back on one line, each field and signature: no line of it opens a bracket it does not close.
+    const written = renderSnapshot(wrapped);
+    expect(written.endsWith(`\n${ONE_LINE}`)).toBe(true);
+  });
+
+  it('reads back what it writes, and a snapshot diffs empty against itself', () => {
+    const snapshot = parseSnapshot(ONE_LINE);
+    expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
+    expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
+  });
+
+  it("a value changed inside a long argument: the field once, with its old and new arguments", () => {
+    const diff = diffSnapshots(parseSnapshot(WRAPPED), parseSnapshot(ONE_LINE.replace('city: "Ghent"', 'city: "Antwerp"')));
+    expect(formatDiff(diff, BASE).split('\n').filter((line) => line.startsWith('  '))).toEqual([
+      '  ~ setOrderShippingAddress(input: { fullName: $fullName, streetLine1: "1 Test Street", city: "Ghent", postalCode: "9000", countryCode: "BE" }) → ' +
+        'setOrderShippingAddress(input: { fullName: $fullName, streetLine1: "1 Test Street", city: "Antwerp", postalCode: "9000", countryCode: "BE" })',
+    ]);
+  });
+
+  it.each([
+    ['an object', 'f(a: { b: 1, c: $x })'],
+    ['an empty object and list', 'f(a: {}, b: [])'],
+    ['a list of objects', `f(a: [${Array.from({ length: 6 }, (_, index) => `{ id: "item-${index}", deep: { list: [1, 2, 3] } }`).join(', ')}])`],
+    ['a nested object', `f(a: { b: { c: { d: ${JSON.stringify('x'.repeat(90))} } } })`],
+    ['a string with escapes', `f(a: ${JSON.stringify('a "quoted" \\ back\tslash\nand a line'.repeat(4))})`],
+    ['a block string', 'f(a: """\n  two\n  lines\n""")'],
+    ['a directive beside long arguments', `f(a: { b: ${JSON.stringify('y'.repeat(100))} }) @include(if: $x) @custom(v: { w: ${JSON.stringify('z'.repeat(90))} })`],
+  ])('printInline puts %s on one line, as graphql-js prints what fits', (_name, source) => {
+    const field = (parse(`{ ${source} }`).definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as FieldNode;
+    const inline = [...field.arguments!.map(printInline), ...(field.directives ?? []).map(printInline)];
+    for (const text of inline) expect(text).not.toContain('\n');
+    // Parsed again, the same values; what graphql-js prints on one line is printed the same.
+    const again = (parse(`{ f(${field.arguments!.map(printInline).join(', ')}) }`).definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as FieldNode;
+    expect(again.arguments!.map((argument) => valueFromASTUntyped(argument.value))).toEqual(field.arguments!.map((argument) => valueFromASTUntyped(argument.value)));
+    for (const [index, argument] of field.arguments!.entries()) {
+      if (!print(argument).includes('\n')) expect(inline[index]).toBe(print(argument));
+    }
+  });
+
+  it('a variable definition with a long default value on one line', () => {
+    const operation = parse(`query Q($a: [TodoFilter!] = [${Array.from({ length: 5 }, () => '{ done: true, authorIds: ["someone-with-a-long-id"] }').join(', ')}] @deprecated) { f }`).definitions[0] as OperationDefinitionNode;
+    const text = printInline(operation.variableDefinitions![0]!);
+    expect(print(operation.variableDefinitions![0]!)).toContain('\n');
+    expect(text).toBe(`$a: [TodoFilter!] = [${Array.from({ length: 5 }, () => '{ done: true, authorIds: ["someone-with-a-long-id"] }').join(', ')}] @deprecated`);
+  });
+
+  // The committed snapshots of the examples: each reads back as the file it is, and diffs empty against itself.
+  const examples = join(here, '..', '..', '..', 'examples');
+  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))("the %s example's snapshot reads back as written", (name) => {
+    const text = readFileSync(join(examples, name, 'tactiql.operations.graphql'), 'utf8');
+    const snapshot = parseSnapshot(text);
+    expect(snapshot.operations.length).toBeGreaterThan(0);
+    expect(renderSnapshot(snapshot)).toBe(text);
+    expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
+    expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
   });
 });

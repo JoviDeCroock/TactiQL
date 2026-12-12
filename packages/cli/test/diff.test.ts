@@ -296,6 +296,36 @@ describe('tactiql diff', () => {
   }, compileLimit(6));
 });
 
+describe('a snapshot committed before arguments were kept on one line', () => {
+  // graphql-js's printer wrapped an object past 80 columns over several lines, in the field's line and in each note naming it.
+  const FILTER = '{ done: false, authorIds: ["an-author-with-a-rather-long-id", "another-author"] }';
+  const WRAPPED = '{\n  done: false\n  authorIds: ["an-author-with-a-rather-long-id", "another-author"]\n}';
+
+  it('diff says no change, check says once that it is stale, and codegen writes it on one line', () => {
+    const root = project('wrapped', { schema: 'schema.graphql', snapshot: true });
+    writeFileSync(join(root, 'src', 'List.tsx'), FILES['src/List.tsx']!.replace('todos({ limit: 50 })', "todos({ limit: 50, filter: { done: false, authorIds: ['an-author-with-a-rather-long-id', 'another-author'] } })"));
+    expect(tactiql(root, 'codegen').status).toBe(0);
+    const text = readFileSync(join(root, SNAPSHOT), 'utf8');
+    expect(text).toContain(`  todos(filter: ${FILTER}, limit: 50) {  # list\n`);
+    expect(text).toContain(`    text  # per item of todos(filter: ${FILTER}, limit: 50)\n`);
+    writeFileSync(join(root, SNAPSHOT), text.replaceAll(FILTER, WRAPPED));
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'wrapped');
+    git(root, 'checkout', '-q', '-b', 'feature');
+
+    const diff = tactiql(root, 'diff');
+    expect(diff.status).toBe(0);
+    expect(diff.stdout).toMatch(/^tactiql diff against main \(merge base \w{9}\): no operation changes\.\n$/);
+    const check = tactiql(root, 'check', '--json');
+    expect(check.status).toBe(1);
+    expect(check.json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1340', file: SNAPSHOT })]);
+    expect(check.json.diagnostics[0].message).toContain('Run "tactiql codegen" and commit it');
+    expect(tactiql(root, 'codegen').stdout).toContain(`Wrote ${SNAPSHOT}\n`);
+    expect(readFileSync(join(root, SNAPSHOT), 'utf8')).toBe(text);
+    expect(tactiql(root, 'check').status).toBe(0);
+  }, compileLimit(5));
+});
+
 describe('tactiql init', () => {
   it('says how to start the snapshot, and the check after it passes until then', () => {
     const root = join(scratch, 'init');
