@@ -21,6 +21,9 @@ vi.mock('@nogql/runtime/insert-html', async () => {
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
+/** The render the framework says this is (`@nogql/next` reads Next.js's): a visitor's request unless a test says otherwise. */
+const framework = vi.hoisted(() => ({ scope: undefined as { kind: 'request' | 'private' | 'prerender' | 'cache'; name?: string } | undefined }));
+vi.mock('@nogql/runtime/request', async (importOriginal) => ({ ...(await importOriginal<object>()), currentRender: () => framework.scope }));
 const { COMMENTS, TodoPage, apiOf, asServer, config, installDOM, newPage, nogqlLines, pageState, reveal, runScripts, streamRequest, under } = await import('./harness.ts');
 type Flush = import('./harness.ts').Flush;
 type Todo = { id: string; text: string; comments: { body: string }[]; note?: string | null };
@@ -125,9 +128,8 @@ describe('a server that streams', () => {
     }
   });
 
-  // QA13 finding 7 (one by one): a test of it fails (`it.fails`) until the fix lands, whose commit takes the mark off.
   for (const how of ['at once', 'one by one'])
-  (how === 'one by one' ? it.fails : it)(`thirty rows with a part each, the parts ${how}: one request, the browser hydrates without one, and the scripts weigh no more than twice the response`, async () => {
+  it(`thirty rows with a part each, the parts ${how}: one request, the browser hydrates without one, and the scripts weigh no more than twice the response`, async () => {
     const upstream = createDeferServer();
     upstream.todos = Array.from({ length: 30 }, (_, index) => ({ id: `t${index}`, text: `todo ${index}`, comments: [{ id: `c${index}`, body: `comment ${index}` }], note: null }));
     const gates = new Map(upstream.todos.map((todo) => [todo.id, gate()]));
@@ -204,9 +206,8 @@ describe('a server that streams', () => {
     expect(browser).toEqual({ text: second === 't1' ? 'first;viewer me;hello|first;viewer me;hello' : 'first;viewer me;hello|second;viewer me;hiyo', requests: [], errors: [], said: [] });
   });
 
-  // QA13 finding 9 (does not stream): fails (`it.fails`) until the fix lands.
   for (const [what, stream] of [['streams', true], ['does not stream', false]] as const)
-  (stream ? it : it.fails)(`a part that fails on a server that ${what}: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one`, async () => {
+  it(`a part that fails on a server that ${what}: the HTML holds the <Later> fallback beside the rest of the page, one request, and the browser hydrates it without one`, async () => {
     const upstream = createDeferServer();
     upstream.failComments = () => true;
     const tree = (client: import('@urql/core').Client) => under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
@@ -219,6 +220,25 @@ describe('a server that streams', () => {
     expect.soft({ html: html.replace('Loading comments…', ''), errors: server.errors, requests: upstream.requests.length }).toEqual({ html: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/), errors: [], requests: 1 });
     const browser = await hydrateWhole(server.flushes, tree);
     expect(browser).toEqual({ text: expect.stringMatching(/^first;viewer me;failed: TodoPageQuery failed at todo\.comments/), requests: [], errors: [], said: [] });
+  });
+
+  it('a part that fails in a render whose output serves other visitors (a prerender, a \'use cache\' scope): the query fails, so no cache keeps the failure', async () => {
+    const upstream = createDeferServer();
+    upstream.failComments = () => true;
+    const tree = (client: import('@urql/core').Client) => under(client, createElement(Suspense, { fallback: 'loading page;' }, createElement(TodoPage, { id: 't1' })));
+    for (const kind of ['prerender', 'cache'] as const) {
+      framework.scope = { kind };
+      try {
+        const server = await asServer(async () => {
+          const { flushes, done, errors } = streamRequest(tree(apiOf(upstream.fetch, { stream: false }).client));
+          await done;
+          return { flushes, errors: errors.map((error) => String((error as Error).message ?? error)) };
+        });
+        expect({ kind, html: text(server.flushes.map((flush) => flush.html).join('')), errors: server.errors }).toEqual({ kind, html: 'loading page;', errors: [expect.stringMatching(/^TodoPageQuery failed at todo\.comments/)] });
+      } finally {
+        framework.scope = undefined;
+      }
+    }
   });
 
   // QA13 finding 8: fails (`it.fails`) until the fix lands.
