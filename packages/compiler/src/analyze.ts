@@ -27175,7 +27175,11 @@ export class ModuleAnalysis {
         for (const arg of args) if (parameters.includes(arg.id)) tied.add(arg.id);
       }
     }
-    const names = new Set<string>();
+    // Each field path a key names, with the argument of the call that names it: the read is recorded there, so `why` and
+    // `print --fields` give the key as the reason (the data itself may start where its own root read does).
+    const names = new Map<string, Ast.Node>();
+    let namingArgument: Ast.Node | undefined;
+    const addName = (name: string) => { if (!names.has(name)) names.set(name, namingArgument ?? input.expression); };
     /** Strings at key positions not known here: the value, and the members of it they are (`accessorKey` of `columns`). */
     const unknown: { value: Ast.Node; where: readonly string[] }[] = [];
     const visited = new Set<string>();
@@ -27224,10 +27228,10 @@ export class ModuleAnalysis {
       const key = keyed || type.some((each) => this.keyPosition(each, tied, 0));
       if (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) {
         const text = (value as Ast.StringLiteral).text;
-        if (key) names.add([...path, text].join('.'));
+        if (key) addName([...path, text].join('.'));
         // At a name position (lodash's `map(todos, 'author.name')` resolves to `iteratee?: string`, a dotted path being no
         // `keyof T`): a field path of the data, read by name, where it starts with a field. At worst fetched and not read.
-        else if (named && typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) names.add(text);
+        else if (named && typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) addName(text);
         return;
       }
       if (value.kind === k.ArrayLiteralExpression) {
@@ -27243,7 +27247,7 @@ export class ModuleAnalysis {
         // A list of strings at a key or name position may be a path (`_.get(todo, ['author', 'name'])`): that too.
         const texts = elements.map((each) => this.literalKey(each));
         if ((key || namedList) && texts.length > 1 && texts.every((text) => text !== undefined) &&
-          (key || typenames.some((typename) => this.schema.field(typename, texts[0]!)))) names.add([...path, ...texts].join('.'));
+          (key || typenames.some((typename) => this.schema.field(typename, texts[0]!)))) addName([...path, ...texts].join('.'));
         return;
       }
       if (value.kind === k.ObjectLiteralExpression) {
@@ -27260,7 +27264,7 @@ export class ModuleAnalysis {
           // A key of an object whose type maps over `T` (lodash's `PartialShallow<T>`, `{ done: true }`): a field, and
           // the keys of an object written as its value are fields under it.
           if (mapped || (!declaredType.length && type.some((each) => this.keyPosition(each, tied, 0)))) {
-            names.add([...path, name].join('.'));
+            addName([...path, name].join('.'));
             if (this.skipOuter(initializer).kind === k.ObjectLiteralExpression) walk(initializer, [], false, true, [...path, name], depth + 1);
             continue;
           }
@@ -27297,7 +27301,7 @@ export class ModuleAnalysis {
           if (members.every((member) => member.isStringLiteralType())) {
             for (const member of members) {
               const text = (member as Sync.StringLiteralType).value;
-              if (typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) names.add(text);
+              if (typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) addName(text);
             }
           } else unknown.push({ value, where: [] });
           return;
@@ -27359,7 +27363,7 @@ export class ModuleAnalysis {
       // one typed by an alias of it (`aggregationFn: AggregationFnOption<TData>`, whose strings name built-in functions).
       if (members.some((member) => member.flags & TypeFlags.StringLike) && (keyed || declaredTypes.some((each) => this.keyPosition(each, tied, 0, where.length > 0)))) {
         if (members.every((member) => member.isStringLiteralType())) {
-          for (const member of members) names.add([...path, (member as Sync.StringLiteralType).value].join('.'));
+          for (const member of members) addName([...path, (member as Sync.StringLiteralType).value].join('.'));
         } else {
           unknown.push({ value, where });
         }
@@ -27375,7 +27379,7 @@ export class ModuleAnalysis {
             declaredTypes.some((each) => this.keyPosition(each, tied, 0));
           for (const property of this.checker.getPropertiesOfType(member)) {
             if (keys && typenames.some((typename) => this.schema.field(typename, property.name))) {
-              names.add([...path, property.name].join('.'));
+              addName([...path, property.name].join('.'));
               continue;
             }
             const declaredMember = this.genericMember(declaredTypes, property.name);
@@ -27389,6 +27393,7 @@ export class ModuleAnalysis {
       args.forEach((argument, index) => {
         const spread = argument.kind === k.SpreadElement;
         argumentIndex = index;
+        namingArgument = argument;
         walk(spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(declared, index)], false, false, [], 0);
       });
       argumentIndex = undefined;
@@ -27420,6 +27425,7 @@ export class ModuleAnalysis {
         ((method as Ast.CallExpression).arguments ?? []).forEach((argument, index) => {
           const spread = argument.kind === k.SpreadElement;
           argumentIndex = index;
+          namingArgument = argument;
           walk(spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(methodDeclared, index)], false, false, [], 0);
         });
         argumentIndex = undefined;
@@ -27432,6 +27438,7 @@ export class ModuleAnalysis {
         const name = this.nameOfProperty((attribute as Ast.JsxAttribute).name);
         const value = (attribute as Ast.JsxAttribute).initializer;
         const initializer = value?.kind === k.JsxExpression ? (value as Ast.JsxExpression).expression : value;
+        namingArgument = initializer;
         if (name !== undefined && initializer) walk(initializer, position(0, name), false, false, [], 0);
       }
     }
@@ -27446,7 +27453,7 @@ export class ModuleAnalysis {
           `(${this.keyExample(typenames)}) where the compiler can see it, or a value typed as the field names it may be.`,
         { recipe: 'type-key' });
     }
-    for (const name of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee);
+    for (const [name, at] of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at);
     return true;
   }
 
@@ -27572,13 +27579,14 @@ export class ModuleAnalysis {
    * field of the type is none of the data's (lodash's `sortBy(todos, 'missing')` reads undefined): left out. A field that
    * takes arguments cannot be read by key: TACTIQL1007.
    */
-  private selectPath(targets: readonly Target[], typenames: readonly string[], path: readonly string[], site: Ast.Node, callee: string): void {
+  private selectPath(targets: readonly Target[], typenames: readonly string[], path: readonly string[], site: Ast.Node, callee: string,
+    read: Ast.Node = site): void {
     let current = targets;
     let types = typenames;
     for (const [at, name] of path.entries()) {
       const fields = types.map((type) => this.schema.field(type, name)).filter((field) => !!field);
       if (name === '__typename') {
-        this.selectField(current, types, name, site);
+        this.selectField(current, types, name, read);
         return;
       }
       if (!fields.length) return;
@@ -27591,7 +27599,7 @@ export class ModuleAnalysis {
           { recipe: 'type-with-fields' });
         return;
       }
-      current = this.selectField(current, types, name, site);
+      current = this.selectField(current, types, name, read);
       const named = this.schema.compositeFieldType(fields[0]!);
       if (!named) return;
       types = this.schema.possibleTypes(named);
