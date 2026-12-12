@@ -5404,6 +5404,7 @@ export class ModuleAnalysis {
         return lists.length ? lists : undefined;
       },
       insertCheck: (check) => void (operation.inserts ??= []).push(check),
+      removeCheck: (check) => void (operation.removeLists ??= []).push(check),
       dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
         const path = responsePath(target.root.set, target.set);
         return path ? [{ root: target.root, path }] : [];

@@ -1,0 +1,125 @@
+/**
+ * `insert.into` and `remove.from` on a Relay connection as GitHub declares one (fixtures/connections:
+ * `Issue.labels` a nullable `LabelConnection` of nullable `edges` and `nodes`): the connection, its
+ * `nodes` and its `edges` are found by the object that holds the connection and the field's
+ * arguments, as the connection and edge types have no key; a holder with no key is refused, by
+ * name; a value may be query data of the row's type; an edge field insert has no value for is
+ * refused; a page that reads the count or the cursors is asked again whatever refetch says.
+ */
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+import type { BackendName } from '../src/backend.ts';
+import { Compiler, mutationAsks, refetchLines, resolveConfig, type LinkedOperation } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'connections');
+const COLD_START = compileLimit(12);
+const scalars = { DateTime: 'string' };
+
+describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend) => {
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, scalars }));
+    compiler.writeSchemaModule();
+  }, COLD_START);
+  afterAll(() => compiler.close());
+
+  const transform = (name: string, by = compiler) => by.transform(join(root, 'src', `${name}.tsx`))!;
+  const found = (name: string, by = compiler) => transform(name, by).diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.severity} ${diagnostic.line}`);
+
+  it.each(['LabelsByConnection', 'LabelsByNodes', 'LabelsByEdges'])('%s: finds the list by the issue, labels and its arguments, with no diagnostic', (name) => {
+    const { diagnostics, code } = transform(name);
+    expect(diagnostics).toEqual([]);
+    // The insert (twice: query data, a literal) and the remove name the same list, through `?.nodes` / `?.edges`.
+    const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
+    expect(code!.split(`{ insert: { into: ${list}, value: `).length - 1).toBe(2);
+    expect(code).toContain(`{ insert: { into: ${list}, value: label } }`);
+    expect(code).toContain(`{ remove: { from: ${list}, value: label } }`);
+    expect(code).not.toContain('?.nodes, value');
+    expect(code).not.toContain('?.edges, value');
+  });
+
+  it('prints the list a remove takes from, and asks the query that holds it', () => {
+    const { operations } = transform('LabelsByNodes');
+    const queries = operations.filter((operation) => operation.kind === 'query');
+    const remove = operations.find((operation) => operation.name === 'LabelsByNodes_removeLabelsFromLabelableMutation') as LinkedOperation;
+    expect(remove.removesFromLists).toEqual([{ list: 'Issue.labels', type: 'Label' }]);
+    expect(remove.counted).toBeUndefined();
+    // Its result links the issue: the cache's rule asks the query in any case.
+    expect(mutationAsks(remove, queries).find((ask) => ask.query === 'LabelsByNodesQuery')).toEqual({ query: 'LabelsByNodesQuery', asked: 'yes', why: ['link to Issue from Repository'] });
+  });
+
+  it('asks the list a page reads the count of beside its rows whatever refetch says (NOGQL1363), and prints why', () => {
+    const { diagnostics, operations } = transform('LabelsCounted');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
+      'NOGQL1363[leave-refetch] 21', 'NOGQL1360[return-object] 28', 'NOGQL1363[leave-refetch] 28',
+    ]);
+    expect(diagnostics[2]!.message).toBe(
+      'addLabelsToLabelable() inserts into issue.labels({ first: 5 })?.edges with refetch: false, but LabelsCountedQuery (LabelsCounted.tsx:16) reads ' +
+        "LabelConnection.totalCount beside its rows, which the inserted row changes and the client cannot write (it shows the server's totalCount until " +
+        'the server answers): the list is asked again once the mutation succeeds, whatever refetch says. Leave refetch: false out (it asks the same), ' +
+        'or read totalCount where no list an insert goes into shows it.',
+    );
+    const insert = operations.find((operation) => operation.name === 'LabelsCounted_addLabelsToLabelableMutation') as LinkedOperation;
+    const remove = operations.find((operation) => operation.name === 'LabelsCounted_removeLabelsFromLabelableMutation') as LinkedOperation;
+    expect(insert.counted).toEqual({ insert: true });
+    expect(remove.counted).toEqual({ remove: true });
+    const why = 'LabelsCountedQuery (LabelsCounted.tsx:16) reads LabelConnection.totalCount, which the inserted row changes and the client cannot write';
+    expect(insert.insertsInto).toEqual([{ list: 'Issue.labels', type: 'Label', asks: why }]);
+    expect(refetchLines('addLabelsToLabelable', insert, [], [])).toEqual([
+      '# after addLabelsToLabelable: refetch: false, so no query is asked again but where the list the call inserts into is asked:',
+      `#   Issue.labels: asked again: ${why} (NOGQL1363)`,
+    ]);
+    // With refetch: false only the list the remove takes from is asked: where the query holds the issue.
+    const queries = operations.filter((operation) => operation.kind === 'query');
+    expect(mutationAsks(remove, queries)).toEqual([{
+      query: 'LabelsCountedQuery', asked: 'may', why: [`Label removed from Issue.labels: ${why.replace('inserted', 'removed')} (when it holds the Issue the call removes from)`],
+    }]);
+    expect(refetchLines('removeLabelsFromLabelable', remove, [], [])).toEqual([
+      '# after removeLabelsFromLabelable: refetch: false, so no query is asked again but where the list the call removes from is asked:',
+      `#   Issue.labels: asked again: ${why.replace('inserted', 'removed')} (NOGQL1363)`,
+    ]);
+  });
+
+  it('refuses an insert into the edges of a connection whose edges have a field of their own, and says what works', () => {
+    expect(found('Stargazers')).toEqual(['NOGQL1129[edge] error 14']);
+    expect(transform('Stargazers').diagnostics[0]!.message).toBe(
+      'StargazersQuery (Stargazers.tsx:13) reads "starredAt" on each edge of repository.stargazers({ first: 5 }).edges, which the insert of addStar() has no value for: ' +
+        "it writes the edge's node, and the rest of an edge (StargazerEdge.starredAt) is the server's. The row cannot show until the server answers. " +
+        'Leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.',
+    );
+  });
+
+  it('refuses a connection of an object with no key, naming that object (NOGQL1127)', () => {
+    expect(found('Reactors')).toEqual(['NOGQL1127[keyless] error 15']);
+    expect(transform('Reactors').diagnostics[0]!.message).toBe(
+      'The list "group.reactors({ first: 5 }).nodes" belongs to a ReactionGroup, and ReactionGroup has no key fields (the keyFields config, `id` by default): ' +
+        'the lists of "reactors" on screen cannot be told apart from those of other ReactionGroup objects, so addReaction() cannot insert into it. ' +
+        'Leave insert out: the list refreshes when the mutation returns.',
+    );
+  });
+
+  it('checks query data as the value against what the list\'s rows read (NOGQL1129)', () => {
+    expect(found('LabelsData')).toEqual(['NOGQL1129[data] error 17']);
+    expect(transform('LabelsData').diagnostics[0]!.message).toContain(
+      'label, the value addLabelsToLabelable() inserts into issue.labels({ first: 10 })?.nodes, is query data without "color", which LabelsByConnectionQuery ' +
+        '(LabelsByConnection.tsx:19) reads on each item of that list',
+    );
+    expect(transform('LabelsData').diagnostics[0]!.message).toContain('Read label.color where label comes from (so its query fetches it)');
+  });
+
+  it('names the holder and the config that leaves it no key (keys: { Issue: null })', async () => {
+    const keyless = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, scalars, keys: { Issue: null } }));
+    try {
+      const { diagnostics } = transform('LabelsByNodes', keyless);
+      expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
+        'NOGQL1127[keyless] 14', 'NOGQL1126[keyless] 21', 'NOGQL1127[keyless] 28',
+      ]);
+      expect(diagnostics[0]!.message).toContain('belongs to an Issue, and the config says Issue has none (keys: { Issue: null })');
+      expect(diagnostics[1]!.message).toContain('so removeLabelsFromLabelable() cannot remove from it. Hide the object from every list instead (remove: value)');
+    } finally {
+      keyless.close();
+    }
+  }, COLD_START);
+});

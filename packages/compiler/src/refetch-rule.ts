@@ -693,6 +693,8 @@ export interface InsertTarget {
   readonly appends?: 'unknown' | undefined;
   /** Where the result can have no object to insert (`createThread.thread is not null`): the list is asked only when it has one (see `insertedAt`). */
   readonly when?: string | undefined;
+  /** Asked again whatever `refetch` says: a page reads what the row changes and the client cannot write (`LabelConnection.totalCount`, NOGQL1363). */
+  readonly asks?: string | undefined;
 }
 
 /** The request log's rule for an insert at the end of a `{ previous }` feed paged by cursor. */
@@ -706,7 +708,7 @@ export const eventRule = (at: 'start' | 'end' | undefined) => `an event's row: i
  * What each event of a subscription with `insert` or `remove` does to the lists on screen, as
  * `nogql print` says it: the row goes in (or out) and nothing is asked.
  */
-export function eventLines(field: string, call: { readonly insertsInto?: readonly InsertTarget[] | undefined; readonly removes?: readonly string[] | undefined; readonly removesFromFeed?: readonly string[] | undefined; readonly removesFromFeeds?: readonly string[] | undefined }): string[] {
+export function eventLines(field: string, call: { readonly insertsInto?: readonly InsertTarget[] | undefined; readonly removes?: readonly string[] | undefined; readonly removesFromFeed?: readonly string[] | undefined; readonly removesFromFeeds?: readonly string[] | undefined; readonly removesFromLists?: readonly InsertTarget[] | undefined }): string[] {
   const lines: string[] = [];
   for (const target of call.insertsInto ?? []) {
     const name = target.feeds?.length ? `the feed (${target.feeds.join(', ')})` : target.list;
@@ -721,6 +723,7 @@ export function eventLines(field: string, call: { readonly insertsInto?: readonl
     const feeds = call.removesFromFeeds?.length ? ` (${call.removesFromFeeds.join(', ')})` : '';
     lines.push(`# each ${field} event removes the ${call.removesFromFeed.join(' or ')} it names from the feed${feeds}: asked again: nothing`);
   }
+  for (const target of call.removesFromLists ?? []) lines.push(`# each ${field} event removes the ${target.type.replace(/ \| /g, ' or ')} it names from ${target.list}: asked again: nothing`);
   return lines;
 }
 
@@ -758,14 +761,17 @@ export function insertTargets<Check extends {
   appendsTo?: (check: Check) => boolean | undefined,
   /** Where the result can have no object to insert, by type (see `insertedAt`): `when` on the target. */
   inserted: Readonly<Record<string, { readonly when?: string | undefined }>> = {},
+  /** Why the list is asked again whatever `refetch` says (NOGQL1363): a page reads what the row changes. */
+  counted: (check: Check) => string | undefined = () => undefined,
 ): InsertTarget[] {
   const out = new Map<string, InsertTarget>();
   for (const check of checks) {
     const feeds = check.feed ? feedsOf(check) : undefined;
+    const asks = check.event ? undefined : counted(check);
     // As the runtime decides (`Inserted.quiet`): refetch: false with an object in the result. (The end of a { previous }
     // feed is quiet too where it pages by cursor, which the run time knows by its parameter: print says asked.)
     // An event's row is the server's: it asks nothing, wherever it goes.
-    const promise = !!check.event || promised?.(check);
+    const promise = !!check.event || (!asks && promised?.(check));
     const appends = check.event ? false : check.feed && check.previous && check.place === 'end' ? appendsTo?.(check) : false;
     const quiet = check.event ? { quiet: eventRule(check.place) } : promise ? { quiet: promisedRule(check.place) } : appends ? { quiet: appendedRule } : appends === undefined ? { appends: 'unknown' as const } : {};
     const full = promise && !check.feed && check.place !== 'start' && check.first !== undefined ? { full: check.first } : {};
@@ -773,13 +779,37 @@ export function insertTargets<Check extends {
     const when = inserted[check.type]?.when;
     const target: InsertTarget = check.feed
       ? { list: 'the feed', type: check.type, ...(feeds ? { feeds: sorted(feeds) } : {}), ...quiet, ...(when ? { when } : {}) }
-      : { list: `${check.parents.join(' | ')}.${check.field}`, type: check.type, ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}), ...quiet, ...full, ...(when ? { when } : {}) };
+      : { list: `${check.parents.join(' | ')}.${check.field}`, type: check.type, ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}), ...quiet, ...full, ...(when ? { when } : {}), ...(asks ? { asks } : {}) };
     const id = `${target.list} ${target.key ?? ''} ${target.feeds?.join() ?? ''}`;
     // The same list twice: asked where either is.
     const before = out.get(id);
     out.set(id, before && (before.quiet === undefined || target.quiet === undefined) ? { ...target, quiet: undefined, full: undefined, appends: before.appends ?? target.appends } : target);
   }
   return [...out.values()].map((target) => Object.fromEntries(Object.entries(target).filter(([, value]) => value !== undefined)) as unknown as InsertTarget);
+}
+
+/**
+ * The lists of a call's `remove: { from: list }` read from query data (the compiler's checks of
+ * them), once each: the list, the types it takes out of it, and why it is asked again whatever
+ * `refetch` says. A list a definition returns has no field: it is named as written.
+ */
+export function removeTargets<Check extends { readonly field: string; readonly into: string; readonly parents: readonly string[]; readonly key?: string | undefined; readonly removes?: readonly string[] | undefined }>(
+  checks: readonly Check[],
+  root: string,
+  counted: (check: Check) => string | undefined = () => undefined,
+): InsertTarget[] {
+  const out = new Map<string, InsertTarget>();
+  for (const check of checks) {
+    const asks = counted(check);
+    const target: InsertTarget = {
+      list: check.field ? `${check.parents.join(' | ')}.${check.field}` : check.into,
+      type: (check.removes ?? []).join(' | '),
+      ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}),
+      ...(asks ? { asks } : {}),
+    };
+    out.set(`${target.list} ${target.key ?? ''}`, target);
+  }
+  return [...out.values()];
 }
 
 /** The response keys a query's document selects at its root (`todos_63f06fd0`, `viewer`). */
@@ -841,6 +871,28 @@ export function insertReasons(targets: readonly InsertTarget[], query: { readonl
   return reasons;
 }
 
+/**
+ * Why a query is asked again for a list the call's `remove: { from: list }` takes an object out
+ * of: a root list where the query selects it, a list of an object where the query can hold it.
+ * `counted`: only those asked whatever `refetch` says (NOGQL1363), with that reason.
+ */
+export function removeReasons(targets: readonly InsertTarget[], query: { readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly document?: string | undefined }, counted = false): { asked: 'yes' | 'may'; why: string }[] {
+  const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
+  for (const target of targets) {
+    if (counted && !target.asks) continue;
+    const parent = target.list.slice(0, target.list.lastIndexOf('.'));
+    // A list of an object: where the query can hold that object and the type (places name a list read with arguments by no field).
+    const holds = target.key !== undefined
+      ? !!query.document && rootKeysOf(query.document).has(target.key)
+      : target.type.split(' | ').some((type) => query.places?.open.get(type)?.lists.has(target.list) ||
+        (query.typenames.includes(type) && parent.split(' | ').some((each) => query.typenames.includes(each))));
+    if (!holds) continue;
+    const why = `${target.type} removed from ${target.list}${counted ? `: ${target.asks}` : ''}`;
+    reasons.push(target.key !== undefined ? { asked: 'yes', why } : { asked: 'may', why: `${why} (when it holds the ${parent.includes(' | ') ? 'object' : parent} the call removes from)` });
+  }
+  return reasons;
+}
+
 /** What a mutation call says about what is asked again after it: its `refetch`, and whether it inserts into a list. */
 export interface PatchCall {
   readonly refetch?: RefetchOption | undefined;
@@ -853,6 +905,8 @@ export interface PatchCall {
   readonly removesFromFeed?: readonly string[] | undefined;
   /** The pages operations of those feeds, where the compiler follows each to its `startPages()`. */
   readonly removesFromFeeds?: readonly string[] | undefined;
+  /** The lists read from query data its `remove: { from: list }` takes objects out of: a query that holds one is asked again. */
+  readonly removesFromLists?: readonly InsertTarget[] | undefined;
 }
 
 /** Whether a query that shows a field of the patch is asked again once the mutation succeeds, and why. */
@@ -1030,6 +1084,8 @@ export function mutationAsks(
       else if (call.removesFromFeeds.includes(query.name)) ruled.push({ asked: 'may', why: `${type} removed (when it holds ${theObject(type)} the call removes)` });
     }
     if (refetch.kind === 'none') reasons.push(...ruled);
+    // `remove: { from: list }`: the query that holds that list; whatever `refetch` says where a page reads its count (NOGQL1363).
+    reasons.push(...removeReasons(call.removesFromLists ?? [], query, refetch.kind !== 'none'));
     // What the patch asks of this query: with a list of types in `refetch`, that list says it alone.
     const patched = refetch.kind === 'types' && !inserting ? [] : reaches.flatMap((reach) => patchAsks(reach, call, typenamesOf)).filter((ask) => ask.query === query.name && ask.asked !== 'no');
     if (refetch.kind === 'unknown') {
@@ -1079,6 +1135,7 @@ export function refetchLines(
       // A result that can have null in place of the object asks nothing then (a create the server refused).
       const when = target.when ? ` when ${target.when}` : '';
       if (target.appends) lines.push(`#   ${name}: ${unlessCursor}${target.when ? `; only ${when.trim()}` : ''}`);
+      else if (target.asks) lines.push(`#   ${name}: asked again${when}: ${target.asks} (NOGQL1363)`);
       else if (target.quiet === undefined) {
         lines.push(refetch.kind === 'false'
           ? `#   ${name}: asked again: the result has no ${target.type} to take the row's place (NOGQL1360)`
@@ -1087,6 +1144,12 @@ export function refetchLines(
       else lines.push(`#   ${name}: asked when it shows ${target.full === true ? 'as many items as first asks for' : `the ${target.full} items first: ${target.full} asks for`}${target.when ? ` and ${target.when}` : ''} (the row at the end would not be in its answer), else not asked again: ${target.quiet}`);
     }
     return lines;
+  }
+  const counted = (call.removesFromLists ?? []).filter((target) => target.asks);
+  if ((refetch.kind === 'false' || none) && counted.length) {
+    // A list the call removes from whose count a page reads: asked whatever refetch says.
+    return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again but where the list the call removes from is asked:`,
+      ...counted.map((target) => `#   ${target.list}: asked again: ${target.asks} (NOGQL1363)`)];
   }
   if (refetch.kind === 'false' || (refetch.kind === 'types' && !refetch.types.length)) {
     return [`# after ${field}: refetch: ${refetchText(refetch)}, so no query is asked again${inserting ? ' but the list the call inserts into' : ''}`];
