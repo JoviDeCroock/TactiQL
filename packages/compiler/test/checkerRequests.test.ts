@@ -51,6 +51,17 @@ export function page() { return wrap(startQuery().todo({ id: 'x' })!).current.te
     expect(requests('getPropertiesOfType', 'getIndexInfosOfType', 'getSignaturesOfType', 'getSymbolOfType', 'batchRequests')).toBeLessThan(40);
   }, compileLimit(1));
 
+  it('checks the members of a returned object together and follows the last one', async () => {
+    const labels = Array.from({ length: 48 }, (_, i) => `label${i}: 'item'`);
+    const { result, requests } = await check(`import { startQuery, type Todo } from './graphql';
+function wrap(todo: Todo) { return { ${labels.join(', ')}, current: todo }; }
+export function page() { return wrap(startQuery().todo({ id: 'x' })!).current.text; }`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations).toHaveLength(1);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
+  }, compileLimit(1));
+
   it('checks local identity helpers together and still diagnoses indirect calls', async () => {
     const calls = Array.from({ length: 48 }, (_, i) => `function ping${i}(n: number) { return n; } ping${i}(1);`);
     const { result, requests } = await check(`import { startQuery } from './graphql';
@@ -87,6 +98,20 @@ export function page(key: 'text' | 'done') {
     expect(result.operations).toHaveLength(1);
     expect(result.operations[0]!.document).toMatch(/\btext\b/);
     expect(result.operations[0]!.document).toMatch(/\bdone\b/);
+    expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
+  }, compileLimit(1));
+
+  it('checks a local function for writes without asking for its type at every call', async () => {
+    const calls = Array.from({ length: 48 }, () => 'label()');
+    const { result, requests } = await check(`import { startQuery } from './graphql';
+const label = () => 'item';
+export function page() {
+  const todo = startQuery().todo({ id: 'x' })!;
+  return [${calls.join(', ')}, todo.text];
+}`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations).toHaveLength(1);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
     expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
   }, compileLimit(1));
 });
