@@ -135,10 +135,11 @@ function artifactsIn(code: string): [string, string][] {
 /**
  * Bytes as compiled today, as ceilings. The Node position's document repeats `__typename id` for
  * each of the 300 Node types, and the artifacts list every possible type in `typenames`, `entities`,
- * `reads`, `open` and `nullable`: these budgets come down as that is written once.
+ * `reads`, `open` and `nullable`: these budgets come down as that is written once. The union selects
+ * the key of every member it can be, `... on Node { __typename id }`, once for all 40.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'mutation', { artifact: number; document: number }> = {
   nodeTitle: { artifact: 34643, document: 19618 },
-  timeline: { artifact: 5569, document: 233 },
+  timeline: { artifact: 5919, document: 299 },
   mutation: { artifact: 23374, document: 615 },
 };

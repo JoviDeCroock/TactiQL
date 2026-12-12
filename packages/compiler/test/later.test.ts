@@ -252,8 +252,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(result.diagnostics).toEqual([]);
     const [union, member] = result.operations.map((operation) => flat(operation.document));
     expect(union).toContain('result { __typename ... on Todo { __typename id } ... on User { __typename id } ...union_Result_item @defer(label: "union_Union_Result") }');
-    // A member's fragment spread on the union.
-    expect(member).toContain('result { __typename ... on Todo { __typename id } ...union_TodoText_todo @defer(label: "union_Member_TodoText") }');
+    // A member's fragment spread on the union: the key of every member comes first, the one it reads and the others.
+    expect(member).toContain('result { __typename ... on Todo { __typename id } ... on User { __typename id } ...union_TodoText_todo @defer(label: "union_Member_TodoText") }');
     const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
     for (const operation of result.operations) expect(validate(schema, parse(operation.document)).map(String)).toEqual([]);
   });

@@ -33,12 +33,26 @@ export interface PrintOptions {
    * default, so normalized caches can identify objects.
    */
   keyFields?: ((type: string) => readonly string[]) | undefined;
+  /**
+   * For an interface or union: the inline fragments that select the key fields of each type it
+   * can be (`... on Bot { id }`), whatever the code narrows to. Empty for an object type.
+   */
+  keyFragments?: ((type: string) => readonly KeyFragment[]) | undefined;
   /** Print each field's `note` as a comment after it, for `nogql print`; never in a document that is sent. */
   notes?: boolean | undefined;
 }
 
+/** An inline fragment that selects key fields: `... on <on> { <keys> }`, for the object types `types`. */
+export interface KeyFragment {
+  on: string;
+  keys: readonly string[];
+  types: readonly string[];
+}
+
 interface SetOptions {
   typename: boolean;
+  /** An inline fragment's set: the set it is in has added the keys of each type it can be already. */
+  inline?: boolean;
   include: string | undefined;
   /** Key fields the enclosing selection set already selects; undefined for an operation's root. */
   keys: readonly string[] | undefined;
@@ -62,6 +76,37 @@ function withKeys(set: SelectionSet, options: SetOptions): { fields: Map<string,
     else if (existing.include !== undefined) fields.set(key, { ...existing, include: undefined });
   }
   return { fields, keys };
+}
+
+/**
+ * The inline fragments of an interface or union set with the key fields of each type it can
+ * be: an object that comes back as a type the code did not narrow to still has its key, so a
+ * normalized cache stores it as itself (an `Actor` that is a `Bot`). The fragment on a type
+ * the code narrowed to gets them from `withKeys`; the others are added, or merged into an
+ * inline fragment on an interface the code wrote. Not in an inline fragment's set: the set it
+ * is in covers each type already.
+ */
+function withKeyFragments(set: SelectionSet, options: SetOptions): Map<string, SelectionSet> {
+  if (options.inline || options.keys === undefined || !options.print.keyFragments) return set.inline;
+  const fragments = options.print.keyFragments(set.type);
+  if (!fragments.length) return set.inline;
+  let result: Map<string, SelectionSet> | undefined;
+  for (const { on, keys, types } of fragments) {
+    // A fragment the code wrote on each of the types selects their keys (`withKeys`); one it left empty is not printed.
+    if (types.every((type) => { const inline = set.inline.get(type); return !!inline && !isEmpty(inline); })) continue;
+    // Fields of the interface the set selects whatever the guards (`login` of an `Actor` keyed by it).
+    if (keys.every((key) => { const field = set.fields.get(key); return !!field && !field.args.length && field.include === undefined; })) continue;
+    result ??= new Map(set.inline);
+    const inline = result.get(on);
+    const fields = new Map(inline?.fields);
+    for (const key of keys) {
+      const existing = fields.get(key);
+      if (!existing) fields.set(key, { key, name: key, args: [], set: undefined, cond: null });
+      else if (existing.include !== undefined) fields.set(key, { ...existing, include: undefined });
+    }
+    result.set(on, { type: on, fields, inline: inline?.inline ?? new Map(), spreads: inline?.spreads ?? new Map() });
+  }
+  return result ?? set.inline;
 }
 
 /**
@@ -100,7 +145,7 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
     lines.push(line);
   }
 
-  for (const [type, inline] of byKey(set.inline)) {
+  for (const [type, inline] of byKey(withKeyFragments(set, options))) {
     if (isEmpty(inline)) continue;
     // An inline fragment inherits the key fields its enclosing set selects; at an
     // operation's root there are none to add. `__typename` too, as urql adds it to every
@@ -108,6 +153,7 @@ function printSelections(set: SelectionSet, indent: string, options: SetOptions)
     const inner = printSelections(inline, indent + '  ', {
       typename: true,
       include: options.include,
+      inline: true,
       keys: options.keys && keys,
       print: options.print,
     });

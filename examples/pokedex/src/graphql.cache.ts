@@ -10,7 +10,7 @@
 declare const process: { env: { NODE_ENV?: string } };
 
 /**
- * The object types with none of the key fields and no `id` or `_id`: Graphcache finds no key for them and
+ * The object types with no key and no `id` or `_id`: Graphcache finds no key for them and
  * keeps each inside its parent by itself. `() => null` only stops its warning, which development builds print:
  * production builds leave the list out.
  */

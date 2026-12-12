@@ -63,7 +63,7 @@ describe('graphql.cache.ts', () => {
       declare const process: { env: { NODE_ENV?: string } };
 
       /**
-       * The object types with none of the key fields and no \`id\` or \`_id\`: Graphcache finds no key for them and
+       * The object types with no key and no \`id\` or \`_id\`: Graphcache finds no key for them and
        * keeps each inside its parent by itself. \`() => null\` only stops its warning, which development builds print:
        * production builds leave the list out.
        */
@@ -125,6 +125,38 @@ describe('graphql.cache.ts', () => {
     };
     expect(await keysIn('development')).toEqual(['Payload', 'Plain', 'Underscore']);
     expect(await keysIn('production')).toEqual(['Plain', 'Underscore']);
+  });
+
+  it("follows the config's keys in both lists: a type given key fields has a key, one set to null with an id stays in production builds", async () => {
+    const model = SchemaModel.fromSDL(`
+      type Query { a: Repo b: Reaction c: Money d: Plain }
+      type Repo { id: ID! nameWithOwner: String! }
+      type Reaction { id: ID! content: String }
+      type Money { amount: Int }
+      type Plain { slug: String }
+    `);
+    const keys = { Repo: ['nameWithOwner'], Reaction: null, Money: null };
+    const code = generateGraphcacheModule(model, { keyFields: ['id'], keys, schema: false });
+    const keysIn = async (environment: string) => {
+      const before = process.env.NODE_ENV;
+      process.env.NODE_ENV = environment;
+      try {
+        return (await load(`${code}\n// ${environment}\n`)).keys!;
+      } finally {
+        process.env.NODE_ENV = before;
+      }
+    };
+    const development = await keysIn('development');
+    // Repo: its own key, not keyless. Reaction: set to null, and Graphcache would key it by its id.
+    expect(Object.keys(development).sort()).toEqual(['Money', 'Plain', 'Reaction', 'Repo']);
+    expect(development.Repo!({ id: '1', nameWithOwner: 'a/b' })).toBe('a/b');
+    expect(development.Reaction!({ id: '1' })).toBe(null);
+    expect(Object.keys(await keysIn('production')).sort()).toEqual(['Reaction', 'Repo']);
+    // With keyFields false only the types keys names, sorted into the same two lists.
+    const named = generateGraphcacheModule(model, { keyFields: [], keys, schema: false });
+    expect(named).toMatch(/const keyless = \[\n {2}'Reaction',\n\];/);
+    expect(named).toMatch(/const unkeyed = process\.env\.NODE_ENV !== 'production' \? \[\n {2}'Money',\n\] : \[\];/);
+    expect(named).not.toContain("'Plain'");
   });
 
   it('keys a type by the key fields nogql uses: one other field, several, _id', async () => {
