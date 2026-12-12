@@ -325,6 +325,12 @@ export interface Insert {
    */
   value: object;
   /**
+   * Into a connection whose edges have fields of their own (GitHub's `StargazerEdge.starredAt`):
+   * those fields, `{ starredAt: new Date().toISOString() }`, every one a page reads on the
+   * list's edges. The edge's `node` is `value`, its `cursor` its neighbour's.
+   */
+  edge?: Record<string, unknown>;
+  /**
    * `start` (the default) or `end` of the list. A feed shows it only where its end is loaded:
    * `end` on a feed with more pages to load shows nothing until they are; on a `{ previous }`
    * feed `end` shows at once (the end of the page it opened with) and `start` once nothing
@@ -351,7 +357,7 @@ export interface SubscriptionOptions<Typename extends string = string> {
    * one of the list's type in a payload; the compiler makes the subscription select what the
    * list's rows read.
    */
-  insert?: Omit<Insert, 'value'>;
+  insert?: Omit<Insert, 'value' | 'edge'>;
   /**
    * Each event takes an object out of every list on screen (`true`: the event's object, or
    * the keyed one of its payload), the object of this type the event's ID names (`'Reply'`),

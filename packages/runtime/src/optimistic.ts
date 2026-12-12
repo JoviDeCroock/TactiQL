@@ -180,6 +180,8 @@ interface Inserted {
   readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
   /** The connection's edge typename, when the list is a connection's `edges`. */
   readonly edge: string | undefined;
+  /** `insert.edge`: the edge's own fields (`{ starredAt }`), which the server's edge has beside its node and cursor. */
+  readonly edgeFields?: Record<string, unknown> | undefined;
   /** The list's item type, which the value is unless it says otherwise. */
   readonly type: string;
   readonly value: Record<string, unknown>;
@@ -1432,7 +1434,19 @@ function apply(
         if (name === '__typename') edge[name] = inserted.edge;
         else if (name === 'cursor') edge[name] = cursorBeside(list, inserted.at, connection);
         else if (name === 'node') edge[name] = item;
-        else {
+        // A field of the edge's own (`starredAt`): what insert.edge gives for it, built to the query's shape where it is an object.
+        else if (inserted.edgeFields && valueAt(inserted.edgeFields, name) !== undefined) {
+          const given = valueAt(inserted.edgeFields, name);
+          const template = form[name];
+          edge[name] = isObject(given) && isObject(template)
+            ? build(given, template, at(path, name), typeof given.__typename === 'string' ? given.__typename : String(template.__typename ?? ''), shapes?.[at(path, name)])
+            : given;
+          if (edge[name] === undefined) {
+            missing ??= name;
+            item = undefined;
+            break;
+          }
+        } else {
           missing ??= name;
           item = undefined;
           break;
@@ -2764,7 +2778,7 @@ export interface Request {
   readonly patch?: unknown;
   readonly remove?: unknown;
   /** `existing: true`: the compiler found the value is query data, an object the server has already (see `Inserted.existing`). */
-  readonly insert?: { readonly into?: unknown; readonly value?: unknown; readonly at?: 'start' | 'end'; readonly existing?: unknown } | undefined;
+  readonly insert?: { readonly into?: unknown; readonly value?: unknown; readonly at?: 'start' | 'end'; readonly existing?: unknown; readonly edge?: unknown } | undefined;
   readonly refetch?: false | readonly string[] | undefined;
   /** A subscription event's insert or remove: the server's word, asked nothing (see `event`). */
   readonly event?: true | undefined;
@@ -3023,6 +3037,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         origin: shows && originOf(shows),
         owner: shows?.given?.owner,
         edge: typeof into.edge === 'string' ? into.edge : undefined,
+        ...(isObject(insert!.edge) ? { edgeFields: insert!.edge } : {}),
         type: into.type,
         value,
         entity: found.key,

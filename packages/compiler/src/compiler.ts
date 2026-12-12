@@ -540,6 +540,8 @@ interface Source {
 interface ConnectionReads {
   readonly counted: { readonly what: string; readonly reader: Source }[];
   readonly edge: { readonly what: string; readonly reader: Source }[];
+  /** The list's edge type, where it is a connection with edges. */
+  edgeType?: string | undefined;
 }
 
 /** The objects of a result, with those the options of the call name (`remove`, `insert`, typed patches) added. */
@@ -1093,6 +1095,7 @@ export class Compiler implements AnalysisHost {
           if (!['edges', 'nodes', 'pageInfo'].includes(field.name) && !field.name.startsWith('__')) connection.counted.push({ what: `${listType}.${field.name}`, reader: field.readers[0]! });
         }
         const edge = edges && getNamedType(edges.type).name;
+        connection.edgeType = edge;
         for (const field of edgeFields) {
           if (field.name === 'cursor') connection.counted.push({ what: `${edge}.cursor`, reader: field.readers[0]! });
           else if (field.name !== 'node' && !field.name.startsWith('__')) connection.edge.push({ what: `${edge}.${field.name}`, reader: field.readers[0]! });
@@ -1227,15 +1230,31 @@ export class Compiler implements AnalysisHost {
       const first = connection.counted[0];
       if (first) counted.set(check, { what: first.what, reader: describe(first.reader).text });
       if (check.removes) continue;
-      // An edge is the server's: insert writes its node, and has nothing for the edge's own fields.
-      const edge = connection.edge[0];
+      // `insert.edge` into a list with no edges: nothing to give the fields to.
+      if (check.edge && !connection.edgeType && check.at) {
+        diagnostics.push(analysis.diagnostic('error', codes.insertValue, check.at.start, check.at.end,
+          `${check.where} gives insert.edge (${check.edge.text}), but ${check.into} is no connection with edges: its items are the objects themselves. ` +
+          'Leave edge out.', { recipe: 'edge' }));
+        continue;
+      }
+      // An edge's own fields: insert.edge gives them (`edge: { starredAt }`), or the row cannot show until the server answers.
+      const ungiven = connection.edge.filter((each) => !check.edge?.fields.includes(each.what.split('.')[1]!));
+      const edge = ungiven[0];
       if (edge && check.at) {
         const reader = describe(edge.reader);
+        const field = edge.what.split('.')[1]!;
+        const names = [...new Set(ungiven.map((each) => each.what.split('.')[1]!))];
+        const example = names.map((name) => `${name}: …`).join(', ');
         const diagnostic = analysis.diagnostic('error', codes.insertValue, check.at.start, check.at.end,
-          `${reader.text} reads "${edge.what.split('.')[1]}" on each edge of ${check.into}, which the insert of ${check.where} has no value for: ` +
-          `it writes the edge's node, and the rest of an edge (${edge.what}) is the server's. The row cannot show until the server answers. ` +
-          `Leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.`, { recipe: 'edge' });
-        diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${edge.what.split('.')[1]} is read here`)];
+          `${reader.text} reads "${field}" on each edge of ${check.into}, ` +
+          (check.edge
+            ? `which insert.edge of ${check.where} (${check.edge.text}) does not give: the row cannot show until the server answers. ` +
+              `Add ${names.map((name) => `"${name}"`).join(', ')} to edge (edge: { ${[...check.edge.fields.map((name) => `${name}: …`), example].join(', ')} }).`
+            : `which the insert of ${check.where} has no value for: it writes the edge's node, and the rest of an edge (${edge.what}) is not in the value. ` +
+              `The row cannot show until the server answers. Give the edge's fields with the insert (insert: { into, value, edge: { ${example} } }), ` +
+              'or leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.'),
+          { recipe: 'edge' });
+        diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field} is read here`)];
         diagnostics.push(diagnostic);
         continue;
       }
@@ -3634,6 +3653,26 @@ export class Compiler implements AnalysisHost {
           ': the list is asked again once the mutation succeeds, whatever refetch says. Leave refetch: false out (it asks the same), ' +
           `or read ${what} where no list ${check.removes ? 'a remove takes from' : 'an insert goes into'} shows it.`,
           { recipe: 'leave-refetch' }));
+      }
+    }
+    // A subscription's events change a list whose count or cursors a page reads beside the rows: an event asks nothing, so
+    // the page shows the count from before them, unless its refetch asks the page's query on each event (NOGQL1364).
+    if (operation.operation === 'subscription' && inserted?.counted.size && !result.problems.length) {
+      const refetch = operation.eventRefetch;
+      const analysis = this.analysisOf(operation.file);
+      for (const [check, read] of inserted.counted) {
+        if (!check.at || !analysis) continue;
+        // `refetch: ['Label']` naming the rows' type or the object that holds the list asks the queries that hold it, on each event.
+        if (refetch?.kind === 'unknown' || (refetch?.kind === 'types' && [check.type, ...check.parents, ...(check.removes ?? [])].some((type) => refetch.types.includes(type)))) continue;
+        const what = read.what.split('.')[1]!;
+        const verb = check.removes ? 'takes each event\'s object out of' : 'puts each event\'s object into';
+        diagnostics.push(analysis.diagnostic('warning', codes.eventCounted, check.at.start, check.at.end,
+          `${check.where} ${verb} ${check.into}, but ${read.reader} reads ${read.what} beside its rows, which each event changes and the client ` +
+          'cannot write: an event asks nothing again, so the page shows ' +
+          (what === 'cursor' ? 'the neighbour\'s cursor for an inserted edge' : `the ${what} from before the events`) +
+          ' until the list is next asked (a refetch, a poll, new variables). ' +
+          `Refetch the list on each event (refetch: ['${check.type}']), or read ${what} where no list the events change shows it.`,
+          { recipe: 'refetch-each-event' }));
       }
     }
     // The lists' readers it compared with were found among every query of the project: any

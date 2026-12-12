@@ -5243,6 +5243,8 @@ export class ModuleAnalysis {
       const host = this.optimisticHost();
       const read = options ? readOptions(host, options, `${field.name}()`) : {};
       if (read.insert || read.remove) {
+        const refetch = refetchOption(host, options);
+        if (refetch.kind !== 'none') operation.eventRefetch = refetch;
         const entities: NonNullable<OperationIR['entities']> = {};
         const { removed, fromFeed, feeds } = listOptions(this.listOptionsHost(host, operation), field, { insert: read.insert, remove: read.remove }, entities, true);
         if (removed.length) operation.removeCall = removed;

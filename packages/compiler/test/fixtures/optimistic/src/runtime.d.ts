@@ -84,6 +84,7 @@ declare module '@nogql/runtime/react' {
     insert?: {
       into: ListRead | FeedRead;
       value: object;
+      edge?: Record<string, unknown>;
       at?: 'start' | 'end';
     };
   }

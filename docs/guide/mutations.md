@@ -591,8 +591,12 @@ export function IssueLabels({ number }: { number: number }) {
   it and it is set, else the empty string. Where a page reads the count or the cursors
   beside the rows, the list is asked again once the mutation succeeds, whatever `refetch`
   says (with `refetch: false`, NOGQL1363 says so). An edge field other than `node` and
-  `cursor` (GitHub's `StargazerEdge.starredAt`) has no value in an insert: it is refused
-  (NOGQL1129); leave `insert` out and the list is asked again.
+  `cursor` (GitHub's `StargazerEdge.starredAt`) is given with the insert:
+  `insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer, edge: { starredAt: new Date().toISOString() } }`.
+  `edge` is an object literal with every field of the edge's own that a page reads on the
+  list's edges (one it lacks is NOGQL1129, naming it and where it is read); `node` is the
+  value and `cursor` the neighbour's, so neither goes in it. Without `edge`, such a field is
+  refused (NOGQL1129): give it, or leave `insert` out and the list is asked again.
 - A feed inserts at the start of its first page, and at the end of its last page only once
   every page of the list is loaded: while `hasMore` is true, `at: 'end'` shows nothing, and
   the item appears when its page loads. That is judged on the feed the mutation named, or
@@ -651,6 +655,14 @@ export function LiveComments({ todo }: { todo: Todo }) {
   of a comment this page posted itself shows once once the mutation's result is in (an event
   that comes before that result shows beside the posted row until then), and an event of a
   row on screen patches it where it is.
+- An event writes the row and nothing else of the list: into a connection's `nodes` the object,
+  into its `edges` an edge with it as its node (and the cursor of its neighbour). The
+  connection's `totalCount` (any field of its own but its lists), its `pageInfo` and the edge's
+  own fields stay as the server last gave them, and an event asks nothing, so a page that shows
+  the count beside the rows shows the count from before the events until the list is next
+  asked. That is NOGQL1364, a warning that names the field: refetch the list on each event
+  (`refetch: ['Label']`, the type of its rows), or read the count where no list the events
+  change shows it.
 - An event at the end of a list its `first` bounds that shows all of it is not shown (the
   server's list would not have it either), and development says so once: a list that grows
   as events come is a [`{ previous }` feed](pagination.md#a-list-read-from-its-end--previous-),

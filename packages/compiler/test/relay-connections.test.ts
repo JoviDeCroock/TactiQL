@@ -124,12 +124,50 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     ]);
   });
 
+  it('puts each event into the list, takes each out of that list alone, and warns where a page reads the count beside the rows (NOGQL1364)', () => {
+    const live = transform('LabelsLive');
+    expect(live.diagnostics).toEqual([]);
+    const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
+    expect(live.code).toContain(`{ insert: { into: ${list}, at: 'end' } }`);
+    expect(live.code).toContain(`{ remove: { from: ${list} } }`);
+    const removes = live.operations.find((operation) => operation.name === 'LabelsLive_IssueLabelsLive_labelRemovedSubscription') as LinkedOperation;
+    expect(removes.removesFromLists).toEqual([{ list: 'Issue.labels', type: 'Label' }]);
+    // The count stays the one from before the events: named, with the two ways out; refetch: ['Label'] asks it on each event.
+    expect(found('LabelsLiveCounted')).toEqual(['NOGQL1364[refetch-each-event] warning 14', 'NOGQL1364[refetch-each-event] warning 15']);
+    expect(transform('LabelsLiveCounted').diagnostics[0]!.message).toBe(
+      "labelAdded() puts each event's object into issue.labels({ first: 20 })?.nodes, but LabelsLiveCounted_CountedLabels_issue (LabelsLiveCounted.tsx:19) " +
+        'reads LabelConnection.totalCount beside its rows, which each event changes and the client cannot write: an event asks nothing again, so the page ' +
+        'shows the totalCount from before the events until the list is next asked (a refetch, a poll, new variables). Refetch the list on each event ' +
+        "(refetch: ['Label']), or read totalCount where no list the events change shows it.",
+    );
+  });
+
   it('refuses an insert into the edges of a connection whose edges have a field of their own, and says what works', () => {
     expect(found('Stargazers')).toEqual(['NOGQL1129[edge] error 14']);
     expect(transform('Stargazers').diagnostics[0]!.message).toBe(
       'StargazersQuery (Stargazers.tsx:13) reads "starredAt" on each edge of repository.stargazers({ first: 5 }).edges, which the insert of addStar() has no value for: ' +
-        "it writes the edge's node, and the rest of an edge (StargazerEdge.starredAt) is the server's. The row cannot show until the server answers. " +
-        'Leave insert out: the list is asked again once the mutation succeeds, and shows the row with its edge as the server has it.',
+        "it writes the edge's node, and the rest of an edge (StargazerEdge.starredAt) is not in the value. The row cannot show until the server answers. " +
+        "Give the edge's fields with the insert (insert: { into, value, edge: { starredAt: … } }), or leave insert out: the list is asked again once the " +
+        'mutation succeeds, and shows the row with its edge as the server has it.',
+    );
+  });
+
+  it('takes the fields of an edge\'s own from insert.edge, checked against those the list\'s edges are read with', () => {
+    const { diagnostics, code } = transform('StargazersEdge');
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain("value: viewer, existing: true, edge: { starredAt: '2026-12-12T09:00:00Z' } }");
+    // By line: the edge left without a field is found once the project is linked, after the others.
+    const errors = [...transform('StargazersEdgeErrors').diagnostics].sort((a, b) => a.line - b.line);
+    expect(errors.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
+      'NOGQL1129[edge] 13', 'NOGQL1129[edge] 14', 'NOGQL1129[literal] 15',
+    ]);
+    expect(errors[0]!.message).toBe(
+      'StargazersQuery (Stargazers.tsx:13) reads "starredAt" on each edge of repository.stargazers({ first: 5 }).edges, which insert.edge of addStar() ({}) ' +
+        'does not give: the row cannot show until the server answers. Add "starredAt" to edge (edge: { starredAt: … }).',
+    );
+    expect(errors[1]!.message).toBe(
+      'insert.edge of addStar() gives "cursor", which the edge has already: its node is the value, and its cursor is its neighbour\'s until the server ' +
+        "answers. Leave them out of edge: it gives the fields of the edge's own (starredAt).",
     );
   });
 

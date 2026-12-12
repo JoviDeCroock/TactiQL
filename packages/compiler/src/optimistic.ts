@@ -1513,11 +1513,39 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
   if (event && check) host.insertCheck(check);
   if (!value) return;
   const written = insertValue(host, value, element, where, entities);
+  // `edge`: the fields of the edge's own, as an object literal; its node is the value and its cursor the neighbour's.
+  const edgeNode = propertyOf(host, node, 'edge');
+  let edge: InsertCheck['edge'];
+  if (edgeNode) {
+    const literal = host.skipOuter(edgeNode);
+    const fields: string[] = [];
+    let ok = literal.kind === k.ObjectLiteralExpression;
+    for (const property of ok ? (literal as Ast.ObjectLiteralExpression).properties : []) {
+      const field = property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment
+        ? host.nameOfProperty((property as Ast.PropertyAssignment).name) : undefined;
+      if (field === undefined) ok = false;
+      else fields.push(field);
+    }
+    const own = fields.filter((field) => field === 'node' || field === 'cursor');
+    if (!ok) {
+      host.report(codes.insertValue, edgeNode,
+        `Write insert.edge of ${where} as an object literal of the edge's fields, like { starredAt: new Date().toISOString() }, not "${host.text(edgeNode)}": ` +
+        'the compiler checks it has every field the list\'s edges are read with.', 'literal');
+      return;
+    }
+    if (own.length) {
+      host.report(codes.insertValue, edgeNode,
+        `insert.edge of ${where} gives ${own.map((field) => `"${field}"`).join(' and ')}, which the edge has already: its node is the value, and its cursor ` +
+        'is its neighbour\'s until the server answers. Leave them out of edge: it gives the fields of the edge\'s own (starredAt).', 'edge');
+      return;
+    }
+    edge = { fields, text: host.text(edgeNode) };
+  }
   // Query data in every arm: the server's object already, which no result has to replace (see `InsertCheck.existing`).
   const existing = !!written?.length && written.every((each) => each.whole);
   if (existing) host.edit(value.end, value.end, ', existing: true');
   // Reported where it is wrong: what it writes is checked against the list only once it is right.
-  if (written && check) host.insertCheck(Object.assign(check, { values: written }, existing ? { existing: true as const } : {}));
+  if (written && check) host.insertCheck(Object.assign(check, { values: written }, existing ? { existing: true as const } : {}, edge ? { edge } : {}));
 }
 
 /** What `readList` found: the type of the list's items, and the list to check the value against (none where it is reported). */
