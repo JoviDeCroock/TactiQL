@@ -27043,6 +27043,8 @@ export class ModuleAnalysis {
       if (overridden.has(name)) continue;
       const slot = entry?.slots.find((candidate) => candidate.index === input.index && candidate.path.length === 1 && candidate.path[0] === name);
       const want = !slot && wanted ? this.facts.propertyType(wanted, name) : undefined;
+      // Nothing asked of a property neither a slot nor the parameter takes, unless a package's code is handed it.
+      if (!slot && !want && !fromPackage) continue;
       const type = this.facts.propertyType(given, name);
       const carried = type ? this.facts.carried(type) : [];
       // Schema data handed to code out of sight (a library's component or function), whatever type the checker gives the
