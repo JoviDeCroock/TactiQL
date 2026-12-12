@@ -216,8 +216,6 @@ export interface AnalysisHost {
   readonly facts: TypeFacts;
   /** Canonical path key of the generated schema module. */
   readonly generatedPath: string;
-  /** The generated schema module's file name, as the config names it (`generatedPath` may be lowercased). */
-  readonly generatedFile: string;
   /** Fragment entry of a function declared anywhere in the project. */
   entryFor(fn: FnNode): Entry | undefined;
   /** What a function declared anywhere in the project returns, computed in its own module. */
@@ -1145,8 +1143,6 @@ const SIGNAL_PATH = /\/@preact\/signals(?:-core|-react)?\//;
 
 /** Where `mock()` for tests comes from (see `isMock`). */
 const MOCK_MODULE = /^@nogql\/runtime\/testing$/;
-/** The entries of the generated module that start or define operations: a module that imports one is compiled by them. */
-const OPERATION_ENTRIES: ReadonlySet<string> = new Set([START_QUERY, START_PAGES, START_MUTATION, START_SUBSCRIPTION, DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
 const MOCK_PATH = /\/(?:@nogql\/runtime|packages\/runtime)\/(?:dist|src)\/testing\.(?:d\.)?ts$/;
 
 /** `why` of a value whose error was reported where it comes from; reads stay quiet. */
@@ -28827,7 +28823,6 @@ export class ModuleAnalysis {
     const flows = collected.flows.filter((node) => node.kind !== this.kind.ObjectLiteralExpression &&
       node.kind !== this.kind.ArrayLiteralExpression && !this.isFunctionLiteral(node) && !this.primitiveOnly(node));
     this.prefetchLocations(collected, flows);
-    this.checkGeneratedImports();
     this.checkExecutorUses(accesses, bindings);
     this.checkApiMethods(accesses, bindings);
 
@@ -29516,65 +29511,6 @@ export class ModuleAnalysis {
     let path = relative(dirname(this.file), file).split('\\').join('/');
     if (!withExtension) path = path.replace(/\.(?:d\.)?[cm]?[jt]sx?$/, '');
     return path.startsWith('.') ? path : `./${path}`;
-  }
-
-  /**
-   * NOGQL1353: the entries this module imports (`startQuery`, `startPages`, ...) are the
-   * generated module's only if their import resolves to it, and they are typed only if its
-   * own type imports from `@nogql/runtime` resolve (the checker's TS2307 in the generated
-   * module, which `nogql check` does not show). Otherwise a call of one compiles no
-   * query, or what it returns is typed any and the reads of it are not followed: either way
-   * fields the code reads would be missing at run time, with nothing said.
-   */
-  private checkGeneratedImports(): void {
-    const k = this.kind;
-    for (const statement of this.sourceFile.statements) {
-      if (statement.kind !== k.ImportDeclaration) continue;
-      const declaration = statement as Ast.ImportDeclaration;
-      const clause = declaration.importClause;
-      if (!clause || clause.phaseModifier !== undefined || clause.namedBindings?.kind !== k.NamedImports || declaration.moduleSpecifier.kind !== k.StringLiteral) continue;
-      const names = (clause.namedBindings as Ast.NamedImports).elements
-        .filter((element) => !element.isTypeOnly)
-        .map((element) => this.nameOfProperty(element.propertyName ?? element.name));
-      const entry = [...OPERATION_ENTRIES].find((name) => names.includes(name));
-      if (entry === undefined) continue;
-      const specifier = declaration.moduleSpecifier as Ast.StringLiteral;
-      const module = this.symbolAt(specifier);
-      if (!module) {
-        const generated = this.relativeSpecifier(this.host.generatedFile);
-        this.report('error', codes.unresolvedRuntime, specifier,
-          `"${specifier.text}" does not resolve, so the compiler cannot tell that ${entry}() is the one nogql generates, and compiles no ` +
-          `query from this module. Import it from the generated schema module, "${generated}" from here (run nogql codegen if it is not ` +
-          `written yet), or map "${specifier.text}" to it in tsconfig.json's paths.`, { recipe: 'import-generated' });
-        continue;
-      }
-      if (!module.declarations.some((handle) => handle.path === this.host.generatedPath)) continue;
-      const runtime = this.unresolvedRuntime(module.declarations.find((handle) => handle.path === this.host.generatedPath)!);
-      if (runtime === undefined) continue;
-      this.report('error', codes.unresolvedRuntime, specifier,
-        `${entry}() comes from "${specifier.text}", the generated schema module, which imports its types from "${runtime}", and that ` +
-        `does not resolve from there: what ${entry}() returns is then typed any, so the compiler cannot follow what this module reads ` +
-        'of it, and those fields would be missing from its queries at run time. Install @nogql/runtime where the generated module can ' +
-        `resolve it (the version of nogql), or map "${runtime}" to it in tsconfig.json's paths.`, { recipe: 'install-runtime' });
-    }
-  }
-
-  /**
-   * The first type import of the generated module that does not resolve. (One that resolves
-   * to a module without the runtime's exports, `declare module` with no body too, is an error
-   * when the compiler starts: `Compiler.checkRuntime`.)
-   */
-  private unresolvedRuntime(generated: Sync.Symbol['declarations'][number]): string | undefined {
-    const k = this.kind;
-    const file = generated.resolve();
-    if (file?.kind !== k.SourceFile) return undefined;
-    for (const statement of (file as unknown as Ast.SourceFile).statements) {
-      if (statement.kind !== k.ImportDeclaration) continue;
-      const declaration = statement as Ast.ImportDeclaration;
-      if (declaration.importClause?.phaseModifier !== k.TypeKeyword || declaration.moduleSpecifier.kind !== k.StringLiteral) continue;
-      if (!this.symbolAt(declaration.moduleSpecifier)) return (declaration.moduleSpecifier as Ast.StringLiteral).text;
-    }
-    return undefined;
   }
 
   /**
