@@ -164,10 +164,24 @@ TACTIQL1013 at that value, naming the member that holds it. Another module's lis
 hold functions that take the data is also TACTIQL1055 (`registryHandedOut`): the keys in it are
 followed, the functions are not.
 
-A function in such a value, at a position its declared type calls with `T` (`accessorFn: (row:
-TData) => TValue`), reads the data's items: each path it reads of its parameter is selected, and a
-use of the parameter whole (handed on, a key computed) is TACTIQL1001 with plain rows. A function
-handed to the call itself is a callback, followed as any. A string where the declared type takes
+A function in such a value whose parameter holds the data's items, as `T` itself (`accessorFn: (row:
+TData) => TValue`) or inside the library's own types (`cell: (info) => info.row.original.text`, a
+comparator's `(a, b) => a.original.done`, a header's `ctx.table.getRowModel().rows`), reads the
+data's items. Its parameters, and those of the functions written in it, are followed by their
+types: through the library's members, methods and lists to an item, and from there each path of
+fields is selected. A const of the function that keeps a value on the way (`const { row } =
+info`) is followed the same way, and so is a function declaration of the module named in the value
+(`cell: renderText`). An item, or a value that holds one, that goes anywhere else
+(handed on, kept whole, returned, read by a computed key, a method of a list of objects) is
+TACTIQL1001 with plain rows, once where something else says it already (TACTIQL1007). A function under
+a key the type maps over `T` (`filterFn` in TanStack Table 9's column definitions, which are
+intersections of each feature's types) is followed all the same. Each call the value is handed to
+reads it for its own data: two tables of one const of columns select for both. A function handed
+to the call itself is a callback, followed as any; items it returns are rows again
+(`getSubRows`), TACTIQL1001. Fixtures: `soundness/src/soundness/libraryCallbackReach.tsx`,
+`libraryCallbackReachErrors.tsx`, and the real TanStack Table 8 and 9 forms in
+`libraries/src/libraries/` (compiled by `test/libraries.test.ts` against the packages'
+declarations and React's). A string where the declared type takes
 any `string` (lodash's `map(todos, 'author.name')`) names a field path when its first segment is a
 field of the data. Columns the code makes beside the data (literals, functions, a const of this
 module, `useMemo` of them, a library call given none of the project's functions: `helper.accessor

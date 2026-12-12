@@ -1385,7 +1385,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9:29 TACTIQL1001 plain-rows']);
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
     expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author.name }))');
-    expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:46');
+    expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:51');
     // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
     // was a TACTIQL1013 for each column when the key walk met the table, before it opened the helper's call.
     expect(compile('tableColumns.tsx').operations[0]!.document.replace(/\s+/g, ' ')).toContain('{ __typename text }');
@@ -3208,8 +3208,27 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // A column's function that hands the row on whole: TACTIQL1001 at the row, with plain rows.
     expect(errors('libraryColumnsMadeErrors.tsx')).toEqual(['8:85 TACTIQL1001']);
     const handedOn = compile('libraryColumnsMadeErrors.tsx').diagnostics[0]!;
-    expect(handedOn.message).toContain('"todo" is an item of "todos" that "useReactTable" calls');
+    expect(handedOn.message).toContain('"todo" is an item of "[...todos]" that "useReactTable" calls');
     expect(handedOn.recipe).toBe('plain-rows');
+  });
+
+  it('selects what callbacks of a library read of a row they reach through its types, or says where it goes (TanStack cell, Dec 12)', () => {
+    // Was (stack/twentyeight40, on TanStack Table 8 and 9): `cell: (info) => info.row.original.text`, a row taken apart in
+    // the parameter, a comparator's rows and the rows of a list in the context selected nothing and said nothing: a read
+    // was a path from the parameter (`row.original.text`), whose first name is no field. A second table of the same
+    // columns selected nothing either: a function was read for the first call it was handed to; and a function declaration
+    // named in a column was not opened.
+    const docs = documents('libraryCallbackReach.tsx');
+    const fields = (name: string) => new Set(docs[`libraryCallbackReach_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
+    expect(Object.fromEntries(exported('libraryCallbackReach.tsx').map((name) => [name, [...fields(name)].sort()]))).toEqual({
+      Rendered: ['text'], Destructured: ['done'], RenderedAgain: ['text'], Compared: ['text'], Inline: ['author', 'name'], Named: ['done'],
+      Valued: ['done', 'text'],
+    });
+    // A row handed to a function without a body (TACTIQL1007, said once), the item kept and returned, and items given back
+    // to the library as rows (TACTIQL1001).
+    expect(errors('libraryCallbackReachErrors.tsx')).toEqual(['7:64 TACTIQL1007', '15:92 TACTIQL1001', '25:69 TACTIQL1001']);
+    expect(compile('libraryCallbackReachErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === 25)!.message)
+      .toContain('"todo.author?.todos" holds data of the items of "todos" that "useGrid" calls "(todo) => todo.author?.todos" with');
   });
 
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {

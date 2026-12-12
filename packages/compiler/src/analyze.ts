@@ -27291,6 +27291,9 @@ export class ModuleAnalysis {
           if (mapped || (!declaredType.length && type.some((each) => this.keyPosition(each, tied, 0)))) {
             addName([...path, name].join('.'));
             if (this.skipOuter(initializer).kind === k.ObjectLiteralExpression) walk(initializer, [], false, true, [...path, name], depth + 1);
+            // A function there (`filterFn: (row) => row.original.done` where the definition's type is made of mapped feature
+            // types, TanStack Table 9) is called with the rows all the same: followed as any other.
+            else if (this.isFunctionLiteral(this.skipOuter(initializer))) walk(initializer, [], false, false, path, depth + 1);
             continue;
           }
           walk(initializer, declaredType, false, false, path, depth + 1);
@@ -27311,13 +27314,22 @@ export class ModuleAnalysis {
           walk(initializer, type, keyed, mapped, path, depth + 1);
           return;
         }
+        // A function of this module named there whose parameters reach the items through the library's types (`cell:
+        // renderText`, `renderText(info: CellContext<Todo>)`): followed as one written in place. One that takes an item
+        // itself is a function handed with the data, which the analysis follows (or refuses) where it is handed.
+        if (depth > 0 && declaration?.kind === k.FunctionDeclaration && declaration.getSourceFile().fileName === this.file && (declaration as FnNode).body &&
+          (declaration as FnNode).parameters.every((parameter) => !this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length)) {
+          untied(declaration as FnNode, type);
+          return;
+        }
       }
       const memo = value.kind === k.CallExpression ? this.memoValue(value as Ast.CallExpression) : undefined;
       if (memo) {
         walk(memo, type, keyed, mapped, path, depth + 1);
         return;
       }
-      if (value.kind === k.CallExpression && this.libraryColumn(value as Ast.CallExpression, (argument) => walk(argument, [], true, false, path, depth + 1))) return;
+      if (value.kind === k.CallExpression && this.libraryColumn(value as Ast.CallExpression, (argument) => walk(argument, [], true, false, path, depth + 1),
+        (argument) => walk(argument, [], false, false, path, depth + 1))) return;
       // A string at a name position known only when the program runs (`map(todos, column)`, `column: string`): TACTIQL1013,
       // as at a key position; a union of string literals names each that is a field.
       if (named && !key) {
@@ -27336,42 +27348,114 @@ export class ModuleAnalysis {
       typed(this.typeAt(value), type, key, path, value, [], 0);
     };
     /**
-     * A function at a position the declared type has it called with the data's items (`accessorFn: (row: TData) => ...`
-     * of a column in `useReactTable({ data, columns })`), the call that has the data: what it reads of the parameter is
-     * the data's, a path of fields each (`row.author?.name`). Any other use of the parameter (handed on whole, a key
-     * computed) is not followed from here: TACTIQL1001, with plain rows.
+     * A function the same call hands the data's items to, directly or inside the library's own types (`accessorFn: (row:
+     * TData) => ...`, a column's `cell: (info) => info.row.original.text`, a comparator's `(a, b) => a.original.done`): what
+     * it reads of an item is the data's, a path of fields each. A parameter is followed by its type, through the library's
+     * members, methods and lists (`info.row.original`, `info.cell.getContext().row`, `info.rows[0].original`), into the
+     * consts the function keeps it in and the functions written inside it. Where an item, or a value that holds one, goes
+     * anywhere else (handed on, kept whole, read by a computed key, a method of a list of objects), it is not followed
+     * from here: TACTIQL1001, with plain rows. Every read of an item either selects a field or is said.
      */
     const untied = (fn: FnNode, declaredTypes: readonly Sync.Type[]): void => {
-      const takesData = declaredTypes.some((declaredType) => this.facts.callSignaturesOf(this.withoutNullish(declaredType)).some((signature) =>
-        signature.parameters.some((_, index) => [...tied].some((parameter) => this.typeMentions(this.facts.parameterType(signature, index), parameter, 0)))));
+      const typeOf = (at: Ast.Node) => this.withoutNullish(this.typeAt(at));
+      const isItem = (at: Ast.Node) => this.facts.direct(typeOf(at)).some((typename) => typenames.includes(typename));
+      // A library's type made of the interfaces of its features (`Row_Core<TFeatures, TData> & Row_RowSorting<...>`, TanStack
+      // Table 9): what each holds.
+      const heldIn = (type: Sync.Type): readonly string[] => type.flags & this.host.backend.sync.TypeFlags.Intersection
+        ? [...new Set((type as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.heldTypenames(member)))]
+        : this.heldTypenames(type);
+      const holdsData = (at: Ast.Node) => heldIn(typeOf(at)).length > 0;
+      const takesData = fn.parameters.some((parameter) => heldIn(typeOf(parameter.name)).some((typename) => typenames.includes(typename))) ||
+        declaredTypes.some((declaredType) => this.facts.callSignaturesOf(this.withoutNullish(declaredType)).some((signature) =>
+          signature.parameters.some((_, index) => [...tied].some((parameter) => this.typeMentions(this.facts.parameterType(signature, index), parameter, 0)))));
       // A callback the analysis follows already (given what is passed beside the list that holds it), or says it cannot.
-      if (!takesData || this.reportedKeys.has(keyOf(fn)) || this.callbackOf(fn)) return;
-      this.reportedKeys.add(keyOf(fn));
+      // Once for each call it is handed to: a const of columns two tables share is read for the rows of each.
+      const once = `untied:${keyOf(node)}:${keyOf(fn)}`;
+      if (!takesData || this.reportedKeys.has(once)) return;
+      this.reportedKeys.add(once);
       const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
-      for (const parameter of fn.parameters) {
-        if (parameter.name.kind !== k.Identifier || !this.carriedAt(parameter).length) continue;
-        for (const use of this.usesOf(parameter.name as Ast.Identifier)) {
-          const read: string[] = [];
-          let at: Ast.Node = use;
-          for (;;) {
-            let outer = at.parent;
-            while (outer && (outer.kind === k.NonNullExpression || outer.kind === k.ParenthesizedExpression)) outer = outer.parent;
-            if (outer?.kind !== k.PropertyAccessExpression || !same(this.skipOuter((outer as Ast.PropertyAccessExpression).expression), this.skipOuter(at))) break;
-            read.push((outer as Ast.PropertyAccessExpression).name.text);
-            at = outer;
+      const names = (name: Ast.Node, into: Ast.Identifier[]): Ast.Identifier[] => {
+        if (name.kind === k.Identifier) into.push(name as Ast.Identifier);
+        else if (name.kind === k.ObjectBindingPattern || name.kind === k.ArrayBindingPattern) {
+          for (const element of (name as Ast.ObjectBindingPattern).elements) {
+            const bound = element.kind === k.BindingElement ? (element as Ast.BindingElement).name : undefined;
+            if (bound) names(bound, into);
           }
-          if (read.length) {
-            this.selectPath(targets, typenames, read, use, callee);
+        }
+        return into;
+      };
+      const unfollowed = (at: Ast.Node, item: boolean) => {
+        if (this.reportedKeys.has(keyOf(at))) return;
+        this.reportedKeys.add(keyOf(at));
+        // Said already where it goes (TACTIQL1007 for a function declared without a body): one diagnostic for the one cause.
+        const start = at.getStart(this.sourceFile);
+        if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start === start && diagnostic.end === at.end)) return;
+        const what = item ? `is an item of "${this.shortText(input.expression)}"` : `holds data of the items of "${this.shortText(input.expression)}"`;
+        this.report('error', codes.untraceable, at,
+          `"${this.text(at)}" ${what} that "${callee}" calls "${this.shortText(fn)}" with, handed on ` +
+            'here where the compiler does not follow it, so what is read of it would not be fetched. Read its fields in the function ' +
+            `(${item ? this.text(at) : 'row'}.${this.keyExample(typenames).slice(1, -1)}), or give the library plain rows made from the query's data.`,
+          { recipe: 'plain-rows' });
+      };
+      const outerOf = (at: Ast.Node) => {
+        let outer = at.parent;
+        while (outer && (outer.kind === k.NonNullExpression || outer.kind === k.ParenthesizedExpression)) outer = outer.parent;
+        return outer;
+      };
+      const follow = (name: Ast.Identifier, depth: number): void => {
+        if (!holdsData(name)) return;
+        for (const use of this.usesOf(name)) {
+          let at: Ast.Node = use;
+          // The fields read from an item on, once the chain reaches one (`info.row.original` is one, `.text` its field).
+          let read: string[] | undefined = isItem(use) ? [] : undefined;
+          let escaped = !read && this.facts.direct(typeOf(use)).length > 0;
+          while (!escaped) {
+            const outer = outerOf(at);
+            if (!outer) break;
+            const receiver = (outer.kind === k.PropertyAccessExpression || outer.kind === k.ElementAccessExpression || outer.kind === k.CallExpression) &&
+              same(this.skipOuter((outer as Ast.PropertyAccessExpression).expression), this.skipOuter(at));
+            if (!receiver) break;
+            if (read) {
+              if (outer.kind !== k.PropertyAccessExpression) break;
+              const field = (outer as Ast.PropertyAccessExpression).name.text;
+              // A member of a value of the data that is no field of it (`.map` of a list of objects): what it reads of them is not followed.
+              const owners = this.facts.direct(typeOf(at));
+              if (holdsData(at) && !owners.some((typename) => this.schema.field(typename, field)) && !(field === 'length' && this.facts.isList(typeOf(at)))) break;
+              read.push(field);
+            }
+            at = outer;
+            if (!read && isItem(at)) read = [];
+            else if (!read && this.facts.direct(typeOf(at)).length) escaped = true;
+          }
+          if (read?.length) this.selectPath(targets, typenames, read, use, callee);
+          if (!holdsData(at)) continue;
+          // Kept in a const of the function (`const { row } = info`, `const todo = info.row.original`): its names, the same way.
+          const outer = outerOf(at);
+          if (!escaped && depth < 4 && outer?.kind === k.VariableDeclaration && same(this.skipOuter((outer as Ast.VariableDeclaration).initializer!), this.skipOuter(at)) &&
+            this.isConstName((outer as Ast.VariableDeclaration).name)) {
+            for (const each of names((outer as Ast.VariableDeclaration).name, [])) follow(each, depth + 1);
             continue;
           }
-          this.report('error', codes.untraceable, use,
-            `"${this.text(use)}" is an item of "${this.shortText(input.expression)}" that "${callee}" calls "${this.shortText(fn)}" with, handed on ` +
-              'here where the compiler does not follow it, so what is read of it would not be fetched. Read its fields in the function ' +
-              `(${this.text(use)}.${this.keyExample(typenames).slice(1, -1)}), or give the library plain rows made from the query's data.`,
-            { recipe: 'plain-rows' });
-          break;
+          unfollowed(at, !!read && !read.length);
         }
+      };
+      // The function's parameters, and those of the functions written in it (`info.rows.map((row) => row.original.done)`).
+      const visit = (each: Ast.Node): void => {
+        if (this.isFunctionLiteral(each) || each.kind === k.FunctionDeclaration) {
+          for (const parameter of (each as FnNode).parameters) for (const name of names(parameter.name, [])) follow(name, 0);
+        }
+        each.forEachChild(visit);
+      };
+      // A callback the analysis follows already (given what is passed beside the list that holds it): what it reads is
+      // selected there, but items it gives back to the library are rows again (`getSubRows: (row) => row.children`), which
+      // the columns read as they read the data's.
+      if (this.callbackOf(fn)) {
+        for (const returned of this.returnsOf(fn)) {
+          if (heldIn(typeOf(returned)).some((typename) => typenames.includes(typename))) unfollowed(returned, isItem(returned));
+        }
+        return;
       }
+      visit(fn);
     };
     /**
      * A value the walk cannot open, by its type against the declared one: at a key position, a type of field names
@@ -27945,9 +28029,11 @@ export class ModuleAnalysis {
    * For `libraryKeys`: a value made by a call of code out of sight (`helper.accessor('text', { header })` of TanStack's
    * column helper, declared `accessor<K extends keyof T>(key: K, ...)`). Each argument at a position its declaration
    * types `keyof` something names fields: `key` is given it. A function it is given reads the data itself, as any
-   * callback: followed, or reported where it is handed (`groupKept`). True when either says what the value holds.
+   * callback: followed, or reported where it is handed (`groupKept`). Any other argument is given to `other` (the
+   * rest of a column's definition, whose functions the table calls with its rows). True when a key or a function says what
+   * the value holds.
    */
-  private libraryColumn(call: Ast.CallExpression, key: (argument: Ast.Node) => void): boolean {
+  private libraryColumn(call: Ast.CallExpression, key: (argument: Ast.Node) => void, other?: (argument: Ast.Node) => void): boolean {
     const k = this.kind;
     const made = this.signatureOf(call);
     const handle = this.checker.isUnknownSignature(made) ? undefined : made.declaration;
@@ -27982,6 +28068,9 @@ export class ModuleAnalysis {
       } else if (keyOf(this.facts.parameterType(generic, index))) {
         key(argument);
         said = true;
+      } else {
+        // The rest of a column's definition (`{ cell: (info) => info.row.original.text }`): its functions are given the rows too.
+        other?.(argument);
       }
     });
     return said;

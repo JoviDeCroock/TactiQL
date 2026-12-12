@@ -11,6 +11,6 @@ const columns = [
 
 export function TodoTable() {
   const todos = startQuery().todos({ limit: 3 });
-  const table = useReactTable({ data: todos, columns, getCoreRowModel: getCoreRowModel() });
+  const table = useReactTable({ data: [...todos], columns, getCoreRowModel: getCoreRowModel() });
   return <p>{table.getRowModel().rows.map((row) => String(row.getValue('author'))).join()}</p>;
 }

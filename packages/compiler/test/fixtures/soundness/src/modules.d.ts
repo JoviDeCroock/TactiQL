@@ -119,7 +119,7 @@ declare module '@tanstack/react-table' {
   export interface Row<T> { id: string; original: T; getValue(column: string): unknown }
   export interface Table<T> { getRowModel(): { rows: Row<T>[] } }
   export function getCoreRowModel<T>(): (table: Table<T>) => unknown;
-  export function useReactTable<T>(options: { data: readonly T[]; columns: ColumnDef<T, any>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
+  export function useReactTable<T>(options: { data: T[]; columns: ColumnDef<T, any>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
 }
 // recharts 3.11.3, the declarations the chart fixtures use (rechartsCharts.tsx), copied from its types/
 // (util/typedDataKey.d.ts, util/types.d.ts, state/chartDataSlice.d.ts, chart/BarChart.d.ts, cartesian/Bar.d.ts,
@@ -163,4 +163,19 @@ declare module 'any-chart' {
   export function BarChart(props: { data: any[]; dataKey: string; width?: number }): JSX.Element;
   export function track(event: unknown): void;
   export function store(key: string, value: object): void;
+}
+// A small grid library that calls its callbacks with the rows inside its own types (`info.row.original`, a row's
+// `parent`), the way table libraries do (libraryCallbackReach*.tsx).
+declare module 'row-grid' {
+  export interface Row<T> { id: string; original: T; parent?: Row<T>; getValue(key: string): unknown }
+  export interface CellInfo<T, V> { row: Row<T>; rows: Row<T>[]; getValue(): V }
+  export interface Column<T, V = unknown> {
+    key?: keyof T & string;
+    read?: (item: T) => V;
+    render?: (info: CellInfo<T, V>) => unknown;
+    compare?: (a: Row<T>, b: Row<T>) => number;
+  }
+  export interface Columns<T> { column<V = unknown>(def: Column<T, V>): Column<T, V> }
+  export function columnsOf<T>(): Columns<T>;
+  export function useGrid<T>(options: { items: readonly T[]; columns: readonly Column<T, any>[]; childrenOf?: (item: T) => readonly T[] | undefined }): { rows: Row<T>[] };
 }
