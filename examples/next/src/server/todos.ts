@@ -127,6 +127,11 @@ export function release(): void {
   state.failing = false;
 }
 
+/** For the tests (`GET /graphql?state`): whether the comments are held or failing, and the todos as they stand. */
+export function inspect(): { held: boolean; failing: boolean; todos: string[] } {
+  return { held: !!state.held, failing: !!state.failing, todos: todos.map((todo) => `${todo.id} ${todo.status} ${todo.text}`) };
+}
+
 /**
  * The manifest of the build that is running: `withNogql` sets `NOGQL_MANIFEST` to the file
  * in the build directory, which `next build` writes and `next dev` keeps up with the code

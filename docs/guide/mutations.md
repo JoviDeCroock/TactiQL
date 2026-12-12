@@ -168,8 +168,9 @@ it: what `fn` reads of a mutation's result, and what the caller reads of `await 
 is selected, as when the mutation is called directly; so is a member of the result `fn` returns
 (`async (text) => (await mutation.addTodo({ text })).author`, or `.then((todo) => todo.author)`):
 read off the call itself, `mutation.addTodo(...).author` is the promise's, undefined (NOGQL1350,
-also through a `const` holding the call, a function returning it, `?:` or `Promise.all([...])`;
-`.then`, `.catch`, `.finally` and `['then']` are the promise's own). `fn` may take schema data
+also through a `const` holding the call, a function returning it, `?:`, `Promise.all([...])`,
+`Promise.resolve(...)`, an array it was put in, or a ref or state typed as the promise; `.then`,
+`.catch`, `.finally`, `toString` and `['then']` are the promise's own). `fn` may take schema data
 (`useAction((todo: Todo) => ...)`): what it reads of it is selected where `run` is called
 with it, `toggle(todo)`, or where a child calls `run` handed to it as a callback prop.
 `run` is followed destructured in place (`const [run] = useAction(fn)`), from the tuple kept
@@ -488,7 +489,10 @@ export function TodoLines({ limit }: { limit: number }) {
   list's type in a payload wrapper) takes the value's place in the list, shown once even
   where a refetch brought it in meanwhile. An insert always refetches its list then (the
   server may order it elsewhere), `refetch: false` included; what it shows stays until
-  that data is in. It is taken back when the mutation fails.
+  that data is in. It is taken back when the mutation fails, and when its result has `null`
+  where that object would be (a create the server refused: `{ thread: null, errors }`):
+  nothing was inserted, and the list is not asked again. `nogql print` says so (`inserts into
+  the feed (when createThread.thread is not null)`).
 - A connection (`edges { cursor node }`) gets an edge with a cursor of its own
   (`nogql:cursor:...`, never sent). A feed inserts at the start of its first page, and at
   the end of its last page only once every page of the list is loaded: while `hasMore` is
@@ -511,6 +515,18 @@ const move = (todo: Todo, before: Todo, after: Todo) =>
 Every operation selects `id` (the `keyFields` config) on each object that has one, so
 a normalized cache such as Graphcache can identify objects and a mutation's result
 updates them.
+
+- **Under an interface or a union**, each type it can be gets its key, whichever types the
+  code narrows to: an `author` that is an `Actor` (no `id` of its own) selects `... on Node
+  { id }`, so an author that is a `Bot` comes back with its key, not only a `User`. The types
+  that share an interface declaring the key get one fragment on it; the others one each.
+- **A type keyed by something else** goes in the config's `keys`: `keys: { Repository:
+  ['nameWithOwner'] }` (scalar fields of the type), or `null` for a type without a key,
+  which Graphcache keeps inside the object that holds it and `startQuery(object)` cannot read
+  again (NOGQL1348). Selections, `graphql.cache.ts`, optimistic values, printed fixtures and
+  `startQuery(object)` all read it, so the cache's keys and the documents agree. In a project
+  with Graphcache, `nogql check` notes once the types the operations select that have no key
+  and no entry in `keys`, until each has one.
 
 - **Results patch what is on screen.** A keyed object in a mutation's result or a
   subscription's event is applied at once to the same object in every mounted query and
@@ -542,30 +558,31 @@ updates them.
   | holds what `remove` hides | always: the server says what it shows now | `Todo removed` |
   | holds the list an `insert` names, or its object the result does not carry | unless the result carries that list whole, as the patch shows it | `inserts into Todo.comments` |
   | holds an object the result returns with only its key (itself, in a list or an unkeyed payload) | when it reads any other field of it: the mutation can have changed it | `reads Todo.status` |
-  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | as above; the words count what a rule where such links do not count would save | `link to User from Todo (User only named by the result)` |
+  | is asked only for an object the result reaches through a nested link with only its key (`author { id }`: it names the author and can move the link) | a list of its type as above; a link to it only when the reader does not hold that object already (one it holds: no link moved, in `skipped` as `holds the User the result names`); the words count what a rule where such links do not count would save | `link to User from Todo (User only named by the result)` |
   | can hold a type the mutation can return, and this answer names none of it (`author: null`) | never: urql's document cache asks by the types it finds | in `skipped`: `the result names no User` |
 
   The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
   feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
   so is a query not mounted. `nogql print <mutation>` says the same per query, in the same
   words (a type the result holds only through a link it may not have is `when the result
-  names a User`); in the todos
+  names a User`; a link to an object the result names by key only is `when the result names
+  another User than it holds`); in the todos
   example (`AllTodos` declares `stableUnder: ['status']`, so a toggle there asks none of its
   pages):
 
   ```text
   # after toggleTodo, with urql's document cache (mounted queries):
-  #   AllTodosQuery: asked again when the result names a User: link to User from Query
-  #   AllTodos_feedPagesQuery: asked again: list of Todo; when the result names a User: link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
-  #   useViewerQuery: asked again when the result names a User: link to User from Query
-  #   SearchQuery: asked again: list of Todo; when the result names a User: list of User
-  #   TeamQuery: asked again: list of Todo; when the result names a User: link to User from Todo
+  #   AllTodosQuery: asked again when the result names another User than it holds: link to User from Query
+  #   AllTodos_feedPagesQuery: asked again: list of Todo; when the result names another User than it holds: link to User from Todo (a feed whose stableUnder does not name author, text: asked when the result has an item the feed has not loaded, or its author or text is not what the feed shows)
+  #   useViewerQuery: asked again when the result names another User than it holds: link to User from Query
+  #   SearchQuery: asked again: list of Todo, list of User
+  #   TeamQuery: asked again: list of Todo; when the result names another User than it holds: link to User from Todo
   #   details_todoDetailsQuery: asked again: list of Todo
-  #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
-  #   TodoListQuery: asked again: list of Todo; when the result names a User: link to User from Comment, Query, Todo
+  #   TodoDetails_AuthorTodos_feedPagesQuery: asked again: list of Todo (a feed without stableUnder: one naming author, status, text would leave it alone)
+  #   TodoListQuery: asked again: list of Todo; when the result names another User than it holds: link to User from Comment, Query, Todo
   #   pageQueries_todoCommentsQuery: asked again when it holds the todo: reads Todo.comments(first:)
   #   report_allTexts_pageQuery: asked again: list of Todo
-  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo; when the result names a User: link to User from Todo (a feed: left alone where its stableUnder names what of author, status, text the mutation changes)
+  #   FeedContext_useTodoFeedPagesQuery: asked again: list of Todo; when the result names another User than it holds: link to User from Todo (a feed without stableUnder: one naming author, status, text would leave it alone)
   # note, about a possible future rule where links in a result do not count as returned:
   #   AllTodosQuery: User only named by the result
   #   useViewerQuery: User only named by the result
@@ -633,7 +650,7 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
 - `possibleTypes`: each interface and union with its object types. Graphcache (8.1 and
   newer: older ones ignore it, NOGQL1250) matches fragments by it instead of guessing, and
   no longer warns "Heuristic Fragment Matching". It turns no partial results on.
-- `keys`: what nogql identifies objects by, from `keyFields`. `() => null` for each object
+- `keys`: what nogql identifies objects by, from `keyFields` and `keys`. `() => null` for each object
   type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
   parent rather than warning "Invalid key"), and a function for a type keyed by anything
   else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value (as
@@ -641,7 +658,8 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
   several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so
   Graphcache and nogql's own matching of results, optimistic values and feed items take the
   same objects for the same one. With `keyFields: false` there are no `keys`: Graphcache's
-  defaults. Your own `keys` entries go after the spread and win.
+  defaults, except for the types the config's `keys` names. Your own `keys` entries go after
+  the spread and win.
 - `graphcache: 'schema'` also adds `schema`, urql's minified introspection of the whole
   schema (`/*#__PURE__*/ JSON.parse('…')`): Graphcache then answers a query from what it has
   of it, partial results (shown with `partial: true`; a first load still waits for the

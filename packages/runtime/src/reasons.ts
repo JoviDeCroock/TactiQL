@@ -31,6 +31,7 @@ declare const process: { env: { NODE_ENV?: string } };
  *   query or `api.watch` asks the new one (`cause.name`: the operation).
  * - `call`: the code called it: `api.fetch`, `api.query`, `api.preload`, a mutation, `api.subscription`.
  * - `refetch`: `refetch()`, a boundary's retry, or `pollInterval` (`cause.name`: `refetch`, `retry`, `poll`).
+ * - `part`: a `<Later>`'s retry asked the part that failed alone, by its object's key (`cause.name`: the part's label).
  * - `mutation`: a mutation's result asked (`cause.name`: the mutation; `cause.types`: the
  *   types of its result the query can contain, when the cache asked).
  * - `subscription`: a subscription's event asked (its `refetch` option).
@@ -44,10 +45,10 @@ declare const process: { env: { NODE_ENV?: string } };
  *   server rendered (`cause.name`: `patch`, `cache-and-network`, `empty`, `restored`).
  * - `cache`: the urql cache asked again; nogql did not.
  */
-export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
+export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'part' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
 
 /** Every `RequestReason`, in the order the table of docs/guide/testing.md lists them. */
-export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'client', 'call', 'refetch', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
+export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'client', 'call', 'refetch', 'part', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
 
 /** What a reason is about: `name` at least (the operation, the mutation, the feed, or what asked). */
 export interface RequestCause {
@@ -241,6 +242,10 @@ export function tagRequests(client: Client): void {
     observes: () => observing.has(client),
     partsEnded: (key) => !!tagging.get(client)?.partsEnded.has(key),
     restComing: (operation) => restComing(client, operation.key) && !tagOf(operation)?.reasked,
+    refetches: (operation) => {
+      const tag = tagOf(operation);
+      return !!tag && !tag.reasked && tag.reason === 'refetch';
+    },
   });
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
@@ -625,6 +630,26 @@ function inPartsMaybe(document: Operation['query']): boolean {
   return known;
 }
 
+/** A payload of a response in parts came for an operation: from its fetch, or from a server's render (see `tellPayload`). */
+function told(state: Tagging, operation: Operation, payload: Payload): void {
+  if ('data' in payload) state.partsEnded.delete(operation.key);
+  if (payload.hasNext === false || payload.ended) state.partsEnded.add(operation.key);
+  for (const listener of state.listeners) listener.payload?.(operation, payload);
+}
+
+/**
+ * A payload of a response a server sent for the operation (`payload.sent`, see hydration.ts):
+ * told as its fetch tells one from the network, right before the client hands out its result,
+ * so what follows a response in parts (parts.ts, the ledger) reads one record for both.
+ */
+export function tellPayload(client: Client, operation: Operation, payload: Payload): void {
+  tagRequests(client);
+  told(tagging.get(client)!, operation, payload);
+}
+
+/** Whether a query may be answered in parts (it defers a fragment, or nothing tells: a persisted document). */
+export const mayComeInParts = (operation: Operation): boolean => operation.kind === 'query' && inPartsMaybe(operation.query);
+
 /** The operation with a new tag. */
 function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
@@ -634,11 +659,7 @@ function tag(state: Tagging, operation: Operation, why: Why): Operation {
   // A query answered in parts: its fetch keeps what urql drops of the payloads (payloads.ts).
   if (operation.kind === 'query' && inPartsMaybe(operation.query)) {
     const own = operation.context.fetch;
-    context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => {
-      if ('data' in payload) state.partsEnded.delete(result.key);
-      else if (payload.hasNext === false || payload.ended) state.partsEnded.add(result.key);
-      for (const listener of state.listeners) listener.payload?.(result, payload);
-    });
+    context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => told(state, result, payload));
   }
   const result = makeOperation(operation.kind, operation, context);
   for (const listener of state.listeners) listener.tagged?.(result);

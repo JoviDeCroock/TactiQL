@@ -459,6 +459,9 @@ describe('the tab client (React)', () => {
     // What a server action returned (a mutation's result, serialized on its way).
     await act(async () => connect(client).accept({ __typename: 'Todo', id: 't2', text: 'renamed' }));
     expect(container.textContent).toBe('t1 renamed');
+    // A type the config's keys says has none is found by no key: what it holds patches nothing.
+    await act(async () => connect(client).accept({ __typename: 'Todo', id: 't1', text: 'unkeyed' }, { keys: { Todo: null } }));
+    expect(container.textContent).toBe('t1 renamed');
     act(() => root.unmount());
   });
 

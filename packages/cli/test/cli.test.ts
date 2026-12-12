@@ -8,6 +8,7 @@ import { Compiler, registry, TOPIC_NAMES, type Topic } from '@nogql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main, useCompilerPool } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { monorepo } from '../../compiler/test/monorepo-world.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'nogql.js');
@@ -898,6 +899,23 @@ export function Chat({ channel }: { channel: string }) {
   });
 });
 
+describe("nogql print: a <Later>'s retry", () => {
+  it('says for each part what its retry asks: the part alone by its object\'s key, persisted with the query, or the whole query and why', () => {
+    const root = join(scratch, 'later-retry');
+    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'later'), root, { recursive: true });
+    writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
+    const page = nogqlIn(root, 'print', 'src/later/page.tsx');
+    expect(page.status).toBe(0);
+    expect(page.stdout).toMatch(/\n# <Later> page_TodoPage_Comments: a retry asks the part alone, by todo\(id:\): page_TodoPage_Comments_retry · id [0-9a-f]{12}\n/);
+    const { json } = nogqlIn(root, 'print', 'src/later/page.tsx', '--json');
+    expect(json.operations[0].retries).toEqual([{
+      label: 'page_TodoPage_Comments',
+      alone: { operation: 'page_TodoPage_Comments_retry', id: expect.stringMatching(/^[0-9a-f]{64}$/), by: 'todo', document: expect.stringContaining('todo(id: $key_id)') },
+    }]);
+    expect(nogqlIn(root, 'print', 'src/later/list.tsx').stdout).toContain('# <Later> list_Row_Comments: a retry asks the whole query: the part is in each item of todos\n');
+  }, compileLimit(2));
+});
+
 describe('nogql transform', () => {
   it('writes the compiled project with source maps, which tsc compiles', async () => {
     const root = project('transform');
@@ -950,6 +968,26 @@ describe('nogql transform', () => {
     ]);
   });
 
+  it("compiles a monorepo's shared package outside the root, written by its path from the directory above both", async () => {
+    const root = monorepo();
+    const app = join(root, 'apps', 'web');
+    expect(nogqlIn(app, 'codegen').status).toBe(0);
+    const one = nogqlIn(app, 'transform', '../../packages/ui/src/TodoCard.tsx', '--stdout');
+    expect(one.stderr).toBe('');
+    expect(one.status).toBe(0);
+    // Its reads are the query's fragment; with no argument to key, the module is written as it is.
+    expect(one.stdout).toContain('export function TodoCard({ todo }: { todo: Todo })');
+    const all = nogqlIn(app, 'transform', '--out-dir', 'out', '--json');
+    expect(all.status).toBe(0);
+    const files = all.json.files.map((file: { file: string; output: string; compiled: boolean }) => [file.file, file.output, file.compiled]);
+    expect(files).toEqual(expect.arrayContaining([
+      ['src/Shared.tsx', 'out/apps/web/src/Shared.tsx', true],
+      ['../../packages/ui/src/TodoCard.tsx', 'out/packages/ui/src/TodoCard.tsx', false],
+    ]));
+    expect(existsSync(join(app, 'out', 'packages', 'ui', 'src', 'TodoCard.tsx'))).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it('prints one module with --stdout; writes nothing when there are errors', async () => {
     const root = project('transform-stdout', { schema: 'schema.graphql', persisted: { stripDocuments: true } }, true);
     const printed = nogqlIn(root, 'transform', 'src/app.ts', '--stdout');
@@ -983,6 +1021,8 @@ describe('config problems', () => {
     const workspace = mkdtempSync(join(scratch, 'workspace-'));
     mkdirSync(join(workspace, 'apps', 'web'), { recursive: true });
     writeFileSync(join(workspace, 'apps', 'web', 'nogql.config.ts'), 'export default { schema: "schema.graphql" };');
+    // A pnpm workspace: the command it prints is pnpm's (see runner.test.ts for the others).
+    writeFileSync(join(workspace, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n");
     // Not in dependencies or build output.
     mkdirSync(join(workspace, 'node_modules', 'some-package'), { recursive: true });
     writeFileSync(join(workspace, 'node_modules', 'some-package', 'nogql.config.ts'), '');
@@ -1010,6 +1050,30 @@ describe('config problems', () => {
     expect(json.diagnostics[0]).toMatchObject({ code: 'config', file: 'nogql.config.json' });
     expect(json.diagnostics[0].message).toContain('Set "runtime" to "@nogql/runtime/react" (React; the default), "@nogql/runtime/preact" (Preact)');
     expect(existsSync(join(root, 'src', 'graphql.ts'))).toBe(false);
+  });
+});
+
+describe("the server's schema, as it is", () => {
+  it('check compiles against a schema graphql-js calls invalid and says what graphql-js reports once, as a note', async () => {
+    const root = project('schema-as-is');
+    // GitHub's shape: an implementation deprecates its id where Node's is not.
+    appendFileSync(join(root, 'schema.graphql'), '\ninterface Node {\n  id: ID!\n}\n\ntype Project implements Node {\n  id: ID! @deprecated\n}\n');
+    const note = "the server's schema has 1 problem graphql-js reports; NoGQL compiles against it as it is: " +
+      'Interface field Node.id is not deprecated, so implementation field Project.id must not be deprecated.';
+    const { status, json } = nogqlIn(root, 'check', '--json');
+    expect(json.diagnostics).toEqual([]);
+    expect(status).toBe(0);
+    expect(json.notes).toContain(note);
+    const text = nogqlIn(root, 'check');
+    expect(text.stdout + text.stderr).toContain(`Note: ${note}\n`);
+  });
+
+  it('a field of a type the schema does not define is NOGQL2006, at the field in the schema file', async () => {
+    const root = project('schema-untypeable');
+    appendFileSync(join(root, 'schema.graphql'), '\nextend type Todo {\n  owner: Owner\n}\n');
+    const { status, json } = nogqlIn(root, 'check', '--json');
+    expect(status).toBe(2);
+    expect(json.diagnostics[0].message).toContain('NOGQL2006 the schema refers to a type it does not define:\n  schema.graphql:18:10 - Todo.owner has type Owner');
   });
 });
 
@@ -1083,6 +1147,11 @@ describe('graphql.cache.ts', () => {
     expect(client).toContain('exchanges: [cacheExchange({ ...graphcache, updates: {} }), afterCacheExchange(), fetchExchange]');
     expect(client).toContain("import { afterCacheExchange } from '@nogql/runtime';");
     expect(json.decisions.join('\n')).not.toContain('add afterCacheExchange()');
+    // A has no id (B has): Graphcache keeps an A inside what holds it, and the config's keys is where to say otherwise.
+    expect(json.next).toContainEqual(
+      'Graphcache keeps an object without a key inside the one that holds it: A has no id. When "npx --no -- nogql check" notes one a screen ' +
+        "selects, give it key fields in the config, keys: { A: ['<field>'] }, or null for none (the keys row of the config table in the guide's setup.md).",
+    );
   });
 
   it("init says which line to add to the app's own Graphcache client, and edits nothing", async () => {

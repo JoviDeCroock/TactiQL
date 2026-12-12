@@ -6,7 +6,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mutationAsks, mutationResultTypes, namedResultTypes } from '../src/refetch-rule.ts';
+import { insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -106,11 +106,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
         "#   BellMenuQuery: asked again: link to Ticket from Notification",
         "#   TicketPageQuery: patched (asked again when the result moves Ticket.assignee or Ticket.customer to an object it has only the key of)",
         "#   TimelineQuery: asked again when it holds the ticket: reads Ticket.timeline(first:)",
-        "#   ViewerBadgeQuery: asked again when the result names a Member: link to Member from Query",
+        "#   ViewerBadgeQuery: asked again when the result names another Member than it holds: link to Member from Query",
         "#   places_QueueQuery: asked again: list of Ticket",
-        "#   places_PinnedQuery: asked again: list of Ticket; when the result names a Member: link to Member from Ticket",
+        "#   places_PinnedQuery: asked again: list of Ticket; when the result names another Member than it holds: link to Member from Ticket",
         "#   places_WatchersQuery: asked again when the result names a Member: list of Member; when it holds the ticket: reads Ticket.address{}, reads Ticket.watchers[]",
-        "#   places_AssignedQuery: asked again: link to Ticket from Member; when the result names a Member: link to Member from Query",
+        "#   places_AssignedQuery: asked again: link to Ticket from Member; when the result names another Member than it holds: link to Member from Query",
         "#   places_TicketFeed_feedPagesQuery: asked again: list of Ticket (a feed without stableUnder: one naming assignee, customer, internalNote, number, priority, status, subject, updatedAt would leave it alone)",
         "#   places_FoundQuery: asked again: list of Customer, list of Ticket",
         "# note, about a possible future rule where links in a result do not count as returned:",
@@ -298,9 +298,14 @@ describe('nogql print <mutation> lists feeds, with what would leave them alone',
     expect(namedResultTypes(nullable, 'mutation M { setDone(id: "t1") { __typename id author { __typename id } team { __typename id } } }', entities)).toEqual([]);
     const authors = { ...feed('AuthorsPagesQuery', 'first: 2', ['after', 'first']), typenames: ['Todo', 'TodoConnection', 'TodoEdge', 'User'] };
     authors.places = queryPlaces(schema, 'query AuthorsPagesQuery { viewer: todoPages(first: 1) { __typename edges { __typename node { __typename id author { __typename id name } } } } }', keyFields);
-    const reasons = (named: readonly string[]) => afterMutation(entities, ['Todo', 'User'], [authors], ['Todo'], named)[0]!.why.map((reason) => `${reason.when ?? ''}${reason.rule}`);
+    // The result carries the author's name: it says something of the user, wherever it is.
+    const named = { Todo: entities.Todo, User: { keys: ['id'], fields: ['name'] } };
+    const reasons = (types: readonly string[], given = named) => afterMutation(given, ['Todo', 'User'], [authors], ['Todo'], types)[0]!.why.map((reason) => `${reason.when ?? ''}${reason.rule}`);
     expect(reasons([])).toEqual(['list of Todo', 'when the result names a Userlink to User from Todo']);
     expect(reasons(['User'])).toEqual(['list of Todo', 'link to User from Todo']);
+    // Its key alone (`author { id }`): a link moves only where the query holds another user.
+    expect(reasons([], entities)).toEqual(['list of Todo', 'when the result names another User than it holdslink to User from Todo']);
+    expect(reasons(['User'], entities)).toEqual(['list of Todo', 'when the result names another User than it holdslink to User from Todo']);
   });
 
   it("only the result's own types count as returned: an insert's parent object, which the call's options add, does not", () => {
@@ -330,4 +335,24 @@ it('finds the first returned keys through selected payload fields, lists and fra
   `;
   const entities = { Ticket: { keys: ['id'], fields: ['assignee'] }, Member: { keys: ['id'], fields: [] } };
   expect(mutationResultTypes(schema, document, entities)).toEqual(['Ticket']);
+});
+
+it('an insert is confirmed by the object the result holds where it can: null there, the list is not asked, and print says when it is', () => {
+  const schema = SchemaModel.fromSDL(`
+    type Query { threads: [Thread!]! }
+    type Mutation { createThread(title: String!): CreateThreadPayload!, addThread(title: String!): Thread!, importThreads: [Thread!]! }
+    type CreateThreadPayload { thread: Thread, errors: [String!]! }
+    type Thread { id: ID!, title: String! }
+  `);
+  const keys = (type: string) => (type === 'Thread' ? ['id'] : []);
+  const refused = insertedAt(schema, 'mutation M { createThread(title: "a") { __typename errors made: thread { __typename id title } } }', ['Thread'], keys);
+  expect(refused).toEqual({ Thread: { paths: [['createThread', 'made']], when: 'createThread.made is not null' } });
+  // A non-null root field always has one; a list of them is not followed (the list is asked as before).
+  expect(insertedAt(schema, 'mutation M { addThread(title: "a") { __typename id title } }', ['Thread'], keys)).toEqual({ Thread: { paths: [['addThread']] } });
+  expect(insertedAt(schema, 'mutation M { importThreads { __typename id } }', ['Thread'], keys)).toEqual({});
+  const targets = insertTargets([{ field: 'threads', type: 'Thread', parents: ['Query'], key: 'threads' }], 'Query', undefined, refused);
+  expect(insertReasons(targets, { name: 'ThreadsQuery', typenames: ['Thread'], document: 'query ThreadsQuery { threads { id } }' }))
+    .toEqual([{ asked: 'may', why: 'inserts into Query.threads (when createThread.made is not null)' }]);
+  expect(refetchLines('createThread', { refetch: { kind: 'false' }, inserts: true, insertsInto: targets }, [], []))
+    .toEqual(['# after createThread: refetch: false, so no query is asked again but the list the call inserts into (when createThread.made is not null)']);
 });

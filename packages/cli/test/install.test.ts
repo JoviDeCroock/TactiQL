@@ -6,7 +6,7 @@
  * and says so, when it cannot be reached (or with NOGQL_SKIP_INSTALL=1).
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,48 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..', '..');
+
+const installer = join(repo, 'scripts', 'install.mjs');
+
+describe('source installer', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'nogql-plan-'));
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+  const plan = (dependencies: Record<string, string>, files: string[] = []) => {
+    const app = mkdtempSync(join(scratch, 'app-'));
+    for (const file of files) writeFileSync(join(app, file), '');
+    const manifest = JSON.stringify({ dependencies });
+    writeFileSync(join(app, 'package.json'), manifest);
+    const result = spawnSync(process.execPath, [installer, '--dry-run'], { cwd: app, encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readdirSync(app).sort()).toEqual(['package.json', ...files].sort());
+    expect(readFileSync(join(app, 'package.json'), 'utf8')).toBe(manifest);
+    return result.stdout.split('\n')[1]!.trim();
+  };
+
+  it('chooses the app’s integration without installing anything', () => {
+    const preact = plan({ preact: '^11', vite: '^8' });
+    expect(preact).toContain('@nogql/vite-plugin, @urql/core, @urql/preact');
+    const next = plan({ react: '^19', next: '^16', urql: '^5', '@urql/core': '^6' });
+    expect(next).toContain('@nogql/unplugin, @nogql/next');
+    expect(next).not.toContain('urql');
+    expect(plan({ react: '^19', vite: '^8' })).toContain('@nogql/vite-plugin, @urql/core, urql');
+  });
+
+  it('includes the Vite plugin whenever init can edit a Vite config, even with Next or a hoisted Vite', () => {
+    expect(plan({ next: '^16', react: '^19' }, ['vite.config.ts'])).toContain('@nogql/unplugin, @nogql/next, @nogql/vite-plugin');
+    expect(plan({ react: '^19' }, ['vite.config.mts'])).toContain('@nogql/vite-plugin');
+  });
+
+  it('leaves other package managers alone', () => {
+    const app = mkdtempSync(join(scratch, 'app-'));
+    writeFileSync(join(app, 'package.json'), '{}');
+    writeFileSync(join(app, 'pnpm-lock.yaml'), '');
+    const result = spawnSync(process.execPath, [installer], { cwd: app, encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('pnpm-lock.yaml');
+    expect(readdirSync(app)).toEqual(['package.json', 'pnpm-lock.yaml']);
+  });
+});
 
 function registry(): string | undefined {
   if (process.env.NOGQL_SKIP_INSTALL === '1') return 'NOGQL_SKIP_INSTALL=1';
@@ -31,18 +73,13 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
   const run = (command: string, args: string[]) => spawnSync(command, args, { cwd: app, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' }, timeout: 300_000 });
 
   it('installs, sets up with nogql init, and passes the app\'s tsc and nogql check', () => {
-    const packs = join(scratch, 'packs');
-    const pack = spawnSync('pnpm', ['--filter', '@nogql/*', 'pack', '--out', `${packs}/%s.tgz`], { cwd: repo, encoding: 'utf8' });
-    expect(pack.status, pack.stderr).toBe(0);
-    const tgz = (name: string) => `file:${join(packs, `nogql-${name}.tgz`)}`;
     const files: Record<string, string> = {
       'package.json': JSON.stringify({
         name: 'library-app',
         private: true,
         type: 'module',
-        dependencies: { '@nogql/runtime': tgz('runtime'), '@urql/core': '^6.0.4', urql: '^5.0.5', react: '^19.0.0', 'react-dom': '^19.0.0' },
+        dependencies: { '@urql/core': '^6.0.4', urql: '^5.0.5', react: '^19.0.0', 'react-dom': '^19.0.0' },
         devDependencies: {
-          '@nogql/cli': tgz('cli'), '@nogql/compiler': tgz('compiler'), '@nogql/vite-plugin': tgz('vite-plugin'),
           '@types/react': '^19.0.0', '@types/react-dom': '^19.0.0', '@vitejs/plugin-react': '^6.0.0', typescript: '~5.9.3', vite: '^8.0.0',
         },
       }, null, 2),
@@ -68,8 +105,16 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
       writeFileSync(join(app, path), text);
     }
 
-    const install = run('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline']);
+    const install = run(process.execPath, [installer, '--built']);
     expect(install.status, `${install.stdout}\n${install.stderr}`).toBe(0);
+    const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'));
+    expect(pkg.dependencies.urql).toBe('^5.0.5');
+    expect(pkg.dependencies['@nogql/runtime']).toMatch(/^file:vendor\/nogql\/nogql-runtime-/);
+    for (const name of ['cli', 'compiler', 'vite-plugin']) expect(pkg.devDependencies['@nogql/' + name]).toContain('file:vendor/nogql/');
+    expect(readdirSync(join(app, 'vendor/nogql'))).toHaveLength(4);
+    // A fresh install uses only the app's own committed files.
+    const ci = run('npm', ['ci', '--no-audit', '--no-fund', '--prefer-offline']);
+    expect(ci.status, `${ci.stdout}\n${ci.stderr}`).toBe(0);
     // The app kept its TypeScript.
     expect(JSON.parse(readFileSync(join(app, 'node_modules/typescript/package.json'), 'utf8')).version).toMatch(/^5\.9\./);
 

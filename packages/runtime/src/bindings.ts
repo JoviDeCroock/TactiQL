@@ -56,7 +56,7 @@ import {
 import { isRestored, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
 import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
-import { followParts, pageError, partsEnded, partsMissing, place } from './parts.ts';
+import { followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
@@ -443,9 +443,10 @@ function cacheless(client: Client, query: DocumentInput, variables: Record<strin
  *   the render pass that first handed it out finished (a reset or a remount done by code
  *   alone). Never by another component's render or commit: in Preact a sibling commits
  *   (its Suspense resolving, a clock ticking) while the failing one's boundary has not
- *   shown the failure yet, and that render would send the request again. The second counts from the first task after that pass,
- *   not from the failure: a render that takes longer than that (a slow component, a busy
- *   CPU) must not let go of a failure the boundary has not shown yet.
+ *   shown the failure yet, and that render would send the request again. The second counts
+ *   from a task after that pass (see `failedNow`), not from the failure: a render that takes
+ *   longer than that (a slow component, a busy CPU) must not let go of a failure the boundary
+ *   has not shown yet.
  */
 let moment = 0;
 
@@ -462,6 +463,18 @@ export function holdFailures(ms: number): void {
   failureHeld = ms;
 }
 
+/** Failures handed out whose hold has not started yet, and what waits for them to start. */
+let starting = 0;
+let onStarted: (() => void)[] = [];
+
+/**
+ * For tests: resolves once the hold of every failure handed out so far has started (see
+ * `failedNow`). With `holdFailures(-1)` they are all let go then: a remount asks again.
+ */
+export function failureHoldsStarted(): Promise<void> {
+  return starting ? new Promise((resolve) => onStarted.push(resolve)) : Promise.resolve();
+}
+
 /** Whether a failure first handed out then is let go now (see `moment`). */
 function released(failed: Moment): boolean {
   return failed.moment < moment || now() - failed.at > failureHeld;
@@ -469,12 +482,23 @@ function released(failed: Moment): boolean {
 
 /**
  * A failure handed out now: held for this moment, and for a second from the first task
- * after the render pass handing it out (a render pass runs in one task; one that yields
- * renders again in the next, and that one counts as its end).
+ * after the render pass handing it out. A render pass runs in one task; one that yields
+ * (React, after a long render) goes on in a task its scheduler queued before the first timer
+ * after the hand-out ran. So the second starts at a timer queued by that first timer: by then
+ * the pass went on, however long the machine took between the two (a busy CPU, a slow
+ * device). Started at the first timer, a gap longer than the hold let go of a failure the
+ * boundary had not shown yet, and the rest of the pass sent the request again.
  */
 function failedNow(): Moment {
   const failed: Moment = { moment, at: Infinity };
-  setTimeout(() => void (failed.at = now()), 0);
+  starting++;
+  setTimeout(() => void setTimeout(() => {
+    failed.at = now();
+    if (--starting) return;
+    const waiting = onStarted;
+    onStarted = [];
+    for (const resolve of waiting) resolve();
+  }, 0), 0);
   return failed;
 }
 
@@ -1344,12 +1368,14 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         }
         good = snapshot(awaitedResult, data);
       }
-    } else if ((own(result) || (parts && !had?.open && partsFailed(result))) && had && (result.data == null || !partial || result.data === had.data)) {
+    } else if ((own(result) || (parts && !had?.open && partsFailed(result) && !partGiven(result))) && had && (result.data == null || !partial || result.data === had.data)) {
       // A refresh that failed, wholly or in part (a field's resolver threw), keeps what is
       // on screen; with `partial`, only one without data does. A part that failed fails a
       // refresh too (a refetch, a poll, a re-ask): the part on screen came complete, and an
       // answer never replaces it with less. Its `<Later>` falls back only for a part that was
       // never in: on a first load, while what is on screen is still that response's (`open`).
+      // A part's retry gives the query what it had with that part in (`partGiven`): never less,
+      // though another part is still failed.
       good = had;
     } else if (fails(result)) {
       // A first load that failed goes to the error boundary, also with partial data.

@@ -69,7 +69,7 @@ describe('the cache drops its own ask of a query: asked once', () => {
       await settled(log);
       expect(server.sent).toEqual(['K', 'Q', 'K']);
       expect(log.map((entry) => [lineOf(entry), entry.outcome, entry.detail])).toEqual([
-        ['query K', 'network', undefined],
+        ['query K (call)', 'network', undefined],
         ['query Q (mount)', 'network', undefined],
         ['query K (cache)', 'cancelled', 'asks #1 again, the cache sent nothing: asked as #4'],
         ['query K (stale: dropped) after 3', 'network', 'the cache dropped #3'],

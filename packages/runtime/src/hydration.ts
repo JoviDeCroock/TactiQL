@@ -37,7 +37,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 import { currentRender, rendersInStream, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { letGo } from './ledger.ts';
-import { isPartError, listen, markPartError, markRestComing, markRestoredPart, withAfterCache } from './reasons.ts';
+import { isPartError, listen, markPartError, markRestComing, markRestoredPart, mayComeInParts, tellPayload, withAfterCache } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -115,6 +115,25 @@ export interface SentResult {
   hasNext?: boolean;
   /** When the result arrived, by the clock of the process that fetched it. */
   at: number;
+  /**
+   * Its response, numbered in the server's request (one per response of the key), and its own
+   * number in that response: 0 the first part, then one more for each result since. The browser
+   * applies a higher number of the response it holds and drops one it has (see `record`).
+   */
+  r?: number;
+  n?: number;
+  /**
+   * `open`: more of the response comes; `complete`: it is all of it; `ended`: nothing more comes
+   * though it said more would (`why`: `cut`, its stream ended early).
+   */
+  state?: 'open' | 'complete' | 'ended';
+  why?: string;
+  /**
+   * In a script after the response's first: what number `from` of the response gained since (its
+   * `[path, value]` pairs as JSON), in place of `data`; `error` holds the errors added (see `increment`).
+   */
+  from?: number;
+  patch?: string;
 }
 
 /** The server's request a payload belongs to: every `<Hydrate>` and script of one render sends the same. */
@@ -154,9 +173,16 @@ interface Restored extends Fetched {
   result: SentResult;
 }
 
-/** Whether `a` was fetched after `b`: within one request by the server's clock, otherwise by when their requests started. */
-const newer = (a: Fetched, b: Fetched): boolean =>
-  a.request !== undefined && a.request === b.request ? a.fetchedAt > b.fetchedAt : a.at > b.at;
+/**
+ * Whether `a` was fetched after `b`: within one request by the numbers the server gave them
+ * (see `record`), or by its clock where it gave none; otherwise by when their requests started.
+ */
+const newer = (a: Fetched & { result?: SentResult }, b: Fetched & { result?: SentResult }): boolean => {
+  if (a.request === undefined || a.request !== b.request) return a.at > b.at;
+  const [x, y] = [a.result, b.result];
+  if (x?.r !== undefined && y?.r !== undefined) return x.r !== y.r ? x.r > y.r : x.n! > y.n!;
+  return a.fetchedAt > b.fetchedAt;
+};
 
 interface Hydration {
   config: BrowserClientConfig;
@@ -188,8 +214,20 @@ interface Hydration {
   fetched: Map<number, SentResult>;
   /** Request keys of definitions run on the client (`fetch`, `preload`): what `<Hydrate>` sends. */
   definitions: Set<number>;
-  /** What a `<Hydrate>` sent of each key (when it was fetched): the next one sends what is newer. */
-  sent: Map<number, number>;
+  /** What a `<Hydrate>` sent of each key (the record of `fetched`): the next one sends what is newer. */
+  sent: Map<number, SentResult>;
+  /**
+   * On a server: the payloads of the latest response in parts of each key the network told, and
+   * the results urql made of them (see `record`); `fresh` until a result of it was recorded.
+   */
+  told: Map<number, { payloads: number; results: number; cut: boolean; fresh: boolean }>;
+  /** On a server: how many responses `record` numbered (each its `r`). */
+  responses: number;
+  /**
+   * In the browser: the response a server sent that the key's readers were handed, as far as
+   * they have it (whole, with its numbers): what the next number of it applies to.
+   */
+  delivered: Map<number, Restored>;
   /** Preloads on their way: a `<Hydrate>` waits for them, they are for the components below it. */
   pending: Set<Promise<unknown>>;
   /** Results a server sent, for the next request of their key. */
@@ -199,7 +237,7 @@ interface Hydration {
   /** When the client last got a result for each query, by this process's clock. */
   latest: Map<number, number>;
   /** The restored result the client last handed out for a query, until the network answers it again. */
-  held: Map<number, Fetched>;
+  held: Map<number, Restored>;
   /** When each request of a server started, by this process's clock (see `startOf`). */
   starts: Map<string, number>;
   /** The request this client serves, on a server: what its payloads and scripts name. */
@@ -214,8 +252,8 @@ interface Hydration {
   push: ((result: OperationResult) => void) | undefined;
   /** Restored results of queries components show: handed to them after the render that restored them (see `flush`). */
   later: Set<number>;
-  /** Keys a server's inserted HTML sent to the browser, with when the result was fetched (see `streamed`). */
-  streamedAt: Map<number, number>;
+  /** What a server's inserted HTML sent to the browser of each key: the record of `fetched` (see `streamedScript`). */
+  streamed: Map<number, SentResult>;
   /** The options `connect()` was given, when they are the visitor's (`clientComponentsAsVisitor`): what `<Hydrate>` files. */
   visitor: ConnectOptions | undefined;
   /** `shared: true`: made once for every request on purpose. */
@@ -320,7 +358,9 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
     const decided$ = pipe(
       operations$,
       map((operation) => {
-        const sent = operation.kind === 'query' ? take(hydration, operation.key) : undefined;
+        const taken = operation.kind === 'query' ? take(hydration, operation.key) : undefined;
+        if (taken) enter(hydration, operation, taken, true);
+        const sent = taken?.result;
         // A first part (`stream: true`): the rest follows in the HTML, for this operation.
         if (sent?.hasNext) awaitRest(hydration, client, operation);
         return { operation, sent };
@@ -350,17 +390,7 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
           hydration.latest.set(key, at);
           hydration.held.delete(key);
           // A server records what it fetched, for `<Hydrate>` and for the HTML it streams.
-          // A response in parts (`@defer`) is sent to the browser once complete: a first part would show there as all of it.
-          // A server that streams (`stream: true`) sends its first part too, and the rest when it came.
-          if (onServer() && !result.stale && (!result.hasNext || (hydration.stream ?? rendersInStream))) {
-            // The rest of a first part, in the same millisecond (the clock counts whole ones): still
-            // after it, or a reader that holds the first part takes the rest for no newer (see `newer`).
-            const previous = hydration.fetched.get(key);
-            const sent = serialize(result, previous?.hasNext && previous.at >= at ? previous.at + 1e-3 : at);
-            fetchedResults.set(sent, result);
-            hydration.fetched.set(key, sent);
-            for (const waiter of [...hydration.waiters]) waiter();
-          }
+          if (onServer() && !result.stale) record(hydration, key, result, at);
         } else if (kind === 'mutation') {
           hydration.changed = at;
         }
@@ -413,7 +443,10 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     operations: new Map(),
     running: new Set(),
     push: undefined,
-    streamedAt: new Map(),
+    streamed: new Map(),
+    told: new Map(),
+    responses: 0,
+    delivered: new Map(),
     later: new Set(),
     visitor: clientComponentsAsVisitor ? options : undefined,
     shared: !!shared,
@@ -429,21 +462,63 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const client = new Client({ ...options, exchanges });
   hydrations.set(client, hydration);
   clientsOf.set(hydration, client);
-  // A response in parts cut midway on a server: nothing more of it comes, what it brought is all.
+  // On a server, the payloads of each response in parts the network sends, for `record`: a
+  // response cut midway ends with the last result urql made, and nothing more of it comes.
   if (onServer()) {
     listen(client, {
       payload: (operation, payload) => {
-        const fetched = payload.ended ? hydration.fetched.get(operation.key) : undefined;
-        const result = fetched && fetchedResults.get(fetched);
-        if (!fetched?.hasNext || !result) return;
-        const ended = serialize(result, fetched.at + 1e-3, false);
-        fetchedResults.set(ended, result);
-        hydration.fetched.set(operation.key, ended);
-        for (const waiter of [...hydration.waiters]) waiter();
+        if (operation.kind !== 'query' || payload.sent) return;
+        const { key } = operation;
+        if ('data' in payload) return void hydration.told.set(key, { payloads: 1, results: 0, cut: false, fresh: true });
+        const told = hydration.told.get(key);
+        if (!told) return;
+        if (!payload.ended) return void told.payloads++;
+        told.cut = true;
+        // urql made a result of each payload already: the last one it recorded is all of it.
+        const previous = hydration.fetched.get(key);
+        const result = previous && fetchedResults.get(previous);
+        if (told.results >= told.payloads && !told.fresh && previous?.state === 'open' && result) write(hydration, key, result, now(), previous, 'ended');
       },
     });
   }
   return client;
+}
+
+/**
+ * On a server, what the browser is sent of a result the network brought for a query: one record
+ * per key, written here only. Each response is numbered (`r`), and each result of it (`n`: 0 the
+ * first part, then 1, 2, …) with its state: `open` while more comes, then `complete`, or `ended`
+ * when its stream was cut (once urql made a result of every payload that came). A response that
+ * ended is final: urql's own last result of a cut stream says nothing new and is not sent again.
+ * A server that does not stream (`stream`, see `streams`) records a response in parts once it
+ * is complete: a first part would show in the browser as all of it.
+ */
+function record(hydration: Hydration, key: number, result: OperationResult, at: number): void {
+  const told = hydration.told.get(key);
+  if (told) told.results++;
+  const previous = hydration.fetched.get(key);
+  // A response the network told no payloads of (one not in parts) is whole in each result.
+  const fresh = !previous || (told ? told.fresh : previous.state !== 'open');
+  if (!fresh && previous.state !== 'open') return;
+  const state = told?.cut && told.results >= told.payloads ? 'ended' : result.hasNext ? 'open' : 'complete';
+  if (state === 'open' && !(hydration.stream ?? rendersInStream)) return;
+  write(hydration, key, result, at, fresh ? undefined : previous, state);
+}
+
+/** Writes the key's record: the next number of `previous`'s response, or the first of a new one. */
+function write(hydration: Hydration, key: number, result: OperationResult, at: number, previous: SentResult | undefined, state: 'open' | 'complete' | 'ended'): void {
+  const told = hydration.told.get(key);
+  if (told) told.fresh = false;
+  const sent: SentResult = {
+    ...serialize(result, at, state === 'open'),
+    r: previous ? previous.r! : ++hydration.responses,
+    n: previous ? previous.n! + 1 : 0,
+    state,
+    ...(state === 'ended' ? { why: 'cut' } : {}),
+  };
+  fetchedResults.set(sent, result);
+  hydration.fetched.set(key, sent);
+  for (const waiter of [...hydration.waiters]) waiter();
 }
 
 /*
@@ -528,7 +603,7 @@ const fetchedResults = new WeakMap<SentResult, OperationResult>();
 function asSent(sent: SentResult): SentResult {
   const result = fetchedResults.get(sent);
   if (!result?.error?.graphQLErrors.some(isPartError)) return sent;
-  return serialize(result, sent.at, !!sent.hasNext);
+  return { ...sent, error: serialize(result, sent.at).error };
 }
 
 /**
@@ -570,8 +645,8 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
   for (const key of hydration.definitions) {
     const fetched = hydration.fetched.get(key);
     const result = fetched && asSent(fetched);
-    if (!result || failsWhole(result) || hydration.sent.get(key) === result.at) continue;
-    hydration.sent.set(key, result.at);
+    if (!result || failsWhole(result) || hydration.sent.get(key) === fetched) continue;
+    hydration.sent.set(key, fetched);
     results[key] = result;
   }
   const config = url && url !== hydration.config.url ? { ...hydration.config, url, serverUrl: hydration.config.url } : hydration.config;
@@ -598,8 +673,9 @@ export function restOfHydration(client: Client, results: Record<string, SentResu
       queueMicrotask(() => {
         const rest: Record<string, SentResult> = {};
         for (const key of keys) {
-          const result = asSent(hydration.fetched.get(key)!);
-          hydration.sent.set(key, result.at);
+          const fetched = hydration.fetched.get(key)!;
+          const result = asSent(fetched);
+          hydration.sent.set(key, fetched);
           if (!failsWhole(result)) rest[key] = result;
         }
         resolve(rest);
@@ -684,20 +760,52 @@ function holdsNewer(hydration: Hydration, key: number, fetched: Fetched): boolea
 /** The tab's client hands out a restored result: what it holds for the key now. */
 function hold(hydration: Hydration, key: number, restored: Restored): void {
   hydration.latest.set(key, restored.at);
-  hydration.held.set(key, { at: restored.at, request: restored.request, fetchedAt: restored.fetchedAt });
+  hydration.held.set(key, restored);
   hydration.used.add(key);
 }
 
-/** The result a server sent for this request, once: the next request of the key follows its policy. */
-function take(hydration: Hydration, key: number): SentResult | undefined {
+/** Whether two results a server sent are of one response (see `record`). */
+const sameResponse = (a: Restored | undefined, b: Restored | undefined): boolean =>
+  !!a && !!b && a.request === b.request && a.result.r !== undefined && a.result.r === b.result.r;
+
+/** Whether `restored` is of the response the key's readers were handed, and they have it (or more): dropped. */
+const hasAlready = (hydration: Hydration, key: number, restored: Restored): boolean => {
+  const delivered = hydration.delivered.get(key);
+  return sameResponse(delivered, restored) && !newer(restored, delivered!);
+};
+
+/**
+ * The result a server sent for this request, once: the next request of the key follows its
+ * policy. What the scripts brought of the response its readers hold applies to it; what they
+ * have of it already is dropped.
+ */
+function take(hydration: Hydration, key: number): Restored | undefined {
   let restored = hydration.restored.get(key);
   hydration.restored.delete(key);
-  const streamed = takeStreamed(hydration, key);
+  if (restored && hasAlready(hydration, key, restored)) restored = undefined;
+  const delivered = hydration.delivered.get(key);
+  const streamed = takeStreamed(hydration, key, restored ?? (delivered?.result.state === 'open' ? delivered : undefined));
   if (!streamed) noteRefusedStreamed(hydration, key);
   if (streamed && !holdsNewer(hydration, key, streamed) && (!restored || newer(streamed, restored))) restored = streamed;
-  if (!restored) return undefined;
+  return restored;
+}
+
+/**
+ * A result a server sent reaches an operation's readers (`first`: as the first of its response
+ * they get; else the next of the response they hold): the record of the response they hold, and
+ * the payload it is, told as a fetch tells one from the network (see `tellPayload`), so what
+ * follows a response in parts reads one record for both. The caller hands out the result next.
+ */
+function enter(hydration: Hydration, operation: Operation, restored: Restored, first: boolean): void {
+  const { key } = operation;
   hold(hydration, key, restored);
-  return restored.result;
+  const { result } = restored;
+  if (result.r === undefined) return;
+  hydration.delivered.set(key, restored);
+  const client = clientsOf.get(hydration);
+  if (!client || !mayComeInParts(operation)) return;
+  const end = { hasNext: result.state === 'open', ...(result.state === 'ended' ? { ended: true as const } : {}), sent: true as const };
+  tellPayload(client, operation, first ? { data: null, ...end } : end);
 }
 
 /**
@@ -727,7 +835,8 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
   const at = startOf(hydration, payload.request, payload.sentAt, arrived, payload.results);
   for (const [id, result] of Object.entries(payload.results)) {
     const key = Number(id);
-    const fetched: Fetched = { at, request: payload.request?.id, fetchedAt: result.at };
+    const fetched: Restored = { result, at, request: payload.request?.id, fetchedAt: result.at };
+    if (hasAlready(hydration, key, fetched)) continue;
     // The rest of a first part a reader awaits, in the browser: `restParts` hands it to its
     // operation, or drops it when nothing reads the key and the tab holds newer (as for the rest
     // a script of the page brings). Skipped here, the key would await a rest that never comes.
@@ -735,7 +844,7 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
     if (!awaited && holdsNewer(hydration, key, fetched)) continue;
     const known = hydration.restored.get(key);
     if (known && !newer(fetched, known)) continue;
-    hydration.restored.set(key, { result, ...fetched });
+    hydration.restored.set(key, fetched);
     // The rest of a first part: `restParts` hands it to its operation, or keeps it for its reader.
     if (rest && hydration.partial.has(key)) continue;
     if (!hydration.operations.has(key)) continue;
@@ -850,16 +959,42 @@ function hand(hydration: Hydration, key: number): void {
   const restored = hydration.restored.get(key);
   if (!operation || !restored || !hydration.push) return;
   hydration.restored.delete(key);
-  hold(hydration, key, restored);
+  enter(hydration, operation, restored, !sameResponse(hydration.delivered.get(key), restored));
   // `miss`: what a cache exchange marks on what it passes on; the runtime counts it as an answer.
   hydration.push(resultOf(operation, restored.result, 'miss'));
+}
+
+/**
+ * Gives a client's query a result as the network's answer would come (`miss`): through the cache,
+ * which keeps it, to the readers of the operation. A `<Later>`'s retry of one part gives the query
+ * its result with that part (see parts.ts). False for a client made without this module's exchanges
+ * (an app's own urql client): nothing could take it there.
+ */
+export function answerWith(client: Client, result: OperationResult): boolean {
+  const hydration = hydrations.get(client);
+  if (!hydration?.push) return false;
+  hydration.latest.set(result.operation.key, now());
+  hydration.push(result);
+  return true;
+}
+
+/** Whether `answerWith` can give the client's queries a result. */
+export function canAnswer(client: Client): boolean {
+  return !!hydrations.get(client)?.push;
 }
 
 /**
  * The browser's clients that hold first parts a server sent (`stream: true`): the rest arrives in a later script of the page's HTML
  * (see `streamedList`), and is handed to the operation as the network's next payload would be.
  */
-const awaiting = new Set<Hydration>();
+const awaiting = new Set<WeakRef<Hydration>>();
+/** Each client's entry in `awaiting`: held weakly, a client that is gone takes nothing. */
+const refs = new WeakMap<Hydration, WeakRef<Hydration>>();
+function refOf(hydration: Hydration): WeakRef<Hydration> {
+  let ref = refs.get(hydration);
+  if (!ref) refs.set(hydration, (ref = new WeakRef(hydration)));
+  return ref;
+}
 
 /**
  * In the browser, a first part a server sent answered `operation`: the rest of its response
@@ -883,7 +1018,7 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
   restAwaited(hydration, operation, operation.key);
   // On a server only a `<Hydrate>`'s rest brings it (see `followRest`).
   if (onServer()) return;
-  awaiting.add(hydration);
+  awaiting.add(refOf(hydration));
   const document = (globalThis as { document?: { readyState?: string } }).document;
   const window = (globalThis as { window?: { addEventListener?: (type: string, listener: () => void, options: object) => void } }).window;
   const loaded = () => {
@@ -892,7 +1027,7 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
     restParts(hydration);
     if (hydration.partial.get(operation.key) !== operation) return;
     restAwaited(hydration, undefined, operation.key);
-    if (!hydration.partial.size) awaiting.delete(hydration);
+    if (!hydration.partial.size) awaiting.delete(refOf(hydration));
     if (process.env.NODE_ENV !== 'production') {
       console.error(
         `nogql: the server sent the first part of ${getOperationName(operation.query) ?? 'a query'} (its api has stream: true), and the page ` +
@@ -925,11 +1060,15 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
  */
 function restParts(hydration: Hydration): void {
   for (const [key, operation] of hydration.partial) {
-    const streamed = takeStreamed(hydration, key);
-    const restored = hydration.restored.get(key);
-    const next = restored && (!streamed || newer(restored, streamed)) ? restored : streamed;
+    let restored = hydration.restored.get(key);
+    if (restored && hasAlready(hydration, key, restored)) {
+      hydration.restored.delete(key);
+      restored = undefined;
+    }
+    // The next numbers of the response the readers hold (or of a newer one restored since).
+    const next = takeStreamed(hydration, key, restored ?? hydration.delivered.get(key)) ?? restored;
     if (!next) continue;
-    if (next === restored) hydration.restored.delete(key);
+    hydration.restored.delete(key);
     // Nothing reads the key, and the tab holds something newer (an answer since, a write of its
     // own, see `holdsNewer`): the rest is not kept, as `take` takes no older script, and the key
     // awaits nothing more. A reader that mounts asks, if what its cache has lacks the part. A
@@ -947,11 +1086,11 @@ function restParts(hydration: Hydration): void {
       // rest goes there too, as `restore` hands what nothing runs. A server keeps it for `readRest`.
       if (!onServer()) hand(hydration, key);
     } else {
-      hold(hydration, key, next);
+      enter(hydration, operation, next, !sameResponse(hydration.delivered.get(key), next));
       hydration.push(resultOf(operation, next.result, 'miss'));
     }
   }
-  if (!hydration.partial.size) awaiting.delete(hydration);
+  if (!hydration.partial.size) awaiting.delete(refOf(hydration));
 }
 
 /**
@@ -1202,7 +1341,11 @@ function streamedList(): Streamed[] {
     // before the HTML of its part (the script comes first).
     list.push = (...entries: Streamed[]) => {
       const length = Array.prototype.push.apply(list, entries);
-      for (const hydration of [...awaiting]) restParts(hydration);
+      for (const ref of [...awaiting]) {
+        const hydration = ref.deref();
+        if (hydration) restParts(hydration);
+        else awaiting.delete(ref);
+      }
       return length;
     };
   }
@@ -1272,24 +1415,106 @@ function noteRefusedStreamed(hydration: Hydration, key: number): void {
     : 'what the HTML pass streamed was rendered for the page\'s client before it changed (another account, a sign-out)');
 }
 
+/** Whether a script holds a result of the key for this client: one whole, or the next of the response its readers hold. */
 function hasStreamed(hydration: Hydration, key: number): boolean {
-  return ownStreamed(hydration).some((entry) => entry.results[key]);
+  return ownStreamed(hydration).some((entry) => entry.results[key] && (entry.results[key].from === undefined || hydration.delivered.has(key)));
 }
 
-function takeStreamed(hydration: Hydration, key: number): Restored | undefined {
+/**
+ * What the scripts this client takes brought for the key, in the order they ran, on top of
+ * `base` (what it holds of the response): the newest whole result, with each increment of it
+ * after it applied (see `applied`). Each is taken from the page's list; an increment of what
+ * it holds no more is dropped. Undefined when nothing is newer than `base`.
+ */
+function takeStreamed(hydration: Hydration, key: number, base?: Restored): Restored | undefined {
   const entries = ownStreamed(hydration);
   if (!entries.length) return undefined;
   // Every script of a request that arrived tells when it started (the earliest counts).
   const starts = entries.map((entry) => startOf(hydration, entry.request, entry.sentAt, entry.arrived, entry.results));
-  let found: Restored | undefined;
+  let found = base;
   entries.forEach((entry, index) => {
     const result = entry.results[key];
     if (!result) return;
     delete entry.results[key];
     const fetched: Restored = { result, at: entry.request ? hydration.starts.get(entry.request.id)! : starts[index]!, request: entry.request?.id, fetchedAt: result.at };
-    if (!found || newer(fetched, found)) found = fetched;
+    if (result.from !== undefined) {
+      const grown = found && applied(found, fetched);
+      if (grown) found = grown;
+    } else if (!found || newer(fetched, found)) found = fetched;
   });
-  return found;
+  return found === base ? undefined : found;
+}
+
+/** What data gained, as `[path, value]` pairs: each value set at its path (see `diff`). */
+type Patch = [readonly (string | number)[], unknown][];
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Adds to `out` what makes `before` into `after`: a key `after` has and `before` lacks, or a
+ * value that changed, set at its path; objects and lists of the same length are followed into.
+ * False when the root itself changed (nothing to set it at).
+ */
+function diff(before: unknown, after: unknown, path: (string | number)[], out: Patch): boolean {
+  if (isRecord(before) && isRecord(after) && Object.keys(before).every((key) => key in after)) {
+    for (const key of Object.keys(after)) {
+      if (!(key in before)) out.push([[...path, key], after[key]]);
+      else if (!diff(before[key], after[key], [...path, key], out)) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
+    return after.every((item, index) => diff(before[index], item, [...path, index], out));
+  }
+  if (before === after || (typeof before === 'object' && before !== null && JSON.stringify(before) === JSON.stringify(after))) return true;
+  if (!path.length) return false;
+  out.push([path, after]);
+  return true;
+}
+
+/**
+ * The script's entry for a later result of the response `last` was of: its numbers and state,
+ * what its data gained since `last` (`patch`) and the errors it added. Undefined when it is
+ * another response, or not one `last` grows into (the browser is sent it whole).
+ */
+function increment(last: SentResult, next: SentResult): SentResult | undefined {
+  if (last.r === undefined || last.r !== next.r || next.n! <= last.n! || last.data === undefined || next.data === undefined) return undefined;
+  const patch: Patch = [];
+  if (!diff(JSON.parse(last.data), JSON.parse(next.data), [], patch)) return undefined;
+  const before = (last.error?.graphQLErrors ?? []).map((each) => JSON.stringify(each));
+  const after = next.error?.graphQLErrors ?? [];
+  if (!before.every((each, index) => index < after.length && JSON.stringify(after[index]) === each)) return undefined;
+  const added = after.slice(before.length);
+  const { data: _, error: __, ...rest } = next;
+  const error = added.length || next.error?.networkError ? { graphQLErrors: added, ...(next.error?.networkError ? { networkError: next.error.networkError } : {}) } : undefined;
+  return { ...rest, from: last.n!, patch: JSON.stringify(patch), ...(error ? { error } : {}) };
+}
+
+/**
+ * In the browser, a response a server sent as far as `base` has it, with an increment of it
+ * applied (see `increment`): one that starts at or before what `base` has, and brings more.
+ * Undefined when it does not apply (another response, one that starts later, or what it has).
+ */
+function applied(base: Restored, next: Restored): Restored | undefined {
+  const [held, more] = [base.result, next.result];
+  if (base.request !== next.request || held.r === undefined || held.r !== more.r || more.from === undefined || more.from > held.n! || more.n! <= held.n! || held.data === undefined) return undefined;
+  const data = JSON.parse(held.data) as unknown;
+  try {
+    for (const [path, value] of JSON.parse(more.patch ?? '[]') as Patch) {
+      let target = data as Record<string | number, unknown>;
+      for (const step of path.slice(0, -1)) target = target[step] as Record<string | number, unknown>;
+      target[path[path.length - 1]!] = value;
+    }
+  } catch {
+    return undefined;
+  }
+  // Errors the increment adds that the base has not (an increment from before what it holds repeats some).
+  const known = new Set((held.error?.graphQLErrors ?? []).map((each) => JSON.stringify(each)));
+  const graphQLErrors = [...(held.error?.graphQLErrors ?? []), ...(more.error?.graphQLErrors ?? []).filter((each) => !known.has(JSON.stringify(each)))];
+  const networkError = more.error?.networkError ?? held.error?.networkError;
+  const { from: _, patch: __, error: ___, ...numbers } = more;
+  const result: SentResult = { ...numbers, data: JSON.stringify(data), ...(graphQLErrors.length || networkError ? { error: { graphQLErrors, ...(networkError ? { networkError } : {}) } } : {}) };
+  return { ...next, result };
 }
 
 /** Characters that would end or change a script element, as JSON escapes them. */
@@ -1401,10 +1626,14 @@ export function streamedScript(client: Client, tab?: string): string | undefined
   const results: Record<string, SentResult> = {};
   let any = false;
   for (const [key, fetched] of hydration.fetched) {
+    const last = hydration.streamed.get(key);
+    if (last === fetched) continue;
     const result = asSent(fetched);
-    if (failsWhole(result) || hydration.streamedAt.get(key) === result.at) continue;
-    hydration.streamedAt.set(key, result.at);
-    results[key] = result;
+    if (failsWhole(result)) continue;
+    hydration.streamed.set(key, fetched);
+    // After the response's first script, what it gained since (finding: a part per row of a
+    // list would send the whole result again with each part).
+    results[key] = (last && increment(asSent(last), result)) ?? result;
     any = true;
   }
   if (!any) return undefined;

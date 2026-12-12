@@ -40,3 +40,14 @@ export function Shadowed() {
   const todo = startQuery().todo({ id: '1' })!;
   return JSON.stringify(todo);
 }
+
+// A list's own keys are its indices: what Object.values(), Object.entries() and for...in hand out are its items, whose
+// reads are followed (the review's fill4_C).
+export function ValuesOfList() {
+  const todos = startQuery().todos({ limit: 2 });
+  const filled: typeof todos[number][] = [];
+  todos.forEach((todo) => filled.push(todo));
+  const indices: string[] = [];
+  for (const index in todos) indices.push(index);
+  return [Object.values(filled).map((todo) => todo.text), Object.entries(todos).map(([, todo]) => todo.done), Object.keys({ ...todos }), indices];
+}

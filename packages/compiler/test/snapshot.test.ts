@@ -546,7 +546,7 @@ describe("a mutation call's patch in the snapshot", () => {
     // Todo.done is in the result too: where the patch names the object the mutation returns, nothing is asked for it.
     expect(after('PatchOption_updateTodoMutation2')).toEqual(expect.arrayContaining([
       // A User is in the result only where its data has one (QA9 #10).
-      'ChoicesQuery: asked again: list of Todo, when the result names a User: link to User from Query, Todo; patch writes Todo.done unless the result carries it',
+      'ChoicesQuery: asked again: list of Todo, when the result names another User than it holds: link to User from Query, Todo; patch writes Todo.done unless the result carries it',
       'PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount',
     ]));
     // A field no query reads asks nothing again.

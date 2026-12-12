@@ -50,6 +50,7 @@
     "shared": 0,
     "conditional": 0,
     "later": 0,
+    "retry": 0,
     "patched": 1,
     "left-alone": 0,
     "unpatch": 0,

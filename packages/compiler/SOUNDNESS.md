@@ -113,7 +113,7 @@ following every path is 2^8 times.
 
 | Summary | Kept | A function still being worked on | Ring cost | Count test |
 | --- | --- | --- | --- | --- |
-| `fieldWrites` | By function, once nothing it used was provisional. | Assumed to write anything under its parameters and `this` (`assumed`, which the write rule does not count), and what the rounds of its own summary found so far (`ringRounds`). A summary that used that is provisional: kept for the rest of the outermost summary, and used only while every function it assumed is still in progress (`fieldsInProgress`), and in the round it was made. A function whose summary reaches itself is summarized in rounds until a round finds no more; `RING_DEPTH` (4) steps below a parameter it writes anything, so the rounds end (closed, not cut off). | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
+| `fieldWrites` | Each module keeps its functions’ completed summaries. | A recursive call writes what the previous round found. It also assumes a write under each parameter and `this` (`assumed`, which the write rule ignores). [FieldWriteCycles](src/field-writes.ts) shares provisional summaries across modules in one compiler, only within the same round and while each function they depend on is still in progress. Rounds stop when a pass finds no new writes or callbacks. Deeper than `RING_DEPTH` (4), a write can change anything under that path. | Linear, also with every function of the ring as an entry, and with a deeper object handed each round (`fieldSitesIn` 78 → 110 from 4 to 12; ran out of memory at 12). | `writes`, `writesEach`, `deepWrites`, `deepRuns`; soundness `fieldWritesRing.ts`, `fieldWritesRingLeak.ts`, `fieldWritesRingDeep.ts` |
 | `callMayThrow` / `bodyMayThrow` | By body, and by call once final. | Taken not to throw; whatever was found with that waits until the walk that started the cycle ends, then gets its answer. Every function of a cycle reaches all the others, so they throw alike. | Linear. | `throws`; soundness `throwingRings.ts` |
 | `returnedFunctions` (`callbacksIn` through calls) | By call. | What the call returns cannot be told (`unknown`: NOGQL1055 at the call), as a recursion followed to `CALLS_DEEP` was. | Linear. | `returned` |
 | `bindersOf` (`valueBodies`, `calleeBodies` of a parameter) | By function and parameter. | Each caller once in one search, `MAX_CALLBACK_HOPS` hops: past that, `overflow` (NOGQL1055). | Linear for one search, quadratic over all the ring's parameters (`callSitesOf` 16 → 135 from 4 to 12). A ring of 12 handing a callback on is refused past 8 hops. Functions that hand each other the same object make fragments that spread each other on it: linked as one flat selection (`sameLevelCycle`), NOGQL2002 only for a cycle through a field (QA12 #10, `sameObjectRing.ts`). | `callbacks` (counts `calleeBodies`) |
@@ -214,6 +214,30 @@ by its constraint. In the code before the value, a `throw` and an `if` that exit
 The oracle matrix holds the family: `throwCells` runs each kind that may throw (12) before the value, in the cell, in a
 function it calls, in a parameter's default of one, in a ring of two: each is refused. The same kinds on what they
 cannot throw on (12) compile.
+
+## What the compiled code evaluates again
+
+A getter or a call in a source expression the output writes a second time runs twice, and may answer otherwise the
+second time (QA13 #16). Each place, with its test:
+
+- **A guard before the call that starts the query** (an early return, `&&`, `? :` around the call) held when it
+  started: no variable, read once (`heldAtStart`; `guardHeldAtStart.ts` usePreviousGuard, useTernaryGuard,
+  usePlainGuard). Nor is it a condition of a value passed under it (`hoistContext`; usePassedUnderHeldGuard).
+- **A guard after the call** is evaluated in the call (`!!(open)`) and where the code tests it: the query needs it
+  before the code runs. One that reads a getter (`readsGetter`, not a signal's `value`) is not written into the call,
+  and what it guards is fetched whatever it answers (useGetterAfterStart). A getter typed as a plain property is out of
+  sight: the development check throws at the read the request left out (usePropertyAfterStart).
+- **A value passed for a field argument** (`count(todo, settings.first)`) is copied into the call and still passed
+  where it is written. A getter in it that may throw runs there only where its guards hold (usePassedUnderLaterGuard);
+  one that answers otherwise is caught by the development check (`verifyArguments`), which compares the value at the
+  read with the one sent.
+- **`$nogqlVerify(...)`**, in development builds only, writes a field's arguments again at the read to compare them
+  with what was sent (`verifyNames.ts`, `verifyExact.ts`).
+- **`startQuery(object)`** reads the object's key twice (`id:` and `keyed:`) off one value: an identifier, or any other
+  expression bound once (`againObjectOnce.ts`; `again.test.ts`, the coalesced and conditional objects).
+
+Written once: a field argument (moved into the call, not copied), a mutation's passthrough input (bound once), a
+definition's parameter (destructured once in `variables`), a page's variables (computed per page, as the source does).
 
 ## The test
 
@@ -322,7 +346,8 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `windowCallsIn` | 1 | nodes | whether a member is an accessor declared in the project |
 | `callLeaves` | 2 | path |  |
 | `typeCoercionRuns` | 1 | path |  |
-| `awaitTypeRuns` | 1 | path |  |
+| `libraryType` | 1 | path |  |
+| `assignGivesFunction` | 1 | path |  |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |
@@ -539,6 +564,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `position` | nothing: the line and column of a node, for a message |
 | `identityOf` | nothing: the schema and the config |
 | `keyFieldsOf` | nothing: the schema and the config |
+| `keyless` | nothing: the config |
 | `refetchFieldOf` | nothing: the schema and the config |
 | `entryFor` | analyses: the function's file |
 | `summaryFor` | analyses: the function's file |

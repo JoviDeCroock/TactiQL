@@ -23,8 +23,16 @@ export const viteWatch = { usePolling: true, interval: POLL };
 /** Rollup's `watch` (its chokidar). */
 export const rollupWatch = { chokidar: { usePolling: true, interval: POLL } };
 
-/** Rolldown's `watch`, and `build.watch` of Vite 8, which builds with Rolldown. */
+/** Rolldown's own `watch`. */
 export const rolldownWatch = { watcher: { usePolling: true, pollInterval: POLL } };
+
+/**
+ * `build.watch` of Vite 8. Vite builds with Rolldown, but it sets Rolldown's `watcher` from
+ * `build.watch.chokidar` (`usePolling`, `interval`) and drops a `watcher` given here: with
+ * `rolldownWatch`, a watch build took the operating system's events, a first edit seen 44 s
+ * late under load.
+ */
+export const viteBuildWatch = { chokidar: { usePolling: true, interval: POLL } };
 
 /** webpack's and Rspack's `watchOptions` (and `compiler.watch()`'s first argument). */
 export const webpackWatch = { poll: POLL, aggregateTimeout: 50 };

@@ -273,7 +273,7 @@ export function mockClientOf(...args: Parameters<typeof $mockClient>): Client {
  * requests by filtering on `network`.
  */
 export interface RequestEntry {
-  /** From 1, in this log (also after `clear()`). */
+  /** From 1 in this log, and from 1 again after `clear()`. */
   readonly id: number;
   readonly kind: 'query' | 'page' | 'mutation' | 'subscription';
   /** The operation's name; a mutation's is its field, as the code calls it (`approveDraft`). */
@@ -368,18 +368,20 @@ function fromNetwork(result: OperationResult): boolean {
 }
 
 /**
- * One line for an entry, in a stable form: `mutation approveDraft`,
+ * One line for an entry, in a stable form: `mutation approveDraft` (a mutation is always the
+ * code's call), `query ProjectQuery (call)`, `query ProjectQuery (call: preload)`,
  * `query ProjectDetailsQuery (refetch) after 1`,
  * `page DraftQueue_feedPagesQuery (consistency: page one changed) after 2`.
  */
 export function lineOf(entry: RequestEntry): string {
   const what = entry.reason === 'consistency' ? entry.cause?.rule
     : entry.reason === 'refetch' || entry.reason === 'stale' ? (entry.cause?.name !== entry.reason ? entry.cause?.name : undefined)
-      : entry.reason === 'mutation' || entry.reason === 'subscription' ? entry.cause?.name
+      : entry.reason === 'mutation' || entry.reason === 'subscription' || entry.reason === 'part' ? entry.cause?.name
         // An earlier page of a `{ previous }` feed (`loadPrevious()`).
         : entry.reason === 'page' ? entry.cause?.direction
-          : undefined;
-  const reason = entry.reason === 'call' ? '' : ` (${entry.reason}${what ? `: ${what}` : ''})`;
+          : entry.reason === 'call' && entry.detail?.split(', ').includes('preload') ? 'preload'
+            : undefined;
+  const reason = entry.reason === 'call' && entry.kind === 'mutation' ? '' : ` (${entry.reason}${what ? `: ${what}` : ''})`;
   return `${entry.kind} ${entry.operation}${reason}${entry.after !== undefined ? ` after ${entry.after}` : ''}`;
 }
 
@@ -431,6 +433,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const partName = (part: RequestPart) => `${part.label}${part.path.length ? ` at ${part.path.join('.')}` : ''}${part.outcome === 'failed' ? ' failed' : ''}`;
   const stopListening = listen(client, {
     payload(operation, payload) {
+      // What a server's render sent (hydration.ts): no request of this tab, so no entry's parts.
+      if (payload.sent) return;
       const tag = tagOf(operation);
       const entry = tag && !cleared.has(tag.id) ? byId.get(tag.id) : undefined;
       if (!entry) return;
@@ -673,6 +677,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   });
   Object.defineProperties(log, {
     clear: { value: () => {
+      // The ids start again: a step of a test reads `after 1` for the first entry after it.
+      next = 0;
       log.splice(0);
       unprinted.splice(0);
       for (const id of byId.keys()) cleared.add(id);
@@ -689,7 +695,9 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       if (print) printReady();
     } },
     // Where nogql sees what the cache forwards, an entry without an outcome went to the network only when it saw it go.
-    sent: { get: () => log.filter((entry) => entry.outcome !== 'cache' && entry.outcome !== 'cancelled' && (entry.outcome !== undefined || wentOut.has(entry) || !seesForwards(client))).map(lineOf) },
+    // A subscription goes to the server once sent (no cache answers one), with or without an event yet.
+    sent: { get: () => log.filter((entry) => entry.kind === 'subscription' ? entry.outcome !== 'cache'
+      : entry.outcome !== 'cache' && entry.outcome !== 'cancelled' && (entry.outcome !== undefined || wentOut.has(entry) || !seesForwards(client))).map(lineOf) },
     parts: { get: () => [...partLines] },
     lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' || entry.outcome === 'superseded' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
   });

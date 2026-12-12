@@ -414,14 +414,17 @@ function typename(context: Collecting, declared: string, type: string): Value {
 }
 
 /**
- * The value of an object's key field (an `ID`, or an `Int` named `id`): a number per object,
- * counted per type, so that no two objects of a type share a key and a normalized cache
- * (Graphcache) keeps them apart. Undefined for another field.
+ * The value of an object's key field (an `ID`, an `Int` named `id`, or a `String`, `Int` or
+ * `Float` the config's `keys` names for the type): a number per object, counted per type, so
+ * that no two objects of a type share a key and a normalized cache (Graphcache) keeps them
+ * apart (`'nameWithOwner 1'` for a string). Undefined for another field.
  */
 function keyPlaceholder(context: Collecting, into: Map<string, Value>, type: string, name: string, fieldType: GraphQLOutputType): { text: string; needs?: undefined; scalar?: undefined } | undefined {
   const named = getNamedType(fieldType);
   if (getNullableType(fieldType) !== named) return undefined;
-  const key = named.name === 'ID' || ((named.name === 'Int' || named.name === 'Float') && (name === 'id' || name === '_id'));
+  const configured = Object.hasOwn(context.compiler.config.keys, type) && context.compiler.keyFieldsOf(type).includes(name);
+  const key = named.name === 'ID' || ((named.name === 'Int' || named.name === 'Float') && (name === 'id' || name === '_id')) ||
+    (configured && ['String', 'Int', 'Float'].includes(named.name));
   if (!key) return undefined;
   let number = context.idOf.get(into);
   if (number === undefined) {
@@ -429,7 +432,7 @@ function keyPlaceholder(context: Collecting, into: Map<string, Value>, type: str
     context.ids.set(type, number);
     context.idOf.set(into, number);
   }
-  return { text: named.name === 'ID' ? quote(String(number)) : String(number) };
+  return { text: named.name === 'ID' ? quote(String(number)) : named.name === 'String' ? quote(`${name} ${number}`) : String(number) };
 }
 
 /** How many lists a field's type is wrapped in. */

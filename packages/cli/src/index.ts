@@ -7,6 +7,7 @@ import {
   mutationAsks,
   laterMount,
   laterMountLine,
+  retryLine,
   patchAsks,
   patchLines,
   patchReaches,
@@ -71,6 +72,7 @@ import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
+import { runner } from './runner.ts';
 import { transform } from './transform.ts';
 import { checkWatch } from './watch.ts';
 
@@ -206,7 +208,7 @@ const COMMANDS: Record<string, Command> = {
       'Compiles the given modules, or the whole project (its modules, declaration files and the generated schema\n' +
       'module), into --out-dir at the same paths relative to the project root, with a source map next to each\n' +
       'compiled module; then compile that directory with anything. Compiled TypeScript reads response keys its types\n' +
-      'do not name, so it starts with // @ts-nocheck: type-check the sources (tsc --noEmit), not the output.\n' +
+      'do not name, so it starts with // @ts-nocheck: type-check the sources (npx --no -- tsc --noEmit), not the output.\n' +
       '--stdout prints one compiled module. Nothing is written when there are errors (exit code 1).\n' +
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
       '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".\n' +
@@ -216,7 +218,7 @@ const COMMANDS: Record<string, Command> = {
       'outputs between runs keys each module on its own text and its --json "dependencies", and when a file changes\n' +
       'transforms again: that file, the modules whose dependencies list it, and the modules in its "dependents" as the\n' +
       'run after the change reports them (a module that starts running a definition is not among its dependencies yet).',
-    example: 'nogql transform --out-dir build/compiled && tsc -p build/compiled',
+    example: 'nogql transform --out-dir build/compiled && npx --no -- tsc -p build/compiled',
   },
   persist: {
     usage: 'nogql persist [file]',
@@ -249,7 +251,9 @@ const OPTIONS = `Options:
   --cwd <dir>       Directory to run in
   -h, --help        Show help
 
-Run nogql in the package that has the config and depends on @nogql/cli (pnpm exec nogql, npx nogql).`;
+Run nogql in the package that has the config and depends on @nogql/cli: npx --no -- nogql, pnpm exec nogql, yarn nogql
+or bunx --no-install nogql. Never plain npx nogql: where @nogql/cli is not installed, it downloads and runs an unrelated
+package of that name.`;
 
 function help(command?: string): string {
   const entry = command ? COMMANDS[command] : undefined;
@@ -533,7 +537,7 @@ async function load(context: Context, file: string | undefined): Promise<Resolve
       throw new UsageError(
         `${looked} ${below.length === 1 ? 'The project below it is in' : 'Projects below it are in'} ${below.join(', ')}: run nogql ` +
           `in ${below.length === 1 ? 'that package' : 'one of those packages'}, which has the config and depends on @nogql/cli ` +
-          `(cd ${below[0]} && pnpm exec nogql ${context.command}), ` +
+          `(cd ${below[0]} && ${runner(join(context.cwd, below[0]!))} ${context.command}), ` +
           `or pass --cwd ${below[0]}.`,
         'config',
       );
@@ -844,15 +848,21 @@ async function run(
         // The topics of the agents' guide these files use, and a guide another version wrote.
         const topics = compiler.topics(files);
         const stale = staleGuide(context.config.root);
+        // Object types the operations select without a key, once, where Graphcache stores objects by theirs.
+        const keyless = compiler.keylessNote(result.operations);
         const note = stale && `${context.display(stale.file)} holds the nogql guide of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
           `this is ${CLI_VERSION}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`;
+        // What graphql-js says of the server's schema, once: documents are validated against it as it is.
+        const problems = compiler.schema.problems;
+        const invalid = problems.length ? `the server's schema has ${problems.length} problem${problems.length === 1 ? '' : 's'} graphql-js reports; ` +
+          `NoGQL compiles against it as it is: ${problems.slice(0, 3).join(' ')}${problems.length > 3 ? ` (and ${problems.length - 3} more)` : ''}` : undefined;
         const time = Math.round(performance.now() - context.started);
         if (context.json) {
           context.emit({
             ok,
             ...(fixed ? { fixed } : {}),
             topics,
-            ...(note || unkept ? { notes: [note, unkept].filter(Boolean) } : {}),
+            ...(note || unkept || invalid || keyless ? { notes: [invalid, note, unkept, keyless].filter(Boolean) } : {}),
             diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
@@ -877,8 +887,10 @@ async function run(
           for (const operation of result.fed) {
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
+          if (invalid) context.log(`Note: ${invalid}`);
           if (note) context.log(`Note: ${note}`);
           if (unkept) context.log(`Note: ${unkept}`);
+          if (keyless) context.log(`Note: ${keyless}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
           if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`nogql agents ${topic}\``).join(', ')}`);
         }
@@ -1176,7 +1188,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       file: context.display(fragment.file),
       arguments: fragment.arguments.map((arg) => ({ name: arg.name, type: arg.type, use: arg.use })),
       // As written; `sent` holds it as the operations that include it send it.
-      document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type) }),
+      document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type), keyFragments: (type) => compiler.keyFragmentsOf(type) }),
       sent: [...sent].map(([document, operations]) => ({ document, operations })),
       // What a call reads of a hook's data: merged into the hook's query, not spread.
       ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
@@ -1251,6 +1263,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           // A mutation: what makes a cached result from before it older (a query that mounts later with one asks once).
           ...(laterOf(operation) ? { laterMount: laterOf(operation) } : {}),
           ...(withFields ? { fields: fieldsOf(operation).rows.map((row) => fieldJson(context, row)) } : {}),
+          // A query with parts: what a `<Later>`'s retry of each asks, the part alone (its operation, persisted with this one) or the whole query.
+          ...(operation.retries?.length ? {
+            retries: operation.retries.map((way) => (way.retry
+              ? { label: way.label, alone: { operation: way.retry.name, id: way.retry.id, by: way.retry.by, document: way.retry.document } }
+              : { label: way.label, whole: way.whole })),
+          } : {}),
         };
       }),
       fragments,
@@ -1321,8 +1339,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       ? `# the call removes ${operation.removes.join(', ')}: a query that holds the removed object is asked again (request log: '${operation.removes[0]} removed')\n`
       : '';
     const later = laterMountLine(laterOf(operation));
+    // A query with parts: what a `<Later>`'s retry of each asks.
+    const retries = (operation.retries ?? []).map((way) => `# ${retryLine(way)}\n`).join('');
     const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others).join('\n')}\n` : '') + removed +
-      (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('');
+      (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {

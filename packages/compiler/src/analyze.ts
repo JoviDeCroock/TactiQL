@@ -24,6 +24,7 @@ import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from '
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
+import { ANY_NAMES, mergeWrite, unionNames, type FieldWrite, type FieldWriteCycles, type FieldWrites, type HandedArg, type HandedRun } from './field-writes.ts';
 import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
@@ -281,6 +282,8 @@ export interface AnalysisHost {
   identityOf(type: string): readonly string[];
   /** The key fields printing adds to every selection set of a type (`keyFields` in the config). */
   keyFieldsOf(type: string): readonly string[];
+  /** Whether the config's `keys` says a type has no key (`keys: { Money: null }`). */
+  keyless(type: string): boolean;
   /** The `Query` field the config's `refetch` names for a type, which reads one of it again by its key. */
   refetchFieldOf(type: string): string | undefined;
 }
@@ -584,65 +587,6 @@ type Write =
   | { kind: 'other'; node: Ast.Node };
 
 /**
- * What a function writes, as its callers see it: the property names it writes on objects
- * it did not make itself, and which object each is, as far as a caller can tell (see
- * `ModuleAnalysis.fieldWrites`). Computed in the function's own module.
- */
-export interface FieldWrites {
-  readonly writes: readonly FieldWrite[];
-  /** Parameters (and paths into them) the function calls before it returns: callbacks it runs right away. */
-  readonly callsNow: readonly { readonly index: number; readonly path: readonly string[] }[];
-  /**
-   * The functions it is handed that it calls, now or later, and with what (see `HandedRun`):
-   * what such a function writes under its parameters lands on what the caller passed.
-   */
-  readonly runs?: readonly HandedRun[];
-  /** Functions still being summarized whose unfinished summary this one used: it is not kept. */
-  readonly pending?: ReadonlySet<string>;
-}
-
-/**
- * A call a function makes of a function it is handed: parameter `index` (at `path` in
- * it, `options.cb`), called with `args` by position. Each argument is under a parameter
- * of the function, or a module-level binding, or undefined: an object its callers cannot
- * name (one it makes, or one it cannot tell). A function it hands on to a project
- * function or an array method that calls it counts, with what those call it with.
- */
-export interface HandedRun {
-  readonly index: number;
-  readonly path: readonly string[];
-  readonly args: readonly (HandedArg | undefined)[];
-  /** May run after the function returns: inside a function it makes, after it first suspends, in a generator. */
-  readonly later?: true;
-  /** A function anywhere below `path`, past the depth a ring's summary keeps (see `RING_DEPTH`): one the compiler cannot follow. */
-  readonly deep?: true;
-}
-
-/** `deep`: anything below `path`, past the depth a ring's summary keeps (see `RING_DEPTH`). */
-export type HandedArg =
-  | { readonly param: number; readonly path: readonly string[]; readonly deep?: true }
-  | { readonly binding: string; readonly path: readonly string[]; readonly deep?: true };
-
-export interface FieldWrite {
-  readonly names: PropertyNames;
-  /**
-   * The object written: under a parameter (`rest`: any argument from `param` on), under
-   * `this`, or undefined for an object the caller cannot name. `'*'` in a path is an
-   * element or property the function does not name.
-   */
-  readonly target?:
-    | { readonly param: number; readonly path: readonly string[]; readonly rest?: true }
-    | { readonly self: readonly string[] }
-    | { readonly binding: string; readonly path: readonly string[] };
-  /** May happen after the function returns: in a function it makes, after it first suspends, or in a generator. */
-  readonly later?: true;
-  /** The write as written, with where it is (`o.n++` at writes.ts:26), for messages. */
-  readonly text: string;
-  /** Assumed while the function's own summary is computed (recursion), not seen. */
-  readonly assumed?: true;
-}
-
-/**
  * A write some code makes, as the write rule sees it: the names written and the object
  * written to, where the code can name it (see `fieldSitesIn`).
  */
@@ -709,6 +653,10 @@ const OPAQUE_DEPTH = 12;
 /** Which question a write is asked about a hoisted value (see `writtenAfter`). */
 type WriteRule = 'argument' | 'guard';
 
+/** Members a promise has, its own and every object's: reading one off a mutation's promise is no mistake (NOGQL1350). */
+const PROMISE_OWN_MEMBERS = new Set(['then', 'catch', 'finally', 'constructor', 'toString', 'toLocaleString', 'valueOf', 'hasOwnProperty',
+  'isPrototypeOf', 'propertyIsEnumerable', '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__']);
+
 /** A write found to reach what a hoisted value reads (see `writtenAfter`). */
 interface StaleWrite {
   readonly reference: Ast.Node;
@@ -733,7 +681,6 @@ interface DiffersContext {
 /** A property name that is an element of a list. */
 const INDEX_NAME = /^(?:0|[1-9]\d*)$/;
 const NO_NAMES: PropertyNames = { names: new Set() };
-const ANY_NAMES: PropertyNames = { names: new Set(), any: true };
 /** What changing a list's elements writes: any element, and its length. */
 const LIST_NAMES: PropertyNames = { names: new Set(['length']), index: true };
 const NO_ROOTS: ReadonlySet<string> = new Set();
@@ -874,6 +821,8 @@ export interface KeyedQuery {
   readonly component: string;
   readonly text: string;
   readonly fragments: readonly string[];
+  /** The key fields it asks by (`id`), read off the object in `fragments`. */
+  readonly keys: readonly string[];
 }
 
 /**
@@ -1418,34 +1367,6 @@ const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
   [/the key does not name/, 'read-by-name'],
   [/is a parameter of a function put in "/, 'write-in-the-list'],
 ];
-/**
- * Summaries of `fieldWrites` made while a function they reach was still being summarized (a
- * cycle: closures that call each other, `request` -> `receive` -> `request`), for the rest of
- * the outermost computation, in every module: each is what its callers may assume (the function
- * in progress writes anything), so a cycle is walked once, not once per path into it, which
- * grows exponentially with the functions in it. Dropped once the outermost summary is done,
- * after which they are computed again with the cycle's own summaries.
- */
-const provisionalWrites = new Map<FnNode, FieldWrites>();
-let fieldWritesDepth = 0;
-/**
- * The functions whose `fieldWrites` is being computed, in every module. A provisional summary is used only while each
- * function it took to be in progress still is: what it assumed of one that is done since (that it writes anything, which
- * the write rule does not count as a write) would hide what that one writes (fieldWritesRingLeak.ts).
- */
-const fieldsInProgress = new Set<string>();
-/**
- * What a function whose summary reaches itself (a ring) is found to write so far, by its key: what its recursive calls
- * write in the next round of its summary, until a round finds no more (see `fieldWrites`).
- */
-const ringRounds = new Map<string, FieldWrites>();
-/**
- * How deep below a parameter a ring's summary names what it writes: a ring that hands a deeper object each round
- * (`walk(box.child)`) writes anything below this depth, so that its rounds end (closed, not cut off).
- */
-const RING_DEPTH = 4;
-/** Rounds of a ring's summary before it writes anything under each object it is handed (closed): never reached in practice. */
-const RING_ROUNDS = 32;
 
 /**
  * Whether code may throw (see `bodyMayThrow`): `low` is the index of the walk still going on it took not to
@@ -1624,9 +1545,9 @@ export class ModuleAnalysis {
   private guardVariables = new Map<RootIR, Map<string, { start: number; end: number }[]>>();
   /** Where each guard of a fragment is written, by its key (see `guardOf`). */
   private fragmentGuardSites = new Map<FragmentIR, Map<string, { start: number; end: number }[]>>();
-  /** Field write summaries of this module's functions, and those being computed (see `fieldWrites`). */
+  /** Completed summaries live with the module. Recursion can cross into any module of this compiler. */
+  private readonly writeCycles: FieldWriteCycles;
   private fieldSummaries = new Map<string, FieldWrites>();
-  private fieldComputing = new Set<string>();
   /** Writes by property name in a function or module (see `fieldSitesIn`). */
   private fieldSites = new Map<string, { sites: readonly FieldSite[]; pending: ReadonlySet<string> }>();
   /** Whether a binding's object (`deep`: or anything in it) is only reached through the binding (see `contained`). */
@@ -1734,6 +1655,8 @@ export class ModuleAnalysis {
   private fillerNames: Set<string> | undefined;
   private fillSearches = new Map<string, 'none' | 'local' | 'references'>();
   private variableNames = new Map<Ast.VariableDeclaration, Ast.Node[] | undefined>();
+  /** Declarations whose uses are being checked for writes in this module (see `listWrite`). */
+  private checkingListWrites = new Set<string>();
   /** `reassigned`, by declaration. */
   private reassignments = new Map<string, Ast.Node[] | 'unknown'>();
   private propertyWrites: Map<string, { access: Ast.PropertyAccessExpression; value: Ast.Node | undefined }[]> | undefined;
@@ -1752,7 +1675,8 @@ export class ModuleAnalysis {
   /** Declared types of properties, by type id and name. */
   private propertyTypes = new Map<string, Sync.Type | null>();
 
-  constructor(host: AnalysisHost, sourceFile: Ast.SourceFile) {
+  constructor(host: AnalysisHost, sourceFile: Ast.SourceFile, writeCycles: FieldWriteCycles) {
+    this.writeCycles = writeCycles;
     this.host = host;
     this.sourceFile = sourceFile;
     this.file = sourceFile.fileName;
@@ -3926,10 +3850,81 @@ export class ModuleAnalysis {
    * is followed where it goes in the module (QA12 #4): a `const` holding it, a function returning it and its calls,
    * either side of `?:`, `??`, `||`, `&&`, `Promise.all([...])` and its kin, which are promises too. `await` and
    * an argument of another call (`use(promise)`) end it; `.then`, `.catch`, `.finally` are the promise's own, also
-   * written `['then']` (QA12 #5). A `let` set again later may hold the promise or what replaced it: said, a warning.
+   * written `['then']` (QA12 #5), as is what every object has (`toString`, a symbol: QA13 #12). A `let` set again later
+   * may hold the promise or what replaced it: said, a warning. Followed too (QA13 #11): `Promise.resolve(promise)`,
+   * `.finally(...)`, an element of an array it was put in (`const [pending] = [promise]`), a function called on the
+   * spot that returns it. Where it goes beyond that (a ref, state), a read of a field of the result off a value typed
+   * as the promise is reported by that type (`promiseTyped`). `Promise` is the library's only when it is the global.
    */
   private checkPromiseMember(call: Ast.CallExpression): void {
     this.followPromise(call, call, undefined, 0, new Set());
+  }
+
+  /** Members read off a mutation's promise already reported, by node (see `followPromise`, `promiseTyped`). */
+  private promiseReported = new Set<string>();
+
+  /** What a member read off a promise names: a name, a literal or constant key (QA13 #12); undefined for a symbol or a key the checker cannot name. */
+  private promiseMemberName(node: Ast.Node): string | undefined {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    if (node.kind === k.PropertyAccessExpression) {
+      const name = (node as Ast.PropertyAccessExpression).name;
+      return this.nameOfProperty(name) ?? this.text(name);
+    }
+    const argument = this.skipOuter((node as Ast.ElementAccessExpression).argumentExpression);
+    if (argument.kind === k.StringLiteral || argument.kind === k.NoSubstitutionTemplateLiteral || argument.kind === k.NumericLiteral) {
+      return (argument as Ast.StringLiteral).text;
+    }
+    const type = this.typeAt(argument);
+    if (type.flags & TypeFlags.StringLiteral) return (type as Sync.StringLiteralType).value;
+    if (type.flags & (TypeFlags.ESSymbol | TypeFlags.UniqueESSymbol)) return undefined;
+    return this.text(argument);
+  }
+
+  /** `Promise.<method>` of the global `Promise` (not a binding of the project's that spells it so: QA13 #17). */
+  private globalPromiseCall(node: Ast.Node, methods: RegExp): boolean {
+    const callee = this.skipOuter(node);
+    if (callee.kind !== this.kind.PropertyAccessExpression) return false;
+    const access = callee as Ast.PropertyAccessExpression;
+    return methods.test(access.name.text) && this.isGlobalObject(access.expression, 'Promise');
+  }
+
+  /**
+   * A field of a mutation's result read off a value typed as the promise of it, where following the promise did not
+   * reach (a ref's `current`, state): undefined as well (QA13 #11). Only fields of the call's result type are looked
+   * at, and only where the value's type is a promise of schema data that has no member of that name.
+   */
+  private promiseTyped(call: Ast.CallExpression): void {
+    const k = this.kind;
+    const executor = this.operationMeta.get(this.operationsByCall.get(keyOf(call))!)?.executor;
+    const target = executor?.target && this.schema.schema.getType(executor.target.type);
+    const fields = target && 'getFields' in target ? new Set(Object.keys((target as { getFields(): object }).getFields())) : undefined;
+    if (!fields?.size) return;
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.PropertyAccessExpression || (node.kind === k.ElementAccessExpression &&
+          this.skipOuter((node as Ast.ElementAccessExpression).argumentExpression).kind === k.StringLiteral)) {
+        const name = this.promiseMemberName(node);
+        if (name !== undefined && fields.has(name) && !this.promiseReported.has(keyOf(node))) {
+          const receiver = (node as Ast.PropertyAccessExpression).expression;
+          const type = this.checker.getNonNullableType(this.typeAt(receiver));
+          // Each type it may be a promise without that member, one of schema data: a `let` that may hold something else is a warning where it is followed.
+          const members = type.flags & this.host.backend.sync.TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+          const awaited = members.map((member) => this.checker.getAwaitedType(member));
+          if (members.every((member, index) => awaited[index] && awaited[index]!.id !== member.id && !this.checker.getPropertyOfType(member, name)) &&
+              awaited.some((each) => each && this.facts.direct(this.checker.getNonNullableType(each)).length)) {
+            this.promiseReported.add(keyOf(node));
+            const text = this.text(receiver);
+            const access = /^[A-Za-z_$][\w$]*$/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`;
+            this.report('error', codes.mutationPromiseMember, node,
+              `"${name}" is read off "${text}", which holds a promise (${this.checker.typeToString(type)}), as a mutation's call returns, not its result: ` +
+              `it is undefined, whatever the mutation selects. Await it first, (await ${text})${access}, ` +
+              `or take it in .then((result) => result${access}).`, { recipe: 'await-first' });
+          }
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
   }
 
   private followPromise(promise: Ast.Node, call: Ast.CallExpression, holder: string | undefined, depth: number, seen: Set<string>): void {
@@ -3952,17 +3947,46 @@ export class ModuleAnalysis {
     }
     // `Promise.all([call])` and its kin: a promise of a list of results.
     if (parent.kind === k.ArrayLiteralExpression && parent.parent?.kind === k.CallExpression &&
-        /^Promise\.(all|allSettled|race|any)$/.test(this.text((parent.parent as Ast.CallExpression).expression).replace(/\s+/g, ''))) {
+        this.globalPromiseCall((parent.parent as Ast.CallExpression).expression, /^(all|allSettled|race|any)$/)) {
       return next(parent.parent, this.text(parent.parent as Ast.Node));
+    }
+    // `Promise.resolve(promise)`: the same promise (QA13 #11).
+    if (parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node) &&
+        this.globalPromiseCall((parent as Ast.CallExpression).expression, /^resolve$/)) {
+      return next(parent, `Promise.resolve(${this.text(node)})`);
+    }
+    // An element of an array it was put in: `const [pending] = [promise]`, or `list[0]` of `const list = [promise]`.
+    if (parent.kind === k.ArrayLiteralExpression) {
+      const elements = (parent as Ast.ArrayLiteralExpression).elements;
+      const index = elements.findIndex((element) => same(element, node));
+      if (index < 0 || elements.slice(0, index).some((element) => element.kind === k.SpreadElement)) return;
+      let list: Ast.Node = parent;
+      while (list.parent && this.isWrapper(list.parent)) list = list.parent;
+      const declaration = list.parent?.kind === k.VariableDeclaration && same((list.parent as Ast.VariableDeclaration).initializer, list)
+        ? list.parent as Ast.VariableDeclaration : undefined;
+      if (!declaration || !this.isConstName(declaration.name)) return;
+      if (declaration.name.kind === k.ArrayBindingPattern) {
+        const element = (declaration.name as Ast.ArrayBindingPattern).elements[index] as Ast.BindingElement | undefined;
+        if (!element || element.kind !== k.BindingElement || element.dotDotDotToken || element.name?.kind !== k.Identifier) return;
+        for (const use of this.usesOf(element.name as Ast.Identifier)) next(use, (element.name as Ast.Identifier).text);
+      } else if (declaration.name.kind === k.Identifier) {
+        const name = declaration.name as Ast.Identifier;
+        for (const use of this.usesOf(name)) {
+          const user = use.parent;
+          if (user?.kind !== k.ElementAccessExpression || !same((user as Ast.ElementAccessExpression).expression, use)) continue;
+          const at = this.skipOuter((user as Ast.ElementAccessExpression).argumentExpression);
+          if (at.kind === k.NumericLiteral && Number((at as Ast.NumericLiteral).text) === index) next(user, `${name.text}[${index}]`);
+        }
+      }
+      return;
     }
     const members: { name: string; at: Ast.Node }[] = [];
     if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
       const name = (parent as Ast.PropertyAccessExpression).name;
       members.push({ name: this.nameOfProperty(name) ?? this.text(name), at: parent });
     } else if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
-      const argument = this.skipOuter((parent as Ast.ElementAccessExpression).argumentExpression);
-      const literal = argument.kind === k.StringLiteral || argument.kind === k.NoSubstitutionTemplateLiteral;
-      members.push({ name: literal ? (argument as Ast.StringLiteral).text : this.text(argument), at: parent });
+      const name = this.promiseMemberName(parent);
+      if (name !== undefined) members.push({ name, at: parent });
     } else if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
       const declaration = parent as Ast.VariableDeclaration;
       if (declaration.name.kind === k.ObjectBindingPattern) {
@@ -3988,6 +4012,12 @@ export class ModuleAnalysis {
       // Returned: each call of the function in the module gives the promise (an async function's, a promise of it, the same).
       const fn = parent.kind === k.ArrowFunction ? parent : this.functionOf(parent);
       const name = fn && this.ownNameNode(fn);
+      // Called on the spot: `(async () => mutation.addTodo(...))()` (QA13 #11).
+      let called: Ast.Node | undefined = fn;
+      while (called?.parent && this.isWrapper(called.parent)) called = called.parent;
+      if (fn && !name && called?.parent?.kind === k.CallExpression && same((called.parent as Ast.CallExpression).expression, called)) {
+        next(called.parent, this.text(called.parent));
+      }
       if (name) {
         for (const use of this.usesOf(name)) {
           const user = use.parent;
@@ -3996,7 +4026,14 @@ export class ModuleAnalysis {
       }
     }
     for (const member of members) {
-      if (member.name === 'then' || member.name === 'catch' || member.name === 'finally') continue;
+      if (PROMISE_OWN_MEMBERS.has(member.name)) {
+        // `.finally(...)` gives a promise of the same result.
+        const user = member.at.parent;
+        if (member.name === 'finally' && user?.kind === k.CallExpression && same((user as Ast.CallExpression).expression, member.at)) next(user, this.text(user));
+        continue;
+      }
+      if (this.promiseReported.has(keyOf(member.at))) continue;
+      this.promiseReported.add(keyOf(member.at));
       const callText = `${this.text(call.expression)}(...)`;
       const off = !holder ? `the promise ${callText} returns`
         : /^Promise\./.test(holder) ? `"${holder}", a promise of what ${callText} resolves to` : `"${holder}", the promise ${callText} returns`;
@@ -4018,7 +4055,8 @@ export class ModuleAnalysis {
       : parent?.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, use)
         ? this.text((parent as Ast.ElementAccessExpression).argumentExpression).replace(/^(['"`])(.*)\1$/, '$2')
         : undefined;
-    if (member === undefined || member === 'then' || member === 'catch' || member === 'finally') return;
+    if (member === undefined || PROMISE_OWN_MEMBERS.has(member) || this.promiseReported.has(keyOf(parent!))) return;
+    this.promiseReported.add(keyOf(parent!));
     const callText = `${this.text(call.expression)}(...)`;
     this.report('warning', codes.mutationPromiseMember, parent!,
       `"${member}" is read off "${name}", which holds the promise ${callText} returns or what it is set to later: the compiler cannot tell which ` +
@@ -4312,13 +4350,15 @@ export class ModuleAnalysis {
     const out: KeyedQuery[] = [];
     for (const operation of this.operations) {
       const meta = this.operationMeta.get(operation);
-      if (!meta?.keyed || !this.keyedPath(operation)) continue;
+      const path = meta?.keyed && this.keyedPath(operation);
+      if (!meta?.keyed || !path) continue;
       const fn = this.functionOf(meta.call);
       out.push({
         operation,
         component: (fn && this.functionName(fn as FnNode)) ?? operation.name,
         text: this.text(meta.keyed.source),
         fragments: meta.keyed.fragments ?? [],
+        keys: path.keys,
       });
     }
     return out;
@@ -4358,6 +4398,14 @@ export class ModuleAnalysis {
     if (!type) {
       this.report('error', codes.keyedNotHere, source, `No GraphQL type covers ${typenames.join(' | ')}, the types "${text}" may be: ` +
         `pass one object of one type.`, { recipe: 'given-object' });
+      return undefined;
+    }
+    const keyless = typenames.find((one) => this.host.keyless(one));
+    if (keyless !== undefined) {
+      this.report('error', codes.keyedNotHere, call,
+        `${START_QUERY}(${text}) reads ${keyless} again by its key, and the config says ${keyless} has none (keys: { ${keyless}: null }), so ` +
+        `nothing says which ${keyless} to ask for. Read what ${own} shows from "${text}" itself: it comes with the query of the component ` +
+        `that renders ${own}, in the same request.`, { recipe: 'read-with-parent' });
       return undefined;
     }
     // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)
@@ -5523,9 +5571,30 @@ export class ModuleAnalysis {
       // `api.query()` computes its variables when the call runs, before the callback reads
       // them. A read of its result after the call is as any other read after a query started.
       result = this.checkHoist(expression, meta) && (this.inAdhocCallback(expression, meta) || !this.writtenAfter(expression, meta, rule));
+      // A guard is evaluated twice: in the call that starts the query and where the code tests it. A getter may
+      // answer the second time otherwise and the code read a field the request left out: such a guard is not
+      // written into the call, and what it guards is fetched whatever it answers (QA13 #16). A signal's
+      // `value` is state, the same in one render.
+      if (result && rule === 'guard' && this.readsGetter(expression)) result = false;
       this.hoistable.set(cacheKey, result);
     }
     return result;
+  }
+
+  /** Whether an expression reads a property through a getter (`get open() { ... }`), other than a signal's value. */
+  private readsGetter(expression: Ast.Node): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (node: Ast.Node): void => {
+      if (found || this.isFunctionLiteral(node)) return;
+      if (node.kind === k.PropertyAccessExpression && !this.signalRead(node)) {
+        const symbol = this.symbolAt((node as Ast.PropertyAccessExpression).name);
+        if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.GetAccessor) found = true;
+      }
+      node.forEachChild(visit);
+    };
+    visit(expression);
+    return found;
   }
 
   /**
@@ -6083,6 +6152,14 @@ export class ModuleAnalysis {
    * `throughFunctions` is set only array callbacks are seen through; undefined when
    * the walk cannot reach that function.
    */
+  /**
+   * Whether a node holds the call that starts the query (`meta.callStart`): a branch that does
+   * was taken when the query started, so what guards it is no condition of the query.
+   */
+  private heldAtStart(meta: OperationMeta): (node: Ast.Node) => boolean {
+    return (node) => node.getStart(this.sourceFile) <= meta.callStart && meta.callStart < node.end;
+  }
+
   private guardsOnPath(
     access: Ast.Node,
     operation: OperationIR,
@@ -6121,8 +6198,13 @@ export class ModuleAnalysis {
 
     let child = access;
     let node = access.parent;
+    // A guard whose branch holds the call that starts the query held when it started: the query is no
+    // more conditional on it than on anything else before it. Written into the call as a variable, its
+    // expression would run a second time (a getter may answer otherwise: QA13 #16).
+    const held = this.heldAtStart(meta);
     for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page) && !same(node, meta.pages?.next); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node) && !throughFunctions) return undefined;
+      if (held(child)) continue;
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
         if (same(child, statement.thenStatement)) guard(statement.expression, true);
@@ -6145,6 +6227,8 @@ export class ModuleAnalysis {
         for (const statement of (node as Ast.Block).statements) {
           if (same(statement, child)) break;
           const conditional = statement as Ast.IfStatement;
+          // One that left before the call that starts the query, in this block: it did not leave, the query started.
+          if (statement.end <= meta.callStart && held(node)) continue;
           if (statement.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) exits.push(conditional);
           // Exits that ran before the query started did not stop it from starting.
           else if (statement.end > meta.callStart && this.mayLeave(statement)) unmodeled = statement;
@@ -6362,8 +6446,8 @@ export class ModuleAnalysis {
    * assumed not to be handed where a type is declared). `mode`: `before`, the statements run before the value, where
    * a `throw` or an `if` that exits is a guard (see `guardsOnPath`); `body`, a function's code, its parameters'
    * defaults and patterns included; `value`, the hoisted value, where a call is a signal's read and a property of
-   * null is `mayThrow`'s. Calls, getters and setters are followed in `before` and `body` (`callMayThrow`), as is a read
-   * of what `!` says is there (`readOfMissing`).
+   * null is `mayThrow`'s. Calls are followed in `before` and `body` (`callMayThrow`), as is a read of what `!` says is
+   * there (`readOfMissing`); getters and setters in all three, a hoisted value's too (QA13 #16), but a signal's `value`.
    */
   private codeMayThrow(roots: readonly Ast.Node[], mode: 'before' | 'body' | 'value'): Throwing {
     const k = this.kind;
@@ -6430,7 +6514,9 @@ export class ModuleAnalysis {
           if (calls && this.readOfMissing(node)) throws = true;
           break;
         case k.PropertyAccessExpression:
-          if (calls) follow(this.accessorMayThrow(node as Ast.PropertyAccessExpression));
+          // A hoisted value runs the getters it reads where the query starts, maybe where its code would not
+          // run them (a signal's `value` is the signal's state, as in `checkHoist`).
+          if (calls || !this.signalRead(node)) follow(this.accessorMayThrow(node as Ast.PropertyAccessExpression));
           if (calls && this.readOfMissing(node)) throws = true;
           break;
         case k.ElementAccessExpression: {
@@ -8042,8 +8128,17 @@ export class ModuleAnalysis {
     return members.some((member) => {
       if (!this.mayBeObject(member)) return false;
       const symbol = member.getSymbol();
-      return !(symbol?.name === 'Promise' && symbol.declarations.every((handle) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path)));
+      return !(symbol?.name === 'Promise' && this.libraryType(symbol));
     });
+  }
+
+  /**
+   * Whether a type's symbol is the library's: declared in a default lib file, and elsewhere only by interfaces that add
+   * to it (`declare global { interface Promise<T> { ... } }`), which change its type, not what runs (QA13 #17).
+   */
+  private libraryType(symbol: Sync.Symbol): boolean {
+    const lib = (handle: { path: string }) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(handle.path);
+    return symbol.declarations.some(lib) && symbol.declarations.every((handle) => lib(handle) || handle.kind === this.kind.InterfaceDeclaration);
   }
 
   /**
@@ -9350,12 +9445,6 @@ export class ModuleAnalysis {
     return { names: new Set(names.filter((name) => name !== undefined)) };
   }
 
-  private unionNames(a: PropertyNames, b: PropertyNames): PropertyNames {
-    const index = !!a.index || !!b.index;
-    const any = !!a.any || !!b.any;
-    return { names: new Set([...a.names, ...b.names]), ...(index ? { index } : {}), ...(any ? { any } : {}) };
-  }
-
   /** The names an element write (`x[key] = ...`) may write. */
   private keyNames(key: Ast.Node, receiver: Ast.Node): PropertyNames {
     const { TypeFlags } = this.host.backend.sync;
@@ -9375,13 +9464,13 @@ export class ModuleAnalysis {
     if (node.kind === k.ObjectLiteralExpression) {
       let out = NO_NAMES;
       for (const property of (node as Ast.ObjectLiteralExpression).properties) {
-        if (property.kind === k.SpreadAssignment) out = this.unionNames(out, this.ownNames((property as Ast.SpreadAssignment).expression));
+        if (property.kind === k.SpreadAssignment) out = unionNames(out, this.ownNames((property as Ast.SpreadAssignment).expression));
         else {
           const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
           const computed = name === undefined && (property as Ast.PropertyAssignment).name?.kind === k.ComputedPropertyName
             ? this.computedNames(((property as Ast.PropertyAssignment).name as Ast.ComputedPropertyName).expression)
             : undefined;
-          out = this.unionNames(out, name !== undefined ? this.named(name) : computed ? this.named(...computed) : ANY_NAMES);
+          out = unionNames(out, name !== undefined ? this.named(name) : computed ? this.named(...computed) : ANY_NAMES);
         }
       }
       return out;
@@ -9396,7 +9485,7 @@ export class ModuleAnalysis {
   private mutatorNames(name: string, args: readonly Ast.Node[]): PropertyNames {
     const k = this.kind;
     if (args.some((arg) => arg.kind === k.SpreadElement)) return ANY_NAMES;
-    if (name === 'assign') return args.slice(1).reduce((names, source) => this.unionNames(names, this.ownNames(source)), NO_NAMES);
+    if (name === 'assign') return args.slice(1).reduce((names, source) => unionNames(names, this.ownNames(source)), NO_NAMES);
     if (name === 'defineProperties') return args[1] ? this.ownNames(args[1]) : ANY_NAMES;
     if ((name === 'defineProperty' || name === 'set' || name === 'deleteProperty') && args[1]) {
       const literal = this.literalKey(args[1]);
@@ -10141,124 +10230,50 @@ export class ModuleAnalysis {
     if ((fn as Ast.Node).kind === k.ClassDeclaration || (fn as Ast.Node).kind === k.ClassExpression) {
       return this.initializerWrites(fn as unknown as Ast.ClassLikeDeclaration);
     }
-    const provisional = provisionalWrites.get(fn);
-    if (provisional && [...provisional.pending!].every((pending) => fieldsInProgress.has(pending))) return provisional;
-    if (this.fieldComputing.has(key)) {
-      // Recursion: until its summary is done, assume it writes any name under each object
-      // it is passed and `this`; its other writes are found by the summary being computed.
-      const later = this.mayRunLater(fn) ? { later: true as const } : {};
-      const text = `\`${this.functionName(fn) ?? 'a function'}(...)\` at ${this.host.position(fn)}`;
-      const writes: FieldWrite[] = fn.parameters.map((parameter, param) => ({
-        names: ANY_NAMES,
-        target: { param, path: [], ...(parameter.dotDotDotToken ? { rest: true as const } : {}) },
-        ...later,
-        text,
-        assumed: true,
-      }));
-      writes.push({ names: ANY_NAMES, target: { self: [] }, ...later, text, assumed: true });
-      // And what the rounds of its summary found so far (a ring: see below).
-      const round = ringRounds.get(key);
-      for (const write of round?.writes ?? []) if (!write.assumed) writes.push(write);
-      return { writes, callsNow: [], ...(round?.runs ? { runs: round.runs } : {}), pending: new Set([key]) };
-    }
-    this.fieldComputing.add(key);
-    fieldsInProgress.add(key);
-    fieldWritesDepth++;
-    try {
-      // A function whose summary reaches itself (a ring: `walkB` -> `walkA` -> `walkB(box.child)`) is summarized in
-      // rounds: its recursive calls write what the round before found (the first, nothing more than the assumed
-      // above), until a round finds no more. Below `RING_DEPTH` it writes anything (closed), so that the rounds end.
-      for (let round = 0; ; round++) {
-        const { sites, pending: used } = this.fieldSitesIn(fn);
-        const pending = new Set(used);
-        const merged = new Map<string, FieldWrite>();
-        for (const site of sites) {
-          // Assigning a binding changes no object (see `checkHoist` for the binding itself).
-          if (site.binding) continue;
-          const later = !!site.later || !same(this.functionOf(site.site), fn) || this.afterSuspension(fn, site.site) ||
-            !!(fn as Ast.FunctionDeclaration).asteriskToken;
-          const target = this.writeTarget(fn, site, later);
-          if (target === 'new') continue;
-          const text = site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}`;
-          this.mergeWrite(merged, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text, ...(site.assumed ? { assumed: true as const } : {}) });
-        }
-        let runs = this.runsIn(fn, pending);
-        let writes = [...merged.values()];
-        // What it hands on may come back to it (a ring): its own unfinished summary is not a reason to drop this one.
-        const ring = pending.delete(key);
-        if (ring) {
-          const before = ringRounds.get(key);
-          const next = this.ringRound(fn, writes, runs, before, round >= RING_ROUNDS);
-          if (round < RING_ROUNDS && (!before || !this.sameRound(before, next))) {
-            ringRounds.set(key, next);
-            // What its callees in the ring made of the round before is made again.
-            for (const [other, summary] of provisionalWrites) if (summary.pending?.has(key)) provisionalWrites.delete(other);
-            continue;
-          }
-          writes = [...next.writes];
-          runs = [...(next.runs ?? [])];
-        }
-        const out: FieldWrites = { writes, callsNow: this.callsNowIn(fn), ...(runs.length ? { runs } : {}), ...(pending.size ? { pending } : {}) };
-        if (!pending.size) this.fieldSummaries.set(key, out);
-        else provisionalWrites.set(fn, out);
-        return out;
-      }
-    } finally {
-      this.fieldComputing.delete(key);
-      fieldsInProgress.delete(key);
-      ringRounds.delete(key);
-      if (--fieldWritesDepth === 0) provisionalWrites.clear();
-    }
+    const out = this.writeCycles.summarize(key, {
+      scan: () => this.scanFieldWrites(fn),
+      callsNow: () => this.callsNowIn(fn),
+      unknownWrites: (kind) => this.unknownWrites(fn, kind),
+    });
+    if (!out.pending) this.fieldSummaries.set(key, out);
+    return out;
   }
 
-  /** Adds a write to `merged`: one to the same object, at the same time, adds its names. */
-  private mergeWrite(merged: Map<string, FieldWrite>, write: FieldWrite): void {
-    const id = JSON.stringify([write.target ?? null, !!write.later, !!write.assumed]);
-    const before = merged.get(id);
-    merged.set(id, before ? { ...before, names: this.unionNames(before.names, write.names) } : write);
-  }
-
-  /**
-   * A round of a ring's summary (see `fieldWrites`): what it found, with what the rounds before found, a write
-   * below `RING_DEPTH` written as one of any name at that depth (which changes all below it, see `pathWritten`), a
-   * function run or an object handed below it as anything there (see `HandedRun`). `close`: too many rounds, it
-   * writes anything under each object it is handed (never reached: the depth bounds what a round can find).
-   */
-  private ringRound(fn: FnNode, writes: readonly FieldWrite[], runs: readonly HandedRun[], before: FieldWrites | undefined, close: boolean): FieldWrites {
-    const merged = new Map<string, FieldWrite>();
-    const cap = (write: FieldWrite): FieldWrite => {
-      const target = write.target;
-      if (!target) return write;
-      const path = 'self' in target ? target.self : target.path;
-      if (path.length <= RING_DEPTH) return write;
-      const capped = path.slice(0, RING_DEPTH);
-      return { ...write, names: ANY_NAMES, target: 'self' in target ? { self: capped } : { ...target, path: capped } };
+  /** Writes under every parameter and `this`, for a recursive call whose summary is unfinished. */
+  private unknownWrites(fn: FnNode, kind: 'assumed' | 'closed'): FieldWrite[] {
+    const assumed = kind === 'assumed';
+    const text = `\`${this.functionName(fn) ?? 'a function'}(...)\` at ${this.host.position(fn)}`;
+    const common = {
+      names: ANY_NAMES,
+      text,
+      ...(assumed ? { assumed: true as const } : {}),
+      ...(assumed && this.mayRunLater(fn) ? { later: true as const } : {}),
     };
-    for (const write of [...(before?.writes ?? []), ...writes]) this.mergeWrite(merged, cap(write));
-    if (close) {
-      const text = `\`${this.functionName(fn) ?? 'a function'}(...)\` at ${this.host.position(fn)}`;
-      fn.parameters.forEach((parameter, param) =>
-        this.mergeWrite(merged, { names: ANY_NAMES, target: { param, path: [], ...(parameter.dotDotDotToken ? { rest: true as const } : {}) }, text }));
-      this.mergeWrite(merged, { names: ANY_NAMES, target: { self: [] }, text });
-    }
-    const capArg = (arg: HandedArg | undefined): HandedArg | undefined =>
-      arg && arg.path.length > RING_DEPTH ? { ...arg, path: arg.path.slice(0, RING_DEPTH), deep: true } : arg;
-    const found = new Map<string, HandedRun>();
-    for (const run of [...(before?.runs ?? []), ...runs]) {
-      const deep = run.path.length > RING_DEPTH;
-      const capped: HandedRun = { ...run, path: deep ? run.path.slice(0, RING_DEPTH) : run.path, args: run.args.map(capArg), ...(deep ? { deep: true as const } : {}) };
-      found.set(JSON.stringify(capped), capped);
-    }
-    return { writes: [...merged.values()], callsNow: [], ...(found.size ? { runs: [...found.values()] } : {}) };
+    const writes: FieldWrite[] = fn.parameters.map((parameter, param) => ({
+      ...common,
+      target: { param, path: [], ...(parameter.dotDotDotToken ? { rest: true as const } : {}) },
+    }));
+    writes.push({ ...common, target: { self: [] } });
+    return writes;
   }
 
-  /** Whether two rounds of a ring's summary found the same (see `ringRound`): the text of a write aside. */
-  private sameRound(a: FieldWrites, b: FieldWrites): boolean {
-    const shape = (summary: FieldWrites) => JSON.stringify([
-      summary.writes.map((write) => JSON.stringify([write.target ?? null, !!write.later, !!write.assumed, [...write.names.names].sort(), !!write.names.index, !!write.names.any])).sort(),
-      (summary.runs ?? []).map((run) => JSON.stringify(run)).sort(),
-    ]);
-    return shape(a) === shape(b);
+  /** One pass over the body, using the current summaries of the functions it calls. */
+  private scanFieldWrites(fn: FnNode) {
+    const { sites, pending: used } = this.fieldSitesIn(fn);
+    const pending = new Set(used);
+    const merged = new Map<string, FieldWrite>();
+    for (const site of sites) {
+      // Assigning a binding changes no object (see `checkHoist` for the binding itself).
+      if (site.binding) continue;
+      const later = !!site.later || !same(this.functionOf(site.site), fn) || this.afterSuspension(fn, site.site) ||
+        !!(fn as Ast.FunctionDeclaration).asteriskToken;
+      const target = this.writeTarget(fn, site, later);
+      if (target === 'new') continue;
+      const text = site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}`;
+      mergeWrite(merged, { names: site.names, ...(target ? { target } : {}), ...(later ? { later: true as const } : {}), text, ...(site.assumed ? { assumed: true as const } : {}) });
+    }
+    const runs = this.runsIn(fn, pending);
+    return { writes: [...merged.values()], runs, pending };
   }
 
   /**
@@ -10288,7 +10303,7 @@ export class ModuleAnalysis {
         }
         const id = String(later);
         const before = merged.get(id);
-        if (before) merged.set(id, { ...before, names: this.unionNames(before.names, site.names) });
+        if (before) merged.set(id, { ...before, names: unionNames(before.names, site.names) });
         else merged.set(id, { names: site.names, ...(later ? { later: true as const } : {}), text: site.inner ?? `\`${this.codeLine(site.at)}\` at ${this.host.position(site.at)}` });
       }
     }
@@ -11460,8 +11475,11 @@ export class ModuleAnalysis {
     };
     let child = site;
     let node = site.parent;
+    // A guard whose branch holds the call that starts the query held when it started (see `guardsOnPath`).
+    const held = this.heldAtStart(meta);
     for (; node && !same(node, meta.boundary) && !same(node, meta.pages?.page) && !same(node, meta.pages?.next); child = node, node = node.parent) {
       if (this.isFunctionBoundary(node) && !this.isArrayCallback(node)) return { when: undefined, unsure: true, unmodeled: true };
+      if (held(child)) continue;
       if (node.kind === k.IfStatement) {
         const statement = node as Ast.IfStatement;
         if (same(child, statement.thenStatement)) guard(statement.expression, true);
@@ -20806,8 +20824,18 @@ export class ModuleAnalysis {
    * cannot add to it).
    */
   private listWrite(variable: Ast.VariableDeclaration): Ast.Node | undefined {
-    const references = this.namesOf(variable);
-    return references ? this.writeThrough(references, 0) : variable;
+    // A callback in an object can return that object or one of its members. Finding
+    // where it is passed asks about the same declaration again. Until we have checked
+    // every use, treat it as a value that may change.
+    const key = keyOf(variable);
+    if (this.checkingListWrites.has(key)) return variable;
+    this.checkingListWrites.add(key);
+    try {
+      const references = this.namesOf(variable);
+      return references ? this.writeThrough(references, 0) : variable;
+    } finally {
+      this.checkingListWrites.delete(key);
+    }
   }
 
   /**
@@ -23657,6 +23685,40 @@ export class ModuleAnalysis {
   }
 
   /**
+   * For `functionMemberNames`: whether an `Object.assign` whose sources are not written out may copy a function onto its
+   * target, by the sources' types (a property or an index typed as a function, or a type that does not say). Schema data
+   * gives none of the project's: a field with arguments is read by a call of the runtime's. Any other write under a name
+   * the compiler cannot tell may.
+   */
+  private assignGivesFunction(entry: Member): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const call = entry.member;
+    if (entry.value || call.kind !== k.CallExpression) return true;
+    const callee = this.skipOuter((call as Ast.CallExpression).expression);
+    if (callee.kind !== k.PropertyAccessExpression || (callee as Ast.PropertyAccessExpression).name.text !== 'assign') return true;
+    const mayBeFunction = (type: Sync.Type, depth: number): boolean => {
+      const member = this.withoutNullish(type);
+      if (depth > 4 || this.isLoose(member)) return true;
+      if (member.flags & TypeFlags.Union) return (member as Sync.UnionOrIntersectionType).getTypes().some((each) => mayBeFunction(each, depth + 1));
+      return this.facts.callSignaturesOf(member).length > 0 || member.getSymbol()?.name === 'Function';
+    };
+    const gives = (type: Sync.Type, depth: number): boolean => {
+      const source = this.withoutNullish(type);
+      if (depth > 4 || this.isLoose(source)) return true;
+      if (source.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+        return (source as Sync.UnionOrIntersectionType).getTypes().some((each) => gives(each, depth + 1));
+      }
+      if (!(source.flags & TypeFlags.Object)) return false;
+      const declarations = source.getSymbol()?.declarations ?? [];
+      if (declarations.length && declarations.every((handle) => handle.path === this.host.generatedPath)) return false;
+      if (this.checker.getIndexInfosOfType(source).some((info) => mayBeFunction(info.valueType, 0))) return true;
+      return this.facts.typesOfSymbols(this.checker.getPropertiesOfType(source)).some((property) => mayBeFunction(property, 0));
+    };
+    return (call as Ast.CallExpression).arguments.slice(1).some((source) => source.kind === k.SpreadElement || gives(this.typeAt(source), 0));
+  }
+
+  /**
    * The names of the members this module writes (see `membersNamed`) that may hold a
    * function: a call of a member of that name elsewhere may run it (`memberImplementations`),
    * in a module that need not import this one. For questions about one part of the project
@@ -23680,8 +23742,9 @@ export class ModuleAnalysis {
       // receiver's type admits the object's (`memberImplementations`), so the call names a member of that type
       // (or of the prototype's). An object of a type that names none, or `any`: the name itself, which no text holds.
       for (const entry of list) {
-        // An object that never leaves its binding: no call elsewhere receives it.
-        if (entry.local?.() || (name === ANY_MEMBER && !holds(entry))) continue;
+        // An object that never leaves its binding: no call elsewhere receives it. `Object.assign(target, todo)`: what
+        // it copies are the sources' own properties, none of which is a function when their types say so.
+        if (entry.local?.() || (name === ANY_MEMBER && (!holds(entry) || !this.assignGivesFunction(entry)))) continue;
         // The object's type, the prototype's, and the object as the built-in returns it (`Object.assign({}, props)`:
         // `{} & typeof props`; `Object.setPrototypeOf` returns `any`, which says nothing).
         const types = [this.holderType(entry), ...(name === PROTOTYPE && entry.value ? [this.withoutNullish(this.typeAt(entry.value))] : [])];
@@ -25217,7 +25280,7 @@ export class ModuleAnalysis {
         `Destructure run where useAction is called (const [run] = useAction(fn)) and call it, or hand it on, from there; or pass the id instead of the object.`;
     }
     if (isExternalPath(declaration.path) || declaration.kind === k.FunctionDeclaration || declaration.kind === k.MethodDeclaration) {
-      return `"${callee}" is declared without a body the compiler can see`;
+      return this.builtPackage(callee, declaration) ?? `"${callee}" is declared without a body the compiler can see`;
     }
     if (declaration.kind === k.FunctionType || declaration.kind === k.CallSignature || declaration.kind === k.MethodSignature) {
       // `ref.current(todo)` of `useRef(onSelect)`: a callback kept from an earlier render.
@@ -25235,6 +25298,45 @@ export class ModuleAnalysis {
         `\`new ${callee}().title(todo)\`), or to a function`;
     }
     return `the compiler cannot see the code of "${callee}"`;
+  }
+
+  /**
+   * A component or function of a package built to `dist/`: its declaration is in a `.d.ts` and its parameters
+   * name a schema type, which a library's cannot (lodash's take a `T`), so it is the project's own package,
+   * consumed built. Its code is not in the program; what to do instead, for NOGQL1007.
+   */
+  private builtPackage(callee: string, declaration: NonNullable<Sync.Signature['declaration']>): string | undefined {
+    if (!/\.d\.[cm]?ts$/.test(declaration.path)) return undefined;
+    const node = declaration.resolve() as Ast.SignatureDeclaration | undefined;
+    const source = node?.getSourceFile();
+    const typed = source ? (node!.parameters ?? []).map((parameter) => (parameter.type ? source.text.slice(parameter.type.getStart(source), parameter.type.end) : '')).join(' ') : '';
+    const named = [...typed.matchAll(/\b[A-Z][A-Za-z0-9_]*/g)].map(([name]) => name).find((name) => this.schema.isComposite(name));
+    if (!named) return undefined;
+    const from = this.importedFrom(callee.split('.')[0]!);
+    // The checker's path is case-folded on a case-insensitive volume; the source file keeps the name.
+    return `"${callee}" comes from ${from ? `the package ${from}` : 'a package'} as built code (${basename(source!.fileName)}): its code is not in ` +
+      'the program, only its types, so the compiler cannot see what it reads. Consume the package as source: point its package.json ' +
+      '"exports" (or a tsconfig "paths" entry) at its src/, which Vite and Next.js then compile with the app ("Monorepos" in the setup guide). ' +
+      `Or have it declare what it reads: type the parameter with only those fields, like ${this.pickHint(named)}, and a Pick for each object ` +
+      'it reads further (author: Pick<User, \'name\'>).';
+  }
+
+  /** The module an identifier of this module is imported from, as the import names it. */
+  private importedFrom(name: string): string | undefined {
+    const k = this.kind;
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
+      const declaration = statement as Ast.ImportDeclaration;
+      const clause = declaration.importClause;
+      const bindings = clause?.namedBindings;
+      const names = [
+        clause?.name?.text,
+        ...(bindings?.kind === k.NamedImports ? (bindings as Ast.NamedImports).elements.map((element) => element.name.text) : []),
+        ...(bindings?.kind === k.NamespaceImport ? [(bindings as Ast.NamespaceImport).name.text] : []),
+      ];
+      if (names.includes(name) && declaration.moduleSpecifier.kind === k.StringLiteral) return (declaration.moduleSpecifier as Ast.StringLiteral).text;
+    }
+    return undefined;
   }
 
   /**
@@ -25313,6 +25415,7 @@ export class ModuleAnalysis {
     if (/is a type guard/.test(reason)) return 'narrow-with-typeof';
     if (/runs what useAction\(\) is given/.test(reason)) return 'write-out-action';
     if (/runs a useAction\(\) function/.test(reason)) return 'destructure-run';
+    if (/as built code/.test(reason)) return 'consume-as-source';
     return 'type-with-fields';
   }
 
@@ -25407,6 +25510,12 @@ export class ModuleAnalysis {
     const data = (node: Ast.Node | undefined, lists: boolean): string[] => {
       if (!node) return [];
       const value = this.skipOuter(node.kind === k.SpreadElement ? (node as Ast.SpreadElement).expression : node);
+      // A list's own keys are its indices (`Object.values(todos)`, `for (const i in todos)`): its items, whose reads are followed.
+      if (lists) {
+        const type = this.withoutNullish(this.typeAt(value));
+        const members = type.flags & this.host.backend.sync.TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+        if (members.every((member) => this.facts.isList(member))) return [];
+      }
       const carried = this.carriedAt(value);
       // Typed with the fields it has (`todo: { id: string; text: string }`): those were selected where it was so typed.
       if (carried.length) return this.facts.carried(this.typeAt(value)).length ? [...carried] : [];
@@ -26440,13 +26549,14 @@ export class ModuleAnalysis {
     while (statement && statement.kind !== k.ImportDeclaration && statement.kind !== k.SourceFile) statement = statement.parent;
     if (!declaration || statement?.kind !== k.ImportDeclaration) return `"${this.shortText(callee)}" is a value of type any`;
     const specifier = (statement as Ast.ImportDeclaration).moduleSpecifier;
-    const from = this.text(specifier);
+    // The factory that produced a component can be imported in a different module.
+    const from = specifier.getText();
     const module = this.symbolAt(specifier);
     if (!module) return `the module ${from} it is imported from does not resolve`;
     const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration);
     if (ambient) return `the module ${from} is declared without types`;
     const named = declaration.kind === k.ImportSpecifier ? (declaration as Ast.ImportSpecifier).propertyName ?? (declaration as Ast.ImportSpecifier).name : undefined;
-    return named ? `the module ${from} has no export "${this.text(named)}"` : `what the module ${from} exports is typed any`;
+    return named ? `the module ${from} has no export "${named.getText()}"` : `what the module ${from} exports is typed any`;
   }
 
   /**
@@ -26635,6 +26745,11 @@ export class ModuleAnalysis {
     // Operations exist even when nothing is read from them yet.
     for (const call of calls) {
       if (call.kind === k.CallExpression) this.operationFor(call as Ast.CallExpression);
+    }
+    // Once every mutation's promise was followed: what is left is said by type.
+    for (const operation of this.operations) {
+      const meta = this.operationMeta.get(operation);
+      if (operation.operation === 'mutation' && meta?.executor) this.promiseTyped(meta.call);
     }
     return this.collected;
   }
@@ -28244,7 +28359,7 @@ export class ModuleAnalysis {
 
   /** An expression's text on one line, cut at 60 characters. */
   private shortText(node: Ast.Node): string {
-    const text = this.text(node).replace(/\s+/g, ' ');
+    const text = node.getText().replace(/\s+/g, ' ');
     return text.length > 60 ? `${text.slice(0, 57)}...` : text;
   }
 

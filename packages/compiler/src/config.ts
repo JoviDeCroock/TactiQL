@@ -49,6 +49,13 @@ export interface NogqlConfig {
    */
   keyFields?: string[] | false;
   /**
+   * A type's key fields, where `keyFields` does not fit it: `{ Repository: ['nameWithOwner'] }`
+   * (scalar fields of the type, without arguments), or `null` for a type whose objects have no
+   * key and are stored inside the object that holds them (`{ Money: null }`). Selections, the
+   * generated Graphcache `keys`, optimistic values and `startQuery(object)` all read it.
+   */
+  keys?: Record<string, string[] | null>;
+  /**
    * What a mutation result or subscription event selects on each object with key fields.
    * `shared` (the default) also selects the fields without arguments that the project's
    * queries select on its type, so the result updates what they show; `own` selects only
@@ -149,6 +156,8 @@ export interface ResolvedConfig {
   persisted: Required<PersistedConfig> | undefined;
   fragmentArguments: 'inline' | 'native';
   keyFields: readonly string[];
+  /** The config's `keys`: per type, its key fields, or `null` for none. */
+  keys: Readonly<Record<string, readonly string[] | null>>;
   mutationResults: 'shared' | 'own';
   signals: boolean;
   serverComponents: boolean;
@@ -234,6 +243,7 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
     },
     fragmentArguments: config.fragmentArguments ?? 'inline',
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
+    keys: keysOf(config.keys),
     mutationResults: config.mutationResults ?? 'shared',
     signals: config.signals ?? false,
     serverComponents: !!config.serverComponents,
@@ -249,6 +259,21 @@ export function resolveConfig(config: NogqlConfig, cwd: string = process.cwd(), 
     later: laterOf(config.later),
     off: offCodes(config.diagnostics),
   };
+}
+
+/** The config's `keys`, each a list of field names or `null`; what the schema says of them is checked with it (`keysProblems`). */
+function keysOf(keys: unknown): Readonly<Record<string, readonly string[] | null>> {
+  if (keys === undefined) return {};
+  if (typeof keys !== 'object' || keys === null || Array.isArray(keys)) {
+    throw new Error(`nogql: "keys" is ${JSON.stringify(keys)}. It names types with their key fields, or null for none: keys: { Repository: ['nameWithOwner'], Money: null }.`);
+  }
+  for (const [type, fields] of Object.entries(keys)) {
+    if (fields === null) continue;
+    if (!Array.isArray(fields) || !fields.length || fields.some((field) => typeof field !== 'string')) {
+      throw new Error(`nogql: "keys" gives ${type} ${JSON.stringify(fields)}. Give a type its key fields, keys: { ${type}: ['id'] }, or null when it has none: keys: { ${type}: null }.`);
+    }
+  }
+  return keys as Record<string, readonly string[] | null>;
 }
 
 function laterOf(later: unknown): 'defer' | undefined {
