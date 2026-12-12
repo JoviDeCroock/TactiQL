@@ -234,7 +234,9 @@ export function AcceptToggle({ todo, toggle }: { todo: Todo; toggle: (id: string
 
 Data that depends on who is signed in comes from an api made per request from the
 visitor's session, flagged as theirs. Pages that are the same for everyone come from an
-api with the server's own credentials, never flagged. Keep the two apart:
+api with the server's own credentials, never flagged. Keep the two apart. In your app the
+visitor's `getApi` is the one `src/api.ts` exports, now async (`await getApi()`); here it has a
+file of its own beside that one:
 
 ```ts
 // src/visitor-api.ts
@@ -368,6 +370,15 @@ export const getServiceApi = cache(() =>
   again with options it had before after others (per request, with each visitor's; a hot
   reload makes it again with new options, which is not said). What else the options vary by (a `fetch` of your own reading
   the request) it cannot see.
+
+An api of public data, made once on purpose:
+
+```ts
+// src/public-api.ts
+import { connect } from './graphql';
+
+export const publicApi = connect({ url: 'http://localhost:4000/graphql', shared: true });
+```
 
 **Prerendered pages** (`generateStaticParams`, `revalidate`, and with Cache Components the
 static shell and `'use cache'`) are the same for every visitor: their api is the
