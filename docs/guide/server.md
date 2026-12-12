@@ -208,6 +208,20 @@ export async function toggle(id: string) {
 // <button onClick={async () => api.accept(await toggle(id))}>Toggle</button>
 ```
 
+With `{ refetch }`, `accept` also asks again the queries that can hold those types:
+
+```tsx
+// src/AcceptToggle.tsx
+'use client';
+import { useClient } from 'urql';
+import { connect, type Todo } from './graphql';
+
+export function AcceptToggle({ todo, toggle }: { todo: Todo; toggle: (id: string) => Promise<unknown> }) {
+  const api = connect(useClient());
+  return <button onClick={async () => api.accept(await toggle(todo.id), { refetch: ['Todo'] })}>{todo.status}</button>;
+}
+```
+
 ### Signed-in apps
 
 Data that depends on who is signed in comes from an api made per request from the

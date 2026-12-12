@@ -367,12 +367,22 @@ export const status = signal<Status>('OPEN');
 export const shown = connect(client).live(todoPages, computed(() => ({ status: status.value })));
 
 // src/TodoPages.tsx
+import { startMutation, temporaryId } from './graphql';
 import { shown } from './liveFeeds';
 
 export function TodoPages() {
+  const mutation = startMutation();
+  const add = (text: string) => mutation.addTodo({ text }, { insert: { into: shown, value: { id: temporaryId(), text } } });
   return (
     <section>
-      <ul>{shown.pages.value.flat().map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+      <ul>
+        {shown.pages.value.flat().map((todo) => (
+          <li key={todo.id}>
+            {todo.text} <button onClick={() => mutation.deleteTodo({ id: todo.id }, { remove: { from: shown, value: todo } })}>Delete</button>
+          </li>
+        ))}
+      </ul>
+      <button onClick={() => add('Another one')}>Add</button>
       {shown.hasMore.value && <button onClick={() => void shown.loadMore()}>More</button>}
       {shown.error.value && <button onClick={() => void shown.retry()}>Retry</button>}
     </section>

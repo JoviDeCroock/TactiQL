@@ -443,8 +443,11 @@ export function DoneButton({ todo }: { todo: Todo }) {
 $ tactiql print DoneButton_done_toggleTodoMutation
 ...
 # after toggleTodo, with urql's document cache (mounted queries):
+#   TodoActionsQuery: asked again: list of Todo
 #   TodoLinesQuery: asked again: list of Todo
-#   (1 other query holds none of its types: never asked again)
+#   todoLists_pageQuery: asked again: list of Todo
+#   todoLists_recentQuery: asked again: list of Todo
+#   (3 other queries hold none of its types: never asked again)
 # patch of toggleTodo: shown while it runs, taken back if it fails; on success the queries that show a field it writes are asked again
 #   User.todoCount: read by DoneButtonQuery
 #   Query.openCount: read by DoneButtonQuery
@@ -491,7 +494,8 @@ export function TodoLines({ limit }: { limit: number }) {
   const add = (text: string) =>
     mutation.addTodo(
       { text },
-      { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } } },
+      // The server puts a new todo first, as at: 'start' does: nothing to ask again.
+      { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer }, at: 'start' }, refetch: false },
     );
   return (
     <ul>
@@ -556,7 +560,7 @@ export function DeleteTodo({ id }: { id: string }) {
   call site shows it again when it comes back. A list a definition returns is named as
   `startQuery()` or `api.live()` handed it out: `into: timeline` where
   `timeline = startQuery(timelineQuery, id)` (the definition may read it with `?.` and fall
-  back with `?? []`), a member of what it returns (`into: data.messages`), or
+  back with `?? []`), a member of what it returns (`into: data.todos`), or
   `into: current.data.value!`. The runtime finds where it shows, so the new item shows there
   (and, when the list's object has key fields, in the other lists of that object's field read
   with the same arguments). A `const` that holds the read is the read: `into: labels` where
@@ -571,6 +575,43 @@ export function DeleteTodo({ id }: { id: string }) {
   the one inserting), a context it is provided through (to every provider); where it cannot
   be (kept in a store, a context no component of the project provides, a prop of a component
   nothing in the project renders), the insert is not checked and TACTIQL1276 says so.
+
+```tsx
+// src/todoLists.ts
+import { signal } from '@preact/signals-core';
+import { Client, cacheExchange, fetchExchange } from 'urql';
+import { connect, defineQuery, temporaryId } from './graphql';
+
+export const client = new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] });
+/** An object of lists: the todos are one member. */
+export const page = defineQuery((query, limit: number) => ({ todos: query.todos({ limit }), viewer: query.viewer }));
+/** One list, as signals. */
+export const recent = defineQuery((query, limit: number) => query.todos({ limit }));
+const api = connect(client);
+export const limit = signal(10);
+export const current = api.live(recent, limit);
+export const texts = () => current.data.value?.map((todo) => todo.text) ?? [];
+export const addRecent = (text: string) =>
+  api.mutation.addTodo({ text }, { insert: { into: current.data.value!, value: { id: temporaryId(), text, status: 'OPEN' } } });
+
+// src/TodoPanel.tsx
+import { startMutation, startQuery, temporaryId } from './graphql';
+import { page } from './todoLists';
+
+export function TodoPanel() {
+  const data = startQuery(page, 10);
+  const mutation = startMutation();
+  const add = (text: string) => mutation.addTodo({ text }, { insert: { into: data.todos, value: { id: temporaryId(), text, status: 'OPEN' } } });
+  return (
+    <div>
+      <p>{data.viewer.name}</p>
+      <ul>{data.todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+      <button onClick={() => add('Another one')}>Add</button>
+    </div>
+  );
+}
+```
+
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and every field the items of the list `into` names read, in any
   query or feed of the project that shows that list: a field left out is TACTIQL1129 naming
@@ -624,6 +665,41 @@ $ tactiql print TodoLines_add_addTodoMutation
 ...
 # after addTodo: refetch: false, so no query is asked again:
 #   Query.todos: not asked again: you said refetch: false; the row is at the start until the list is next asked
+```
+
+The other rows of the table, and `refetch: false` on a mutation whose result is all that
+changes:
+
+```tsx
+// src/TodoActions.tsx
+import { startMutation, startQuery, temporaryId } from './graphql';
+
+export function TodoActions({ limit }: { limit: number }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  // The result is the toggled todo: its patch is all that changes.
+  const toggle = (id: string) => mutation.toggleTodo({ id }, { refetch: false });
+  // The list is asked again to confirm the row; no other query is.
+  const add = (text: string) =>
+    mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } }, refetch: [] });
+  // The list, and the queries that can hold a User.
+  const addMine = (text: string) =>
+    mutation.addTodo({ text }, { insert: { into: query.todos({ limit }), value: { id: temporaryId(), text, status: 'OPEN', author: query.viewer } }, refetch: ['User'] });
+  // A Boolean says nothing of what changed: the queries that can hold a Todo ask again.
+  const drop = (id: string) => mutation.deleteTodo({ id }, { refetch: ['Todo'] });
+  return (
+    <ul>
+      {query.todos({ limit }).map((todo) => (
+        <li key={todo.id}>
+          <button onClick={() => toggle(todo.id)}>{todo.status}</button> {todo.text} <button onClick={() => drop(todo.id)}>Delete</button>
+        </li>
+      ))}
+      <li>
+        <button onClick={() => add('Another one')}>Add</button> <button onClick={() => addMine('Mine')}>Add mine</button>
+      </li>
+    </ul>
+  );
+}
 ```
 
 - A connection is named as the page reads it: the connection itself, its `nodes` or its
@@ -688,6 +764,35 @@ export function IssueLabels({ number }: { number: number }) {
   list's edges (one it lacks is TACTIQL1129, naming it and where it is read); `node` is the
   value and `cursor` the neighbour's, so neither goes in it. Without `edge`, such a field is
   refused (TACTIQL1129): give it, or leave `insert` out and the list is asked again.
+
+```tsx
+// src/Stargazers.tsx
+import { startMutation, startQuery } from './graphql';
+
+export function Stargazers() {
+  const query = startQuery();
+  const mutation = startMutation();
+  const repository = query.repository({ owner: 'octo', name: 'hello' });
+  if (!repository) return null;
+  const viewer = query.viewer;
+  const star = () =>
+    mutation.addStar(
+      { input: { starrableId: repository.id } },
+      { insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer, edge: { starredAt: new Date().toISOString() } } },
+    );
+  return (
+    <ul>
+      {(repository.stargazers({ first: 5 }).edges ?? []).map((edge) => edge && (
+        <li key={edge.node.id}>{edge.node.name} since {edge.starredAt}</li>
+      ))}
+      <li>
+        <button onClick={star}>Star as {viewer.name}</button>
+      </li>
+    </ul>
+  );
+}
+```
+
 - A feed inserts at the start of its first page, and at the end of its last page only once
   every page of the list is loaded: while `hasMore` is true, `at: 'end'` shows nothing, and
   the item appears when its page loads. That is judged on the feed the mutation named, or
@@ -768,6 +873,31 @@ export function LiveComments({ todo }: { todo: Todo }) {
   `remove: comment` does; `remove: 'Comment'` takes each event as the ID of the Comment to
   remove (the field returns the type's key, an `ID`); `remove: { from: feed }` takes the
   event's object out of that feed only. Nothing is asked.
+
+```tsx
+// src/LiveLabels.tsx
+import { startSubscription, type Issue, type Todo } from './graphql';
+
+export function LiveLabels({ issue }: { issue: Issue }) {
+  const subscription = startSubscription();
+  // The page reads totalCount, which only the server counts: each event asks the list again.
+  subscription.labelAdded({ labelable: issue.id }, { insert: { into: issue.labels({ first: 10 })?.nodes }, refetch: ['Label'] });
+  // Each event is a label taken off: out of every list on screen.
+  subscription.labelRemoved({ labelable: issue.id }, { remove: true });
+  const labels = issue.labels({ first: 10 });
+  return <p>{labels?.totalCount ?? 0} labels: {(labels?.nodes ?? []).map((label) => label?.name).join(', ')}</p>;
+}
+
+export function CommentCount({ todo }: { todo: Todo }) {
+  const subscription = startSubscription();
+  // Without insert: each event asks again the queries that hold a Comment.
+  subscription.commentAdded({ todo: todo.id }, { refetch: ['Comment'] });
+  // Each todo added asks again the queries that hold a Todo.
+  subscription.todoAdded({}, { refetch: ['Todo'] });
+  return <span>{todo.comments({ first: 50 }).length} comments</span>;
+}
+```
+
 - `tactiql print` says what each event does:
 
 ```text
@@ -933,7 +1063,7 @@ export function Retitle({ id }: { id: string }) {
   cached result from before a patch of one of its types (a mutation with
   `refetch: false`, an event) sends one request for it, unless its request policy (the
   call's or the client's) is `cache-only`. A type counts for the objects a result returns,
-  what `remove` and `insert` change and what `refetch: ['Type']` names; what `patch` writes
+  what `remove` and `insert` change and the types `refetch` names; what `patch` writes
   beside the result counts per field: a patch of `Ticket.commentCount` makes older a cached
   query that reads a ticket's `commentCount`, not a ticket page that does not, and one of
   `Query.openCount` every query that reads `openCount`. `tactiql print <mutation>` says which. Data is as new as the moment its request went

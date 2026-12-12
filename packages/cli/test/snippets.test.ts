@@ -42,11 +42,13 @@ function snippetSchema(): string {
     .replace('type Mutation {\n', 'type Mutation {\n  sendMessage(channel: ID!, text: String!): Message!\n')
     .replace('  hasNextPage: Boolean!\n  endCursor: String\n', '  hasNextPage: Boolean!\n  endCursor: String\n  hasPreviousPage: Boolean!\n  startCursor: String\n');
   if (!chat.includes('messages(channel') || !chat.includes('sendMessage') || !chat.includes('startCursor')) throw new Error('The example schema changed: update snippetSchema()');
-  // GitHub's labels: an issue's and a repository's, nullable connections of nullable lists.
+  // GitHub's labels: an issue's and a repository's, nullable connections of nullable lists;
+  // its stargazers, edges with a field of their own (starredAt); labels added and taken off as events.
   const labels = chat
     .replace('  viewer: User!\n', '  viewer: User!\n  repository(owner: String!, name: String!): Repository\n')
-    .replace('type Mutation {\n', 'type Mutation {\n  addLabelsToLabelable(input: LabelsInput!): LabelsPayload\n  removeLabelsFromLabelable(input: LabelsInput!): LabelsPayload\n');
-  if (!labels.includes('repository(owner') || !labels.includes('addLabelsToLabelable')) throw new Error('The example schema changed: update snippetSchema()');
+    .replace('type Mutation {\n', 'type Mutation {\n  addLabelsToLabelable(input: LabelsInput!): LabelsPayload\n  removeLabelsFromLabelable(input: LabelsInput!): LabelsPayload\n  addStar(input: StarInput!): StarPayload\n')
+    .replace('type Subscription {\n', 'type Subscription {\n  labelAdded(labelable: ID!): Label!\n  labelRemoved(labelable: ID!): Label!\n');
+  if (!labels.includes('repository(owner') || !labels.includes('addLabelsToLabelable') || !labels.includes('labelAdded')) throw new Error('The example schema changed: update snippetSchema()');
   return `${labels}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
     'type Reaction {\n  emoji: String!\n  count: Int!\n  viewerHasReacted: Boolean!\n}\n' +
     'type ValidationError {\n  message: String!\n}\nunion RetitleResult = Todo | ValidationError\n' +
@@ -56,7 +58,9 @@ function snippetSchema(): string {
     'type Label implements Node {\n  id: ID!\n  name: String!\n  color: String!\n}\ntype LabelEdge {\n  cursor: String!\n  node: Label\n}\n' +
     'type LabelConnection {\n  edges: [LabelEdge]\n  nodes: [Label]\n  pageInfo: PageInfo!\n  totalCount: Int!\n}\n' +
     'type Issue implements Node {\n  id: ID!\n  title: String!\n  labels(first: Int, after: String): LabelConnection\n}\n' +
-    'type Repository implements Node {\n  id: ID!\n  issue(number: Int!): Issue\n  labels(first: Int, after: String): LabelConnection\n}\n' +
+    'type Repository implements Node {\n  id: ID!\n  issue(number: Int!): Issue\n  labels(first: Int, after: String): LabelConnection\n  stargazers(first: Int, after: String): StargazerConnection!\n}\n' +
+    'type StargazerEdge {\n  cursor: String!\n  node: User!\n  starredAt: String!\n}\ntype StargazerConnection {\n  edges: [StargazerEdge]\n  pageInfo: PageInfo!\n  totalCount: Int!\n}\n' +
+    'input StarInput {\n  starrableId: ID!\n}\ntype StarPayload {\n  starrable: Repository\n}\n' +
     'input LabelsInput {\n  labelableId: ID!\n  labelIds: [ID!]!\n}\ntype LabelsPayload {\n  labelable: Issue\n}\n';
 }
 
@@ -65,6 +69,8 @@ interface Snippets {
   documents: string[];
   /** Blocks marked `error TACTIQL…`: their files, and the code they must produce. */
   errors: { files: Map<string, string>; code: string }[];
+  /** `text` blocks that quote `$ tactiql print <name>`: the name, and the lines quoted (`...` for lines left out). */
+  prints: { name: string; lines: string[] }[];
 }
 
 /** The `## ` headings of a markdown document, after the introduction (`undefined`). */
@@ -102,7 +108,13 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
   const files = new Map<string, string>();
   const documents: string[] = [];
   const errors: Snippets['errors'] = [];
+  const prints: Snippets['prints'] = [];
   for (const [, language, info, body] of section.matchAll(/```(\w+)([^\n]*)\n([\s\S]*?)```/g)) {
+    const quoted = language === 'text' ? /^\$ tactiql print (\S+)\n/.exec(body!) : null;
+    if (quoted) {
+      prints.push({ name: quoted[1]!, lines: body!.slice(quoted[0].length).split('\n').filter((line) => line.trim() && line.trim() !== '...') });
+      continue;
+    }
     if (language === 'graphql') {
       documents.push(body!);
       continue;
@@ -121,7 +133,7 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
     if (kind) throw new Error(`${where}: unknown info string "${info!.trim()}"`);
     readFiles(body!, files, where);
   }
-  return { files, documents, errors };
+  return { files, documents, errors, prints };
 }
 
 /** A document on one line without `__typename`, split into its definitions by name. */
@@ -301,6 +313,13 @@ function expectCompiles(markdown: string, heading: string | undefined, options: 
         expect(printed.get(name), `${name} as tactiql print prints it`).toBe(text);
       }
     }
+    // What the guide quotes of `tactiql print` is what it prints for the samples above it.
+    for (const { name, lines } of shown.prints) {
+      const output = run(dir, process.execPath, bin, 'print', name).stdout.split('\n').map((line) => line.trimEnd());
+      expect(lines.filter((line) => !output.includes(line.trimEnd())), `lines the guide quotes of tactiql print ${name} that it does not print`).toEqual([]);
+    }
+  } else {
+    expect(shown.prints, 'a quoted tactiql print needs the samples it prints').toEqual([]);
   }
   for (const { files, code } of shown.errors) {
     const { check } = compile({ files }, options);

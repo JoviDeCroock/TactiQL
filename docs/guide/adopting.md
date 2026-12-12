@@ -96,7 +96,7 @@ how the cache learns about a mutation.
   holds that `Todo` by key, with every field it reads in the result, is patched instead
   ([the cache](mutations.md#the-cache)). `tactiql print` lists each operation's
   `# typenames`. A mutation that returns a scalar (`deleteTodo: Boolean`) names what it
-  changed: `{ remove: todo }`, or `{ refetch: ['Todo'] }`; `refetch: false` sends
+  changed: `{ remove: todo }`, or `{ refetch: ['Todo'] }` ([Lists](mutations.md#lists-remove-and-insert)); `refetch: false` sends
   nothing more. For anything else, `refetch(query)` where the query starts, and
   `optimistic` and `insert` for what should show before the server answers.
 - **Graphcache keeps working**: every selection has its key fields, so a mutation result
@@ -273,7 +273,7 @@ one), as with Apollo's `useSuspenseQuery`.
   `api.accept(result)`. Every TactiQL query that shows an object of the result (found by
   `__typename`, which Apollo adds, and `id`) shows its new fields; `{ refetch: ['Todo'] }`
   also asks again the TactiQL queries that can hold a `Todo` in a list, for an object added or
-  removed. Without that, TactiQL screens show what they had until they fetch again.
+  removed ([Server components](server.md#server-components)). Without that, TactiQL screens show what they had until they fetch again.
 - **A TactiQL mutation, Apollo screens**: Apollo learns nothing of it. Ask Apollo's queries
   that show what it changed again, `apolloClient.refetchQueries({ include: ['TodoList'] })`,
   or write its result into Apollo's cache with `cache.writeFragment` (it has `__typename` and
@@ -314,7 +314,7 @@ one), as with Apollo's `useSuspenseQuery`.
 | `fetchPolicy` | `requestPolicy`: `'cache-first'`, `'cache-and-network'` or `'network-only'` ([Request policies](queries.md#request-policies)); `no-cache`, `cache-only` and `standby` have no counterpart |
 | `pollInterval` | `pollInterval` ([Polling](queries.md#polling)) |
 | `refetch()` of `useQuery` | `refetch(query)` ([Refetching](queries.md#refetching)) |
-| `refetchQueries` on a mutation | Mostly nothing: the queries that can hold the mutation's type in a list ask again by themselves; `{ refetch: ['Todo'] }` names other types ([the cache](mutations.md#the-cache)) |
+| `refetchQueries` on a mutation | Mostly nothing: the queries that can hold the mutation's type in a list ask again by themselves; `{ refetch: ['Todo'] }` names other types ([the cache](mutations.md#the-cache), [Lists](mutations.md#lists-remove-and-insert)) |
 | `previousData` | `keepPrevious: true` and `isStale(query)` ([Keeping data on screen](queries.md#keeping-data-on-screen)) |
 | `fetchMore` with `relayStylePagination()` or `offsetLimitPagination()` | `startPages()` ([Pagination](pagination.md#pagination)) |
 | `useLazyQuery`, `client.query()` | `await api.fetch(definition, arg)` or `await api.query((query) => ...)` ([Queries outside components](definitions.md#queries-outside-components)) |
