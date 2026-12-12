@@ -128,12 +128,18 @@ export interface SentResult {
    */
   state?: 'open' | 'complete' | 'ended';
   why?: string;
-  /**
-   * In a script after the response's first: what number `from` of the response gained since (its
-   * `[path, value]` pairs as JSON), in place of `data`; `error` holds the errors added (see `increment`).
-   */
-  from?: number;
-  patch?: string;
+}
+
+/**
+ * In a script after the response's first: what its number `from` gained since (`patch`, its
+ * `[path, value]` pairs), with the response's numbers and `state`, and in `error` the errors it
+ * added (see `increment`). No `data`, `hasNext` (its `state` tells) or `at` (the script's
+ * `sentAt` stands in: it is sent in the flush after it arrived).
+ */
+interface Increment extends Omit<SentResult, 'data' | 'hasNext' | 'at'> {
+  at?: never;
+  from: number;
+  patch: Patch;
 }
 
 /** The server's request a payload belongs to: every `<Hydrate>` and script of one render sends the same. */
@@ -737,7 +743,7 @@ function readRest(client: Client, operation: Operation): void {
  * payload to arrive gives it (one that arrives later, a slow chunk of the stream, cannot
  * make the request look newer than that).
  */
-function startOf(hydration: Hydration, request: SentRequest | undefined, sentAt: number, arrived: number, results: Record<string, SentResult | undefined>): number {
+function startOf(hydration: Hydration, request: SentRequest | undefined, sentAt: number, arrived: number, results: Record<string, SentResult | Increment | undefined>): number {
   if (!request) {
     const oldest = Math.min(sentAt, ...Object.values(results).map((result) => result?.at ?? sentAt));
     return arrived - (sentAt - oldest);
@@ -1325,7 +1331,7 @@ interface Streamed {
   session?: string;
   /** When the script ran, by the browser's clock. */
   arrived: number;
-  results: Record<string, SentResult | undefined>;
+  results: Record<string, SentResult | Increment | undefined>;
 }
 
 const STREAMED = Symbol.for('nogql.streamed');
@@ -1417,7 +1423,7 @@ function noteRefusedStreamed(hydration: Hydration, key: number): void {
 
 /** Whether a script holds a result of the key for this client: one whole, or the next of the response its readers hold. */
 function hasStreamed(hydration: Hydration, key: number): boolean {
-  return ownStreamed(hydration).some((entry) => entry.results[key] && (entry.results[key].from === undefined || hydration.delivered.has(key)));
+  return ownStreamed(hydration).some((entry) => entry.results[key] && (!('from' in entry.results[key]) || hydration.delivered.has(key)));
 }
 
 /**
@@ -1436,11 +1442,13 @@ function takeStreamed(hydration: Hydration, key: number, base?: Restored): Resto
     const result = entry.results[key];
     if (!result) return;
     delete entry.results[key];
-    const fetched: Restored = { result, at: entry.request ? hydration.starts.get(entry.request.id)! : starts[index]!, request: entry.request?.id, fetchedAt: result.at };
-    if (result.from !== undefined) {
-      const grown = found && applied(found, fetched);
+    if ('from' in result) {
+      const grown = found && applied(found, result, entry.request?.id, entry.sentAt);
       if (grown) found = grown;
-    } else if (!found || newer(fetched, found)) found = fetched;
+      return;
+    }
+    const fetched: Restored = { result, at: entry.request ? hydration.starts.get(entry.request.id)! : starts[index]!, request: entry.request?.id, fetchedAt: result.at };
+    if (!found || newer(fetched, found)) found = fetched;
   });
   return found === base ? undefined : found;
 }
@@ -1477,7 +1485,7 @@ function diff(before: unknown, after: unknown, path: (string | number)[], out: P
  * what its data gained since `last` (`patch`) and the errors it added. Undefined when it is
  * another response, or not one `last` grows into (the browser is sent it whole).
  */
-function increment(last: SentResult, next: SentResult): SentResult | undefined {
+function increment(last: SentResult, next: SentResult): Increment | undefined {
   if (last.r === undefined || last.r !== next.r || next.n! <= last.n! || last.data === undefined || next.data === undefined) return undefined;
   const patch: Patch = [];
   if (!diff(JSON.parse(last.data), JSON.parse(next.data), [], patch)) return undefined;
@@ -1485,9 +1493,9 @@ function increment(last: SentResult, next: SentResult): SentResult | undefined {
   const after = next.error?.graphQLErrors ?? [];
   if (!before.every((each, index) => index < after.length && JSON.stringify(after[index]) === each)) return undefined;
   const added = after.slice(before.length);
-  const { data: _, error: __, ...rest } = next;
+  const { data: _, error: __, hasNext: ___, at: ____, ...rest } = next;
   const error = added.length || next.error?.networkError ? { graphQLErrors: added, ...(next.error?.networkError ? { networkError: next.error.networkError } : {}) } : undefined;
-  return { ...rest, from: last.n!, patch: JSON.stringify(patch), ...(error ? { error } : {}) };
+  return { ...rest, from: last.n!, patch, ...(error ? { error } : {}) };
 }
 
 /**
@@ -1495,12 +1503,12 @@ function increment(last: SentResult, next: SentResult): SentResult | undefined {
  * applied (see `increment`): one that starts at or before what `base` has, and brings more.
  * Undefined when it does not apply (another response, one that starts later, or what it has).
  */
-function applied(base: Restored, next: Restored): Restored | undefined {
-  const [held, more] = [base.result, next.result];
-  if (base.request !== next.request || held.r === undefined || held.r !== more.r || more.from === undefined || more.from > held.n! || more.n! <= held.n! || held.data === undefined) return undefined;
+function applied(base: Restored, more: Increment, request: string | undefined, sentAt: number): Restored | undefined {
+  const held = base.result;
+  if (base.request !== request || held.r === undefined || held.r !== more.r || more.from > held.n! || more.n! <= held.n! || held.data === undefined) return undefined;
   const data = JSON.parse(held.data) as unknown;
   try {
-    for (const [path, value] of JSON.parse(more.patch ?? '[]') as Patch) {
+    for (const [path, value] of more.patch) {
       let target = data as Record<string | number, unknown>;
       for (const step of path.slice(0, -1)) target = target[step] as Record<string | number, unknown>;
       target[path[path.length - 1]!] = value;
@@ -1513,8 +1521,8 @@ function applied(base: Restored, next: Restored): Restored | undefined {
   const graphQLErrors = [...(held.error?.graphQLErrors ?? []), ...(more.error?.graphQLErrors ?? []).filter((each) => !known.has(JSON.stringify(each)))];
   const networkError = more.error?.networkError ?? held.error?.networkError;
   const { from: _, patch: __, error: ___, ...numbers } = more;
-  const result: SentResult = { ...numbers, data: JSON.stringify(data), ...(graphQLErrors.length || networkError ? { error: { graphQLErrors, ...(networkError ? { networkError } : {}) } } : {}) };
-  return { ...next, result };
+  const result: SentResult = { ...numbers, at: sentAt, data: JSON.stringify(data), ...(more.state === 'open' ? { hasNext: true } : {}), ...(graphQLErrors.length || networkError ? { error: { graphQLErrors, ...(networkError ? { networkError } : {}) } } : {}) };
+  return { ...base, result, fetchedAt: sentAt };
 }
 
 /** Characters that would end or change a script element, as JSON escapes them. */
@@ -1623,7 +1631,7 @@ export function streamedScript(client: Client, tab?: string): string | undefined
   if (!hydration || hydration.renders > 1) return undefined;
   const name = tab ?? hydration.tabs.values().next().value;
   if (name === undefined) return undefined;
-  const results: Record<string, SentResult> = {};
+  const results: Record<string, SentResult | Increment> = {};
   let any = false;
   for (const [key, fetched] of hydration.fetched) {
     const last = hydration.streamed.get(key);

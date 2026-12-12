@@ -62,6 +62,7 @@ import {
   type ResolvedConfig,
   type WhyResult,
   snapshotDiagnostic,
+  renamedNote,
   snapshotFile,
   snapshotState,
   writeSnapshot,
@@ -684,7 +685,7 @@ async function fixProject(context: Context, configFile: string | undefined, args
  * Codegen's operations snapshot: compiled from the whole project, written when it differs
  * (never with --check). Not written while the project has errors or cannot be compiled.
  */
-async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean, schema: SchemaModel): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string }> {
+async function codegenSnapshot(context: Context, configFile: string | undefined, check: boolean, schema: SchemaModel): Promise<{ file: string; stale: boolean; written: boolean; skipped?: string; renamed?: string }> {
   const file = context.display(context.config.snapshot!.file);
   try {
     return await withCompiler(context, configFile, (compiler) => {
@@ -694,7 +695,9 @@ async function codegenSnapshot(context: Context, configFile: string | undefined,
       }
       const state = snapshotState(compiler, result.operations, true)!;
       const stale = state.current !== state.text;
-      return { file, stale, written: !check && writeSnapshot(state) };
+      // Operations renamed since the file was written: said where the file is, in CI too.
+      const renamed = stale && state.current !== undefined ? renamedNote(state) : '';
+      return { file, stale, written: !check && writeSnapshot(state), ...(renamed ? { renamed } : {}) };
     }, schema);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
@@ -790,6 +793,7 @@ async function run(
         }
         if (snapshot?.skipped) context.log(`Not written: ${snapshot.file}: ${snapshot.skipped}`);
         else if (snapshot) console.log(`${options.check ? (snapshot.stale ? 'Out of date:' : 'Up to date:') : snapshot.written ? 'Wrote' : 'Up to date:'} ${snapshot.file}`);
+        if (snapshot?.renamed) console.log(snapshot.renamed);
         if (!ok) console.log('Run "nogql codegen" and commit what it writes.');
         const hint = scalarsHint(unconfigured);
         if (hint) console.log(hint);

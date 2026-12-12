@@ -81,10 +81,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('imports on %s', (backend) =>
 
   it('names the other module of a duplicate name relative to the root (NOGQL2001)', async () => {
     const page = `import { startQuery } from '../graphql';\nexport function Page() {\n  return startQuery().todos({ limit: 1 }).map((todo) => todo.text);\n}\n`;
-    const { root, compiler } = await compilerFor({ 'a/list.ts': page, 'b/list.ts': page.replace('todo.text', 'todo.id') });
+    // a/list.ts and b/list.ts are a_list and b_list; a.ts's function list_Page makes a_list_PageQuery too.
+    const { root, compiler } = await compilerFor({
+      'a/list.ts': page,
+      'b/list.ts': page,
+      'a.ts': page.replace("'../graphql'", "'./graphql'").replace('function Page', 'function list_Page').replace('todo.text', 'todo.id'),
+    });
     const messages = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2001').map((diagnostic) => diagnostic.message);
     expect(messages.length).toBeGreaterThan(0);
-    expect(messages.join('\n')).toMatch(/also produced by src\/[ab]\/list\.ts\./);
+    expect(messages.join('\n')).toMatch(/Operation "a_list_PageQuery" is also produced by src\/(a\/list|a)\.ts\./);
     expect(messages.join('\n')).not.toContain(root);
+    // In two directories they are told apart by them: a_list and b_list.
+    const apart = await compilerFor({ 'a/list.ts': page, 'b/list.ts': page.replace('todo.text', 'todo.id') });
+    const checked = apart.compiler.check();
+    expect(checked.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2001')).toEqual([]);
+    expect(checked.operations.map((operation) => operation.name).sort()).toEqual(['a_list_PageQuery', 'b_list_PageQuery']);
+  });
+
+  it('reports two fragments whose paths give them one name, when a query uses both (NOGQL2001)', async () => {
+    // a/list.ts and b/list.ts are a_list and b_list: a/list.ts's Row(t) and a.ts's list_Row(t) are both a_list_Row_t.
+    const row = (from: string, name: string, field: string) => `import type { Todo } from '${from}';\nexport function ${name}(t: Todo) {\n  return t.${field};\n}\n`;
+    const { compiler } = await compilerFor({
+      'a/list.ts': row('../graphql', 'Row', 'text'),
+      'b/list.ts': row('../graphql', 'Row', 'done'),
+      'a.ts': row('./graphql', 'list_Row', 'id'),
+      'both.ts': `import { startQuery } from './graphql';\nimport { Row } from './a/list';\nimport { list_Row } from './a';\nexport function Both() {\n  const todo = startQuery().todo({ id: '1' })!;\n  return [Row(todo), list_Row(todo)];\n}\n`,
+    });
+    const messages = compiler.check().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2001').map((diagnostic) => diagnostic.message);
+    expect(messages.join('\n')).toMatch(/Two different fragments are named "a_list_Row_t" \(src\/a(\/list)?\.ts and src\/a(\/list)?\.ts\)/);
   });
 });
