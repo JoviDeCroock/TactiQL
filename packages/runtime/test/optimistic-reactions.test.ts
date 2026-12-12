@@ -6,7 +6,13 @@
  * at once, a first reaction of its kind adds a group (`...(c ? [] : [{ ... }])`), and once the
  * mutation returns the server's values show. Compiled by the compiler (compiled-project.ts), on
  * urql's document cache and on Graphcache with the generated `graphql.cache.ts`, React and Preact,
- * counting every request.
+ * counting every request and the rule the request log gives for each query a mutation asks again.
+ *
+ * By default the page is asked again after a reaction: it holds the issue and reads fields the
+ * result does not carry (`Issue.comments`, and on the document cache the groups, which have no key
+ * fields). With `refetch: false`, the form a toggle should take, a reaction is one request: the
+ * result's values show, and the next ask of the page (`refetch(query)`) shows what else the server
+ * holds.
  *
  * Two more reads of `reactors`: with two literal sets of arguments (`first: 0`, `first: 10`), a
  * function of the arguments is called for each and the result carries both; with a variable one
@@ -101,13 +107,18 @@ export function ReactionBar({ subject${extra ? ', size' : ''} }: { subject: Reac
 }
 `;
 
-const page = (props = '') => `import { startQuery } from './graphql';
+const page = (props = '') => `import { refetch, startQuery } from './graphql';
 import { ReactionBar } from './ReactionBar';
 export { graphcache } from './graphql.cache';
 export { handles, calls } from './ReactionBar';
 
+/** Asks the page again, as a Refresh button would. */
+export const refreshes: (() => Promise<unknown>)[] = [];
+
 export function IssuePage({ id${props ? ', size' : ''} }: { id: string${props ? '; size: number' : ''} }) {
-  const issue = startQuery().issue({ id });
+  const query = startQuery();
+  refreshes[0] = () => refetch(query);
+  const issue = query.issue({ id });
   if (!issue) return null;
   return <div><ReactionBar subject={issue}${props} />{issue.comments.map((comment) => <ReactionBar key={comment.id} subject={comment}${props} />)}</div>;
 }
@@ -115,6 +126,8 @@ export function IssuePage({ id${props ? ', size' : ''} }: { id: string${props ? 
 
 /** One value for every set of arguments: the project reads `reactors` with one, `first: 0`. */
 const one = bar('{ totalCount: g.reactors({ first: 0 }).totalCount + DELTA }');
+/** The same toggle with `refetch: false`: the result patches what shows, and nothing is asked again. */
+const kept = bar('{ totalCount: g.reactors({ first: 0 }).totalCount + DELTA }', '', ', refetch: false');
 /** Read with `first: 0` and `first: 10` too: a function of the arguments, called for each. */
 const two = bar(
   '(args) => (calls.push(args), { totalCount: g.reactors({ first: 0 }).totalCount + DELTA })',
@@ -187,6 +200,12 @@ function createServer() {
   const rootValue = { issue, addReaction: react(true), removeReaction: react(false), addLabel };
   const waiting: (() => void)[] = [];
   const server = {
+    /** Another user reacts, with no request from this page. */
+    reactsElsewhere: (subjectId: string, content: string) => {
+      const list = groups[subjectId]!;
+      const group = list.find((each) => each.content === content) ?? (list.push({ content, count: 0, viewer: false }), list.at(-1)!);
+      group.count += 1;
+    },
     requests: [] as string[],
     /** Requests of operations whose name ends so wait for `release()`. */
     hold: [] as string[],
@@ -225,13 +244,15 @@ async function mount(framework: Framework, exports: Record<string, any>, cache: 
   };
   /** Why each query a mutation asked the network again was asked: the rule the log gives. */
   const asked = () => log.filter((entry) => entry.kind === 'query' && entry.reason === 'mutation' && entry.outcome === 'network').map((entry) => entry.cause?.rule);
+  /** Each query a mutation asked again, the network or Graphcache, with the log's rule. */
+  const causes = () => log.filter((entry) => entry.kind === 'query' && entry.reason === 'mutation').map((entry) => `${entry.outcome}: ${entry.cause?.rule}`);
   const stop = () => {
     server.hold = [];
     while (server.waiting()) server.release();
     log.stop();
     view.unmount();
   };
-  return { server, log, view, settled, asked, stop };
+  return { server, log, view, settled, asked, causes, stop };
 }
 
 
@@ -254,7 +275,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
   describe.each(caches)('%s', (cache) => {
     it('shows a toggle at once on the issue and on its comment, a first reaction adding a group, then the server\'s values', async () => {
       const { exports } = await project('one', { 'ReactionBar.tsx': one, 'IssuePage.tsx': page() });
-      const { server, log, view, settled, asked, stop } = await mount(framework, exports, cache);
+      const { server, log, view, settled, causes, stop } = await mount(framework, exports, cache);
       try {
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;'));
         await settled();
@@ -281,11 +302,70 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         await back;
         await settled();
         expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;');
+        // The page is asked again after each reaction on the issue: it holds the issue and reads
+        // its comments, which the result does not carry. The document cache asks after the
+        // comment's too: the page holds a list of comments, and the groups have no key fields.
+        // Graphcache answers that one from what it holds.
+        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(cache === 'document cache' ? [
+          'IssuePageQuery', 'ReactionBar_addReactionMutation', 'ReactionBar_addReactionMutation', 'IssuePageQuery', 'IssuePageQuery',
+          'ReactionBar_removeReactionMutation', 'IssuePageQuery',
+        ] : [
+          'IssuePageQuery', 'ReactionBar_addReactionMutation', 'ReactionBar_addReactionMutation', 'IssuePageQuery',
+          'ReactionBar_removeReactionMutation', 'IssuePageQuery',
+        ]);
+        expect(causes(), JSON.stringify(log, null, 1)).toEqual(cache === 'document cache' ? [
+          'network: reads Issue.comments[]',
+          'network: list of IssueComment',
+          'network: reads Issue.comments[]',
+        ] : [
+          'cache: it can hold Issue, ReactionGroup, ReactorConnection', 'network: reads Issue.comments[]',
+          'cache: it can hold IssueComment, ReactionGroup, ReactorConnection',
+          'cache: it can hold Issue, ReactionGroup, ReactorConnection', 'network: reads Issue.comments[]',
+        ]);
+      } finally {
+        stop();
+      }
+    }, compileLimit(3));
+
+    it('with refetch: false, a toggle is one request: the result\'s values show, nothing is asked again, and refetch(query) shows the rest of the server\'s', async () => {
+      const { exports } = await project('kept', { 'ReactionBar.tsx': kept, 'IssuePage.tsx': page() });
+      const { server, log, view, settled, causes, stop } = await mount(framework, exports, cache);
+      try {
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;'));
+        await settled();
+        server.hold = ['Mutation'];
+        server.crowd = 1;
+        const thumbs = exports.handles.i1('THUMBS_UP');
+        const heart = exports.handles.c1('HEART');
+        await until(() => expect(server.waiting()).toBe(2));
+        expect(view.text()).toBe('i1: THUMBS_UP=3* HEART=0;c1: THUMBS_UP=0 HEART=1*;');
+        server.release();
+        await thumbs;
+        await settled();
+        expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=1*;');
+        server.release();
+        await heart;
+        await settled();
+        expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0;c1: THUMBS_UP=0 HEART=2*;');
+        server.hold = [];
+        const back = exports.handles.i1('THUMBS_UP');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;'));
+        await back;
+        await settled();
+        expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;');
+        // One request per reaction, on both caches: no query is asked again.
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual([
           'IssuePageQuery', 'ReactionBar_addReactionMutation', 'ReactionBar_addReactionMutation',
           'ReactionBar_removeReactionMutation',
         ]);
-        expect(asked()).toEqual([]);
+        expect(causes().filter((cause) => cause.startsWith('network')), JSON.stringify(log, null, 1)).toEqual([]);
+        // Another user's heart on the comment, which no result carried: the next ask of the page shows it.
+        server.reactsElsewhere('c1', 'HEART');
+        expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=2*;');
+        await exports.refreshes[0]();
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=3 HEART=0;c1: THUMBS_UP=0 HEART=3*;'));
+        await settled();
+        expect(server.requests.slice(4), JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery']);
       } finally {
         stop();
       }
@@ -293,7 +373,7 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
 
     it('calls a function of the arguments for each set the project reads (first: 0, first: 10), and the result carries both', async () => {
       const { exports } = await project('two', { 'ReactionBar.tsx': two, 'IssuePage.tsx': page() });
-      const { server, log, view, settled, stop } = await mount(framework, exports, cache);
+      const { server, log, view, settled, asked, stop } = await mount(framework, exports, cache);
       try {
         await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0 / 2;c1: THUMBS_UP=0 HEART=0 / ;'));
         await settled();
@@ -306,9 +386,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await thumbs;
         await settled();
-        // Both reads carried: the server's count under each, and neither cache asks the page again (the groups come whole).
+        // Both reads carried: the server's count under each. The page is asked again once, for the issue's comments.
         expect(view.text()).toBe('i1: THUMBS_UP=4* HEART=0 / 4;c1: THUMBS_UP=0 HEART=0 / ;');
-        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation',]);
+        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', 'IssuePageQuery']);
+        expect(asked(), JSON.stringify(log, null, 1)).toEqual(['reads Issue.comments[]']);
       } finally {
         stop();
       }
@@ -339,10 +420,12 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         while (server.waiting()) server.release();
         await settled();
         expect(view.text()).toBe(`i1: THUMBS_UP=4* HEART=0 / ${asking ? 4 : 3};c1: THUMBS_UP=0 HEART=0 / ;`);
-        // Asked once, by the overlay, for the read the result does not carry.
+        // Asked once, for the read the result does not carry; the rule each cache gives comes first:
+        // the document cache's for the groups without key fields, Graphcache's for the issue's comments.
+        const rule = cache === 'document cache' ? 'ReactionGroup has no key fields' : 'reads Issue.comments[]';
         expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', ...Array<string>(asking).fill('IssuePageQuery')]);
-        if (again) expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({ operation: 'IssuePageQuery', reason: 'mutation', cause: { name: 'addReaction', rule: 'writes Issue.reactionGroups' } });
-        expect(asked()).toEqual(Array<string>(asking).fill('writes Issue.reactionGroups'));
+        if (again) expect(log.at(-1), JSON.stringify(log, null, 1)).toMatchObject({ operation: 'IssuePageQuery', reason: 'mutation', cause: { name: 'addReaction', rule } });
+        expect(asked(), JSON.stringify(log, null, 1)).toEqual(Array<string>(asking).fill(rule));
       } finally {
         stop();
       }
@@ -364,10 +447,12 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         server.release();
         await adding;
         await settled();
-        // Another user's label came too: the server's count.
+        // Another user's label came too: the server's count. The page is asked again once: the
+        // connection has no key fields (document cache), and Graphcache never counts a field with
+        // arguments, labels(first: 2), as carried.
         expect(view.text()).toBe('4: bug,docs;');
-        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'Labels_addLabelMutation']);
-        expect(asked()).toEqual([]);
+        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'Labels_addLabelMutation', 'IssuePageQuery']);
+        expect(asked(), JSON.stringify(log, null, 1)).toEqual([cache === 'document cache' ? 'LabelConnection has no key fields' : 'reads Issue.labels(…)']);
       } finally {
         stop();
       }
