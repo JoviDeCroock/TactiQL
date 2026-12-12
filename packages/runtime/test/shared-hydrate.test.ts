@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequest } from '@urql/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { connect, type CompiledDefinition } from '../src/client.ts';
+import { connect, warnPreloadMismatch, type CompiledDefinition } from '../src/client.ts';
 import { HydrateNow } from '../src/hydrate.ts';
 import { openStream, streamedScript } from '../src/hydration.ts';
 import { toDocument } from '../src/index.ts';
@@ -112,6 +112,22 @@ describe('<Hydrate> without a render scope (renderToString, a worker, a test)', 
     const page = HydrateNow({ api }) as { props: { results: Record<string, { data?: string; r?: number }> } };
     expect(Object.keys(page.props.results)).toEqual([String(keyOf(customer, { token: 'tok-ada' }))]);
     expect(Object.values(page.props.results)[0]).toMatchObject({ data: expect.stringContaining('ada@example.invalid'), r: 1 });
+  });
+});
+
+describe('development warnings on a shared api', () => {
+  it("one request's preload is not another request's render's: no mismatch is said, and no value is printed", async () => {
+    const server = storefront();
+    const shared = connect({ url: 'http://127.0.0.1:7/graphql', fetch: server.fetch, preferGetMethod: false, shared: true });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await shared.preload(customer, 'tok-ada');
+      // Grace's render of the same definition, moments later.
+      warnPreloadMismatch(shared.client, customer.artifact, keyOf(customer, { token: 'tok-grace' }), { token: 'tok-grace' });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
