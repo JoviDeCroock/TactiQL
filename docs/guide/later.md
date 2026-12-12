@@ -187,6 +187,12 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   failed renders its `<Later>`'s fallback in React's HTML, beside the rest of the page, and the
   browser hydrates that without a request; in a render whose output serves other visitors (a
   prerender, a `'use cache'` scope) the query fails instead, so no cache keeps the failure.
+  Under Next.js: at `next build`, a prerendered page whose part fails fails the build (`Error
+  occurred prerendering page …`, then the query's error), and one whose part came is built
+  whole and asks nothing; at a request, a part that fails under `'use cache'` shows the route's
+  `error.tsx`, not the `<Later>`'s fallback, and the failure is not cached: the next visit asks
+  again. When that is not what you want, keep the slow part outside the cached scope: there its
+  failure is its `<Later>`'s fallback.
   A server whose renderer streams says so on its api: `connect({ url, stream: true })`
   (React's `renderToPipeableStream` or `renderToReadableStream`). There a query in parts
   answers with its first part, `api.fetch` and `api.preload` too (outside a render as well: a
