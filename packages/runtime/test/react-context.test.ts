@@ -4,9 +4,9 @@
  * with the development guard and the argument check on.
  */
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
-import type { BackendName } from '../../compiler/src/index.ts';
-import { cleanCompiled, compileFixtures, executorClient, type Sent } from './compiled.ts';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { BackendName, Compiler } from '../../compiler/src/index.ts';
+import { cleanCompiled, fixtureCompiler, compileFixtures, executorClient, type Sent } from './compiled.ts';
 
 const React = await import('react');
 const { prerender } = await import('react-dom/static');
@@ -38,8 +38,14 @@ async function render(module: string, name = 'App', props: Record<string, unknow
 afterAll(() => cleanCompiled());
 
 describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (backend) => {
+  let compiler: Compiler;
+  beforeAll(async () => {
+    compiler = await fixtureCompiler(backend);
+  });
+  afterAll(() => compiler?.close());
+
   it('fetches what a consumer reads through a function it names, written anywhere the compiler can follow', async () => {
-    const { out, errors } = await compileFixtures(backend, 'context/consumers');
+    const { out, errors } = compileFixtures(compiler, 'context/consumers');
     // The errors are those of errors.tsx: a child the compiler cannot follow.
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
       'context/consumers/errors.tsx:7 NOGQL1139',
@@ -53,7 +59,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('fetches what readers read under the type a provider\'s value was narrowed to', async () => {
-    const { out, errors } = await compileFixtures(backend, 'context/narrowed');
+    const { out, errors } = compileFixtures(compiler, 'context/narrowed');
     expect(errors).toEqual([]);
     const expected: Record<string, string> = {
       Mapped: '<i>user 2</i>',
@@ -72,7 +78,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('reads a default that holds no schema data outside every provider, and the provider\'s data inside', async () => {
-    const { out, errors } = await compileFixtures(backend, 'context/defaults');
+    const { out, errors } = compileFixtures(compiler, 'context/defaults');
     expect(errors).toEqual([]);
     const inside = await render(join(out, 'defaults.tsx'));
     expect(inside.errors).toEqual([]);
@@ -84,7 +90,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('selects what readers read once when a reader provides the context again with something added', async () => {
-    const { out, errors } = await compileFixtures(backend, 'context/again');
+    const { out, errors } = compileFixtures(compiler, 'context/again');
     expect(errors).toEqual([]);
     const { html, errors: thrown } = await render(join(out, 'again.tsx'));
     expect(thrown).toEqual([]);
@@ -95,7 +101,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('decides a condition on a value every query can compute with @include where the query starts, wherever it is read', async () => {
-    const { out, errors } = await compileFixtures(backend, 'ambient/guards');
+    const { out, errors } = compileFixtures(compiler, 'ambient/guards');
     expect(errors).toEqual([]);
     const settings = (await import(/* @vite-ignore */ join(out, 'settings.ts'))) as { CFG: { detailed: boolean; deep: { on: boolean } }; show: { value: boolean } };
     const module = join(out, 'guards.tsx');
@@ -128,7 +134,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('sends the value read when an ambient value is written only by handlers, effects, or after the read', async () => {
-    const { out, errors } = await compileFixtures(backend, 'ambient/writes');
+    const { out, errors } = compileFixtures(compiler, 'ambient/writes');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`).sort()).toEqual([
       7, 15, 28, 34, 43, 51, 60, 69, 78, 88, 96,
     ].map((line) => `ambient/writes/writes.tsx:${line} NOGQL1004`).sort());
@@ -140,7 +146,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('sends a value every query can compute that a component receiving data passes on as a child\'s prop', async () => {
-    const { out, errors } = await compileFixtures(backend, 'ambient/passed');
+    const { out, errors } = compileFixtures(compiler, 'ambient/passed');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
       'ambient/passed/passedErrors.tsx:11 NOGQL1004', 'ambient/passed/passedErrors.tsx:23 NOGQL1004',
       'ambient/passed/passedErrors.tsx:34 NOGQL1137', 'ambient/passed/passedErrors.tsx:44 NOGQL1012',
@@ -157,7 +163,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('renders what a reader reads after checking its data context, which the provider\'s query selects regardless', async () => {
-    const { out, errors } = await compileFixtures(backend, 'context/checked');
+    const { out, errors } = compileFixtures(compiler, 'context/checked');
     expect(errors).toEqual([]);
     const { html, errors: thrown } = await render(join(out, 'checked.tsx'), 'Checked');
     expect(thrown).toEqual([]);
@@ -165,7 +171,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('names the context when a condition read from it is false under a provider the compiler cannot see', async () => {
-    const { out, errors } = await compileFixtures(backend, 'ambient/providers');
+    const { out, errors } = compileFixtures(compiler, 'ambient/providers');
     expect(errors.map((error) => error.code)).toEqual(Array(5).fill('NOGQL1137'));
     const { errors: thrown, sent } = await render(join(out, 'hidden.tsx'), 'Hidden', { layout: 'main' });
     expect(sent[0]!.variables).toEqual({ shown: false });
@@ -178,7 +184,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   });
 
   it('reads a context of the component that starts the query again where it starts, and a fragment\'s peeked signal as its value', async () => {
-    const { out, errors } = await compileFixtures(backend, 'ambient/own', 'ambient/session.ts', 'ambient/guards/settings.ts');
+    const { out, errors } = compileFixtures(compiler, 'ambient/own', 'ambient/session.ts', 'ambient/guards/settings.ts');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual(['ambient/own/ownErrors.tsx:8 NOGQL1004']);
     const module = join(out, 'own.tsx');
     const owner = await render(module, 'Owner');

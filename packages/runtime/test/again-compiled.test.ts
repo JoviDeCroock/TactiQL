@@ -7,7 +7,7 @@ import { Client, cacheExchange as documentCache, fetchExchange } from '@urql/cor
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, defaultFieldResolver, execute, parse, type GraphQLFieldResolver } from 'graphql';
 import { Window } from 'happy-dom';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
@@ -164,31 +164,27 @@ function createServer() {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const task = () => new Promise((resolve) => setTimeout(resolve, 0));
 const tasks = async (count = 5) => {
-  for (let round = 0; round < count; round++) await task();
+  for (let round = 0; round < count; round++) await settle();
 };
 
 describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)', (framework) => {
-  let built: Awaited<ReturnType<typeof build>> | undefined;
-  const project = async () => (built ??= await build('again', framework, sdl, { 'App.tsx': app }, 'App.tsx'));
+  let exports: Awaited<ReturnType<typeof build>>['exports'];
+  beforeAll(async () => {
+    exports = (await build('again', framework, sdl, { 'App.tsx': app }, 'App.tsx')).exports;
+  }, compileLimit(1));
   const mount = async (client: Client, component: string, props: Record<string, unknown> = {}) => {
     const view = await viewOf(framework, window as never);
     const { Provider, QueryBoundary } = view.bindings;
     const tree = (name: string, given: Record<string, unknown>) =>
-      view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading;', fallback: (error: Error) => `failed: ${error.message}` }, view.h(built!.exports[name], given)));
+      view.h(Provider, { value: client }, view.h(QueryBoundary, { pending: 'loading;', fallback: (error: Error) => `failed: ${error.message}` }, view.h(exports[name], given)));
     view.render(tree(component, props));
     return { ...view, show: (name: string, given: Record<string, unknown> = {}) => view.render(tree(name, given)) };
   };
   const details = (server: ReturnType<typeof createServer>) => server.requests.filter((request) => /Details/.test(request.operation)).map((request) => `${request.operation}(${request.variables.id})`);
 
-  it('compiles', async () => {
-    await project();
-  }, compileLimit(1));
-
   describe.each(['document cache', 'Graphcache'] as const)('%s', (cache) => {
     it('A1 the same object in two mounted components: one request for both (README: "One request per object shown")', async () => {
-      await project();
       const server = createServer();
       const client = server.client(cache);
       const log = requestLog(client);
@@ -206,7 +202,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     }, compileLimit(1));
 
     it('A2 a list: one request per row, each row its own author, and every sent line is a request', async () => {
-      await project();
       const server = createServer();
       const client = server.client(cache);
       const log = requestLog(client);
@@ -226,7 +221,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     // Preact: a subtree suspended under a Suspense is not rendered again with new props until it resolves (the page stays on
     // `loading;`, nothing is asked for the second object until the first one's answer comes): Preact's own, not startQuery(todo)'s.
     it.skipIf(framework === 'preact')('A3 the component is handed another object while the first one\'s answer is on its way: the late answer never shows under the later object', async () => {
-      await project();
       const server = createServer();
       const first = gate();
       server.hold = (request) => (/Details/.test(request.operation) && request.variables.id === 't1' ? first.promise : undefined);
@@ -248,7 +242,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     }, compileLimit(1));
 
     it('A4 startQuery(todo, { keepPrevious: true }) handed another object: pending while it loads, never the earlier object\'s data under it', async () => {
-      await project();
       const server = createServer();
       const second = gate();
       server.hold = (request) => (/Details/.test(request.operation) && request.variables.id === 't2' ? second.promise : undefined);
@@ -275,7 +268,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     }, compileLimit(1));
 
     it('A5 the object is deleted on the server, then refetch(more): the boundary of that row says it is gone, the other rows stay', async () => {
-      const { exports } = await project();
       const server = createServer();
       const view = await mount(server.client(cache), 'List');
       try {
@@ -291,7 +283,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     }, compileLimit(1));
 
     it('A6 a mutation changes what a row\'s own query shows: both queries update (README: "A mutation whose result is this todo updates both queries")', async () => {
-      const { exports } = await project();
       const server = createServer();
       const client = server.client(cache);
       const log = requestLog(client);
@@ -309,7 +300,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     }, compileLimit(1));
 
     it('A9 startQuery(todo, { partial: true }): errorsOf(more) lists a field\'s error in field names, isStale(more) is false, a refetch replaces both', async () => {
-      const { exports } = await project();
       const server = createServer();
       server.notesFail.add('t2');
       const view = await mount(server.client(cache), 'Pick', { id: 't1', show: 'noted' });
@@ -326,7 +316,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
     }, compileLimit(1));
 
     it('A10 startQuery(todo, { requestPolicy }) takes the query options: a remount follows network-only, cache-first reads the cache', async () => {
-      await project();
       const server = createServer();
       const sent = (name: string) => server.requests.filter((request) => request.operation === name).length;
       const view = await mount(server.client(cache), 'Pick', { id: 't1', show: 'fresh' });
@@ -356,7 +345,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
 
     // urql's document cache lets go of every result of the mutation's types: a row that mounts again asks for it there.
     it.skipIf(cache === 'document cache')('A8 rows that mount again after a mutation the refetch rule leaves them alone for: nothing is asked (no `stale: patch`)', async () => {
-      const { exports } = await project();
       const server = createServer();
       const client = server.client(cache);
       const log = requestLog(client);
@@ -389,7 +377,6 @@ describe.each<Framework>(['react', 'preact'])('startQuery(object) compiled (%s)'
      * first insert's row still waits, and only then lets the first answer go.
      */
     const twoInserts = async (client: Client) => {
-      const { exports } = await project();
       const { waitingForKeys } = await import('../src/again.ts');
       const holds = [gate(), gate()];
       let adds = 0;

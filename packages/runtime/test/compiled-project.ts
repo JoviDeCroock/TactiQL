@@ -13,33 +13,33 @@ export const scratch = join(here, '.scratch', `compiled-project-${process.pid}`)
 
 export type Framework = 'react' | 'preact';
 
+// Resolve the runtime's public declarations during compilation. The emitted modules load the
+// runtime sources directly so the test and its fixture share the same React or Preact bindings.
+export function fixtureTsconfig(jsxImportSource: Framework) {
+  return JSON.stringify({
+    compilerOptions: {
+      target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource,
+      strict: true, noEmit: true, skipLibCheck: true, types: [],
+    },
+    include: ['src'],
+  });
+}
+
 /** Compiles `files` (under src/) against `sdl` and imports `entry` from the output. */
 export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}) {
   const root = join(scratch, `${name}-${framework}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
-  const tsconfig = (paths: boolean) =>
-    JSON.stringify({
-      compilerOptions: {
-        target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource: framework,
-        strict: true, noEmit: true, skipLibCheck: true, types: [],
-        ...(paths ? { paths: { '@nogql/runtime': [join(sources, 'index.ts')], '@nogql/runtime/*': [join(sources, '*.ts')] } } : {}),
-      },
-      include: ['src'],
-    });
+  const tsconfig = fixtureTsconfig(framework);
   writeFileSync(join(root, 'schema.graphql'), sdl);
-  // Without `paths` to the runtime's sources: with them the compiler's analysis follows refetch(query) into the
-  // runtime's own code and does not come back (a compiler issue of its own).
-  writeFileSync(join(root, 'tsconfig.json'), tsconfig(false));
+  writeFileSync(join(root, 'tsconfig.json'), tsconfig);
   for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
   const resolved = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@nogql/runtime/${framework}`, ...config });
   const compiler = await Compiler.create(resolved);
   try {
-    compiler.writeSchemaModule();
-    compiler.update({ created: [resolved.output] });
     const out = join(root, 'out');
     mkdirSync(join(out, 'src'), { recursive: true });
-    writeFileSync(join(out, 'tsconfig.json'), tsconfig(false));
+    writeFileSync(join(out, 'tsconfig.json'), tsconfig);
     const compiled: Record<string, string> = {};
     const notes: string[] = [];
     // The generated companions too (`graphql.cache.ts` with `graphcache: true`), as the schema module.
