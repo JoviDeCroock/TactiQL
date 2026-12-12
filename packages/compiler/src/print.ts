@@ -15,6 +15,8 @@ export function printInline(node: ValueNode | ArgumentNode | DirectiveNode | Var
     case Kind.DIRECTIVE:
       return `@${node.name.value}${node.arguments?.length ? `(${node.arguments.map(printInline).join(', ')})` : ''}`;
     case Kind.VARIABLE_DEFINITION:
+      // Without its description (graphql 17), which graphql-js prints on a line of its own: the
+      // compiler writes none into a document, and a snapshot names the variable, not what it is for.
       return `${print(node.variable)}: ${print(node.type)}${node.defaultValue ? ` = ${printInline(node.defaultValue)}` : ''}` +
         `${node.directives?.length ? ` ${node.directives.map(printInline).join(' ')}` : ''}`;
     case Kind.LIST:

@@ -971,6 +971,56 @@ export function renderSnapshot(snapshot: Snapshot): string {
 const HEADER = /^# (\S+) · (\w+) · (.+) · id (\w+)$/;
 
 /**
+ * Which characters of a snapshot line are outside GraphQL strings (`"..."`, `"""..."""`). A string
+ * argument may hold any text, `  # `, ` · `, ` › `, ` @`, `)` or ` {` among it: the readers below look
+ * for those only outside strings.
+ */
+function outsideStrings(text: string): boolean[] {
+  const out = new Array<boolean>(text.length).fill(true);
+  for (let at = 0; at < text.length; at++) {
+    let end: number;
+    if (text.startsWith('"""', at)) {
+      const close = text.slice(at + 3).search(/(?<!\\)"""/);
+      end = close < 0 ? text.length : at + close + 6;
+    } else if (text[at] === '"') {
+      end = at + 1;
+      while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      end = Math.min(end + 1, text.length);
+    } else continue;
+    out.fill(false, at, end);
+    at = end - 1;
+  }
+  return out;
+}
+
+/** Where `needle` first is in `text` outside its strings, from `from`; -1 when it is not. */
+function indexOutside(text: string, needle: string, from = 0): number {
+  const outside = outsideStrings(text);
+  for (let at = text.indexOf(needle, from); at >= 0; at = text.indexOf(needle, at + 1)) if (outside[at]) return at;
+  return -1;
+}
+
+/** `text` split at each `separator` outside its strings. */
+function splitOutside(text: string, separator: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (let at = indexOutside(text, separator); at >= 0; at = indexOutside(text, separator, at + separator.length)) {
+    out.push(text.slice(from, at));
+    from = at + separator.length;
+  }
+  return [...out, text.slice(from)];
+}
+
+/** A field's line, its indentation taken off: its text, whether its selection opens (` {`), its notes (`  # a · b`). */
+function fieldLine(line: string): { text: string; open: boolean; notes: string[] } {
+  const hash = indexOutside(line, '  # ');
+  let text = hash < 0 ? line : line.slice(0, hash);
+  const open = text.endsWith(' {') && outsideStrings(text)[text.length - 1]!;
+  if (open) text = text.slice(0, -2);
+  return { text, open, notes: hash < 0 || hash + 4 === line.length ? [] : splitOutside(line.slice(hash + 4), ' · ') };
+}
+
+/**
  * Where a line of a snapshot leaves GraphQL's brackets open: the depth past its end, outside
  * strings (`"..."`, `"""..."""`). A field's ` {` (its selection opens) is not one.
  */
@@ -1036,6 +1086,8 @@ function snapshotLines(text: string): string[] {
   const out: string[] = [];
   for (let index = 0; index < lines.length; index++) {
     let line = lines[index]!;
+    // Never joined: a `#@` line quotes code cut at a length (`query.collections({ options: ...`),
+    // whose brackets may stay open; joined, it would take the field lines after it.
     if (/^\s*#/.test(line)) {
       out.push(line);
       continue;
@@ -1091,10 +1143,11 @@ export function parseSnapshot(text: string): Snapshot {
       continue;
     }
     if (/^\s*\}$/.test(line) || !line.trim() || /^#/.test(line)) continue;
-    const field = /^( +)(.*?)( \{)?(?: {2}# (.*))?$/.exec(line);
-    if (!field) continue;
+    const indent = /^ +/.exec(line)?.[0];
+    if (!indent) continue;
+    const field = fieldLine(line.slice(indent.length));
     current.fields.push({
-      text: field[2]!, depth: field[1]!.length / 2, open: !!field[3], notes: field[4] ? field[4].split(' · ') : [],
+      ...field, depth: indent.length / 2,
       ...(pending !== undefined ? { provenance: pending } : {}),
     });
     pending = undefined;
@@ -1233,8 +1286,17 @@ function flatten(operation: SnapshotOperation): Map<string, Flat> {
 }
 
 /** A field's text without its directives and alias: what it is, whatever its condition. */
-const bareOf = (text: string) => text.replace(/ @\w+(\([^)]*\))?/g, '').replace(/^\w+: /, '');
-const directivesOf = (text: string) => (/( @.*)$/.exec(text.replace(/^\w+: /, ''))?.[1] ?? '').trim();
+const bareOf = (text: string) => {
+  const own = text.replace(/^\w+: /, '');
+  const at = indexOutside(own, ' @');
+  return at < 0 ? own : own.slice(0, at);
+};
+/** Its directives, as written after its arguments (` @include(if: $a)`). */
+const directivesOf = (text: string) => {
+  const own = text.replace(/^\w+: /, '');
+  const at = indexOutside(own, ' @');
+  return at < 0 ? '' : own.slice(at).trim();
+};
 const nameOf = (bare: string) => bare.replace(/\(.*$/, '');
 
 /** A field with what it selects, on one line: `comments(first: 2) { author { name } body }`. */
@@ -1247,7 +1309,7 @@ function folded(flat: Map<string, Flat>, key: string): string {
 
 const perItem = (field: SnapshotField): string[] => {
   const note = field.notes.find((each) => each.startsWith('per item of '));
-  return note ? note.slice('per item of '.length).split(' › ') : [];
+  return note ? splitOutside(note.slice('per item of '.length), ' › ') : [];
 };
 
 /**
