@@ -839,7 +839,9 @@ may be written in the call, in a `const` the call is handed, or in a column a he
 (`'author.name'`), as are lodash's shorthands for one.
 
 **A function taking `T`** is called with the data's items. Handed in the call that has the data
-(`sortBy(todos, (todo) => todo.text)`), it is followed like any callback. Handed to a call
+(`sortBy(todos, (todo) => todo.text)`), it is followed like any callback. Written in a column
+handed beside the data (`accessorFn: (todo) => todo.author?.name`), the fields it reads of its
+parameter are fetched; one that hands the row on whole is an error. Handed to a call
 without the data (a column helper's `accessor((todo) => ...)`), it gets rows the compiler cannot
 tie to a query, and is reported where it is handed: give the library plain rows
 ([Tables](#tables)).
