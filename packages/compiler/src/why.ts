@@ -14,7 +14,7 @@ import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from './ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
-import { getNamedType, getNullableType, isListType, Kind, parse, print, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, getNullableType, isLeafType, isListType, Kind, parse, print, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
  * - `read`: a read of schema data the compiler selected.
@@ -1116,9 +1116,12 @@ class Why {
    * which it can test for size or presence and nothing below (no items, nothing is fetched for
    * them; `variants.length > 1` around `v.options`); or it is the left side of `||` or `??` on
    * data of the object whose field is the right side (`v.options.join(' / ') || v.name`); or it
-   * is an early return that reads the object the field is on, or one above it (`if (!order ||
+   * is an early return that tests only the presence of the object the field is on, or of one
+   * above it, and the size or presence of lists and objects on it (`if (!order ||
    * order.lines.length === 0) return ...` before `order.totalWithTax`): the rest of the
-   * component renders that object, and only its data decides the return.
+   * component renders that object, and only whether it has anything decides the return. A
+   * scalar it tests (`if (!open || todo.done) return null`) is a value the query could decide
+   * the rest by and cannot: said.
    */
   private savesNothing(
     analysis: ModuleAnalysis,
@@ -1126,10 +1129,16 @@ class Why {
     guard: { start: number; end: number; exit?: true },
   ): boolean {
     const read: string[][] = [];
+    // The reads of a scalar or enum field: a value, not a size or presence.
+    const values = new Set<string[]>();
     for (const each of analysis.readsIn(guard.start, guard.end)) {
       for (const land of each.lands) {
         const at = land.root === place.root ? rootPath(place.root, land.set) : undefined;
-        if (at) read.push([...place.prefix, ...at, land.key]);
+        if (!at) continue;
+        const path = [...place.prefix, ...at, land.key];
+        read.push(path);
+        const definition = this.compiler.schema.field(land.set.type, land.field);
+        if (definition && isLeafType(getNamedType(definition.type))) values.add(path);
       }
     }
     if (!read.length) return false;
@@ -1138,7 +1147,7 @@ class Why {
     if (place.read && read.some((path) => path.length === guarded.length && within(path, guarded))) return true;
     // A list or object above what it guards, and nothing read below it: its size or presence.
     if (read.some((path) => within(guarded, path) && !read.some((other) => other.length > path.length && within(other, path)))) return true;
-    if (guard.exit && read.some((path) => path.length > 1 && within(guarded, path.slice(0, -1)))) return true;
+    if (guard.exit && !read.some((path) => values.has(path)) && read.some((path) => path.length > 1 && within(guarded, path.slice(0, -1)))) return true;
     if (!place.read) return false;
     // The right side is the field alone (`|| v.name`, not `|| v.comments(...).map(...)`), on an object below the root.
     const after = analysis.sourceText.slice(guard.end);
