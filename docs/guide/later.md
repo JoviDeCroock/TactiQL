@@ -186,12 +186,14 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   answers with its first part, `api.fetch` and `api.preload` too (outside a render as well: a
   route handler, a server action), and its type stays the same: fields under `<Later>` are read
   inside it. The page's HTML streams with each `<Later>`'s `pending`, and the part's HTML
-  follows when the part came; one that failed renders the `<Later>`'s fallback there. Each part
-  reaches the browser in a script ahead of the HTML it belongs to, so hydration asks nothing,
-  also when it runs before the part's HTML arrived, and a failed part shows the same fallback
-  after it, with no request until `retry`. A script after the response's first carries only
-  what its part added: a part per row costs that row's fields and a few hundred bytes of
-  script around them, not the whole result again. The objects `api.fetch` gave get the part's fields
+  follows when the part came; one that failed, or that the GraphQL server's response ended
+  without (a stream cut early), renders the `<Later>`'s fallback there. Each part, and the word
+  that a response ended, reaches the browser in a script ahead of the HTML it belongs to, so
+  hydration asks nothing, also when it runs before the part's HTML arrived, and a part that
+  failed or did not come shows the same fallback after it, with no request until `retry`. A
+  script after the response's first carries only what its part added: a part per row costs
+  that row's fields and a few hundred bytes of script around them, not the whole result
+  again. The objects `api.fetch` gave get the part's fields
   when it comes, all of a part's in one step: serialized at once (`Response.json({ text:
   todo.text })` in a route handler) they are the first part, and nothing changes under a
   copy. In a server component `<Later>` waits for its part, so the payload streams the same way
