@@ -1,8 +1,9 @@
 /**
  * Holds the second part of SOUNDNESS.md ("What one module's analysis reads of other files") to
- * the code: every place in `analyze.ts` that reads a declaration, which may be another file's,
- * has a row with its number of sites, and every member of the host `hostFor` gives an analysis
- * has a row saying what it records. What a row says it reads is the audit's, not this test's.
+ * the code: every place in `analyze.ts` that reads a declaration, which may be another file's, or
+ * resolves a declaration's handle to its node, has a row with its number of sites, and every
+ * member of the host `hostFor` gives an analysis has a row saying what it records. What a row
+ * says it reads is the audit's, not this test's.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -15,22 +16,44 @@ const soundness = readFileSync(join(here, '..', 'SOUNDNESS.md'), 'utf8');
 
 /** A line that reads a declaration, or takes one through a gateway. */
 const SITE = /\.declarations\b|valueDeclaration|\.declaration\b|\bdeclarationOf\(|\bcalleeFunction\(/;
+/** A handle resolved to its node: a helper handed a declaration reads it here, with no site of its own otherwise. */
+const RESOLVED = /([\w$]+)\??\.resolve\(\)/g;
+/** A call that answers the references to a symbol in the module's own file (`referencesTo`, `getReferencesToSymbolInFile`). */
+const OWN_REFERENCES = /\b(?:referencesTo|getReferencesToSymbolInFile)\(/;
 /** The declarations of a `VariableDeclarationList`: the module's own syntax, not a site. */
 const SYNTAX = /(declarationList|VariableDeclarationList\))\.declarations/g;
 /** A member of a class, at the indentation of `ModuleAnalysis`'s (as `soundnessSites.test.ts` has it). */
 const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get )*([\w$]+)(?:<[^>]*>)?\(/;
 const READS = new Set(['own', 'path', 'identity', 'type', 'host', 'nodes', 'mixed']);
 
+/**
+ * Whether the handle `name` resolved at line `at` is one of the module's own references: the
+ * nearest line above it (in its method) that binds the name takes it from `referencesTo` or
+ * `getReferencesToSymbolInFile`, itself or as the head of the chain it continues.
+ */
+function ownReference(lines: readonly string[], at: number, start: number, name: string): boolean {
+  const binds = new RegExp(`\\(${name}\\) =>|\\b(?:const|let) ${name}\\b|[(,] ?${name}\\??:`);
+  for (let index = at; index >= start; index--) {
+    if (!binds.test(lines[index]!)) continue;
+    const continued = /^\s*\./.test(lines[index]!) && index > start ? lines[index - 1]! : '';
+    return OWN_REFERENCES.test(lines[index]!) || OWN_REFERENCES.test(continued);
+  }
+  return false;
+}
+
 /** The sites of analyze.ts, counted per method. */
 function sites(): Record<string, number> {
   const out: Record<string, number> = {};
+  const lines = readFileSync(join(src, 'analyze.ts'), 'utf8').split('\n');
   let method = '(module)';
-  for (const line of readFileSync(join(src, 'analyze.ts'), 'utf8').split('\n')) {
+  let start = 0;
+  lines.forEach((line, index) => {
     const member = MEMBER.exec(line);
-    if (member) method = member[1]!;
+    if (member) [method, start] = [member[1]!, index];
     const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '').replace(SYNTAX, '');
-    if (SITE.test(code)) out[method] = (out[method] ?? 0) + 1;
-  }
+    const resolved = [...code.matchAll(RESOLVED)].some(([, name]) => !ownReference(lines, index, start, name!));
+    if (SITE.test(code) || resolved) out[method] = (out[method] ?? 0) + 1;
+  });
   return out;
 }
 
