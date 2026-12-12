@@ -1389,6 +1389,23 @@ export default async function LaterGonePage({ searchParams }: { searchParams: Pr
   );
 }
 `,
+  'later/after/page.tsx': `import { after } from 'next/server';
+import { getApi } from '../../../../api';
+import { todoById } from '../../../../queries';
+
+export const dynamic = 'force-dynamic';
+
+/** In after(), once the response ended: reads the todo, then toggles it, which only the query's complete answer allows. */
+async function toggleRead() {
+  const todo = await getApi().fetch(todoById, 't2');
+  if (todo) await getApi().mutation.toggleTodo({ id: todo.id });
+}
+
+export default function LaterAfterPage() {
+  after(toggleRead);
+  return <h1 id="after-title">after</h1>;
+}
+`,
   'later/edge/page.tsx': `import { getApi } from '../../../../api';
 import { Later } from '../../../../graphql';
 import { Comments } from '../Comments';
@@ -3284,6 +3301,28 @@ async function leavesLater(server: Server): Promise<void> {
   expect(seen).toEqual(expected);
 }
 
+/**
+ * A query a page sends in `after()` (`/e2e/later/after`): the response is over by then, so it is
+ * sent under no signal of the response (one aborted already would tear it down at once), and
+ * runs to its end: the toggle its answer allows follows it.
+ */
+const AFTER_QUERY = 'queries_todoByIdQuery';
+const AFTER_TOGGLE = 'e2e_later_after_page_toggleRead_toggleTodoMutation';
+
+async function queryInAfter(server: Server): Promise<void> {
+  const timeout = await quietOf(`${server.url}/e2e/later/start`);
+  const before = await stateOf(server);
+  await clear(server);
+  try {
+    await (await fetch(`${server.url}/e2e/later/after`)).text();
+    let asked: string[] = [];
+    await until(async () => (asked = names(await log(server))).includes(AFTER_TOGGLE), Math.max(timeout, 10_000), () => `asked: ${asked.join(' ') || 'nothing'}`);
+    expect(asked).toEqual([AFTER_QUERY, AFTER_TOGGLE]);
+  } finally {
+    await toggleBack(server, before);
+  }
+}
+
 /** The server component's `<Later>` page on the edge runtime (`/e2e/later/edge`). */
 const EDGE_LATER: LaterPage = { path: '/e2e/later/edge', link: '#to-later-edge', operation: 'later_queries_laterTodoQuery', title: 'edge-title', comments: 'edge-comments', pending: 'edge-pending', failed: 'edge-failed', by: 'server' };
 
@@ -3581,6 +3620,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'again_queries_againTodosQuery',
       'e2e_faces_page_leadQuery',
       'e2e_later_action_page_LaterActionPage_Acted_retry',
+      'e2e_later_after_page_toggleRead_toggleTodoMutation',
       'e2e_later_edge_page_LaterEdgePage_Comments_retry',
       'e2e_later_gone_page_LaterGonePage_Comments_retry',
       'e2e_later_loading_page_LaterLoadingPage_Comments_retry',
@@ -3689,9 +3729,12 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     await throwsAfterFirstPart(server, browser);
   });
 
-  // Seen on both bundlers: after the query, the 307 and the 404 come at once, but the page's request to the example server stays open until the part comes (open: 1).
-  it.fails('<Later>: redirect() and notFound() before the query and once its first part came answer without waiting for the part, and leave no answer in parts open', async () => {
+  it('<Later>: redirect() and notFound() before the query and once its first part came answer without waiting for the part, and leave no answer in parts open', async () => {
     await leavesLater(server);
+  });
+
+  it('a query sent in after(), once the response ended, runs to its end', async () => {
+    await queryInAfter(server);
   });
 
   it('<Later> on the edge runtime: the HTML streams the first part, then the part; the shell hydrates before the part, then the part, the browser asking nothing', async () => {
