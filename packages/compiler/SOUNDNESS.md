@@ -192,7 +192,9 @@ a schema type (`omit`'s and `pick`'s `PartialObject<T>`, `Pick<T, K>`) is the da
 TACTIQL1351 is concerned (`partOfSchemaType`). A `pick` of only leaf fields, of data that is not
 nullable, handed to `JSON.stringify` selects them (`wholePart`). On data that may be null,
 `pick` returns `PartialObject<T>`, the type `omit` returns, so the two cannot be told apart, and
-TACTIQL1351 stays. Fixtures, compiled against `@types/lodash` and `@types/lodash-es` as published (devDependencies of
+TACTIQL1351 stays. Its help says to check the data first (`todo && JSON.stringify(pick(todo, [...]))`)
+where an overload of the same function takes the data only when it is not null and the data is a
+name that `&&` narrows (`pickedOfNullable`). Fixtures, compiled against `@types/lodash` and `@types/lodash-es` as published (devDependencies of
 this package): `soundness/src/soundness/lodashForms.ts`, `lodashEsForms.tsx`,
 `lodashFormsErrors.ts`.
 

@@ -26843,6 +26843,30 @@ export class ModuleAnalysis {
    * (`[]`); otherwise its schema types, read whole (TACTIQL1351), as `PartialObject<T>` is, which `pick` and `omit` of data
    * that may be null both return. Undefined for any other value.
    */
+  /**
+   * For TACTIQL1351's help: a call that gives a part of a schema type (`pick(todo, ['done'])`) whose first argument may be
+   * null, where an overload of the same function takes that argument only when it is not (lodash's
+   * `pick<T, U extends keyof T>(object: T, ...)`): checked first, the call gives the fields it names. The argument's
+   * text when it narrows (a name, or a property of one), else undefined.
+   */
+  private pickedOfNullable(value: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (value.kind !== k.CallExpression) return undefined;
+    const call = value as Ast.CallExpression;
+    const first = call.arguments[0] && this.skipOuter(call.arguments[0]);
+    if (!first || !this.partOfSchemaType(this.withoutNullish(this.typeAt(call))).length) return undefined;
+    let root: Ast.Node = first;
+    while (root.kind === k.PropertyAccessExpression) root = (root as Ast.PropertyAccessExpression).expression;
+    if (root.kind !== k.Identifier && root.kind !== k.ThisKeyword) return undefined;
+    const { TypeFlags } = this.host.backend.sync;
+    const argument = this.typeAt(first);
+    const members = argument.flags & TypeFlags.Union ? (argument as Sync.UnionOrIntersectionType).getTypes() : [argument];
+    if (!members.some((member) => member.flags & (TypeFlags.Null | TypeFlags.Undefined))) return undefined;
+    const strict = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(call.expression))).some((signature) =>
+      signature.typeParameters?.length && signature.parameters.length > 0 && !!(this.facts.parameterType(signature, 0).flags & TypeFlags.TypeParameter));
+    return strict ? this.text(first) : undefined;
+  }
+
   private wholePart(value: Ast.Node): string[] | undefined {
     if (value.kind !== this.kind.CallExpression) return undefined;
     const type = this.withoutNullish(this.typeAt(value));
@@ -26899,7 +26923,10 @@ export class ModuleAnalysis {
       const name = this.shortText(expression);
       const type = this.schema.schema.getType(typenames[0]!);
       const fields = type && 'getFields' in type ? Object.values((type as { getFields(): Record<string, GraphQLField<unknown, unknown>> }).getFields()) : [];
-      const shown = fields.filter((field) => !field.args.length && !isCompositeType(getNamedType(field.type))).slice(0, 2).map((field) => field.name);
+      // Of a part of the type (`omit(todo, ['text'])`), the fields it has.
+      const part = this.withoutNullish(this.typeAt(expression));
+      const has = (field: string) => !this.partOfSchemaType(part).length || !!this.checker.getPropertyOfType(part, field);
+      const shown = fields.filter((field) => !field.args.length && !isCompositeType(getNamedType(field.type)) && has(field.name)).slice(0, 2).map((field) => field.name);
       const named = shown.length ? shown : ['id'];
       // The fields named on the data itself: in a literal that holds or copies it (`{ todo: one }`, `{ ...todo }`), there.
       const fieldsOf = (value: Ast.Node) => {
@@ -26924,6 +26951,15 @@ export class ModuleAnalysis {
         }
       }
       const holds = literal.kind === k.ObjectLiteralExpression || literal.kind === k.ArrayLiteralExpression;
+      const checked = lists ? undefined : this.pickedOfNullable(literal);
+      if (checked) {
+        this.report('error', codes.wholeRead, expression,
+          `"${name}" is ${typenames.join(' | ')} data handed whole to ${reader}, which reads every field the object has: "${checked}" may be ` +
+            `null, and ${this.calleeText(literal as Ast.CallExpression)}() of data that may be null is typed with every field of it. Check it ` +
+            `first, and what it gives has only the fields it names: ${checked} && ${reader.replace(/\(\)$/, '')}(${before}${this.shortText(literal)}).`,
+          { recipe: 'check-before-picking' });
+        return;
+      }
       this.report('error', codes.wholeRead, expression,
         `"${name}" ${holds ? 'holds' : 'is'} ${typenames.join(' | ')} data handed whole to ${reader}, which ${lists ? 'lists' : 'reads'} every field the object has. The query ` +
           'selects the fields code reads by name, and "every field" is no selection (fields with arguments, objects that refer back), so it would get ' +

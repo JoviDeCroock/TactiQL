@@ -3912,6 +3912,16 @@ const entries = {
         setup: 'export function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text', 'Todo.done'],
       },
+      {
+        id: 'check-before-picking',
+        when: 'A pick of data that may be null is serialized',
+        title: 'Check the data first, so the pick is typed by the fields it names',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return JSON.stringify(pick(todo, ['done']));",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && JSON.stringify(pick(todo, ['done']));",
+        setup: 'declare function pick<T extends object, K extends keyof T>(object: T, keys: K[]): Pick<T, K>;\n' +
+          'declare function pick<T>(object: T | null | undefined, keys: string[]): Partial<T>;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.done'],
+      },
     ],
   },
   TACTIQL1352: {

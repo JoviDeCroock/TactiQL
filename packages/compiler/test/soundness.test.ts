@@ -3148,6 +3148,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       SortBy: ['text'], OrderBy: ['done'], UniqBy: ['text'], MapKey: ['text'], GetPath: ['author', 'name'], PickStringified: ['done'],
       SumBy: ['done'], MaxBy: ['text'], FilterShape: ['done'], FindPair: ['text'], KeyByKeys: ['text'], Predicates: ['done', 'text'],
       ByKey: ['done', 'text'], Paths: ['author', 'done', 'name', 'tags', 'text'], Wrapped: ['text'], Chained: ['done'], GroupedEntries: ['done', 'text'],
+      PickChecked: ['done'],
     });
     expect(errors('lodashEsForms.tsx')).toEqual([]);
     expect(fields('lodashEsForms.tsx', 'lodashEsForms')).toEqual({
@@ -3158,8 +3159,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // key (TACTIQL1352), and what `omit` leaves, or a `pick` of data that may be null (typed as an omit's result), handed to
     // JSON.stringify (TACTIQL1351).
     expect(errors('lodashFormsErrors.ts')).toEqual(['6:51 TACTIQL1013', '11:51 TACTIQL1055', '15:48 TACTIQL1055', '19:51 TACTIQL1055', '24:18 TACTIQL1352',
-      '28:20 TACTIQL1352', '32:24 TACTIQL1352', '38:25 TACTIQL1351', '42:25 TACTIQL1351']);
-    expect(exported('lodashFormsErrors.ts')).toHaveLength(9);
+      '28:20 TACTIQL1352', '32:24 TACTIQL1352', '38:25 TACTIQL1351', '42:25 TACTIQL1351', '48:25 TACTIQL1351']);
+    expect(exported('lodashFormsErrors.ts')).toHaveLength(10);
+    // A pick of data that may be null held in a name: the help says to check it first (as PickChecked does).
+    expect(compile('lodashFormsErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === 48)!.message)
+      .toContain('"todo" may be null, and pick() of data that may be null is typed with every field of it. Check it first, and what it gives has only the fields it names: todo && JSON.stringify(pick(todo, [\'done\'])).');
+    // What omit leaves: the fix names fields it has (not `text`).
+    expect(compile('lodashFormsErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === 38)!.message).not.toMatch(/\.text\b/);
   });
 
   it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {
