@@ -8,6 +8,7 @@
     "typecheck": "tsc -b && tsc -p packages/runtime/tsconfig.test.json",
     "test": "pnpm typecheck && vitest run",
     "test:changed": "node scripts/test-changed.mjs",
+    "test:matrix": "vitest run --config vitest.matrix.config.ts",
     "test:compiler": "vitest run packages/compiler/",
     "test:runtime": "vitest run packages/runtime/",
     "test:cli": "tsc -b && vitest run packages/cli/",
