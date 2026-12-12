@@ -320,6 +320,20 @@ export interface SubscriptionOptions<Typename extends string = string> {
   context?: Partial<OperationContext>;
   /** The object types whose queries refetch on each event; by default, events only patch what is on screen. */
   refetch?: readonly Typename[];
+  /**
+   * Each event's object goes into this list, at its `at`, as the server's: nothing is asked,
+   * and the row stays until the list is next asked. A row the list has already (the one this
+   * page's own mutation inserted) shows once. The object is what the field returns, or the
+   * one of the list's type in a payload; the compiler makes the subscription select what the
+   * list's rows read.
+   */
+  insert?: Omit<Insert, 'value'>;
+  /**
+   * Each event takes an object out of every list on screen (`true`: the event's object, or
+   * the keyed one of its payload), the object of this type the event's ID names (`'Reply'`),
+   * or out of one feed only (`{ from: feed }`). Nothing is asked.
+   */
+  remove?: true | Typename | { from: RemoveFrom<Typename>['from'] };
 }
 
 /** The options of `startQuery()`. */

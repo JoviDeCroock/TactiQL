@@ -1,5 +1,5 @@
 import { connection } from 'next/server';
-import { clearLog, execute, fail, hold, inspect, log, release, type Incremental } from '../../server/todos';
+import { clearLog, closed, execute, fail, hold, inspect, log, opened, release, type Incremental } from '../../server/todos';
 
 /**
  * A bearer token (the server's, or a server component's for the visitor), else the visitor's
@@ -20,13 +20,29 @@ function parts(result: Incremental): Response {
   const encoder = new TextEncoder();
   const part = (payload: unknown, first: boolean) =>
     encoder.encode(`${first ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
+  // Counted while open, for the tests (GET /graphql?state): a caller that went away cancels it.
+  opened();
+  let done = false;
+  const finish = () => {
+    if (!done) closed();
+    done = true;
+  };
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      controller.enqueue(part(result.initialResult, true));
-      for await (const payload of result.subsequentResults) controller.enqueue(part(payload, false));
-      controller.enqueue(encoder.encode('--\r\n'));
-      controller.close();
+      try {
+        controller.enqueue(part(result.initialResult, true));
+        for await (const payload of result.subsequentResults) {
+          if (done) return;
+          controller.enqueue(part(payload, false));
+        }
+        if (done) return;
+        controller.enqueue(encoder.encode('--\r\n'));
+        controller.close();
+      } finally {
+        finish();
+      }
     },
+    cancel: finish,
   });
   return new Response(stream, { headers: { 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
 }

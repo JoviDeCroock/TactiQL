@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import type { BackendName } from '../src/backend.ts';
-import { Compiler, resolveConfig } from '../src/index.ts';
+import { Compiler, eventLines, resolveConfig } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
@@ -256,7 +256,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       [
         "24:138 NOGQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
         "25:160 NOGQL1129: The Comment in comments in the value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
-        "29:82 NOGQL1129: The value addTodo() inserts is a Board, which has no key fields (the keyFields config, \`id\` by default): nothing tells it from the Board the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes when the mutation returns.",
+        "29:82 NOGQL1129: The value addTodo() inserts is a Board, and Board has no key fields (the keyFields config, \`id\` by default): nothing tells it from the Board the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes when the mutation returns.",
         "22:96 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments", which insertListErrors_InsertListErrorsQuery (insertListErrors.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write comments in it (once: a new object has the same value whatever arguments it is read with): comments: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... }))). (Other lists of the same type show it only where it has every field their items read.)",
         "23:139 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments.author", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments of each item of that list: without it the list cannot show the new object until the server answers. Write author in it. (Other lists of the same type show it only where it has every field their items read.)",
         "26:103 NOGQL1129: The value addTodo() inserts into query.search({ text: 'missing' }) has no "name", which insertListErrors_MissingHit_hit (insertListErrors.tsx:8) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
@@ -380,6 +380,110 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(diagnostic!.message).toContain('Read me.avatar({ size: AVATAR }) where me comes from');
     expect(diagnostic!.message).toContain('{ id: me.id, avatar: me.avatar({ size: AVATAR }) }');
     expect(`${diagnostic!.message}\n${diagnostic!.help}`).not.toContain('ambient_');
+  });
+
+  it('with refetch: false, leaves an insert\'s list alone where the result has an object to take the row\'s place, and warns where it has none (NOGQL1360)', () => {
+    const { operations, diagnostics } = transform('inserts/Promised.tsx', values);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual(['NOGQL1360 warning 11', 'NOGQL1360 warning 12']);
+    expect(diagnostics[0]!.message).toBe(
+      'addTodos() inserts into query.todos({ limit: 1360 }) with refetch: false, but addTodos returns [Todo!]!, no Todo to take the row\'s place: ' +
+        'the row would stay as the value wrote it, so the list is asked again once the mutation succeeds, whatever refetch says. ' +
+        'Call a mutation that returns the new Todo (addTodo), or leave refetch: false out.',
+    );
+    expect(diagnostics[1]!.message).toContain('but deleteTodo returns Boolean!, no Todo');
+    // Quiet where the result has the object: the row stays at insert.at, as nogql print says.
+    const quiet = (name: string) => operations.find((operation) => operation.name === name)!.insertsInto?.map((target) => target.quiet);
+    expect([quiet('Promised_kept_addTodoMutation'), quiet('Promised_wrapped_saveTodoMutation')]).toEqual([
+      ['you said refetch: false; the row is at the start until the list is next asked'],
+      ['you said refetch: false; the row is at the end until the list is next asked'],
+    ]);
+  });
+
+  it('puts each event of a subscription with insert into the list: the subscription selects what the rows read, and nothing is asked', () => {
+    const { code, operations, diagnostics } = transform('inserts/Events.tsx', values);
+    expect(diagnostics).toEqual([]);
+    const linked = (name: string) => operations.find((operation) => operation.name === name)!;
+    // The rows' reads, a field with arguments as they read it; under the payload's todo for a payload.
+    const added = linked('Events_todoAddedSubscription');
+    expect(added.document).toContain('note_a6c47aec: note(locale: "en")');
+    expect(added.annotated).toContain('name  # selected for query.todos({ limit: 1361 })');
+    expect(linked('Events_todoSavedSubscription').annotated).toMatch(/todoSaved \{\n\s+__typename\n\s+todo \{  # selected for query\.todos\(\{ limit: 1361 \}\)/);
+    expect(added.insertsInto).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_dee03ee7', quiet: "an event's row: it is at the end until the list is next asked" }]);
+    expect(eventLines('todoAdded', added)).toEqual([
+      "# each todoAdded event inserts into Query.todos at its end: asked again: nothing (an event's row: it is at the end until the list is next asked)",
+    ]);
+    expect(eventLines('todoDeleted', linked('Events_todoDeletedSubscription'))).toEqual([
+      '# each todoDeleted event removes the Todo it names from every list on screen: asked again: nothing',
+    ]);
+    // `into` becomes what the runtime finds the list by, as for a mutation's insert.
+    expect(code).toContain('subscription($nogql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo" }, at: \'end\' } })');
+    expect(code).toContain('{ remove: \'Todo\' }');
+  });
+
+  it('compiles connect(client).subscription with insert and remove as a component\'s subscription: the list as the runtime finds it, and what its rows read', () => {
+    const { code, operations, diagnostics } = transform('inserts/ConnectEvents.tsx', values);
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain(
+      'connect(client).subscription($nogql_ConnectEvents_listen_todoAddedSubscription, "todoAdded", undefined, ' +
+        '{ insert: { into: { parent: null, key: "todos_02390586", type: "Todo" }, at: \'end\' } })',
+    );
+    expect(code).toContain('connect(client).subscription($nogql_ConnectEvents_forget_todoDeletedSubscription, "todoDeleted", undefined, { remove: \'Todo\' })');
+    const added = operations.find((operation) => operation.name === 'ConnectEvents_listen_todoAddedSubscription')!;
+    expect(added.annotated).toContain('text  # selected for query.todos({ limit: 1364 })');
+    expect(added.insertsInto).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_02390586', quiet: "an event's row: it is at the end until the list is next asked" }]);
+    expect(operations.find((operation) => operation.name === 'ConnectEvents_forget_todoDeletedSubscription')!.removes).toEqual(['Todo']);
+  });
+
+  // The config's keys: an inserted row (an event's, a mutation's) is told from the list's rows by the key it sets.
+  const withKeys = async (keys: Record<string, readonly string[] | null>, names: readonly string[]) => {
+    const keyed = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, keys }));
+    try {
+      return names.map((name) => keyed.transform(join(small, 'src', name))!);
+    } finally {
+      keyed.close();
+    }
+  };
+  const entitiesOf = (code: string, name: string) => (artifact(code, name).entities as Record<string, { keys: string[] }>);
+
+  it('finds an inserted or removed row by the key the config sets for its type (keys: { Todo: [\'text\'] })', async () => {
+    const [own, events] = await withKeys({ Todo: ['text'] }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
+    expect(own!.diagnostics).toEqual([]);
+    // The event's object, the payload's todo a remove takes out, and the mutation's value: by text.
+    expect(entitiesOf(own!.code!, 'EventKeys_todoAddedSubscription').Todo!.keys).toEqual(['text']);
+    expect(entitiesOf(own!.code!, 'EventKeys_todoSavedSubscription').Todo!.keys).toEqual(['text']);
+    expect(entitiesOf(own!.code!, 'EventKeys_add_addTodoMutation').Todo!.keys).toEqual(['text']);
+    expect(own!.operations.find((operation) => operation.name === 'EventKeys_todoAddedSubscription')!.document).toContain('\n    text\n  }');
+    // remove: 'Todo' takes each event as a Todo's key: a text now, and todoDeleted's events are IDs.
+    expect(events!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}: ${diagnostic.message}`)).toEqual([
+      "NOGQL1362[event-remove] 17: remove: 'Todo' takes each event as the ID of the Todo to remove, a String as its text is, but each todoDeleted() event is ID!. " +
+        "Subscribe to a field that returns the Todo's text.",
+    ]);
+  }, COLD_START);
+
+  it('inserts and removes no row of a type the config gives no key (keys: { Todo: null }): NOGQL1362 for events, NOGQL1129 for a mutation\'s value', async () => {
+    const [none, events] = await withKeys({ Todo: null }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
+    const found = (result: typeof none) => result!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`);
+    expect(found(none)).toEqual(['NOGQL1362[event-key] 9', 'NOGQL1362[event-remove] 11', 'NOGQL1129[keyless] 12']);
+    for (const diagnostic of none!.diagnostics) expect(diagnostic.message).toContain('the config says Todo has none (keys: { Todo: null })');
+    expect(none!.diagnostics[0]!.message).toContain("Leave insert out and refetch the list on each event (refetch: ['Todo']), or give Todo key fields.");
+    expect(found(events)).toEqual(['NOGQL1362[event-key] 13', 'NOGQL1362[event-key] 15', 'NOGQL1362[event-remove] 17']);
+    expect(events!.diagnostics[2]!.message).toBe(
+      "remove: 'Todo' takes each event of todoDeleted() as the ID of the Todo to remove: the config says Todo has none (keys: { Todo: null }). " +
+        "Refetch the lists on each event (refetch: ['Todo']), or give Todo key fields in keys.",
+    );
+  }, COLD_START);
+
+  it('refuses a row read the events cannot be asked with (NOGQL1361), and an insert or remove the events have no object for (NOGQL1362)', () => {
+    const { diagnostics } = transform('inserts/EventErrors.tsx', values);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.severity} ${diagnostic.line}`)).toEqual([
+      'NOGQL1362[event-type] error 16', 'NOGQL1362[event-remove] error 17', 'NOGQL1362[event-remove] error 18', 'NOGQL1361[constant] error 8',
+    ]);
+    expect(diagnostics[3]!.message).toBe(
+      'Each todoAdded() event goes into query.todos({ limit: 1362 }), whose items EventErrors_LocalizedQuery (EventErrors.tsx:9) reads with a value of ' +
+        "its own query: note({ locale }). The subscription cannot ask for the event's note with that value, so the row would show without it. " +
+        "Read note with literals or constants (the same in every query), or leave insert out and refetch the list on each event: refetch: ['Todo'].",
+    );
+    expect(diagnostics[0]!.message).toContain('Each tick() event is Int!, with no Todo in it');
   });
 
   it('takes patch beside any mutation, checked like a typed patch, and the root by its type', () => {

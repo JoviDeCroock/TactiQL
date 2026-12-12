@@ -194,8 +194,9 @@ export function keylessNote(names: readonly string[]): string | undefined {
   if (!names.length) return undefined;
   const shown = names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
   return `${shown} ${names.length > 1 ? 'have' : 'has'} no key (no id, and no keys in the config): Graphcache keeps each inside the object that ` +
-    `holds it, and startQuery(object) cannot read one again. Give a type its key fields, keys: { ${names[0]}: ['<field>'] }, or say it ` +
-    `has none, keys: { ${names[0]}: null }, which ends this note for it.`;
+    `holds it, and startQuery(object) cannot read one again. Give a type key fields only when they tell it apart from every other one ` +
+    `of its type anywhere in the data, not only from those beside it in the object that holds it, keys: { ${names[0]}: ['<field>'] }; ` +
+    `otherwise say it has none, keys: { ${names[0]}: null }, which ends this note for it.`;
 }
 
 /** A single-quoted JavaScript string of a JSON text. */

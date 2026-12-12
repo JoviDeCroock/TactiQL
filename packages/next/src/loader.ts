@@ -162,7 +162,10 @@ function writeManifest(running: Running): void {
   session.writeManifest();
 }
 
-/** A line of `NOGQL_NEXT_LOADER_TRACE`. */
+/** A line of `NOGQL_NEXT_LOADER_TRACE`: a loader call, or a write of the operations snapshot. */
+export type Traced = TracedCall | TracedSnapshot;
+
+/** A loader call. */
 export interface TracedCall {
   pid: number;
   file: string;
@@ -173,16 +176,28 @@ export interface TracedCall {
   current: boolean;
 }
 
+/** `next dev`'s write of the operations snapshot once compiles settled: whether it changed the file. */
+export interface TracedSnapshot {
+  pid: number;
+  snapshot: boolean;
+}
+
+export const isCall = (line: Traced): line is TracedCall => 'file' in line;
+
 /**
  * `NOGQL_NEXT_LOADER_TRACE`: a file each loader call appends a line to (`TracedCall`), which
  * options it carried and which it ran with: how a test of `next dev` sees the options of every
- * call of Turbopack's workers, the stale ones included.
+ * call of Turbopack's workers, the stale ones included. The snapshot's delayed write adds one
+ * (`TracedSnapshot`) when it ran.
  */
 function trace(file: string, given: LoaderOptions, { options, current }: { options: LoaderOptions; current: boolean }): void {
-  const path = process.env.NOGQL_NEXT_LOADER_TRACE;
-  if (!path) return;
   const call: TracedCall = { pid: process.pid, file, given: given.snapshot ?? true, used: options.snapshot ?? true, current };
-  appendFileSync(path, `${JSON.stringify(call)}\n`);
+  traceLine(call);
+}
+
+function traceLine(line: Traced): void {
+  const path = process.env.NOGQL_NEXT_LOADER_TRACE;
+  if (path) appendFileSync(path, `${JSON.stringify(line)}\n`);
 }
 
 export default function nogqlLoader(this: LoaderContext, code: string): void {
@@ -219,7 +234,7 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
       if (result.operations.length) writeManifest(running);
       // `next dev`: the operations snapshot kept current once compiles settle, as webpack's
       // watch mode and the other dev plugins keep it; `next build` writes none.
-      if (!production) session.scheduleSnapshot();
+      if (!production) session.scheduleSnapshot(undefined, (wrote) => traceLine({ pid: process.pid, snapshot: wrote }));
       if (result.code === undefined) return callback(null, code);
       callback(null, result.code, result.map ? JSON.stringify(result.map) : undefined);
     },

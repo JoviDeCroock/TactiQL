@@ -114,6 +114,9 @@ export const codes = {
   insertFeedUnchecked: 'NOGQL1276',
   pagesBothWays: 'NOGQL1295',
   insertAt: 'NOGQL1296',
+  insertAskedAnyway: 'NOGQL1360',
+  eventRead: 'NOGQL1361',
+  eventObject: 'NOGQL1362',
   ambientNotExported: 'NOGQL1135',
   ambientContext: 'NOGQL1136',
   ambientProvider: 'NOGQL1137',
@@ -2508,6 +2511,110 @@ const entries = {
         before: "mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text } } })",
         after: "mutation.addTodo({ text }, { insert: { into: feed, value: { id: temporaryId(), text }, at: 'end' } })",
         setup: 'export function Chat() {\n  const mutation = startMutation();\n  const feed = startPages(\n    (query, after: string | null = null) => query.todoPages({ first: 10, after }),\n    { previous: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null) },\n  );\n  const send = (text: string) => {\n    {{recipe}};\n  };\n  return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}\n    <li><button onClick={() => send(\'hi\')}>Send</button></li></ul>;\n}',
+        reads: ['Todo.text'],
+      },
+    ],
+  },
+  NOGQL1360: {
+    title: 'An insert with refetch: false whose result has no object to take the row\'s place asks its list anyway (warning)',
+    topic: 'mutations',
+    rule: 'Insert with refetch: false where the mutation returns the new object, or leave refetch: false out',
+    explanation:
+      'With refetch: false, an insert asks nothing again: the object the mutation returns takes the inserted value\'s place, ' +
+      'and the row stays where insert.at put it until the list is next asked. That object is what the mutation\'s field returns, ' +
+      'or a field of it that is not a list (a payload\'s todo). A mutation that returns none of the list\'s type (a Boolean, a ' +
+      'count, a list of them) leaves nothing to put there, and a row that would stay as the optimistic value wrote it, with its ' +
+      'temporary id, is not shown as the server\'s: so its list is asked again whatever refetch says, and this warning says so.',
+    recipes: [
+      {
+        id: 'return-object',
+        when: 'The schema has a mutation that returns the new object',
+        title: 'Call the mutation that returns the new object',
+        before: "mutation.addTodos({ texts: [text] }, { insert: { into: query.todos({ limit: 60 }), value: { id: temporaryId(), text } }, refetch: false })",
+        after: "mutation.addTodo({ text }, { insert: { into: query.todos({ limit: 60 }), value: { id: temporaryId(), text } }, refetch: false })",
+        setup: 'export function Todos() {\n  const query = startQuery();\n  const mutation = startMutation();\n  const todos = query.todos({ limit: 60 });\n  const add = (text: string) => {\n    {{recipe}};\n  };\n  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}\n    <li><button onClick={() => add(\'hi\')}>Add</button></li></ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'leave-refetch',
+        when: 'No mutation returns an object of the list\'s type (a count, a Boolean)',
+        title: 'Leave refetch: false out: the list is asked once the mutation succeeds',
+        before: "mutation.clearCompleted({ insert: { into: todo.comments({ first: 60 }), value: { id: temporaryId(), body } }, refetch: false })",
+        after: "mutation.clearCompleted({ insert: { into: todo.comments({ first: 60 }), value: { id: temporaryId(), body } } })",
+        setup: 'export function Thread() {\n  const query = startQuery();\n  const mutation = startMutation();\n  const todo = query.todo({ id: \'t1\' });\n  if (!todo) return null;\n  const comment = (body: string) => {\n    {{recipe}};\n  };\n  return <ul>{todo.comments({ first: 60 }).map((each) => <li key={each.id}>{each.body}</li>)}\n    <li><button onClick={() => comment(\'hi\')}>Comment</button></li></ul>;\n}',
+        reads: ['Comment.body'],
+      },
+    ],
+  },
+  NOGQL1361: {
+    title: 'The items of the list a subscription inserts into read a field with a value of their own query',
+    topic: 'mutations',
+    rule: 'Read the fields of a list events go into with literals or constants',
+    explanation:
+      'With `insert`, each event of a subscription goes into the list as the server\'s row, and nothing is asked: so the ' +
+      'subscription selects every field the list\'s items read, in every query and fragment that reads the list, and the row ' +
+      'shows as the others do. A field read with arguments goes into the subscription with the same arguments. A value of the ' +
+      'reader\'s own query (a prop, state, a variable) is not the subscription\'s to ask with: the event would come without the ' +
+      'field, and the row would show without it. Read the field with literals or constants, the same wherever it is read, or ' +
+      'leave `insert` out and have each event refetch the queries that hold the type (`refetch: [\'Todo\']`).',
+    recipes: [
+      {
+        id: 'constant',
+        when: 'Every reader of the list can read the field with the same value',
+        title: 'Read the field with a literal or a constant',
+        before: 'todo.note({ locale })',
+        after: "todo.note({ locale: 'en' })",
+        setup: "export function Notes({ locale }: { locale: string }) {\n  const query = startQuery();\n  startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } });\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{{{recipe}}}</li>)}</ul>;\n}",
+        reads: ['Todo.note'],
+      },
+      {
+        id: 'refetch',
+        when: 'The value is the reader\'s own (a prop, state), different from one screen to another',
+        title: 'Or leave insert out: each event refetches the queries that hold the type',
+        before: "startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
+        after: "startSubscription().todoAdded({}, { refetch: ['Todo'] })",
+        setup: 'export function Notes({ locale }: { locale: string }) {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{todo.note({ locale })}</li>)}</ul>;\n}',
+        reads: ['Todo.note'],
+      },
+    ],
+  },
+  NOGQL1362: {
+    title: 'The events of a subscription have no object for its insert or remove',
+    topic: 'mutations',
+    rule: 'Insert or remove what each event is',
+    explanation:
+      '`insert` of a subscription puts each event\'s object into the list, and `remove: true` takes it out of every list on ' +
+      'screen. That object is what the subscription\'s field returns, or a field of it that is not a list (a payload\'s ' +
+      '`reply`), of the list\'s type, with key fields: the row is told from the rows the list has by its key, the config\'s ' +
+      '`keys` for the type where it has one (`keys: { Reply: [\'slug\'] }`), and a type `keys` sets to `null` has none. An ' +
+      'event that is a scalar has none either. `remove: \'Reply\'` takes each event as the ID of the Reply to remove, so the ' +
+      'field returns a value of the type\'s one key field.',
+    recipes: [
+      {
+        id: 'event-type',
+        when: 'The events have no object of the list\'s type',
+        title: 'Subscribe to the field whose events are the list\'s objects',
+        before: "startSubscription().tick({ insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
+        after: "startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
+        setup: 'export function Added() {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'event-remove',
+        when: 'remove names no object the events are or name',
+        title: 'Remove the object each event is, with remove: true',
+        before: "startSubscription().tick({ remove: 'Todo' })",
+        after: 'startSubscription().todoAdded({}, { remove: true })',
+        setup: 'export function Removed() {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'event-key',
+        when: 'The list\'s type has no key (the config\'s keys sets it to null)',
+        title: 'Leave insert out: each event refetches the list',
+        before: "startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
+        after: "startSubscription().todoAdded({}, { refetch: ['Todo'] })",
+        setup: 'export function Added() {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo, index) => <li key={index}>{todo.text}</li>)}</ul>;\n}',
         reads: ['Todo.text'],
       },
     ],

@@ -137,8 +137,9 @@ describe('keys under an interface or union', () => {
     try {
       expect(withGraphcache.keylessNote(operations)).toBe(
         'Mannequin, Team have no key (no id, and no keys in the config): Graphcache keeps each inside the object that holds it, and ' +
-          "startQuery(object) cannot read one again. Give a type its key fields, keys: { Mannequin: ['<field>'] }, or say it has none, " +
-          'keys: { Mannequin: null }, which ends this note for it.');
+          'startQuery(object) cannot read one again. Give a type key fields only when they tell it apart from every other one of its ' +
+          "type anywhere in the data, not only from those beside it in the object that holds it, keys: { Mannequin: ['<field>'] }; " +
+          'otherwise say it has none, keys: { Mannequin: null }, which ends this note for it.');
     } finally {
       withGraphcache.close();
     }

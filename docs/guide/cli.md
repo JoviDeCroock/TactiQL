@@ -103,7 +103,8 @@ lists every reason the field is there, none left out: `read` and `structural` (w
 subscription's root field), `key` (a key field, on every object), `typename`, `cache` (a
 keyed object of a mutation's payload), `otherQueries` (what other queries select of its
 type), `feed` (the first page of a nested feed, sent with its parent), `entity` (how a
-feed's later pages find its entity), `optimistic` (an optimistic value writes it) and
+feed's later pages find its entity), `optimistic` (an optimistic value writes it; with `list`,
+a subscription's `insert` puts each event's object into that list, whose rows read it) and
 `siteKey` (`site`: the response key is that JSX site's own, because another site reads the
 field on that object with other arguments).
 A read under a guard the query cannot compute where it starts has `ignoredGuard: { text,

@@ -426,6 +426,18 @@ describe('nogql CLI', () => {
     expect(mutation.patch.map((reach: { asks: { asked: string }[] }) => reach.asks.map((ask) => ask.asked))).toEqual([['may'], ['yes', 'yes', 'yes', 'yes']]);
   });
 
+  it('print <subscription> --fields: a field the list\'s rows read is there for the list an insert puts each event into', async () => {
+    const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
+    const own = join(scratch, 'optimistic.config.json');
+    writeFileSync(own, JSON.stringify({ root: optimistic, schema: 'schema.graphql', backend: 'typescript' }));
+    const args = ['print', 'Events_todoAddedSubscription', '--json', '--fields', '--config', own];
+    const { json } = answer(args, inProcess ? await runHere(optimistic, args) : runProcess(optimistic, args));
+    const rows = json.operations[0].fields as { path: string; because: unknown[] }[];
+    expect(rows.find((row) => row.path === 'todoAdded.author.name')?.because).toEqual([{ kind: 'optimistic', list: 'query.todos({ limit: 1361 })' }]);
+    const text = answer(['print', 'Events_todoAddedSubscription', '--fields', '--config', own], inProcess ? await runHere(optimistic, ['print', 'Events_todoAddedSubscription', '--fields', '--config', own]) : runProcess(optimistic, ['print', 'Events_todoAddedSubscription', '--fields', '--config', own])).stdout;
+    expect(text).toMatch(/\bname  # selected for query\.todos\(\{ limit: 1361 \}\)/);
+  });
+
   it('print <mutation>: a patch\'s nested object with key fields reaches the queries that read it (QA #18)', async () => {
     const optimistic = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'optimistic');
     const own = join(scratch, 'optimistic.config.json');
@@ -1150,7 +1162,8 @@ describe('graphql.cache.ts', () => {
     // A has no id (B has): Graphcache keeps an A inside what holds it, and the config's keys is where to say otherwise.
     expect(json.next).toContainEqual(
       'Graphcache keeps an object without a key inside the one that holds it: A has no id. When "npx --no -- nogql check" notes one a screen ' +
-        "selects, give it key fields in the config, keys: { A: ['<field>'] }, or null for none (the keys row of the config table in the guide's setup.md).",
+        "selects, give it key fields in the config, keys: { A: ['<field>'] }, when they tell it apart from every other one anywhere in the data, " +
+        "or null for none (the keys row of the config table in the guide's setup.md).",
     );
   });
 
@@ -1230,7 +1243,9 @@ describe('nogql agents', () => {
     'server-components': 130,
     auth: 130,
     pagination: 120,
-    mutations: 115,
+    // +2: what no refetch, refetch: [] and refetch: false ask after an insert, a line each.
+    // +4: a subscription's insert and remove.
+    mutations: 121,
     'client-state': 120,
     testing: 185,
     // <Later> and its document first; then, for a server without @defer, the header that runs a definition the
