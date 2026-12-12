@@ -44,6 +44,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
   const files = args.length
     ? args.map((file) => {
         const path = resolve(context.cwd, file);
+        if (!existsSync(path)) throw new UsageError(`${file}: no such file.`);
         if (!compiler.analyze(path)) throw new UsageError(`${file} is not a module of the TypeScript project ${context.display(config.tsconfig)}.`);
         return path;
       })

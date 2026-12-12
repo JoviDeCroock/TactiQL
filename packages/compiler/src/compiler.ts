@@ -4318,7 +4318,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = this.shown(unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
+    const diagnostics = this.shown(unique([...this.parseDiagnostics(analysis), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
     // Computed when the module is done: rewriting it can still ask about other modules.
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     const done = <T extends { code: string | undefined }>(result: T, written: ReadonlySet<string> = new Set()) => {
@@ -4667,6 +4667,19 @@ export class Compiler implements AnalysisHost {
    * `miscasedImports`). Reported rather than corrected: on a case-sensitive volume the
    * import does not resolve.
    */
+  /**
+   * TACTIQL2008: where a module does not parse, with the parser's message: once per module, at the
+   * first error (what follows it is the parser's recovery). Its reads are then a guess.
+   */
+  private parseDiagnostics(analysis: ModuleAnalysis, byFile?: ReadonlyMap<string, readonly Sync.Diagnostic[]>): Diagnostic[] {
+    const found = (byFile ? byFile.get(analysis.file) ?? [] : this.program.getSyntacticDiagnostics(analysis.file)).filter((each) => each.category === 1);
+    const first = found[0];
+    if (!first) return [];
+    const more = found.length > 1 ? ` (and ${found.length - 1} more after it)` : '';
+    return [analysis.diagnostic('error', codes.unparsable, first.pos, Math.max(first.end, first.pos),
+      `${relative(this.config.root, analysis.file)} does not parse: ${first.text.replace(/\.$/, '')}${more}. Its reads cannot be followed until it does.`)];
+  }
+
   private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
     const source = this.sourceFileOf(analysis.file);
     if (!source) return [];
@@ -4782,12 +4795,22 @@ export class Compiler implements AnalysisHost {
       ({ related: [this.locate(root.file, root.start, root.end, `the other "${root.name}"`)] });
 
     const queue = files ? [...files] : this.sourceFiles();
+    // The whole project's parse errors in one request, by file (a module's own, when only some are checked).
+    let parsed: Map<string, Sync.Diagnostic[]> | undefined;
+    if (!files) {
+      parsed = new Map();
+      for (const each of this.program.getSyntacticDiagnostics(queue)) {
+        const list = parsed.get(each.fileName ?? '');
+        if (list) list.push(each);
+        else parsed.set(each.fileName ?? '', [each]);
+      }
+    }
     const visited = new Set<string>();
     for (let index = 0; index < queue.length; index++) {
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis),
+      diagnostics.push(...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis),
         ...this.graphcacheDiagnostics(analysis, this.config.persisted?.stripDocuments ?? false));
       for (const fragment of analysis.fragments.values()) {
         // `Foo.test.tsx` and `Foo.tsx` make the same names: the test's reads are never in the app's

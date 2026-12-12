@@ -173,6 +173,7 @@ export const codes = {
   argumentConflict: 'TACTIQL2005',
   untypeableSchema: 'TACTIQL2006',
   incompleteImplementation: 'TACTIQL2007',
+  unparsable: 'TACTIQL2008',
   executorKey: 'TACTIQL1030',
   reducerNotTraceable: 'TACTIQL1031',
   executorSpread: 'TACTIQL1032',
@@ -4276,6 +4277,25 @@ const entries = {
         title: 'Narrow to the types that have the field, and read it there',
         before: 'return <p>{owner.name}</p>;',
         after: "return <p>{owner.__typename === 'Team' ? owner.name : null}</p>;",
+      },
+    ],
+  },
+  TACTIQL2008: {
+    title: 'A module that does not parse',
+    rule: 'Fix the syntax error at the place it names',
+    explanation:
+      'The compiler follows what a module reads from its syntax tree. Where the parser stops, the tree it recovers is a guess: ' +
+      'a read the guess leaves out would be fetched by no query, and the build would fail later anyway. So a module with a ' +
+      'syntax error is an error of tactiql check, codegen, print and diff, at the first place the parser stopped and with its ' +
+      'message, once per module, whether or not the module reads data.',
+    recipes: [
+      {
+        id: 'fix-syntax',
+        title: 'Fix the syntax error the parser names',
+        before: 'return <p>{todo.text</p>;',
+        after: 'return <p>{todo.text}</p>;',
+        setup: onTodo('{{recipe}}'),
+        reads: ['Todo.text'],
       },
     ],
   },
