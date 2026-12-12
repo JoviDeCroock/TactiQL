@@ -567,7 +567,10 @@ export interface WrittenObject {
   readonly whole?: { readonly text: string; readonly sources: () => readonly DataSource[] } | undefined;
 }
 
-/** Where query data comes from: a query or fragment, and the response keys from its root to it. */
+/**
+ * Where query data comes from: a query or fragment, and the response keys from its root to it;
+ * for the pages operation of a feed read again by the path (`OperationIR.derived`), from its entity.
+ */
 export interface DataSource {
   readonly root: RootIR;
   readonly path: readonly string[];

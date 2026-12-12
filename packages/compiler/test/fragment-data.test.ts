@@ -17,9 +17,11 @@ const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runti
 
 
 const SDL = `
-type Query { todos(limit: Int): [Todo!]! viewer: User! }
+type Query { todos(limit: Int): [Todo!]! viewer: User! team: Team! }
 type Todo { id: ID! text: String! author: User! }
 type User { id: ID! name: String! }
+type Team { id: ID! members(skip: Int): MemberPage! }
+type MemberPage { items: [User!]! total: Int! }
 type Mutation { addTodo(text: String!): Todo! }
 `;
 
@@ -72,12 +74,43 @@ export function Guarded({ viewer, show }: { viewer: User; show: boolean }) {
   return <button id={viewer.id} onClick={add}>{show ? viewer.name : ''} {query.todos({ limit: 10 }).length}</button>;
 }
 `,
+  // A feed of a team's members: the schema has no node(id:), so later pages read the team again
+  // by the path, in a pages operation with no document of its own. Its members are query data too.
+  'Members.tsx': `import { startMutation, startPages, startQuery, temporaryId } from './graphql';
+
+export function Members() {
+  const query = startQuery();
+  const mutation = startMutation();
+  const feed = startPages(query.team, (team, skip = 0) => team.members({ skip }), (page, skip) => (skip + 5 < page.total ? skip + 5 : undefined));
+  return (
+    <ul>
+      {feed.pages.flatMap((page) => page.items).map((user) => (
+        <li key={user.id} onClick={() => mutation.addTodo({ text: 'new' }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text: 'new', author: user } } })}>{user.id}</li>
+      ))}
+    </ul>
+  );
+}
+
+export function NamedMembers() {
+  const query = startQuery();
+  const mutation = startMutation();
+  const feed = startPages(query.team, (team, skip = 0) => team.members({ skip }), (page, skip) => (skip + 5 < page.total ? skip + 5 : undefined));
+  return (
+    <ul>
+      {feed.pages.flatMap((page) => page.items).map((user) => (
+        <li key={user.id} onClick={() => mutation.addTodo({ text: 'new' }, { insert: { into: query.todos({ limit: 10 }), value: { id: temporaryId(), text: 'new', author: user } } })}>{user.name}</li>
+      ))}
+    </ul>
+  );
+}
+`,
 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('query data a component receives, inside an inserted value, on %s', (backend) => {
   let compiler: Compiler;
   let root: string;
   let diagnostics: Diagnostic[];
+  let unsent: string[];
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-fragment-data-')));
     mkdirSync(join(root, 'src'));
@@ -94,7 +127,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('query data a component recei
     compiler = await Compiler.create(config);
     compiler.writeSchemaModule();
     compiler.update({ created: [config.output] });
-    diagnostics = compiler.check().diagnostics;
+    const result = compiler.check();
+    diagnostics = result.diagnostics;
+    unsent = result.unsent.map((operation) => operation.name);
   });
   afterAll(() => {
     compiler?.close();
@@ -115,6 +150,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('query data a component recei
     expect(of('Guarded.tsx')).toEqual([
       expect.stringMatching(/^6 error NOGQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data that has "name" only when show is true, which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list.* Read viewer\.name where viewer comes from, where no condition is around the read/),
     ]);
+  });
+
+  it('checks an item of a feed read again by the path against what its pages select', () => {
+    // Twice: page one, in the component's query, and later pages, under the team in the pages operation.
+    expect(of('Members.tsx').filter((line) => line.includes('NOGQL1129'))).toEqual([
+      expect.stringMatching(/^10 error NOGQL1129: author: user in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list/),
+    ]);
+    expect(unsent).toEqual(expect.arrayContaining(['Members_feedPagesQuery', 'Members_NamedMembers_feedPagesQuery']));
   });
 
   it('says nothing of the component that only renders', () => {
