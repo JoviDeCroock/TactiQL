@@ -210,6 +210,9 @@ const alsoReported: Record<string, string[]> = {
   'TACTIQL1018/make-callee-generic': ['TACTIQL1007'],
   // A function pushed into a list: its parameter (TACTIQL1001) and the call of what the list holds (TACTIQL1055).
   'TACTIQL1001/write-in-the-list': ['TACTIQL1055'],
+  // A component out of sight given the items whole, beside the state its callback sets (TACTIQL1001): which fields it
+  // shows of them is not seen either (TACTIQL1352).
+  'TACTIQL1001/keep-the-id': ['TACTIQL1352'],
 };
 
 /**
