@@ -78,7 +78,8 @@ declare module '@tactiql/runtime/react' {
     | { readonly edges?: readonly (object | null)[] | null; readonly nodes?: readonly (object | null)[] | null }
     | null
     | undefined;
-  export type FeedRead = { readonly pages: readonly unknown[]; loadMore(): Promise<void> } | { readonly pages: readonly unknown[]; loadPrevious(): Promise<void> };
+  export type FeedPages = readonly unknown[] | { readonly value: readonly unknown[] };
+  export type FeedRead = { readonly pages: FeedPages; loadMore(): Promise<void> } | { readonly pages: FeedPages; loadPrevious(): Promise<void> };
   export interface MutationOptions<Optimistic = never, Typename extends string = string, Patch = never, Ref extends EntityRef<Typename> = EntityRef<Typename>> {
     context?: object;
     optimistic?: Optimistic;
