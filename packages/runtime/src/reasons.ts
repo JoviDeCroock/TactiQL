@@ -203,6 +203,12 @@ interface Tagging {
    * answer or teardown: a reader's own read the cache misses meanwhile waits on it (see `afterCache`).
    */
   askedForMutation: Set<number>;
+  /**
+   * Keys of queries the cache forwarded since the latest mutation result passed (its own ask,
+   * tactiql's, a reader's), until their teardown: what the server answers them is from after that
+   * result. The refetch rule leaves alone an open place of such a query (see `sentAfterMutation`).
+   */
+  sentSinceMutation: Set<number>;
   /** Keys whose latest answer from the network came from such an ask (with data). */
   droppedAnswered: Set<number>;
   /**
@@ -288,7 +294,7 @@ export function tagRequests(client: Client): void {
     next: 0, settled: [], holds: new Map(), listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
     reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
     ledger, partsEnded: new Set(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
-    droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(), askedForMutation: new Set(),
+    droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(), askedForMutation: new Set(), sentSinceMutation: new Set(),
     screen: undefined, owedAsks: new Map(), asking: new Map(), asks: new WeakSet(),
   };
   tagging.set(client, state);
@@ -503,12 +509,14 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
     if (!state || !acts()) return;
     if (operation.kind === 'teardown') {
       state.askedForMutation.delete(operation.key);
+      state.sentSinceMutation.delete(operation.key);
       return void state.sending.delete(operation.key);
     }
     const own = tagOf(operation);
     if (own) state.forwarded.add(own);
     if (operation.kind !== 'query') return;
     state.sending.add(operation.key);
+    state.sentSinceMutation.add(operation.key);
     if (own?.reason === 'mutation') state.askedForMutation.add(operation.key);
     for (const listener of state.listeners) listener.forwarded?.(operation);
   };
@@ -517,7 +525,10 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
     const state = tagging.get(client);
     if (!state || !acts()) return;
     // What is asked from now on is asked after this result.
-    if (result.operation.kind === 'mutation') return void state.askedForMutation.clear();
+    if (result.operation.kind === 'mutation') {
+      state.sentSinceMutation.clear();
+      return void state.askedForMutation.clear();
+    }
     if (result.operation.kind !== 'query' || refilled.has(result)) return;
     if (!result.hasNext) {
       state.sending.delete(result.operation.key);
@@ -575,6 +586,7 @@ function misplaced(client: Client, operation: Operation): void {
   if (state) {
     state.observes = false;
     state.sending.clear();
+    state.sentSinceMutation.clear();
   }
   if (process.env.NODE_ENV === 'production') return;
   console.warn(
@@ -867,6 +879,17 @@ export function operationOf(source: unknown): Operation | undefined {
  */
 export function readingNow(client: Client, key: number): boolean {
   return (tagging.get(client)?.reading.get(key) ?? 0) > 0;
+}
+
+/**
+ * Whether the cache sent a query of the key to the network after the latest mutation result
+ * passed it: Graphcache asks a query by itself (`it can hold Order`) while it writes a result
+ * whose object is new to it, and urql dispatches the ask a microtask later, before the refetch
+ * rule runs. `undefined` without `afterCacheExchange()`: what the cache sends is not seen.
+ */
+export function sentAfterMutation(client: Client, key: number): boolean | undefined {
+  const state = tagging.get(client);
+  return state?.observes ? state.sentSinceMutation.has(key) : undefined;
 }
 
 export function requestOnItsWay(client: Client, key: number): boolean {

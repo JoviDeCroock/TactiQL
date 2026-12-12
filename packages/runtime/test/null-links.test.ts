@@ -4,8 +4,11 @@
  * `afterCacheExchange()`. Also where the query holds an order elsewhere (a list of past orders,
  * the last order), a link read with two arguments, a link under a list's items and under an
  * interface's member. On Graphcache, a query that holds an order elsewhere is asked by the cache
- * itself when the order is new to it (it lets go of the others of the type); one the cache has
- * seen leaves it alone, and tactiql asks it for the place that shows no order, in print's words.
+ * itself when the order is new to it (it lets go of the others of the type): tactiql, which sees the
+ * cache send it (`afterCacheExchange()`), asks it no more. One the cache does not ask (the order is
+ * one it holds, also for a query no longer mounted; an app's updater on the field) tactiql asks for
+ * the place that shows no order, in print's words. Without `afterCacheExchange()` tactiql cannot see
+ * the cache's ask and asks too, and the request log says the cache may ask it as well.
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -41,6 +44,7 @@ type Cache = 'document' | 'Graphcache';
 type Component = () => string;
 type Reader = 'Header' | 'Account' | 'History' | 'Placed' | 'Last' | 'ByCode' | 'Team' | 'Member';
 type Calls = () => Record<string, () => Promise<unknown>>;
+type Options = NonNullable<Parameters<typeof graphcache>[0]>;
 
 /** The fixture compiled as a project on the cache, its modules written as an app's build would. */
 async function compile(cache: Cache) {
@@ -70,7 +74,7 @@ async function compile(cache: Cache) {
     const components = {} as Record<Reader, Component>;
     for (const name of ['Header', 'Account', 'History', 'Placed', 'Last', 'ByCode', 'Team', 'Member'] as const) components[name] = (await load<Record<string, Component>>(`${name}.ts`))[name]!;
     const { Calls } = await load<{ Calls: Calls }>('calls.ts');
-    const options = cache === 'Graphcache' ? (await load<{ graphcache: object }>('graphql.cache.ts')).graphcache : undefined;
+    const options = cache === 'Graphcache' ? (await load<{ graphcache: Options }>('graphql.cache.ts')).graphcache : undefined;
     // What `tactiql print` says of each query after the call, its rules' words.
     const add = result.operations.find((operation) => operation.name === 'calls_add_addItemToOrderMutation')!;
     const printed = new Map(compiler.afterMutation(add, result.operations.filter((operation) => operation.kind === 'query')).rows.map((row) => [row.query, row.why.map((why) => why.rule)]));
@@ -123,11 +127,20 @@ function server(placed = false) {
 const apps = { document: await compile('document'), Graphcache: await compile('Graphcache') };
 
 /** The client set-ups: urql's document cache, and Graphcache with its generated options, with and without `afterCacheExchange()`. */
-const setups: { name: string; cache: Cache; exchanges: () => Exchange[] }[] = [
-  { name: "urql's document cache", cache: 'document', exchanges: () => [cacheExchange, afterCacheExchange()] },
-  { name: 'Graphcache', cache: 'Graphcache', exchanges: () => [graphcache(apps.Graphcache.options), afterCacheExchange()] },
-  { name: 'Graphcache, without afterCacheExchange()', cache: 'Graphcache', exchanges: () => [graphcache(apps.Graphcache.options)] },
+const setups: { name: string; cache: Cache; exchanges: (options?: Options) => Exchange[]; sees: boolean }[] = [
+  { name: "urql's document cache", cache: 'document', exchanges: () => [cacheExchange, afterCacheExchange()], sees: true },
+  { name: 'Graphcache', cache: 'Graphcache', exchanges: (options = apps.Graphcache.options) => [graphcache(options), afterCacheExchange()], sees: true },
+  { name: 'Graphcache, without afterCacheExchange()', cache: 'Graphcache', exchanges: (options = apps.Graphcache.options) => [graphcache(options)], sees: false },
 ];
+
+/** The generated options with an app's own updater on `addItemToOrder`, which does nothing: Graphcache then lets go of no order. */
+const withUpdater = (): Options => {
+  const options = apps.Graphcache.options!;
+  return { ...options, updates: { ...options.updates, Mutation: { ...(options.updates?.Mutation as object | undefined), addItemToOrder: () => {} } } };
+};
+
+/** The words of the request log's detail for tactiql's ask where it cannot see the cache's. */
+const mayAskToo = 'the cache may ask it too';
 
 /**
  * Each reader: what it shows before the call and after one and two, its query, the words of the
@@ -158,15 +171,23 @@ describe('a null link or an empty list, filled by the call', () => {
     for (const reader of readers) {
       it(`[${setup.name}] ${reader.component}: asked once for the order the call made, in the words of its place and of print; once it shows the order, ${setup.cache === 'Graphcache' ? 'the cache writes it' : 'asked again'}`, async () => {
         const app = apps[setup.cache];
-        const { asked, rules } = await run(setup.exchanges(), app.components[reader.component], app.Calls, reader.query, [
+        const { asked, rules, details } = await run(setup.exchanges(), app.components[reader.component], app.Calls, reader.query, [
           { call: 'add', shows: reader.shows[1] },
           { call: 'add', shows: reader.shows[2] },
         ], reader.shows[0], reader.placed);
         // Graphcache reads what the second result writes of the order the query now holds; urql's document cache asks by the result's types.
         const rule = (setup.cache === 'Graphcache' ? reader.graphcache : undefined) ?? reader.rule;
-        expect({ asked, rule: rules[0] }).toEqual({ asked: [1, setup.cache === 'Graphcache' ? reader.again ?? 0 : 1], rule });
+        // Without `afterCacheExchange()` tactiql does not see the cache's own ask: it asks for the place too, and says the cache may.
+        const twice = rule === 'it can hold Order' && !setup.sees;
+        expect({ asked, rule: rules[0] }).toEqual({ asked: [twice ? 2 : 1, setup.cache === 'Graphcache' ? reader.again ?? 0 : 1], rule });
+        if (twice) {
+          // The place that shows no order is the active order in each (Placed's orders hold P0).
+          expect(rules[1]).toBe('link to Order from Customer');
+          expect(details[1]).toContain(mayAskToo);
+          expect(app.printed.get(reader.query)).toContain(rules[1]);
+        }
         // `tactiql print addItemToOrder` names the rule the request was made by (the cache's own it does not).
-        if (rule !== 'it can hold Order') expect(app.printed.get(reader.query)).toContain(rule);
+        expect(app.printed.get(reader.query)).toContain(reader.rule);
       });
     }
 
@@ -181,6 +202,24 @@ describe('a null link or an empty list, filled by the call', () => {
       expect(app.printed.get('LastQuery')).toContain('link to Order from Customer');
     });
 
+    // As above, but the header that showed the order is gone before the call: the cache holds the
+    // order still (for a query no longer mounted), so it is not new to it and the cache asks nothing.
+    it(`[${setup.name}] Last: an order the cache holds only for a query no longer mounted: asked once for the link, in print's words`, async () => {
+      const app = apps[setup.cache];
+      const { asked, rules } = await run(setup.exchanges(), app.components.Last, app.Calls, 'LastQuery', [{ call: 'add', shows: 'A1 (2); last P0' }], 'no order; last P0', true,
+        { component: app.components.Header, shows: 'Cart (1)', leaves: true });
+      expect({ asked, rule: rules[0] }).toEqual({ asked: [1], rule: 'link to Order from Customer' });
+    });
+
+    // An app's own updater on the field turns the cache's ask off, also for an order new to it.
+    if (setup.cache === 'Graphcache') {
+      it(`[${setup.name}] Last, with an app's updater on addItemToOrder: asked once for the link, in print's words`, async () => {
+        const app = apps.Graphcache;
+        const { asked, rules } = await run(setup.exchanges(withUpdater()), app.components.Last, app.Calls, 'LastQuery', [{ call: 'add', shows: 'A1 (1); last P0' }], 'no order; last P0', true);
+        expect({ asked, rule: rules[0] }).toEqual({ asked: [1], rule: 'link to Order from Customer' });
+      });
+    }
+
     it(`[${setup.name}] refetch: false: the header shows what it showed, and nothing is asked`, async () => {
       const app = apps[setup.cache];
       const { asked } = await run(setup.exchanges(), app.components.Header, app.Calls, 'HeaderQuery', [{ call: 'addQuietly', shows: 'Cart (0)' }], 'Cart (0)');
@@ -193,10 +232,11 @@ describe('a null link or an empty list, filled by the call', () => {
  * Renders `show` with the calls, makes each call in turn, waits until the screen shows what it
  * says, and counts the requests of `query` each call made; `rules`: the words of those requests.
  * `seen`: once `show` shows what it shows before, the order is made on the server alone and this
- * reader mounts beside it, so the cache has the order before the first call.
+ * reader mounts beside it, so the cache has the order before the first call (`leaves`: and unmounts
+ * before it). `details`: the request log's detail of each of those requests.
  */
 async function run(exchanges: Exchange[], show: Component, Calls: Calls, query: string, steps: readonly { call: string; shows: string }[], before: string, placed?: boolean,
-  seen?: { component: Component; shows: string }) {
+  seen?: { component: Component; shows: string; leaves?: boolean }) {
   const { fetch, requests, open } = server(placed);
   const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges: [...exchanges, fetchExchange], fetch: fetch as never, preferGetMethod: false });
   const held: { calls?: Record<string, () => Promise<unknown>> } = {};
@@ -221,6 +261,12 @@ async function run(exchanges: Exchange[], show: Component, Calls: Calls, query: 
       second.render(h(Provider, { value: client } as never, h(Suspense, { fallback: h('p', null, 'Loading') }, h(() => h('p', null, seen.component())))));
       await until(() => expect(other.textContent).toBe(seen.shows));
       expect(container.textContent).toBe(before);
+      if (seen.leaves) {
+        second.unmount();
+        second = undefined;
+        // urql lets go of the header's query; the cache keeps what it wrote.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     }
     const asked: number[] = [];
     for (const step of steps) {
@@ -232,8 +278,8 @@ async function run(exchanges: Exchange[], show: Component, Calls: Calls, query: 
       expect(container.textContent).toBe(step.shows);
       asked.push(requests.slice(sent).filter((name) => name === query).length);
     }
-    const rules = log.filter((entry) => entry.operation === query && entry.outcome === 'network' && entry.cause?.rule !== undefined).map((entry) => entry.cause!.rule);
-    return { asked, rules };
+    const entries = log.filter((entry) => entry.operation === query && entry.outcome === 'network' && entry.cause?.rule !== undefined);
+    return { asked, rules: entries.map((entry) => entry.cause!.rule), details: entries.map((entry) => entry.detail ?? '') };
   } finally {
     log.stop();
     root.unmount();
