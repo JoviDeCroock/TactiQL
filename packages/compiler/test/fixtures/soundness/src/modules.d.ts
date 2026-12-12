@@ -251,6 +251,15 @@ declare module 'class-grid' {
   }
   export class Grid<TData = any> extends Component<GridProps<TData>> {}
   export function FunctionGrid<TData = any>(props: GridProps<TData>): JSX.Element;
+  // MUI X declares its grids as a const typed by call signatures (`declare const DataGrid: DataGridComponent`), with more
+  // props than the compiler looks into for a component's slots (wideGrid*.tsx).
+  type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  export type WideGridProps<TData> = GridProps<TData> & { rows?: readonly TData[] } & { [K in `option${Digit}${Digit}`]?: string };
+  interface WideGridComponent {
+    <TData = any>(props: WideGridProps<TData>): JSX.Element;
+    propTypes?: any;
+  }
+  export const WideGrid: WideGridComponent;
 }
 // react-data-grid 7's types as it declares the parts the fixtures use (dataGrid*.tsx): a plain `string` key, a cell function
 // given `{ row }`, and columns typed with `NoInfer<R>`, so a function written in them gets `NoInfer<Todo>` rows.

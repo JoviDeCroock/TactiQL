@@ -249,6 +249,15 @@ that is not (a parameter, `sortBy(...args)`) holding schema data is TACTIQL1007 
 arguments one by one. A function the language declares (`list.push(...todos)`) is followed where
 the list is. Fixtures: `soundness/src/soundness/gridSpreads.tsx`, `gridSpreadsErrors.tsx`.
 
+A const declared without a value in a package and typed by call signatures (MUI X's `declare const
+DataGrid: DataGridComponent`) is a package's component, as a declared function is: a const handed to
+its props is opened. A member of a package's type used as a tag is the one component its type
+names; of an object a package made of the data (`<table.FlexRender cell={cell} />` of TanStack
+Table 9), what it is given is the object's own, whose columns are followed where the object is
+made, so nothing is said of it. A component that spreads its props whole (`<DataGrid {...props}
+/>`) says what it cannot hand on at the spread; its callers' props are not said again. Fixtures:
+`soundness/src/soundness/wideGrid.tsx`, `wideGridErrors.tsx`; `libraries/src/libraries/tableV9.tsx`.
+
 A key position is also found by the declaration's shape where the type parameter does not reach
 it: a parameter whose type is a union of `string`, `number` and `symbol` (lodash's `PropertyName`,
 `PropertyPath`), where some overload of the same function has a key of `T` at that place
@@ -695,7 +704,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `typeOnlyCallee` | 2 | nodes | the kind of a callee's declaration |
 | `spreadCallees` | 5 | nodes | a run's declaration (`isActionRun`), and the function a call runs |
 | `changedHolder` | 1 | host |  |
-| `spreadTagged` | 4 | nodes | a wrapper const's initializer and the functions it runs |
+| `spreadTagged` | 5 | mixed | a wrapper const's initializer and the functions it runs (nodes); whether a member a tag names is declared only in a package or a declaration file (path): the one component its type names (`<table.FlexRender>`) |
 | `memberImplementations` | 1 | nodes | the class or interface around a member's declarations |
 | `classMethodCall` | 2 | nodes | the class around a member's declarations |
 | `builtinMemberWrites` | 1 | own |  |

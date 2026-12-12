@@ -68,7 +68,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     expect(v8).toEqual({ FnColumn: ['done'], KeyColumn: ['text'], HelperKeys: ['done', 'text'], CellReads: ['text'], Legacy: ['text'], HelperFn: [] });
     expect(errors('tableV8.tsx')).toEqual(['50:46 TACTIQL1001']);
     expect(fields('tableV9.tsx')).toEqual({ ...v8, HelperFn: [] });
-    expect(errors('tableV9.tsx')).toEqual(['52:61 TACTIQL1001', '39:80 TACTIQL1055']);
+    // `<table.FlexRender cell={cell} />` renders what the table was given, whose columns are followed where it is made: no
+    // diagnostic of its own (was TACTIQL1055, "may be any component").
+    expect(errors('tableV9.tsx')).toEqual(['52:61 TACTIQL1001']);
   });
 
   it('follows the data handed to a Table 8 table in each form its `TData[]` makes an app write', () => {

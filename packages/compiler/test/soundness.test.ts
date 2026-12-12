@@ -3244,6 +3244,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(args.message).toContain('Pass the arguments one by one (sortBy(args[0], args[1])).');
   });
 
+  it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
+    const docs = documents('wideGrid.tsx');
+    const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    expect(errors('wideGrid.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('wideGrid.tsx').map((name) => [name, fields(name)]))).toEqual({ Held: '{ { done text } }', Inline: '{ { done } }' });
+    expect(errors('wideGridErrors.tsx')).toEqual(['7:30 TACTIQL1007']);
+  });
+
   it('selects what a cell function reads of a row the library types with a type over it (Readonly, Partial, R & {}, Simplify)', () => {
     // Was: nothing, and nothing said, for each mapped one: a mapped type over the row was not taken for the row.
     const docs = documents('libraryMarkers.tsx');

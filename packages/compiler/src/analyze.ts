@@ -22739,9 +22739,13 @@ export class ModuleAnalysis {
     const fn = this.calleeFunction(element);
     if (fn) return { fn, packaged: !fn.body && isExternalPath(fn.getSourceFile().fileName) };
     const declared = tag.kind === k.Identifier || tag.kind === k.PropertyAccessExpression ? this.declarationOf(tag) : undefined;
+    // A const declared without a value and typed by its call signatures (`declare const DataGrid: DataGridComponent`, as MUI X
+    // declares its grids) is the one component its type names, as a declared function is.
+    const declaredConst = declared?.kind === k.VariableDeclaration && !(declared as Ast.VariableDeclaration).initializer &&
+      this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(tag))).length > 0;
     return {
       fn,
-      packaged: !!declared && (declared.kind === k.ClassDeclaration || (this.isFnNode(declared) && !(declared as FnNode).body)) &&
+      packaged: !!declared && (declared.kind === k.ClassDeclaration || (this.isFnNode(declared) && !(declared as FnNode).body) || declaredConst) &&
         isExternalPath(declared.getSourceFile().fileName),
     };
   }
@@ -24808,6 +24812,20 @@ export class ModuleAnalysis {
       if (declaration.kind === k.VariableDeclaration && !(declaration as Ast.VariableDeclaration).initializer &&
         this.isConstName((declaration as Ast.VariableDeclaration).name) && this.facts.callSignaturesOf(this.typeAt(tag)).length > 0) return undefined;
     } else if (tag.kind !== k.PropertyAccessExpression) return undefined;
+    else {
+      // A member of a package's type typed as a component: the one component its type names, declared without code, as a
+      // package's declared function is. (Typed any it may be any.) Of an object a package made of the data (`<table.FlexRender
+      // cell={cell} />` of TanStack Table 9's `useTable`), it renders what that object was given: the cell, header or row it
+      // hands back is the object's, whose columns are followed where it is made (`libraryKeys`), so nothing is said of it here.
+      const member = this.symbolAt(tag);
+      if (member && this.outOfSight(member.declarations) && !(this.typeAt(tag).flags & this.host.backend.sync.TypeFlags.Any) &&
+        this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(tag))).length > 0) {
+        // (The object's type is given the data's type: `ReactTable<TFeatures, Todo>`.)
+        const owner = this.withoutNullish(this.typeAt(this.skipOuter((tag as Ast.PropertyAccessExpression).expression)));
+        const given = [...owner.getAliasTypeArguments(), ...this.facts.typeArguments(owner)];
+        return given.some((each) => this.facts.carried(each).length > 0) ? { fixed: [0], tagged: true } : undefined;
+      }
+    }
     if (this.facts.propertySymbol(this.withoutNullish(this.typeAt(tag)), 'Provider')) return undefined;
     if (!this.carriedAt(node).length && !node.attributes.properties.some((attribute) => {
       const expression = attribute.kind === k.JsxSpreadAttribute ? (attribute as Ast.JsxSpreadAttribute).expression
@@ -27899,7 +27917,31 @@ export class ModuleAnalysis {
     const casts = carried.length && input.name === undefined && context.fn && this.isLoose(expected) ? this.castTypesOfParameter(context.fn, input.index) : [];
     for (const cast of casts) this.sink(input.expression, cast, undefined);
     if (casts.length) return;
+    // A prop of a component that spreads its props whole (`<DataGrid {...props} />`): where it spreads them, what it hands
+    // on is followed or said (`spreadPassThrough`), so one cause is said once.
+    if (input.name !== undefined && context.fn && !this.isCallLike(context.node) && this.spreadsParameter(context.fn, input.index)) return;
     this.sink(input.expression, expected, this.unseen(context));
+  }
+
+  /** Whether a function spreads a parameter whole (`{...props}`) in its own code, by its name. */
+  private spreadsParameter(fn: FnNode, index: number): boolean {
+    const k = this.kind;
+    const name = fn.parameters[index]?.name;
+    if (!fn.body || name?.kind !== k.Identifier) return false;
+    const text = (name as Ast.Identifier).text;
+    let found = false;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if ((node.kind === k.JsxSpreadAttribute || node.kind === k.SpreadAssignment) &&
+        this.skipOuter((node as Ast.JsxSpreadAttribute).expression).kind === k.Identifier &&
+        (this.skipOuter((node as Ast.JsxSpreadAttribute).expression) as Ast.Identifier).text === text) {
+        found = true;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(fn.body);
+    return found;
   }
 
   /**
