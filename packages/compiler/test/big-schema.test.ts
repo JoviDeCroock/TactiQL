@@ -161,13 +161,50 @@ describe('a schema of GitHub’s size', () => {
   }, compileLimit(8));
 });
 
-/** Each artifact's bytes: its declaration, compact or not; and its document's, in its first object (none for a feed whose pages are routes). */
+/**
+ * Each artifact's bytes: its declaration, compact or not, with what it holds (a route's pages,
+ * written compact inside it, `"pages":$tactiqlArtifact(...)`, is counted where it is written);
+ * and its document's, the first object's own `document` (none for a feed whose pages are routes).
+ */
 function measured(declared: Map<string, string>): Record<string, { artifact: number; document: number }> {
   return Object.fromEntries([...declared].filter(([name]) => name.startsWith('$tactiql_')).map(([name, text]) => {
     const object = text.slice(text.indexOf('{'));
-    const document = (JSON.parse(object.slice(0, closing(object) + 1)) as { document?: string }).document ?? '';
-    return [name.slice('$tactiql_'.length), { artifact: text.length, document: document.length }];
+    const document = topLevel(object.slice(0, closing(object) + 1), 'document');
+    return [name.slice('$tactiql_'.length), { artifact: text.length, document: typeof document === 'string' ? document.length : 0 }];
   }));
+}
+
+/**
+ * The value of a key of the object `text` holds, read without parsing the object: a value can be
+ * code, not JSON (a compact artifact inside it is a call), so each other value is skipped whole.
+ */
+function topLevel(text: string, key: string): unknown {
+  let at = 1;
+  while (at < text.length - 1) {
+    if (text[at] === ',') at++;
+    const name = closingString(text, at);
+    const own = JSON.parse(text.slice(at, name + 1)) as string;
+    const start = name + 2;
+    // A string, a number or literal, or an object, list or call (to its closing parenthesis).
+    let end: number;
+    if (text[start] === '"') end = closingString(text, start);
+    else {
+      const open = text.slice(start).search(/[{[(,}]/);
+      end = open < 0 || ',}'.includes(text[start + open]!) ? start + Math.max(open, 0) - 1 : start + open + closing(text.slice(start + open));
+    }
+    if (own === key) return JSON.parse(text.slice(start, end + 1));
+    at = end + 1;
+  }
+  return undefined;
+}
+
+/** The closing quote of the JSON string that starts at `start`. */
+function closingString(text: string, start: number): number {
+  for (let end = start + 1; end < text.length; end++) {
+    if (text[end] === '\\') end++;
+    else if (text[end] === '"') return end;
+  }
+  return text.length - 1;
 }
 
 /** The end of the object, array or call that starts `text`: the index of its closing character. */
