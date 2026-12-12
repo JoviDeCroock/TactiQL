@@ -1,0 +1,41 @@
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { countRequests } from '../bench/app.ts';
+import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+
+describe.each<BackendName>(['typescript', 'tsrs'])('checker requests on %s', (backend) => {
+  async function check(source: string) {
+    const root = mkdtempSync(join(tmpdir(), 'nogql-requests-'));
+    let compiler: Compiler | undefined;
+    try {
+      mkdirSync(join(root, 'src'));
+      for (const name of ['schema.graphql', 'tsconfig.json']) {
+        copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
+      }
+      writeFileSync(join(root, 'src', 'Page.ts'), source);
+      compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      const counts = countRequests(compiler);
+      const result = compiler.check();
+      expect(counts.size).toBeGreaterThan(0);
+      return { result, requests: (...methods: string[]) => methods.reduce((sum, method) => sum + (counts.get(method) ?? 0), 0) };
+    } finally {
+      compiler?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it('checks optional callbacks together and follows the one that reads the query', async () => {
+    const options = Array.from({ length: 60 }, (_, i) => `option${i}?: (value: string) => void;`);
+    const { result, requests } = await check(`import { startQuery, type Todo } from './graphql';
+interface Props { ${options.join(' ')} render: (todo: Todo) => string }
+function display(props: Props) { return props.render(startQuery().todo({ id: 'x' })!); }
+export function page() { return display({ render: (todo) => todo.text }); }`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations).toHaveLength(1);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(requests('getTypeOfPropertyOfType', 'getTypesOfType', 'getSignaturesOfType', 'getSymbolOfType', 'getParameterType', 'batchRequests')).toBeLessThan(32);
+  }, compileLimit(1));
+});

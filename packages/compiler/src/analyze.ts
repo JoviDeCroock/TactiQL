@@ -24732,7 +24732,9 @@ export class ModuleAnalysis {
     const check = (arg: Ast.Node, type: Sync.Type | undefined, depth: number): void => {
       // (A list's items are `bindListedCallbacks`'s; its methods are no callbacks it holds: `todos={[]}`.)
       if (!type || !(type.flags & TypeFlags.Object) || this.facts.callSignaturesOf(type).length || this.carriedAt(arg).length || this.facts.isList(type)) return;
-      for (const property of this.checker.getPropertiesOfType(type)) {
+      const properties = this.checker.getPropertiesOfType(type);
+      this.facts.prefetchCallbacks(type, properties);
+      for (const property of properties) {
         const declared = this.facts.propertyType(type, property.name);
         const held = declared && this.withoutNullish(declared);
         if (!held) continue;

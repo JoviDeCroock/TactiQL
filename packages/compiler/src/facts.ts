@@ -98,6 +98,42 @@ export class TypeFacts {
     return this.propertyTypes.get(key);
   }
 
+  /**
+   * bindHeldCallbacks inspects every property of the parameter, including optional
+   * callbacks. Let the checker answer one round per step (property, union members,
+   * signatures, parameters) across all of them. The analysis still uses the normal
+   * lookups, including for constraints and intersections.
+   */
+  prefetchCallbacks(type: Sync.Type, properties: readonly Sync.Symbol[]): void {
+    if (properties.length < 2) return;
+    const missing = properties.filter(({ name }) => !this.propertyTypes.has(`${type.id}:${name}`));
+    if (missing.length < 2) return;
+    try {
+      this.api.batch(...missing.map(({ name }) => this.prefetchCallback(type, name)));
+    } catch {
+      // As with aliases, ask individually for any answers the batch did not supply.
+    }
+  }
+
+  private *prefetchCallback(type: Sync.Type, name: string) {
+    const property = yield* this.checker.getTypeOfPropertyOfType.gen(type, name);
+    this.propertyTypes.set(`${type.id}:${name}`, property);
+    if (!property) return;
+    const { TypeFlags, all } = this.backend.sync;
+    const members = property.flags & TypeFlags.Union ? yield* (property as Sync.UnionOrIntersectionType).getTypes.gen() : [property];
+    const objects = members.filter((member) => member.flags & TypeFlags.Object);
+    if (!objects.length) return;
+    const [signatures] = yield* all(
+      all(...objects.map((member) => member.getCallSignatures.gen())),
+      all(...objects.map((member) => member.getSymbol.gen())),
+    );
+    const missing = signatures.flat().flatMap((signature) => signature.parameters.flatMap((_, index) =>
+      this.parameterTypes.get(signature.id)?.has(index) ? [] : [{ signature, index }]));
+    if (!missing.length) return;
+    const parameters = yield* all(...missing.map(({ signature, index }) => this.checker.getParameterType.gen(signature, index)));
+    missing.forEach(({ signature, index }, i) => this.parametersOf(signature).set(index, parameters[i]!));
+  }
+
   propertySymbol(type: Sync.Type, name: string): Sync.Symbol | undefined {
     const key = `${type.id}:${name}`;
     if (!this.propertySymbols.has(key)) this.propertySymbols.set(key, this.checker.getPropertyOfType(type, name));
@@ -145,9 +181,14 @@ export class TypeFacts {
     return symbols.map((symbol) => this.symbolTypes.get(symbol)!);
   }
 
-  parameterType(signature: Sync.Signature, index: number): Sync.Type {
+  private parametersOf(signature: Sync.Signature): Map<number, Sync.Type> {
     let parameters = this.parameterTypes.get(signature.id);
     if (!parameters) this.parameterTypes.set(signature.id, parameters = new Map());
+    return parameters;
+  }
+
+  parameterType(signature: Sync.Signature, index: number): Sync.Type {
+    const parameters = this.parametersOf(signature);
     let type = parameters.get(index);
     if (!type) {
       type = this.checker.getParameterType(signature, index);
