@@ -256,7 +256,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       [
         "24:138 NOGQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
         "25:160 NOGQL1129: The Comment in comments in the value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
-        "29:82 NOGQL1129: The value addTodo() inserts is a Board, which has no key fields (the keyFields config, \`id\` by default): nothing tells it from the Board the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes when the mutation returns.",
+        "29:82 NOGQL1129: The value addTodo() inserts is a Board, and Board has no key fields (the keyFields config, \`id\` by default): nothing tells it from the Board the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes when the mutation returns.",
         "22:96 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments", which insertListErrors_InsertListErrorsQuery (insertListErrors.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write comments in it (once: a new object has the same value whatever arguments it is read with): comments: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... }))). (Other lists of the same type show it only where it has every field their items read.)",
         "23:139 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments.author", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments of each item of that list: without it the list cannot show the new object until the server answers. Write author in it. (Other lists of the same type show it only where it has every field their items read.)",
         "26:103 NOGQL1129: The value addTodo() inserts into query.search({ text: 'missing' }) has no "name", which insertListErrors_MissingHit_hit (insertListErrors.tsx:8) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
@@ -419,6 +419,45 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(code).toContain('subscription($nogql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo" }, at: \'end\' } })');
     expect(code).toContain('{ remove: \'Todo\' }');
   });
+
+  // The config's keys: an inserted row (an event's, a mutation's) is told from the list's rows by the key it sets.
+  const withKeys = async (keys: Record<string, readonly string[] | null>, names: readonly string[]) => {
+    const keyed = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, keys }));
+    try {
+      return names.map((name) => keyed.transform(join(small, 'src', name))!);
+    } finally {
+      keyed.close();
+    }
+  };
+  const entitiesOf = (code: string, name: string) => (artifact(code, name).entities as Record<string, { keys: string[] }>);
+
+  it('finds an inserted or removed row by the key the config sets for its type (keys: { Todo: [\'text\'] })', async () => {
+    const [own, events] = await withKeys({ Todo: ['text'] }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
+    expect(own!.diagnostics).toEqual([]);
+    // The event's object, the payload's todo a remove takes out, and the mutation's value: by text.
+    expect(entitiesOf(own!.code!, 'EventKeys_todoAddedSubscription').Todo!.keys).toEqual(['text']);
+    expect(entitiesOf(own!.code!, 'EventKeys_todoSavedSubscription').Todo!.keys).toEqual(['text']);
+    expect(entitiesOf(own!.code!, 'EventKeys_add_addTodoMutation').Todo!.keys).toEqual(['text']);
+    expect(own!.operations.find((operation) => operation.name === 'EventKeys_todoAddedSubscription')!.document).toContain('\n    text\n  }');
+    // remove: 'Todo' takes each event as a Todo's key: a text now, and todoDeleted's events are IDs.
+    expect(events!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}: ${diagnostic.message}`)).toEqual([
+      "NOGQL1362[event-remove] 17: remove: 'Todo' takes each event as the ID of the Todo to remove, a String as its text is, but each todoDeleted() event is ID!. " +
+        "Subscribe to a field that returns the Todo's text.",
+    ]);
+  }, COLD_START);
+
+  it('inserts and removes no row of a type the config gives no key (keys: { Todo: null }): NOGQL1362 for events, NOGQL1129 for a mutation\'s value', async () => {
+    const [none, events] = await withKeys({ Todo: null }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
+    const found = (result: typeof none) => result!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`);
+    expect(found(none)).toEqual(['NOGQL1362[event-key] 9', 'NOGQL1362[event-remove] 11', 'NOGQL1129[keyless] 12']);
+    for (const diagnostic of none!.diagnostics) expect(diagnostic.message).toContain('the config says Todo has none (keys: { Todo: null })');
+    expect(none!.diagnostics[0]!.message).toContain("Leave insert out and refetch the list on each event (refetch: ['Todo']), or give Todo key fields.");
+    expect(found(events)).toEqual(['NOGQL1362[event-key] 13', 'NOGQL1362[event-key] 15', 'NOGQL1362[event-remove] 17']);
+    expect(events!.diagnostics[2]!.message).toBe(
+      "remove: 'Todo' takes each event of todoDeleted() as the ID of the Todo to remove: the config says Todo has none (keys: { Todo: null }). " +
+        "Refetch the lists on each event (refetch: ['Todo']), or give Todo key fields in keys.",
+    );
+  }, COLD_START);
 
   it('refuses a row read the events cannot be asked with (NOGQL1361), and an insert or remove the events have no object for (NOGQL1362)', () => {
     const { diagnostics } = transform('inserts/EventErrors.tsx', values);

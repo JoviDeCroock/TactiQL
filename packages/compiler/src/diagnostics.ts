@@ -2540,8 +2540,10 @@ const entries = {
     explanation:
       '`insert` of a subscription puts each event\'s object into the list, and `remove: true` takes it out of every list on ' +
       'screen. That object is what the subscription\'s field returns, or a field of it that is not a list (a payload\'s ' +
-      '`reply`), of the list\'s type, with key fields. An event that is a scalar has none. `remove: \'Reply\'` takes each event ' +
-      'as the ID of the Reply to remove, so the field returns an ID and the type has one key field.',
+      '`reply`), of the list\'s type, with key fields: the row is told from the rows the list has by its key, the config\'s ' +
+      '`keys` for the type where it has one (`keys: { Reply: [\'slug\'] }`), and a type `keys` sets to `null` has none. An ' +
+      'event that is a scalar has none either. `remove: \'Reply\'` takes each event as the ID of the Reply to remove, so the ' +
+      'field returns a value of the type\'s one key field.',
     recipes: [
       {
         id: 'event-type',
@@ -2559,6 +2561,15 @@ const entries = {
         before: "startSubscription().tick({ remove: 'Todo' })",
         after: 'startSubscription().todoAdded({}, { remove: true })',
         setup: 'export function Removed() {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'event-key',
+        when: 'The list\'s type has no key (the config\'s keys sets it to null)',
+        title: 'Leave insert out: each event refetches the list',
+        before: "startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 60 }), at: 'end' } })",
+        after: "startSubscription().todoAdded({}, { refetch: ['Todo'] })",
+        setup: 'export function Added() {\n  const query = startQuery();\n  {{recipe}};\n  return <ul>{query.todos({ limit: 60 }).map((todo, index) => <li key={index}>{todo.text}</li>)}</ul>;\n}',
         reads: ['Todo.text'],
       },
     ],

@@ -5325,6 +5325,7 @@ export class ModuleAnalysis {
       kind: this.kind,
       schema: this.schema,
       keyFieldsOf: (type) => this.host.identityOf(type),
+      keyless: (type) => this.host.keyless(type),
       sync: this.host.backend.sync,
       checker: this.checker,
       batch: (requests) => this.host.batch(requests),

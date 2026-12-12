@@ -51,6 +51,8 @@ export interface OptimisticHost {
   readonly schema: SchemaModel;
   /** The fields that identify an object of a type. */
   keyFieldsOf(type: string): readonly string[];
+  /** Whether the config's `keys` says the type has no key (`keys: { Team: null }`). */
+  keyless?(type: string): boolean;
   readonly sync: typeof Sync;
   readonly checker: Sync.Checker;
   /** Runs checker requests (their `.gen` forms) in one round trip. */
@@ -1173,6 +1175,19 @@ export function eventObjectField(schema: SchemaModel, type: GraphQLOutputType, e
   return Object.values(named.getFields()).find((child) => !isListType(getNullableType(child.type)) && fits(getNamedType(child.type).name))?.name;
 }
 
+/** Why a type has no key, as a message says it: the config's `keys`, or the key fields it lacks. */
+function noKey(host: OptimisticHost, type: string): string {
+  return host.keyless?.(type) ? `the config says ${type} has none (keys: { ${type}: null })` : `${type} has no key fields (the keyFields config, \`id\` by default)`;
+}
+
+/** The types an event of `type` is or has (not in a list) that the config's `keys` gives no key. */
+function keylessIn(host: OptimisticHost, type: GraphQLOutputType): string[] {
+  if (isListType(getNullableType(type)) || !host.keyless) return [];
+  const named = getNamedType(type);
+  const names = [named.name, ...(isObjectType(named) ? Object.values(named.getFields()).filter((child) => !isListType(getNullableType(child.type))).map((child) => getNamedType(child.type).name) : [])];
+  return [...new Set(names.flatMap((name) => host.schema.possibleTypes(name).length ? host.schema.possibleTypes(name) : [name]))].filter((name) => host.keyless!(name));
+}
+
 /** The keyed object types each event of a subscription that returns `type` is, or has in its payload (not in a list). */
 function eventObjectTypes(host: OptimisticHost, type: GraphQLOutputType): string[] {
   if (isListType(getNullableType(type))) return [];
@@ -1206,8 +1221,10 @@ function eventRemove(host: ListOptionsHost, value: Ast.Node, field: GraphQLField
   if (node.kind === k.TrueKeyword || (node.kind === k.ObjectLiteralExpression && propertyOf(host, node, 'from'))) {
     const from = node.kind === k.ObjectLiteralExpression ? propertyOf(host, node, 'from') : undefined;
     if (!objects.length) {
+      const keyless = keylessIn(host, field.type);
       host.report(codes.eventObject, value,
-        `Each ${where} event is ${returns}, with no object with key fields in it (nor in a field of it that is not a list), so ` +
+        `Each ${where} event is ${returns}, with no object with key fields in it (nor in a field of it that is not a list)` +
+        `${keyless.length ? `: ${keyless.map((type) => noKey(host, type)).join(', ')}` : ''}, so ` +
         `remove: ${host.text(value)} has nothing to take out of the lists. Where each event is the ID of what was deleted, write the name of the type it is the ID of (remove: '<type>').`, 'event-remove');
       return;
     }
@@ -1236,8 +1253,8 @@ function eventRemove(host: ListOptionsHost, value: Ast.Node, field: GraphQLField
   if (!isId) {
     host.report(codes.eventObject, value,
       !key
-        ? `remove: '${name}' takes each event of ${where} as the ID of the ${name} to remove: ${keys.length ? `${name} has ${keys.length} key fields (${keys.join(', ')}), not one` : `${name} is not an object type with key fields`}. ` +
-            'Return the removed object from the subscription and write remove: true.'
+        ? `remove: '${name}' takes each event of ${where} as the ID of the ${name} to remove: ${keys.length ? `${name} has ${keys.length} key fields (${keys.join(', ')}), not one` : host.keyless?.(name) ? noKey(host, name) : `${name} is not an object type with key fields`}. ` +
+            (host.keyless?.(name) ? `Refetch the lists on each event (refetch: ['${name}']), or give ${name} key fields in keys.` : 'Return the removed object from the subscription and write remove: true.')
         : `remove: '${name}' takes each event as the ID of the ${name} to remove, ${/^[AEIOU]/.test(getNamedType(key.type).name) ? 'an' : 'a'} ${getNamedType(key.type).name} as its ${keys[0]} is, but each ${where} event is ${returns}. ` +
             (objects.length ? `Write remove: true to remove the ${objects.join(' or ')} the event is (or has).` : `Subscribe to a field that returns the ${name}'s ${keys[0]}.`), 'event-remove');
     return;
@@ -1400,6 +1417,16 @@ function insertTarget(host: ListOptionsHost, insert: Ast.Node, where: string, en
       host.report(codes.eventObject, into,
         `Each ${where} event is ${String(event)}, with no ${element} in it (nor in a field of it that is not a list) to go into ` +
         `"${host.text(into)}", a list of ${element}. Insert into a list of what the event is, or subscribe to a field that returns a ${element}.`, 'event-type');
+      return undefined;
+    }
+    // The row is told from the list's rows (the poster's own, a refetch's) by its key: a type without one cannot go in.
+    const members = host.schema.possibleTypes(element).length ? host.schema.possibleTypes(element) : [element];
+    const keyless = members.filter((member) => !host.keyFieldsOf(member).length);
+    if (keyless.length) {
+      host.report(codes.eventObject, into,
+        `Each ${where} event goes into "${host.text(into)}" as its own row, told from the rows the list has by its key, and ` +
+        `${keyless.map((type) => noKey(host, type)).join(', ')}: an event the list already has (the row a mutation posted, a refetch's) would show twice. ` +
+        `Leave insert out and refetch the list on each event (refetch: ['${element}']), or give ${keyless.join(' and ')} key fields.`, 'event-key');
       return undefined;
     }
     keyed(host, entities, element);
@@ -1785,7 +1812,7 @@ function insertObject(
   if (!nested && !keys.length) {
     // The runtime tells the object it shows from the one the server returns (and from the list's own) by its key.
     host.report(codes.insertValue, node,
-      `${What} is a ${concrete}, which has no key fields (the keyFields config, \`id\` by default): nothing tells it from the ` +
+      `${What} is a ${concrete}, and ${noKey(host, concrete)}: nothing tells it from the ` +
       `${concrete} the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes ` +
       'when the mutation returns.', 'keyless');
     return undefined;

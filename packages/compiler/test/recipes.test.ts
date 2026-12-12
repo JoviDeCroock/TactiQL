@@ -242,6 +242,7 @@ const alternativeTo: Record<string, string> = {
 /** Config a recipe's program needs, by `CODE/id`. */
 const configs: Record<string, Partial<Config>> = {
   'NOGQL1245/pass-signal': { signals: true },
+  'NOGQL1362/event-key': { keys: { Todo: null } },
 };
 
 const all = Object.entries(registry).flatMap(([code, info]) => info.recipes.map((recipe) => ({ code, recipe, key: `${code}/${recipe.id}` })));

@@ -569,7 +569,9 @@ export function LiveComments({ todo }: { todo: Todo }) {
 - `insert: { into, at }` names the list as a mutation's insert does, without `value`: the
   event's object is the value, what the field returns, or the field of its payload that is of
   the list's type and not a list (`comment` of `{ comment, todo }`). Events that have none are
-  NOGQL1362.
+  NOGQL1362. The row is told from the list's rows by its key: the config's `keys` for the type
+  where it sets one (`keys: { Comment: ['slug'] }`, and `remove: 'Comment'` then takes each
+  event as a `slug`); a type it sets to `null` has none, and inserting it is NOGQL1362 too.
 - The subscription selects what the list's items read, in every query and fragment of the
   project that shows the list (`author { name }` above), so the row shows as the others do. A
   field they read with arguments is selected with the same arguments; one read with a value
