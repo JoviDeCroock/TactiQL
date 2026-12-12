@@ -663,6 +663,16 @@ ${state === 'after' ? '  const [open] = useState(false);\n' : ''}  return <aside
     }
   }, compileLimit(1));
 
+  it('writes no description on a variable definition into a document (printInline leaves one out)', () => {
+    const operations = compiler.check().operations;
+    expect(operations.some((operation) => operation.document.includes('$'))).toBe(true);
+    for (const operation of operations) {
+      for (const definition of parse(operation.document).definitions) {
+        if (definition.kind === 'OperationDefinition') expect(definition.variableDefinitions?.filter((each) => each.description) ?? []).toEqual([]);
+      }
+    }
+  });
+
   it('leaves out the operations only tests start, as the manifest does', () => {
     const snapshot = project({ 'List.test.tsx': "import { startQuery } from './graphql';\nexport function Probe() {\n  return startQuery().todos({ limit: 3 }).map((todo) => todo.done);\n}\n" });
     expect(compiler.check().operations.some((operation) => operation.test)).toBe(true);
@@ -835,5 +845,66 @@ query SearchPage_feedPagesQuery($deferredTerm: String, $filter: SearchInput = { 
     expect(renderSnapshot(snapshot)).toBe(text);
     expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
     expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
+  });
+});
+
+describe('what a string argument holds', () => {
+  // Every text a reader of the snapshot looks for, inside strings: in a field's argument, a directive's, a variable's default, a `per item of` label.
+  const ODD = 'x  # y · z › w) @v {';
+  const quoted = JSON.stringify(ODD);
+  const TEXT = `# Q · query · src/Q.tsx › Q · id 0123456789ab
+query Q($s: String = ${quoted}) {
+  #@ read at src/Q.tsx › Q \`query.search({ text: (\`
+  search(text: ${quoted}) @custom(v: ${quoted}) {  # list
+    #@ read at src/Q.tsx › Q
+    comments {  # list · per item of search(text: ${quoted})
+      body  # per item of search(text: ${quoted}) › comments
+    }
+  }
+  other: todo(id: ${quoted}) @include(if: $s)
+}
+`;
+  /** The list's string changed, in its line and in the labels that name it. */
+  const changed = (to: string) => TEXT.replace(`search(text: ${quoted}) @custom`, `search(text: ${JSON.stringify(to)}) @custom`).replaceAll(`per item of search(text: ${quoted})`, `per item of search(text: ${JSON.stringify(to)})`);
+
+  it('reads each field, its notes and the signature whatever its strings hold, and a `#@` line cut mid-bracket before a field', () => {
+    const [operation] = parseSnapshot(TEXT).operations;
+    expect(operation!.signature).toBe(`query Q($s: String = ${quoted})`);
+    expect(operation!.fields).toEqual([
+      { text: `search(text: ${quoted}) @custom(v: ${quoted})`, depth: 1, open: true, notes: ['list'], provenance: 'read at src/Q.tsx › Q `query.search({ text: (`' },
+      { text: 'comments', depth: 2, open: true, notes: ['list', `per item of search(text: ${quoted})`], provenance: 'read at src/Q.tsx › Q' },
+      { text: 'body', depth: 3, open: false, notes: [`per item of search(text: ${quoted}) › comments`] },
+      { text: `other: todo(id: ${quoted}) @include(if: $s)`, depth: 1, open: false, notes: [] },
+    ]);
+  });
+
+  it('reads back what it writes, and diffs empty against itself', () => {
+    const snapshot = parseSnapshot(TEXT);
+    expect(renderSnapshot(snapshot).endsWith(`\n${TEXT}`)).toBe(true);
+    expect(parseSnapshot(renderSnapshot(snapshot))).toEqual(snapshot);
+    expect(diffSnapshots(snapshot, snapshot).operations).toEqual([]);
+  });
+
+  it('a string changed: the field once, its directives and lists read outside the string', () => {
+    const after = parseSnapshot(changed(`${ODD}!`));
+    const diff = diffSnapshots(parseSnapshot(TEXT), after);
+    expect(formatDiff(diff, BASE).split('\n').filter((line) => line.startsWith('  '))).toEqual([
+      `  ~ search(text: ${quoted}) → search(text: ${JSON.stringify(`${ODD}!`)})`,
+    ]);
+    // A field added under the list: per item of the list as written, its string whole.
+    const added = parseSnapshot(TEXT.replace('      body  #', `      id  # per item of search(text: ${quoted}) › comments\n      body  #`));
+    const [change] = diffSnapshots(parseSnapshot(TEXT), added).operations[0]!.changes;
+    expect(change).toMatchObject({ field: 'id', perItemOf: [`search(text: ${quoted})`, 'comments'] });
+  });
+
+  it('printInline writes such a string as GraphQL reads it back', () => {
+    const field = (parse(`{ f(a: ${quoted}) @d(v: ${quoted}) }`).definitions[0] as OperationDefinitionNode).selectionSet.selections[0] as FieldNode;
+    expect(printInline(field.arguments![0]!)).toBe(`a: ${quoted}`);
+    expect(printInline(field.directives![0]!)).toBe(`@d(v: ${quoted})`);
+  });
+
+  it('a variable definition is written without a description', () => {
+    const operation = parse('query Q("""what it is for""" $a: Int = 1) { f }').definitions[0] as OperationDefinitionNode;
+    expect(printInline(operation.variableDefinitions![0]!)).toBe('$a: Int = 1');
   });
 });
