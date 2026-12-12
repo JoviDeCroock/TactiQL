@@ -90,13 +90,16 @@ describe('requestLog()', () => {
     }
   });
 
-  it("says call on a preload's line, as on every call of the code but a mutation", async () => {
+  it("says call on a preload's line, as on every call of the code but a mutation, also where the cache had it", async () => {
     const client = mockClientOf(table, { query: { viewer: () => ({ id: '1', name: 'Ada' }) } });
     const api = connect(client);
     const log = requestLog(client);
     await api.preload(viewer);
     await api.fetch(viewer, { requestPolicy: 'network-only' });
     expect(log.sent).toEqual(['query ViewerQuery (call: preload)', 'query ViewerQuery (call)']);
+    log.clear();
+    await api.preload(viewer);
+    expect(log.lines).toEqual(['query ViewerQuery (call: preload) [cache]']);
     log.stop();
   });
 
