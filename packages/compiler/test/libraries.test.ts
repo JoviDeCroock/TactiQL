@@ -54,12 +54,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     // The value of an object column read in its cell, and rows given back as sub-rows: not followed, TACTIQL1001.
     expect(errors('sweepV8.tsx')).toEqual(['24:67 TACTIQL1001', '67:114 TACTIQL1001']);
     expect(fields('sweepV9.tsx')).toEqual({
-      Header: ['text'], Footer: ['done'], ValueOfKey: ['text'], ObjectValue: ['author'], RowValueByString: ['done'], Display: [],
+      Header: ['text'], Footer: ['done'], ValueOfKey: ['text'], ObjectValue: ['author'], RowValueByString: ['done'], Display: ['done'],
       Meta: ['text'], FilterFn: ['done'], SortingFn: ['text'], RowId: [], SubRows: ['author', 'todos'],
     });
-    // Columns a helper makes at module level (`column.columns([...])`, `column.display(...)`) are taken for a list that
-    // keeps data (TACTIQL1001 local-list, with TACTIQL1013 for their keys): said, not silent.
-    expect(errors('sweepV9.tsx')).toEqual(['26:82 TACTIQL1001', '38:71 TACTIQL1001', '26:37 TACTIQL1001', '26:22 TACTIQL1013', '69:78 TACTIQL1001']);
+    // Columns a helper makes at module level (`column.columns([...])`, `column.display(...)`) are followed: no code hands
+    // the helper data, so it holds none (was: taken for a list that keeps data, TACTIQL1001 local-list and TACTIQL1013).
+    expect(errors('sweepV9.tsx')).toEqual(['26:82 TACTIQL1001', '69:78 TACTIQL1001']);
     expect(compile('sweepV8.tsx').operations.find((operation) => operation.name === 'sweepV8_RowIdQuery')!.document).toMatch(/\bid\b/);
   });
 
@@ -68,7 +68,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     expect(v8).toEqual({ FnColumn: ['done'], KeyColumn: ['text'], HelperKeys: ['done', 'text'], CellReads: ['text'], Legacy: ['text'], HelperFn: [] });
     expect(errors('tableV8.tsx')).toEqual(['50:46 TACTIQL1001']);
     expect(fields('tableV9.tsx')).toEqual({ ...v8, HelperFn: [] });
-    expect(errors('tableV9.tsx')).toEqual(['52:61 TACTIQL1001', '22:35 TACTIQL1001', '22:20 TACTIQL1013', '39:80 TACTIQL1055', '52:34 TACTIQL1001', '52:19 TACTIQL1013']);
+    expect(errors('tableV9.tsx')).toEqual(['52:61 TACTIQL1001', '39:80 TACTIQL1055']);
   });
 
   it('follows the data handed to a Table 8 table in each form its `TData[]` makes an app write', () => {

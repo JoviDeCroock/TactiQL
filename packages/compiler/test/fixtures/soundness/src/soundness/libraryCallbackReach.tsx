@@ -1,4 +1,4 @@
-import { useGrid, type CellInfo, type Column } from 'row-grid';
+import { columnsOf, useGrid, type CellInfo, type Column } from 'row-grid';
 import { startQuery, type Todo } from '../graphql';
 
 // Rows handed to a library with callbacks that reach a row through the library's own types: what each reads of the
@@ -34,6 +34,16 @@ export function Compared() {
 export function Inline() {
   const todos = startQuery().todos({ limit: 3 });
   return useGrid({ items: todos, columns: [{ render: (info) => info.row.parent?.original.author?.name }] }).rows.length;
+}
+
+// Columns a helper of the library makes, at module level: the helper is handed no data, so it holds none (was: TACTIQL1001,
+// the helper taken for a list that keeps data, and TACTIQL1013 for the column it makes).
+const columns = columnsOf<Todo>();
+const helped = [columns.column({ render: (info) => info.row.original.text })];
+
+export function Helped() {
+  const todos = startQuery().todos({ limit: 3 });
+  return useGrid({ items: todos, columns: helped }).rows.length;
 }
 
 // A function of the module named in the column.
