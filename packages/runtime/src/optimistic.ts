@@ -3835,7 +3835,7 @@ export function event(client: Client, artifact: OperationArtifact, data: unknown
     const store = storeOf(client);
     const overlay = overlayFor(store, artifact, { refetch: refetch ?? false });
     confirm(store, overlay, artifact, undefined, data, false);
-    if (process.env.NODE_ENV !== 'production' && artifact.kind === 'subscription' && !refetch?.length) warnUnbrought(store, overlay, artifact.name);
+    if (process.env.NODE_ENV !== 'production' && artifact.kind === 'subscription' && !refetch?.length) warnUnbrought(store, overlay, artifact);
     // The root field's value: what `insert` puts in a list and `remove` takes out.
     const root = isObject(data) ? Object.values(data)[0] : undefined;
     if (lists?.insert) eventInsert(store, artifact, root, data, lists);
@@ -4346,11 +4346,15 @@ const warnedUnbrought = new Set<string>();
  * that the mounted query reads there (`tactiql print` lists what an event cannot bring), the screen
  * keeps the former object, and nothing asks: said once per subscription and path, with the way out.
  */
-function warnUnbrought(store: Store, overlay: Overlay, name: string): void {
+function warnUnbrought(store: Store, overlay: Overlay, artifact: OperationArtifact): void {
+  const name = artifact.name;
   const found: NonNullable<typeof unbuilt> = [];
+  // The event's own key fields: the store learns them once its overlays are next rebuilt.
+  const typenames = new Map(store.typenames);
+  for (const [typename, entity] of Object.entries(artifact.entities ?? {})) if (!typenames.has(typename) && entity.keys.length) typenames.set(typename, entity.keys);
   unbuilt = found;
   try {
-    for (const view of store.views) for (const [key, data] of view.shown()) apply(data, merge([overlay]), store.typenames, shapesOf(store, key), [], key, store.variables.get(key));
+    for (const view of store.views) for (const [key, data] of view.shown()) apply(data, merge([overlay]), typenames, shapesOf(store, key), [], key, store.variables.get(key));
   } finally {
     unbuilt = undefined;
   }
