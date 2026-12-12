@@ -16,7 +16,7 @@ export function Pairs() {
 }
 
 export function MapValues() {
-  return Object.keys(_.mapValues(startQuery().todo({ id: '1' })!, (value) => String(value))).length;
+  return _.mapValues(startQuery().todo({ id: '1' })!, (value) => String(value)).text;
 }
 
 export function ForOwn() {

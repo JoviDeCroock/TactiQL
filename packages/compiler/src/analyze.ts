@@ -27517,7 +27517,11 @@ export class ModuleAnalysis {
       const properties = this.checker.getPropertiesOfType(got);
       if (!properties.length) return this.checker.getIndexInfosOfType(got).length ? 'unrelated' : undefined;
       if (properties.length > 64) continue;
-      const others = call.arguments.filter((other, at) => at !== index && other.kind !== k.SpreadElement).map((other) => this.typeAt(other));
+      // (And what the call that made a curried one was handed: `merge({ seen: true })(todo)`.)
+      const maker = this.skipOuter(call.expression);
+      const beside = maker.kind === k.CallExpression ? (maker as Ast.CallExpression).arguments : [];
+      const others = [...call.arguments.filter((other, at) => at !== index), ...beside]
+        .filter((other) => other.kind !== k.SpreadElement).map((other) => this.typeAt(other));
       const field = (name: string) => typenames.every((typename) => !!this.schema.field(typename, name));
       const names = properties.map((property) => property.name).filter((name) => name !== '__typename');
       if (!names.some(field)) continue;
