@@ -174,6 +174,11 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
     symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
   }
+  // Samples of Preact's signals in a component (useSignal): the package, as the runtime has it.
+  if ([...files.values()].some((text) => text.includes("from '@preact/signals'"))) {
+    mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
+    symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals')), join(dir, 'node_modules', '@preact', 'signals'));
+  }
   writeFileSync(
     join(dir, 'tsconfig.json'),
     JSON.stringify({

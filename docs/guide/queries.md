@@ -230,7 +230,7 @@ event handler or an effect re-renders the component, which starts the query agai
 the new value; setting it while rendering, before the read, is the stale write of the rule
 above (TACTIQL1004).
 
-```tsx fragment
+```tsx
 // src/TodoSearch.tsx
 import { useSignal } from '@preact/signals';
 import { startQuery } from './graphql';
@@ -246,6 +246,12 @@ export function TodoSearch() {
       {todos.map((todo) => <p key={todo.id}>{todo.text} {details.value && todo.status}</p>)}  {/* @include(if: $details) */}
     </div>
   );
+}
+```
+
+```graphql
+query TodoSearchQuery($limit: Int, $details: Boolean!) {
+  todos_10fafee0: todos(limit: $limit) { id status @include(if: $details) text }
 }
 ```
 
