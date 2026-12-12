@@ -77,6 +77,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operation directives on %s',
     expect(validate(schema, parse(way!.retry!.document)).map(String)).toEqual([]);
   });
 
+  it('each compiled artifact names its directive variables for the runtime, the documents TactiQL writes too', () => {
+    const IDS = { inContext_country: ['inContext', 'country'], inContext_language: ['inContext', 'language'], shop_id: ['shop', 'id'] };
+    // `"name":"<operation>","id":"<sha>","directives":{...}` in each module's compiled code.
+    const directivesIn = (file: string) => Object.fromEntries([...(compiler.transform(join(root, 'src', 'directives', file))?.code ?? '')
+      .matchAll(/"name":"(\w+)","id":"[0-9a-f]+"(?:,"directives":(\{[^}]*\}))?/g)].map(([, name, found]) => [name!, found && JSON.parse(found)]));
+    expect(directivesIn('page.tsx')).toEqual({ page_ProductPageQuery: IDS, page_ProductPage_Reviews_retry: IDS });
+    expect(directivesIn('feed.tsx')).toEqual({ feed_Products_feedPagesQuery: IDS });
+    expect(directivesIn('questions.tsx')).toEqual({ questions_QuestionsQuery: IDS, questions_Feed_feedPagesQuery: IDS });
+    expect(directivesIn('keyed.tsx')).toEqual({ keyed_RowQuery: IDS, keyed_PriceQuery: IDS });
+    expect(directivesIn('writes.tsx')).toEqual({ writes_rename_renameMutation: IDS, writes_Rename_priceChangedSubscription: { shop_id: ['shop', 'id'] } });
+    expect(directivesIn('clash.tsx')).toEqual({
+      clash_ClashQuery: { inContext_country_2: ['inContext', 'country'], inContext_language: ['inContext', 'language'], shop_id: ['shop', 'id'] },
+    });
+  });
+
   it('the persisted manifest keeps its shape: id → the document as sent, directives included', () => {
     const manifest = manifestOf(operations);
     for (const [id, document] of Object.entries(manifest)) {

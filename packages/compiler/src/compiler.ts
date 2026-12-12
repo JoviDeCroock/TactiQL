@@ -4244,6 +4244,11 @@ export class Compiler implements AnalysisHost {
       return { kind: linked.kind, name: linked.name, feed: { path: [], keys: operation.feed?.keys ?? [], type: operation.feed?.type, via: 'path' } };
     }
     const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
+    // The variables of the config's operation directives: the runtime gives them the client's values.
+    const directives = linked.directiveVariables?.length
+      ? Object.fromEntries(linked.directiveVariables.map((variable) => [variable.name, [variable.directive, variable.argument]] as const))
+      : undefined;
+    if (directives) artifact.directives = directives;
     if (!options.strip) artifact.document = linked.sent;
     if (linked.typenames.length) artifact.typenames = linked.typenames;
     // What is asked again after a mutation: the places it can hold each keyed type.
@@ -4284,7 +4289,7 @@ export class Compiler implements AnalysisHost {
       if (linked.parts?.length) {
         artifact.parts = linked.parts.map((part) => {
           const retry = linked.retries?.find((way) => way.label === part.label)?.retry;
-          return retry ? { ...part, retry: { name: retry.name, id: retry.id, ...(options.strip ? {} : { document: retry.sent }), by: retry.by, keys: retry.keys, variables: retry.variables } } : part;
+          return retry ? { ...part, retry: { name: retry.name, id: retry.id, ...(directives ? { directives } : {}), ...(options.strip ? {} : { document: retry.sent }), by: retry.by, keys: retry.keys, variables: retry.variables } } : part;
         });
       }
     }
