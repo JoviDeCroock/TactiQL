@@ -174,6 +174,13 @@ export interface TracedCall {
   used: boolean;
   /** Whether it ran with `withNogql`'s current options (see `currentOptions`). */
   current: boolean;
+  /**
+   * Whether it scheduled a write of the operations snapshot (`TracedSnapshot` follows): `next
+   * dev`'s call that compiled a module of the project without errors, the snapshot kept. A call
+   * on a file the project does not compile (the generated module, NoGQL's own `dist`) schedules
+   * none.
+   */
+  scheduled: boolean;
 }
 
 /** `next dev`'s write of the operations snapshot once compiles settled: whether it changed the file. */
@@ -185,13 +192,27 @@ export interface TracedSnapshot {
 export const isCall = (line: Traced): line is TracedCall => 'file' in line;
 
 /**
- * `NOGQL_NEXT_LOADER_TRACE`: a file each loader call appends a line to (`TracedCall`), which
- * options it carried and which it ran with: how a test of `next dev` sees the options of every
- * call of Turbopack's workers, the stale ones included. The snapshot's delayed write adds one
- * (`TracedSnapshot`) when it ran.
+ * Whether each worker that scheduled a write of the snapshot wrote it after its last call that
+ * scheduled one (and some worker did): how a test of `next dev` knows its writes settled.
  */
-function trace(file: string, given: LoaderOptions, { options, current }: { options: LoaderOptions; current: boolean }): void {
-  const call: TracedCall = { pid: process.pid, file, given: given.snapshot ?? true, used: options.snapshot ?? true, current };
+export function wroteAfterScheduling(lines: Traced[]): boolean {
+  const pending = new Map<number, boolean>();
+  for (const line of lines) {
+    if (isCall(line)) {
+      if (line.scheduled) pending.set(line.pid, true);
+    } else if (pending.has(line.pid)) pending.set(line.pid, false);
+  }
+  return pending.size > 0 && [...pending.values()].every((open) => !open);
+}
+
+/**
+ * `NOGQL_NEXT_LOADER_TRACE`: a file each loader call appends a line to (`TracedCall`) once it
+ * ran, which options it carried and which it ran with, and whether it scheduled a write of the
+ * snapshot: how a test of `next dev` sees every call of Turbopack's workers, the stale ones
+ * included. The snapshot's delayed write adds one (`TracedSnapshot`) when it ran.
+ */
+function trace(file: string, given: LoaderOptions, { options, current }: { options: LoaderOptions; current: boolean }, scheduled: boolean): void {
+  const call: TracedCall = { pid: process.pid, file, given: given.snapshot ?? true, used: options.snapshot ?? true, current, scheduled };
   traceLine(call);
 }
 
@@ -204,40 +225,49 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
   const callback = this.async();
   const given = this.getOptions();
   const resolved = currentOptions(given);
-  trace(this.resourcePath, given, resolved);
   const production = this.mode === 'production';
   runningFor(resolved, production).then(
     (running) => {
-      const { session } = running;
-      catchUp(running);
-      const result = session.transform(this.resourcePath, code);
-      if (!result) return callback(null, code);
-      if (!running.times.has(this.resourcePath)) running.times.set(this.resourcePath, mtime(this.resourcePath));
-      for (const dependency of result.dependencies) this.addDependency(dependency);
-      // A module with operations also holds the reads of modules that only start running them
-      // (a new reader of a definition), and a module that searched its importers or looked a
-      // member up by name can be changed by a module that starts importing, calling or writing
-      // it (`watchesEveryFile`): each is compiled again when any module of the project changes,
-      // and when one is created in or deleted from the project's directories.
-      if (result.operations.length || result.watchesEveryFile) {
-        for (const file of running.times.keys()) this.addDependency(file);
-        for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
-      } else if (result.watchesProject) {
-        // A module with a hook outside a 'use client' module: a route created now can render it on the server (NOGQL1185).
-        for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
+      // Traced once it ran: whether it scheduled a write of the snapshot is what it did, not what
+      // its file looks like.
+      let scheduled = false;
+      try {
+        const { session } = running;
+        catchUp(running);
+        const result = session.transform(this.resourcePath, code);
+        if (!result) return callback(null, code);
+        if (!running.times.has(this.resourcePath)) running.times.set(this.resourcePath, mtime(this.resourcePath));
+        for (const dependency of result.dependencies) this.addDependency(dependency);
+        // A module with operations also holds the reads of modules that only start running them
+        // (a new reader of a definition), and a module that searched its importers or looked a
+        // member up by name can be changed by a module that starts importing, calling or writing
+        // it (`watchesEveryFile`): each is compiled again when any module of the project changes,
+        // and when one is created in or deleted from the project's directories.
+        if (result.operations.length || result.watchesEveryFile) {
+          for (const file of running.times.keys()) this.addDependency(file);
+          for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
+        } else if (result.watchesProject) {
+          // A module with a hook outside a 'use client' module: a route created now can render it on the server (NOGQL1185).
+          for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
+        }
+        // A note once, on the compile that introduces it (see `SessionResult.notes`).
+        for (const warning of [...result.warnings, ...result.notes]) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));
+        if (result.errors.length) {
+          return callback(new Error(result.errors.map((error) => session.message(error, this.resourcePath, code).text).join('\n\n')));
+        }
+        if (result.operations.length) writeManifest(running);
+        // `next dev`: the operations snapshot kept current once compiles settle, as webpack's
+        // watch mode and the other dev plugins keep it; `next build` writes none.
+        if (!production) scheduled = session.scheduleSnapshot(undefined, (wrote) => traceLine({ pid: process.pid, snapshot: wrote }));
+        if (result.code === undefined) return callback(null, code);
+        callback(null, result.code, result.map ? JSON.stringify(result.map) : undefined);
+      } finally {
+        trace(this.resourcePath, given, resolved, scheduled);
       }
-      // A note once, on the compile that introduces it (see `SessionResult.notes`).
-      for (const warning of [...result.warnings, ...result.notes]) this.emitWarning(new Error(session.message(warning, this.resourcePath, code).text));
-      if (result.errors.length) {
-        return callback(new Error(result.errors.map((error) => session.message(error, this.resourcePath, code).text).join('\n\n')));
-      }
-      if (result.operations.length) writeManifest(running);
-      // `next dev`: the operations snapshot kept current once compiles settle, as webpack's
-      // watch mode and the other dev plugins keep it; `next build` writes none.
-      if (!production) session.scheduleSnapshot(undefined, (wrote) => traceLine({ pid: process.pid, snapshot: wrote }));
-      if (result.code === undefined) return callback(null, code);
-      callback(null, result.code, result.map ? JSON.stringify(result.map) : undefined);
     },
-    (error: Error) => callback(error),
+    (error: Error) => {
+      trace(this.resourcePath, given, resolved, false);
+      callback(error);
+    },
   );
 }
