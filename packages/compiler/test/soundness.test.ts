@@ -1385,7 +1385,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9:29 TACTIQL1001 plain-rows']);
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
     expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author.name }))');
-    expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:46');
+    expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:51');
     // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
     // was a TACTIQL1013 for each column when the key walk met the table, before it opened the helper's call.
     expect(compile('tableColumns.tsx').operations[0]!.document.replace(/\s+/g, ' ')).toContain('{ __typename text }');
@@ -3179,7 +3179,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // A column's function that hands the row on whole: TACTIQL1001 at the row, with plain rows.
     expect(errors('libraryColumnsMadeErrors.tsx')).toEqual(['8:85 TACTIQL1001']);
     const handedOn = compile('libraryColumnsMadeErrors.tsx').diagnostics[0]!;
-    expect(handedOn.message).toContain('"todo" is an item of "todos" that "useReactTable" calls');
+    expect(handedOn.message).toContain('"todo" is an item of "[...todos]" that "useReactTable" calls');
     expect(handedOn.recipe).toBe('plain-rows');
   });
 

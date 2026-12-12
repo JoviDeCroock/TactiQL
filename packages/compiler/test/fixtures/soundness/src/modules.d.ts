@@ -119,7 +119,7 @@ declare module '@tanstack/react-table' {
   export interface Row<T> { id: string; original: T; getValue(column: string): unknown }
   export interface Table<T> { getRowModel(): { rows: Row<T>[] } }
   export function getCoreRowModel<T>(): (table: Table<T>) => unknown;
-  export function useReactTable<T>(options: { data: readonly T[]; columns: ColumnDef<T, any>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
+  export function useReactTable<T>(options: { data: T[]; columns: ColumnDef<T, any>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
 }
 // A chart whose data is typed any[], as recharts 2 types BarChart's (libraryAnyErrors.tsx).
 declare module 'any-chart' {

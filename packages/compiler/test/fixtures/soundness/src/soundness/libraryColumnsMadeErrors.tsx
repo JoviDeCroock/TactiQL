@@ -11,6 +11,6 @@ const labelColumns: ColumnDef<Todo>[] = [{ id: 'label', accessorFn: (todo) => la
 // (was: nothing selected, nothing said).
 export function RowHandedOn() {
   const todos = startQuery().todos({ limit: 3 });
-  const table = useReactTable({ data: todos, columns: labelColumns, getCoreRowModel: getCoreRowModel() });
+  const table = useReactTable({ data: [...todos], columns: labelColumns, getCoreRowModel: getCoreRowModel() });
   return table.getRowModel().rows.length;
 }
