@@ -945,7 +945,7 @@ describe('tactiql transform', () => {
       { file: 'src/graphql.ts', compiled: false, dependencies: [], dependents: [], output: 'out/src/graphql.ts' },
     ]));
     // The linked runtime's declarations are the package's: none is written, and every module stays at its path under the root.
-    expect(json.files.filter((file: { file: string; output: string }) => /\.d\.[cm]?ts$/.test(file.file) || !file.output.startsWith('out/src/'))).toEqual([]);
+    expect(json.files.filter((file: { file: string; output: string }) => !file.file.startsWith('src/') || !file.output.startsWith('out/src/'))).toEqual([]);
     const compiled = readFileSync(join(root, 'out', 'src', 'app.ts'), 'utf8');
     expect(compiled.split('\n')[0]).toBe('// @ts-nocheck: compiled by tactiql; type-check the sources instead');
     expect(compiled).toContain('startQuery($tactiql_app_todoLinesQuery, { limit: limit })');
@@ -1023,6 +1023,10 @@ describe('tactiql transform', () => {
       cpSync(fixture, root, { recursive: true, filter: (file) => !file.endsWith('broken.ts') });
       writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
       writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'web', private: true, dependencies: { '@tactiql/runtime': 'workspace:*' } }));
+      // The app's own declarations, which a module needs: written to the out dir, so tsc over it passes.
+      writeFileSync(join(root, 'src', 'env.d.ts'), "declare module '*.css' {\n  const classes: Record<string, string>;\n  export default classes;\n}\n");
+      writeFileSync(join(root, 'src', 'styles.css'), '.todo { color: green; }\n');
+      writeFileSync(join(root, 'src', 'styled.ts'), "import classes from './styles.css';\n\nexport const todoClass: string = classes.todo ?? '';\n");
     }
     // Two packages, the app linking the runtime as pnpm does: node_modules/@tactiql/runtime -> ../../../../packages/runtime,
     // whose real path is outside every node_modules.
@@ -1039,8 +1043,16 @@ describe('tactiql transform', () => {
     expect(stderr).toBe('');
     expect(status).toBe(0);
     const files = json.files.map((file: { file: string; output: string }) => [file.file, file.output]);
-    expect(files).toEqual(expect.arrayContaining([['src/app.ts', 'out/src/app.ts'], ['src/todo.ts', 'out/src/todo.ts'], ['src/graphql.ts', 'out/src/graphql.ts']]));
-    expect(files.filter(([file, output]: string[]) => !file!.startsWith('src/') || /\.d\.[cm]?ts$/.test(file!) || !output!.startsWith('out/src/'))).toEqual([]);
+    expect(files).toEqual(expect.arrayContaining([['src/app.ts', 'out/src/app.ts'], ['src/todo.ts', 'out/src/todo.ts'], ['src/graphql.ts', 'out/src/graphql.ts'],
+      ['src/env.d.ts', 'out/src/env.d.ts'], ['src/styled.ts', 'out/src/styled.ts']]));
+    // Nothing of the linked runtime: every file is the app's, at its path under the root.
+    expect(files.filter(([file, output]: string[]) => !file!.startsWith('src/') || !output!.startsWith('out/src/'))).toEqual([]);
+    // A declaration file is named: the app's own is written, the linked runtime's is refused.
+    expect(tactiqlIn(app, 'transform', 'src/env.d.ts', '--out-dir', 'one').status).toBe(0);
+    expect(readFileSync(join(app, 'one', 'src', 'env.d.ts'), 'utf8')).toContain("declare module '*.css'");
+    const refused = tactiqlIn(app, 'transform', 'node_modules/@tactiql/runtime/dist/index.d.ts', '--out-dir', 'one');
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('is a declaration file of a package or outside the project root');
     // A plain tsc pipeline compiles the output, the runtime resolved through the app's link.
     writeFileSync(join(app, 'out', 'tsconfig.json'), JSON.stringify({
       compilerOptions: { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', strict: true, skipLibCheck: true, rootDir: 'src', outDir: 'js' },
@@ -1049,6 +1061,11 @@ describe('tactiql transform', () => {
     const tsc = spawnSync(process.execPath, [join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(app, 'out')], { encoding: 'utf8' });
     expect(tsc.stdout + tsc.stderr).toBe('');
     expect(tsc.status).toBe(0);
+    // Because of the app's env.d.ts: without it, tsc cannot type the import of styles.css.
+    rmSync(join(app, 'out', 'src', 'env.d.ts'));
+    const without = spawnSync(process.execPath, [join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(app, 'out')], { encoding: 'utf8' });
+    expect(without.stdout + without.stderr).toContain('styles.css');
+    expect(without.status).not.toBe(0);
 
     // check and print answer the same in both layouts.
     const answers = (root: string) => {

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { stripsDocuments, type Compiler, type Diagnostic, type LinkedOperation } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import type { Context } from './index.ts';
@@ -43,19 +43,26 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
   if (options.stdout && args.length !== 1) throw new UsageError('--stdout prints one module: pass exactly one file.');
   const { config } = compiler;
   const root = config.root;
+  /** A declaration file of the project's own: under the root, not in node_modules. */
+  const ownDeclaration = (file: string) => {
+    const path = relative(root, file);
+    return !path.startsWith('..') && !isAbsolute(path) && !path.split(sep).includes('node_modules');
+  };
   const files = args.length
     ? args.map((file) => {
         const path = resolve(context.cwd, file);
         if (!existsSync(path)) throw new UsageError(`${file}: no such file.`);
-        if (DECLARATION.test(path)) throw new UsageError(`${file} is a declaration file: tactiql transform writes modules, and a declaration file has nothing to compile.`);
+        if (DECLARATION.test(path) && !ownDeclaration(path)) {
+          throw new UsageError(`${file} is a declaration file of a package or outside the project root: tactiql transform writes the project's own files, and the package's declarations come with it where it is installed.`);
+        }
         if (!compiler.analyze(path)) throw new UsageError(`${file} is not a module of the TypeScript project ${context.display(config.tsconfig)}.`);
         return path;
       })
     // The whole project: its modules and the generated schema module, those of a package it shares as source outside
     // the root included (a monorepo's, through tsconfig paths or a workspace link), not those of installed packages.
-    // No declaration file, wherever it is: a linked package's (a workspace's @tactiql/runtime, whose real path is
-    // outside node_modules) is the package's, and the project's own have nothing to compile.
-    : compiler.projectFiles().filter((file) => !file.split(sep).includes('node_modules') && !DECLARATION.test(file) && existsSync(file));
+    // Its own declaration files (`src/vite-env.d.ts`, a `declare module '*.css'`), which tsc over the out dir needs; not
+    // those outside the root: a linked package's (a workspace's @tactiql/runtime, whose real path is outside node_modules).
+    : compiler.projectFiles().filter((file) => !file.split(sep).includes('node_modules') && (!DECLARATION.test(file) || ownDeclaration(file)) && existsSync(file));
   // The root is where the config lives, not a fence: a module of the project outside it (a monorepo's shared
   // package) is written by its path from the directory above both, as tsc's outDir does without a rootDir.
   const base = files.reduce((above, file) => commonDirectory(above, dirname(file)), root);
@@ -66,7 +73,7 @@ export function transform(context: Context, compiler: Compiler, args: readonly s
   const outputs: Output[] = [];
   for (const file of files) {
     const code = readFileSync(file, 'utf8');
-    const result = file === config.output ? undefined : compiler.transform(file, code, { verify: options.verify, stripDocuments: strip });
+    const result = DECLARATION.test(file) || file === config.output ? undefined : compiler.transform(file, code, { verify: options.verify, stripDocuments: strip });
     diagnostics.push(...(result?.diagnostics ?? []));
     operations.push(...(result?.operations ?? []));
     const path = relative(base, file);

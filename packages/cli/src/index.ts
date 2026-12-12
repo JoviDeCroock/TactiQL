@@ -212,8 +212,8 @@ const COMMANDS: Record<string, Command> = {
     usage: 'tactiql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
     summary: 'Write the compiled modules, for build systems without a plugin (a plain tsc pipeline)',
     details:
-      'Compiles the given modules, or the whole project (its modules and the generated schema module, not its\n' +
-      'declaration files nor those of linked packages), into --out-dir at the same paths relative to the project root\n' +
+      'Compiles the given modules, or the whole project (its modules, its own declaration files and the generated\n' +
+      'schema module; not the declarations of a linked package), into --out-dir at the same paths relative to the root\n' +
       '(a shared package\'s modules outside it: by their path from the directory above both), with a source map next\n' +
       'to each compiled module; then compile that directory with anything. Compiled TypeScript reads response keys\n' +
       'its types do not name, so it starts with // @ts-nocheck: type-check the sources (npx --no -- tsc --noEmit),\n' +
