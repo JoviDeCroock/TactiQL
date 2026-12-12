@@ -31,8 +31,11 @@ const BODY = ['a body reads one more field of a parameter', 'a returned value'];
 const IMPORTERS = ['a re-export or import retargeted to a copy of its module', 'the module deleted, then created again'];
 /** A member looked up by name across the project: what each module defines changes it. */
 const NAMES = ['a function renamed', 'a body reads one more field of a parameter'];
-/** A module named apart from the files of its name: a file of that name coming or going renames it and what spreads it. */
-const NAMESAKE = ['a file of its name created in another directory'];
+/**
+ * A module named apart from the files of its name: a file of that name coming or going beside its directory renames it
+ * and what spreads it; one below its directory renames only the new file.
+ */
+const NAMESAKE = ['a file of its name created in another directory', 'a file of its name created in a directory below it'];
 
 interface Row {
   /** The member of `AnalysisHost`, or `(order)` for a module there for the two orders alone. */
@@ -67,6 +70,8 @@ const SOUNDNESS: readonly Row[] = [
   { member: 'exportsNamed', module: 'src/soundness/lazyAdvice.tsx', kinds: ['a function renamed', ...IMPORTERS] },
   // A module whose operation depends on no search of the project: only the files of its name rename it.
   { member: 'moduleName', module: 'src/soundness/againUnion.ts', kinds: NAMESAKE },
+  // A module without operations whose code names its fragment: a read checked at run time (`$nogqlVerify`).
+  { member: 'moduleName', module: 'src/soundness/moduleClassShown.ts', kinds: NAMESAKE },
 ];
 
 /** Live queries need `signals: true`, which the soundness project and the app leave off: the live fixture has it. */

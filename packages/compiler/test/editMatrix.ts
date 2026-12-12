@@ -375,6 +375,11 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
     const namesake = join(dirname(dirname(context.module)), 'namesake', basename(context.module));
     return context.files.has(namesake) ? undefined : [[{ file: namesake, text: 'export const namesake = 1;\n' }]];
   },
+  // One below the module's directory: the module nearest the root keeps its name, only the new file takes a directory.
+  'a file of its name created in a directory below it': (_file, context) => {
+    const namesake = join(dirname(context.module), 'namesake', basename(context.module));
+    return context.files.has(namesake) ? undefined : [[{ file: namesake, text: 'export const namesake = 1;\n' }]];
+  },
 };
 
 /** The edits of a module, kind by kind. */
