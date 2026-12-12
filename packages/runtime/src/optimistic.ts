@@ -525,6 +525,8 @@ interface Rule {
   readonly absent?: ReadonlyMap<number, string> | undefined;
   /** The result the verdicts are of: Graphcache's ask goes by it (see `heldStale`). */
   readonly result?: Result | undefined;
+  /** The call's overlay: what it removes or inserts names a key's ask first (see `ruled`). */
+  readonly overlay?: Overlay | undefined;
 }
 
 /**
@@ -555,6 +557,9 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
   // query that holds an object of the result and reads such a field of it is asked, where the
   // cache did not ask it already (urql's document cache asks each, see `decide`).
   if (rule.result) {
+    // A key the call removes an object from or inserts into is asked for that once it settles
+    // (see `reexecute`): its words come first (`Ticket removed`), as print names them.
+    const own = rule.overlay && (rule.overlay.removed.size || rule.overlay.scoped.length || rule.overlay.inserts.length) ? rule.overlay : undefined;
     const asking = new Set<number>();
     for (const view of store.views) {
       if (!hasPlaces(view.places) || !view.typenames?.some((typename) => types.has(typename))) continue;
@@ -564,7 +569,7 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
       for (const [key, data] of shown) {
         if (asking.has(key) || buffered.has(key) || store.dropped.has(key) || rule.verdicts.get(key)?.ask === false) continue;
         const found = heldStale(rule.result, data);
-        if (found) (words ??= found, stale.push(key));
+        if (found) (words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found, stale.push(key));
       }
       if (!words) continue;
       // A feed's pages go together: each one it has loaded is asked, as the cache asks them.
@@ -2932,7 +2937,7 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     const missing = artifact.typenames?.filter((typename) => artifact.entities?.[typename]?.keys.length && view.typenames?.includes(typename)) ?? [];
     if (missing.length) for (const [key] of view.shown()) absent.set(key, `the result names no ${missing.join(' or ')}`);
   }
-  return { verdicts, ops: new Set(store.buffer), why: currentReason(), result, ...(absent.size ? { absent } : {}) };
+  return { verdicts, ops: new Set(store.buffer), why: currentReason(), result, overlay, ...(absent.size ? { absent } : {}) };
 }
 
 /** Without the rule's verdicts (no view has the lists): those of the pages of `{ previous }` feeds the overlay appended to. */

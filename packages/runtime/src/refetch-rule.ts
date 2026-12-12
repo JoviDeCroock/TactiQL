@@ -196,7 +196,7 @@ export function decide(result: Result, given: Places, typenames: readonly string
  * does not carry. A query that holds an object of the result (as `decide` counts one), wherever
  * (a list's item too), and shows a field of it the result does not carry, or one the patch never
  * writes, is asked again: the rule's words as `nogql print` has them (`reads Todo.text`,
- * `reads Todo.comments[]`, `reads Todo.timeline(…)`), or undefined. `data` is what the query
+ * `reads Todo.comments[]`, `reads Todo.assignee{}`, `reads Todo.timeline(…)`), or undefined. `data` is what the query
  * shows. A link the result moves the cache follows itself: it asks a query whose new object
  * lacks a field the query reads.
  */
@@ -210,7 +210,8 @@ export function heldStale(result: Result, data: unknown): string | undefined {
       if (name === '__typename' || Object.hasOwn(object.keys, name) || object.fields.has(name)) continue;
       // The compiler aliases a field read with arguments (`timeline_63f06fd0`).
       const field = fieldOfKey(name);
-      const entry = field !== name ? `${field}(…)` : Array.isArray(shown) && shown.some((item) => isObject(item) || Array.isArray(item)) ? `${name}[]` : name;
+      // In print's words: `timeline(…)` (print names the arguments), `comments[]`, `address{}`.
+      const entry = field !== name ? `${field}(…)` : Array.isArray(shown) && shown.some((item) => isObject(item) || Array.isArray(item)) ? `${name}[]` : isObject(shown) ? `${name}{}` : name;
       words = `reads ${object.typename}.${entry}`;
       return true;
     }

@@ -4,9 +4,10 @@
  * is the compiler's fixture `patch-print`: the views of those scenarios and one call per
  * scenario, as an app writes them (the help desk's schema). It is compiled, and the same
  * compiler gives print's verdict per query: `asks` of `nogql print --json` (`mutationAsks`),
- * which is urql's document cache's; with Graphcache, what print says whatever the cache (the
- * patch's, `refetch`'s and `remove`'s asks) and Graphcache's own lists. Then the compiled
- * program runs with React against the help desk's server, every view mounted: `yes` must be
+ * which is urql's document cache's; with Graphcache, the fixture is compiled as a project on
+ * Graphcache is (`graphcache: true`) and print's verdict is its rule (a query that holds an
+ * object of the result and reads a field the result does not carry), the patch's, `refetch`'s
+ * and `remove`'s asks, and Graphcache's own lists. Then the compiled program runs with React against the help desk's server, every view mounted: `yes` must be
  * asked, `no` must not be, `may` (the data decides; print says on what) may be either, and
  * a failed call asks nothing. The snapshot is print's verdicts, each held against the log.
  */
@@ -37,16 +38,19 @@ const sources = join(here, '..', 'src');
 const scratch = join(here, '.scratch', `patch-print-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The fixture's modules, compiled and loaded from a build directory, and its operations as the compiler links them. */
-async function compile() {
-  const root = join(scratch, 'project');
+/**
+ * The fixture's modules, compiled and loaded from a build directory, and its operations as the
+ * compiler links them. `graphcache`: compiled as a project on Graphcache.
+ */
+async function compile(graphcache: boolean) {
+  const root = join(scratch, graphcache ? 'project-graphcache' : 'project');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   const files = readdirSync(join(fixture, 'src')).filter((file) => file.endsWith('.tsx'));
   writeFileSync(join(root, 'schema.graphql'), readFileSync(join(fixture, 'schema.graphql'), 'utf8'));
   writeFileSync(join(root, 'tsconfig.json'), readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
   for (const file of files) writeFileSync(join(root, 'src', file), readFileSync(join(fixture, 'src', file), 'utf8'));
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' });
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache });
   const compiler = await Compiler.create(config);
   try {
     compiler.writeSchemaModule();
@@ -63,15 +67,16 @@ async function compile() {
     const queries = result.operations.filter((each) => each.kind === 'query');
     /**
      * Print's verdict per query after a mutation call, as `nogql print <mutation> --json` gives
-     * it (`asks`: urql's document cache). With Graphcache, what print says whatever the cache:
-     * the patch's, `refetch`'s and `remove`'s asks (the call without the document cache's rule); and
-     * Graphcache's own: it asks a query with a list of a type the result is an object of again
-     * itself when that object is new to it, whatever `refetch` says (9.0.3).
+     * it (`asks`), by the project's rule. With Graphcache, beside its rule and the call's own
+     * asks, Graphcache's own: it asks a query with a list of a type the result is an object of
+     * again itself when that object is new to it, whatever `refetch` says (9.0.3).
      */
-    const verdicts = (operation: LinkedOperation, cache: Cache) => {
+    const rules = new Map(result.operations.filter((each) => each.kind === 'mutation').map((each) => [each.name, compiler.afterMutation(each, queries)] as const));
+    const verdicts = (operation: LinkedOperation) => {
       const reaches = operation.patch ? patchReaches(compiler.schema, operation.patch, operation.entities, queries) : [];
-      if (cache === 'document') return mutationAsks(operation, queries, reaches);
-      return mutationAsks({ ...operation, entities: undefined, typenames: [], directResultTypes: undefined }, queries, reaches).map((verdict) => {
+      const said = mutationAsks(operation, queries, reaches, rules.get(operation.name));
+      if (!graphcache) return said;
+      return said.map((verdict) => {
         const lists = (LISTS[verdict.query] ?? []).filter((type) => operation.typenames.includes(type));
         return lists.length && verdict.asked === 'no'
           ? { ...verdict, asked: 'may' as const, why: [`it can hold ${lists.join(', ')} (Graphcache's own: a list of it, asked when the result is one it has not seen)`] }
@@ -85,7 +90,6 @@ async function compile() {
   }
 }
 
-type Cache = 'document' | 'Graphcache';
 type View = (props: { id?: string }) => string;
 type Call = () => Promise<unknown>;
 type Calls = (props: { id: string; refetch: false | readonly 'Ticket'[] }) => Record<string, Call>;
@@ -100,13 +104,18 @@ class Boundary extends Component<{ children?: unknown }, { error: Error | undefi
   }
 }
 
-const project = await compile();
-const views: [string, View, { id?: string }][] = [];
-for (const name of ['Ticket', 'Tickets', 'CommentCount', 'OpenCount', 'Comments']) {
-  const module = await project.load<Record<string, View>>(`${name}.ts`);
-  views.push([name, module[name]!, name === 'Tickets' || name === 'OpenCount' ? {} : { id: 't1' }]);
+/** A compiled project's views and calls, as the scenarios mount them. */
+async function app(project: Awaited<ReturnType<typeof compile>>) {
+  const views: [string, View, { id?: string }][] = [];
+  for (const name of ['Ticket', 'Tickets', 'CommentCount', 'OpenCount', 'Comments']) {
+    const module = await project.load<Record<string, View>>(`${name}.ts`);
+    views.push([name, module[name]!, name === 'Tickets' || name === 'OpenCount' ? {} : { id: 't1' }]);
+  }
+  const { Calls } = await project.load<{ Calls: Calls }>('calls.ts');
+  return { ...project, views, Calls };
 }
-const { Calls } = await project.load<{ Calls: Calls }>('calls.ts');
+
+const apps = { document: await app(await compile(false)), Graphcache: await app(await compile(true)) };
 
 /** The scenarios of `patch.ts`, by the call of `calls.tsx` each makes, and how its mutation ends. */
 const scenarios: { name: string; call: string; refetch?: false | readonly 'Ticket'[]; ends?: 'fails' | 'twice' }[] = [
@@ -142,14 +151,16 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 describe('nogql print <mutation> against the request log, for each patch scenario', () => {
   it('compiles the fixture against the help desk the scenarios run on', () => {
-    expect(project.diagnostics).toEqual([]);
+    expect(apps.document.diagnostics).toEqual([]);
+    expect(apps.Graphcache.diagnostics).toEqual([]);
     // The help desk's schema, but for `run`, which only the hand-written scenarios give.
     const strip = (sdl: string) => sdl.replace(/^#.*\n/gm, '').replace(/\(run: Int\)|, run: Int/g, '').replace(/\s*"Nothing[^"]*"\s*ping: Boolean/, '').replace(/\s+/g, ' ').trim();
-    expect(strip(project.schema)).toBe(strip(helpdeskSDL));
+    expect(strip(apps.document.schema)).toBe(strip(helpdeskSDL));
   });
 
   for (const cache of ['document', 'Graphcache'] as const) {
     const rows: string[] = [];
+    const { operations, verdicts: verdictsOf, views, Calls } = apps[cache];
 
     for (const scenario of scenarios) {
       it(`[${cache}] ${scenario.name}`, async () => {
@@ -171,8 +182,8 @@ describe('nogql print <mutation> against the request log, for each patch scenari
           expect(before).not.toMatch(/error/);
           const log = requestLog(client);
           const call = held.calls![scenario.call]!;
-          const operation = project.operations.find((each) => each.kind === 'mutation' && each.name.startsWith(`calls_${scenario.call}_`))!;
-          const verdicts = project.verdicts(operation, cache);
+          const operation = operations.find((each) => each.kind === 'mutation' && each.name.startsWith(`calls_${scenario.call}_`))!;
+          const verdicts = verdictsOf(operation);
 
           if (scenario.ends === 'fails') {
             server.fail = (request) => request.operation === operation.name;
