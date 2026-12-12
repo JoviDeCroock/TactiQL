@@ -487,11 +487,12 @@ describe('what is asked again after a mutation with Graphcache', () => {
     return afterMutationLines(call, rows, 0, cache).filter((line) => /# after|DetailQuery|TodosQuery|narrow/.test(line));
   };
 
-  it('updates from the result each query that holds the todo when the result carries what it reads', () => {
+  it('updates from the result each query that holds the todo when the result carries what it reads (a list that is empty: asked)', () => {
     expect(after('plain')).toEqual([
       '# after plain, with Graphcache (mounted queries):',
       '#   DetailQuery: updated from the result',
-      '#   TodosQuery: updated from the result',
+      // An empty list holds nothing the result writes: Graphcache does not read it again.
+      '#   TodosQuery: asked again when it holds no Todo: list of Todo',
     ]);
   });
 
@@ -499,7 +500,7 @@ describe('what is asked again after a mutation with Graphcache', () => {
     expect(after('unnarrowed')).toEqual([
       '# after unnarrowed, with Graphcache (mounted queries):',
       '#   DetailQuery: asked again when it holds the todo: reads Todo.author, reads Todo.done, reads Todo.text',
-      '#   TodosQuery: asked again when it holds the todo: reads Todo.done, reads Todo.text',
+      '#   TodosQuery: asked again when it holds no Todo: list of Todo; when it holds the todo: reads Todo.done, reads Todo.text',
       '# an interface or union in the result carries what other queries read only of the types the code narrows it to:',
       "#   DetailQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
       "#   TodosQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
@@ -595,6 +596,60 @@ describe('a list without keys the result carries whole', () => {
     });
   });
 });
+
+// A storefront's guest: `activeOrder` (from the root and from the customer) is null and the
+// customer's `orders` empty until `addItemToOrder`, whose result is a union with the order as one
+// arm, makes the order. Graphcache reads a query again only for what a result writes of objects
+// it holds: `tactiql print` says such a query is asked when it holds no order, in the words the
+// document cache's request has.
+describe('a null link or an empty list, with Graphcache', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'null-links');
+  const lines = async (graphcache: boolean) => {
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache }));
+    try {
+      const { operations } = compiler.check();
+      const add = operations.find((operation) => operation.name === 'calls_add_addItemToOrderMutation')!;
+      const after = compiler.afterMutation(add, operations.filter((operation) => operation.kind === 'query'));
+      return afterMutationLines('addItemToOrder', after.rows, 0, after.cache);
+    } finally {
+      compiler.close();
+    }
+  };
+
+  it('asks a query that holds no order where it has a link to one or a list of them, on both caches', async () => {
+    expect(await lines(true)).toEqual([
+      '# after addItemToOrder, with Graphcache (mounted queries):',
+      '#   AccountQuery: asked again when it holds no Order: link to Order from Customer',
+      '#   HeaderQuery: asked again when it holds no Order: link to Order from Query',
+      '#   HistoryQuery: asked again when it holds no Order: list of Order',
+    ]);
+    expect(await lines(false)).toEqual([
+      "# after addItemToOrder, with urql's document cache (mounted queries):",
+      '#   AccountQuery: asked again when the result names an Order: link to Order from Customer',
+      '#   HeaderQuery: asked again when the result names an Order: link to Order from Query',
+      '#   HistoryQuery: asked again when the result names an Order: list of Order',
+    ]);
+  }, compileLimit(5));
+
+  it('leaves a link alone where the result carries the object it hangs from, with the link', () => {
+    const places = queryPlacesOf({ open: { Order: { list: false, lists: [], from: ['Customer'], filtered: [] } }, links: { Customer: { activeOrder: ['Order'] } } });
+    const entities = { Order: { keys: ['id'], fields: ['code', 'id'] }, Customer: { keys: ['id'], fields: ['activeOrder', 'id'] } };
+    const query = { name: 'AccountQuery', typenames: ['Customer', 'Order'], places };
+    expect(afterMutationGraphcache(entities, ['Customer', 'Order'], [query], ['Customer'], [], (_query, type) => (type === 'Customer' ? ['activeOrder', 'name'] : ['code'])).map((row) => [row.query, row.outcome, row.why.map((each) => each.rule)]))
+      .toEqual([['AccountQuery', 'asked', ['reads Customer.name']]]);
+    expect(afterMutationGraphcache({ Order: entities.Order }, ['Order'], [query], ['Order'], [], () => ['code']).map((row) => [row.query, row.outcome, row.why.map((each) => each.rule)]))
+      .toEqual([['AccountQuery', 'asked', ['link to Order from Customer']]]);
+  });
+});
+
+/** Places as `queryPlaces` gives them, from plain lists. */
+function queryPlacesOf(lists: { open: Record<string, { list: boolean; lists: string[]; from: string[]; filtered: string[] }>; links: Record<string, Record<string, string[]>> }) {
+  return {
+    open: new Map(Object.entries(lists.open).map(([type, place]) => [type, { list: place.list, lists: new Set(place.lists), from: new Set(place.from), filtered: new Set(place.filtered) }])),
+    reads: new Map<string, Set<string>>(),
+    links: new Map(Object.entries(lists.links).map(([type, fields]) => [type, new Map(Object.entries(fields))])),
+  };
+}
 
 // GitHub's `addComment { subject { id } }`: `subject` is a Node, which hundreds of types can be.
 describe('the line for a query mounted later', () => {

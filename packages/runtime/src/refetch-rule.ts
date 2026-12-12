@@ -229,6 +229,64 @@ export function heldStale(result: Result, data: unknown, places?: Places): strin
 }
 
 /**
+ * Graphcache's ask for an open place it does not follow (see `ruled` in optimistic.ts). A
+ * normalized cache reads a query again for what the result wrote of objects the query holds; a
+ * link that is null, or a list that is empty, holds none, so nothing the result writes reaches
+ * it: `activeOrder` stays null after `addItemToOrder` made the order (urql's document cache asks
+ * such a query by the result's types, see `decide`). A query whose open place of a type of the
+ * result (a link to it from the root or from an object, a list of it) shows no object of that
+ * type anywhere is asked, in the rule's words (`link to Order from Query`), unless the result
+ * writes that place itself: it carries an object the query holds, of a type the place hangs
+ * from, with a link to an object of the type (a list's field, for a list). One that shows an
+ * object of the type is the cache's own: a new object makes it read the others of its type
+ * again. `shown`: what the query shows, each page of a feed.
+ */
+export function nullPlace(result: Result, places: Places, shown: readonly unknown[]): string | undefined {
+  const types = new Set([...result.objects.values()].filter(countsAsReturned).map((object) => object.typename));
+  const held = new Set<string>();
+  const holds = new Set<string>();
+  for (const data of shown) {
+    findIn(data, (value) => {
+      if (typeof value.__typename === 'string') holds.add(value.__typename);
+      const key = result.keyOf(value);
+      if (key !== undefined) held.add(key);
+      return false;
+    });
+  }
+  let named: string | undefined;
+  for (const entry of places.open ?? []) {
+    const place = placeOf(entry);
+    if (!place || !types.has(place.type) || holds.has(place.type) || writes(result, place, held)) continue;
+    if (!onlyNamed(result, place.type)) return place.rule;
+    named ??= `${place.rule} (${place.type} only named by the result)`;
+  }
+  return named;
+}
+
+/** An entry of `open` (see `openPlaces`) as `nullPlace` reads it; none for a root field that can stop matching. */
+function placeOf(entry: string): { type: string; rule: string; from: readonly string[]; field?: string } | undefined {
+  if (entry.startsWith('[')) {
+    const type = entry.slice(1, entry.indexOf(']'));
+    const owner = entry.slice(entry.indexOf(']') + 1).trim();
+    const dot = owner.indexOf('.');
+    return { type, rule: `list of ${type}`, from: dot > 0 ? [owner.slice(0, dot)] : [], ...(dot > 0 ? { field: owner.slice(dot + 1) } : {}) };
+  }
+  const space = entry.indexOf(' ');
+  if (space < 0) return { type: entry, rule: `link to ${entry}`, from: [] };
+  if (!entry.slice(space + 1).startsWith('from ')) return undefined;
+  const type = entry.slice(0, space);
+  const from = entry.slice(space + 6).split(',');
+  return { type, rule: `link to ${type} from ${from.join(', ')}`, from };
+}
+
+/** Whether the result writes the place where the query has it: an object the query holds, of a type the place hangs from, carrying the list or a link to an object of the place's type. */
+function writes(result: Result, place: { type: string; from: readonly string[]; field?: string }, held: ReadonlySet<string>): boolean {
+  const refs = (value: unknown): string[] => Array.isArray(value) ? value.flatMap(refs) : [result.refOf(value)].filter((ref): ref is string => ref !== undefined);
+  return [...result.objects].some(([key, object]) => place.from.includes(object.typename) && held.has(key) &&
+    (place.field !== undefined ? object.fields.has(place.field) : [...object.fields.values()].some((value) => refs(value).some((ref) => result.objects.get(ref)?.typename === place.type))));
+}
+
+/**
  * An object of the result the query holds: what of it the query reads that the patch does
  * not show (the rule's words), or undefined. The one walk of the rule: what the query reads
  * of the object's type (`reads`, every place of the query at once), over what the result
