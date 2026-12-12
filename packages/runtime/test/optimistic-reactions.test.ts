@@ -239,8 +239,8 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const projects = new Map<string, Promise<Awaited<ReturnType<typeof build>>>>();
   const project = (name: string, files: Record<string, string>) => {
     let built = projects.get(name);
-    // With refetch: false, the read with a variable argument keeps the written value: NOGQL1371 says so.
-    if (!built) projects.set(name, (built = build(`reactions-${name}`, framework, sdl, files, 'IssuePage.tsx', { graphcache: true, keys: { ReactionGroup: null } }, ['NOGQL1371'])));
+    // With refetch: false, the read with a variable argument keeps the written value: TACTIQL1371 says so.
+    if (!built) projects.set(name, (built = build(`reactions-${name}`, framework, sdl, files, 'IssuePage.tsx', { graphcache: true, keys: { ReactionGroup: null } }, ['TACTIQL1371'])));
     return built;
   };
 

@@ -14,12 +14,12 @@ import { requestLog, resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
 import { until } from '../scenarios.ts';
 
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
-const { TodoPage, apiOf, asServer, installDOM, newPage, nogqlLines, pageState, reveal, runScripts, seen, streamRequest, under } = await import('./harness.ts');
+const { TodoPage, apiOf, asServer, installDOM, newPage, tactiqlLines, pageState, reveal, runScripts, seen, streamRequest, under } = await import('./harness.ts');
 
 afterEach(resetHydration);
 
@@ -117,7 +117,7 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
     try {
       const { server, container, errors } = await hydrate(flushes.map((flush) => flush.html).join(''));
       await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
-      expect({ text: container.textContent, requests: server.requests.length, hydrationErrors: errors.length, said: nogqlLines(said) }).toEqual({ text: expect.stringMatching(shows), requests: 0, hydrationErrors: 0, said: [] });
+      expect({ text: container.textContent, requests: server.requests.length, hydrationErrors: errors.length, said: tactiqlLines(said) }).toEqual({ text: expect.stringMatching(shows), requests: 0, hydrationErrors: 0, said: [] });
     } finally {
       said.mockRestore();
     }
@@ -174,7 +174,7 @@ describe.each(caches)('a streamed page whose part did not come, hydrated on %s',
       await React.act(async () => void window.dispatchEvent(new Event('load')));
       await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
       expect({ text: container.textContent, requests: server.requests.length }).toEqual({ text: expect.stringMatching(shows), requests: 0 });
-      expect(nogqlLines(said)).toEqual([]);
+      expect(tactiqlLines(said)).toEqual([]);
       // retry asks the query once, and the part shows.
       await React.act(async () => seen.retry!());
       await React.act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));

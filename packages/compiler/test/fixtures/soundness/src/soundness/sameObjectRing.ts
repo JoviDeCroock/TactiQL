@@ -1,8 +1,8 @@
 import { startQuery, type Todo } from '../graphql';
 
 // Functions that hand each other the same object (and a callback): not a recursive component, one flat selection of
-// what each reads. Was (QA12 #10): NOGQL2002, "Recursive components need a query per level". A cycle through a field
-// (a component rendering its own kind below) stays NOGQL2002.
+// what each reads. Was (QA12 #10): TACTIQL2002, "Recursive components need a query per level". A cycle through a field
+// (a component rendering its own kind below) stays TACTIQL2002.
 
 type Reader = (todo: Todo) => string;
 const title: Reader = (todo) => todo.text;

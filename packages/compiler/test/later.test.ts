@@ -2,9 +2,9 @@
  * `<Later>`: one response delivered in parts (fixtures/later). A fragment spread at a JSX site
  * inside the generated module's `<Later>` is `...F @defer(label: "<Function>_<Component>")`; the
  * operation's artifact has its parts and the compiled `<Later>` is handed `$parts`, the objects its
- * parts arrive on. Reads inside it in the parent's render (NOGQL1344), a `<Later>` that defers
- * nothing (NOGQL1345), parts step 1 does not build (NOGQL1346) and a schema without `@defer`
- * (NOGQL1347) are said.
+ * parts arrive on. Reads inside it in the parent's render (TACTIQL1344), a `<Later>` that defers
+ * nothing (TACTIQL1345), parts step 1 does not build (TACTIQL1346) and a schema without `@defer`
+ * (TACTIQL1347) are said.
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import {
   Compiler, diffJson, diffSnapshots, fieldModules, formatDiff, manifestOf, operationFields, parseSnapshot, readIndex, renderSnapshot, resolveConfig, retryLine, snapshotOf, why,
-  type BackendName, type NogqlConfig,
+  type BackendName, type TactiqlConfig,
 } from '../src/index.ts';
 import { guardData } from '../../runtime/src/guard.ts';
 import { jsxToCalls } from './jsxCalls.ts';
@@ -78,8 +78,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     for (const operation of result.operations) expect(validate(schema, parse(operation.document)).map(String)).toEqual([]);
   });
 
-  it('a read inside <Later> in the parent\'s render is NOGQL1344; key fields and the way to what a site is given are not', () => {
-    expect(diagnostics('reads')).toEqual(['NOGQL1344 17:8', 'NOGQL1344 18:21', 'NOGQL1345 29:40']);
+  it('a read inside <Later> in the parent\'s render is TACTIQL1344; key fields and the way to what a site is given are not', () => {
+    expect(diagnostics('reads')).toEqual(['TACTIQL1344 17:8', 'TACTIQL1344 18:21', 'TACTIQL1345 29:40']);
     const [read] = transform('reads').diagnostics;
     expect(read!.message).toBe('"todo.comments" is read inside <Later> while Reads renders, before the part arrives: it is fetched with the first part, ' +
       'and <Later> does not wait for it. Read it in a component rendered inside <Later> and give that component the object ' +
@@ -106,11 +106,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(code).toContain('$parts={[{ label: "feed_Row_Comments", of: todo, has: [["comments_eff763b6","*","body"],["comments_eff763b6","*","id"]] }]}');
   });
 
-  it('a part of a mutation\'s or a subscription\'s result is NOGQL1346, saying it comes whole', () => {
+  it('a part of a mutation\'s or a subscription\'s result is TACTIQL1346, saying it comes whole', () => {
     const result = transform('whole');
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column} ${diagnostic.recipe}`)).toEqual([
-      'NOGQL1346 10:45 outside-later',
-      'NOGQL1346 16:36 outside-later',
+      'TACTIQL1346 10:45 outside-later',
+      'TACTIQL1346 16:36 outside-later',
     ]);
     expect(result.diagnostics[0]!.message).toBe("<Later> cannot defer <Comments> in a subscription's result: each event of a subscription comes whole, so nothing could " +
       'show a part of it earlier. Render <Comments> outside <Later> (it comes with the result), or start a query for its slow part where it is shown (startQuery(todo) in it).');
@@ -118,7 +118,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     for (const operation of result.operations) expect(operation.document).not.toContain('@defer');
   });
 
-  it('a tag bound by a value inside <Later> is a part for each component it may be, named after it (AN: a false NOGQL1345)', () => {
+  it('a tag bound by a value inside <Later> is a part for each component it may be, named after it (AN: a false TACTIQL1345)', () => {
     const result = transform('tagParam');
     expect(result.diagnostics).toEqual([]);
     const parts = (name: string) => result.operations.find((operation) => operation.name === `tagParam_${name}Query`)!.parts;
@@ -138,9 +138,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     ]);
   });
 
-  it('<Later> around a tag the compiler cannot tell the component of says so in NOGQL1345', () => {
+  it('<Later> around a tag the compiler cannot tell the component of says so in TACTIQL1345', () => {
     const result = transform('tagUnknown');
-    expect(result.diagnostics.map((each) => `${each.code} ${each.line}:${each.column}`)).toEqual(['NOGQL1007 7:90', 'NOGQL1345 7:60']);
+    expect(result.diagnostics.map((each) => `${each.code} ${each.line}:${each.column}`)).toEqual(['TACTIQL1007 7:90', 'TACTIQL1345 7:60']);
     expect(result.diagnostics[1]!.message).toContain('<Later> defers nothing: the compiler could not tell which component <Read> inside it is (the error at <Read> says why)');
     expect(result.diagnostics[1]!.message).not.toContain('no component inside it is given data');
   });
@@ -161,7 +161,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     const result = transform('tagParam');
     const operation = result.operations.find((each) => each.name === 'tagParam_EitherTagQuery')!;
     expect(operation.document).toContain('...tagParam_Comments_todo @defer(label: "tagParam_EitherTag_Comments")\n');
-    const artifact = JSON.parse(/const \$nogql_tagParam_EitherTagQuery = (\{.*?\});(?:const|\s*import)/.exec(result.code!)![1]!) as { document: string };
+    const artifact = JSON.parse(/const \$tactiql_tagParam_EitherTagQuery = (\{.*?\});(?:const|\s*import)/.exec(result.code!)![1]!) as { document: string };
     expect(artifact.document).toBe(asSent(operation.document));
     expect(artifact.document).toContain('...tagParam_Comments_todo @defer(label: \n"tagParam_EitherTag_Comments")\n');
   });
@@ -179,13 +179,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(documents('page').page_TodoPageQuery).toContain('@defer(label: "page_TodoPage_Comments")');
   });
 
-  it('a part whose every field is read outside it too is NOGQL1345', () => {
-    expect(diagnostics('covered')).toEqual(['NOGQL1345 11:61']);
+  it('a part whose every field is read outside it too is TACTIQL1345', () => {
+    expect(diagnostics('covered')).toEqual(['TACTIQL1345 11:61']);
   });
 
-  it('a part the first part has all of is no @defer spread; NOGQL1345 only for a <Later> that defers nothing, saying where its fields come from (QA12 #6, #7)', () => {
+  it('a part the first part has all of is no @defer spread; TACTIQL1345 only for a <Later> that defers nothing, saying where its fields come from (QA12 #6, #7)', () => {
     const result = transform('firstPart');
-    expect(result.diagnostics.map((each) => `${each.code} ${each.line}:${each.column}`)).toEqual(['NOGQL1345 29:25', 'NOGQL1345 35:49']);
+    expect(result.diagnostics.map((each) => `${each.code} ${each.line}:${each.column}`)).toEqual(['TACTIQL1345 29:25', 'TACTIQL1345 35:49']);
     // Key reads only id, which the compiler selects with every object: not "also read outside <Later>".
     expect(result.diagnostics[0]!.message).toBe('<Later> defers nothing in firstPart_OnlyKeyQuery: everything firstPart_Key_todo selects comes with the first part ' +
       '(id is a key field, which the compiler selects with every object). Read the slow fields only inside <Later>, or render the component without <Later>.');
@@ -232,13 +232,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
 
   it('a field read outside <Later> only under another condition does not cover the part (QA10 #1)', () => {
     // `open ? <Later><Title /></Later> : <Title />`: `text` under $not_open outside, under $open in the part.
-    expect(diagnostics('chosen')).toEqual(['NOGQL1345 16:88']);
+    expect(diagnostics('chosen')).toEqual(['TACTIQL1345 16:88']);
     const operation = transform('chosen').operations.find((each) => each.name === 'chosen_ChosenQuery')!;
     expect(flat(operation.document)).toContain('...chosen_Title_todo @include(if: $not_open) ...chosen_Title_todo @include(if: $open) @defer(label: "chosen_Chosen_Title")');
     const fields = operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
     expect(fields.annotated).not.toContain('with the first part');
     expect(fields.rows.find((row) => row.path === 'todo_58c353e4.text')!.parts).toEqual(['chosen_Chosen_Title']);
-    // `{open && <Title />}{open && <Later><Title /></Later>}`: whenever the part is there, so is `text` (NOGQL1345 above).
+    // `{open && <Title />}{open && <Later><Title /></Later>}`: whenever the part is there, so is `text` (TACTIQL1345 above).
     const same = transform('chosen').operations.find((each) => each.name === 'chosen_SameConditionQuery')!;
     const sameFields = operationFields(compiler, same, readIndex(compiler, fieldModules([same])));
     expect(sameFields.rows.find((row) => row.path === 'todo_58c353e4.text')!.parts).toBeUndefined();
@@ -266,7 +266,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     expect(result.code).toContain('$parts={[{ label: "guarded_GuardedChild_Parts", of: todo, has: [] }]}');
   });
 
-  it('one <Later> site reached by two objects, or a list, is one label in the document: no NOGQL2001 (QA10 #6)', () => {
+  it('one <Later> site reached by two objects, or a list, is one label in the document: no TACTIQL2001 (QA10 #6)', () => {
     const result = transform('shared');
     expect(result.diagnostics).toEqual([]);
     const shared = result.operations.find((each) => each.name === 'shared_SharedThreeQuery')!;
@@ -321,7 +321,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
       .toContain('  ~ comments(first: 5) now arrives later, in part list_Two_Comments or list_Two_Comments_2   in todo(id: $id)\n');
   });
 
-  it('the snapshot says where a part starts; nogql diff says a field that moved into or out of one', () => {
+  it('the snapshot says where a part starts; tactiql diff says a field that moved into or out of one', () => {
     const operations = ['page', 'first'].flatMap((name) => transform(name).operations);
     const text = renderSnapshot(snapshotOf(compiler, operations));
     expect(text).toContain('    comments(first: 20) {  # list · later, in part page_TodoPage_Comments\n');
@@ -418,7 +418,7 @@ export function Root({ id }: { id: string }) {
     }
   });
 
-  it("the snapshot says what each part's retry asks; nogql diff says a change once, under its query", () => {
+  it("the snapshot says what each part's retry asks; tactiql diff says a change once, under its query", () => {
     const operations = compiler.transform(module('page'))!.operations;
     const text = renderSnapshot(snapshotOf(compiler, operations));
     const [line] = operations[0]!.retries!.map(retryLine);
@@ -444,7 +444,7 @@ export function Root({ id }: { id: string }) {
 describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @defer, on %s', (backend) => {
   let dir: string;
   beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'nogql-later-'));
+    dir = mkdtempSync(join(tmpdir(), 'tactiql-later-'));
     cpSync(join(root, 'tsconfig.json'), join(dir, 'tsconfig.json'));
     for (const file of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts']) cpSync(join(root, 'src', file), join(dir, 'src', file));
     cpSync(module('page'), join(dir, 'src', 'later', 'page.tsx'));
@@ -452,7 +452,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  const compile = async (config: Partial<NogqlConfig>) => {
+  const compile = async (config: Partial<TactiqlConfig>) => {
     const compiler = await Compiler.create(resolveConfig({ root: dir, schema: 'schema.graphql', backend, ...config }));
     try {
       return compiler.transform(join(dir, 'src', 'later', 'page.tsx'))!;
@@ -461,9 +461,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
     }
   };
 
-  it("without @defer in the SDL, <Later> is NOGQL1347 and names later: 'defer'", async () => {
+  it("without @defer in the SDL, <Later> is TACTIQL1347 and names later: 'defer'", async () => {
     const result = await compile({});
-    expect(result.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1347 13:8']);
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['TACTIQL1347 13:8']);
     expect(result.diagnostics[0]!.message).toContain("say so in the config: later: 'defer'");
     // The document has no @defer; the generated Later is a QueryBoundary the runtime need not have.
     expect(result.operations[0]!.document).not.toContain('@defer');
@@ -477,7 +477,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export const Later: typeof $Later = $Later;');
   }, compileLimit(1));
 
-  it('one label for two parts of a document is NOGQL2001 at each <Later> site; two modules of one name take their directories', async () => {
+  it('one label for two parts of a document is TACTIQL2001 at each <Later> site; two modules of one name take their directories', async () => {
     const module = (fn: string, component: string) =>
       "import { Later, type Todo } from '../graphql';\n" +
       `function ${component}({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 5 }).length}</p>;\n}\n` +
@@ -504,10 +504,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
       const said = (name: string) => compiler.transform(join(dir, 'src', 'later', name))!.diagnostics
         .map((diagnostic) => `${diagnostic.code} ${relative(dir, diagnostic.file)}:${diagnostic.line} ${diagnostic.message}`);
       expect(said('twoLabels.tsx')).toEqual([
-        'NOGQL2001 src/later/rows.tsx:6 The part "rows_X_Row_Comments" of twoLabels_TwoLabelsQuery is also deferred by src/later/rows_X.tsx: ' +
+        'TACTIQL2001 src/later/rows.tsx:6 The part "rows_X_Row_Comments" of twoLabels_TwoLabelsQuery is also deferred by src/later/rows_X.tsx: ' +
           "a response's parts are told apart by their labels. The label is the function and component inside <Later>, after the module as " +
           'fragment names have it: rename one of the functions or modules.',
-        expect.stringMatching(/^NOGQL2001 src\/later\/rows_X\.tsx:6 The part "rows_X_Row_Comments" of twoLabels_TwoLabelsQuery is also deferred by src\/later\/rows\.tsx: /),
+        expect.stringMatching(/^TACTIQL2001 src\/later\/rows_X\.tsx:6 The part "rows_X_Row_Comments" of twoLabels_TwoLabelsQuery is also deferred by src\/later\/rows\.tsx: /),
       ]);
       // Their fragments' names are told apart by the modules' directories: no collision.
       expect(said('twoNamed.tsx')).toEqual([]);
@@ -520,14 +520,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
 
   it("later is 'defer' or not set", () => {
     expect(() => resolveConfig({ root: dir, schema: 'schema.graphql', later: 'stream' as 'defer' })).toThrow(
-      `nogql: "later" is "stream". The only setting is 'defer' (the server answers @defer although its SDL does not declare it): later: 'defer'.`);
+      `tactiql: "later" is "stream". The only setting is 'defer' (the server answers @defer although its SDL does not declare it): later: 'defer'.`);
   });
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals component, on %s', (backend) => {
   let dir: string;
   beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), 'nogql-later-live-'));
+    dir = mkdtempSync(join(tmpdir(), 'tactiql-later-live-'));
     cpSync(join(dirname(root), 'live'), dir, { recursive: true });
     // The runtime the generated module imports Later from, as the real one exports it.
     const runtime = join(dir, 'src', 'runtime.d.ts');
@@ -561,7 +561,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> in a signals compone
       expect(flat(live.document)).toContain('...signalsLater_Comments_todo @defer(label: "signalsLater_Signals_Comments")');
       expect(flat(live.document)).toContain('...signalsLater_Byline_todo');
       expect(flat(live.document)).not.toContain('signalsLater_Authored_Byline');
-      expect(checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('signalsLater.tsx')).map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1345 16:40', 'NOGQL1345 23:40']);
+      expect(checked.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('signalsLater.tsx')).map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['TACTIQL1345 16:40', 'TACTIQL1345 23:40']);
     } finally {
       compiler.close();
     }

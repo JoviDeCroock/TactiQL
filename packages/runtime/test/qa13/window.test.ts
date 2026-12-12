@@ -14,12 +14,12 @@ import { lineOf, requestLog, resetHydration } from '../../src/testing.ts';
 import { createDeferServer, gate } from '../incremental.ts';
 import { until } from '../scenarios.ts';
 
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
-const { Mutator, TodoPage, apiOf, asServer, installDOM, newPage, nogqlLines, pageState, reveal, runScripts, seen, streamRequest, under } = await import('./harness.ts');
+const { Mutator, TodoPage, apiOf, asServer, installDOM, newPage, tactiqlLines, pageState, reveal, runScripts, seen, streamRequest, under } = await import('./harness.ts');
 type Flush = import('./harness.ts').Flush;
 
 afterEach(resetHydration);
@@ -213,7 +213,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
       await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
       await quiet(300);
       // One request in all: on the way back (Graphcache asks then) or once the page loaded, not both.
-      expect({ beforeLoad: before, inAll: sentTo(server).length, said: nogqlLines(said).length }).toEqual({ beforeLoad: expect.any(Number), inAll: 1, said: expect.any(Number) });
+      expect({ beforeLoad: before, inAll: sentTo(server).length, said: tactiqlLines(said).length }).toEqual({ beforeLoad: expect.any(Number), inAll: 1, said: expect.any(Number) });
     } finally {
       said.mockRestore();
     }
@@ -298,7 +298,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
         shownSince: seen.texts.slice(from).filter((text) => text !== 'renamed'),
         asked,
         requests: sentTo(server),
-        said: nogqlLines(said),
+        said: tactiqlLines(said),
       }).toEqual({
         page: 'renamed;viewer me;fresh',
         second: 'renamed;viewer me;fresh',
@@ -450,7 +450,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     try {
       await loaded();
       await quiet(300);
-      expect({ text: container.textContent, requests: sentTo(server), said: nogqlLines(said) }).toEqual({ text: 'first;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'], said: [] });
+      expect({ text: container.textContent, requests: sentTo(server), said: tactiqlLines(said) }).toEqual({ text: 'first;viewer me;hello', requests: ['TodoPageQuery {"id":"t1"}'], said: [] });
     } finally {
       said.mockRestore();
     }
@@ -462,7 +462,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     try {
       await loaded();
       await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
-      expect({ requests: sentTo(server), said: nogqlLines(said).length }).toEqual({ requests: ['TodoPageQuery {"id":"t1"}'], said: 1 });
+      expect({ requests: sentTo(server), said: tactiqlLines(said).length }).toEqual({ requests: ['TodoPageQuery {"id":"t1"}'], said: 1 });
       let settled = 'waiting';
       await React.act(async () => void refetch(seen.data!).then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`)));
       await until(() => expect(settled).toBe('resolved'));

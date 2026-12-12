@@ -5,7 +5,7 @@
  */
 import '@preact/signals';
 import { batch } from '@preact/signals';
-import { requestLog } from '@nogql/runtime/testing';
+import { requestLog } from '@tactiql/runtime/testing';
 import { render } from 'preact';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
@@ -114,7 +114,7 @@ it('in development, a component that starts a query on another client of the sam
     click('Alice');
     await until(() => text().includes('Buy milk'));
     // A Provider of its own with another client of the session's endpoint: the session moved on, this did not.
-    const { Provider } = await import('@nogql/runtime/preact');
+    const { Provider } = await import('@tactiql/runtime/preact');
     const { Notes } = await import('../src/Notes');
     const { Client, cacheExchange, fetchExchange } = await import('@urql/core');
     const { localFetch } = await import('../src/server');

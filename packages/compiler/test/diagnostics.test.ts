@@ -15,7 +15,7 @@ const small = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'optimis
 describe('diagnostics registry', () => {
   it('documents every code', () => {
     // A code without an entry still works (its message is all there is), but the agent
-    // guide and `nogql explain` would have nothing to say: this lists the ones missing.
+    // guide and `tactiql explain` would have nothing to say: this lists the ones missing.
     expect(undocumentedCodes()).toEqual([]);
     for (const [code, info] of Object.entries(registry)) {
       expect(Object.values(codes), code).toContain(code);
@@ -33,7 +33,7 @@ describe('diagnostics', () => {
 
   it('carry a title and the recipe, and a fix where it is certain', () => {
     const [note, avatar] = compiler.transform(file('uncalled.ts'))!.diagnostics;
-    expect(note).toMatchObject({ code: 'NOGQL1002', title: 'Field with arguments read without calling it' });
+    expect(note).toMatchObject({ code: 'TACTIQL1002', title: 'Field with arguments read without calling it' });
     expect(note!.message).toContain('Its arguments are optional, but it can be null');
     // The recipe for this cause: call it with none.
     expect(note!.recipe).toBe('call-with-none');
@@ -42,7 +42,7 @@ describe('diagnostics', () => {
     const [edit] = note!.fix!.edits;
     expect(source.slice(0, edit!.start) + edit!.text + source.slice(edit!.end)).toContain('return todo.note().length;');
     // `avatar(size: Int!)` needs a value the compiler cannot pick.
-    expect(avatar).toMatchObject({ code: 'NOGQL1002', recipe: 'pass-arguments' });
+    expect(avatar).toMatchObject({ code: 'TACTIQL1002', recipe: 'pass-arguments' });
     expect(avatar!.message).toContain('avatar({ size: <Int!> })');
     expect(avatar!.help).toContain('user.avatar({ size: 64 })');
     expect(avatar!.fix).toBeUndefined();
@@ -50,7 +50,7 @@ describe('diagnostics', () => {
 
   it('point at the other place involved', () => {
     const diagnostics = compiler.transform(file('argErrors.tsx'))!.diagnostics;
-    const conflict = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL2005')!;
+    const conflict = diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL2005')!;
     expect(conflict.related).toEqual([
       expect.objectContaining({ line: 18, column: 34, message: 'first site of ArgItem, with comments: 1' }),
     ]);
@@ -76,7 +76,7 @@ describe('diagnostics', () => {
         +   return viewer && <><Chip user={viewer} size={24} /><Chip user={viewer} size={96} /></>;
         + }"
     `);
-    const missing = diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1011')!;
+    const missing = diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1011')!;
     expect(missing.related![0]).toMatchObject({ file: file('ArgProps.tsx'), message: 'ArgProps_todo is defined here' });
   });
 
@@ -84,7 +84,7 @@ describe('diagnostics', () => {
     const [diagnostic] = compiler.transform(file('errors.ts'))!.diagnostics;
     const text = formatDiagnostic(diagnostic!, { cwd: root, color: false });
     expect(text.split('\n').slice(0, 4).join('\n')).toMatchInlineSnapshot(`
-      "src/errors.ts:7:10 - error NOGQL1001: Cannot tell where "todo" comes from: the code of "loadTodo" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
+      "src/errors.ts:7:10 - error TACTIQL1001: Cannot tell where "todo" comes from: the code of "loadTodo" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
         |
       7 |   return todo.text;
         |          ^^^^"
@@ -104,7 +104,7 @@ describe('one mistake, one diagnostic', () => {
 
   it('says a call in an argument is not moved to the query start, without an invalid document after it', () => {
     const diagnostics = compiler.transform(file('cascade/numberArgument.tsx'))!.diagnostics;
-    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1004']);
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1004']);
     const [diagnostic] = diagnostics;
     expect(diagnostic!.message).toBe(
       '"String(Number(id))" must be known when startQuery() runs, but it calls String(), and calls are not moved to where the query ' +
@@ -112,13 +112,13 @@ describe('one mistake, one diagnostic', () => {
     );
     expect(diagnostic!.message).not.toContain('`let`');
     expect(diagnostic!.help).toContain('+ const idValue = String(Number(id));\n  + const query = startQuery();');
-    expect(compiler.check([file('cascade/numberArgument.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1004']);
+    expect(compiler.check([file('cascade/numberArgument.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1004']);
   });
 
   it('reports data lost once, however often it is read, with the other reads as related', () => {
     // A value from useState read four times, through a nested object and a callback of map().
     const diagnostics = compiler.transform(file('cascade/context.tsx'))!.diagnostics;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['15:12 NOGQL1001']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['15:12 TACTIQL1001']);
     const [diagnostic] = diagnostics;
     expect(diagnostic!.message).toContain('"todo" keeps a Todo across renders (useState)');
     expect(diagnostic!.message).toContain('It is read or set in 5 other places (listed as related), which this fixes too.');
@@ -135,9 +135,9 @@ describe('one mistake, one diagnostic', () => {
     const diagnostics = compiler.transform(file('cascade/objectArgument.tsx'))!.diagnostics;
     // `query.todos(args)` read through map() and through destructuring, and `user?.avatar.length`.
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '5:29 NOGQL1003',
-      '11:31 NOGQL1003',
-      '18:10 NOGQL1002',
+      '5:29 TACTIQL1003',
+      '11:31 TACTIQL1003',
+      '18:10 TACTIQL1002',
     ]);
   });
 });
@@ -155,11 +155,11 @@ describe.each(['typescript', 'tsrs'] as const)('one mistake, one diagnostic, at 
   afterAll(() => compiler.close());
 
   const mistakes: [string, string][] = [
-    ['OpaqueCall', 'NOGQL1001'], ['UnknownCallbackSource', 'NOGQL1001'], ['NullableMethodPlain', 'NOGQL1002'], ['RequiredMethodPlain', 'NOGQL1002'],
-    ['SpreadArguments', 'NOGQL1003'], ['NonliteralArguments', 'NOGQL1003'], ['CallArgument', 'NOGQL1004'], ['ChangedArgument', 'NOGQL1004'],
-    ['ReadInExecutor', 'NOGQL1010'], ['SpreadExecutor', 'NOGQL1032'], ['DynamicKey', 'NOGQL1013'], ['RefetchPart', 'NOGQL1066'],
-    ['ErrorsWithoutPartial', 'NOGQL1100'], ['PageNoRead', 'NOGQL1064'], ['AsyncPage', 'NOGQL1063'], ['PassingPage', 'NOGQL1062'],
-    ['SubscriptionReducer', 'NOGQL1031'], ['DetachedFetch', 'NOGQL1120'], ['NonlocalDefinition', 'NOGQL1092'], ['InlineDefinition', 'NOGQL1090'],
+    ['OpaqueCall', 'TACTIQL1001'], ['UnknownCallbackSource', 'TACTIQL1001'], ['NullableMethodPlain', 'TACTIQL1002'], ['RequiredMethodPlain', 'TACTIQL1002'],
+    ['SpreadArguments', 'TACTIQL1003'], ['NonliteralArguments', 'TACTIQL1003'], ['CallArgument', 'TACTIQL1004'], ['ChangedArgument', 'TACTIQL1004'],
+    ['ReadInExecutor', 'TACTIQL1010'], ['SpreadExecutor', 'TACTIQL1032'], ['DynamicKey', 'TACTIQL1013'], ['RefetchPart', 'TACTIQL1066'],
+    ['ErrorsWithoutPartial', 'TACTIQL1100'], ['PageNoRead', 'TACTIQL1064'], ['AsyncPage', 'TACTIQL1063'], ['PassingPage', 'TACTIQL1062'],
+    ['SubscriptionReducer', 'TACTIQL1031'], ['DetachedFetch', 'TACTIQL1120'], ['NonlocalDefinition', 'TACTIQL1092'], ['InlineDefinition', 'TACTIQL1090'],
   ];
 
   it.each(mistakes)('%s: %s', (name, code) => {
@@ -194,24 +194,24 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
   afterAll(() => compiler.close());
 
   const options: [string, string, string][] = [
-    ['01', 'NOGQL1070', 'object }'], // optimistic in a variable
-    ['02', 'NOGQL1070', '...object'], // a spread in the optimistic value
-    ['03', 'NOGQL1071', '{ done: true }'], // no key fields
-    ['04', 'NOGQL1070', 'object }'], // an object in a variable under a payload without keys
-    ['05', 'NOGQL1072', '{ id, done: true }'], // an interface without __typename
-    ['06', 'NOGQL1072', 'String(typename),'], // __typename typed string (a union of literals, `subject.__typename`, is taken)
-    ['07', 'NOGQL1073', 'comments: []'], // a field with arguments that returns objects with key fields
-    ['08', 'NOGQL1075', "bogus: 'x'"], // a field the type does not have
-    ['09', 'NOGQL1074', '{ id, done: true }'], // a list result
-    ['10', 'NOGQL1125', '{ id }'], // a scalar result without the type
-    ['11', 'NOGQL1126', 'keyless'], // remove of a type without keys
-    ['13', 'NOGQL1070', 'props.removal'], // remove in an options variable
-    ['14', 'NOGQL1070', '...props.removal'], // remove in a spread
-    ['16', 'NOGQL1127', 'todos.slice()'], // a list made in the code
-    ['17', 'NOGQL1128', 'Math.random()'], // a call in the arguments of into
-    ['18', 'NOGQL1129', 'bogus: 1'], // a nested field the type does not have
-    ['19', 'NOGQL1070', 'props.unknown'], // options of type any
-    ['20', 'NOGQL1129', '{ id }'], // a union item without __typename
+    ['01', 'TACTIQL1070', 'object }'], // optimistic in a variable
+    ['02', 'TACTIQL1070', '...object'], // a spread in the optimistic value
+    ['03', 'TACTIQL1071', '{ done: true }'], // no key fields
+    ['04', 'TACTIQL1070', 'object }'], // an object in a variable under a payload without keys
+    ['05', 'TACTIQL1072', '{ id, done: true }'], // an interface without __typename
+    ['06', 'TACTIQL1072', 'String(typename),'], // __typename typed string (a union of literals, `subject.__typename`, is taken)
+    ['07', 'TACTIQL1073', 'comments: []'], // a field with arguments that returns objects with key fields
+    ['08', 'TACTIQL1075', "bogus: 'x'"], // a field the type does not have
+    ['09', 'TACTIQL1074', '{ id, done: true }'], // a list result
+    ['10', 'TACTIQL1125', '{ id }'], // a scalar result without the type
+    ['11', 'TACTIQL1126', 'keyless'], // remove of a type without keys
+    ['13', 'TACTIQL1070', 'props.removal'], // remove in an options variable
+    ['14', 'TACTIQL1070', '...props.removal'], // remove in a spread
+    ['16', 'TACTIQL1127', 'todos.slice()'], // a list made in the code
+    ['17', 'TACTIQL1128', 'Math.random()'], // a call in the arguments of into
+    ['18', 'TACTIQL1129', 'bogus: 1'], // a nested field the type does not have
+    ['19', 'TACTIQL1070', 'props.unknown'], // options of type any
+    ['20', 'TACTIQL1129', '{ id }'], // a union item without __typename
   ];
 
   it.each(options)('Diagnostic%s: %s', (name, code, text) => {
@@ -230,12 +230,12 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     const { diagnostics } = values.check([join(small, 'src', 'calls/CallErrors.tsx')]);
     values.close();
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.title}: ${diagnostic.help!.split('\n')[0]}`)).toEqual([
-      '7:35 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
-      '8:35 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
-      '9:63 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the arguments object, then one options object:',
-      '10:31 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the options second, after the arguments:',
-      '11:43 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
-      '12:48 NOGQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+      '7:35 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
+      '8:35 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass only the options to a mutation without arguments:',
+      '9:63 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the arguments object, then one options object:',
+      '10:31 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the options second, after the arguments:',
+      '11:43 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+      '12:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
     ]);
     expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
     expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
@@ -260,7 +260,7 @@ describe('an invalid document', () => {
   it('is reported at the read it comes from, not as a compiler bug, when its fields can be traced', async () => {
     // A field two members of a union return with different types: GraphQL rejects
     // selecting it under one name, which the compiler does not alias around yet.
-    const project = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-invalid-')));
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-invalid-')));
     try {
       const schema = readFileSync(join(root, 'schema.graphql'), 'utf8')
         .replace('  viewer: User\n', '  viewer: User\n  attachments: [Attachment!]!\n')
@@ -274,7 +274,7 @@ describe('an invalid document', () => {
       try {
         const [diagnostic, ...rest] = compiler.check().diagnostics;
         expect(rest).toEqual([]);
-        expect(`${diagnostic!.line}:${diagnostic!.column} ${diagnostic!.code}`).toBe('4:55 NOGQL2003');
+        expect(`${diagnostic!.line}:${diagnostic!.column} ${diagnostic!.code}`).toBe('4:55 TACTIQL2003');
         expect(diagnostic!.message).toBe(
           'The query built for sizes_SizesQuery is not valid: Fields "size" conflict because they return conflicting types "String" and "Int!". ' +
             'It comes from "attachment.size" here, which the compiler builds this part of the query from.',
@@ -313,7 +313,7 @@ const inlineFields = (document: string, field: string) => {
 describe.each(['typescript', 'tsrs'] as const)('abstract payloads on %s', (backend) => {
   let project: string;
   beforeAll(() => {
-    project = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-abstract-')));
+    project = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-abstract-')));
     cpSync(root, project, { recursive: true });
     const schema = readFileSync(join(project, 'schema.graphql'), 'utf8') +
       '\nextend type Mutation { saveAbstract(id: ID!): AbstractPayload! }\n' +
@@ -347,7 +347,7 @@ export function Shared({ id }: { id: string }) {
     const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend, mutationResults, graphcache }));
     try {
       const { diagnostics, operations } = compiler.check();
-      expect(diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2003')).toEqual([]);
+      expect(diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2003')).toEqual([]);
       expect(operations.filter((operation) => operation.kind === 'mutation').length).toBeGreaterThan(20);
       const payload = operations.find((operation) => operation.name === 'abstractPayload_Payload_saveAbstractMutation')!.document;
       // The union's members have no key fields in common: each is selected with its own.

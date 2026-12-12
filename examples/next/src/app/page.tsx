@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../api';
 import { QueryBoundary } from '../graphql';
 import { allTodos, inbox } from '../queries';

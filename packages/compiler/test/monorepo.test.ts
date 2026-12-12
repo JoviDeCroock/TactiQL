@@ -1,7 +1,7 @@
 /**
  * Monorepos: a package shared as source is part of the app's program and is followed like the app's own
  * files, outside the config's root too; a package built to dist/ gives the compiler its types only, so a
- * component of it given schema data is NOGQL1007, which says so and names the two ways out; and a built
+ * component of it given schema data is TACTIQL1007, which says so and names the two ways out; and a built
  * package whose props list the fields they read compiles, selecting those fields.
  */
 import { rmSync } from 'node:fs';
@@ -46,7 +46,7 @@ describe('a monorepo', () => {
   it('says a component of a built package is not in the program, and how to consume it as source or declare what it reads', async () => {
     const { root, diagnostics } = await compile(true);
     const built = diagnostics.filter((diagnostic) => diagnostic.file === join(root, 'apps', 'web', 'src', 'Built.tsx'));
-    expect(built.map((diagnostic) => [diagnostic.code, diagnostic.recipe])).toEqual([['NOGQL1007', 'consume-as-source']]);
+    expect(built.map((diagnostic) => [diagnostic.code, diagnostic.recipe])).toEqual([['TACTIQL1007', 'consume-as-source']]);
     expect(built[0]!.message).toBe(
       'Cannot see what reads the Todo data passed as "todo": "BuiltCard" comes from the package @acme/ui-built as built code (BuiltCard.d.ts): ' +
         'its code is not in the program, only its types, so the compiler cannot see what it reads. Consume the package as source: point its ' +

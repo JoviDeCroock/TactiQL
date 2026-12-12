@@ -1,5 +1,5 @@
 {
-  "name": "@nogql/compiler",
+  "name": "@tactiql/compiler",
   "version": "0.0.0",
   "description": "Type-checker driven GraphQL selection compiler",
   "keywords": [

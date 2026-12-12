@@ -3,15 +3,15 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TOPIC_NAMES } from '@nogql/compiler';
+import { TOPIC_NAMES } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..', '..');
-const bin = join(here, '..', 'bin', 'nogql.js');
+const bin = join(here, '..', 'bin', 'tactiql.js');
 const example = join(repo, 'examples', 'todos');
-const scratch = join(example, '.nogql');
+const scratch = join(example, '.tactiql');
 mkdirSync(scratch, { recursive: true });
 const dirs: string[] = [];
 
@@ -63,7 +63,7 @@ function snippetSchema(): string {
 interface Snippets {
   files: Map<string, string>;
   documents: string[];
-  /** Blocks marked `error NOGQL…`: their files, and the code they must produce. */
+  /** Blocks marked `error TACTIQL…`: their files, and the code they must produce. */
   errors: { files: Map<string, string>; code: string }[];
 }
 
@@ -86,7 +86,7 @@ function readFiles(body: string, files: Map<string, string>, where: string): voi
     } else {
       throw new Error(
         `${where}: a ts/tsx block starts with the file it shows ("// src/TodoList.tsx"), or is marked as partial ` +
-          '(```tsx fragment) or as an error (```tsx error NOGQL1001) in its info string.',
+          '(```tsx fragment) or as an error (```tsx error TACTIQL1001) in its info string.',
       );
     }
   }
@@ -112,7 +112,7 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
     const where = `${heading ?? 'the introduction'}, block starting "${body!.split('\n')[0]}"`;
     if (kind === 'fragment') continue;
     if (kind === 'error') {
-      if (!/^NOGQL\d{4}$/.test(code ?? '')) throw new Error(`${where}: name the code: \`\`\`tsx error NOGQL1001`);
+      if (!/^TACTIQL\d{4}$/.test(code ?? '')) throw new Error(`${where}: name the code: \`\`\`tsx error TACTIQL1001`);
       const own = new Map<string, string>();
       readFiles(body!, own, where);
       errors.push({ files: own, code: code! });
@@ -150,7 +150,7 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
   const serverComponents = options.serverComponents ? { serverComponents: true } : {};
   // Samples of <Later>: the example's server answers @defer, its SDL does not declare it.
   const later = [...files.values()].some((text) => text.includes('<Later')) ? { later: 'defer' } : {};
-  writeFileSync(join(dir, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later }));
+  writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later }));
   // Next.js and the libraries are not installed next to the example: the types of what the samples import from them.
   mkdirSync(join(dir, 'root'), { recursive: true });
   writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);
@@ -298,7 +298,7 @@ function expectCompiles(markdown: string, heading: string | undefined, options: 
       const named = definitions(document);
       expect(named.size, `a graphql block in ${heading ?? 'the introduction'} names its operations`).toBeGreaterThan(0);
       for (const [name, text] of named) {
-        expect(printed.get(name), `${name} as nogql print prints it`).toBe(text);
+        expect(printed.get(name), `${name} as tactiql print prints it`).toBe(text);
       }
     }
   }
@@ -321,11 +321,11 @@ describe('documented patterns compile and print the documents shown', { timeout:
   it('compiles every section of the agent guide that shows code', () => {
     expect(guideSections).toContain('## Patterns');
   });
-  it.each(guideSections.map((heading) => [heading ?? 'the introduction', heading]))('nogql agents: %s', (_, heading) => {
+  it.each(guideSections.map((heading) => [heading ?? 'the introduction', heading]))('tactiql agents: %s', (_, heading) => {
     expectCompiles(guide, heading);
   });
 
-  // Each topic of `nogql agents <topic>`; a section of a server-components page compiles with serverComponents.
+  // Each topic of `tactiql agents <topic>`; a section of a server-components page compiles with serverComponents.
   const topics = TOPIC_NAMES.flatMap((topic) => {
     const text = readFileSync(join(here, '..', 'topics', `${topic}.md`), 'utf8');
     return headings(text).filter((heading) => showsCode(text, heading)).map((heading) => ({ topic, text, heading }));
@@ -333,7 +333,7 @@ describe('documented patterns compile and print the documents shown', { timeout:
   it('compiles a section of every topic', () => {
     expect(new Set(topics.map(({ topic }) => topic))).toEqual(new Set(TOPIC_NAMES));
   });
-  it.each(topics.map(({ topic, text, heading }) => [`${topic}: ${heading ?? 'the introduction'}`, text, heading]))('nogql agents %s', (_, text, heading) => {
+  it.each(topics.map(({ topic, text, heading }) => [`${topic}: ${heading ?? 'the introduction'}`, text, heading]))('tactiql agents %s', (_, text, heading) => {
     expectCompiles(text, heading, { serverComponents: forServer(snippets(text, heading).files) });
   });
 
@@ -396,8 +396,8 @@ describe('documented patterns compile and print the documents shown', { timeout:
   it('an error sample must fail with the code it names', () => {
     const markdown = (code: string) =>
       `\n## Errors\n\n\`\`\`ts error ${code}\n// src/Title.ts\nimport { startQuery } from './graphql';\nexport function Title() {\n  return startQuery().search;\n}\n\`\`\`\n`;
-    expectCompiles(markdown('NOGQL1002'), '## Errors');
-    expect(() => expectCompiles(markdown('NOGQL1001'), '## Errors')).toThrow('the error sample for NOGQL1001');
+    expectCompiles(markdown('TACTIQL1002'), '## Errors');
+    expect(() => expectCompiles(markdown('TACTIQL1001'), '## Errors')).toThrow('the error sample for TACTIQL1001');
   });
 
   it('a document that differs from what print prints fails', () => {

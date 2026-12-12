@@ -1,7 +1,7 @@
 import { startMutation, startQuery } from './graphql';
 
 // A page that shows the count and pages by the edges' cursors beside the rows: the row changes both, which the
-// client cannot write, so the list is asked again whatever refetch says (NOGQL1363 where it says false).
+// client cannot write, so the list is asked again whatever refetch says (TACTIQL1363 where it says false).
 export function LabelsCounted() {
   const query = startQuery();
   const mutation = startMutation();

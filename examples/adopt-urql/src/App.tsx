@@ -5,8 +5,8 @@ import { BookList } from './BookList';
 import { QueryRoot } from './QueryRoot';
 
 /**
- * Two screens on urql's useQuery and one on NoGQL, under the app's one Provider. `details`
- * is the screen that moved: BookDetails (NoGQL) by default; the test passes the urql version
+ * Two screens on urql's useQuery and one on TactiQL, under the app's one Provider. `details`
+ * is the screen that moved: BookDetails (TactiQL) by default; the test passes the urql version
  * it replaced (`before/BookDetails.tsx`) to show both behave the same.
  */
 export function App({ details: Details = BookDetails }: { details?: ComponentType<{ id: string }> }) {

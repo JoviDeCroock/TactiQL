@@ -1,6 +1,6 @@
 import type { Node, SearchResult, Todo } from '../graphql';
 
-// What `nogql print --fixture` prints for these must render them (fixtures.test.ts).
+// What `tactiql print --fixture` prints for these must render them (fixtures.test.ts).
 
 function Leaf(item: Todo) {
   return item.text;

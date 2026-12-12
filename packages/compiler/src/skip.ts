@@ -102,7 +102,7 @@ export function guardVariables(document: string): string[] {
 }
 
 /**
- * The condition under which a query is not sent, in source terms, for `nogql print`:
+ * The condition under which a query is not sent, in source terms, for `tactiql print`:
  * `!signedIn`, `!a || !b`. `expressions` are the variables' source expressions.
  */
 export function skipCondition(info: SkipInfo, expressions: ReadonlyMap<string, string>): string {

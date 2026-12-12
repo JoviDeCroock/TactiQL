@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// A row that asks its object again, rendered for every item of a list: noted (NOGQL1349) through map, flatMap, Array.from (QA13).
+// A row that asks its object again, rendered for every item of a list: noted (TACTIQL1349) through map, flatMap, Array.from (QA13).
 function Row({ todo }: { todo: Todo }) {
   return <b>{startQuery(todo).text}</b>;
 }

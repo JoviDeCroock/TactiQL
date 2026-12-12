@@ -1,5 +1,5 @@
 /**
- * `nogql diff [--base <ref>]`: what a change costs on the network, against the base branch.
+ * `tactiql diff [--base <ref>]`: what a change costs on the network, against the base branch.
  * The base's operations are its committed snapshot, read with `git show` (no second
  * checkout, no install); the working tree's are compiled. Without a snapshot at the base it
  * says so and how to get one, and compares nothing.
@@ -17,7 +17,7 @@ import {
   snapshotOf,
   type Compiler,
   type DiffBase,
-} from '@nogql/compiler';
+} from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import type { Context } from './index.ts';
 
@@ -41,7 +41,7 @@ function defaultRef(cwd: string): string | undefined {
 
 /** The commit to compare with: where this branch left `ref` (its merge base), or `ref` itself when they share none. */
 export function resolveBase(cwd: string, ref: string | undefined): DiffBase {
-  if (git(cwd, 'rev-parse', '--show-toplevel') === undefined) throw new UsageError(`${cwd} is not in a git repository: nogql diff reads the base's snapshot with git show.`);
+  if (git(cwd, 'rev-parse', '--show-toplevel') === undefined) throw new UsageError(`${cwd} is not in a git repository: tactiql diff reads the base's snapshot with git show.`);
   const name = ref ?? defaultRef(cwd);
   if (!name) throw new UsageError('No base branch found (origin/HEAD, origin/main, origin/master, main, master): name one with --base <ref>.');
   const commit = git(cwd, 'rev-parse', '--verify', '--quiet', `${name}^{commit}`)?.trim();
@@ -52,7 +52,7 @@ export function resolveBase(cwd: string, ref: string | undefined): DiffBase {
 
 export function diffCommand(context: Context, compiler: Compiler, options: DiffOptions): number {
   const config = compiler.config;
-  if (!config.snapshot) throw new UsageError('The config turns the operations snapshot off (snapshot: false): nogql diff compares snapshots.');
+  if (!config.snapshot) throw new UsageError('The config turns the operations snapshot off (snapshot: false): tactiql diff compares snapshots.');
   const kinds = options.failOn ? options.failOn.split(',').map((kind) => kind.trim()).filter(Boolean) : [];
   const unknown = kinds.filter((kind) => !(CHANGE_KINDS as readonly string[]).includes(kind));
   if (unknown.length) throw new UsageError(`--fail-on: unknown kind ${unknown.join(', ')}. Kinds: ${CHANGE_KINDS.join(', ')}.`);
@@ -65,9 +65,9 @@ export function diffCommand(context: Context, compiler: Compiler, options: DiffO
   const at = `${base.ref}${base.mergeBase ? ` (merge base ${base.commit.slice(0, 9)})` : ` (${base.commit.slice(0, 9)})`}`;
   if (text === undefined) {
     const note = `The base, ${at}, has no ${path}: there is nothing to compare with. ` +
-      `Run "nogql codegen --snapshot", commit ${path} and merge it into ${base.ref}; from then on nogql diff says what each change costs.`;
+      `Run "tactiql codegen --snapshot", commit ${path} and merge it into ${base.ref}; from then on tactiql diff says what each change costs.`;
     if (context.json) context.emit({ ok: true, diagnostics: [], base: { ...base, snapshot: null }, operations: [], note });
-    else if (options.markdown) console.log(`**nogql diff**: ${note}`);
+    else if (options.markdown) console.log(`**tactiql diff**: ${note}`);
     else console.log(note);
     return 0;
   }
@@ -75,7 +75,7 @@ export function diffCommand(context: Context, compiler: Compiler, options: DiffO
   const result = compiler.check();
   if (!context.report(result.diagnostics)) {
     if (context.json) context.emit({ ok: false, diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)) });
-    else context.log('nogql diff compares the operations of a project that compiles: fix the errors first.');
+    else context.log('tactiql diff compares the operations of a project that compiles: fix the errors first.');
     return 1;
   }
   // A renamed operation: the project's other files of its file's base name; those new since the base where any is.

@@ -5,32 +5,32 @@
  */
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { SNAPSHOT_FILE, type BackendName } from '@nogql/compiler';
+import { SNAPSHOT_FILE, type BackendName } from '@tactiql/compiler';
 import { createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogql from '../src/index.ts';
+import tactiql from '../src/index.ts';
 import { errorText, makeProject, play, replace, scenarios, scratch, sources, type Live, type Served } from './served.ts';
 import { viteWatch, watched } from './watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /**
- * `NOGQL_SERVED_ORDER`, a hunt for orders of events the server must handle: its watcher sees
+ * `TACTIQL_SERVED_ORDER`, a hunt for orders of events the server must handle: its watcher sees
  * no file of the project, and after each step the test reports the files the step changed
  * itself. `reverse`: in the reverse of their order by name. `late`: each step's files, then
  * the previous step's again (a late event of a file reported before). Unset: the watcher
  * reports them as they come.
  */
-const order = process.env.NOGQL_SERVED_ORDER as 'reverse' | 'late' | undefined;
+const order = process.env.TACTIQL_SERVED_ORDER as 'reverse' | 'late' | undefined;
 
-/** A dev server on a project, and what nogql last compiled each module to. */
+/** A dev server on a project, and what tactiql last compiled each module to. */
 async function devServer(root: string): Promise<Live> {
   const compiled = new Map<string, string>();
   /** Files its watcher does not see (`Live.hide`). */
   const hidden = new Set<string>();
   const ignored = (path: string) => hidden.has(path) || (!!order && (path === root || path.startsWith(`${root}/`)));
-  const plugin = nogql();
+  const plugin = tactiql();
   const server = await createServer({
     root,
     configFile: false,
@@ -76,8 +76,8 @@ async function devServer(root: string): Promise<Live> {
           const text = compiled.get(file);
           if (text !== undefined) served.set(file, text);
         } catch (error) {
-          // A nogql error, or a later plugin's (an import that does not resolve yet): then
-          // what nogql compiled is what would be served once it does.
+          // A tactiql error, or a later plugin's (an import that does not resolve yet): then
+          // what tactiql compiled is what would be served once it does.
           const text = errorText(error);
           served.set(file, text.startsWith('ERROR') ? text : compiled.get(file) ?? text);
         }
@@ -98,7 +98,7 @@ async function devServer(root: string): Promise<Live> {
       for (const file of files) hidden.add(file);
     },
     // An edit before the watcher has the file is never reported (see `watched`). The generated
-    // testing module is nogql's own, which no step edits.
+    // testing module is tactiql's own, which no step edits.
     async ready() {
       if (order) return;
       expect(await watched(server.watcher, sources(root).filter((file) => file !== 'src/graphql.testing.ts').map((file) => join(root, file)).filter((file) => !hidden.has(file)))).toBe(true);
@@ -134,7 +134,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the Vite dev server ser
     async (_, scenario) => {
       const root = makeProject(join(`vite-${backend}`, scenario.name.replace(/\W+/g, '-')), backend);
       // The dev server keeps the operations snapshot current: each step compares it too.
-      replace(root, 'nogql.config.ts', '  persisted:', '  snapshot: true,\n  persisted:');
+      replace(root, 'tactiql.config.ts', '  persisted:', '  snapshot: true,\n  persisted:');
       const live = await devServer(root);
       try {
         expect(await play(scenario, root, live, { serve: true, production: false })).toEqual([]);

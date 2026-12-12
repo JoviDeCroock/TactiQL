@@ -1,4 +1,4 @@
-**nogql diff against origin/main (merge base 012345678)**: 1 operation changed.
+**tactiql diff against origin/main (merge base 012345678)**: 1 operation changed.
 
 <details>
 <summary><code>ListQuery</code>: ~ todos(limit: 50) → todos(limit: 20)</summary>

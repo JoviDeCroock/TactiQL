@@ -1,4 +1,4 @@
-nogql diff against origin/main (merge base 012345678): 1 operation changed.
+tactiql diff against origin/main (merge base 012345678): 1 operation changed.
 
 Add_addTodoMutation (mutation)   src/Add.tsx:5
   ~ ListQuery is not asked again after it now: refetch: false (was asked again: list of Todo)

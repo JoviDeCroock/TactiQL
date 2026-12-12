@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { stripsDocuments, type Compiler, type Diagnostic, type LinkedOperation } from '@nogql/compiler';
+import { stripsDocuments, type Compiler, type Diagnostic, type LinkedOperation } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import type { Context } from './index.ts';
 
@@ -30,10 +30,10 @@ interface Output {
 }
 
 /** Compiled TypeScript reads response keys its types do not name: type-check the sources, not this. */
-const NO_CHECK = '// @ts-nocheck: compiled by nogql; type-check the sources instead\n';
+const NO_CHECK = '// @ts-nocheck: compiled by tactiql; type-check the sources instead\n';
 
 /**
- * `nogql transform`: compiles modules the way the bundler plugins do, for build systems
+ * `tactiql transform`: compiles modules the way the bundler plugins do, for build systems
  * without a plugin API. Writes nothing when a module has errors.
  */
 export function transform(context: Context, compiler: Compiler, args: readonly string[], options: TransformOptions): number {

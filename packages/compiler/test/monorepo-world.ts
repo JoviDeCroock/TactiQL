@@ -1,5 +1,5 @@
 /**
- * A monorepo the size of a test: an app (apps/web, with the nogql config) whose generated module is
+ * A monorepo the size of a test: an app (apps/web, with the tactiql config) whose generated module is
  * in a shared package (packages/graphql), and three UI packages it reaches through tsconfig `paths`:
  * packages/ui as source, packages/ui-built built to dist/ (a .d.ts whose props are a schema type), and
  * packages/ui-typed built too, with props that list the fields they read. No dependency: JSX is the
@@ -48,17 +48,17 @@ const FILES: Record<string, string> = {
     },
     include: ['src'],
   }, null, 2),
-  'apps/web/nogql.config.json': JSON.stringify({ schema: '../../packages/graphql/schema.graphql', output: '../../packages/graphql/src/graphql.ts', backend: 'typescript' }),
+  'apps/web/tactiql.config.json': JSON.stringify({ schema: '../../packages/graphql/schema.graphql', output: '../../packages/graphql/src/graphql.ts', backend: 'typescript' }),
   'apps/web/src/Shared.tsx': "import { startQuery } from '@acme/graphql';\nimport { TodoCard } from '@acme/ui';\n\nexport function Shared() {\n  return startQuery().todos({ limit: 3 }).map((todo) => <TodoCard todo={todo} />);\n}\n",
   'apps/web/src/Typed.tsx': "import { startQuery } from '@acme/graphql';\nimport { TypedCard } from '@acme/ui-typed';\n\nexport function Typed() {\n  return startQuery().todos({ limit: 4 }).map((todo) => <TypedCard todo={todo} />);\n}\n",
 };
 
-/** The prebuilt package's component, given schema data: NOGQL1007. Written by `monorepo({ built: true })`. */
+/** The prebuilt package's component, given schema data: TACTIQL1007. Written by `monorepo({ built: true })`. */
 export const BUILT = "import { startQuery } from '@acme/graphql';\nimport { BuiltCard } from '@acme/ui-built';\n\nexport function Built() {\n  return startQuery().todos({ limit: 5 }).map((todo) => <BuiltCard todo={todo} />);\n}\n";
 
 /** Writes the monorepo in a new directory; returns it. The app is `apps/web`. */
 export function monorepo(options: { built?: boolean } = {}): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-monorepo-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-monorepo-')));
   const files = { ...FILES, ...(options.built ? { 'apps/web/src/Built.tsx': BUILT } : {}) };
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, file)), { recursive: true });

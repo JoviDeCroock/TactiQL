@@ -2,13 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import nogql from '@nogql/vite-plugin';
+import tactiql from '@tactiql/vite-plugin';
 import react from '@vitejs/plugin-react';
 import { build } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const outRoot = join(root, 'node_modules', '.nogql-e2e');
+const outRoot = join(root, 'node_modules', '.tactiql-e2e');
 
 interface Request {
   query?: string;
@@ -42,7 +42,7 @@ async function buildApp(name: string, stripDocuments: boolean, mode: Mode): Prom
     logLevel: 'silent',
     plugins: [
       // Development builds check hoisted arguments at their reads, as `serve` does.
-      nogql({ config: { schema: 'schema.graphql', persisted: { stripDocuments, manifest: manifestFile } }, verify: mode === 'development' }),
+      tactiql({ config: { schema: 'schema.graphql', persisted: { stripDocuments, manifest: manifestFile } }, verify: mode === 'development' }),
       react(),
     ],
     build: {
@@ -144,7 +144,7 @@ describe('example app, compiled by the vite plugin', () => {
     const todoList = requests.find((request) => request.query?.includes('query TodoListQuery'))!;
     expect(todoList.variables).toEqual({ limit: 3, showComments: false });
     expect(todoList.query).toContain('fragment TodoItem_todo on Todo');
-    // Every operation of the project, as nogql persist writes it: TodoPage's comments query
+    // Every operation of the project, as tactiql persist writes it: TodoPage's comments query
     // too, though no entry of this build renders it (its header runs details' todoDetails).
     expect(Object.values(documents.manifest).map((document) => /^\w+ \w+/.exec(document)![0]).sort()).toEqual([
       'mutation AllTodos_deleteTodoMutation',

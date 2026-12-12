@@ -1,7 +1,7 @@
 {
-  "name": "@nogql/vite-plugin",
+  "name": "@tactiql/vite-plugin",
   "version": "0.0.0",
-  "description": "Vite plugin that compiles nogql selections into GraphQL operations",
+  "description": "Vite plugin that compiles tactiql selections into GraphQL operations",
   "keywords": [
     "graphql",
     "urql",
@@ -36,13 +36,13 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@nogql/compiler": "workspace:*"
+    "@tactiql/compiler": "workspace:*"
   },
   "peerDependencies": {
     "vite": ">=6"
   },
   "devDependencies": {
-    "@nogql/runtime": "workspace:*",
+    "@tactiql/runtime": "workspace:*",
     "@urql/core": "^6.0.4",
     "graphql": "^17.1.0",
     "vite": "^8.4.1"

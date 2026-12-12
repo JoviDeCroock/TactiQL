@@ -1,10 +1,10 @@
 /**
- * Every command the docs and the CLI print runs the project's own `nogql` (and `tsc`) in a form that
- * never downloads a package. The unscoped npm names `nogql` and `tsc` belong to unrelated packages: plain
- * `npx nogql`, where @nogql/cli is not installed (another folder, before the install, a CI job that
+ * Every command the docs and the CLI print runs the project's own `tactiql` (and `tsc`) in a form that
+ * never downloads a package. The unscoped npm names `tactiql` and `tsc` belong to unrelated packages: plain
+ * `npx tactiql`, where @tactiql/cli is not installed (another folder, before the install, a CI job that
  * skipped it), fetches that package and runs it. `npx --no --` and `npm exec --no --` refuse, as
  * `pnpm exec`, `yarn` and `bunx --no-install` do; a `dlx` always downloads. A sentence that warns against
- * the plain form ("Never plain `npx nogql`") is not a command.
+ * the plain form ("Never plain `npx tactiql`") is not a command.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -21,9 +21,9 @@ function files(directory: string, extensions: RegExp): string[] {
   });
 }
 
-const RUNNER = /\b(npx|npm exec|bunx|pnpm dlx|yarn dlx)((?:\s+-[\w-]*)*)\s+(nogql|tsc)\b/g;
+const RUNNER = /\b(npx|npm exec|bunx|pnpm dlx|yarn dlx)((?:\s+-[\w-]*)*)\s+(tactiql|tsc)\b/g;
 
-/** The commands in a text that may download nogql or tsc, with where they start. */
+/** The commands in a text that may download tactiql or tsc, with where they start. */
 function found(text: string): { command: string; index: number }[] {
   return [...text.matchAll(RUNNER)].flatMap((match) => {
     const [command, runner, flags] = match as unknown as [string, string, string];
@@ -33,7 +33,7 @@ function found(text: string): { command: string; index: number }[] {
   });
 }
 
-/** `file:line: command` for each command of a file that may download nogql or tsc. */
+/** `file:line: command` for each command of a file that may download tactiql or tsc. */
 function downloads(file: string): string[] {
   const text = readFileSync(join(repo, file), 'utf8');
   return found(text).map(({ command, index }) => `${file}:${text.slice(0, index).split('\n').length}: ${command}`);
@@ -57,16 +57,16 @@ const OUTPUT = [...files('packages/cli/src', /\.ts$/), 'packages/compiler/src/di
  * passes (the count only has to stay at or under today's); a new plain command fails.
  */
 const SKILLS_TODAY: Record<string, number> = {
-  'skills/nogql-diagnose/SKILL.md': 5,
-  'skills/nogql-mutation/SKILL.md': 3,
-  'skills/nogql-pagination/SKILL.md': 1,
-  'skills/nogql-query/SKILL.md': 5,
-  'skills/nogql-server/SKILL.md': 2,
-  'skills/nogql-setup/SKILL.md': 4,
-  'skills/nogql-test/SKILL.md': 2,
+  'skills/tactiql-diagnose/SKILL.md': 5,
+  'skills/tactiql-mutation/SKILL.md': 3,
+  'skills/tactiql-pagination/SKILL.md': 1,
+  'skills/tactiql-query/SKILL.md': 5,
+  'skills/tactiql-server/SKILL.md': 2,
+  'skills/tactiql-setup/SKILL.md': 4,
+  'skills/tactiql-test/SKILL.md': 2,
 };
 
-describe('commands that run nogql or tsc', () => {
+describe('commands that run tactiql or tsc', () => {
   it('in the docs, the agents guide and the READMEs never download a package', () => {
     expect(DOCS.length).toBeGreaterThan(20);
     expect(DOCS.flatMap(downloads)).toEqual([]);
@@ -86,12 +86,12 @@ describe('commands that run nogql or tsc', () => {
 
   it('are recognized: the plain forms and a dlx are found, the refusing forms and a warning are not', () => {
     const sample = (text: string) => found(text).map(({ command }) => command);
-    expect(sample('run `npx nogql check`')).toEqual(['npx nogql']);
-    expect(sample('npx -y nogql init')).toEqual(['npx -y nogql']);
-    expect(sample('npm exec nogql')).toEqual(['npm exec nogql']);
-    expect(sample('pnpm dlx nogql init')).toEqual(['pnpm dlx nogql']);
+    expect(sample('run `npx tactiql check`')).toEqual(['npx tactiql']);
+    expect(sample('npx -y tactiql init')).toEqual(['npx -y tactiql']);
+    expect(sample('npm exec tactiql')).toEqual(['npm exec tactiql']);
+    expect(sample('pnpm dlx tactiql init')).toEqual(['pnpm dlx tactiql']);
     expect(sample('bunx tsc -p .')).toEqual(['bunx tsc']);
-    expect(sample('npx --no -- nogql check && npm exec --no -- tsc && bunx --no-install nogql && pnpm exec nogql')).toEqual([]);
-    expect(sample('Never plain `npx nogql`: it downloads')).toEqual([]);
+    expect(sample('npx --no -- tactiql check && npm exec --no -- tsc && bunx --no-install tactiql && pnpm exec tactiql')).toEqual([]);
+    expect(sample('Never plain `npx tactiql`: it downloads')).toEqual([]);
   });
 });

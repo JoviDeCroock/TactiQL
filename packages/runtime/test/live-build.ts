@@ -1,9 +1,9 @@
 /**
- * Programs compiled by the nogql compiler and run on this runtime, against an in-process
+ * Programs compiled by the tactiql compiler and run on this runtime, against an in-process
  * GraphQL executor: what the compiler writes into a definition's variables and what the
  * runtime does with them, end to end. Each project is written to a scratch directory, every
  * module goes through `compiler.transform()` (with the development check, or without it as a
- * production build), and the output is imported here, with `@nogql/runtime` resolved to
+ * production build), and the output is imported here, with `@tactiql/runtime` resolved to
  * this package's sources.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -61,12 +61,12 @@ export function rootValue() {
 
 /** The project's client: urql over `fetch` of the server below; the cache exchange given, or urql's document cache. */
 const CLIENT = `import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-const g = globalThis as unknown as { __nogqlExchange?: Exchange; __nogqlFetch: typeof fetch };
+const g = globalThis as unknown as { __tactiqlExchange?: Exchange; __tactiqlFetch: typeof fetch };
 export const client = new Client({
   url: 'http://localhost/graphql',
-  exchanges: [g.__nogqlExchange ?? cacheExchange, fetchExchange],
+  exchanges: [g.__tactiqlExchange ?? cacheExchange, fetchExchange],
   preferGetMethod: false,
-  fetch: (...args) => g.__nogqlFetch(...args),
+  fetch: (...args) => g.__tactiqlFetch(...args),
 });
 `;
 
@@ -101,7 +101,7 @@ export async function project(name: string, backend: BackendName, files: Record<
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
   for (const [file, text] of Object.entries({ 'client.ts': CLIENT, ...files })) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/preact', signals: true, keyFields: false });
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/preact', signals: true, keyFields: false });
   const compiler = await Compiler.create(config);
   const sent: Sent[] = [];
   const value = rootValue();
@@ -122,12 +122,12 @@ export async function project(name: string, backend: BackendName, files: Record<
         if (errors.length) throw new Error(errors.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).join('\n'));
         const code = result?.code ?? readFileSync(path, 'utf8');
         // The runtime as this package's sources: the same modules this test imports.
-        const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+        const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
         writeFileSync(join(out, 'src', file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
       }
-      const g = globalThis as unknown as { __nogqlExchange?: unknown; __nogqlFetch: typeof fetch };
-      g.__nogqlExchange = options.exchange;
-      g.__nogqlFetch = async (_url, init) => {
+      const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: typeof fetch };
+      g.__tactiqlExchange = options.exchange;
+      g.__tactiqlFetch = async (_url, init) => {
         const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
         sent.push({ operation: body.operationName, variables: body.variables ?? {} });
         await new Promise((resolve) => setTimeout(resolve, 10));

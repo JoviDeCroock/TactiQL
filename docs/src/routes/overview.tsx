@@ -1,7 +1,7 @@
 import { base, guides, metadata } from '../guides';
 
 export function head() {
-  return metadata('NoGQL documentation', 'Install NoGQL with npm and use GraphQL data in React, Preact, or Next.js.');
+  return metadata('TactiQL documentation', 'Install TactiQL with npm and use GraphQL data in React, Preact, or Next.js.');
 }
 
 function SharedField({ capital }: { capital: boolean }) {
@@ -38,8 +38,8 @@ export function Component() {
   return <div class="overview">
     <header class="intro">
       <h1>GraphQL in your<br />components<span class="period">.</span></h1>
-      <div><p>NoGQL turns the fields your React or Preact components read into GraphQL queries. Add the capital to a shared country label and both the directory and the detail page fetch it.</p>
-        <div class="intro-links"><a class="cta" href={base + 'get-started'}>Install NoGQL <span aria-hidden="true">→</span></a><a href={base + 'why'}>Why NoGQL?</a></div>
+      <div><p>TactiQL turns the fields your React or Preact components read into GraphQL queries. Add the capital to a shared country label and both the directory and the detail page fetch it.</p>
+        <div class="intro-links"><a class="cta" href={base + 'get-started'}>Install TactiQL <span aria-hidden="true">→</span></a><a href={base + 'why'}>Why TactiQL?</a></div>
       </div>
     </header>
     <section class="example" aria-labelledby="example-title">

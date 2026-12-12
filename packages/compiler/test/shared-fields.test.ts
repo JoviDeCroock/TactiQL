@@ -23,7 +23,7 @@ describe.each(['typescript', 'tsrs'] as const)('incremental shared fields on %s'
    * a request (a query that holds the object by its key and reads the field).
    */
   const start = async (files: Record<string, string>, graphcache = false) => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-shared-fields-')));
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-shared-fields-')));
     mkdirSync(path(''));
     for (const file of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, file), join(root, file));
     copyFileSync(join(fixture, 'src/runtime.d.ts'), path('runtime.d.ts'));

@@ -2,20 +2,20 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
-import { loadConfig, reloadConfig, resolveConfig, type NogqlConfig, type ResolvedConfig } from './config.ts';
+import { loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
 import type { NextOptions } from './next.ts';
 import { formatDiagnostic, type Diagnostic } from './diagnostics.ts';
 import { companionPath } from './companions.ts';
 import { readSnapshot, renderSnapshot, snapshotFile, SnapshotTracker, writeSnapshot as writeSnapshotFile } from './snapshot.ts';
 
 /**
- * What bundler plugins share: `@nogql/vite-plugin` and `@nogql/unplugin` (esbuild,
+ * What bundler plugins share: `@tactiql/vite-plugin` and `@tactiql/unplugin` (esbuild,
  * Rollup, Rolldown, webpack, Rspack) are thin adapters around a `BuildSession`.
  */
 
 export interface BuildOptions {
-  /** Inline config, or the path of a config file. Defaults to `nogql.config.*` in the root. */
-  config?: NogqlConfig | string;
+  /** Inline config, or the path of a config file. Defaults to `tactiql.config.*` in the root. */
+  config?: TactiqlConfig | string;
   /**
    * Compile reads of hoisted arguments with the development check (the transform's
    * `verify`). Defaults to on in the Vite dev server and off in builds; documents and
@@ -24,14 +24,14 @@ export interface BuildOptions {
   verify?: boolean;
   /**
    * Where every build of this tool, development builds included, writes the manifest of the
-   * build that is running, for a server of that build to read (`@nogql/next`:
-   * `<distDir>/nogql/persisted-operations.json`). With it, `persisted.manifest` is
+   * build that is running, for a server of that build to read (`@tactiql/next`:
+   * `<distDir>/tactiql/persisted-operations.json`). With it, `persisted.manifest` is
    * written by production builds only: a dev server never overwrites what a production
    * build wrote.
    */
   buildManifest?: string;
   /**
-   * What of the Next.js config decides where its routes are, from `withNogql()`: with
+   * What of the Next.js config decides where its routes are, from `withTactiql()`: with
    * `serverComponents`, route files are where the server starts running the project's code.
    * Without it, `next.config.*` is read for them.
    */
@@ -67,11 +67,11 @@ export function stripsDocuments(config: ResolvedConfig, mode: BuildMode): boolea
 
 /** A diagnostic as bundlers take an error: the message, where it is, and the code frame. */
 export interface BuildMessage {
-  /** `NOGQL1001: Cannot tell where ...` */
+  /** `TACTIQL1001: Cannot tell where ...` */
   message: string;
   id: string;
   loc: { file: string; line: number; column: number };
-  /** The code frame, related locations and help, as `nogql check` prints them. */
+  /** The code frame, related locations and help, as `tactiql check` prints them. */
   frame: string;
   /** Everything at once, for bundlers that print only a message (esbuild, webpack). */
   text: string;
@@ -82,7 +82,7 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
 /**
  * `warnings` and `errors` as each compile has them; `notes` only those this compile of the
  * module introduces: a dev server prints a note once, on the save that brings it, not again
- * on every rebuild while it stays (`nogql check` lists them all).
+ * on every rebuild while it stays (`tactiql check` lists them all).
  *
  * `watchesEveryFile`: a file the module's `dependencies` do not name can change its output. A
  * module that starts importing or calling one whose importers it searched (`depends.importersOf`:
@@ -168,8 +168,8 @@ export class BuildSession {
   }
 
   /**
-   * Says the build is watched: someone sees each build as they edit, so notes (NOGQL1342,
-   * NOGQL1349) are made, as for a dev server. A one-off build makes none. Holds from the next
+   * Says the build is watched: someone sees each build as they edit, so notes (TACTIQL1342,
+   * TACTIQL1349) are made, as for a dev server. A one-off build makes none. Holds from the next
    * compile on, across `start`.
    */
   watching(): void {
@@ -285,7 +285,7 @@ export class BuildSession {
    * key besides its own text: a module's output also depends on other files (a
    * definition's document holds what its readers read, a component's the fragments of the
    * components it renders, any module the types it imports), so the key is a digest of the
-   * output itself. Undefined for a module nogql leaves as it is, false (do not cache) for
+   * output itself. Undefined for a module tactiql leaves as it is, false (do not cache) for
    * one with errors or before the session started. The result is kept for the `transform`
    * that follows.
    */
@@ -302,7 +302,7 @@ export class BuildSession {
     const verify = this.options.verify ?? this.mode.serve;
     const strip = stripsDocuments(this.config, this.mode);
     const digest = createHash('sha256').update(result.code).digest('hex');
-    return `nogql:${verify ? 'verify' : ''}:${strip ? 'strip' : ''}:${digest}`;
+    return `tactiql:${verify ? 'verify' : ''}:${strip ? 'strip' : ''}:${digest}`;
   }
 
   /**
@@ -333,7 +333,7 @@ export class BuildSession {
       const restarted = this.restart(config[0]!);
       if (restarted) return restarted;
     }
-    // A module whose import named a file in other case (NOGQL1260): the checker may know that
+    // A module whose import named a file in other case (TACTIQL1260): the checker may know that
     // file by the import's spelling, which names its fragments, until it starts again.
     if (changes.some((change) => SOURCE.test(change.file) && compiler.miscasedImports(change.file).length)) {
       const restarted = this.restart();
@@ -407,7 +407,7 @@ export class BuildSession {
       this.startedAt = began;
     } catch (error) {
       this.configError = (error as Error).message;
-      this.log(`${(error as Error).message}\nnogql: keeping the last config that loaded.`);
+      this.log(`${(error as Error).message}\ntactiql: keeping the last config that loaded.`);
       for (const known of this.config.configFiles) this.remember(known);
       return undefined;
     }
@@ -429,7 +429,7 @@ export class BuildSession {
     for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
     this.account(compiler);
     this.missing = compiler.missingPackages();
-    if (file !== undefined) this.log(`nogql: ${relative(config.root, file)} changed: compiled again with it.`);
+    if (file !== undefined) this.log(`tactiql: ${relative(config.root, file)} changed: compiled again with it.`);
     return handed.sort();
   }
 
@@ -495,7 +495,7 @@ export class BuildSession {
 
   /**
    * The persisted manifest (see `manifestText`): every operation of the project, those of
-   * modules this build did not bundle too, so every tool and `nogql persist` write the
+   * modules this build did not bundle too, so every tool and `tactiql persist` write the
    * same file for the same sources; without the operations only tests start.
    */
   manifest(): string {
@@ -600,7 +600,7 @@ export class BuildSession {
       try {
         wrote = this.writeSnapshot();
       } catch (error) {
-        console.error(`nogql: the operations snapshot was not written: ${(error as Error).message}`);
+        console.error(`tactiql: the operations snapshot was not written: ${(error as Error).message}`);
       }
       written?.(wrote);
     }, delay);
@@ -650,7 +650,7 @@ export class BuildSession {
       ...result,
       // A bundler that compiles a module again only when one of its files changes (webpack,
       // Rspack) is given the modules importing those whose importers it searched too: one
-      // of them becoming a server module, say, changes it (NOGQL1185).
+      // of them becoming a server module, say, changes it (TACTIQL1185).
       dependencies: importers.length ? [...new Set([...result.dependencies, ...importers])].sort() : result.dependencies,
       ...(result.depends.anything || result.depends.importersOf.length || result.depends.names.length || result.namesInCode.length
         ? { watchesEveryFile: true as const }

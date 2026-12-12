@@ -1,7 +1,7 @@
 /**
  * What is asked again after a mutation: the places a query can hold each keyed type
  * (`open`, `reads` in its artifact), and the compiler's version of the run-time rule that
- * `nogql print <mutation>` prints, on the help desk fixture.
+ * `tactiql print <mutation>` prints, on the help desk fixture.
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +37,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   const artifact = (module: string, name: string) => {
     const code = compiler.transform(file(module))!.code!;
     const line = code.split('\n')[0]!;
-    const start = line.indexOf(`const $nogql_${name} = `) + `const $nogql_${name} = `.length;
+    const start = line.indexOf(`const $tactiql_${name} = `) + `const $tactiql_${name} = `.length;
     return JSON.parse(line.slice(start, line.indexOf('};', start) + 1)) as Record<string, unknown>;
   };
   const after = (mutation: string) => {
@@ -219,7 +219,7 @@ describe("a feed's pages: what its membership depends on, as far as the compiler
   });
 });
 
-describe('nogql print <mutation> lists feeds, with what would leave them alone', () => {
+describe('tactiql print <mutation> lists feeds, with what would leave them alone', () => {
   const schema = SchemaModel.fromSDL(`
     type Query { todoPages(first: Int!, after: String, status: String): TodoConnection! }
     type Mutation { setDone(id: ID!): Todo! }
@@ -370,7 +370,7 @@ it('with refetch: false, an insert asks its list nothing where the result can ta
   ]);
   expect(refetchLines('addTodo', call(asked), [], [])).toEqual([
     '# after addTodo: refetch: false, so no query is asked again but where the list the call inserts into is asked:',
-    "#   Query.todos: asked again: the result has no Todo to take the row's place (NOGQL1360)",
+    "#   Query.todos: asked again: the result has no Todo to take the row's place (TACTIQL1360)",
   ]);
   const query = { name: 'TodosQuery', typenames: ['Todo'], document: 'query TodosQuery { todos_1: todos { __typename id } }' };
   expect(mutationAsks({ ...call(quiet), typenames: ['Todo'] }, [query])).toEqual([{ query: 'TodosQuery', asked: 'no', why: [] }]);
@@ -583,7 +583,7 @@ describe('the line for a query mounted later', () => {
   it('counts the types the result names by key alone when there are more than a few', () => {
     const byKey = ['App', 'Bot', 'Commit', 'Gist', 'Label', 'Team'];
     expect(laterMountLine({ types: ['IssueComment', ...byKey], fields: [], keyOnly: byKey })).toEqual([
-      '# a query not mounted when it succeeds that can hold IssueComment or any of 6 types the result names by key alone (nogql print --json lists them) asks once when it next mounts with a cached result from before it',
+      '# a query not mounted when it succeeds that can hold IssueComment or any of 6 types the result names by key alone (tactiql print --json lists them) asks once when it next mounts with a cached result from before it',
     ]);
     expect(laterMountLine({ types: ['Team', 'Todo', 'User'], fields: [], keyOnly: ['Team', 'User'] })).toEqual([
       '# a query not mounted when it succeeds that can hold Team or Todo or User asks once when it next mounts with a cached result from before it',

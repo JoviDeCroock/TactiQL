@@ -485,7 +485,7 @@ describe('api.live(): variables that read signals', () => {
 
   it('variables that read the live query itself: one clear error, not a loop, and nothing sent', async () => {
     const server = createServer();
-    // `comments({ first: current.data.value?.length })` in a reader of `current` (NOGQL1149 at compile time).
+    // `comments({ first: current.data.value?.length })` in a reader of `current` (TACTIQL1149 at compile time).
     let self: ReturnType<ReturnType<typeof connect>['live']> | undefined;
     const own: CompiledDefinition = { ...todos, variables: (limit) => [{ limit: (self?.data.value as Todo[] | undefined)?.length ?? limit }, limit] };
     self = connect(server.client()).live(own, 2);
@@ -886,7 +886,7 @@ describe('api.live(): refetch() shares a request of the key on its way', () => {
   );
 });
 
-describe('mockLive() of @nogql/runtime/testing', () => {
+describe('mockLive() of @tactiql/runtime/testing', () => {
   it('shows a fixture in the signals without a request, and gives the live query back to its client when undone', async () => {
     const server = createServer();
     const { client, operations } = counted(server);

@@ -48,9 +48,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
     const { out, errors } = compileFixtures(compiler, 'context/consumers');
     // The errors are those of errors.tsx: a child the compiler cannot follow.
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
-      'context/consumers/errors.tsx:7 NOGQL1139',
-      'context/consumers/errors.tsx:16 NOGQL1139',
-      'context/consumers/errors.tsx:17 NOGQL1139',
+      'context/consumers/errors.tsx:7 TACTIQL1139',
+      'context/consumers/errors.tsx:16 TACTIQL1139',
+      'context/consumers/errors.tsx:17 TACTIQL1139',
     ]);
     const { html, errors: thrown, sent } = await render(join(out, 'Named.tsx'));
     expect(thrown).toEqual([]);
@@ -137,7 +137,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
     const { out, errors } = compileFixtures(compiler, 'ambient/writes');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`).sort()).toEqual([
       7, 15, 28, 34, 43, 51, 60, 69, 78, 88, 96,
-    ].map((line) => `ambient/writes/writes.tsx:${line} NOGQL1004`).sort());
+    ].map((line) => `ambient/writes/writes.tsx:${line} TACTIQL1004`).sort());
     const { html, errors: thrown, sent } = await render(join(out, 'fine.tsx'), 'Fine');
     expect(thrown).toEqual([]);
     expect(sent[0]!.variables).toEqual({ size: 32, currency: 'EUR', show: false });
@@ -148,8 +148,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
   it('sends a value every query can compute that a component receiving data passes on as a child\'s prop', async () => {
     const { out, errors } = compileFixtures(compiler, 'ambient/passed');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
-      'ambient/passed/passedErrors.tsx:11 NOGQL1004', 'ambient/passed/passedErrors.tsx:23 NOGQL1004',
-      'ambient/passed/passedErrors.tsx:34 NOGQL1137', 'ambient/passed/passedErrors.tsx:44 NOGQL1012',
+      'ambient/passed/passedErrors.tsx:11 TACTIQL1004', 'ambient/passed/passedErrors.tsx:23 TACTIQL1004',
+      'ambient/passed/passedErrors.tsx:34 TACTIQL1137', 'ambient/passed/passedErrors.tsx:44 TACTIQL1012',
     ]);
     // With the argument check on: each child reads with what the query was started with.
     const rows = await render(join(out, 'passed.tsx'), 'Rows');
@@ -172,11 +172,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
 
   it('names the context when a condition read from it is false under a provider the compiler cannot see', async () => {
     const { out, errors } = compileFixtures(compiler, 'ambient/providers');
-    expect(errors.map((error) => error.code)).toEqual(Array(5).fill('NOGQL1137'));
+    expect(errors.map((error) => error.code)).toEqual(Array(5).fill('TACTIQL1137'));
     const { errors: thrown, sent } = await render(join(out, 'hidden.tsx'), 'Hidden', { layout: 'main' });
     expect(sent[0]!.variables).toEqual({ shown: false });
     expect(thrown).toEqual([
-      'nogql: "text" was read from the data of hidden_HiddenQuery at todo_34f5949c, but the response has no "text": the operation selects it only ' +
+      'tactiql: "text" was read from the data of hidden_HiddenQuery at todo_34f5949c, but the response has no "text": the operation selects it only ' +
         'under a condition read from Detailed where the query starts, and hidden_HiddenQuery was started with $shown = false. A provider ' +
         'of Detailed between that component and this one gives this read another value. Provide Detailed above the component that starts ' +
         'the query, or pass the value as a prop.',
@@ -185,7 +185,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('context, rendered (%s)', (ba
 
   it('reads a context of the component that starts the query again where it starts, and a fragment\'s peeked signal as its value', async () => {
     const { out, errors } = compileFixtures(compiler, 'ambient/own', 'ambient/session.ts', 'ambient/guards/settings.ts');
-    expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual(['ambient/own/ownErrors.tsx:8 NOGQL1004']);
+    expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual(['ambient/own/ownErrors.tsx:8 TACTIQL1004']);
     const module = join(out, 'own.tsx');
     const owner = await render(module, 'Owner');
     expect(owner.errors).toEqual([]);

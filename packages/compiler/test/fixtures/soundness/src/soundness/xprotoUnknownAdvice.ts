@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// What NOGQL1055 says for xprotoUnknownReader.ts: declare the method in a class and make an instance of it.
+// What TACTIQL1055 says for xprotoUnknownReader.ts: declare the method in a class and make an instance of it.
 class Base {
   render(todo: Todo): unknown {
     return todo.text;

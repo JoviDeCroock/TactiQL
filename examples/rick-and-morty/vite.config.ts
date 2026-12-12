@@ -1,7 +1,7 @@
-import nogql from '@nogql/vite-plugin';
+import tactiql from '@tactiql/vite-plugin';
 import preact from '@preact/preset-vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  plugins: [nogql(), preact()],
+  plugins: [tactiql(), preact()],
 });

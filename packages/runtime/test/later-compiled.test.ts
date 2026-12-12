@@ -1,6 +1,6 @@
 /**
  * The guide's `<Later>` example (`src/TodoPage.tsx` under "A slow part of a page" in
- * docs/guide/later.md, taken from the guide itself) compiled by the nogql compiler, once for React and once for
+ * docs/guide/later.md, taken from the guide itself) compiled by the tactiql compiler, once for React and once for
  * Preact, and run on this runtime against graphql-js 17.1 answering `@defer` over
  * `multipart/mixed` (`incremental.ts`): the compiler writes the part and `$parts`, the
  * runtime shows the header with the first payload and the comments when their part comes, in
@@ -122,7 +122,7 @@ describe.each<Framework>(['react', 'preact'])("the guide's <Later> example with 
     // A project of its own: the modules of the example without the setting are imported already.
     const { TodoPage, modules } = await build(framework, example!, 'TodoPage', { project: 'TodoPageRetry', config: { refetch: { Todo: 'todo' } } });
     // The part's retry operation, as the compiler hands it to the runtime.
-    const artifact = JSON.parse(/const \$nogql_TodoPageQuery = (\{.*?\});/.exec(modules['TodoPage.tsx']!)![1]!);
+    const artifact = JSON.parse(/const \$tactiql_TodoPageQuery = (\{.*?\});/.exec(modules['TodoPage.tsx']!)![1]!);
     expect(artifact.parts[0].retry).toMatchObject({ name: 'TodoPage_Comments_retry', by: 'todo', keys: { key_id: 'id' }, variables: [] });
     expect(artifact.parts[0].retry.document.replace(/\s+/g, ' ')).toMatch(/^query TodoPage_Comments_retry\(\$key_id: ID!\) \{ todo\(id: \$key_id\) \{ __typename \.\.\. on Todo \{ id \} \.\.\.TodoPage_Comments_todo @defer\(label: "TodoPage_Comments"\) \} \}/);
 
@@ -254,7 +254,7 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled in a feed\'s row
   it('what the compiler hands the runtime: the part at every row of the page, in each operation the rows come in', () => {
     const { compiled } = built;
     expect(compiled).toContain('$parts={[{ label: "Feeds_Row_Comments", of: todo, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}');
-    const parts = (name: string) => JSON.parse(new RegExp(`const \\$nogql_${name} = (\\{.*?\\});(?:const|\\s*import)`).exec(compiled)![1]!).parts;
+    const parts = (name: string) => JSON.parse(new RegExp(`const \\$tactiql_${name} = (\\{.*?\\});(?:const|\\s*import)`).exec(compiled)![1]!).parts;
     expect(parts('Feeds_Feed_feedPagesQuery')).toEqual([{ label: 'Feeds_Row_Comments', fragment: 'Feeds_Comments_todo', path: ['todoPages_e94f39b5', 'edges', '*', 'node'] }]);
     // The nested feed's page one comes with the viewer's query, under the same label.
     expect(parts('Feeds_NestedQuery')).toEqual([{ label: 'Feeds_Row_Comments', fragment: 'Feeds_Comments_todo', path: ['viewer', 'todoPages_e94f39b5', 'edges', '*', 'node'] }]);
@@ -399,7 +399,7 @@ describe('<Later> compiled over api.live() data (preact, signals)', () => {
 
   it('what the compiler hands the runtime: the part in the live query\'s operation, $parts on the data it reads', () => {
     expect(built.compiled).toContain('$parts={[{ label: "Live_Comments", of: current, has: [["comments_6b375b7f","*","body"],["comments_6b375b7f","*","id"]] }]}');
-    const artifact = JSON.parse(/const \$nogql_queries_todoQueryQuery = (\{.*?\});/.exec(built.modules['queries.ts']!)![1]!);
+    const artifact = JSON.parse(/const \$tactiql_queries_todoQueryQuery = (\{.*?\});/.exec(built.modules['queries.ts']!)![1]!);
     expect(artifact.parts).toEqual([{ label: 'Live_Comments', fragment: 'Live_Comments_todo', path: ['todo_ddac779b'] }]);
   });
 
@@ -581,7 +581,7 @@ describe.each<Framework>(['react', 'preact'])('<Later> compiled: a response in p
       // The document cache asks the query again after the mutation: the newer answer, on screen.
       await until(() => expect(server.requests.map((request) => request.operation)).toEqual(['Superseded_RefetchedQuery', 'Superseded_RefetchedQuery', 'Superseded_rename_renameTodoMutation', 'Superseded_RefetchedQuery']));
       // Its answer is in the cache, complete (the log has no line of its own for that request: QA11 #14).
-      const artifact = JSON.parse(/const \$nogql_Superseded_RefetchedQuery = (\{.*?\});/.exec(built.compiled)![1]!);
+      const artifact = JSON.parse(/const \$tactiql_Superseded_RefetchedQuery = (\{.*?\});/.exec(built.compiled)![1]!);
       const cached = () => {
         const result = client.readQuery(toDocument(artifact), { id: 't1' }, { requestPolicy: 'cache-only' });
         return [(result?.data as { todo_ddac779b?: { text: string } } | undefined)?.todo_ddac779b?.text, !!result?.hasNext];

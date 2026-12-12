@@ -26,7 +26,7 @@ const backend = values.backend as BackendName;
 
 const total = (counts: Map<string, number>) => [...counts.values()].reduce((sum, count) => sum + count, 0);
 
-const root = mkdtempSync(join(tmpdir(), 'nogql-profile-'));
+const root = mkdtempSync(join(tmpdir(), 'tactiql-profile-'));
 try {
   generate(root, features);
   const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, ...(values.own ? { mutationResults: 'own' as const } : {}) } });

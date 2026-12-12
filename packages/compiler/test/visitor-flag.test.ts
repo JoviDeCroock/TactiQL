@@ -1,8 +1,8 @@
 /**
- * NOGQL1270 (a client flagged as the visitor's, made where no visitor is known) finds the
+ * TACTIQL1270 (a client flagged as the visitor's, made where no visitor is known) finds the
  * flag wherever the options are written: in the call, in a constant, a spread, under
  * `satisfies` or `as const`, in a helper that returns them, in either branch of `?:`. It
- * saw only the first (QA 7b2, finding 4): the options in a constant got NOGQL1186, whose fix
+ * saw only the first (QA 7b2, finding 4): the options in a constant got TACTIQL1186, whose fix
  * (cache(() => connect(options))) left the server's own token flagged per request, with
  * nothing said. A visitor read through a helper of the project (as an auth library's auth()
  * reads the cookie) is a visitor. On a copy of the rsc fixture.
@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, 'fixtures', 'rsc');
 
 const files: Record<string, string> = {
-  // The mistake NOGQL1270 is for: the server's own token, flagged, at the top of a module.
+  // The mistake TACTIQL1270 is for: the server's own token, flagged, at the top of a module.
   'literal.ts': `import { connect } from '../../graphql';
 export const api = connect({ url: 'http://localhost/graphql', fetchOptions: { headers: { authorization: \`Bearer \${process.env.SERVICE_TOKEN}\` } }, clientComponentsAsVisitor: true });
 `,
@@ -26,7 +26,7 @@ export const api = connect({ url: 'http://localhost/graphql', fetchOptions: { he
 const options = { url: 'http://localhost/graphql', fetchOptions: { headers: { authorization: \`Bearer \${process.env.SERVICE_TOKEN}\` } }, clientComponentsAsVisitor: true };
 export const api = connect(options);
 `,
-  // What NOGQL1186's fix makes of it.
+  // What TACTIQL1186's fix makes of it.
   'variable-cache.ts': `import { cache } from 'react';
 import { connect } from '../../graphql';
 const options = { url: 'http://localhost/graphql', fetchOptions: { headers: { authorization: \`Bearer \${process.env.SERVICE_TOKEN}\` } }, clientComponentsAsVisitor: true };
@@ -82,12 +82,12 @@ export const getApi = cache(() => connect(serviceOptions()));
 const base = { url: 'http://localhost/graphql' };
 export const api = connect(process.env.VISITOR ? { ...base, clientComponentsAsVisitor: true } : base);
 `,
-  // The flag set and then turned off by a later member: no flag, and NOGQL1186 with its fix.
+  // The flag set and then turned off by a later member: no flag, and TACTIQL1186 with its fix.
   'overridden.ts': `import { connect } from '../../graphql';
 const visitor = { clientComponentsAsVisitor: true };
 export const api = connect({ url: 'http://localhost/graphql', ...visitor, clientComponentsAsVisitor: false });
 `,
-  // Options out of sight (a parameter typed by the options type): NOGQL1186 without its fix, which would flag a module-level token per request.
+  // Options out of sight (a parameter typed by the options type): TACTIQL1186 without its fix, which would flag a module-level token per request.
   'unseen.ts': `import { connect } from '../../graphql';
 declare function load(): { url: string; fetchOptions?: RequestInit; clientComponentsAsVisitor?: boolean };
 export const api = connect(load());
@@ -131,38 +131,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('on %s', (backend) => {
 
   const of = (name: string) => diagnostics.filter((diagnostic) => diagnostic.file.endsWith(`/qa/${name}`)).map((diagnostic) => diagnostic.code);
 
-  describe('NOGQL1270 finds the flag where the options are written', () => {
+  describe('TACTIQL1270 finds the flag where the options are written', () => {
     it('the options written in the call: reported; the recipe as written: clean', () => {
-      expect(of('literal.ts')).toEqual(['NOGQL1270']);
+      expect(of('literal.ts')).toEqual(['TACTIQL1270']);
       expect(of('recipe.ts')).toEqual([]);
     });
     it('the options in a constant of the module, at the top level', () => {
-      expect(of('variable.ts')).toEqual(['NOGQL1270']);
+      expect(of('variable.ts')).toEqual(['TACTIQL1270']);
     });
-    it('the same after NOGQL1186\'s fix (cache(() => connect(options)))', () => {
-      expect(of('variable-cache.ts')).toEqual(['NOGQL1270']);
+    it('the same after TACTIQL1186\'s fix (cache(() => connect(options)))', () => {
+      expect(of('variable-cache.ts')).toEqual(['TACTIQL1270']);
     });
     it('the flag in an object that is spread into the options', () => {
-      expect(of('spread.ts')).toEqual(['NOGQL1270']);
+      expect(of('spread.ts')).toEqual(['TACTIQL1270']);
     });
     it('the options checked with satisfies', () => {
-      expect(of('satisfies.ts')).toEqual(['NOGQL1270']);
+      expect(of('satisfies.ts')).toEqual(['TACTIQL1270']);
     });
     it('no mistake: the visitor read through a helper of the project', () => {
       expect(of('helper.ts')).toEqual([]);
     });
     it('as const, in a helper of the module that returns the options', () => {
-      expect(of('helper-options.ts')).toEqual(['NOGQL1270']);
+      expect(of('helper-options.ts')).toEqual(['TACTIQL1270']);
     });
     it('in either branch of ?:', () => {
-      expect(of('conditional.ts')).toEqual(['NOGQL1270']);
+      expect(of('conditional.ts')).toEqual(['TACTIQL1270']);
     });
-    it('turned off by a later member: no flag, NOGQL1186 with its fix', () => {
-      expect(of('overridden.ts')).toEqual(['NOGQL1186']);
+    it('turned off by a later member: no flag, TACTIQL1186 with its fix', () => {
+      expect(of('overridden.ts')).toEqual(['TACTIQL1186']);
       expect(diagnostics.find((diagnostic) => diagnostic.file.endsWith('/qa/overridden.ts'))!.fix).toBeDefined();
     });
-    it('options out of sight whose type allows the flag: NOGQL1186 without the fix that would flag a module-level token per request', () => {
-      expect(of('unseen.ts')).toEqual(['NOGQL1186']);
+    it('options out of sight whose type allows the flag: TACTIQL1186 without the fix that would flag a module-level token per request', () => {
+      expect(of('unseen.ts')).toEqual(['TACTIQL1186']);
       expect(diagnostics.find((diagnostic) => diagnostic.file.endsWith('/qa/unseen.ts'))!.fix).toBeUndefined();
     });
   });

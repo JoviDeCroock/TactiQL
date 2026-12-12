@@ -50,7 +50,7 @@ const COLD_START = compileLimit(5);
 let root: string;
 let document: string;
 beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), 'nogql-actor-keys-'));
+  root = mkdtempSync(join(tmpdir(), 'tactiql-actor-keys-'));
   mkdirSync(join(root, 'src'));
   copyFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'compiler', 'test', 'fixtures', 'app', 'tsconfig.json'), join(root, 'tsconfig.json'));
   writeFileSync(join(root, 'schema.graphql'), SDL);

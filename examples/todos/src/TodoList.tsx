@@ -65,7 +65,7 @@ export function TodoList({ limit, showComments }: { limit: number; showComments:
       {/* markDone returns a Boolean: its patch names every object it changes, typed. Each todo the
           screen shows open is done, and the open count, which no todo carries, is as many fewer
           (the list shows `limit` todos: others may be open). On success the queries that show
-          them are asked again for the server's values (nogql print TodoList_markDoneMutation). */}
+          them are asked again for the server's values (tactiql print TodoList_markDoneMutation). */}
       <button
         onClick={() => {
           const open = todos.filter((todo) => todo.status === 'OPEN');

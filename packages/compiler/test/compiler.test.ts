@@ -72,11 +72,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('rewrites the module to pass the operation in and read aliased fields', () => {
     const { code } = compiler.transform(file('basic.ts'))!;
     const [declaration, ...rest] = code!.split('\n');
-    expect(declaration).toMatch(/^const \$nogql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\],"open":\["\[Todo\]"\],"nullable":\{"todos_40b2a072":\{"__typename":0,"id":0\}\}\}; import \{ startQuery \} from '.\/graphql';$/);
+    expect(declaration).toMatch(/^const \$tactiql_basic_ComponentQuery = \{"kind":"query","name":"basic_ComponentQuery","id":"[0-9a-f]{64}","document":"query basic_ComponentQuery .*","typenames":\["Todo"\],"open":\["\[Todo\]"\],"nullable":\{"todos_40b2a072":\{"__typename":0,"id":0\}\}\}; import \{ startQuery \} from '.\/graphql';$/);
     expect(rest.join('\n')).toMatchInlineSnapshot(`
       "
       export const Component = () => {
-        const x = startQuery($nogql_basic_ComponentQuery);
+        const x = startQuery($tactiql_basic_ComponentQuery);
         const todos = x.todos_40b2a072;
 
         const sel = todos.map((x) => x.id);
@@ -216,7 +216,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
     const { code } = compiler.transform(file('variables.ts'))!;
     expect(code).toContain(
-      'startQuery($nogql_variables_filteredQuery, { done: props.done, authors: props.authors, size: props.size })',
+      'startQuery($tactiql_variables_filteredQuery, { done: props.done, authors: props.authors, size: props.size })',
     );
   });
 
@@ -420,10 +420,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "67:10 warning NOGQL1102 startQuery() is a hook, and "loadViewer" is neither a component (a capitalized name) nor a hook (a name that starts with use), and it is called outside of rendering (policy.tsx:70:33), where it fails at runtime with an invalid hook call. Rename it to useLoadViewer and call it while rendering; to load data outside of rendering, define the query with defineQuery() and run it with connect(client): api.fetch(definition, arg).",
-          "36:10 warning NOGQL1101 "isTokenValid()" cannot be decided when the query starts, so "viewer" is fetched regardless: policy_UndecidedQuery is sent even when it is false. Assign it to a const before startQuery() (const ok = isTokenValid();) and test that, so the query sends nothing when no root field is read.",
-          "56:40 error NOGQL1100 errorsOf() returns the errors of data shown in spite of them, and policy_NotPartialQuery is not started with { partial: true }: a result with errors throws to the error boundary, so there is never data with errors to ask about. Start it with startQuery({ partial: true }) to show partial data, or drop errorsOf() and handle the error in the boundary.",
-          "62:33 error NOGQL1066 isStale() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query's data it asks about, and "viewer as never" is something else: data read from a query, or data a component received. Pass the query itself, where it starts; a child component that needs to know takes it as a prop computed there.",
+          "67:10 warning TACTIQL1102 startQuery() is a hook, and "loadViewer" is neither a component (a capitalized name) nor a hook (a name that starts with use), and it is called outside of rendering (policy.tsx:70:33), where it fails at runtime with an invalid hook call. Rename it to useLoadViewer and call it while rendering; to load data outside of rendering, define the query with defineQuery() and run it with connect(client): api.fetch(definition, arg).",
+          "36:10 warning TACTIQL1101 "isTokenValid()" cannot be decided when the query starts, so "viewer" is fetched regardless: policy_UndecidedQuery is sent even when it is false. Assign it to a const before startQuery() (const ok = isTokenValid();) and test that, so the query sends nothing when no root field is read.",
+          "56:40 error TACTIQL1100 errorsOf() returns the errors of data shown in spite of them, and policy_NotPartialQuery is not started with { partial: true }: a result with errors throws to the error boundary, so there is never data with errors to ask about. Start it with startQuery({ partial: true }) to show partial data, or drop errorsOf() and handle the error in the boundary.",
+          "62:33 error TACTIQL1066 isStale() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query's data it asks about, and "viewer as never" is something else: data read from a query, or data a component received. Pass the query itself, where it starts; a child component that needs to know takes it as a prop computed there.",
         ]
       `);
   });
@@ -484,7 +484,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const hooks = compiler.transform(file('actionHooks.ts'))!;
     expect(hooks.diagnostics).toEqual([]);
     const errors = compiler.transform(file('actionErrors.tsx'))!.diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:86 NOGQL1007', '15:92 NOGQL1007']);
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:86 TACTIQL1007', '15:92 TACTIQL1007']);
     expect(errors[0]!.message).toContain('"again" runs a useAction() function, and the compiler cannot follow "again" back to the useAction() call');
     expect(errors[0]!.message).toContain('Destructure run where useAction is called (const [run] = useAction(fn))');
   });
@@ -503,7 +503,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // Typed `Column<Todo>[]`, handed to the generic table: what it holds is made here, not fetched.
     expect(document('TypedTable')).toContain('text');
     const errors = compiler.transform(file('registry/tableErrors.ts'))!.diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['12 NOGQL1055', '28 NOGQL1055', '32 NOGQL1055', '39 NOGQL1055']);
+    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['12 TACTIQL1055', '28 TACTIQL1055', '32 TACTIQL1055', '39 TACTIQL1055']);
     expect(errors[0]!.message).toContain('"growing" is changed at tableErrors.ts:6:3 (`growing.push(column)`)');
     // Another module's registry handed to a generic table, which nothing writes to: what its cells read is spread on the rows passed with it.
     const shared = compiler.transform(file('registry/tableErrors.ts'))!.operations.find((operation) => operation.name === 'tableErrors_SharedTableQuery')!;
@@ -515,7 +515,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(errors[3]!.message).toContain('"ownColumns" is changed at extend.ts:11:1 (`ownColumns.unshift(');
   });
 
-  it('follows registry cells written as methods, picked by index, or re-mapped (was NOGQL2001, NOGQL1007, NOGQL1055)', () => {
+  it('follows registry cells written as methods, picked by index, or re-mapped (was TACTIQL2001, TACTIQL1007, TACTIQL1055)', () => {
     const picked = compiler.transform(file('registry/picked.tsx'))!;
     expect(picked.diagnostics).toEqual([]);
     const document = (name: string) => picked.operations.find((operation) => operation.name === `picked_${name}Query`)!.document.replace(/\s+/g, ' ');
@@ -530,17 +530,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reads off the structure of a generic type of the project whether it holds data of its type argument', () => {
     // `Formatter<Todo>` takes a todo in `format` and holds none; `Getter<Todo>` returns one from `get()`.
     const generics = compiler.transform(file('registry/generics.ts'))!;
-    // `holderText({ value: todo })`: the holder's fragment is spread on what it holds (was NOGQL1007 "only named functions do").
+    // `holderText({ value: todo })`: the holder's fragment is spread on what it holds (was TACTIQL1007 "only named functions do").
     expect(generics.diagnostics).toEqual([]);
     expect(generics.operations.find((operation) => operation.name === 'generics_FormattedQuery')!.document).toContain('text');
     expect(generics.operations.find((operation) => operation.name === 'generics_HeldQuery')!.document).toContain('...generics_holderText_holder');
     // What a method of a generic interface returns is what the object was made with, not what the call passes (was: nothing fetched, no error).
     const got = compiler.transform(file('registry/genericsErrors.ts'))!;
-    expect(got.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['10 NOGQL1001']);
+    expect(got.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['10 TACTIQL1001']);
     expect(got.diagnostics[0]!.message).toContain('"getter.get" is a method of a type of the project (get(): Row;), and the compiler does not follow which object\'s method runs to what it returns. Pass the data itself');
     const formatters = compiler.transform(file('registry/formatters.tsx'))!;
-    // A formatter a call makes is no data (was NOGQL1001); one kept in state holds a function the compiler cannot see (was: nothing fetched, no error).
-    expect(formatters.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['30:39 NOGQL1055']);
+    // A formatter a call makes is no data (was TACTIQL1001); one kept in state holds a function the compiler cannot see (was: nothing fetched, no error).
+    expect(formatters.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['30:39 TACTIQL1055']);
     expect(formatters.diagnostics[0]!.message).toContain('Cannot see which function "formatter" puts in "format"');
     expect(formatters.operations.find((operation) => operation.name === 'formatters_CalledQuery')!.document).toContain('...formatters_Show_todo');
   });
@@ -548,9 +548,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports reads it cannot attribute to a query', () => {
     const { diagnostics } = compiler.transform(file('errors.ts'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '7:10 NOGQL1001',
-      '13:24 NOGQL1004',
-      '17:33 NOGQL1005',
+      '7:10 TACTIQL1001',
+      '13:24 TACTIQL1004',
+      '17:33 TACTIQL1005',
     ]);
     expect(diagnostics[2]!.message).toContain('Compute the value in the parent and pass the result as a prop of dynamicFragment.');
   });
@@ -701,13 +701,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
     `);
     const { code } = compiler.transform(file('ArgList.tsx'))!;
-    expect(code).toContain('startQuery($nogql_ArgListQuery, { detailed: !!(props.detailed) })');
+    expect(code).toContain('startQuery($tactiql_ArgListQuery, { detailed: !!(props.detailed) })');
     expect(code).toContain(
-      'startQuery($nogql_ArgList_ArgPageQuery, { expanded: !!(props.expanded), first: props.first, has_count: !!(props.count), count: props.count })',
+      'startQuery($tactiql_ArgList_ArgPageQuery, { expanded: !!(props.expanded), first: props.first, has_count: !!(props.count), count: props.count })',
     );
     // The child module compiles against the unsubstituted arguments: the alias is the
     // same whatever the callers pass, looked up in the keys a site may pass it.
-    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo[$nogqlKeys?.comments_6f3bf6b4 ?? "comments_6f3bf6b4"].map(');
+    expect(compiler.transform(file('ArgItem.tsx'))!.code).toContain('todo[$tactiqlKeys?.comments_6f3bf6b4 ?? "comments_6f3bf6b4"].map(');
     expect(compiler.analyze(file('ArgBoth.tsx'))!.edits.map((edit) => edit.text)).toEqual(['comments_4b8075e8', '']);
   });
 
@@ -796,10 +796,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports fragment arguments that cannot be bound where they are passed', () => {
     const { diagnostics } = compiler.transform(file('argErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '7:54 NOGQL1011',
-      '12:66 NOGQL1012',
-      '18:67 NOGQL2005',
-      '24:39 NOGQL1012',
+      '7:54 TACTIQL1011',
+      '12:66 TACTIQL1012',
+      '18:67 TACTIQL2005',
+      '24:39 TACTIQL1012',
     ]);
     const [missing, row, conflict, spread] = diagnostics.map((diagnostic) => diagnostic.message);
     expect(missing).toContain('ArgProps_todo needs "size" (Int!)');
@@ -1038,7 +1038,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(computed.persistedDocument).toContain('...argBindings_Flag_todo(on: true)');
 
     const [diagnostic] = bindingErrors().filter((each) => each.line === 9);
-    expect(`${diagnostic!.column} ${diagnostic!.code}`).toBe('31 NOGQL1012');
+    expect(`${diagnostic!.column} ${diagnostic!.code}`).toBe('31 TACTIQL1012');
     expect(diagnostic!.message).toContain(`the computed key in "['n' + '']: 2" after it may override it`);
   });
 
@@ -1050,7 +1050,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(reassigned.document).toContain('fragment argBindings_Aliasing_todo on Todo {\n  __typename\n  done\n}');
     // Values are errors.
     const errors = bindingErrors().filter((each) => each.line > 9 && each.line < 30).sort((a, b) => a.start - b.start);
-    expect(errors.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['16:39 NOGQL1012', '22:33 NOGQL1005']);
+    expect(errors.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['16:39 TACTIQL1012', '22:33 TACTIQL1005']);
     expect(errors[0]!.message).toContain('"first" is assigned to after it is declared');
     expect(errors[1]!.message).toContain('Mutating assigns to it or changes it through an alias');
   });
@@ -1081,14 +1081,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(given.author).toMatchObject({ avatar_8958ccf1: 'avatar-8' });
 
     const [unsure] = bindingErrors().filter((each) => each.line === 37);
-    expect(`${unsure?.column} ${unsure?.code}`).toBe('40 NOGQL1012');
+    expect(`${unsure?.column} ${unsure?.code}`).toBe('40 TACTIQL1012');
     expect(unsure!.message).toContain('only runs behind a condition the query cannot evaluate when it starts');
   });
 
   it('compares fragment arguments where fragments meet, through wrappers too', () => {
     // Values: an error at the second wrapper, naming the first.
     const [wrapped] = bindingErrors().filter((each) => each.line === 50);
-    expect(`${wrapped?.column} ${wrapped?.code}`).toBe('51 NOGQL2005');
+    expect(`${wrapped?.column} ${wrapped?.code}`).toBe('51 TACTIQL2005');
     expect(wrapped!.message).toContain(
       'The same object gets comments(first: 1) through One (argBindingErrors.tsx:50:30) and comments(first: 2) through Two (argBindingErrors.tsx:50:51)',
     );
@@ -1108,7 +1108,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('specializes the native document where values meet across fragments', () => {
-    // `operation` checks that each compiles without diagnostics, NOGQL2003 included.
+    // `operation` checks that each compiles without diagnostics, TACTIQL2003 included.
     for (const name of ['Twice', 'SameField', 'Nested']) operation('argNative.tsx', `argNative_${name}Query`, 'native');
     const twice = operation('argNative.tsx', 'argNative_TwiceQuery', 'native');
     expect(twice.persistedDocument).toContain('...argNative_Child_todo_a61bedd2\n    ...argNative_Wrapper_todo_a61bedd2\n');
@@ -1198,7 +1198,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('asks the checker for the type of a receiver that a predicate or an assertion narrows', () => {
     // Both reads narrow a `{}` to Todo; reusing the declared `{}` would select nothing, silently.
     const { diagnostics } = compiler.transform(file('narrowedReceivers.tsx'))!;
-    expect(diagnostics.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['9:25 NOGQL1001', '14:10 NOGQL1001']);
+    expect(diagnostics.map((each) => `${each.line}:${each.column} ${each.code}`)).toEqual(['9:25 TACTIQL1001', '14:10 TACTIQL1001']);
   });
 
   it('links props passed on through many levels in polynomial time', () => {
@@ -1214,7 +1214,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     }
     // A value that is not passed through any more is an error where it is passed on.
     const [overflow] = bindingErrors().filter((each) => each.line === 92);
-    expect(`${overflow?.column} ${overflow?.code}`).toBe('12 NOGQL1040');
+    expect(`${overflow?.column} ${overflow?.code}`).toBe('12 TACTIQL1040');
     expect(overflow!.message).toContain('argBindingErrors_Many_todo passes more than 32 props on to the components it renders');
   });
 
@@ -1284,7 +1284,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         const mutation = startMutation();
 
         async function onSubmit(text: string) {
-          const todo = await mutation($nogql_mutations_onSubmit_addTodoMutation, "addTodo", { text: text.trim(), first: props.first });
+          const todo = await mutation($tactiql_mutations_onSubmit_addTodoMutation, "addTodo", { text: text.trim(), first: props.first });
           console.log(todo.id, todo.comments_115ad97c.length);
           return <TodoItem todo={todo} />;
         }
@@ -1293,9 +1293,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       }
 
       export function EditTodo({ mutation, input }: { mutation: $Mutation; input: { text: string } }) {
-        const save = () => mutation($nogql_mutations_save_addTodoMutation, "addTodo", (($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input)).then((todo) => todo.text);
-        const rename = (id: string) => mutation($nogql_mutations_rename_updateTodoMutation, "updateTodo", { id: id, text: input.text });
-        const clear = () => mutation($nogql_mutations_clear_clearCompletedMutation, "clearCompleted");
+        const save = () => mutation($tactiql_mutations_save_addTodoMutation, "addTodo", (($tactiql) => ({ text: $tactiql.text, done: $tactiql.done }))(input)).then((todo) => todo.text);
+        const rename = (id: string) => mutation($tactiql_mutations_rename_updateTodoMutation, "updateTodo", { id: id, text: input.text });
+        const clear = () => mutation($tactiql_mutations_clear_clearCompletedMutation, "clearCompleted");
         return [save, rename, clear];
       }
       "
@@ -1365,10 +1365,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
       export function Feed(props: { authorId: string; paused: boolean }) {
         const subscription = startSubscription();
-        const latest = subscription($nogql_subscriptions_Feed_todoAddedSubscription, "todoAdded", { authorId: props.authorId });
-        const texts = subscription($nogql_subscriptions_Feed_todoAddedSubscription2, "todoAdded", { authorId: props.authorId }, (all: string[] = [], todo) => [...all, todo.text]);
-        const todos = subscription($nogql_subscriptions_Feed_todoAddedSubscription3, "todoAdded", undefined, appendTodo);
-        const ticks = subscription($nogql_subscriptions_Feed_tickSubscription, "tick", undefined, { pause: props.paused });
+        const latest = subscription($tactiql_subscriptions_Feed_todoAddedSubscription, "todoAdded", { authorId: props.authorId });
+        const texts = subscription($tactiql_subscriptions_Feed_todoAddedSubscription2, "todoAdded", { authorId: props.authorId }, (all: string[] = [], todo) => [...all, todo.text]);
+        const todos = subscription($tactiql_subscriptions_Feed_todoAddedSubscription3, "todoAdded", undefined, appendTodo);
+        const ticks = subscription($tactiql_subscriptions_Feed_tickSubscription, "tick", undefined, { pause: props.paused });
         return (
           <div>
             {latest && <TodoItem todo={latest} />}
@@ -1387,8 +1387,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "14:15 NOGQL1010: Call "mutation.addTodo" directly, like mutation.addTodo({ ... }): each call of a mutation or subscription field is compiled into its own operation, so the field cannot be stored, passed around or picked at runtime.",
-          "8:28 NOGQL1009: "first" must be known when the mutation is sent, because fields read from the result of addTodo() are part of the same request. It comes from that result (mutation.addTodo({ text })), so it is known only once the request is answered: read the field in a follow-up query, in a component that receives the id of the object.",
+          "14:15 TACTIQL1010: Call "mutation.addTodo" directly, like mutation.addTodo({ ... }): each call of a mutation or subscription field is compiled into its own operation, so the field cannot be stored, passed around or picked at runtime.",
+          "8:28 TACTIQL1009: "first" must be known when the mutation is sent, because fields read from the result of addTodo() are part of the same request. It comes from that result (mutation.addTodo({ text })), so it is known only once the request is answered: read the field in a follow-up query, in a component that receives the id of the object.",
         ]
       `);
   });
@@ -1473,22 +1473,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(compiler.transform(file('executors/optimisticErrors.tsx'))!.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "7:58 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "value": the compiler selects every field written in it, so it has to see them.",
-          "8:46 NOGQL1070: Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, not as a variable: the compiler selects every field written in it, so it has to see them.",
-          "9:60 NOGQL1070: Write the fields of updateTodo() one by one instead of spreading "todo", like { id: todo.id, done: !todo.done }: every field in an optimistic value is selected by the mutation, and a spread hides which ones (and would copy everything else the object has).",
-          "10:58 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
-          "11:40 NOGQL1072: pin() is a Node, which can be Comment or Todo or User: write which one this object is, { __typename: 'Comment', ... }, so the runtime knows which objects to change.",
-          "12:54 NOGQL1072: "TodoEdge" is not a type pin() can be; it can be Comment, Todo, User.",
-          "13:64 NOGQL1073: "comments" takes arguments and returns Comment, which has key fields: the Comment each set of arguments returns is another object, which an optimistic value cannot pick. Write the Comment itself where the result returns it, { id: …, ... }, or leave "comments" out: it shows the new value when the mutation returns. (A field with arguments that returns a scalar or an object without key fields can be written: comments: value, or comments: (args) => value for each set of arguments.)",
-          "14:52 NOGQL1074: addTodos() returns a list ([Todo!]!); an optimistic value changes objects that are on screen, found by their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns (insert: and remove: next to optimistic change lists while it runs).",
-          "15:78 NOGQL1074: "todos" is a list of Todo, written here with objects that are not the list's own. To remove or reorder objects already in it, write it from the list itself, like user.todos.filter((todo) => ...) or [...user.todos].sort(...): each query then shows the list from its own objects. To add an object, insert it next to optimistic: insert: { into: user.todos, value: { id: temporaryId(), ... } }. Or leave it out: the list shows what the mutation returns. (A list of scalars can be written: it is replaced whole.)",
-          "16:43 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "1", so the compiler sees which type each is and which fields it writes.",
-          "17:64 NOGQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
-          "18:44 NOGQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that: it selects every field an optimistic value writes.",
-          "19:46 NOGQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, optimistic: { id: todo.id, done: true } }.",
-          "20:78 NOGQL1070: "options" may hold an optimistic value, which would replace the one written here when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, optimistic: { id: todo.id, done: true } }.",
-          "21:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }: "[key]" may be "optimistic", and the compiler has to see an optimistic value: it selects every field an optimistic value writes.",
-          "22:46 NOGQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }, { patch: { __typename: 'Todo', id: todo.id, done: true } }, { remove: todo } or { insert: { into: query.todos(), value: { id: temporaryId(), text } } }: "[name]" may be "optimistic", "patch", "remove" or "insert", and the compiler has to see an optimistic value, a patch, objects to remove or an insert: it selects every field an optimistic value writes, it checks which objects and fields a patch writes, it selects the key fields of the objects remove takes and it resolves the list insert.into names.",
+          "7:58 TACTIQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "value": the compiler selects every field written in it, so it has to see them.",
+          "8:46 TACTIQL1070: Write the optimistic value as an object literal in the call, { optimistic: { id: todo.id, done: !todo.done } }, not as a variable: the compiler selects every field written in it, so it has to see them.",
+          "9:60 TACTIQL1070: Write the fields of updateTodo() one by one instead of spreading "todo", like { id: todo.id, done: !todo.done }: every field in an optimistic value is selected by the mutation, and a spread hides which ones (and would copy everything else the object has).",
+          "10:58 TACTIQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
+          "11:40 TACTIQL1072: pin() is a Node, which can be Comment or Todo or User: write which one this object is, { __typename: 'Comment', ... }, so the runtime knows which objects to change.",
+          "12:54 TACTIQL1072: "TodoEdge" is not a type pin() can be; it can be Comment, Todo, User.",
+          "13:64 TACTIQL1073: "comments" takes arguments and returns Comment, which has key fields: the Comment each set of arguments returns is another object, which an optimistic value cannot pick. Write the Comment itself where the result returns it, { id: …, ... }, or leave "comments" out: it shows the new value when the mutation returns. (A field with arguments that returns a scalar or an object without key fields can be written: comments: value, or comments: (args) => value for each set of arguments.)",
+          "14:52 TACTIQL1074: addTodos() returns a list ([Todo!]!); an optimistic value changes objects that are on screen, found by their key fields, and cannot add to or remove from a list. Leave it out: lists refresh when the mutation returns (insert: and remove: next to optimistic change lists while it runs).",
+          "15:78 TACTIQL1074: "todos" is a list of Todo, written here with objects that are not the list's own. To remove or reorder objects already in it, write it from the list itself, like user.todos.filter((todo) => ...) or [...user.todos].sort(...): each query then shows the list from its own objects. To add an object, insert it next to optimistic: insert: { into: user.todos, value: { id: temporaryId(), ... } }. Or leave it out: the list shows what the mutation returns. (A list of scalars can be written: it is replaced whole.)",
+          "16:43 TACTIQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "1", so the compiler sees which type each is and which fields it writes.",
+          "17:64 TACTIQL1075: Todo has no field "isDone", so an optimistic value cannot show one.",
+          "18:44 TACTIQL1070: Write the options of updateTodo() as an object literal in the call, like { optimistic: { id: todo.id, done: true } }, not "options": its type allows an optimistic value, and the compiler has to see that: it selects every field an optimistic value writes.",
+          "19:46 TACTIQL1070: "options" may hold an optimistic value, which would be hidden when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, optimistic: { id: todo.id, done: true } }.",
+          "20:78 TACTIQL1070: "options" may hold an optimistic value, which would replace the one written here when the options of updateTodo() are spread: the compiler reads it in the call (it selects every field an optimistic value writes). Spread only options without one (a type without an "optimistic" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, optimistic: { id: todo.id, done: true } }.",
+          "21:46 TACTIQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }: "[key]" may be "optimistic", and the compiler has to see an optimistic value: it selects every field an optimistic value writes.",
+          "22:46 TACTIQL1070: Write the options of updateTodo() with plain names, like { optimistic: { id: todo.id, done: true } }, { patch: { __typename: 'Todo', id: todo.id, done: true } }, { remove: todo } or { insert: { into: query.todos(), value: { id: temporaryId(), text } } }: "[name]" may be "optimistic", "patch", "remove" or "insert", and the compiler has to see an optimistic value, a patch, objects to remove or an insert: it selects every field an optimistic value writes, it checks which objects and fields a patch writes, it selects the key fields of the objects remove takes and it resolves the list insert.into names.",
         ]
       `);
   });
@@ -1505,7 +1505,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
     expect(messages('executors/keys.ts')).toMatchInlineSnapshot(`
       [
-        "11:18 NOGQL1030: "props.field" does not name one mutation or subscription field. Call the field by name, like executor.field({ ... }), or index with a constant (const field = 'name'): every call site is compiled into one operation.",
+        "11:18 TACTIQL1030: "props.field" does not name one mutation or subscription field. Call the field by name, like executor.field({ ... }), or index with a constant (const field = 'name'): every call site is compiled into one operation.",
       ]
     `);
   });
@@ -1605,7 +1605,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports a reducer it cannot see', () => {
     expect(messages('executors/reducerErrors.tsx')).toMatchInlineSnapshot(`
       [
-        "8:37 NOGQL1031: Cannot see which function "props.fold ? keep : drop" is, so the fields its events and its result are read with are unknown. Pass the reducer as a function literal, or as the name of a function declared in your code.",
+        "8:37 TACTIQL1031: Cannot see which function "props.fold ? keep : drop" is, so the fields its events and its result are read with are unknown. Pass the reducer as a function literal, or as the name of a function declared in your code.",
       ]
     `);
   });
@@ -1617,14 +1617,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       '  addTodo(text: "fixed") {',
       '  addTodo(text: "from settings") {',
     ]);
-    expect(body('executors/effects.ts')).toContain('mutation($nogql_effects_Effects_addTodoMutation, "addTodo", { text: next() }),');
+    expect(body('executors/effects.ts')).toContain('mutation($tactiql_effects_Effects_addTodoMutation, "addTodo", { text: next() }),');
   });
 
   it('reports spread arguments to an executor call', () => {
     expect(messages('executors/spread.ts')).toMatchInlineSnapshot(`
       [
-        "5:39 NOGQL1032: Pass the arguments of addTodo() one by one instead of spreading "...pair": addTodo(args, options), leaving out what you do not need, so the compiler can see the arguments object and the options.",
-        "11:28 NOGQL1032: Pass the arguments of tick() one by one instead of spreading "...rest": tick(reducer, options), leaving out what you do not need, so the compiler can see the arguments object and the options.",
+        "5:39 TACTIQL1032: Pass the arguments of addTodo() one by one instead of spreading "...pair": addTodo(args, options), leaving out what you do not need, so the compiler can see the arguments object and the options.",
+        "11:28 TACTIQL1032: Pass the arguments of tick() one by one instead of spreading "...rest": tick(reducer, options), leaving out what you do not need, so the compiler can see the arguments object and the options.",
       ]
     `);
   });
@@ -1634,7 +1634,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
       export function Texts() {
         const subscription = startSubscription();
-        return subscription($nogql_typeArguments_Texts_todoAddedSubscription, "todoAdded", undefined, (all = [], todo) => [...all, todo.text]);
+        return subscription($tactiql_typeArguments_Texts_todoAddedSubscription, "todoAdded", undefined, (all = [], todo) => [...all, todo.text]);
       }
       "
     `);
@@ -1647,7 +1647,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     process.emitWarning = () => {}; // stripTypeScriptTypes is experimental
     try {
       const js = stripTypeScriptTypes(code);
-      const artifacts = compiler.transform(file(name))!.operations.map((operation) => `const $nogql_${operation.name} = '${operation.name}';`);
+      const artifacts = compiler.transform(file(name))!.operations.map((operation) => `const $tactiql_${operation.name} = '${operation.name}';`);
       return new Function(`${artifacts.join('')}${js}; return { ${exports.join(', ')} };`)();
     } finally {
       process.emitWarning = emitWarning;
@@ -1659,15 +1659,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
       export function Optional(mutation: $Mutation | undefined, holder: { mutation?: $Mutation } | undefined, next: () => string) {
         return [
-          mutation?.($nogql_optional_Optional_addTodoMutation, "addTodo", { text: next() }),
-          mutation?.($nogql_optional_Optional_addTodoMutation2, "addTodo", { text: next() }),
-          holder?.mutation?.($nogql_optional_Optional_clearCompletedMutation, "clearCompleted"),
-          holder?.mutation!($nogql_optional_Optional_addTodoMutation3, "addTodo", { text: next() }),
+          mutation?.($tactiql_optional_Optional_addTodoMutation, "addTodo", { text: next() }),
+          mutation?.($tactiql_optional_Optional_addTodoMutation2, "addTodo", { text: next() }),
+          holder?.mutation?.($tactiql_optional_Optional_clearCompletedMutation, "clearCompleted"),
+          holder?.mutation!($tactiql_optional_Optional_addTodoMutation3, "addTodo", { text: next() }),
         ];
       }
 
       export function Present(mutation: $Mutation, next: () => string) {
-        return [mutation($nogql_optional_Present_addTodoMutation, "addTodo", { text: next() }), mutation($nogql_optional_Present_addTodoMutation2, "addTodo", { text: next() })];
+        return [mutation($tactiql_optional_Present_addTodoMutation, "addTodo", { text: next() }), mutation($tactiql_optional_Present_addTodoMutation2, "addTodo", { text: next() })];
       }
       "
     `);
@@ -1712,7 +1712,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       }
       "
     `);
-    expect(result.code).toContain('mutation($nogql_fragmentArgs_addAndShow_addTodoMutation, "addTodo", { count: props.count })');
+    expect(result.code).toContain('mutation($tactiql_fragmentArgs_addAndShow_addTodoMutation, "addTodo", { count: props.count })');
   });
 
   it('sends exactly the declared arguments of an object passed through, read once, with their defaults', () => {
@@ -1748,19 +1748,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(body('executors/passthrough.ts')).toMatchInlineSnapshot(`
       "
       export function save(mutation: $Mutation, input: { text: string; done?: boolean }) {
-        return mutation($nogql_passthrough_save_addTodoMutation, "addTodo", (($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input));
+        return mutation($tactiql_passthrough_save_addTodoMutation, "addTodo", (($tactiql) => ({ text: $tactiql.text, done: $tactiql.done }))(input));
       }
 
       export function saveAndCount(mutation: $Mutation, input: { text: string }, first: number) {
-        return mutation($nogql_passthrough_saveAndCount_addTodoMutation, "addTodo", { ...(($nogql) => ({ text: $nogql.text, done: $nogql.done }))(input), first: first }).then((todo) => todo.comments_115ad97c.length);
+        return mutation($tactiql_passthrough_saveAndCount_addTodoMutation, "addTodo", { ...(($tactiql) => ({ text: $tactiql.text, done: $tactiql.done }))(input), first: first }).then((todo) => todo.comments_115ad97c.length);
       }
 
       export function follow(subscription: $Subscription, filter: { authorId?: string } | undefined) {
-        return subscription($nogql_passthrough_follow_todoAddedSubscription, "todoAdded", (($nogql) => ({ authorId: $nogql?.authorId }))(filter));
+        return subscription($tactiql_passthrough_follow_todoAddedSubscription, "todoAdded", (($tactiql) => ({ authorId: $tactiql?.authorId }))(filter));
       }
 
       export function maybeDone(mutation: $Mutation, text: string, done: boolean | undefined) {
-        return mutation($nogql_passthrough_maybeDone_addTodoMutation, "addTodo", { text: text, done: done });
+        return mutation($tactiql_passthrough_maybeDone_addTodoMutation, "addTodo", { text: text, done: done });
       }
       "
     `);
@@ -1789,17 +1789,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
       export async function twice(text: string) {
         const mutation = startMutation();
-        return mutation($nogql_executors_nested_twice_addTodoMutation, "addTodo", { text: (await mutation($nogql_executors_nested_twice_addTodoMutation2, "addTodo", { text: text })).text });
+        return mutation($tactiql_executors_nested_twice_addTodoMutation, "addTodo", { text: (await mutation($tactiql_executors_nested_twice_addTodoMutation2, "addTodo", { text: text })).text });
       }
 
       export function fromQuery() {
         const mutation = startMutation();
-        return mutation($nogql_executors_nested_fromQuery_addTodoMutation, "addTodo", { text: startQuery($nogql_executors_nested_fromQueryQuery).todos_e398fa63[0]?.text ?? '' });
+        return mutation($tactiql_executors_nested_fromQuery_addTodoMutation, "addTodo", { text: startQuery($tactiql_executors_nested_fromQueryQuery).todos_e398fa63[0]?.text ?? '' });
       }
 
       export function Feed() {
         const subscription = startSubscription();
-        return subscription($nogql_executors_nested_Feed_todoAddedSubscription, "todoAdded", { id: startQuery($nogql_executors_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
+        return subscription($tactiql_executors_nested_Feed_todoAddedSubscription, "todoAdded", { id: startQuery($tactiql_executors_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
       }
       "
     `);
@@ -1816,7 +1816,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     try {
       const result = compiler.transform(file('executors/nested.ts'))!;
       expect(result.code).toBeUndefined();
-      expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1033']);
+      expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1033']);
     } finally {
       analysis.rewrites = rewrites;
     }
@@ -1825,7 +1825,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('inserts the operation after a directive that has no semicolon', () => {
     const { code } = compiler.transform(file('transforms/directive.ts'))!;
     const lines = code!.split('\n');
-    expect(lines[0]).toMatch(/^'use client'; const \$nogql_directive_viewerNameQuery = \{.*\};$/);
+    expect(lines[0]).toMatch(/^'use client'; const \$tactiql_directive_viewerNameQuery = \{.*\};$/);
     expect(lines[1]).toBe("import { startQuery } from '../graphql';");
   });
 
@@ -1833,14 +1833,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { code } = compiler.transform(file('transforms/shapes.ts'))!;
     const lines = code!.split('\n');
     expect(lines[0]).toBe('/** @jsxImportSource preact */');
-    expect(lines[1]).toMatch(/^const \$nogql_transforms_shapes_todoCountQuery = .*; import \{ startQuery \} from '..\/graphql';$/);
-    expect(lines[3]).toMatch(/^export const todoCount = \(\) => \(startQuery\(\$nogql_transforms_shapes_todoCountQuery\)\.todos_[0-9a-f]+\)\.length;$/);
-    expect(lines[5]).toMatch(/^export const avatar = \(\) => startQuery\(\$nogql_transforms_shapes_avatarQuery\)\.viewer\?\.\["avatar_[0-9a-f]+"\];$/);
+    expect(lines[1]).toMatch(/^const \$tactiql_transforms_shapes_todoCountQuery = .*; import \{ startQuery \} from '..\/graphql';$/);
+    expect(lines[3]).toMatch(/^export const todoCount = \(\) => \(startQuery\(\$tactiql_transforms_shapes_todoCountQuery\)\.todos_[0-9a-f]+\)\.length;$/);
+    expect(lines[5]).toMatch(/^export const avatar = \(\) => startQuery\(\$tactiql_transforms_shapes_avatarQuery\)\.viewer\?\.\["avatar_[0-9a-f]+"\];$/);
   });
 
   it('reports a field call nested in arguments instead of failing to rewrite', () => {
     const result = compiler.transform(file('transforms/nested.ts'))!;
-    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1004']);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1004']);
     expect(result.code).toBeUndefined();
   });
 
@@ -1925,15 +1925,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports colliding response keys, unknown keys and guards it cannot hoist, and tells two Row modules apart by their directories', () => {
     const { diagnostics, operations } = compiler.transform(file('reviewErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '13:45 NOGQL1014',
-      '19:10 NOGQL1013',
-      '25:45 NOGQL1015',
+      '13:45 TACTIQL1014',
+      '19:10 TACTIQL1013',
+      '25:45 TACTIQL1015',
     ]);
     const [collision, key, guard] = diagnostics.map((diagnostic) => diagnostic.message);
     expect(collision).toContain('todos(limit: 67493) and todos(limit: 48275) get the same response key "todos_02babecf"');
     expect(key).toContain('the key "props.key as any" is not a string literal');
     expect(guard).toContain('"p.opts.limit" is only safe to evaluate when "ready && p.opts" holds');
-    // a/Row.ts and b/Row.ts used to both make Row_t (NOGQL2001); their directories now name them.
+    // a/Row.ts and b/Row.ts used to both make Row_t (TACTIQL2001); their directories now name them.
     const both = operations.find((operation) => operation.name === 'reviewErrors_BothRowsQuery')!;
     expect(both.fragments.map((fragment) => fragment.name).sort()).toEqual(['a_Row_t', 'b_Row_t']);
   });
@@ -2044,11 +2044,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "9:18 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "save" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
-          "16:19 NOGQL1007: Cannot see what reads the Todo data passed as "todo": "C" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
-          "22:24 NOGQL1007: Cannot see what "props.extra" passes as "todo" here, so the fields read from it cannot be added to the query. Pass "todo" explicitly after the spread.",
-          "39:42 NOGQL1017: The type "todo" is passed as nests deeper than the compiler follows (it may be recursive). Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.",
-          "38:17 NOGQL1007: Cannot see what reads the Todo data assigned here: "holder.todo" is a property, and reads of a property cannot be followed back to what is assigned to it. Keep the id instead (in state, a ref or a store) and look the object up in the current query data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow.",
+          "9:18 TACTIQL1007: Cannot see what reads the Todo data passed as "todo": "save" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "16:19 TACTIQL1007: Cannot see what reads the Todo data passed as "todo": "C" is a value of a function type, so the compiler cannot see which function runs. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "22:24 TACTIQL1007: Cannot see what "props.extra" passes as "todo" here, so the fields read from it cannot be added to the query. Pass "todo" explicitly after the spread.",
+          "39:42 TACTIQL1017: The type "todo" is passed as nests deeper than the compiler follows (it may be recursive). Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.",
+          "38:17 TACTIQL1007: Cannot see what reads the Todo data assigned here: "holder.todo" is a property, and reads of a property cannot be followed back to what is assigned to it. Keep the id instead (in state, a ref or a store) and look the object up in the current query data, e.g. todos.find((todo) => todo.id === selectedId), which the compiler can follow.",
         ]
       `);
   });
@@ -2090,9 +2090,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports assignments it cannot follow, and does not hoist bindings that change', () => {
     const { diagnostics } = compiler.transform(file('bindingErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '9:10 NOGQL1001',
-      '21:21 NOGQL1004',
-      '21:55 NOGQL1004',
+      '9:10 TACTIQL1001',
+      '21:21 TACTIQL1004',
+      '21:55 TACTIQL1004',
     ]);
     expect(diagnostics[0]!.message).toContain('"todo" is assigned at line 8 in a way the compiler cannot follow');
     expect(diagnostics[1]!.message).toContain('bindings that are never assigned again ("limit" is;');
@@ -2174,12 +2174,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "17:23 NOGQL1018: Cannot tell which query the data in "todo" comes from: "forEachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "forEachTodo" calls it), or make "forEachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
-          "20:22 NOGQL1018: Cannot tell which query the data in "todo" comes from: nothing passed to "Lone" alongside this function carries that data. Pass the data to the same call.",
-          "40:14 NOGQL1001: Cannot tell where "made" comes from: "props.make" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
-          "40:38 NOGQL1001: Cannot tell where "limited(todos[0], props.first)[0]" comes from: "limited" returns a field read with arguments that depend on its parameters. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
-          "17:15 NOGQL1007: Cannot see what reads the Todo data passed as "todos": "forEachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
-          "29:36 NOGQL1018: Nothing passed to "withBorder" alongside "TodoItem" carries the Todo data it reads, so the compiler cannot tell which query to add its fields to. Render "TodoItem" where the data is passed to it (<TodoItem todo={...} />) instead of wrapping it, or pass the data to the same call.",
+          "17:23 TACTIQL1018: Cannot tell which query the data in "todo" comes from: "forEachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "forEachTodo" calls it), or make "forEachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
+          "20:22 TACTIQL1018: Cannot tell which query the data in "todo" comes from: nothing passed to "Lone" alongside this function carries that data. Pass the data to the same call.",
+          "40:14 TACTIQL1001: Cannot tell where "made" comes from: "props.make" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "40:38 TACTIQL1001: Cannot tell where "limited(todos[0], props.first)[0]" comes from: "limited" returns a field read with arguments that depend on its parameters. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "17:15 TACTIQL1007: Cannot see what reads the Todo data passed as "todos": "forEachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "29:36 TACTIQL1018: Nothing passed to "withBorder" alongside "TodoItem" carries the Todo data it reads, so the compiler cannot tell which query to add its fields to. Render "TodoItem" where the data is passed to it (<TodoItem todo={...} />) instead of wrapping it, or pass the data to the same call.",
         ]
       `);
   });
@@ -2393,13 +2393,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "19:14 NOGQL1056: "pick" returns what the function passed for it returns, and the one at callbackErrors.tsx:34:37 returns data it does not get through its parameters, so the fields read from the result here cannot be added to its query. Return data from what "pick" is called with, or read the fields in that function.",
-          "27:20 NOGQL1018: Cannot tell which query the data in "todo" comes from: "eachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "eachTodo" calls it), or make "eachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
-          "14:13 NOGQL1018: "subscribe" may call "onSelect" with data from anywhere: nothing passed to it alongside carries the data, and its code is out of sight or does not say which data it passes. Call "onSelect" here with the data, or pass it to a function of this project that does.",
-          "27:12 NOGQL1007: Cannot see what reads the Todo data passed as "todos": "eachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
-          "30:35 NOGQL1055: Cannot see which function "props.handlers[props.kind]" is: "ERow" calls what is passed as "onSelect" with schema data, and what that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.",
-          "31:36 NOGQL1055: "Alias" calls what is passed as "onSelect" with schema data, but the compiler cannot connect this call of "Alias" to its code (it is called through a variable or a wrapper written in this project), so what this function reads would not be fetched. Call or render "Alias" by its name.",
-          "32:29 NOGQL1055: Cannot see which function "handlers" passes as "onSelect": "ERow" calls it with schema data, and what that function reads has to be added to the query. Pass "onSelect" explicitly after the spread.",
+          "19:14 TACTIQL1056: "pick" returns what the function passed for it returns, and the one at callbackErrors.tsx:34:37 returns data it does not get through its parameters, so the fields read from the result here cannot be added to its query. Return data from what "pick" is called with, or read the fields in that function.",
+          "27:20 TACTIQL1018: Cannot tell which query the data in "todo" comes from: "eachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "eachTodo" calls it), or make "eachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
+          "14:13 TACTIQL1018: "subscribe" may call "onSelect" with data from anywhere: nothing passed to it alongside carries the data, and its code is out of sight or does not say which data it passes. Call "onSelect" here with the data, or pass it to a function of this project that does.",
+          "27:12 TACTIQL1007: Cannot see what reads the Todo data passed as "todos": "eachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
+          "30:35 TACTIQL1055: Cannot see which function "props.handlers[props.kind]" is: "ERow" calls what is passed as "onSelect" with schema data, and what that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.",
+          "31:36 TACTIQL1055: "Alias" calls what is passed as "onSelect" with schema data, but the compiler cannot connect this call of "Alias" to its code (it is called through a variable or a wrapper written in this project), so what this function reads would not be fetched. Call or render "Alias" by its name.",
+          "32:29 TACTIQL1055: Cannot see which function "handlers" passes as "onSelect": "ERow" calls it with schema data, and what that function reads has to be added to the query. Pass "onSelect" explicitly after the spread.",
         ]
       `);
   });
@@ -2489,9 +2489,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('hooks/aliases.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       // A `let`, a property the module assigns, and a hook passed as a prop are not followed.
-      '44:11 NOGQL1001',
-      '44:29 NOGQL1001',
-      '49:10 NOGQL1001',
+      '44:11 TACTIQL1001',
+      '44:29 TACTIQL1001',
+      '49:10 TACTIQL1001',
     ]);
     expect(diagnostics[2]!.message).toContain('Call it where the function is named (for a hook, in the component that passes it)');
     const hook = compiler.transform(file('hooks/aliasHooks.ts'))!;
@@ -2534,7 +2534,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('hooks/calleeSyntax.ts'))!;
     // A key only the checker knows, and a destructured binding: the hook's module finds its
     // callers by syntax, so these are errors, never a query without the field.
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['40:10 NOGQL1001', '47:10 NOGQL1001']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['40:10 TACTIQL1001', '47:10 TACTIQL1001']);
     const documents = Object.fromEntries(compiler.transform(file('hooks/calleeHooks.ts'))!.operations.map((operation) => [operation.name, operation.document]));
     for (const syntax of ['Direct', 'Dotted', 'Bracket', 'TemplateKey', 'Aliased', 'Held', 'HeldBracket']) {
       expect([syntax, /\btext\b/.test(documents[`calleeHooks_use${syntax}Query`]!)]).toEqual([syntax, true]);
@@ -2546,8 +2546,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "8:11 NOGQL1001: Cannot tell where "todos[0]" comes from: "load" may run "useTodos" (or any function of its type), which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
-          "8:56 NOGQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
+          "8:11 TACTIQL1001: Cannot tell where "todos[0]" comes from: "load" may run "useTodos" (or any function of its type), which returns data of its own query, and only calls the compiler can follow to it get their reads added to that query: call it by name (useTodos(...)), through a const, a property of a const object, or a conditional. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "8:56 TACTIQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
         ]
       `);
   });
@@ -2639,13 +2639,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('signals/signalErrors.tsx'))!;
     // Reported at the write, with the argument it makes stale as related.
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '10:3 NOGQL1004',
-      '18:5 NOGQL1004',
-      '29:5 NOGQL1004',
-      '41:30 NOGQL1004',
-      '56:3 NOGQL1004',
-      '62:3 NOGQL1004',
-      '70:3 NOGQL1004',
+      '10:3 TACTIQL1004',
+      '18:5 TACTIQL1004',
+      '29:5 TACTIQL1004',
+      '41:30 TACTIQL1004',
+      '56:3 TACTIQL1004',
+      '62:3 TACTIQL1004',
+      '70:3 TACTIQL1004',
     ]);
     expect(diagnostics.map((diagnostic) => diagnostic.related?.map((related) => `${related.line}:${related.column}`))).toEqual([
       ['11:34'], ['22:31'], ['33:58'], ['42:29'], ['57:31'], ['63:31'], ['71:31'],
@@ -2670,15 +2670,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(list!.document).toContain('note_e7ebe99e: note(locale: $locale)');
     expect(list!.document).toContain('tags @include(if: $detailed)');
     // The owner computes them with its own names for what they read, importing those.
-    expect(result.code).toContain('import { locale as $nogql_locale, sizes as $nogql_sizes, LocaleContext as $nogql_LocaleContext } from "./session";');
+    expect(result.code).toContain('import { locale as $tactiql_locale, sizes as $tactiql_sizes, LocaleContext as $tactiql_LocaleContext } from "./session";');
     expect(result.code).toContain(
-      'startQuery($nogql_ambient_ListQuery, { locale: $nogql_locale.value, avatar: $nogql_sizes.avatar, ' +
-        'first: (useContext($nogql_LocaleContext)).locale === \'en\' ? 2 : 3, detailed: !!((useContext($nogql_LocaleContext)).detailed) })',
+      'startQuery($tactiql_ambient_ListQuery, { locale: $tactiql_locale.value, avatar: $tactiql_sizes.avatar, ' +
+        'first: (useContext($tactiql_LocaleContext)).locale === \'en\' ? 2 : 3, detailed: !!((useContext($tactiql_LocaleContext)).detailed) })',
     );
     // In its own module, a binding needs no export and no import.
     const same = compiler.transform(file('ambient/Themed.tsx'))!;
     expect(same.diagnostics).toEqual([]);
-    expect(same.code).toContain('startQuery($nogql_Themed_SameModuleQuery, { theme: theme.value })');
+    expect(same.code).toContain('startQuery($tactiql_Themed_SameModuleQuery, { theme: theme.value })');
     expect(same.code).not.toContain('import { theme');
     // The native document uses the operation's variables in the fragments, not arguments.
     const nativeList = native.transform(file('ambient/List.tsx'))!;
@@ -2692,15 +2692,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(useTodos.document).toContain('tags @include(if: $detailed)');
     // A definition's reader: a signal is evaluated when the definition runs, a context cannot be.
     const page = hooks.operations.find((operation) => operation.name === 'hooks_pageQuery')!;
-    expect(page.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$after = $nogql_param', '$locale = locale.value']);
-    expect(hooks.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['19:113 NOGQL1138']);
+    expect(page.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$after = $tactiql_param', '$locale = locale.value']);
+    expect(hooks.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['19:113 TACTIQL1138']);
   });
 
   it('computes an ambient value next to a prop, through a render callback that forwards only the prop', () => {
     const result = compiler.transform(file('ambient/Shop.tsx'))!;
     expect(result.diagnostics).toEqual([]);
     expect(result.operations[0]!.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual(['$first = first', '$locale = locale.value']);
-    expect(result.code).toContain('startQuery($nogql_ShopQuery, { first: first, locale: $nogql_locale.value })');
+    expect(result.code).toContain('startQuery($tactiql_ShopQuery, { first: first, locale: $tactiql_locale.value })');
     expect(result.code).toContain('renderItem={(todo) => <Card todo={todo} first={first} />}');
   });
 
@@ -2759,9 +2759,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(preact.diagnostics).toEqual([]);
     expect(preact.operations[0]!.document).toContain('avatar(size: 7)');
     expect(preact.operations[0]!.document).toMatch(/\bname\b[\s\S]*\.\.\.preact_named_viewer/);
-    // A prop, a function picked at runtime, what a call returns: NOGQL1139 at the child, with the fix.
+    // A prop, a function picked at runtime, what a call returns: TACTIQL1139 at the child, with the fix.
     const { diagnostics } = compiler.transform(file('context/consumers/errors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:28 NOGQL1139', '16:25 NOGQL1139', '17:25 NOGQL1139']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:28 TACTIQL1139', '16:25 TACTIQL1139', '17:25 TACTIQL1139']);
     expect(diagnostics[0]!.message).toContain('The child of <Author.Consumer> is "render", which the compiler cannot follow to the code of a function');
     expect(diagnostics[0]!.message).toContain('Write the function in place (<Author.Consumer>{(value) => ...}</Author.Consumer>)');
     expect(diagnostics[0]!.message).toContain('useContext(Author)');
@@ -2770,7 +2770,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('follows a named function wherever one written in place is followed, or says to write it in place', () => {
     const result = compiler.transform(file('named/elsewhere.tsx'))!;
     // startPages(), api.watch(), defineQuery(), api.query(): the function has to be written there.
-    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['10 NOGQL1060', '19 NOGQL1098', '26 NOGQL1090', '53 NOGQL1097']);
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['10 TACTIQL1060', '19 TACTIQL1098', '26 TACTIQL1090', '53 TACTIQL1097']);
     const document = (name: string) => result.operations.find((operation) => operation.name === name)!.document;
     // useAction(), an array method's callback, a render prop of a project component: followed.
     expect(document('elsewhere_add_addTodoMutation')).toContain('done');
@@ -2825,7 +2825,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports a context provided or passed on through a namespace import, which its readers would not be found for', () => {
     const { diagnostics } = compiler.transform(file('context/namespace.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual([
-      '12 NOGQL1139', '15 NOGQL1139', '7 NOGQL1139',
+      '12 TACTIQL1139', '15 TACTIQL1139', '7 TACTIQL1139',
     ]);
     expect(diagnostics[0]!.message).toContain('"Contexts.ViewerContext" reaches ViewerContext through a namespace import');
     expect(diagnostics[0]!.message).toContain('import { ViewerContext } from');
@@ -2835,23 +2835,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('context/errors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toEqual([
       // Contexts passed on as values: they may be provided out of sight.
-      '13:26 NOGQL1139',
-      '13:41 NOGQL1139',
+      '13:26 TACTIQL1139',
+      '13:41 TACTIQL1139',
       // A default holding schema data.
-      '17:71 NOGQL1139',
+      '17:71 TACTIQL1139',
       // A reader's argument that is not a constant.
-      '21:58 NOGQL1005',
+      '21:58 TACTIQL1005',
       // A context made in a component is not followed.
-      '28:14 NOGQL1001',
+      '28:14 TACTIQL1001',
       // A provider whose value comes from state.
-      '9:37 NOGQL1139',
+      '9:37 TACTIQL1139',
     ]);
     const message = (line: number, code: string) => diagnostics.find((diagnostic) => diagnostic.line === line && diagnostic.code === code)!.message;
-    expect(message(9, 'NOGQL1139')).toContain('This provider of Session gives its readers schema data the compiler cannot follow: "useState" keeps its value');
-    expect(message(13, 'NOGQL1139')).toContain('"ViewerContext" is used here as a value, so ViewerContext may be provided where the compiler cannot see it');
-    expect(message(17, 'NOGQL1139')).toContain('The default value of Defaulted holds schema data at "todo"');
-    expect(message(21, 'NOGQL1005')).toContain('the fields read from Session are added to the query of every provider of it');
-    expect(message(28, 'NOGQL1001')).toContain('"Made" is not a module-level const made with createContext()');
+    expect(message(9, 'TACTIQL1139')).toContain('This provider of Session gives its readers schema data the compiler cannot follow: "useState" keeps its value');
+    expect(message(13, 'TACTIQL1139')).toContain('"ViewerContext" is used here as a value, so ViewerContext may be provided where the compiler cannot see it');
+    expect(message(17, 'TACTIQL1139')).toContain('The default value of Defaulted holds schema data at "todo"');
+    expect(message(21, 'TACTIQL1005')).toContain('the fields read from Session are added to the query of every provider of it');
+    expect(message(28, 'TACTIQL1001')).toContain('"Made" is not a module-level const made with createContext()');
   });
 
   it('computes a context the component reads after starting its query where it starts, and a fragment\'s peek() as the signal\'s value', () => {
@@ -2859,12 +2859,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(own.diagnostics).toEqual([]);
     const variables = (name: string) => own.operations.find((operation) => operation.name === name)!.variables.map((variable) => `$${variable.name} = ${variable.expr}`);
     expect(variables('own_OwnerQuery')).toEqual(['$locale = settings.locale', '$limit = detailed ? 1 : 2', '$locale_2 = useContext(LocaleContext).locale', '$shown = !!(useContext(Detailed))']);
-    expect(own.code).toContain('startQuery($nogql_own_OwnerQuery, { locale: (useContext($nogql_LocaleContext)).locale, limit: (useContext($nogql_Detailed)) ? 1 : 2,');
-    expect(own.code).toContain('startQuery($nogql_own_InlineQuery, { locale: useContext(LocaleContext).locale, include: !!(useContext(Detailed)) })');
-    expect(own.code).toContain('startQuery($nogql_own_PeekOwnerQuery, { first: $nogql_show.value ? 1 : 2, show: !!($nogql_show.value) })');
+    expect(own.code).toContain('startQuery($tactiql_own_OwnerQuery, { locale: (useContext($tactiql_LocaleContext)).locale, limit: (useContext($tactiql_Detailed)) ? 1 : 2,');
+    expect(own.code).toContain('startQuery($tactiql_own_InlineQuery, { locale: useContext(LocaleContext).locale, include: !!(useContext(Detailed)) })');
+    expect(own.code).toContain('startQuery($tactiql_own_PeekOwnerQuery, { first: $tactiql_show.value ? 1 : 2, show: !!($tactiql_show.value) })');
     // A write after the start is still stale.
     const { diagnostics } = compiler.transform(file('ambient/own/ownErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:3 NOGQL1004']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:3 TACTIQL1004']);
   });
 
   it('makes a condition every query can compute an @include wherever it is read, and selects regardless under anything else', () => {
@@ -2882,7 +2882,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     for (const name of ['ambient_guards_useTodoQuery', 'ambient_guards_ProviderQuery', 'ambient_guards_thirdQuery']) {
       expect([name, operation(name).document.match(/@include\(if: \$\w+\)/g)?.length]).toEqual([name, name === 'ambient_guards_thirdQuery' ? 2 : 3]);
     }
-    // `nogql why` names each guard where the hook's caller tests it, though its fields are merged into the hook's query.
+    // `tactiql why` names each guard where the hook's caller tests it, though its fields are merged into the hook's query.
     const lines = readFileSync(file('ambient/guards/guards.tsx'), 'utf8').split('\n');
     const conditions = (read: string) => {
       const result = why(compiler, file('ambient/guards/guards.tsx'), 55, lines[54]!.indexOf(read) + read.length)!;
@@ -2902,7 +2902,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // startQuery(), an intermediate component.
     expect(diagnostics.map(at).sort()).toEqual([
       '7:3', '15:3', '28:3', '34:3', '43:3', '51:3', '60:3', '69:3', '78:3', '88:3', '96:3',
-    ].map((line) => `${line} NOGQL1004`).sort());
+    ].map((line) => `${line} TACTIQL1004`).sort());
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!;
     expect(message(43).message).toContain('"currency.peek()" is computed where each query including Helped starts, before Helped renders, but `bump()` at line 43 (it runs `currency.value = \'JPY\'`');
     expect(message(43).related?.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual(['44:34 the read of "currency.peek()" it makes stale']);
@@ -2921,8 +2921,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // element it hands the data to, a component the reader is the children of (here and
     // in another module) or an element-valued prop of: each at the write, with the read it makes stale.
     expect(diagnostics.map(at).sort()).toEqual([
-      '15:3 NOGQL1004 16', '20:3 NOGQL1004 21', '28:3 NOGQL1004 29', '37:3 NOGQL1004 38', '47:3 NOGQL1004 51',
-      '57:3 NOGQL1004 61', '73:3 NOGQL1004 66', '79:3 NOGQL1004 66', '6:3 NOGQL1004 66', '93:3 NOGQL1004 66',
+      '15:3 TACTIQL1004 16', '20:3 TACTIQL1004 21', '28:3 TACTIQL1004 29', '37:3 TACTIQL1004 38', '47:3 TACTIQL1004 51',
+      '57:3 TACTIQL1004 61', '73:3 TACTIQL1004 66', '79:3 TACTIQL1004 66', '6:3 TACTIQL1004 66', '93:3 TACTIQL1004 66',
     ].sort());
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(15)).toContain('"shown.on" is computed where useTodos() starts its query, before CallerGuard reads what it returns, but `shown.on = true` at line 15');
@@ -2950,13 +2950,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(rows).toContain('comments(first: $first)');
     expect(variables('passed_TwiceQuery')).toEqual(['$size: Int! = SIZES.avatar + 8']);
     // Computed where the query starts, the context read again there.
-    expect(result.code).toContain("first: ($nogql_useContext($nogql_Density)) === 'compact' ? 1 : 3");
+    expect(result.code).toContain("first: ($tactiql_useContext($tactiql_Density)) === 'compact' ? 1 : 3");
 
     // The checks on the way: a write before it is passed on or in a component between
-    // (NOGQL1004), a provider between (NOGQL1137); a value no query can compute names the part.
+    // (TACTIQL1004), a provider between (TACTIQL1137); a value no query can compute names the part.
     const errors = compiler.transform(file('ambient/passed/passedErrors.tsx'))!.diagnostics;
     expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '11:3 NOGQL1004', '23:3 NOGQL1004', '34:58 NOGQL1137', '44:58 NOGQL1012',
+      '11:3 TACTIQL1004', '23:3 TACTIQL1004', '34:58 TACTIQL1137', '44:58 TACTIQL1012',
     ]);
     expect(errors[3]!.message).toContain('but "zoom" in "SIZES.avatar * zoom" is not. Read the value in the child itself if every query can compute it there');
     // The advice applied.
@@ -2966,7 +2966,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('says that a context holding schema data in a Map, a Set or a record is not followed, and what to provide', () => {
     const { diagnostics } = compiler.transform(file('context/collections/collections.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/holds schema data in ([^,]+)/)?.[1]}`)).toEqual([
-      '10 NOGQL1001 a Map', '13 NOGQL1001 a Set', '16 NOGQL1001 a record keyed by strings',
+      '10 TACTIQL1001 a Map', '13 TACTIQL1001 a Set', '16 TACTIQL1001 a record keyed by strings',
     ]);
     for (const diagnostic of diagnostics) {
       expect(diagnostic.message).not.toContain('is not a module-level const');
@@ -2999,7 +2999,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('names the context and its type when the value type is one it does not follow', () => {
     const { diagnostics } = compiler.transform(file('context/shapes/unfollowed.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:14 NOGQL1001']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:14 TACTIQL1001']);
     expect(diagnostics[0]!.message).toContain('the value of Deep is typed { a: { b: { c: { viewer: User | null; }; }; }; } | null, which the compiler does not follow');
     for (const diagnostic of diagnostics) {
       expect(diagnostic.message).not.toContain('is not a module-level const');
@@ -3020,7 +3020,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // A provider of a string gives its readers nothing to read: no query.
     expect(signedOut).toBeUndefined();
     const guarded = compiler.transform(file('context/shapes/eitherGuard.tsx'))!.diagnostics;
-    expect(guarded.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['13:24 NOGQL1007']);
+    expect(guarded.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['13:24 TACTIQL1007']);
     expect(guarded[0]!.message).toContain('"isSession" is a type guard, and the compiler does not follow data into one: narrow the value with typeof instead');
   });
 
@@ -3047,16 +3047,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(variables('computedAmbient_ThroughQuery')).toEqual(['$size: Int! = SIZES.avatar * 2']);
     for (const operation of result.operations) expect(operation.document).toContain('avatar(size: $size)');
     // Computed where the query starts, from the module's own import of the value.
-    expect(result.code).toContain('startQuery($nogql_computedAmbient_AmbientQuery, { size: ($nogql_SIZES.avatar) * 2 })');
-    expect(result.code).toContain('{ size: ($nogql_SIZES.avatar) + (($nogql_SIZES.page) === undefined ? 1 : ($nogql_SIZES.page)) }');
+    expect(result.code).toContain('startQuery($tactiql_computedAmbient_AmbientQuery, { size: ($tactiql_SIZES.avatar) * 2 })');
+    expect(result.code).toContain('{ size: ($tactiql_SIZES.avatar) + (($tactiql_SIZES.page) === undefined ? 1 : ($tactiql_SIZES.page)) }');
     const through = native.transform(file('computed/computedAmbient.tsx'))!.operations.find((each) => each.name === 'computedAmbient_ThroughQuery')!;
     expect(through.persistedDocument).toContain('...computedAmbient_Middle_user(size: $size)');
 
     // One of the component's own props next to such a value, in one computation: named, with what to change.
     const errors = compiler.transform(file('computed/computedAmbientErrors.tsx'))!.diagnostics;
-    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:36 NOGQL1012']);
+    expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:36 TACTIQL1012']);
     expect(errors[0]!.message).toContain('computed from "extra", which computedAmbientErrors_Mixed_todo gets as a prop, and from "SIZES.avatar", a value every query computes for itself');
-    // The same advice, in the same words, as when the child computes it from a prop and such a value (ambient/operators, NOGQL1005).
+    // The same advice, in the same words, as when the child computes it from a prop and such a value (ambient/operators, TACTIQL1005).
     const advice = 'not from both. Pass "SIZES.avatar" in as a prop too, from the component that starts the query as "extra" is, or compute the value there and pass the result as a prop.';
     expect(errors[0]!.message).toContain(advice);
     expect(compiler.transform(file('ambient/operators/operators.tsx'))!.diagnostics[0]!.message)
@@ -3083,13 +3083,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const variables = (name: string) => operation(name).variables.map((variable) => `$${variable.name} = ${variable.expr}`);
     expect(variables('computed_LevelsQuery')).toEqual(['$size = (k + 1) * 2']);
     expect(variables('computed_HookQuery')).toEqual(['$size = k * 16']);
-    expect(result.code).toContain('startQuery($nogql_computed_LevelsQuery, { size: (k + 1) * 2 })');
+    expect(result.code).toContain('startQuery($tactiql_computed_LevelsQuery, { size: (k + 1) * 2 })');
     // Native fragment arguments: an ordinary fragment variable, computed at the spread from the query's.
     const levels = native.transform(file('computed/computed.tsx'))!.operations.find((each) => each.name === 'computed_LevelsQuery')!;
     expect(levels.persistedDocument).toContain('...computed_Wrapper_user(size: $size)');
     expect(levels.persistedDocument).toContain('fragment computed_Wrapper_user($size: Int!) on User {\n  __typename\n  ...computed_Doubled_user(size: $size)');
     expect(levels.variables.map((variable) => variable.expr)).toEqual(['(k + 1) * 2']);
-    // `nogql why` on the read: the value each query sends, and what it is computed as.
+    // `tactiql why` on the read: the value each query sends, and what it is computed as.
     const lines = readFileSync(file('computed/computed.tsx'), 'utf8').split('\n');
     const read = why(compiler, file('computed/computed.tsx'), 5, lines[4]!.indexOf('avatar') + 1)!;
     expect(read.operations.map((inclusion) => [inclusion.operation.name, inclusion.sent])).toEqual([
@@ -3101,7 +3101,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports a computed field argument whose values differ, change after the query starts, or that is not computed from props alone', () => {
     const { diagnostics } = compiler.transform(file('computed/computedErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '8:34 NOGQL1005', '11:34 NOGQL1005', '18:73 NOGQL2005', '26:46 NOGQL1012',
+      '8:34 TACTIQL1005', '11:34 TACTIQL1005', '18:73 TACTIQL2005', '26:46 TACTIQL1012',
     ]);
     const [call, defaulted, twice, stale] = diagnostics.map((diagnostic) => diagnostic.message);
     expect(call).toContain('"Math.max(n, 2)" computes a value from the prop "n" of Called with the call Math.max()');
@@ -3114,7 +3114,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('compiles one child spread twice on one object with different arguments, computed or not, under keys of its own for the later site', () => {
     // The child reads its field under one key (`user.avatar_8958ccf1`); the later site's value goes under a key of its own.
     const { diagnostics, operations, code } = compiler.transform(file('computed/twice.tsx'))!;
-    // A site rendered by a call cannot be passed keys: that stays NOGQL2005 (see computedErrors.tsx).
+    // A site rendered by a call cannot be passed keys: that stays TACTIQL2005 (see computedErrors.tsx).
     expect(diagnostics).toEqual([]);
     const document = (name: string) => operations.find((operation) => operation.name === `twice_${name}Query`)!.document;
     expect(document('ComputedMixed')).toMatchInlineSnapshot(`
@@ -3143,12 +3143,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     }
     // The child reads its key through the prop; the site passes it a constant.
     const lines = code!.split('\n');
-    expect(lines.filter((line) => /function Doubled|\$nogqlKeys\?\.|<Doubled user=\{viewer\} n=\{3\}/.test(line)).join('\n')).toMatchInlineSnapshot(`
-      "function Doubled({ user, n, $nogql: $nogqlKeys }: { user: User; n: number }) {
-        return <i>{user[$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]}</i>;
-        return <i>{user[$nogqlKeys?.avatar_7b378602 ?? "avatar_7b378602"]}</i>;
-        return viewer && <><Doubled user={viewer} n={2} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_c41cf26b"}} /></>;
-        return viewer && <><Doubled user={viewer} n={a} /><Doubled user={viewer} n={3} $nogql={{"avatar_8958ccf1":"avatar_c41cf26b"}} /></>;"
+    expect(lines.filter((line) => /function Doubled|\$tactiqlKeys\?\.|<Doubled user=\{viewer\} n=\{3\}/.test(line)).join('\n')).toMatchInlineSnapshot(`
+      "function Doubled({ user, n, $tactiql: $tactiqlKeys }: { user: User; n: number }) {
+        return <i>{user[$tactiqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]}</i>;
+        return <i>{user[$tactiqlKeys?.avatar_7b378602 ?? "avatar_7b378602"]}</i>;
+        return viewer && <><Doubled user={viewer} n={2} /><Doubled user={viewer} n={3} $tactiql={{"avatar_8958ccf1":"avatar_c41cf26b"}} /></>;
+        return viewer && <><Doubled user={viewer} n={a} /><Doubled user={viewer} n={3} $tactiql={{"avatar_8958ccf1":"avatar_c41cf26b"}} /></>;"
     `);
     expect(document('DifferentObjects').replace(/\s+/g, ' ')).toMatch(/author \{ __typename \.\.\.twice_Doubled_user_\w+ \} \} viewer \{ __typename \.\.\.twice_Doubled_user_\w+ \}/);
     expect(document('DifferentObjects')).toContain('avatar(size: 4)');
@@ -3160,7 +3160,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('names the prop and the module-level value an operator in a fragment\'s argument mixes, and takes a module const indexed by one', () => {
     const result = compiler.transform(file('ambient/operators/operators.tsx'))!;
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.match(/(from the prop "\w+"|"\w+" in )/)?.[1]}`)).toEqual([
-      '8 NOGQL1005 from the prop "n"', '11 NOGQL1005 from the prop "big"', '17 NOGQL1005 "size" in ',
+      '8 TACTIQL1005 from the prop "n"', '11 TACTIQL1005 from the prop "big"', '17 TACTIQL1005 "size" in ',
     ]);
     // Props alone are computed where the fragment is spread (see computed/); with a module-level value, the message names both.
     expect(result.diagnostics[0]!.message).toContain('computes a value from the prop "n" of Added with "CFG.size", a value every query computes for itself');
@@ -3175,14 +3175,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       .toEqual(['$limit = page.limit']);
     // What a caller reads through later()() is a fragment its module makes only when it reads through it: none here.
     expect(compiler.transform(file('definitions/also/nested.ts'))!.diagnostics).toEqual([]);
-    const project = checkProject().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2004' || diagnostic.file.includes('/also/'));
+    const project = checkProject().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2004' || diagnostic.file.includes('/also/'));
     expect(project).toEqual([]);
   });
 
   it('warns when nothing is read from a query a component starts, unless it is handed to something followed', () => {
     const result = compiler.transform(file('nothing/nothing.tsx'))!;
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.severity} ${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`))
-      .toEqual(['warning 5:3 NOGQL1175', 'warning 9:17 NOGQL1175']);
+      .toEqual(['warning 5:3 TACTIQL1175', 'warning 9:17 TACTIQL1175']);
     expect(result.diagnostics[0]!.message).toContain('so nothing_EmptyQuery would ask the server for nothing on every render');
   });
 
@@ -3197,11 +3197,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('ambient/providers/providers.tsx'))!;
     // The owner, a component between, a hook's caller, a function the element is handed to, a component it is the children of.
     expect(diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
-      ['NOGQL1137', 'providers_OwnerQuery', 'providers.tsx:13:10'],
-      ['NOGQL1137', 'providers_BetweenQuery', 'providers.tsx:18:10'],
-      ['NOGQL1137', 'providers_useTodoQuery', 'providers.tsx:31:10'],
-      ['NOGQL1137', 'providers_HelperQuery', 'providers.tsx:36:10'],
-      ['NOGQL1137', 'providers_ChildrenQuery', 'providers.tsx:46:10'],
+      ['TACTIQL1137', 'providers_OwnerQuery', 'providers.tsx:13:10'],
+      ['TACTIQL1137', 'providers_BetweenQuery', 'providers.tsx:18:10'],
+      ['TACTIQL1137', 'providers_useTodoQuery', 'providers.tsx:31:10'],
+      ['TACTIQL1137', 'providers_HelperQuery', 'providers.tsx:36:10'],
+      ['TACTIQL1137', 'providers_ChildrenQuery', 'providers.tsx:46:10'],
     ]);
     // Above the query, or around something else: fine.
     expect(compiler.transform(file('ambient/providers/fine.tsx'))!.diagnostics).toEqual([]);
@@ -3210,9 +3210,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports a provider in plain sight: around an element handed as a prop, given with a spread, inside the data\'s provider', () => {
     const { diagnostics } = compiler.transform(file('ambient/sight/sight.tsx'))!;
     expect(diagnostics.map((diagnostic) => [diagnostic.line, diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
-      [6, 'NOGQL1137', 'sight_PropOfLayoutQuery', 'sight.tsx:13:10'],
-      [6, 'NOGQL1137', 'sight_SpreadProviderQuery', 'sight.tsx:22:10'],
-      [33, 'NOGQL1137', 'sight_InsideDataProviderQuery', 'sight.tsx:37:32'],
+      [6, 'TACTIQL1137', 'sight_PropOfLayoutQuery', 'sight.tsx:13:10'],
+      [6, 'TACTIQL1137', 'sight_SpreadProviderQuery', 'sight.tsx:22:10'],
+      [33, 'TACTIQL1137', 'sight_InsideDataProviderQuery', 'sight.tsx:37:32'],
     ]);
     expect(diagnostics[1]!.message).toContain('(its props are spread, so whatever they hold, it provides a value)');
     // The advice applied: the provider above the component that starts the query, or the value as a prop.
@@ -3222,11 +3222,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   it('reports a provider further down inside the data\'s provider: through components, in another module, as children, a render prop, a list', () => {
     const { diagnostics } = compiler.transform(file('ambient/sight/deep.tsx'))!;
     expect(diagnostics.map((diagnostic) => [diagnostic.line, diagnostic.code, diagnostic.message.match(/(\w+Query) reads/)?.[1], diagnostic.message.match(/provider of Locale at (\S+)/)?.[1]])).toEqual([
-      [12, 'NOGQL1137', 'deep_TwoBetweenQuery', 'deep.tsx:22:30'],
-      [28, 'NOGQL1137', 'deep_InOtherModuleQuery', 'french.tsx:6:10'],
-      [38, 'NOGQL1137', 'deep_AsChildrenQuery', 'deep.tsx:45:30'],
-      [51, 'NOGQL1137', 'deep_RenderPropQuery', 'french.tsx:9:10'],
-      [61, 'NOGQL1137', 'deep_InListQuery', 'deep.tsx:64:10'],
+      [12, 'TACTIQL1137', 'deep_TwoBetweenQuery', 'deep.tsx:22:30'],
+      [28, 'TACTIQL1137', 'deep_InOtherModuleQuery', 'french.tsx:6:10'],
+      [38, 'TACTIQL1137', 'deep_AsChildrenQuery', 'deep.tsx:45:30'],
+      [51, 'TACTIQL1137', 'deep_RenderPropQuery', 'french.tsx:9:10'],
+      [61, 'TACTIQL1137', 'deep_InListQuery', 'deep.tsx:64:10'],
     ]);
     // A reader of a context's data takes no prop for a field argument: the advice says what works for it.
     expect(diagnostics[0]!.message).toContain('Provide Locale above the component that starts the query, or render this component outside the provider at deep.tsx:22:30.');
@@ -3238,20 +3238,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('ambient/errors.tsx'))!;
     const at = (diagnostic: Diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`;
     expect(diagnostics.map(at)).toEqual([
-      'ambient/errors.tsx:13:41 NOGQL1136',
-      'ambient/errors.tsx:39:30 NOGQL1005',
-      'ambient/Themed.tsx:8:34 NOGQL1135',
-      'ambient/Note.tsx:20:31 NOGQL1137',
-      'ambient/Note.tsx:20:31 NOGQL1138',
+      'ambient/errors.tsx:13:41 TACTIQL1136',
+      'ambient/errors.tsx:39:30 TACTIQL1005',
+      'ambient/Themed.tsx:8:34 TACTIQL1135',
+      'ambient/Note.tsx:20:31 TACTIQL1137',
+      'ambient/Note.tsx:20:31 TACTIQL1138',
     ]);
     const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!;
-    expect(message('NOGQL1135').message).toContain('which imports "theme" from Themed.tsx for it, but that module does not export it. Export it');
+    expect(message('TACTIQL1135').message).toContain('which imports "theme" from Themed.tsx for it, but that module does not export it. Export it');
     // The provider and the query, both named.
-    expect(message('NOGQL1137').message).toContain('a provider of LocaleContext at errors.tsx:20:5 is between them');
-    expect(message('NOGQL1137').related?.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual(['20:5 the provider of LocaleContext']);
-    expect(message('NOGQL1138').message).toContain('the definition "first" runs outside components');
-    expect(message('NOGQL1005').message).toContain('A value every query can compute for itself needs no prop');
-    // `nogql why` on an ambient argument names it.
+    expect(message('TACTIQL1137').message).toContain('a provider of LocaleContext at errors.tsx:20:5 is between them');
+    expect(message('TACTIQL1137').related?.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual(['20:5 the provider of LocaleContext']);
+    expect(message('TACTIQL1138').message).toContain('the definition "first" runs outside components');
+    expect(message('TACTIQL1005').message).toContain('A value every query can compute for itself needs no prop');
+    // `tactiql why` on an ambient argument names it.
     const lines = readFileSync(file('ambient/Note.tsx'), 'utf8').split('\n');
     const line = lines.findIndex((text) => text.includes('locale: locale.value')) + 1;
     const argument = why(compiler, file('ambient/Note.tsx'), line, lines[line - 1]!.indexOf('locale.value') + 1)!;
@@ -3270,7 +3270,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // A wrapper that renders it with other props says what it is.
     const [diagnostic, ...rest] = compiler.transform(file('hoc/wrappedErrors.tsx'))!.diagnostics;
     expect(rest).toEqual([]);
-    expect(diagnostic).toMatchObject({ code: 'NOGQL1007', line: 17, column: 72 });
+    expect(diagnostic).toMatchObject({ code: 'TACTIQL1007', line: 17, column: 72 });
     expect(diagnostic!.message).toBe(
       'Cannot see what reads the Todo data passed as "todo": "Titled" is what the higher-order component withTitle(Item) returns, ' +
         'and the compiler cannot see through it to "Item" (it does not render "Item" with the same props, or its code is out of sight). ' +
@@ -3293,14 +3293,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(grouped.operations.map((operation) => operation.document.split(' ')[0])).toEqual(['mutation']);
     // Directly, and through the fragment of a child the component renders.
     const { diagnostics } = compiler.transform(file('testing/fixtureErrors.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:15 NOGQL1110', '9:16 NOGQL1110']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:15 TACTIQL1110', '9:16 TACTIQL1110']);
     expect(diagnostics[0]!.message).toBe(
       'This object is passed to Card as Todo data, and it reads "comments" with arguments: compiled, it reads "comments_f42f3e5c", ' +
-        'which a plain object does not have. Wrap it in mock<Todo>(...) from @nogql/runtime/testing, which answers that read from ' +
+        'which a plain object does not have. Wrap it in mock<Todo>(...) from @tactiql/runtime/testing, which answers that read from ' +
         '"comments" (or a function of its arguments).',
     );
     expect(diagnostics[1]!.message).toContain('and Card_todo, which it spreads, reads "comments"');
-    expect(compiler.check([file('testing/fixtureErrors.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['NOGQL1110', 'NOGQL1110']);
+    expect(compiler.check([file('testing/fixtureErrors.tsx')]).diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1110', 'TACTIQL1110']);
   });
 
   it('follows callbacks held in the items of a list passed as a prop (column definitions)', () => {
@@ -3344,9 +3344,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
     // What the compiler cannot see into: a list from code out of sight, or one added to later.
     const { diagnostics } = compiler.transform(file('flows/columnErrors.tsx'))!;
-    expect(diagnostics.filter((diagnostic) => diagnostic.code !== 'NOGQL2001').map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '26:44 NOGQL1055',
-      '26:96 NOGQL1055',
+    expect(diagnostics.filter((diagnostic) => diagnostic.code !== 'TACTIQL2001').map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
+      '26:44 TACTIQL1055',
+      '26:96 TACTIQL1055',
     ]);
   });
 
@@ -3364,8 +3364,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // What stays an error points at the argument.
     const { diagnostics } = compiler.transform(file('flows/renderArgErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.end - diagnostic.start}`)).toEqual([
-      '14:81 NOGQL1012 16',
-      '25:41 NOGQL1012 1',
+      '14:81 TACTIQL1012 16',
+      '25:41 TACTIQL1012 1',
     ]);
   });
 
@@ -3373,10 +3373,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('state.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       // At the handoff, with where it is read as related.
-      '11:44 NOGQL1001',
-      '16:27 NOGQL1001',
+      '11:44 TACTIQL1001',
+      '16:27 TACTIQL1001',
       // A context made with createContext() at module level is followed (see context/): its reads go to its providers.
-      '16:66 NOGQL1001',
+      '16:66 TACTIQL1001',
     ]);
     expect(diagnostics[0]!.message).toMatchInlineSnapshot(`""selected" keeps a Todo across renders (useState), and "setSelected" is handed on at state.tsx:16:98 (\`setSelected\`), where what it sets is out of sight. State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "selected" is fetched like a read of that data. Set it only here, or keep the id instead (setSelected(todo.id)) and look the todo up in the query's current data: todos.find((todo) => todo.id === selectedId). It is read or set in 1 other place (listed as related), which this fixes too."`);
     expect(diagnostics.map((diagnostic) => /across renders \((use\w+)\)/.exec(diagnostic.message)?.[1])).toEqual([
@@ -3518,13 +3518,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('passes startPages() a function from the page parameter to the variables and the parameter, defaulted', () => {
     const code = body('pages/Feed.tsx');
-    const calls = code.split('\n').filter((line) => line.includes('startPages($nogql'));
+    const calls = code.split('\n').filter((line) => line.includes('startPages($tactiql'));
     expect(calls.join('\n')).toMatchInlineSnapshot(`
-      "  const feed = startPages($nogql_Feed_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param, status: status }, $nogql_param], (query, after: string | null = null) => query.todoPages_4c2f651e,
-        const feed = startPages($nogql_Feed_Offsets_feedPagesQuery, ($nogql_param = 0) => [{ offset: $nogql_param }, $nogql_param], (query, offset = 0) => query.todos_dcffc55c,
-        const open = startPages($nogql_Feed_Board_openPagesQuery, ($nogql_param: string | null = null) => [{ size: size, after: $nogql_param, include: !!($nogql_param === null) }, $nogql_param], (query, after: string | null = null) => ({
-        const done = startPages($nogql_Feed_Board_donePagesQuery, ($nogql_param: { after: string | null; first: number } = { after: null, first: size }) => { const { after: $nogql_p_after, first: $nogql_p_first } = $nogql_param; return [{ first: $nogql_p_first, after: $nogql_p_after }, $nogql_param]; }, (query, { after, first }: { after: string | null; first: number } = { after: null, first: size }) =>
-        const feed = startPages($nogql_Feed_Discussed_feedPagesQuery, ($nogql_param = 0) => [{ offset: $nogql_param, first: first }, $nogql_param], (query, offset = 0) => query.todos_92e396f8,"
+      "  const feed = startPages($tactiql_Feed_feedPagesQuery, ($tactiql_param: string | null = null) => [{ after: $tactiql_param, status: status }, $tactiql_param], (query, after: string | null = null) => query.todoPages_4c2f651e,
+        const feed = startPages($tactiql_Feed_Offsets_feedPagesQuery, ($tactiql_param = 0) => [{ offset: $tactiql_param }, $tactiql_param], (query, offset = 0) => query.todos_dcffc55c,
+        const open = startPages($tactiql_Feed_Board_openPagesQuery, ($tactiql_param: string | null = null) => [{ size: size, after: $tactiql_param, include: !!($tactiql_param === null) }, $tactiql_param], (query, after: string | null = null) => ({
+        const done = startPages($tactiql_Feed_Board_donePagesQuery, ($tactiql_param: { after: string | null; first: number } = { after: null, first: size }) => { const { after: $tactiql_p_after, first: $tactiql_p_first } = $tactiql_param; return [{ first: $tactiql_p_first, after: $tactiql_p_after }, $tactiql_param]; }, (query, { after, first }: { after: string | null; first: number } = { after: null, first: size }) =>
+        const feed = startPages($tactiql_Feed_Discussed_feedPagesQuery, ($tactiql_param = 0) => [{ offset: $tactiql_param, first: first }, $tactiql_param], (query, offset = 0) => query.todos_92e396f8,"
     `);
   });
 
@@ -3581,9 +3581,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
     `);
     expect(body('pages/callers.tsx')).toContain(
-      "startQuery($nogql_pages_callers_RefreshableQuery, undefined, { requestPolicy: 'network-only' })",
+      "startQuery($tactiql_pages_callers_RefreshableQuery, undefined, { requestPolicy: 'network-only' })",
     );
-    expect(body('pages/useFeed.ts')).toContain("startQuery($nogql_useFeed_useViewerQuery, undefined, { requestPolicy: 'cache-and-network' })");
+    expect(body('pages/useFeed.ts')).toContain("startQuery($tactiql_useFeed_useViewerQuery, undefined, { requestPolicy: 'cache-and-network' })");
   });
 
   it('names the pages query in why', () => {
@@ -3596,9 +3596,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     ]);
   });
 
-  it('says a nested feed\'s source that may be missing is to be narrowed in a component, which compiles (NOGQL1235)', () => {
+  it('says a nested feed\'s source that may be missing is to be narrowed in a component, which compiles (TACTIQL1235)', () => {
     const { diagnostics } = compiler.transform(file('pages/nullableSource.tsx'))!;
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:5 NOGQL1235', '16:5 NOGQL1235']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:5 TACTIQL1235', '16:5 TACTIQL1235']);
     expect(diagnostics[0]!.message).toBe(
       '"viewer" may be null (its type is User | null), and startPages() reads the list\'s first page from it and later pages by its key: ' +
         'while it is missing there is no list. Start the feed in a component rendered once it is there, {viewer && <Feed user={viewer} />}, ' +
@@ -3614,24 +3614,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { diagnostics } = compiler.transform(file('pages/pagesErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
       [
-        "15:22 NOGQL1061",
-        "28:14 NOGQL1062",
-        "39:5 NOGQL1063",
-        "48:5 NOGQL1064",
-        "57:13 NOGQL1065",
-        "68:28 NOGQL1004",
-        "77:41 NOGQL1066",
-        "7:16 NOGQL1060",
-        "83:86 NOGQL1066",
-        "92:11 NOGQL1001",
+        "15:22 TACTIQL1061",
+        "28:14 TACTIQL1062",
+        "39:5 TACTIQL1063",
+        "48:5 TACTIQL1064",
+        "57:13 TACTIQL1065",
+        "68:28 TACTIQL1004",
+        "77:41 TACTIQL1066",
+        "7:16 TACTIQL1060",
+        "83:86 TACTIQL1066",
+        "92:11 TACTIQL1001",
       ]
     `);
     const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
-    expect(message('NOGQL1004')).toMatchInlineSnapshot(`""limit" must be known when a page is requested, before the page function runs: use the page parameter ("offset"), values declared before startPages(), and property reads of them, without calling functions or declaring variables in the page function."`);
-    expect(message('NOGQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
+    expect(message('TACTIQL1004')).toMatchInlineSnapshot(`""limit" must be known when a page is requested, before the page function runs: use the page parameter ("offset"), values declared before startPages(), and property reads of them, without calling functions or declaring variables in the page function."`);
+    expect(message('TACTIQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
     // Pages kept in state point to startPages().
-    expect(message('NOGQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
-    expect(message('NOGQL1001')).toContain('which is not data of a query the compiler follows here');
+    expect(message('TACTIQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
+    expect(message('TACTIQL1001')).toContain('which is not data of a query the compiler follows here');
     // A feed passed whole to a component compiles: the child's reads are a fragment of the pages' query.
     expect(diagnostics.filter((diagnostic) => diagnostic.line >= 99)).toEqual([]);
   });
@@ -3918,12 +3918,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     });
 
     it('passes the source and the page variables to startPages()', () => {
-      const calls = body('pages/nested.tsx').split('\n').filter((line) => line.includes('startPages($nogql'));
+      const calls = body('pages/nested.tsx').split('\n').filter((line) => line.includes('startPages($tactiql'));
       expect(calls.join('\n')).toMatchInlineSnapshot(`
-        "  const feed = startPages($nogql_pages_nested_UserTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, first: first, after: $nogql_param }, $nogql_param], user,
-          return startPages($nogql_pages_nested_useUserTodosPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, after: $nogql_param }, $nogql_param], user,
-          const feed = startPages($nogql_pages_nested_RootTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param }, $nogql_param], query,
-          const feed = startPages($nogql_pages_nested_BoardTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ name: board.name, after: $nogql_param }, $nogql_param], board,"
+        "  const feed = startPages($tactiql_pages_nested_UserTodos_feedPagesQuery, ($tactiql_param: string | null = null) => [{ id: user.id, first: first, after: $tactiql_param }, $tactiql_param], user,
+          return startPages($tactiql_pages_nested_useUserTodosPagesQuery, ($tactiql_param: string | null = null) => [{ id: user.id, after: $tactiql_param }, $tactiql_param], user,
+          const feed = startPages($tactiql_pages_nested_RootTodos_feedPagesQuery, ($tactiql_param: string | null = null) => [{ after: $tactiql_param }, $tactiql_param], query,
+          const feed = startPages($tactiql_pages_nested_BoardTodos_feedPagesQuery, ($tactiql_param: string | null = null) => [{ name: board.name, after: $tactiql_param }, $tactiql_param], board,"
       `);
     });
 
@@ -3987,7 +3987,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
-    it('notes both places for nogql print, without changing the document sent', () => {
+    it('notes both places for tactiql print, without changing the document sent', () => {
       const operations = compiler.transform(file('pages/nested.tsx'))!.operations;
       const notes = operations.flatMap((operation) =>
         (operation.annotated ?? '').split('\n').filter((line) => line.includes('#')).map((line) => `${operation.name}: ${line.trim()}`));
@@ -4039,14 +4039,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
     it('reports what a nested feed cannot compile', () => {
       const { diagnostics } = compiler.transform(file('pages/nestedErrors.tsx'))!;
-      // One diagnostic for each mistake: no NOGQL1001 for reads of a source that is not traced.
+      // One diagnostic for each mistake: no TACTIQL1001 for reads of a source that is not traced.
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).sort()).toMatchInlineSnapshot(`
         [
-          "17:18 NOGQL1166 refetchFrom must return the Board the list belongs to, read from the query it is given, and returns User. Read it by a root field: refetchFrom: (query) => query.board({ ... }).",
-          "25:107 NOGQL1167 "status" is not something the parent can supply, and the first page of this list is part of the parent's query: values the page function captures are what a fragment argument may be, props of Filtered, literals, or values every query computes for itself. A list filtered by local state is its own query: startPages((query, after = null) => …).",
-          "31:63 NOGQL1168 The page parameter "after" needs a literal default: the first page is part of the parent's query with the page parameter at its default, which is written into that document, and "start()" is not a literal. Write (user, after: string | null = null) => ... for a cursor, = 0 for an offset.",
-          "37:27 NOGQL1169 "current" is not schema data Picked received, so startPages() cannot read its first page from the query it comes from. Pass a parameter or prop typed with a schema type (issue: Issue), data from startQuery() in Picked, or the query root; for a list of its own, leave it out: startPages((query, after = null) => query.field({ ..., after }), next).",
-          "43:116 NOGQL1170 The page function reads "viewer", data from outside its first parameter ("user"): page one is read where the function reads user, and later pages from user read again, so "viewer" is in neither. Here it is where the list starts (after ?? viewer.name), and page one is part of the parent's query, which cannot start at a value of its own response: start the list as a query of its own, startPages((query, after = null) => ...), with the value as a prop.",
+          "17:18 TACTIQL1166 refetchFrom must return the Board the list belongs to, read from the query it is given, and returns User. Read it by a root field: refetchFrom: (query) => query.board({ ... }).",
+          "25:107 TACTIQL1167 "status" is not something the parent can supply, and the first page of this list is part of the parent's query: values the page function captures are what a fragment argument may be, props of Filtered, literals, or values every query computes for itself. A list filtered by local state is its own query: startPages((query, after = null) => …).",
+          "31:63 TACTIQL1168 The page parameter "after" needs a literal default: the first page is part of the parent's query with the page parameter at its default, which is written into that document, and "start()" is not a literal. Write (user, after: string | null = null) => ... for a cursor, = 0 for an offset.",
+          "37:27 TACTIQL1169 "current" is not schema data Picked received, so startPages() cannot read its first page from the query it comes from. Pass a parameter or prop typed with a schema type (issue: Issue), data from startQuery() in Picked, or the query root; for a list of its own, leave it out: startPages((query, after = null) => query.field({ ..., after }), next).",
+          "43:116 TACTIQL1170 The page function reads "viewer", data from outside its first parameter ("user"): page one is read where the function reads user, and later pages from user read again, so "viewer" is in neither. Here it is where the list starts (after ?? viewer.name), and page one is part of the parent's query, which cannot start at a value of its own response: start the list as a query of its own, startPages((query, after = null) => ...), with the value as a prop.",
         ]
       `);
     });
@@ -4104,7 +4104,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(operation('derived_TwoBoards_1_DerivedTodos_feedPagesQuery').document).toContain('board(name: "a")');
       expect(operation('derived_TwoBoards_2_DerivedTodos_feedPagesQuery').document).toContain('board(name: "b")');
       // The parent's artifact carries its routes: the path, the pages operation and the variables it binds.
-      const artifact = (name: string) => JSON.parse(new RegExp(`const \\$nogql_${name} = (\\{.*?\\});(?:const|import| )`).exec(result.code!)![1]!);
+      const artifact = (name: string) => JSON.parse(new RegExp(`const \\$tactiql_${name} = (\\{.*?\\});(?:const|import| )`).exec(result.code!)![1]!);
       const named = artifact('derived_NamedBoardQuery');
       expect(named.routes).toHaveLength(1);
       expect(named.routes[0]).toMatchObject({ feed: 'derived_DerivedTodos_feedPagesQuery', path: ['board_023fdf6d'], bind: { name: 'name' } });
@@ -4136,9 +4136,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { diagnostics } = compiler.transform(file('derived/derivedErrors.tsx'))!;
       expect(diagnostics.map((diagnostic) => `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`).sort()).toMatchInlineSnapshot(`
         [
-          "src/derived/derived.tsx:5:16 NOGQL1165 Later pages of this list are read from Board again, and derivedErrors_ListedBoardsQuery reaches it by a path the compiler cannot replay: boards is a list, so the path does not say which item the entity is. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
-          "src/derived/derived.tsx:5:16 NOGQL1165 Later pages of this list are read from Board again, and derivedErrors_MaybeBoardQuery reaches it by a path the compiler cannot replay: the Board at board(name: $name) is read under @include or @skip, so the request may not have read it. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
-          "src/derived/derived.tsx:5:16 NOGQL1165 Later pages of this list are read from Board again, and derivedErrors_NodeBoardQuery reaches it by a path the compiler cannot replay: node.board is read under a type condition (... on User) before the entity. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+          "src/derived/derived.tsx:5:16 TACTIQL1165 Later pages of this list are read from Board again, and derivedErrors_ListedBoardsQuery reaches it by a path the compiler cannot replay: boards is a list, so the path does not say which item the entity is. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to tactiql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+          "src/derived/derived.tsx:5:16 TACTIQL1165 Later pages of this list are read from Board again, and derivedErrors_MaybeBoardQuery reaches it by a path the compiler cannot replay: the Board at board(name: $name) is read under @include or @skip, so the request may not have read it. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to tactiql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
+          "src/derived/derived.tsx:5:16 TACTIQL1165 Later pages of this list are read from Board again, and derivedErrors_NodeBoardQuery reaches it by a path the compiler cannot replay: node.board is read under a type condition (... on User) before the entity. Board does not implement Node with a node(id:) query field, and the config names no field for it. Add one to tactiql.config.ts, refetch: { Board: 'board' } (a Query field that returns Board and takes its key fields as arguments), or give the call one, { refetchFrom: (query) => query.board({ name: board.name }) }.",
         ]
       `);
       // The parent's query is named where it is.
@@ -4199,7 +4199,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     });
 
     it("rejects a config refetch field that does not fit the schema", async () => {
-      await expect(Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Board: 'boards' } }))).rejects.toThrowErrorMatchingInlineSnapshot(`[Error: nogql: NOGQL1171 the config's refetch does not fit the schema. refetch: { Board: 'boards' }: Query.boards returns a list, [Board!]!, not one Board. Each entry names a Query field that returns the type and takes its key fields as arguments.]`);
+      await expect(Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, refetch: { Board: 'boards' } }))).rejects.toThrowErrorMatchingInlineSnapshot(`[Error: tactiql: TACTIQL1171 the config's refetch does not fit the schema. refetch: { Board: 'boards' }: Query.boards returns a list, [Board!]!, not one Board. Each entry names a Query field that returns the type and takes its key fields as arguments.]`);
     });
   });
 
@@ -4255,14 +4255,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         const PAGE = 10;
 
         /** One todo by id: its readers decide what is fetched. */
-        export const todo = { artifact: $nogql_queries_todoQuery, arity: 1, variables: ($nogql_param: string) => [{ id: $nogql_param }, $nogql_param], read: (query, id: string) => query.todo_ddac779b };
+        export const todo = { artifact: $tactiql_queries_todoQuery, arity: 1, variables: ($tactiql_param: string) => [{ id: $tactiql_param }, $tactiql_param], read: (query, id: string) => query.todo_ddac779b };
 
         /** A filtered list, with a default argument. */
-        export const todos = { artifact: $nogql_queries_todosQuery, arity: 1, variables: ($nogql_param: { status: Status | null; page?: number } = { status: null }) => { const { status: $nogql_p_status, page: $nogql_p_page = 0 } = $nogql_param; return [{ status: $nogql_p_status, offset: $nogql_p_page * PAGE }, { status: $nogql_p_status, page: $nogql_p_page }]; }, read: (query, { status, page }) =>
+        export const todos = { artifact: $tactiql_queries_todosQuery, arity: 1, variables: ($tactiql_param: { status: Status | null; page?: number } = { status: null }) => { const { status: $tactiql_p_status, page: $tactiql_p_page = 0 } = $tactiql_param; return [{ status: $tactiql_p_status, offset: $tactiql_p_page * PAGE }, { status: $tactiql_p_status, page: $tactiql_p_page }]; }, read: (query, { status, page }) =>
           query.todos_0daaf967 };
 
         /** No argument. */
-        export const viewer = { artifact: $nogql_queries_viewerQuery, arity: 0, variables: () => [{}, undefined], read: (query) => ({ me: query.viewer, recent: query.todos_63f06fd0 }) };
+        export const viewer = { artifact: $tactiql_queries_viewerQuery, arity: 0, variables: () => [{}, undefined], read: (query) => ({ me: query.viewer, recent: query.todos_63f06fd0 }) };
         "
       `);
       // The call is gone: a definition is data, and running it is the runtime's.
@@ -4285,9 +4285,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { code, diagnostics } = compiler.transform(file('definitions/evaluated.ts'))!;
       expect(diagnostics).toEqual([]);
       expect(code).toContain('read: (query, { limit }) =>');
-      expect(code).toContain('api.query($nogql_evaluated_startQuery, () => [{ limit: limit }, { limit }], (query, { limit }) =>');
+      expect(code).toContain('api.query($tactiql_evaluated_startQuery, () => [{ limit: limit }, { limit }], (query, { limit }) =>');
       const sent: unknown[] = [];
-      (globalThis as { nogqlConnect?: unknown }).nogqlConnect = () => ({
+      (globalThis as { tactiqlConnect?: unknown }).tactiqlConnect = () => ({
         query: (_artifact: unknown, variables: () => [Record<string, unknown>, unknown], read: (data: unknown, captured: unknown) => unknown) => {
           const [values, captured] = variables();
           sent.push(values);
@@ -4297,7 +4297,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       });
       const source = stripTypeScriptTypes(
         // connect comes from the framework-free core in compiled code.
-        code!.replace('import { connect } from "@nogql/runtime";', 'const connect = (client) => globalThis.nogqlConnect(client);'),
+        code!.replace('import { connect } from "@tactiql/runtime";', 'const connect = (client) => globalThis.tactiqlConnect(client);'),
         { mode: 'strip' },
       );
       const module = await import(`data:text/javascript,${encodeURIComponent(source)}`);
@@ -4352,7 +4352,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { code, diagnostics, operations } = compiler.transform(file('definitions/script.ts'))!;
       expect(diagnostics).toEqual([]);
       expect(code!.slice(code!.indexOf(' import ') + 1)).toMatchInlineSnapshot(`
-        "import { connect } from "@nogql/runtime"; import type { Client } from '../graphql';
+        "import { connect } from "@tactiql/runtime"; import type { Client } from '../graphql';
         import { todo, viewer } from './queries';
 
         export async function main(client: Client) {
@@ -4364,13 +4364,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           let after = 0;
           const texts: string[] = [];
           for (;;) {
-            const page = await api.query($nogql_script_main_pageQuery, () => [{ after: after }, { after }], (query, { after }) => query.todos_8d73e8f4.map((t) => t.text));
+            const page = await api.query($tactiql_script_main_pageQuery, () => [{ after: after }, { after }], (query, { after }) => query.todos_8d73e8f4.map((t) => t.text));
             texts.push(...page);
             if (page.length < 2) break;
             after += 2;
           }
-          const added = await api.mutation($nogql_script_main_addTodoMutation, "addTodo", undefined);
-          for await (const event of api.subscription($nogql_script_main_todoAddedSubscription, "todoAdded", undefined)) {
+          const added = await api.mutation($tactiql_script_main_addTodoMutation, "addTodo", undefined);
+          for await (const event of api.subscription($tactiql_script_main_todoAddedSubscription, "todoAdded", undefined)) {
             console.log(event.text);
             break;
           }
@@ -4425,28 +4425,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const body = code!.slice(code!.indexOf('export function ViewerName'));
       expect(body).toMatchInlineSnapshot(`
         "export function ViewerName() {
-          const $nogqlQuery_name = {}, name = startQuery(viewerName, { partial: true, keepPrevious: true }, undefined, $nogqlQuery_name);
-          return <button onClick={() => refetch($nogqlQuery_name)}>{name} {errorsOf($nogqlQuery_name).length} {String(isStale($nogqlQuery_name))}</button>;
+          const $tactiqlQuery_name = {}, name = startQuery(viewerName, { partial: true, keepPrevious: true }, undefined, $tactiqlQuery_name);
+          return <button onClick={() => refetch($tactiqlQuery_name)}>{name} {errorsOf($tactiqlQuery_name).length} {String(isStale($tactiqlQuery_name))}</button>;
         }
 
         export function TodoText({ id }: { id: string }) {
-          const $nogqlQuery_text = {}, text = startQuery(todoText, id, undefined, $nogqlQuery_text);
-          return <button onClick={() => void refetch($nogqlQuery_text)}>{text}</button>;
+          const $tactiqlQuery_text = {}, text = startQuery(todoText, id, undefined, $tactiqlQuery_text);
+          return <button onClick={() => void refetch($tactiqlQuery_text)}>{text}</button>;
         }
         "
       `);
       // What a definition returning an object returned keeps working by its identity, through a hook too.
-      expect(compiler.transform(file('definitions/hook.tsx'))!.code ?? '').not.toContain('$nogqlQuery');
+      expect(compiler.transform(file('definitions/hook.tsx'))!.code ?? '').not.toContain('$tactiqlQuery');
     });
 
     it('reports a parameter of another module typed any where the data is passed, with the annotation related, and a cast back from unknown as such', () => {
       const caller = compiler.transform(file('definitions/anyOtherModule.tsx'))!.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-      expect(caller.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:23 NOGQL1160']);
+      expect(caller.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['8:23 TACTIQL1160']);
       expect(caller[0]!.message).toContain('passed to "todo" of describeAny, which is typed any');
       expect(caller[0]!.related?.map((related) => `${related.file.split('/src/')[1]}:${related.line}:${related.column} ${related.message}`))
         .toEqual(['definitions/anyHelpers.ts:4:35 "todo" typed any, which to type as Todo']);
       const helpers = compiler.transform(file('definitions/anyHelpers.ts'))!.diagnostics;
-      expect(helpers.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:10 NOGQL1215', '19:25 NOGQL1215']);
+      expect(helpers.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['10:10 TACTIQL1215', '19:25 TACTIQL1215']);
       expect(helpers[0]!.message).toContain('"todo" is typed unknown where it is declared, and cast to Todo here: that tells the type checker what it is, but fetches nothing');
       expect(helpers[1]!.message).toContain('narrowed back to its type here');
       expect(helpers[1]!.message).toContain('Type "todo" as Todo (or with the fields read here, Pick<Todo, ...>)');
@@ -4455,9 +4455,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('reports a helper given a definition result that may not be an object, away from its call', () => {
       const { diagnostics } = compiler.transform(file('definitions/scalarErrors.tsx'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(0, 40)}`)).toEqual([
-        '11:36 NOGQL1066 refetch() takes what startQuery() or sta',
-        '18:36 NOGQL1161 refetch() finds what it asks about by th',
-        '18:66 NOGQL1161 isStale() finds what it asks about by th',
+        '11:36 TACTIQL1066 refetch() takes what startQuery() or sta',
+        '18:36 TACTIQL1161 refetch() finds what it asks about by th',
+        '18:66 TACTIQL1161 isStale() finds what it asks about by th',
       ]);
       expect(diagnostics[1]!.message).toContain('or make the definition return an object');
     });
@@ -4465,13 +4465,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('reports schema data typed any (an annotation, a cast, a parameter that gets it), and not a library function typed any', () => {
       const { diagnostics } = compiler.transform(file('definitions/anyErrors.tsx'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`).sort()).toEqual([
-        '10:15 error NOGQL1160',
-        '16:27 error NOGQL1160',
-        '20:18 error NOGQL1160',
-        '24:25 error NOGQL1160',
-        // JSON.stringify() reads every field: NOGQL1351 (QA13 #10), where it was NOGQL1096, a warning, as nothing else reads it.
-        '36:45 error NOGQL1351',
-        '5:16 error NOGQL1160',
+        '10:15 error TACTIQL1160',
+        '16:27 error TACTIQL1160',
+        '20:18 error TACTIQL1160',
+        '24:25 error TACTIQL1160',
+        // JSON.stringify() reads every field: TACTIQL1351 (QA13 #10), where it was TACTIQL1096, a warning, as nothing else reads it.
+        '36:45 error TACTIQL1351',
+        '5:16 error TACTIQL1160',
       ]);
       const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
       expect(message(5)).toBe(
@@ -4492,12 +4492,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('reports a signal read in a definition, as an argument or a guard: signals are state, and a definition runs outside components', () => {
       const { diagnostics } = compiler.transform(file('definitions/signalReads.ts'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.slice(1, diagnostic.message.indexOf('" must'))}`)).toEqual([
-        '10:68 NOGQL1092 limit.value',
-        '11:67 NOGQL1092 doubled.peek()',
-        '13:87 NOGQL1092 limit.value * page',
-        '12:48 NOGQL1092 shown.value',
+        '10:68 TACTIQL1092 limit.value',
+        '11:67 TACTIQL1092 doubled.peek()',
+        '13:87 TACTIQL1092 limit.value * page',
+        '12:48 TACTIQL1092 shown.value',
       ]);
-      // Named after the signal, with the help of NOGQL1092.
+      // Named after the signal, with the help of TACTIQL1092.
       expect(diagnostics[1]!.message).toContain('pass the value as the argument, (query, { doubled }) => ...');
       expect(diagnostics[2]!.message).toContain('and "limit.value" is neither');
       expect(diagnostics[2]!.message).toContain('(query, { limit }) => ...');
@@ -4508,33 +4508,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { diagnostics } = compiler.transform(file('definitions/definitionErrors.tsx'))!;
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
         [
-          "10:112 NOGQL1092",
-          "10:63 NOGQL1093",
-          "11:41 NOGQL1064",
-          "14:17 NOGQL1090",
-          "20:32 NOGQL1095",
-          "23:46 NOGQL1005",
-          "31:9 NOGQL1097",
-          "32:31 NOGQL1098",
-          "36:18 NOGQL1099",
-          "41:11 NOGQL1120",
-          "43:16 NOGQL1120",
-          "49:115 NOGQL1093",
-          "49:66 NOGQL1093",
-          "52:83 NOGQL1093",
-          "7:61 NOGQL1092",
-          "8:71 NOGQL1092",
-          "9:55 NOGQL1091",
+          "10:112 TACTIQL1092",
+          "10:63 TACTIQL1093",
+          "11:41 TACTIQL1064",
+          "14:17 TACTIQL1090",
+          "20:32 TACTIQL1095",
+          "23:46 TACTIQL1005",
+          "31:9 TACTIQL1097",
+          "32:31 TACTIQL1098",
+          "36:18 TACTIQL1099",
+          "41:11 TACTIQL1120",
+          "43:16 TACTIQL1120",
+          "49:115 TACTIQL1093",
+          "49:66 TACTIQL1093",
+          "52:83 TACTIQL1093",
+          "7:61 TACTIQL1092",
+          "8:71 TACTIQL1092",
+          "9:55 TACTIQL1091",
         ]
       `);
       const message = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!.message;
-      expect(message('NOGQL1092')).toMatchInlineSnapshot(`""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Without function calls."`);
-      expect(message('NOGQL1095')).toMatchInlineSnapshot(`"api.fetch() runs a definition, and the compiler cannot tell which one "def" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = defineQuery(...), then api.fetch(todo, id)."`);
+      expect(message('TACTIQL1092')).toMatchInlineSnapshot(`""status" must be known when the definition "fromLet" runs, from an argument and module constants alone, and "status" is neither. A definition runs outside components, so state, signals and stores are not there to read: pass the value as the argument, (query, { status }) => ..., and give it where the definition is run: startQuery(definition, { status }), api.preload(definition, { status }). Without function calls."`);
+      expect(message('TACTIQL1095')).toMatchInlineSnapshot(`"api.fetch() runs a definition, and the compiler cannot tell which one "def" is, so what is read from its result would not be fetched. Pass a definition by its name, as it is declared or imported: export const todo = defineQuery(...), then api.fetch(todo, id)."`);
       // A method taken off connect(client): reported where it is taken; reads of what it returns stay quiet.
-      expect(message('NOGQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);
+      expect(message('TACTIQL1120')).toMatchInlineSnapshot(`"Call watch() on what connect(client) returned, api.watch(...), instead of taking it off the object: the compiler finds what api.watch() runs at that call, and what is read from its result would not be fetched otherwise."`);
       // The same query defined twice: project-wide, so in check().
       // (Those of node(id) definitions: the test after this one.)
-      const duplicates = checkProject().diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1094' &&
+      const duplicates = checkProject().diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1094' &&
         // Each pair there is compared on purpose (see below).
         diagnostic.file !== file('definitions/nodeDefinitions.tsx') && diagnostic.file !== file('definitions/guardedObjects.tsx'));
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
@@ -4544,7 +4544,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `);
     });
 
-    it('reads `viewer && { ... }` in a definition as the object, like `viewer ? { ... } : null` (no NOGQL1016)', () => {
+    it('reads `viewer && { ... }` in a definition as the object, like `viewer ? { ... } : null` (no TACTIQL1016)', () => {
       const { diagnostics, operations } = compiler.transform(file('definitions/guardedObjects.tsx'))!;
       expect(diagnostics).toEqual([]);
       const [and, ternary, flag, flagTernary, moduleFlag] = operations.map((operation) => operation.document.replace(operation.name, 'Q'));
@@ -4555,18 +4555,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(moduleFlag).toBe(and);
     });
 
-    it('takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)', () => {
+    it('takes two definitions of node(id) whose readers read different things, or of different types, as two queries (TACTIQL1094)', () => {
       const found = checkProject().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/nodeDefinitions.tsx'));
       // todoNode and userNode: a card of each type; userOnly: narrowed in the definition. sameNode reads what todoNode's readers read.
       expect(found.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.message.split(' asks')[0]}`)).toEqual([
-        '24 NOGQL1094 The definition "sameNode"',
+        '24 TACTIQL1094 The definition "sameNode"',
       ]);
       expect(found[0]!.message).toContain('as "todoNode"');
     });
 
     it('says, where a reader of a definition passes its own value on as a field argument, to make it part of the definition\'s argument', () => {
       const found = checkProject().diagnostics.filter((diagnostic) => diagnostic.file === file('definitions/readerArguments.tsx'));
-      expect(found.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:34 NOGQL1012']);
+      expect(found.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:34 TACTIQL1012']);
       expect(found[0]!.message).toBe('"first" of readerArguments_Comments_todo is a field argument, so its value must be known when the query starts, but "first" is not: ' +
         'this data comes from the definition "todoQuery", whose query starts with its argument and nothing else, not with this component\'s props or state. ' +
         'Make "first" part of the argument ((query, { ..., first }) => ...), read the field with it in the definition, and pass it where the definition runs: ' +
@@ -4581,13 +4581,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(document('page')).toBe('query definitions_argumentObjects_pageQuery($first: Int!, $after: String) {');
       expect(document('someTodos')).toBe('query definitions_argumentObjects_someTodosQuery($limit: Int, $status: Status) {');
       // Each variable is read from the member where the query starts, and the check compares each member at the read.
-      expect(code).toContain('variables: ($nogql_param: { id: string }) => [{ id: $nogql_param.id }, $nogql_param]');
-      expect(code).toContain('startQuery($nogql_definitions_argumentObjects_RowsQuery, { limit: filter.limit, offset: filter.offset })');
+      expect(code).toContain('variables: ($tactiql_param: { id: string }) => [{ id: $tactiql_param.id }, $tactiql_param]');
+      expect(code).toContain('startQuery($tactiql_definitions_argumentObjects_RowsQuery, { limit: filter.limit, offset: filter.offset })');
       expect(code).toContain('["limit","limit","offset","offset"], filter)');
       // In a fragment, a member of a parameter is a fragment argument, bound where the caller passes the object.
       expect(operations.find((operation) => operation.name.includes('ListQuery'))!.document).toContain('comments_656db218: comments(first: 1)');
       const errors = compiler.transform(file('definitions/argumentObjectErrors.ts'))!.diagnostics;
-      expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['4 NOGQL1003', '5 NOGQL1003', '6 NOGQL1003']);
+      expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['4 TACTIQL1003', '5 TACTIQL1003', '6 TACTIQL1003']);
       expect(errors[0]!.message).toBe('Arguments of "todo" must be an object literal, or a value whose type has only the arguments of "todo" as properties (id: ID!), ' +
         'the required ones not optional, so the compiler can see each argument. "args" is { id: string; locale: string; }. Write them out: query.todo({ id: args.id }).');
       expect(errors[1]!.message).toContain('"args" is { id?: string | undefined; }. Write them out: query.todo({ id: args.id }).');
@@ -4632,9 +4632,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         own.update({ created: [path], overlay: { [path]: source } });
         const { diagnostics } = own.transform(path)!;
         expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-          '25:17 NOGQL1120',
-          '11:68 NOGQL1093',
-          '11:83 NOGQL1093',
+          '25:17 TACTIQL1120',
+          '11:68 TACTIQL1093',
+          '11:83 TACTIQL1093',
         ]);
         expect(diagnostics[1]!.message).toContain('load() cannot run inside the function of api.query(): it runs api.fetch(), which starts another operation');
       } finally {
@@ -4661,7 +4661,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       try {
         own.update({ created: paths, overlay: Object.fromEntries(Object.entries(sources).map(([name, text]) => [file(name), text])) });
         const reported = own.check(paths).diagnostics
-          .filter((diagnostic) => diagnostic.code === 'NOGQL1094' && diagnostic.file.includes('/twins/'))
+          .filter((diagnostic) => diagnostic.code === 'TACTIQL1094' && diagnostic.file.includes('/twins/'))
           .map((diagnostic) => `${diagnostic.file.split('/twins/')[1]}:${diagnostic.line} ${diagnostic.message.slice(0, diagnostic.message.indexOf(' asks'))}`);
         expect(reported).toEqual(['same.ts:4 The definition "f"']);
       } finally {
@@ -4672,13 +4672,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('warns when data whose fields nothing reads is logged, and refuses it handed whole to a function that reads every field', () => {
       const { diagnostics } = compiler.transform(file('definitions/serialize.ts'))!;
       // Logging data that is read anyway (read.map) stays quiet. Response.json() and JSON.stringify() read every field the
-      // object has, whatever else reads it: NOGQL1351 (QA13 #10), where they were NOGQL1096 warnings.
+      // object has, whatever else reads it: TACTIQL1351 (QA13 #10), where they were TACTIQL1096 warnings.
       expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code}`).sort()).toMatchInlineSnapshot(`
         [
-          "11:24 error NOGQL1351",
-          "15:25 error NOGQL1351",
-          "19:15 warning NOGQL1096",
-          "7:15 warning NOGQL1096",
+          "11:24 error TACTIQL1351",
+          "15:25 error TACTIQL1351",
+          "19:15 warning TACTIQL1096",
+          "7:15 warning TACTIQL1096",
         ]
       `);
       expect(diagnostics.find((diagnostic) => diagnostic.line === 11)!.message).toContain('Name the fields: Response.json({ todo: { id: one.id, text: one.text } }).');
@@ -4987,15 +4987,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 });
 
 describe('schema module', () => {
-  const generate = (sdl: string) => generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@nogql/runtime/react' });
+  const generate = (sdl: string) => generateSchemaModule(SchemaModel.fromSDL(sdl), { runtime: '@tactiql/runtime/react' });
 
   it('generates no executors for a query-only schema', () => {
     const code = generate('type Query { hello: String }');
     expect(code).not.toMatch(/Mutation|Subscription/);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
-      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@nogql/runtime/react";"
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@tactiql/runtime";
+      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@tactiql/runtime/react";
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@tactiql/runtime/react";"
     `);
   });
 
@@ -5003,7 +5003,7 @@ describe('schema module', () => {
     const code = generate('type Query { hello: String }');
     expect(code.slice(code.indexOf('/**\n * Starts a query'))).toMatchInlineSnapshot(`
       "/**
-       * Starts a query. Read fields off the returned object like plain data: the nogql
+       * Starts a query. Read fields off the returned object like plain data: the tactiql
        * compiler follows what you read and builds the GraphQL operation from it. Given a
        * definition and its argument, runs the definition and returns what its callback returns.
        * Given an object of the schema (\`startQuery(todo)\`), reads it again by its key in a request
@@ -5098,7 +5098,7 @@ describe('schema module', () => {
         scalar Loose
         type Query { at: GeoPoint! when: DateTime day: Date loose: Loose id: ID }
       `),
-      { runtime: '@nogql/runtime/react', scalars: { GeoPoint: '{ readonly lat: number; readonly lng: number }', DateTime: 'string', Date: 'Date', ID: 'string' } },
+      { runtime: '@tactiql/runtime/react', scalars: { GeoPoint: '{ readonly lat: number; readonly lng: number }', DateTime: 'string', Date: 'Date', ID: 'string' } },
     );
     expect(code).toContain('/** A point on the map. */\nexport type GeoPoint = { readonly lat: number; readonly lng: number };\n');
     expect(code).toContain('export type DateTime = string;\n');
@@ -5108,14 +5108,14 @@ describe('schema module', () => {
     expect(code).not.toMatch(/export type (Date|Loose|ID) =/);
   });
 
-  it('generates definitions and connect without hooks for @nogql/runtime', () => {
+  it('generates definitions and connect without hooks for @tactiql/runtime', () => {
     const code = generateSchemaModule(
       SchemaModel.fromSDL('type Query { hello: String } type Mutation { touch: Int } type Subscription { tick: Int }'),
-      { runtime: '@nogql/runtime' },
+      { runtime: '@tactiql/runtime' },
     );
     expect(code.split('\n').slice(2, 4).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, StreamOptions as $StreamOptions } from "@nogql/runtime";"
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@tactiql/runtime";
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, StreamOptions as $StreamOptions } from "@tactiql/runtime";"
     `);
     expect(code).toContain('export const defineQuery');
     expect(code).toContain('export const connect');
@@ -5141,9 +5141,9 @@ describe('schema module', () => {
       }
     `);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
-      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@nogql/runtime";
-      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@nogql/runtime/react";
-      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@nogql/runtime/react";"
+      "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@tactiql/runtime";
+      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@tactiql/runtime/react";
+      import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@tactiql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`
       "export interface $Mutation {
@@ -5205,7 +5205,7 @@ describe('schema module', () => {
         type Log { line: String! }
         type Mutation { toggle(id: ID!): Todo!, pin(id: ID!): Node, rename: [Todo!]!, log: Log, count: Int! }
       `),
-      { runtime: '@nogql/runtime/react', keyFields: ['key'] },
+      { runtime: '@tactiql/runtime/react', keyFields: ['key'] },
     );
     expect(code.slice(code.indexOf('export interface $Mutation'), code.indexOf('/**\n * Returns the mutation executor'))).toMatchInlineSnapshot(`
       "export interface $Mutation {

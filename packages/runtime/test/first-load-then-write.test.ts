@@ -7,7 +7,7 @@
  * good. Both caches, with `afterCacheExchange()` and without. Graphcache without the exchange
  * hands the first load's answer out under the ask's operation (the latest it saw for the
  * query): nothing after the cache can tell it from the ask's, and it is taken for it. Those
- * rows are `it.fails`: the case nogql cannot see without the exchange (development says so,
+ * rows are `it.fails`: the case tactiql cannot see without the exchange (development says so,
  * see answer-unordered-warning.test.ts).
  */
 import { effect } from '@preact/signals-core';

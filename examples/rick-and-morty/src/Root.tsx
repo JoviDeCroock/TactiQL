@@ -1,4 +1,4 @@
-import { Provider } from '@nogql/runtime/preact';
+import { Provider } from '@tactiql/runtime/preact';
 import type { ComponentChildren } from 'preact';
 import { client } from './client';
 import { QueryBoundary } from './graphql';

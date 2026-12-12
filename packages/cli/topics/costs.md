@@ -1,15 +1,15 @@
-# nogql agents costs: what a change costs on the network
+# tactiql agents costs: what a change costs on the network
 
 The compiler writes the queries from what the code reads, so a small edit can be a large network change: a field
 read on one item picked out of a list is fetched for every item, and a read on one screen can grow a mutation's
 response on another. Two things make it visible: the operations snapshot, a committed file whose diff a reviewer
-reads, and `nogql diff`, which says the change in words.
+reads, and `tactiql diff`, which says the change in words.
 
-## After a change: `nogql diff`, and its cost lines in your summary
+## After a change: `tactiql diff`, and its cost lines in your summary
 
 ```
-$ nogql diff
-nogql diff against origin/main (merge base 012345678): 1 operation changed.
+$ tactiql diff
+tactiql diff against origin/main (merge base 012345678): 1 operation changed.
 
 ListQuery   src/List.tsx:9
   + comments(first: 5) { body id }   per item of todos(limit: 50)
@@ -26,16 +26,16 @@ ListQuery   src/List.tsx:9
   each is needed. A `why every item` line has its fix in it: do it unless every item is shown anyway.
 - `--json` for tools, `--markdown` for a pull request comment, `--fail-on list-field,new-operation`: exit code 1.
 
-## The snapshot: `nogql.operations.graphql`
+## The snapshot: `tactiql.operations.graphql`
 
 - One line per field of every request, in a stable order; after it `list`, `per item of ...`, or why no read
   selects it (`key`, `for other queries`); above it `#@ read at src/TodoItem.tsx › TodoItem` (module and named
-  functions; `nogql diff` gives lines), where a list's item came from, a guard the query cannot keep (NOGQL1342).
+  functions; `tactiql diff` gives lines), where a list's item came from, a guard the query cannot keep (TACTIQL1342).
   A mutation ends with what each query does after it (`asked again: list of Todo`, `patch writes Todo.done`).
-- `nogql codegen` and the dev plugins (Vite, the unplugin in watch mode) write it; `nogql check` fails when it is
-  stale (NOGQL1340). Never edit it; after a merge conflict in it, run `nogql codegen`. Commit it with the change.
-- `nogql check <files>` does not look at it: a snapshot is of the whole project, and a check of some files is not.
-- The first time: `nogql codegen --snapshot`, then commit the file (until then `nogql check` notes the command);
+- `tactiql codegen` and the dev plugins (Vite, the unplugin in watch mode) write it; `tactiql check` fails when it is
+  stale (TACTIQL1340). Never edit it; after a merge conflict in it, run `tactiql codegen`. Commit it with the change.
+- `tactiql check <files>` does not look at it: a snapshot is of the whole project, and a check of some files is not.
+- The first time: `tactiql codegen --snapshot`, then commit the file (until then `tactiql check` notes the command);
   `snapshot: false` in the config turns it off. Operations only tests start are left out.
 
 ## A field fetched for every item: pass the id
@@ -86,4 +86,4 @@ Add_addTodoMutation (mutation)   src/Add.tsx:5
 
 That is usually what you want (the page shows the new value without asking again). `mutationResults: 'own'`
 selects only what the caller reads; the queries are then asked again instead. A line `~ PageQuery is asked again
-after it: ... (was patched)` means a query now reads something the result lacks: see `nogql agents mutations`.
+after it: ... (was patched)` means a query now reads something the result lacks: see `tactiql agents mutations`.

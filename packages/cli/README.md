@@ -1,9 +1,9 @@
-# @nogql/cli
+# @tactiql/cli
 
-The `nogql` command: `init` (sets NoGQL up, in an existing urql app too), `codegen`, `check`, `print`, `why`, `persist`, `transform`, `explain`, `agents`. `nogql <command> --help` says what each does.
+The `tactiql` command: `init` (sets TactiQL up, in an existing urql app too), `codegen`, `check`, `print`, `why`, `persist`, `transform`, `explain`, `agents`. `tactiql <command> --help` says what each does.
 
 ```sh
-npm install -D @nogql/cli @nogql/compiler && npx --no -- nogql init
+npm install -D @tactiql/cli @tactiql/compiler && npx --no -- tactiql init
 ```
 
-The documentation is the [NoGQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).
+The documentation is the [TactiQL guide](https://github.com/JoviDeCroock/NoGQL/tree/main/docs/guide).

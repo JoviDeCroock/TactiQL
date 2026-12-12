@@ -343,8 +343,8 @@ async function expectUnstamped(client: Client, execute: Client['executeRequestOp
   expect(client.executeRequestOperation).not.toBe(execute);
   expect(client.reexecuteOperation).not.toBe(reexecute);
   const result = await client.query(toDocument(todoQuery), { id: 't1' }, { requestPolicy: 'network-only' }).toPromise();
-  expect(result.operation.context.nogqlStamp).toBeUndefined();
-  expect(result.operation.context.nogqlSent).toMatchObject({ at: expect.any(Number) });
+  expect(result.operation.context.tactiqlStamp).toBeUndefined();
+  expect(result.operation.context.tactiqlSent).toMatchObject({ at: expect.any(Number) });
 }
 
 /** These scenarios never reset an error boundary: a view without `reset` runs them. */
@@ -1920,7 +1920,7 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
       ['a query', (size: number) => h(Limited, { key: 'view', limit: size }), 'limit'],
       ['a feed', (size: number) => h(Paged, { key: 'view', first: size }), 'first'],
     ] as const;
-    // `raw`: the app sends the mutation past nogql (`client.mutation`): it runs all the same.
+    // `raw`: the app sends the mutation past tactiql (`client.mutation`): it runs all the same.
     // `abandoned`: another one it sent before is let go of before its answer: it runs no more
     // (urql tears no mutation down, and drops its answer).
     const ways = [[false, false], [true, false], [true, true]] as const;

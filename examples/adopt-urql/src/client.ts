@@ -3,9 +3,9 @@ import { cacheExchange as graphcacheExchange } from '@urql/exchange-graphcache';
 import { graphcache } from './graphql.cache';
 
 /**
- * The app's urql client, as it was before NoGQL: its own exchanges. NoGQL's screen runs on it
+ * The app's urql client, as it was before TactiQL: its own exchanges. TactiQL's screen runs on it
  * as it is. `cache: 'graphcache'` is the other setup an urql app has: Graphcache with the
- * app's resolvers and updates; `nogql init` asked to spread the generated keys in (`graphcache`).
+ * app's resolvers and updates; `tactiql init` asked to spread the generated keys in (`graphcache`).
  */
 export function createClient(fetch: typeof globalThis.fetch, { cache = 'document' }: { cache?: 'document' | 'graphcache' } = {}): Client {
   const caching = cache === 'graphcache'

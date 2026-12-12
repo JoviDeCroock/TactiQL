@@ -82,8 +82,8 @@ export class SchemaModel {
   private validity: readonly string[] | undefined;
 
   /**
-   * What graphql-js says is wrong with the schema, which NoGQL compiles against as it is: for the note
-   * of `nogql check`, never per operation. Computed when asked (a schema of GitHub's size takes a while).
+   * What graphql-js says is wrong with the schema, which TactiQL compiles against as it is: for the note
+   * of `tactiql check`, never per operation. Computed when asked (a schema of GitHub's size takes a while).
    */
   get problems(): readonly string[] {
     if (this.validity) return this.validity;
@@ -285,7 +285,7 @@ export function refetchProblem(model: SchemaModel, type: string, name: string): 
 }
 
 /**
- * The SDL of a GraphQL endpoint, by introspection (`nogql init --schema <url>`). The headers
+ * The SDL of a GraphQL endpoint, by introspection (`tactiql init --schema <url>`). The headers
  * are sent with the request and kept nowhere else.
  */
 export async function introspectSchema(url: string, headers: Readonly<Record<string, string>> = {}): Promise<string> {
@@ -297,7 +297,7 @@ export async function introspectSchema(url: string, headers: Readonly<Record<str
       body: JSON.stringify({ query: getIntrospectionQuery({ descriptions: true, inputValueDeprecation: true }), operationName: 'IntrospectionQuery' }),
     });
   } catch (error) {
-    throw new Error(`nogql: could not reach ${url} to introspect its schema: ${(error as Error).cause instanceof Error ? ((error as Error).cause as Error).message : (error as Error).message}.`);
+    throw new Error(`tactiql: could not reach ${url} to introspect its schema: ${(error as Error).cause instanceof Error ? ((error as Error).cause as Error).message : (error as Error).message}.`);
   }
   const text = await response.text();
   let body: { data?: IntrospectionQuery | null; errors?: readonly { message: string }[] } | undefined;
@@ -307,11 +307,11 @@ export async function introspectSchema(url: string, headers: Readonly<Record<str
     body = undefined;
   }
   const auth = response.status === 401 || response.status === 403
-    ? ' If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN" (read from your environment; nogql writes it nowhere).'
+    ? ' If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN" (read from your environment; tactiql writes it nowhere).'
     : '';
   if (!body?.data) {
     const why = body?.errors?.length ? body.errors.map((error) => error.message).join('; ') : `HTTP ${response.status}${body ? '' : ', not a GraphQL response'}`;
-    throw new Error(`nogql: introspecting ${url} failed: ${why}.${auth}`);
+    throw new Error(`tactiql: introspecting ${url} failed: ${why}.${auth}`);
   }
   return `${printSchema(buildClientSchema(body.data))}\n`;
 }
@@ -323,7 +323,7 @@ export interface SchemaFile {
   readonly text: string;
 }
 
-/** A schema codegen cannot type (NOGQL2006): thrown when the compiler starts, with the places in the schema files. */
+/** A schema codegen cannot type (TACTIQL2006): thrown when the compiler starts, with the places in the schema files. */
 export class SchemaError extends Error {
   readonly code = codes.untypeableSchema;
 }
@@ -349,7 +349,7 @@ function namedType(node: TypeNode): { name: string; start: number | undefined } 
   return { name: node.name.value, start: node.loc?.start };
 }
 
-const HELP = 'NoGQL compiles against the server\'s schema as it is, but cannot type a field whose type is not there. ' +
+const HELP = 'TactiQL compiles against the server\'s schema as it is, but cannot type a field whose type is not there. ' +
   'Download the schema again (an introspection of the server has every type it returns), or add the missing definition to the schema files.';
 
 /** The references to types the SDL does not define, by type and field: why the schema could not be built. */
@@ -387,7 +387,7 @@ function untypeable(document: DocumentNode, sdl: string, files: readonly SchemaF
     }
   }
   if (!found.length) return undefined;
-  return new SchemaError(`nogql: ${codes.untypeableSchema} the schema refers to ${found.length === 1 ? 'a type' : `${found.length} types`} it does not define:\n` +
+  return new SchemaError(`tactiql: ${codes.untypeableSchema} the schema refers to ${found.length === 1 ? 'a type' : `${found.length} types`} it does not define:\n` +
     `${found.slice(0, 10).map((line) => `  ${line}`).join('\n')}${found.length > 10 ? `\n  and ${found.length - 10} more` : ''}\n${HELP}`);
 }
 
@@ -407,8 +407,8 @@ function emptyUnions(schema: GraphQLSchema, sdl: string, files: readonly SchemaF
   }
   // A union of nothing no field returns concerns no document: it is one of the problems the note lists.
   if (!found.length) return undefined;
-  return new SchemaError(`nogql: ${codes.untypeableSchema} the schema has fields that return a union of no types:\n` +
+  return new SchemaError(`tactiql: ${codes.untypeableSchema} the schema has fields that return a union of no types:\n` +
     `${found.slice(0, 10).map((line) => `  ${line}`).join('\n')}${found.length > 10 ? `\n  and ${found.length - 10} more` : ''}\n` +
-    'NoGQL compiles against the server\'s schema as it is, but a field of a union with no member types has no value it could type. ' +
+    'TactiQL compiles against the server\'s schema as it is, but a field of a union with no member types has no value it could type. ' +
     'Download the schema again, or give the union its members in the schema files.');
 }

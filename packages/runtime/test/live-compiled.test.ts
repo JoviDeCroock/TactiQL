@@ -1,5 +1,5 @@
 /**
- * Live queries compiled by the nogql compiler and run on this runtime: every operation
+ * Live queries compiled by the tactiql compiler and run on this runtime: every operation
  * variable is computed inside the live query's tracked scope, so a signal a reader's
  * condition or field argument reads runs it again (keeping the argument's data, stale,
  * meanwhile); its own signals are never variables of its own operation. Each case runs as a
@@ -275,7 +275,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries compiled on %s'
 });
 
 /**
- * `nogql print --fixture` for a component that reads a live query itself: the printed
+ * `tactiql print --fixture` for a component that reads a live query itself: the printed
  * `mockLive(current, mock<Todo>(...))`, pasted into a test, type-checks and renders the
  * component and the children it hands the data to.
  */
@@ -307,7 +307,7 @@ export const selected = signal('1');
 export const current = api.live(todo, selected);
 `;
   const test = (printed: string) => `import { renderToString } from 'preact-render-to-string';
-import { mock, mockLive } from '@nogql/runtime/testing';
+import { mock, mockLive } from '@tactiql/runtime/testing';
 import type { Todo } from './graphql';
 import { current } from './queries';
 import { TodoTitle } from './title';
@@ -338,7 +338,7 @@ export function run(): string {
     const dist = join(import.meta.dirname, '..', 'dist');
     writeFileSync(join(compiled.root, 'tsconfig.check.json'), JSON.stringify({
       extends: './tsconfig.json',
-      compilerOptions: { paths: { '@nogql/runtime': [join(dist, 'index.d.ts')], '@nogql/runtime/*': [join(dist, '*.d.ts')] } },
+      compilerOptions: { paths: { '@tactiql/runtime': [join(dist, 'index.d.ts')], '@tactiql/runtime/*': [join(dist, '*.d.ts')] } },
     }));
     const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
     const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], { encoding: 'utf8' });

@@ -12,8 +12,8 @@ import { watch as rolldownWatch } from 'rolldown';
 import { watch as rollupWatch } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogqlRolldown from '../src/rolldown.ts';
-import nogqlRollup from '../src/rollup.ts';
+import tactiqlRolldown from '../src/rolldown.ts';
+import tactiqlRollup from '../src/rollup.ts';
 import { depsProject, scratch } from '../../vite-plugin/test/deps.ts';
 import { compiler, editTodo, scratch as webpackScratch, until, watch } from './webpack-project.ts';
 
@@ -52,7 +52,7 @@ describe('watch mode with the OS file events', () => {
     writeFileSync(file, 'export const edited = -1;\n');
     const watcher = rollupWatch({
       input: file,
-      plugins: [nogqlRollup({ root })],
+      plugins: [tactiqlRollup({ root })],
       output: { dir: join(root, 'dist'), format: 'esm' },
     }) as unknown as Watcher;
     try {
@@ -69,7 +69,7 @@ describe('watch mode with the OS file events', () => {
     const watcher = rolldownWatch({
       cwd: root,
       input: file,
-      plugins: [nogqlRolldown({ root })],
+      plugins: [tactiqlRolldown({ root })],
       output: { dir: join(root, 'dist'), format: 'esm' },
     }) as unknown as Watcher;
     try {

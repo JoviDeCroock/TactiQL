@@ -108,15 +108,15 @@ function definition(value: unknown, entry: string): CompiledDefinition {
   if (isFeedDefinition(value)) throw feedMisuse(entry);
   if (isDefinition(value)) return value;
   throw new Error(
-    `nogql: ${entry}() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else. ` +
-      'Pass the definition by its name, and make sure the nogql compiler runs on the module that defines it.',
+    `tactiql: ${entry}() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else. ` +
+      'Pass the definition by its name, and make sure the tactiql compiler runs on the module that defines it.',
   );
 }
 
-/** What running a feed definition for one result throws (the compiler reports it first: NOGQL1150). */
+/** What running a feed definition for one result throws (the compiler reports it first: TACTIQL1150). */
 export function feedMisuse(entry: string): Error {
   return new Error(
-    `nogql: ${entry}() runs a definition for one result, and was given a feed definition (definePages()), which is read page by page: ` +
+    `tactiql: ${entry}() runs a definition for one result, and was given a feed definition (definePages()), which is read page by page: ` +
       'startPages(definition, arg) in a component, api.pages(definition, arg) in a loop, api.preload(definition, arg) for its first page.',
   );
 }
@@ -125,9 +125,9 @@ export function feedMisuse(entry: string): Error {
 function feedDefinition(value: unknown, entry: string): CompiledFeedDefinition {
   if (isFeedDefinition(value)) return value;
   throw new Error(
-    `nogql: ${entry}() takes a feed definition, export const name = definePages((query, after = null, arg) => ..., next), and was given ` +
+    `tactiql: ${entry}() takes a feed definition, export const name = definePages((query, after = null, arg) => ..., next), and was given ` +
       `${isDefinition(value) ? 'a definition of one result (defineQuery()): run it with api.fetch(definition, arg)' : 'something else'}. ` +
-      'Pass the definition by its name, and make sure the nogql compiler runs on the module that defines it.',
+      'Pass the definition by its name, and make sure the tactiql compiler runs on the module that defines it.',
   );
 }
 
@@ -469,7 +469,7 @@ export function addRenderCheck(check: () => boolean): void {
 export function notWhileRendering(call: string, instead: string): void {
   if (process.env.NODE_ENV === 'production') return;
   for (const check of renderChecks) {
-    if (check()) throw new Error(`nogql: ${call} was called while rendering. Call it from an event handler or an effect, ${instead}; rendering again must not start a request.`);
+    if (check()) throw new Error(`tactiql: ${call} was called while rendering. Call it from an event handler or an effect, ${instead}; rendering again must not start a request.`);
   }
 }
 
@@ -535,7 +535,7 @@ export function warnPreloadMismatch(client: Client, artifact: OperationArtifact,
   if (warnedMismatches.has(pair)) return;
   warnedMismatches.add(pair);
   console.warn(
-    `nogql: ${artifact.name} renders with the variables ${JSON.stringify(sentVariables(variables))}, ${now() - preload.at} ms after a preload ` +
+    `tactiql: ${artifact.name} renders with the variables ${JSON.stringify(sentVariables(variables))}, ${now() - preload.at} ms after a preload ` +
       `of it with ${JSON.stringify(preload.variables)} that nothing has used: this render sends a second request. Give api.preload() and ` +
       'startQuery() the same argument (in a router, compute it once, from the route, for both).',
   );
@@ -596,7 +596,7 @@ export function checkSessionClient(client: Client, name: string): void {
   const theirs = current.find((each) => endpointOf(each) === endpoint);
   if (!theirs) return;
   console.warn(
-    `nogql: ${name} starts on ${nameOf(client)}, and the signal given to connect(signal) holds ${nameOf(theirs)} for the same ` +
+    `tactiql: ${name} starts on ${nameOf(client)}, and the signal given to connect(signal) holds ${nameOf(theirs)} for the same ` +
       'endpoint: live queries follow the signal, and this component does not. Render the Provider with the signal\'s value ' +
       '(<Provider value={session.value}>, in a component that re-renders when it changes) instead of a client of its own.',
   );
@@ -853,7 +853,7 @@ function warnScalar(artifact: OperationArtifact, field: string, options: Mutatio
   if (options?.optimistic !== undefined || options?.patch !== undefined || options?.remove !== undefined || options?.insert !== undefined || options?.refetch !== undefined) return;
   warnedScalars.add(artifact.name);
   console.warn(
-    `nogql: ${field}() returns no object (${artifact.name}): nothing on screen changes and nothing refetches when it succeeds. ` +
+    `tactiql: ${field}() returns no object (${artifact.name}): nothing on screen changes and nothing refetches when it succeeds. ` +
       `Add { refetch: ['Todo'] } with the types it changes, { remove: todo } for what it deletes, or { refetch: false } when it ` +
       'changes nothing on screen.',
   );
@@ -875,14 +875,14 @@ export function mutationExecutor(client: Client): Mutate {
     if (process.env.NODE_ENV !== 'production') {
       if (literal !== undefined && !artifact.optimistic) {
         throw new Error(
-          `nogql: ${artifact.name} was called with an optimistic value the compiler did not see. Write it as an object ` +
+          `tactiql: ${artifact.name} was called with an optimistic value the compiler did not see. Write it as an object ` +
             'literal in the call itself, e.g. mutation.toggleTodo({ id }, { optimistic: { id, done: true } }), so the ' +
             'compiler can select its fields and tell the runtime how to find its objects.',
         );
       }
       if (options?.patch !== undefined && !artifact.patch) {
         throw new Error(
-          `nogql: ${artifact.name} was called with a patch the compiler did not see. Write it as an object literal in the ` +
+          `tactiql: ${artifact.name} was called with a patch the compiler did not see. Write it as an object literal in the ` +
             "call itself, e.g. mutation.addComment({ issueId, body }, { patch: { __typename: 'Issue', id: issueId, commentCount: n } }), " +
             'so the compiler can check its objects and fields and tell the runtime how to find them.',
         );
@@ -892,7 +892,7 @@ export function mutationExecutor(client: Client): Mutate {
     // Without the artifact's typenames: urql's document cache refetches the queries of
     // every type in `additionalTypenames` on any result, a failed one included. The
     // types in the result's data are enough, and a failure changed nothing.
-    const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, { ...options?.context, nogqlMutation: true }));
+    const source = because({ reason: 'call', cause: { name: field } }, () => client.mutation(toDocument(artifact), variables, { ...options?.context, tactiqlMutation: true }));
     // The guard compares later reads with what is sent now, not with what the variables hold then.
     const sent = sentVariables(variables);
     /**
@@ -1228,7 +1228,7 @@ export function connect(client: Client | ConnectOptions): Api {
     watch(value, ...rest) {
       const compiled = definition(value, 'watch');
       const [first, listener] = split(compiled, rest);
-      if (typeof listener !== 'function') throw new Error('nogql: watch() takes a listener function after the definition and its argument.');
+      if (typeof listener !== 'function') throw new Error('tactiql: watch() takes a listener function after the definition and its argument.');
       const { artifact } = compiled;
       const query = toDocument(artifact);
       const context = withTypenames(artifact, undefined);

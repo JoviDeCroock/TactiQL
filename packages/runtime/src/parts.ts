@@ -396,7 +396,7 @@ export function laterStatus(parts: readonly LaterPart[] | undefined, left?: (cli
       const place = places?.find((candidate) => candidate.label === part.label) ?? places?.[0];
       // Data no query with parts handed out (a fixture, a copy): it has what it has.
       if (!place) {
-        if (!present) failed = new Error(`nogql: the part ${part.label} did not arrive: the object <Later> was given has no ${part.has.filter((path) => !there(object, path)).map((path) => `"${path.join('.')}"`).join(', ')}, and no request of it is on its way.`);
+        if (!present) failed = new Error(`tactiql: the part ${part.label} did not arrive: the object <Later> was given has no ${part.has.filter((path) => !there(object, path)).map((path) => `"${path.join('.')}"`).join(', ')}, and no request of it is on its way.`);
         return;
       }
       const response = responses.get(place.client)?.get(place.key);
@@ -603,7 +603,7 @@ function askPart(place: Place, retry: PartRetry, object: Record<string, unknown>
     });
   };
   because({ reason: 'part', cause: { name: place.label } }, () =>
-    place.client.query(toDocument(retryArtifact(retry)), variables, { requestPolicy: 'network-only', nogqlPart: asked } as never).toPromise())
+    place.client.query(toDocument(retryArtifact(retry)), variables, { requestPolicy: 'network-only', tactiqlPart: asked } as never).toPromise())
     .then((answer) => done(answer), (failure: unknown) => done(undefined, failure));
 }
 
@@ -635,7 +635,7 @@ function withPart(latest: OperationResult, place: Place, retry: PartRetry, has: 
   // The retry's errors are the part's, as the ones it replaces were.
   if (error) error.graphQLErrors.slice(kept.length).forEach((each) => markPartError(each));
   const merged = came ? at(latest.data, place.path, (old) => mergeInto(old, brought)) : latest.data;
-  const operation = makeOperation(latest.operation.kind, latest.operation, { ...latest.operation.context, requestPolicy: 'network-only', nogqlGiven: true, meta: { ...latest.operation.context.meta, cacheOutcome: 'miss' } } as never);
+  const operation = makeOperation(latest.operation.kind, latest.operation, { ...latest.operation.context, requestPolicy: 'network-only', tactiqlGiven: true, meta: { ...latest.operation.context.meta, cacheOutcome: 'miss' } } as never);
   return { ...latest, operation, data: merged, error, hasNext: false, stale: false };
 }
 
@@ -644,7 +644,7 @@ function withPart(latest: OperationResult, place: Place, retry: PartRetry, has: 
  * the part in or failed again; the errors of another part that failed are still in it.
  */
 export function partGiven(result: { operation?: Operation | undefined }): boolean {
-  return !!(result.operation?.context as { nogqlGiven?: boolean } | undefined)?.nogqlGiven;
+  return !!(result.operation?.context as { tactiqlGiven?: boolean } | undefined)?.tactiqlGiven;
 }
 
 /** `value` with the object at `path` replaced by what `change` makes of it, copied along the way. */
@@ -750,12 +750,12 @@ notePartKeys((object, path, artifact, key) => {
     const where = path.length ? ` at ${path.join('.')}` : '';
     if (!place || coming(response)) {
       return (
-        `nogql: "${key}" was read from the data of ${artifact.name}${where} before it came: it arrives with the part ${part.label}, ` +
+        `tactiql: "${key}" was read from the data of ${artifact.name}${where} before it came: it arrives with the part ${part.label}, ` +
         'which has not come yet. Read it in a component rendered inside <Later>, which renders it once the part is in.'
       );
     }
     return (
-      `nogql: "${key}" was read from the data of ${artifact.name}${where}, but the part ${part.label} that brings it did not come ` +
+      `tactiql: "${key}" was read from the data of ${artifact.name}${where}, but the part ${part.label} that brings it did not come ` +
       '(it failed, or the response ended without it). Read it in a component rendered inside <Later>, which shows its fallback then.'
     );
   }

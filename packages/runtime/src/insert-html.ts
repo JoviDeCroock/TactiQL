@@ -2,8 +2,8 @@
  * Where a framework lets a client component add HTML to what a server streams, ahead of
  * the HTML it rendered: Next.js's `useServerInsertedHTML`. `<Hydrate>` sends the results of
  * queries client components fetched while the server rendered them this way, so the
- * browser does not ask again. Without a framework there is none; `@nogql/next` puts its
- * own module in place of this one (an alias `withNogql()` adds).
+ * browser does not ask again. Without a framework there is none; `@tactiql/next` puts its
+ * own module in place of this one (an alias `withTactiql()` adds).
  */
 import type { ReactNode } from 'react';
 

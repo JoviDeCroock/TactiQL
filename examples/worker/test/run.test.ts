@@ -1,7 +1,7 @@
 /**
  * The worker compiled the way a bundler plugin compiles it (`Compiler.transform`, no Vite)
  * and run under plain node, against the GraphQL server in the same process. The runtime is
- * `@nogql/runtime`, without hooks; the development guard is on, so a field read that the
+ * `@tactiql/runtime`, without hooks; the development guard is on, so a field read that the
  * compiler did not select throws.
  */
 import { execFileSync } from 'node:child_process';
@@ -9,12 +9,12 @@ import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Compiler, loadConfig } from '@nogql/compiler';
+import { Compiler, loadConfig } from '@tactiql/compiler';
 import { afterAll, expect, it } from 'vitest';
 import type { Summary } from '../src/report.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = join(root, 'node_modules', '.nogql-run');
+const outDir = join(root, 'node_modules', '.tactiql-run');
 
 afterAll(() => rmSync(outDir, { recursive: true, force: true }));
 

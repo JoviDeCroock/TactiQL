@@ -27,7 +27,7 @@ describe('the render scopes of the installed Next.js', () => {
     const types = declared();
     expect(types.length).toBeGreaterThan(5);
     const unknown = types.filter((type) => !(type in STORE_KINDS));
-    expect(unknown, `Next.js has render types nogql does not know: ${unknown.join(', ')}. Add each to STORE_KINDS in packages/next/src/request.ts, deciding whose its output is.`).toEqual([]);
+    expect(unknown, `Next.js has render types tactiql does not know: ${unknown.join(', ')}. Add each to STORE_KINDS in packages/next/src/request.ts, deciding whose its output is.`).toEqual([]);
   });
 
   it('says whose each render is: a visitor\'s request, one visitor\'s, or shared', () => {

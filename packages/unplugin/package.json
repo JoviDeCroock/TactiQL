@@ -1,7 +1,7 @@
 {
-  "name": "@nogql/unplugin",
+  "name": "@tactiql/unplugin",
   "version": "0.0.0",
-  "description": "nogql compiler for esbuild, Rollup, Rolldown, webpack and Rspack",
+  "description": "tactiql compiler for esbuild, Rollup, Rolldown, webpack and Rspack",
   "keywords": [
     "graphql",
     "urql",
@@ -54,7 +54,7 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@nogql/compiler": "workspace:*",
+    "@tactiql/compiler": "workspace:*",
     "unplugin": "^3.7.0"
   },
   "devDependencies": {

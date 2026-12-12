@@ -166,7 +166,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
     });
   });
 
-  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))(
+  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))(
     'find every operation of the %s example by its name',
     async (example) => {
       const exampleConfig = { ...(await loadConfig(join(examples, example))), backend };
@@ -229,7 +229,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a module that may name a fun
     'declare function nameOf(value: unknown): string;\ndeclare function call(...values: unknown[]): void;\ndeclare function bound(...values: unknown[]): any;\ndeclare function log(text: string): any;\ntype Todo = { id: string };\n';
   /** A case written as an object (`{ [key]: fn }`) is the value of a const. */
   const moduleOf = (text: string) => DECLARED + (text.startsWith('{') ? `export const value = ${text};\n` : `${text}\n`);
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-computed-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-computed-')));
   const cases = [...COUNTED, ...NOT_COUNTED];
   let compiler: Compiler;
   beforeAll(async () => {

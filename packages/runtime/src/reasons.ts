@@ -1,14 +1,14 @@
 /**
- * Why nogql started an operation. Every operation it starts carries, in production too,
- * `operation.context.nogql`: `{ id, reason, cause?, after? }` (one small object, without
+ * Why tactiql started an operation. Every operation it starts carries, in production too,
+ * `operation.context.tactiql`: `{ id, reason, cause?, after? }` (one small object, without
  * the variables), so any exchange can see why it was started (a `mapExchange`, urql's
- * devtools, a header for server logs). `requestLog(client)` in `@nogql/runtime/testing`
+ * devtools, a header for server logs). `requestLog(client)` in `@tactiql/runtime/testing`
  * collects them.
  *
  * Each place that starts operations says why around the call (`because`): the operation
  * enters the client's `executeRequestOperation` (or `reexecuteOperation`, for one it asks
  * again) while that holds, and is tagged there. What urql's caches ask again by
- * themselves (`reexecuteOperation` outside any of nogql's calls: the document cache's
+ * themselves (`reexecuteOperation` outside any of tactiql's calls: the document cache's
  * refetch by type after a mutation, Graphcache asking the network after a partial
  * result) is `cache`, or `mutation` when exactly one mutation that settled just before
  * returned a type the query can contain.
@@ -22,7 +22,7 @@ import { noteRoutes } from './routes.ts';
 declare const process: { env: { NODE_ENV?: string } };
 
 /**
- * Why nogql started an operation, named for what happened in the app:
+ * Why tactiql started an operation, named for what happened in the app:
  *
  * - `mount`: a component, hook or live query started it (`cause.name`: the operation), a
  *   component's `startSubscription()` too.
@@ -43,7 +43,7 @@ declare const process: { env: { NODE_ENV?: string } };
  *   after the cache answered, an empty answer asked again (see `emptyAnswer` in
  *   optimistic.ts), or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the
  *   server rendered (`cause.name`: `patch`, `cache-and-network`, `empty`, `restored`).
- * - `cache`: the urql cache asked again; nogql did not.
+ * - `cache`: the urql cache asked again; tactiql did not.
  */
 export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'part' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
 
@@ -68,7 +68,7 @@ export interface RequestCause {
   readonly rule?: string;
 }
 
-/** What `operation.context.nogql` holds. */
+/** What `operation.context.tactiql` holds. */
 export interface RequestTag {
   /** Per client, in the order operations were started. */
   readonly id: number;
@@ -122,7 +122,7 @@ export function currentReason(): Why | undefined {
 
 /** The tag an operation or a result's operation carries. */
 export function tagOf(operation: Operation | undefined): RequestTag | undefined {
-  return operation?.context?.nogql as RequestTag | undefined;
+  return operation?.context?.tactiql as RequestTag | undefined;
 }
 
 interface Tagging {
@@ -148,13 +148,13 @@ interface Tagging {
    */
   restored: Set<number>;
   /**
-   * Reasons nogql gave a request it asked again (`reexecuteOperation` under `because`), by
+   * Reasons tactiql gave a request it asked again (`reexecuteOperation` under `because`), by
    * query key, until an operation of that key that can reach the network is dispatched, an
    * answer with data arrives for it or the key is torn down (urql drops what it queued for
    * it): urql's queue keeps one operation per key, the last asked, so another one of the
    * key (the cache asking again) can replace it before it is dispatched, and the request that
    * goes out is then that operation, which carries the reason the request was asked for.
-   * Once nogql's is dispatched, an ask of the key is the cache's own (`reasked`).
+   * Once tactiql's is dispatched, an ask of the key is the cache's own (`reasked`).
    */
   carried: Map<number, Why>;
   /** Readers subscribed now, by key: when none is left, urql lets go of the key's requests. */
@@ -166,7 +166,7 @@ interface Tagging {
   /**
    * Keys whose refresh of restored data was let go of before its answer: the reader it was
    * asked for left (a render that suspended and started over, React's StrictMode). The next
-   * reader that subscribes (not nogql's own `cache-only` read) asks once, for whoever reads it.
+   * reader that subscribes (not tactiql's own `cache-only` read) asks once, for whoever reads it.
    */
   owed: Set<number>;
   /** The client's own `reexecuteOperation`. */
@@ -214,7 +214,7 @@ interface Tagging {
   /** What is on screen (see `onScreen`): told by optimistic.ts, once a view registers. */
   screen: Screen | undefined;
   /**
-   * Asks of a key shown on screen (nogql's, or the cache's own after a mutation) that urql let
+   * Asks of a key shown on screen (tactiql's, or the cache's own after a mutation) that urql let
    * go of before their answer, or never took because nothing read the key: urql's hooks
    * subscribe in an effect after the render commits, and a mutation's result can land in
    * between. The next reader of the key that starts asks for that reason (see `owing`).
@@ -252,7 +252,7 @@ export interface Listener {
   attributed?(tag: RequestTag): void;
   /** A payload of a response in parts, as the server sent it (`operation`: the query it answers). */
   payload?(operation: Operation, payload: Payload): void;
-  /** The cache dropped its own ask (tag), and nogql did not ask it: two queries undo each other's data (see `dropped`). */
+  /** The cache dropped its own ask (tag), and tactiql did not ask it: two queries undo each other's data (see `dropped`). */
   loop?(tag: RequestTag): void;
   /** `afterCacheExchange()` saw the cache forward a query: a request (see `requestLog`). */
   forwarded?(operation: Operation): void;
@@ -266,7 +266,7 @@ const tagging = new WeakMap<Client, Tagging>();
 
 /**
  * Tags every operation started on the client from now on (see the module comment). Called
- * wherever nogql meets a client; once per client.
+ * wherever tactiql meets a client; once per client.
  */
 export function tagRequests(client: Client): void {
   if (tagging.has(client)) return;
@@ -324,7 +324,7 @@ export function tagRequests(client: Client): void {
   client.executeRequestOperation = ((operation: Operation) => {
     if (operation.kind === 'teardown') return execute.call(client, operation);
     const prior = tagOf(operation) as Tag | undefined;
-    // A request nogql asked again goes out for that reason, whoever's operation carries it (see `carried`).
+    // A request tactiql asked again goes out for that reason, whoever's operation carries it (see `carried`).
     const carried = operation.context.requestPolicy === 'cache-only' ? undefined : state.carried.get(operation.key);
     const why: Why = carried ?? ambient ?? (prior ? again(state, prior) : { reason: 'mount', cause: { name: nameOf(operation) } });
     const tagged = tag(state, operation, why);
@@ -341,7 +341,7 @@ export function tagRequests(client: Client): void {
   client.reexecuteOperation = (operation: Operation) => {
     if (operation.kind === 'teardown') return reexecute.call(client, operation);
     const prior = tagOf(operation) as Tag | undefined;
-    // Replaces a request nogql asked again in urql's queue: it goes out for that reason.
+    // Replaces a request tactiql asked again in urql's queue: it goes out for that reason.
     const carried = operation.context.requestPolicy === 'cache-only' ? undefined : state.carried.get(operation.key);
     if (carried) return reexecute.call(client, asked(state, tag(state, operation, carried)));
     if (ambient) {
@@ -365,14 +365,14 @@ export function tagRequests(client: Client): void {
   };
 }
 
-/** A request nogql asks again: its reason holds for the key until a request of it is sent (see `carried`). */
+/** A request tactiql asks again: its reason holds for the key until a request of it is sent (see `carried`). */
 function carry(state: Tagging, operation: Operation, why: Why): Why {
   if (operation.kind === 'query') state.carried.set(operation.key, why);
   return why;
 }
 
 /**
- * An ask again (nogql's, or the cache's own). urql takes one only of a key something reads: one
+ * An ask again (tactiql's, or the cache's own). urql takes one only of a key something reads: one
  * of a key nothing reads now while the screen shows it (its call site committed, urql's hook
  * subscribes in an effect after) is owed to the key's next reader (see `owing`).
  */
@@ -401,11 +401,11 @@ function owing(state: Tagging, operation: Operation): Why | undefined {
 /** Clients made with `afterCacheExchange()` (the exchange is made as the client is). */
 const observing = new WeakSet<Client>();
 /** The exchange's mark, so that `connect(options)` does not add a second one. */
-const AFTER_CACHE = Symbol.for('nogql.afterCache');
+const AFTER_CACHE = Symbol.for('tactiql.afterCache');
 
 /**
- * An exchange of nogql's own, right after the cache: it sees exactly what the cache forwards
- * (`exchanges: [cacheExchange(...), afterCacheExchange(), fetchExchange]`). nogql needs it
+ * An exchange of tactiql's own, right after the cache: it sees exactly what the cache forwards
+ * (`exchanges: [cacheExchange(...), afterCacheExchange(), fetchExchange]`). tactiql needs it
  * with Graphcache, to see the cache drop its own ask of a query (see `dropped`).
  * `connect(options)` puts it there by itself; a client the app makes takes this line. It
  * changes nothing of what passes. Listed above the cache (a query it passed unmarked comes
@@ -464,7 +464,7 @@ export function withAfterCache(exchanges: readonly Exchange[]): Exchange[] {
   });
 }
 
-/** Whether nogql sees what the client's cache forwards (`afterCacheExchange()` acts on it). */
+/** Whether tactiql sees what the client's cache forwards (`afterCacheExchange()` acts on it). */
 export function seesForwards(client: Client): boolean {
   return !!tagging.get(client)?.observes;
 }
@@ -578,10 +578,10 @@ function misplaced(client: Client, operation: Operation): void {
   }
   if (process.env.NODE_ENV === 'production') return;
   console.warn(
-    `nogql: afterCacheExchange() is listed above the cache: an answer of ${nameOf(operation)} came back to it from the cache. ` +
+    `tactiql: afterCacheExchange() is listed above the cache: an answer of ${nameOf(operation)} came back to it from the cache. ` +
       'Above the cache it cannot drop an answer from before a mutation before the cache stores it, so the user can see data ' +
       'from before the mutation. Put it right after the cache: exchanges: [cacheExchange, afterCacheExchange(), fetchExchange] ' +
-      '(with Graphcache, cacheExchange({ ...graphcache })). Until then nogql leaves it out on this client.',
+      '(with Graphcache, cacheExchange({ ...graphcache })). Until then tactiql leaves it out on this client.',
   );
 }
 
@@ -625,7 +625,7 @@ function dropped(state: Tagging, operation: Operation): void {
     for (const listener of state.listeners) listener.loop?.(own as RequestTag);
     if (process.env.NODE_ENV !== 'production') {
       console.warn(
-        `nogql: the cache dropped its own ask of ${nameOf(operation)} again, in the wake of the answer nogql asked for the ` +
+        `tactiql: the cache dropped its own ask of ${nameOf(operation)} again, in the wake of the answer tactiql asked for the ` +
           'other query whose answer made it ask: two queries whose answers change what the other reads (an object the server ' +
           'returns differently to each) would ask each other again for good. Its readers keep what they show, as loading: ' +
           'give the two queries the same object.',
@@ -644,11 +644,11 @@ function unobserved(state: Tagging, operation: Operation, own: Tag): void {
     if (toldUnobserved.has(state) || state.resulted.has(own) || !state.reading.get(operation.key) || state.ledger.onItsWay(operation.key)) return;
     toldUnobserved.add(state);
     console.warn(
-      `nogql: ${nameOf(operation)} waits on the cache's own ask of it (#${own.id}), with no answer after ${unobservedAfter / 1000} s. ` +
+      `tactiql: ${nameOf(operation)} waits on the cache's own ask of it (#${own.id}), with no answer after ${unobservedAfter / 1000} s. ` +
         'Graphcache drops such an ask when it misses while another query\'s answer passes, and then nothing is sent: its readers ' +
-        'wait for good. nogql asks it once when it can see what the cache forwards: add afterCacheExchange() from ' +
-        "'@nogql/runtime' right after the cache, exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] " +
-        '(connect(options) does it by itself). Without it nogql cannot tell either which request an answer is for (Graphcache ' +
+        'wait for good. tactiql asks it once when it can see what the cache forwards: add afterCacheExchange() from ' +
+        "'@tactiql/runtime' right after the cache, exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] " +
+        '(connect(options) does it by itself). Without it tactiql cannot tell either which request an answer is for (Graphcache ' +
         'hands every answer out as the latest request of its query and variables): an answer from before a mutation that comes ' +
         'while the mutation\'s re-ask is on its way shows, lets go of optimistic values and settles a refetch() as if from after it.',
     );
@@ -793,7 +793,7 @@ function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
   if (operation.context.requestPolicy === 'cache-and-network') state.cacheAndNetwork.add(tagged);
   if (tagged.page === undefined) delete (tagged as { page?: boolean }).page;
-  const context: Operation['context'] = { ...operation.context, nogql: tagged };
+  const context: Operation['context'] = { ...operation.context, tactiql: tagged };
   // A query answered in parts: its fetch keeps what urql drops of the payloads (payloads.ts).
   if (operation.kind === 'query' && inPartsMaybe(operation.query)) {
     const own = operation.context.fetch;
@@ -834,8 +834,8 @@ function attribute(state: Tagging, own: Tag, operation: Operation, prior: Tag | 
   const mutation = matching[0]!;
   own.reason = 'mutation';
   const held = types.filter((type) => mutation.types.has(type));
-  // The cache asked by the types of the result, with no rule of nogql's deciding (Graphcache's
-  // own lists, a query without the rule's lists): `nogql print`'s words for it.
+  // The cache asked by the types of the result, with no rule of tactiql's deciding (Graphcache's
+  // own lists, a query without the rule's lists): `tactiql print`'s words for it.
   own.cause = { name: mutation.name, types: held, rule: `it can hold ${held.join(', ')}` };
   own.after = mutation.id;
   // urql may have dispatched it already (Graphcache asks again while it writes a mutation's
@@ -961,7 +961,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
 }
 
 /**
- * A reader of a query subscribed. One that is not nogql's own `cache-only` read takes the
+ * A reader of a query subscribed. One that is not tactiql's own `cache-only` read takes the
  * refresh of restored data that was let go of (see `Tagging.owed`): a microtask later, while
  * it still reads (urql drops what nothing reads), it asks the network once, `stale`, `restored`.
  */

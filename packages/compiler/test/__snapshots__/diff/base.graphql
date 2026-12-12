@@ -1,9 +1,9 @@
-# nogql operations: every request this app sends, field by field. Generated: do not edit.
-# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.
-# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.
+# tactiql operations: every request this app sends, field by field. Generated: do not edit.
+# `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
+# A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
 # After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
 # for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above
+# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
 # a read changes nothing here. `__typename` is left out.
 
 # Add_addTodoMutation · mutation · src/Add.tsx › Add · id 54dfb0e75906

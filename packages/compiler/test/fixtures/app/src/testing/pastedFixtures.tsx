@@ -1,4 +1,4 @@
-import { mock } from '@nogql/runtime/testing';
+import { mock } from '@tactiql/runtime/testing';
 import type { Todo } from '../graphql';
 import { Card } from './Card';
 import { Rows } from './printed';

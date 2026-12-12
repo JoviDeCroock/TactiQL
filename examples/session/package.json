@@ -1,17 +1,17 @@
 {
-  "name": "nogql-example-session",
+  "name": "tactiql-example-session",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "codegen": "nogql codegen",
-    "check": "nogql check",
+    "codegen": "tactiql codegen",
+    "check": "tactiql check",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@nogql/runtime": "workspace:*",
+    "@tactiql/runtime": "workspace:*",
     "@preact/signals": "^2.0.0",
     "@urql/core": "^6.0.4",
     "@urql/preact": "^5.0.0",
@@ -19,9 +19,9 @@
     "preact": "^11.3.0"
   },
   "devDependencies": {
-    "@nogql/cli": "workspace:*",
-    "@nogql/compiler": "workspace:*",
-    "@nogql/vite-plugin": "workspace:*",
+    "@tactiql/cli": "workspace:*",
+    "@tactiql/compiler": "workspace:*",
+    "@tactiql/vite-plugin": "workspace:*",
     "@preact/preset-vite": "^2.10.0",
     "happy-dom": "^20.14.6",
     "typescript": "7.1.1-rc",
