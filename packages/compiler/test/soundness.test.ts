@@ -3156,6 +3156,31 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(exported('lodashFormsErrors.ts')).toHaveLength(9);
   });
 
+  it.each(['byReferenceStructural', 'byReferenceGeneric', 'byReferencePicked', 'byReferenceSchema', 'byReferenceSignature', 'byReferenceHandedOn',
+    'byReferenceUnknown'])(
+    'follows a function of the project handed by name where rows go as if called with the row: %s (library sweep G)', (module) => {
+      // Was: `todos.map(byText)`, `.toSorted(compare)`, `Array.from(todos, label)`, `sortBy(todos, key)`, `helpers.byText`, an
+      // import, a project function generic in the data: nothing selected and nothing said, unless the parameter was typed Todo
+      // (typed unknown and cast inside, a call written out was a warning, TACTIQL1096, and only when nothing else was read).
+      const name = `${module}.tsx`;
+      expect(errors(name)).toEqual([]);
+      const docs = documents(name);
+      const missing = exported(name).filter((fn) => !/\btext\b/.test(docs[`${module}_${fn}Query`] ?? ''));
+      expect(missing).toEqual([]);
+      expect(exported(name)).toHaveLength(22);
+    });
+
+  it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
+    // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
+    const name = 'byReferenceAny.tsx';
+    const code = 'TACTIQL1160';
+    const lines = readFileSync(file(name), 'utf8').split('\n');
+    const starts = lines.flatMap((line, index) => (/^export function (\w+)/.test(line) ? [index + 1] : []));
+    // One for each function, at each parameter that gets a row (both of a comparator's).
+    const reported = failures(compile(name).diagnostics).map((diagnostic) => [starts.filter((start) => start <= diagnostic.line).length, diagnostic.code] as const);
+    expect([...new Set(reported.map(([at, found]) => `${at} ${found}`))].sort()).toEqual(starts.map((_, index) => `${index + 1} ${code}`).sort());
+  });
+
   it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {
     // Was (stack/twentyfive37): RangeError, `calleeBodies` and `functionsOf` asking each other about `given(1)` without end.
     expect(errors('selfCallingVariable.ts')).toEqual([]);
