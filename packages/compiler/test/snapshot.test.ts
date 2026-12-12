@@ -5,7 +5,7 @@
  * one line added (with the line above it that says where it is read), and the file names
  * places, not lines: lines added above a read change no byte of it.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -19,12 +19,14 @@ import {
   formatDiff,
   formatDiffMarkdown,
   LIST_ITEM_COST,
+  loadConfig,
   parseSnapshot,
   renameNote,
   renderSnapshot,
   resolveConfig,
   writeSchemaModule,
   snapshotOf,
+  snapshotState,
   why,
   type BackendName,
   type ChangeKind,
@@ -694,4 +696,23 @@ describe("a mutation call's patch in the snapshot", () => {
     expect(after('PatchOption_clearCompletedMutation').join('\n')).not.toContain('patch writes');
     expect(renderSnapshot(snapshot)).toContain('# after this mutation: PatchOptionQuery: asked again: list of Todo; patch writes Query.openCount\n');
   });
+});
+
+// Each example commits its operations snapshot, and `tactiql check` fails when it is stale. The
+// example's own tests run Vitest with the tactiql plugin, which must not write it (a write there
+// would hide a stale one from the `tactiql check` after it): this holds the committed file to what
+// the compiler writes, whatever ran before.
+describe("every example's committed snapshot", () => {
+  const examples = join(here, '..', '..', '..', 'examples');
+  it.each(readdirSync(examples).filter((name) => existsSync(join(examples, name, 'tactiql.operations.graphql'))))('is current in the %s example', async (name) => {
+    const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend: 'typescript' });
+    try {
+      const result = compiler.check();
+      expect(result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+      const state = snapshotState(compiler, result.operations)!;
+      expect(state.current, `examples/${name}/tactiql.operations.graphql is stale: run tactiql codegen there`).toBe(state.text);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(4));
 });
