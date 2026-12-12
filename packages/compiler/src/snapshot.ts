@@ -46,7 +46,7 @@ import {
 import type { Compiler, LinkedOperation, ModuleDependencies } from './compiler.ts';
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { feedNote, insertReasons, patchAsks, patchReaches, removeReasons } from './refetch-rule.ts';
+import { feedNote, insertReasons, patchAsks, patchReaches, placeOfRemoved, removeReasons } from './refetch-rule.ts';
 import { askedOnce, droppedGuard } from './guard-notes.ts';
 import { keyedSitesIn, type KeyedSite } from './why.ts';
 import { retryLine } from './later.ts';
@@ -456,7 +456,8 @@ function afterLines(compiler: Compiler, operation: LinkedOperation, queries: rea
     if (row.outcome === 'patched') patched.add(row.query);
     // A feed asked for its list alone: the data decides, unless its call writes no stableUnder.
     const feed = row.feed && !('pagedBy' in row.feed) ? feedNote(row.feed) : undefined;
-    for (const why of row.why) {
+    // An empty list or a null link of a type the call removes is not asked for it (as print says).
+    for (const why of row.why.filter((each) => !placeOfRemoved(each, operation.removes))) {
       const when = why.when ?? (feed?.may ? feed.when : undefined);
       add(row.query, `${when ? `${when}: ` : ''}${why.rule}`);
     }
