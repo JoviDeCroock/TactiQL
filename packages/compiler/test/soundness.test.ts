@@ -2517,7 +2517,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const operation = provider.operations[0]!;
     const result = executeSync({ schema, document: parse(operation.document), rootValue: rootValue() });
     expect(result.errors).toBeUndefined();
-    const data = guardData(JSON.parse(JSON.stringify(result.data)), { kind: 'query', ...operation }) as { viewer: unknown };
+    const data = guardData(JSON.parse(JSON.stringify(result.data)), operation as Artifact) as { viewer: unknown };
     try {
       provided = { viewer: data.viewer, signOut: () => {} };
       expect((await run('contextReaders.ts', 'Name')).value).toBe('user 0');
@@ -3528,7 +3528,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(operations.guardCalls_GuardLocalQuery).toContain('@include');
     const local = await run('guardCalls.ts', 'GuardLocal', { on: false }, () => {});
     expect(local.value).toBeNull();
-    expect(Object.values(local.sent[0]!.variables)).toEqual([false]);
+    expect(Object.values(local.sent[0]!.variables!)).toEqual([false]);
   });
 
   it('keeps a guard nothing between the start and the read can change: a handler, a callback a constructor in sight runs, a library call a helper hands another object', () => {
@@ -4199,9 +4199,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it.each([
-    ['Const', (value: Record<string, number>) => void (value.first = 1)],
-    ['Signal', (value: Record<string, number>) => void (value.value = 1)],
-    ['Prop', (value: Record<string, number>) => void (value.first = 1)],
+    ['Const', (value: Record<string, number>): void => void (value.first = 1)],
+    ['Signal', (value: Record<string, number>): void => void (value.value = 1)],
+    ['Prop', (value: Record<string, number>): void => void (value.first = 1)],
   ] as const)('checks page one of a nested feed against its parent\'s variables and later pages against its own (%s)', async (name, change) => {
     /** Changes the value the page function reads just before the page `on` is read. */
     const touch = (on: number) => {
@@ -4239,9 +4239,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(first.value).toEqual({ items: ['todo 1', 'todo 2', 'todo 3'], viewer: 'user 0', authors: ['user 1', 'user 2', 'user 3'] });
     // The viewer with the first page only: the condition on the page parameter is computed for each page.
     expect(first.sent.map((sent) => sent.operation)).toEqual(['feedDefinitions_todoFeedPagesQuery', 'feedDefinitions_todoFeedPagesQuery']);
-    expect(first.sent.map((sent) => sent.variables.after ?? null)).toEqual([null, '2']);
-    expect(Object.values(first.sent[0]!.variables).filter((value) => typeof value === 'boolean')).toContain(true);
-    expect(Object.values(first.sent[1]!.variables).filter((value) => typeof value === 'boolean')).not.toContain(true);
+    expect(first.sent.map((sent) => sent.variables!.after ?? null)).toEqual([null, '2']);
+    expect(Object.values(first.sent[0]!.variables!).filter((value) => typeof value === 'boolean')).toContain(true);
+    expect(Object.values(first.sent[1]!.variables!).filter((value) => typeof value === 'boolean')).not.toContain(true);
     expect((await run('feedDefinitions.ts', 'DefinedFeed', false, true)).value).toEqual({ items: [false, true, false], viewer: null, authors: ['user 1', 'user 2', 'user 3'] });
   });
 
