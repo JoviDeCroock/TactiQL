@@ -38,4 +38,16 @@ export function page() { return display({ render: (todo) => todo.text }); }`);
     expect(result.operations[0]!.document).toMatch(/\btext\b/);
     expect(requests('getTypeOfPropertyOfType', 'getTypesOfType', 'getSignaturesOfType', 'getSymbolOfType', 'getParameterType', 'batchRequests')).toBeLessThan(32);
   }, compileLimit(1));
+
+  it('follows returned object literals without enumerating each result type', async () => {
+    const helpers = Array.from({ length: 48 }, (_, i) => `export function make${i}() { return { field${i}: 1 }; }`);
+    const { result, requests } = await check(`import { startQuery, type Todo } from './graphql';
+${helpers.join('\n')}
+function wrap(todo: Todo) { return { current: todo }; }
+export function page() { return wrap(startQuery().todo({ id: 'x' })!).current.text; }`);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.operations).toHaveLength(1);
+    expect(result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(requests('getPropertiesOfType', 'getIndexInfosOfType', 'getSignaturesOfType', 'getSymbolOfType', 'batchRequests')).toBeLessThan(40);
+  }, compileLimit(1));
 });

@@ -421,6 +421,30 @@ export class TypeFacts {
     return args;
   }
 
+  /** Each return summary asks what the result carries. Warm the checker's
+   * symbol and union caches together before the summaries follow their reads. */
+  prefetchReturns(types: readonly Sync.Type[]): void {
+    if (types.length < 2) return;
+    const { TypeFlags } = this.backend.sync;
+    const pending = [...new Set(types)].filter((type) => !this.directNames.has(type.id));
+    if (pending.length < 2) return;
+    try {
+      this.api.batch(
+        ...pending.filter((type) => type.flags & TypeFlags.Object).map((type) => type.getSymbol.gen()),
+        ...pending.filter((type) => type.flags & (TypeFlags.Union | TypeFlags.Intersection))
+          .map((type) => (type as Sync.UnionOrIntersectionType).getTypes.gen()),
+      );
+    } catch {
+      // direct asks for any missing symbols and members as it reaches them.
+    }
+  }
+
+  /** A record can hold data under named properties and index signatures. The
+   * checker caches both on the type, including an empty answer for either one. */
+  recordMembers(type: Sync.Type) {
+    return this.api.batch(type.getProperties.gen(), type.getIndexInfos.gen());
+  }
+
   /** The next types in a search for schema data in containers. Only the immediate
    * children are cached: the walk's depth and visited set belong to its caller. */
   containerChildren(type: Sync.Type): readonly Sync.Type[] {
@@ -432,8 +456,8 @@ export class TypeFacts {
     if (flags & ObjectFlags.Reference) children.push(...this.typeArguments(type));
     const lookInside = !(flags & ObjectFlags.Reference) || (!this.isList(type) && !!(flags & ObjectFlags.Anonymous));
     if (lookInside && !this.callSignaturesOf(type).length) {
-      for (const info of this.checker.getIndexInfosOfType(type)) children.push(info.valueType);
-      const properties = this.checker.getPropertiesOfType(type);
+      const [properties, indexes] = this.recordMembers(type);
+      for (const info of indexes) children.push(info.valueType);
       if (properties.length && properties.length <= 64) children.push(...this.typesOfSymbols(properties));
     }
     this.childrenByType.set(type.id, children);
@@ -450,9 +474,9 @@ export class TypeFacts {
     const known = this.held.get(type.id);
     if (known) return known;
     const out: Sync.Type[] = [];
-    const properties = this.checker.getPropertiesOfType(type);
+    const [properties, indexes] = this.recordMembers(type);
     const types: (Sync.Type | undefined)[] = properties.length ? [...this.typesOfSymbols(properties)] : [];
-    for (const info of this.checker.getIndexInfosOfType(type)) types.push(info.valueType);
+    for (const info of indexes) types.push(info.valueType);
     for (const member of types) {
       if (!member) continue;
       const signatures = this.checker.getSignaturesOfType(member, this.backend.sync.SignatureKind.Call);

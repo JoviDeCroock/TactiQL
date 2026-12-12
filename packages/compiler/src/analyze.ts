@@ -3132,7 +3132,7 @@ export class ModuleAnalysis {
   }
 
   /** Properties of a plain props object type that hold schema data. */
-  private recordSlots(type: Sync.Type): { name: string; carried: readonly string[] }[] {
+  private recordSlots(type: Sync.Type, prefetchIndexes = false): { name: string; carried: readonly string[] }[] {
     const { TypeFlags } = this.host.backend.sync;
     // (An object type is its own non-nullable type.)
     const base = type.flags === TypeFlags.Object ? type : this.checker.getNonNullableType(type);
@@ -3144,7 +3144,8 @@ export class ModuleAnalysis {
     const symbol = base.getSymbol();
     const mapped = base.flags & TypeFlags.Object && (base as Sync.ObjectType).objectFlags & this.host.backend.sync.ObjectFlags.Mapped;
     if (!mapped && symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return [];
-    const properties = this.checker.getPropertiesOfType(base);
+    // typeHolds checks index signatures next if no named property carries data.
+    const properties = prefetchIndexes ? this.facts.recordMembers(base)[0] : this.checker.getPropertiesOfType(base);
     if (!properties.length || properties.length > 64) return [];
     const types = this.facts.typesOfSymbols(properties);
     const slots: { name: string; carried: readonly string[] }[] = [];
@@ -17999,13 +18000,13 @@ export class ModuleAnalysis {
    * (`Map<string, { todo: Todo }[]>`). A schema type is not looked into.
    */
   private collectHeld(type: Sync.Type, names: Set<string>, depth: number, seen: Set<number>): void {
-    if (depth > 4 || seen.has(type.id)) return;
+    if (seen.has(type.id)) return;
     seen.add(type.id);
     const { TypeFlags } = this.host.backend.sync;
     for (const name of this.facts.carried(type)) names.add(name);
     if (type.flags & TypeFlags.Union) {
       for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.collectHeld(member, names, depth, seen);
-    } else if (type.flags & TypeFlags.Object && !this.facts.direct(type).length) {
+    } else if (depth < 4 && type.flags & TypeFlags.Object && !this.facts.direct(type).length) {
       for (const child of this.facts.containerChildren(type)) this.collectHeld(child, names, depth + 1, seen);
     }
   }
@@ -18059,7 +18060,7 @@ export class ModuleAnalysis {
     if (holds === undefined) {
       holds = type.flags & TypeFlags.Union
         ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHolds(member))
-        : this.recordSlots(type).length > 0 || this.indexHolds(type);
+        : this.recordSlots(type, true).length > 0 || this.indexHolds(type);
       this.holding.set(type.id, holds);
     }
     return holds;
@@ -18096,7 +18097,9 @@ export class ModuleAnalysis {
     // What every function of the module returns, asked together the first time: callers ask for one summary after another.
     if (!this.returnsFetched) {
       this.returnsFetched = true;
-      this.prefetchTypes(this.functions.flatMap((other) => other.body && !this.summaries.has(keyOf(other)) ? this.returnsOf(other).filter((node) => !this.primitiveOnly(node)) : []));
+      const values = this.functions.flatMap((other) => other.body && !this.summaries.has(keyOf(other)) ? this.returnsOf(other).filter((node) => !this.primitiveOnly(node)) : []);
+      this.prefetchTypes(values);
+      this.facts.prefetchReturns(values.map((node) => this.typeAt(node)));
     }
     const returns = this.returnsOf(fn).filter((node) => !this.primitiveOnly(node));
     this.prefetchTypes(returns);
@@ -18168,7 +18171,8 @@ export class ModuleAnalysis {
       // An object literal may hold functions it makes, which no type says carry data, a
       // value of a type parameter is whatever the caller passes (`<T>(t: T) => ({ item: t })`),
       // and a library's box holds what it was given (`Object.groupBy(todos, ...)`, a `Map`).
-      if (!carried && !this.typeHolds(this.typeAt(node)) && !this.heldTypenames(this.typeAt(node)).length && this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
+      if (!carried && this.skipOuter(node).kind !== this.kind.ObjectLiteralExpression &&
+        !this.typeHolds(this.typeAt(node)) && !this.heldTypenames(this.typeAt(node)).length &&
         !(this.inGeneric(node) && this.mentionsTypeParameter(this.typeAt(node), 0)) && !this.madeList(node)) continue;
       this.returned(fn, name, this.resolve(node), carried, node, path, depth, out);
     }
