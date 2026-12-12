@@ -196,22 +196,30 @@ export function decide(result: Result, given: Places, typenames: readonly string
  * does not carry. A query that holds an object of the result (as `decide` counts one), wherever
  * (a list's item too), and shows a field of it the result does not carry, or one the patch never
  * writes, is asked again: the rule's words as `nogql print` has them (`reads Todo.text`,
- * `reads Todo.comments[]`, `reads Todo.assignee{}`, `reads Todo.timeline(…)`), or undefined. `data` is what the query
+ * `reads Todo.comments[]`, `reads Todo.assignee` for a link, `reads Todo.address{}` for an object
+ * without keys, `reads Todo.timeline(…)`), or undefined. `data` is what the query
  * shows. A link the result moves the cache follows itself: it asks a query whose new object
  * lacks a field the query reads.
  */
-export function heldStale(result: Result, data: unknown): string | undefined {
+export function heldStale(result: Result, data: unknown, places?: Places): string | undefined {
   let words: string | undefined;
+  // An object of a type the query holds by key (`reads` names each): a link, not an object without keys.
+  const keyed = (shown: Record<string, unknown>) => typeof shown.__typename === 'string' && (result.keyOf(shown) !== undefined || !!places?.reads?.[shown.__typename]);
   findIn(data, (value) => {
     const key = result.keyOf(value);
     const object = key === undefined ? undefined : result.objects.get(key);
     if (key === undefined || !object || !countsAsReturned(object) || (object.fields.size === 0 && !result.direct.has(key))) return false;
     for (const [name, shown] of Object.entries(value)) {
-      if (name === '__typename' || Object.hasOwn(object.keys, name) || object.fields.has(name)) continue;
+      if (name === '__typename' || Object.hasOwn(object.keys, name)) continue;
+      // Carried: the patch writes it. A list of objects with keys never is (`collectResult` keeps
+      // no list of them), carried or not: asked, as print asks it (`carriedWhole`).
+      if (object.fields.has(name)) continue;
+      // Not carried, whatever it is (a link to an object with keys, a list of them too): asked.
+      // The mutation may have changed it, and the cache writes only what the result carries.
       // The compiler aliases a field read with arguments (`timeline_63f06fd0`).
       const field = fieldOfKey(name);
-      // In print's words: `timeline(…)` (print names the arguments), `comments[]`, `address{}`.
-      const entry = field !== name ? `${field}(…)` : Array.isArray(shown) && shown.some((item) => isObject(item) || Array.isArray(item)) ? `${name}[]` : isObject(shown) ? `${name}{}` : name;
+      // In print's words: `timeline(…)` (print names the arguments), `comments[]`, `address{}`, `author` (a link).
+      const entry = field !== name ? `${field}(…)` : Array.isArray(shown) && shown.some((item) => isObject(item) || Array.isArray(item)) ? `${name}[]` : isObject(shown) && !keyed(shown) ? `${name}{}` : name;
       words = `reads ${object.typename}.${entry}`;
       return true;
     }
