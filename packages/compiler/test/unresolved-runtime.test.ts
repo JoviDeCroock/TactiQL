@@ -17,9 +17,11 @@ const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runti
 
 const SDL = `
 type Query { team: Team! }
-type Team { id: ID! members(skip: Int): MemberPage! }
+type Team { id: ID! members(skip: Int): MemberPage! todos(skip: Int): TodoPage! }
 type MemberPage { items: [User!]! total: Int! }
 type User { id: ID! name: String! }
+type TodoPage { nodes: [Todo!]! total: Int! }
+type Todo { id: ID! text: String! done: Boolean! }
 `;
 
 const FILES: Record<string, string> = {
@@ -35,6 +37,30 @@ export function Members() {
   const query = startQuery();
   const feed = startPages(query.team, (team, skip = 0) => team.members({ skip }), (page, skip) => (skip + 5 < page.total ? skip + 5 : undefined));
   return <ul>{feed.pages.flatMap((page) => page.items).map((user) => <li key={user.id}>{user.name}</li>)}</ul>;
+}
+`,
+  // Four feeds in a .ts module, outside the JSX: with the runtime missing, their rows (page.nodes,
+  // todo.text) would be selected in neither the pages operation nor the query.
+  'Feeds.ts': `import { startPages, startQuery } from './graphql';
+
+export function useOpenTexts() {
+  const feed = startPages(startQuery().team, (team, skip = 0) => team.todos({ skip }), (page, skip) => (skip + 5 < page.total ? skip + 5 : undefined));
+  return feed.pages.flatMap((page) => page.nodes).filter((todo) => !todo.done).map((todo) => todo.text);
+}
+
+export function useAllTexts() {
+  const feed = startPages(startQuery().team, (team, skip = 0) => team.todos({ skip }), (page, skip) => (skip + 10 < page.total ? skip + 10 : undefined));
+  return feed.pages.flatMap((page) => page.nodes.map((todo) => todo.text));
+}
+
+export function useTodoIds() {
+  const feed = startPages(startQuery().team, (team, skip = 0) => team.todos({ skip }), (page, skip) => (skip + 20 < page.total ? skip + 20 : undefined));
+  return feed.pages.flatMap((page) => page.nodes).map((todo) => \`\${todo.id}: \${todo.text}\`);
+}
+
+export function useMemberNames() {
+  const feed = startPages(startQuery().team, (team, skip = 0) => team.members({ skip }), (page, skip) => (skip + 5 < page.total ? skip + 5 : undefined));
+  return feed.pages.flatMap((page) => page.items).map((user) => user.name);
 }
 `,
   // Types alone: no entry, nothing to say.
@@ -85,8 +111,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose run
     expect(results.get('mapped')!.operations.find((operation) => operation.name === 'MembersQuery')!.document).toMatch(/items \{[^}]*\bname\b/);
   });
 
+  it('selects each row a feed in a .ts module reads, where the runtime resolves', () => {
+    const feeds = results.get('mapped')!.operations.filter((operation) => operation.file.endsWith('Feeds.ts'));
+    const todos = feeds.filter((operation) => /\btodos\b/.test(operation.document));
+    expect(todos.length).toBeGreaterThanOrEqual(3);
+    for (const operation of todos) expect(operation.document).toMatch(/nodes \{[^}]*\btext\b/);
+    expect(feeds.filter((operation) => /\bmembers\b/.test(operation.document)).map((operation) => operation.document))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/items \{[^}]*\bname\b/)]));
+  });
+
+  it('is an error at the .ts module of four feeds whose runtime does not resolve, as their rows cannot be followed there', () => {
+    const missing = results.get('missing')!;
+    expect(missing.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1353' && diagnostic.file.endsWith('Feeds.ts'))
+      .map((diagnostic) => diagnostic.severity)).toEqual(['error']);
+    // The documents the compiler would write there lack the rows: the error is what says so.
+    const short = missing.operations.filter((operation) => operation.file.endsWith('Feeds.ts') && /\btodos\b/.test(operation.document)
+      && !/nodes \{[^}]*\btext\b/.test(operation.document));
+    if (short.length > 0) expect(errors('missing').some((error) => error.startsWith('Feeds.ts:'))).toBe(true);
+  });
+
   it('names the runtime import that does not resolve, at each import of an entry', () => {
-    expect(errors('missing')).toEqual([
+    expect([...errors('missing')].sort()).toEqual([
+      expect.stringMatching(/^Feeds\.ts:1:40 \w+\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/),
       expect.stringMatching(/^Members\.tsx:1:40 startQuery\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/),
     ]);
   });
