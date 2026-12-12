@@ -156,12 +156,12 @@ function declarationsIn(code: string): Map<string, string> {
  * each of the 300 Node types: this budget comes down as that is written once. The union selects
  * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
  * artifacts are compact: each entry once for the types that share it, the names of the types in
- * the module's lists; the mutation's `entities` still has an entry per type.
+ * the module's lists.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'mutation', { artifact: number; document: number }> = {
   nodeTitle: { artifact: 21127, document: 19618 },
   timeline: { artifact: 756, document: 299 },
-  mutation: { artifact: 17110, document: 615 },
+  mutation: { artifact: 1058, document: 615 },
 };
 
 /** The module's lists of types (`$nogqlTypes`), which its compact artifacts point at. */

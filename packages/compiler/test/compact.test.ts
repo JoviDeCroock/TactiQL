@@ -15,7 +15,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { bigSchema } from './big-schema.ts';
 
 const examples = join(import.meta.dirname, '..', '..', '..', 'examples');
-const FIELDS = ['typenames', 'reads', 'keys', 'nullable', 'open'];
+const FIELDS = ['typenames', 'reads', 'entities', 'keys', 'nullable', 'open'];
 
 /** Each artifact of a project's compiled modules, written as it is. */
 async function artifactsOf(config: ResolvedConfig): Promise<Record<string, unknown>[]> {

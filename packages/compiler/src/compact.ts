@@ -40,7 +40,7 @@ function threshold(): number {
 }
 
 /** The fields compacted, and how each names its type. */
-const FIELDS = { typenames: 's', reads: 'r', keys: 'r', nullable: 'k', open: 't' } as const;
+const FIELDS = { typenames: 's', reads: 'r', entities: 'r', keys: 'r', nullable: 'k', open: 't' } as const;
 
 /** A set of types smaller than this is written by its names, not as a list of the module. */
 const LISTED = 4;
