@@ -344,6 +344,35 @@ export default async function PrivatePage() {
   return <Hydrate api={api} url="/graphql"><p id="server">{viewer.name}</p><Me /></Hydrate>;
 }
 `,
+  // One api for every request, on purpose (its options are the same for everyone): what tells two
+  // visitors apart is a variable, the todo each asks for (a visitor's token, in an app). Alice's
+  // <Hydrate> renders after Bob's, which took what her request had fetched before it was fixed.
+  'shared-variable/Todo.tsx': `'use client';
+import { startQuery } from '../../../graphql';
+import { todoById } from '../../../queries';
+
+export function SharedTodo({ id }: { id: string }) {
+  return <p id="live">{startQuery(todoById, id)?.text}</p>;
+}
+`,
+  'shared-variable/page.tsx': `import { headers } from 'next/headers';
+import { Hydrate } from '@tactiql/runtime/react';
+import { connect } from '../../../graphql';
+import { todoById } from '../../../queries';
+import { SharedTodo } from './Todo';
+
+export const dynamic = 'force-dynamic';
+
+const shared = connect({ url: \`http://localhost:\${process.env.PORT ?? 3000}/graphql\`, preferGetMethod: false, shared: true });
+
+export default async function SharedVariablePage() {
+  const user = (await headers()).get('x-user');
+  const id = user === 'alice' ? 't1' : 't2';
+  const todo = await shared.fetch(todoById, id);
+  if (user === 'alice') await new Promise((resolve) => setTimeout(resolve, 400));
+  return <Hydrate api={shared} url="/graphql"><p id="server">{todo?.text}</p><SharedTodo id={id} /></Hydrate>;
+}
+`,
   // A signed-in app: the api is the visitor's (their token from a cookie), and a client
   // component's query, which no server component fetched, is sent by the server's HTML pass.
   // With clientComponentsAsVisitor it goes out as the visitor; without, anonymously, and the
@@ -2353,6 +2382,27 @@ async function eachSeesItsOwn(server: Server): Promise<void> {
 }
 
 /**
+ * Two requests at once on one api made for every request (`shared: true`), their queries told
+ * apart by a variable: each page (its HTML, with the Flight payload in it) holds its own result
+ * only, also when the other's <Hydrate> rendered first, and its client component reads it.
+ */
+async function sharedApiEachItsOwn(server: Server): Promise<void> {
+  const page = async (user: string) => (await fetch(`${server.url}/e2e/shared-variable`, { headers: { 'x-user': user } })).text();
+  const alice = page('alice');
+  // Bob's request comes while Alice's renders: his <Hydrate> renders before hers.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const [aliceHtml, bobHtml] = await Promise.all([alice, page('bob')]);
+  const shown = (html: string, id: string) => new RegExp(`id="${id}">([^<]+)<`).exec(html)?.[1];
+  const [aliceTodo, bobTodo] = [shown(aliceHtml, 'server'), shown(bobHtml, 'server')];
+  expect(aliceTodo).toBeTruthy();
+  expect(bobTodo).toBeTruthy();
+  expect(aliceTodo).not.toBe(bobTodo);
+  expect([shown(aliceHtml, 'live'), shown(bobHtml, 'live')]).toEqual([aliceTodo, bobTodo]);
+  expect(aliceHtml).not.toContain(bobTodo!);
+  expect(bobHtml).not.toContain(aliceTodo!);
+}
+
+/**
  * A signed-in visitor (a cookie) whose client component's query no server component
  * fetched: with clientComponentsAsVisitor the server's HTML pass sends it as the visitor, the
  * page holds the data, the browser does not ask again, the token is in no page, two visitors
@@ -3766,6 +3816,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     const second = await (await fetch(`${server.url}/e2e/static/t3`)).text();
     expect(/id="live">([A-Z]+)</.exec(second)?.[1]).toBe(/id="server">([A-Z]+)</.exec(first)?.[1]);
     expect(second).not.toContain(MARKER);
+  });
+
+  it("serves two users at once on a shared api whose queries differ by a variable: each page holds its own result only", async () => {
+    await sharedApiEachItsOwn(server);
   });
 
   it("a signed-in visitor's client components are rendered as the visitor by the HTML pass (clientComponentsAsVisitor), the token in no page", async () => {
