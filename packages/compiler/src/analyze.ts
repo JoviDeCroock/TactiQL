@@ -16227,6 +16227,9 @@ export class ModuleAnalysis {
     const box = !!receiver && (() => {
       const type = this.withoutNullish(this.typeAt(receiver));
       if (this.facts.direct(type).length || this.facts.isList(type) || !this.heldTypenames(type).length) return false;
+      // (Nor a copy a library computes of the data, `mergeRight(todo, extra).text`: its keys are the data's.)
+      const copied = this.skipOuter(receiver);
+      if (copied.kind === this.kind.CallExpression && Array.isArray(this.libraryCopy(copied as Ast.CallExpression))) return false;
       const property = this.facts.propertySymbol(type, name);
       return !property?.declarations.some((handle) => handle.path === this.host.generatedPath);
     })();
@@ -18325,9 +18328,11 @@ export class ModuleAnalysis {
    */
   private libraryResult(call: Ast.CallExpression | Ast.NewExpression, receiver: Ast.Node | undefined): Value {
     let typenames = this.heldTypenames(this.typeAt(call));
-    if (!typenames.length && call.kind === this.kind.CallExpression) {
+    // A copy the library computes of the data (`mergeRight(todo, extra)`): the data's type, beside what it holds in its
+    // fields (its author).
+    if (call.kind === this.kind.CallExpression) {
       const copy = this.libraryCopy(call as Ast.CallExpression);
-      if (Array.isArray(copy)) typenames = copy;
+      if (Array.isArray(copy)) typenames = [...new Set([...typenames, ...copy])];
     }
     if (!typenames.length) return this.genericResult(call, receiver) ?? EMPTY;
     const passed = this.returnSources(call.arguments ?? []);
@@ -27432,6 +27437,8 @@ export class ModuleAnalysis {
       // (Through a type parameter's constraint too: `prop<K extends keyof U, U>(key: K, obj: U)`.)
       if (filled.some((parameter) => this.typeMentions(type, parameter, 0))) return false;
     }
+    // (A function made of it, `fn.bind(todo)`: what it reads is in the function's body.)
+    if (this.facts.callSignaturesOf(this.withoutNullish(this.checker.getReturnTypeOfSignature(signature))).length) return false;
     if (iterated) return true;
     const result = this.checker.getReturnTypeOfSignature(declared);
     if (this.facts.callSignaturesOf(this.withoutNullish(result)).length) return false;

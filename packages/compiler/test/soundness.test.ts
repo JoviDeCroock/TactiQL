@@ -290,6 +290,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
     return Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
   };
 
+  /** The documents of a module, whatever it reports, by operation name. */
+  const reportedDocuments = (name: string): Record<string, string> =>
+    Object.fromEntries(compile(name).operations.map((operation) => [operation.name, operation.document]));
+
   /**
    * Compiles a module of plain TypeScript (no JSX, no imports but `../graphql`) and calls
    * one of its functions, with the development guard on the data it reads and the
@@ -3204,15 +3208,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` selected no text and said nothing (then TACTIQL1055).
     const name = 'byReferenceMade.ts';
     expect(errors(name)).toEqual(['20:17 TACTIQL1055']);
-    const docs = documents(name);
+    const docs = reportedDocuments(name);
     expect(['SortByProp', 'IndexByProp', 'SortRowsByProp'].filter((fn) => !/\btext\b/.test(docs[`byReferenceMade_${fn}Query`] ?? ''))).toEqual([]);
   });
 
   it('says a library function that lists every key of schema data reads it whole, by its declaration (library sweep B8)', () => {
     // Was: ramda's keys, values and toPairs, lodash's mapValues and forOwn selected nothing and said nothing.
     const name = 'libraryEnumerators.ts';
-    expect(errors(name)).toEqual(['7:15 TACTIQL1351', '11:17 TACTIQL1351', '15:18 TACTIQL1351', '19:34 TACTIQL1351', '24:12 TACTIQL1351']);
-    const docs = documents(name);
+    expect(errors(name)).toEqual(['7:15 TACTIQL1351', '11:17 TACTIQL1351', '15:18 TACTIQL1351', '19:22 TACTIQL1351', '24:12 TACTIQL1351']);
+    const docs = reportedDocuments(name);
     expect(['Clone', 'Pick'].filter((fn) => !/\btext\b/.test(docs[`libraryEnumerators_${fn}Query`] ?? ''))).toEqual([]);
     expect(docs.libraryEnumerators_GetQuery).toMatch(/author \{[^}]*\bname\b/);
   });
@@ -3221,7 +3225,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was: ramda's mergeRight, remeda's merge and set, es-toolkit's merge selected nothing of what was read of the copy and said nothing.
     const name = 'libraryCopies.ts';
     expect(errors(name)).toEqual(['25:22 TACTIQL1351', '30:19 TACTIQL1352']);
-    const docs = documents(name);
+    const docs = reportedDocuments(name);
     expect(['MergeRight', 'Merge', 'MergeLater', 'SetField'].filter((fn) => !/\btext\b/.test(docs[`libraryCopies_${fn}Query`] ?? ''))).toEqual([]);
   });
 
@@ -3240,7 +3244,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was: `prop('text')(todo)` selected no text, and `sortBy(prop('text'))(todos)` said nothing.
     const name = 'libraryCurried.ts';
     expect(errors(name)).toEqual(['17:37 TACTIQL1013']);
-    const docs = documents(name);
+    const docs = reportedDocuments(name);
     expect(['RamdaProp', 'RemedaProp'].filter((fn) => !/\btext\b/.test(docs[`libraryCurried_${fn}Query`] ?? ''))).toEqual([]);
   });
 
@@ -3248,7 +3252,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was: the reads were selected, and each also gave TACTIQL1001 ("where todo comes from").
     const name = 'libraryCallbackList.ts';
     expect(errors(name)).toEqual(['15:59 TACTIQL1160']);
-    const docs = documents(name);
+    const docs = reportedDocuments(name);
     expect(docs.libraryCallbackList_PairQuery).toMatch(/\btext\b/);
     expect(['text', 'done'].filter((field) => !new RegExp(`\\b${field}\\b`).test(docs.libraryCallbackList_TwoPairsQuery ?? ''))).toEqual([]);
   });
