@@ -660,11 +660,11 @@ const entries = {
       },
       {
         id: 'function-not-added-member',
-        when: 'Data is read through a member the project adds to a library type with an interface (declare global { interface Array<T> { ... } }), whose code is a patched prototype',
+        when: 'Data is read through a member the project adds to a library type with an interface (declare global { interface ReadonlyArray<T> { ... } }), whose code is a patched prototype',
         title: 'Write the member as a function of the project that takes the data, and call it',
         before: 'return <li>{todos.firstDone()?.text}</li>;',
         after: 'return <li>{firstDone(todos)?.text}</li>;',
-        setup: 'declare global {\n  interface Array<T> {\n    firstDone(): T | undefined;\n  }\n}\n' +
+        setup: 'declare global {\n  interface ReadonlyArray<T> {\n    firstDone(): T | undefined;\n  }\n}\n' +
           'function firstDone(list: readonly Todo[]) {\n  return list.find((todo) => todo.done);\n}\n' +
           'export function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
         reads: ['Todo.text', 'Todo.done'],

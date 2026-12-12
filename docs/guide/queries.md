@@ -829,14 +829,23 @@ library that calls back with data it was given.
 
 ## Libraries that read fields by name
 
-A library reads fields of the data you hand it in one of two ways: through a callback, which the
-compiler follows like any function, or by name, a string such as `'text'` in
-`sortBy(todos, 'text')`. The compiler tells which from the library's declared types.
+A library's declared types say what one call ties to the data it is handed: whatever else that
+call hands the library in terms of the data's type parameter (`T` in
+`sortBy<T>(collection: List<T>, ...)`, `TData` in a table's options).
 
-**A string where the library's type says it names a key of the data** (`keyof T`, a path of `T`,
-lodash's shorthands, TanStack Table's `accessorKey`) names a field, and that field is fetched.
-A dotted string is a path (`'author.name'`). The key and the data may meet in different
-statements, as column definitions do: the type argument ties them.
+**A string typed as a key of `T`** names a field of that data, and the field is fetched. The key
+may be written in the call, in a `const` the call is handed, or in a column a helper makes
+(`accessorKey: 'text'`, `helper.accessor('text')`). A dotted string is a path
+(`'author.name'`), as are lodash's shorthands for one.
+
+**A function taking `T`** is called with the data's items. Handed in the call that has the data
+(`sortBy(todos, (todo) => todo.text)`), it is followed like any callback. Handed to a call
+without the data (a column helper's `accessor((todo) => ...)`), it gets rows the compiler cannot
+tie to a query, and is reported where it is handed: give the library plain rows
+([Tables](#tables)).
+
+**Data handed where the type lets the library read anything** (`any`, `unknown`, `object`, an
+index signature) ties nothing, and is an error too (below).
 
 ```tsx
 // src/SortedTodos.tsx
@@ -868,9 +877,8 @@ A string there that is known only when the program runs (`sortBy(todos, column)`
 (`column: 'text' | 'status'`), which fetches each. Columns that arrive as a prop are the same
 case: their `accessorKey` is typed as any string, so declare them in a `const` the call can see.
 
-**Data handed where the library's type lets it read anything** (`any`, `unknown`, `object`, an
-index signature, a list of those) is an error: no type says which fields it reads. A chart whose
-`data` is typed `any[]`:
+**Data handed where the library's type lets it read anything** (a list of those types too): no
+type says which fields it reads. A chart whose `data` is typed `any[]`:
 
 ```tsx error NOGQL1352
 // src/StatusChart.tsx
