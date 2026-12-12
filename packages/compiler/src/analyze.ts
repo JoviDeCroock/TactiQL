@@ -800,7 +800,8 @@ interface HoistedGuard {
  */
 export interface GuardContext {
   function: string | undefined;
-  guards: { start: number; end: number; text: string; why: string; positive: boolean; argument?: true }[];
+  /** `exit`: the condition of an early return before the read (`if (!order || order.lines.length === 0) return ...`). */
+  guards: { start: number; end: number; text: string; why: string; positive: boolean; argument?: true; exit?: true }[];
 }
 
 interface OperationMeta {
@@ -3710,14 +3711,14 @@ export class ModuleAnalysis {
     };
     const guards: GuardContext['guards'][number][] = [];
     let readIn: Ast.Node | undefined;
-    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node, switched = false): void => {
+    const add = (guard: Ast.Node, positive: boolean, at: Ast.Node, switched = false, exit = false): void => {
       // `user && user.handle === 'ada'` holding is each part holding: the test of whether the object is there is none.
       const inner = this.skipOuter(guard);
       if (inner.kind === k.BinaryExpression) {
         const operator = (inner as Ast.BinaryExpression).operatorToken.kind;
         if (operator === (positive ? k.AmpersandAmpersandToken : k.BarBarToken)) {
-          add((inner as Ast.BinaryExpression).left, positive, at);
-          add((inner as Ast.BinaryExpression).right, positive, at);
+          add((inner as Ast.BinaryExpression).left, positive, at, false, exit);
+          add((inner as Ast.BinaryExpression).right, positive, at, false, exit);
           return;
         }
       }
@@ -3741,7 +3742,7 @@ export class ModuleAnalysis {
       let why = around ? `in ${label(around)}` : readIn ? `the read is in ${label(readIn)}` : reason(guard, owners.some((each) => within(at, each)) ? undefined : start);
       // A switch on a value the query could compute: the query keeps an `if` or `?:`, not a `case`.
       if (switched && (why === 'a value the query cannot compute where it starts' || why === 'not a parameter or a value every query computes')) why = 'tested by a switch case';
-      guards.push({ ...range, text: this.text(guard), why, positive });
+      guards.push({ ...range, text: this.text(guard), why, positive, ...(exit ? { exit: true as const } : {}) });
     };
     // `(cond ? f : undefined)?.(x)`, `(cond ? todo : null)?.text`: what is reached only while `cond` holds (or does not).
     const optional = (node: Ast.Node): void => {
@@ -3805,7 +3806,7 @@ export class ModuleAnalysis {
         for (const statement of (node as Ast.Block).statements) {
           if (same(statement, child)) break;
           const conditional = statement as Ast.IfStatement;
-          if (statement.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) add(conditional.expression, false, statement);
+          if (statement.kind === k.IfStatement && !conditional.elseStatement && this.exits(conditional.thenStatement)) add(conditional.expression, false, statement, false, true);
         }
       }
     }

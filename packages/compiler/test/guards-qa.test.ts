@@ -128,6 +128,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('guards the QA pass found, on
     });
   });
 
+  it('an early return on data of the object the rest renders is said nowhere; one on another object is', () => {
+    expect(compiler.notes(compiler.transform(module('t1342exit'))!.operations).map((note) => `${note.code} ${place(note)} ${note.message.slice(1, note.message.indexOf('" is'))}`))
+      .toEqual(['TACTIQL1342 @14:7 q.viewer.todoCount === 0', 'TACTIQL1342 @14:7 q.viewer.todoCount === 0']);
+  });
+
   /** The notes of each function of a module, by its line: `line: guard (why) [recipe]`. */
   const notesOf = (name: string) => compiler.notes(compiler.transform(module(name))!.operations)
     .map((note) => `${note.line}:${note.column} [${note.recipe}] ${note.message.slice(0, note.message.indexOf(', so the query'))}`);

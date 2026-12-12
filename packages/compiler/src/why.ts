@@ -1115,12 +1115,15 @@ class Why {
    * items.map(...)` around `items`); it reads only a list or object the guarded field is in,
    * which it can test for size or presence and nothing below (no items, nothing is fetched for
    * them; `variants.length > 1` around `v.options`); or it is the left side of `||` or `??` on
-   * data of the object whose field is the right side (`v.options.join(' / ') || v.name`).
+   * data of the object whose field is the right side (`v.options.join(' / ') || v.name`); or it
+   * is an early return that reads the object the field is on, or one above it (`if (!order ||
+   * order.lines.length === 0) return ...` before `order.totalWithTax`): the rest of the
+   * component renders that object, and only its data decides the return.
    */
   private savesNothing(
     analysis: ModuleAnalysis,
     place: { root: RootIR; around: WhyDroppedGuard['around']; prefix: readonly string[]; guarded: readonly string[]; read: boolean },
-    guard: { start: number; end: number },
+    guard: { start: number; end: number; exit?: true },
   ): boolean {
     const read: string[][] = [];
     for (const each of analysis.readsIn(guard.start, guard.end)) {
@@ -1135,6 +1138,7 @@ class Why {
     if (place.read && read.some((path) => path.length === guarded.length && within(path, guarded))) return true;
     // A list or object above what it guards, and nothing read below it: its size or presence.
     if (read.some((path) => within(guarded, path) && !read.some((other) => other.length > path.length && within(other, path)))) return true;
+    if (guard.exit && read.some((path) => path.length > 1 && within(guarded, path.slice(0, -1)))) return true;
     if (!place.read) return false;
     // The right side is the field alone (`|| v.name`, not `|| v.comments(...).map(...)`), on an object below the root.
     const after = analysis.sourceText.slice(guard.end);
