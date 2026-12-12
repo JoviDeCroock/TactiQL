@@ -107,6 +107,7 @@ function server(placed = false) {
     activeCustomer: customer,
     me: customer,
     team: () => [customer(), { __typename: 'Customer', id: 'u2', name: 'Bo', activeOrder: other, orders: [other], lastOrder: other, orderByCode: () => null }],
+    cancelOrder: () => ({ ...other }),
     addItemToOrder: ({ quantity }: { quantity: number }) => {
       order ??= { __typename: 'Order', id: 'O1', code: 'A1', totalQuantity: 0 };
       order.totalQuantity += quantity;
@@ -219,6 +220,18 @@ describe('a null link or an empty list, filled by the call', () => {
         const app = apps.Graphcache;
         const { asked, rules } = await run(setup.exchanges(withUpdater()), app.components.Last, app.Calls, 'LastQuery', [{ call: 'add', shows: 'A1 (1); last P0' }], 'no order; last P0', true);
         expect({ asked, rule: rules[0] }).toEqual({ asked: [1], rule: 'link to Order from Customer' });
+      });
+    }
+
+    // An order the call removes belongs in no list: the empty list of orders is not asked for it.
+    // Said nothing of, the cancelled order could be where the list is empty: asked once.
+    if (setup.cache === 'Graphcache') {
+      it(`[${setup.name}] History: an empty list, beside an order the call removes: nothing asked; the same call without remove: asked once`, async () => {
+        const app = apps.Graphcache;
+        const removed = await run(setup.exchanges(), app.components.History, app.Calls, 'HistoryQuery', [{ call: 'cancel', shows: 'orders: none' }], 'orders: none');
+        expect(removed.asked).toEqual([0]);
+        const said = await run(setup.exchanges(), app.components.History, app.Calls, 'HistoryQuery', [{ call: 'cancelSaying', shows: 'orders: none' }], 'orders: none');
+        expect({ asked: said.asked, rule: said.rules[0] }).toEqual({ asked: [1], rule: 'list of Order' });
       });
     }
 

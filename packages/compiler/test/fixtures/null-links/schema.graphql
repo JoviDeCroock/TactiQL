@@ -43,4 +43,5 @@ union UpdateOrderItemsResult = Order | InsufficientStockError
 
 type Mutation {
   addItemToOrder(productVariantId: ID!, quantity: Int!): UpdateOrderItemsResult!
+  cancelOrder(id: ID!): Order!
 }

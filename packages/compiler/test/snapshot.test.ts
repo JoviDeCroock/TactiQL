@@ -957,7 +957,8 @@ describe('the words of a null link on Graphcache', () => {
     const text = await compiled();
     expect(await compiled()).toBe(text);
     const previous = text.replace(/when it shows no (\w+) (?:at|in) [^:]+:/g, 'when it holds no $1:');
-    expect(text.split('\n').filter((line, at) => line !== previous.split('\n')[at])).toHaveLength(8);
+    // Each of the eight queries, after the two calls that ask for a null place (`add`, and `cancelSaying`; `cancel` removes the order).
+    expect(text.split('\n').filter((line, at) => line !== previous.split('\n')[at])).toHaveLength(16);
     expect(diffSnapshots(parseSnapshot(previous), parseSnapshot(text)).operations).toEqual([]);
     expect(diffSnapshots(parseSnapshot(text), parseSnapshot(text)).operations).toEqual([]);
   }, compileLimit(5));
