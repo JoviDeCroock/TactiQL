@@ -233,14 +233,21 @@ export function heldStale(result: Result, data: unknown, places?: Places): strin
  * normalized cache reads a query again for what the result wrote of objects the query holds; a
  * link that is null, or a list that is empty, holds none, so nothing the result writes reaches
  * it: `activeOrder` stays null after `addItemToOrder` made the order (urql's document cache asks
- * such a query by the result's types, see `decide`). A query whose open place of a type of the
- * result (a link to it from the root or from an object, a list of it) shows no object of that
- * type anywhere is asked, in the rule's words (`link to Order from Query`), unless the result
- * writes that place itself: it carries an object the query holds, of a type the place hangs
- * from, with a link to an object of the type (a list's field, for a list). One that shows an
- * object of the type is the cache's own: a new object makes it read the others of its type
- * again. `shown`: what the query shows, each page of a feed. `removed`: the keys of what the call
- * removes, which belong in no place.
+ * such a query by the result's types, see `decide`). A query is asked, in the rule's words (`link
+ * to Order from Customer`), when an open place of a type of the result is empty where the query
+ * shows it: a link the artifact names by the type of the object it is on and its response key
+ * (`Order from Customer.activeOrder`) that is null on such an object, a list of a keyed object's
+ * field (`[Order] Customer.orders`) that holds no object. The query can hold an object of the
+ * type elsewhere (`lastOrder`, past `orders`): nothing the result writes reaches the empty place.
+ * (Graphcache asks a query itself when the object is new to it and it lets go of the others of the
+ * type: the caller leaves alone a query it saw the cache send after the result, see `ruled`.)
+ * A list the artifact does not pin to a field (`[Order]`: the root's, one with arguments) and a
+ * link of an artifact compiled before the response keys (`Order from Customer`) are found by the
+ * type alone, as before: the query is asked when it shows no object of the type anywhere. A place
+ * the result writes itself is not asked: it carries an object the query holds, of a type the
+ * place hangs from, with a link to an object of the type (a list's field, for a list). `shown`:
+ * what the query shows, each page of a feed. `removed`: the keys of what the call removes, which
+ * belong in no place.
  */
 export function nullPlace(result: Result, places: Places, shown: readonly unknown[], removed?: ReadonlySet<string>): string | undefined {
   // An object the call removes (`remove`) belongs in no list or link: an empty one is not asked for it.
@@ -258,27 +265,66 @@ export function nullPlace(result: Result, places: Places, shown: readonly unknow
   let named: string | undefined;
   for (const entry of places.open ?? []) {
     const place = placeOf(entry);
-    if (!place || !types.has(place.type) || holds.has(place.type) || writes(result, place, held)) continue;
+    if (!place || !types.has(place.type) || writes(result, place, held)) continue;
+    // Where the query shows the place, what is there; where it shows none of it (`activeCustomer:
+    // null`), or the artifact does not say where, whether it shows an object of the type anywhere.
+    const there = place.sites ? emptyAt(shown, place.type, place.sites, place.list) : undefined;
+    if (there === false || (there === undefined && holds.has(place.type))) continue;
     if (!onlyNamed(result, place.type)) return place.rule;
     named ??= `${place.rule} (${place.type} only named by the result)`;
   }
   return named;
 }
 
+/** The types and the links of an `open` entry's `from` (`Customer.activeOrder,Query.activeOrder`); no links for one written without them (`Customer,Query`). */
+function linkFrom(from: string): { types: string[]; sites?: { type: string; key: string }[] } {
+  const parts = from.split(',');
+  if (!parts.every((part) => part.includes('.'))) return { types: parts };
+  const sites = parts.map((part) => ({ type: part.slice(0, part.indexOf('.')), key: part.slice(part.indexOf('.') + 1) }));
+  return { types: [...new Set(sites.map((site) => site.type))], sites };
+}
+
+/**
+ * Whether the query shows no object of `type` at one of these places: on an object of the site's
+ * type, the key there and `null` or an object of another type (a link), or a list with none of the
+ * type in it (`list`); false where it shows the places and each holds one; undefined where it shows
+ * none of them (the object that would hold one is not shown, `activeCustomer: null`, or the field is
+ * left out, `@include`): the caller then goes by the type alone. The data's root has no
+ * `__typename`: each link is looked for on it by its key, a root field's or not (another type's
+ * key that holds none there asks once more, never less).
+ */
+function emptyAt(shown: readonly unknown[], type: string, sites: readonly { type: string; key: string }[], list: boolean): boolean | undefined {
+  const of = (value: unknown) => isObject(value) && (value.__typename === undefined || value.__typename === type);
+  let found = false;
+  const empty = (object: Record<string, unknown>, key: string): boolean => {
+    if (!Object.hasOwn(object, key)) return false;
+    found = true;
+    const value = object[key];
+    return list ? !(Array.isArray(value) && value.some(of)) : !of(value);
+  };
+  for (const data of shown) {
+    if (isObject(data) && !list && sites.some((site) => empty(data, site.key))) return true;
+    if (findIn(data, (object) => sites.some((site) => object.__typename === site.type && empty(object, site.key)))) return true;
+  }
+  return found ? false : undefined;
+}
+
 /** An entry of `open` (see `openPlaces`) as `nullPlace` reads it; none for a root field that can stop matching. */
-function placeOf(entry: string): { type: string; rule: string; from: readonly string[]; field?: string } | undefined {
+function placeOf(entry: string): { type: string; rule: string; from: readonly string[]; field?: string; list: boolean; sites?: { type: string; key: string }[] } | undefined {
   if (entry.startsWith('[')) {
     const type = entry.slice(1, entry.indexOf(']'));
     const owner = entry.slice(entry.indexOf(']') + 1).trim();
     const dot = owner.indexOf('.');
-    return { type, rule: `list of ${type}`, from: dot > 0 ? [owner.slice(0, dot)] : [], ...(dot > 0 ? { field: owner.slice(dot + 1) } : {}) };
+    // A list of a keyed object's field has no arguments: its response key is the field's name.
+    return { type, rule: `list of ${type}`, list: true, from: dot > 0 ? [owner.slice(0, dot)] : [],
+      ...(dot > 0 ? { field: owner.slice(dot + 1), sites: [{ type: owner.slice(0, dot), key: owner.slice(dot + 1) }] } : {}) };
   }
   const space = entry.indexOf(' ');
-  if (space < 0) return { type: entry, rule: `link to ${entry}`, from: [] };
+  if (space < 0) return { type: entry, rule: `link to ${entry}`, from: [], list: false };
   if (!entry.slice(space + 1).startsWith('from ')) return undefined;
   const type = entry.slice(0, space);
-  const from = entry.slice(space + 6).split(',');
-  return { type, rule: `link to ${type} from ${from.join(', ')}`, from };
+  const { types, sites } = linkFrom(entry.slice(space + 6));
+  return { type, rule: `link to ${type} from ${types.join(', ')}`, from: types, list: false, ...(sites ? { sites } : {}) };
 }
 
 /** Whether the result writes the place where the query has it: an object the query holds, of a type the place hangs from, carrying the list or a link to an object of the place's type. */
@@ -392,7 +438,7 @@ function openPlaces(places: Places): Map<string, string> {
     const space = entry.indexOf(' ');
     const [type, rule] = entry.startsWith('[') ? [entry.slice(1, entry.indexOf(']')), `list of ${entry.slice(1, entry.indexOf(']'))}`]
       : space < 0 ? [entry, `link to ${entry}`]
-        : entry.slice(space + 1).startsWith('from ') ? [entry.slice(0, space), `link to ${entry.slice(0, space)} from ${entry.slice(space + 6).split(',').join(', ')}`]
+        : entry.slice(space + 1).startsWith('from ') ? [entry.slice(0, space), `link to ${entry.slice(0, space)} from ${linkFrom(entry.slice(space + 6)).types.join(', ')}`]
         : [entry.slice(0, space), `${entry.slice(space + 1)} may stop matching`];
     if (!out.has(type)) out.set(type, rule);
   }
@@ -608,7 +654,7 @@ function stays(result: Result, places: Places, feed: FeedOf): Places | string {
     // a query's arguments name (a change of it is a change of the item, which the result carries).
     for (const entry of out.open ?? []) {
       const [linked, from] = entry.split(' from ');
-      if (from !== type || !linked) continue;
+      if (!linked || from === undefined || linkFrom(from).types.join(',') !== type) continue;
       // What the feed shows of the linked objects, by the key fields the result has for the type
       // (none in the result: none is held, nothing to read).
       const sample = [...result.objects.values()].find((object) => object.typename === linked);

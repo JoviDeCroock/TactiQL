@@ -60,7 +60,7 @@ import { onPush, pipe, subscribe, type Source } from 'wonka';
 import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 
-import { because, currentReason, listen, onScreen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
+import { because, currentReason, listen, onScreen, sentAfterMutation, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
 import { now, onSuperseded, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, heldStale, listOf, membersIn, nullPlace, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
@@ -667,25 +667,37 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
     const asking = new Set<number>();
     // What the call removes (`remove`): an empty list or a null link is not asked for it.
     const gone = new Set(rule.overlay?.removed.keys());
+    // Graphcache asks a query itself when the result's object is new to it (it lets go of the
+    // others of the type, `it can hold Order`): a query `afterCacheExchange()` saw the cache send
+    // after the result shows what the server has now, and an open place of it is not asked again.
+    // Never by a guess of what the cache will do: an object it holds for a query no longer mounted
+    // is not new to it, and an app's updater on the field turns its ask off. Not seen (no
+    // `afterCacheExchange()`): asked all the same, and the request log says the cache may ask too.
+    const sent = (key: number) => sentAfterMutation(store.client, key);
+    const unseen = 'the cache may ask it too: afterCacheExchange() lets tactiql see its ask';
     for (const view of store.views) {
       if (!hasPlaces(view.places) || !view.typenames?.some((typename) => types.has(typename))) continue;
       const shown = [...view.shown()];
       let words: string | undefined;
+      let detail: string | undefined;
       const stale: number[] = [];
       for (const [key, data] of shown) {
         if (asking.has(key) || buffered.has(key) || store.dropped.has(key) || rule.verdicts.get(key)?.ask === false) continue;
         // A root field that takes the key and other arguments (`openTicket(id:, status:)`) can stop
         // matching the object: Graphcache keeps the link, the server may answer null now.
         const verdict = rule.verdicts.get(key);
-        const found = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data, view.places) ??
-          // A null link or an empty list the cache does not follow (what a feed's loaded pages show together).
-          (data == null ? undefined : nullPlace(rule.result, view.places!, view.stableUnder ? shown.map(([, each]) => each).filter((each) => each != null) : [data], gone));
+        const before = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data, view.places);
+        const sentAlready = before === undefined && data != null ? sent(key) : false;
+        // A null link or an empty list the cache does not follow (what a feed's loaded pages show together).
+        const open = before === undefined && data != null && sentAlready !== true ? nullPlace(rule.result, view.places!, view.stableUnder ? shown.map(([, each]) => each).filter((each) => each != null) : [data], gone) : undefined;
+        const found = before ?? open;
+        if (open && sentAlready === undefined) detail ??= unseen;
         if (found) (words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found, stale.push(key));
       }
       if (!words) continue;
       // A feed's pages go together: each one it has loaded is asked, as the cache asks them.
       const keys = view.stableUnder ? shown.map(([key]) => key).filter((key) => !asking.has(key) && !buffered.has(key) && !store.dropped.has(key)) : stale;
-      const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words } } : rule.why;
+      const why = rule.why?.cause ? { ...rule.why, cause: { ...rule.why.cause, rule: words }, ...(detail && !rule.why.detail ? { detail } : {}) } : rule.why;
       for (const key of keys) {
         asking.add(key);
         if (!(why ? because(why, () => view.reexecute(key)) : view.reexecute(key))) asking.delete(key);

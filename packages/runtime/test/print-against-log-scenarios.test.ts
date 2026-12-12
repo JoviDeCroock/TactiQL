@@ -16,7 +16,8 @@
  * names that is not asked is in the mutation's `skipped`. A feed asked again is asked for every
  * page it has loaded. With Graphcache the app is compiled as a project on Graphcache is
  * (`graphcache: true`), and print's verdict is its rule (a query that holds an object of the
- * result and reads a field the result does not carry: `reads Todo.text`, in the log's words too),
+ * result and reads a field the result does not carry, `reads Todo.text`, or shows no object of a
+ * type of the result at a link or in a list of it, `link to User from Todo`: in the log's words too),
  * the call's own (its `refetch`, `remove`, `insert`) and Graphcache's own asks (see `verdicts`).
  */
 import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -258,10 +259,12 @@ describe('tactiql print <mutation> against the request log: optimistic values, i
             if (pages.has(verdict.query) && pages.get(verdict.query)! < 2) disagreements.push(`${scenario.name} › ${verdict.query}: asked for ${pages.get(verdict.query)} of its 2 pages`);
             if (scenario.fails) continue;
             const base = (words: string) => words.replace(/ \(.*\)$/, '').replace(/\(.*$/, '');
-            // With Graphcache, the rule's own asks (`reads Todo.text`) in print's words; Graphcache's own have none of print's.
+            // With Graphcache, the rule's own asks (`reads Todo.text`, a null link or an empty list:
+            // `link to User from Todo`, `list of Todo`) in print's words; Graphcache's own have none of print's.
             if (cache !== 'document') {
               for (const rule of new Set(ruledBy.get(verdict.query))) {
-                if (rule.startsWith('reads ') && !verdict.why.some((why) => base(why) === base(rule))) disagreements.push(`${scenario.name} › ${verdict.query}: the log says "${rule}", print "${verdict.why.join('; ')}"`);
+                const own = rule.startsWith('reads ') || rule.startsWith('link to ') || rule.startsWith('list of ');
+                if (own && !verdict.why.some((why) => base(why) === base(rule))) disagreements.push(`${scenario.name} › ${verdict.query}: the log says "${rule}", print "${verdict.why.join('; ')}"`);
               }
               continue;
             }
