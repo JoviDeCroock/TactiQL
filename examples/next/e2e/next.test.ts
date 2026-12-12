@@ -1463,7 +1463,7 @@ export default async function LaterLoadingPage() {
 }
 `,
   'later/action/actions.ts': `'use server';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, revalidateTag, updateTag } from 'next/cache';
 import { getApi } from '../../../../api';
 
 /** The page renders again; nothing it reads changed. */
@@ -1476,17 +1476,36 @@ export async function toggleLater() {
   await getApi().mutation.toggleTodo({ id: 't1' });
   revalidatePath('/e2e/later/action');
 }
+
+/** A tag revalidated instead of the path: stale while it revalidates (a profile), which Next.js renders nothing again for. */
+export async function retagLater() {
+  revalidateTag('later-action', 'max');
+}
+
+/** A tag expired at once (an action's read-your-writes): the page renders again. */
+export async function updateLater() {
+  updateTag('later-action');
+}
 `,
   'later/action/Act.tsx': `'use client';
-import { useTransition } from 'react';
-import { refreshLater, toggleLater } from './actions';
+import { useState, useTransition } from 'react';
+import { refreshLater, retagLater, toggleLater, updateLater } from './actions';
 
 export function Act() {
   const [acting, start] = useTransition();
+  // How many of the tag actions answered: one Next.js renders nothing again for shows no other change.
+  const [tagged, setTagged] = useState(0);
+  const tag = (action: () => Promise<void>) => start(async () => {
+    await action();
+    setTagged((count) => count + 1);
+  });
   return (
     <p>
       <button id="refresh-action" onClick={() => start(() => refreshLater())}>Refresh</button>
       <button id="toggle-action" onClick={() => start(() => toggleLater())}>Toggle</button>
+      <button id="retag-action" onClick={() => tag(retagLater)}>Revalidate the tag</button>
+      <button id="update-action" onClick={() => tag(updateLater)}>Update the tag</button>
+      <span id="tagged">{tagged}</span>
       <span id="acting">{acting ? 'acting' : 'idle'}</span>
     </p>
   );
@@ -1494,10 +1513,17 @@ export function Act() {
 `,
   'later/action/Acted.tsx': `import type { Todo } from '../../../../graphql';
 import { Comments } from '../Comments';
+import { toggleLater } from './actions';
 
-/** The part: the todo's status (which an action changes) and its comments. */
+/** The part: the todo's status (which an action changes), its comments, and a form whose action changes the status. */
 export function Acted({ todo }: { todo: Todo }) {
-  return <><p id="action-status">{todo.status}</p><Comments todo={todo} name="action-comments" /></>;
+  return (
+    <>
+      <p id="action-status">{todo.status}</p>
+      <Comments todo={todo} name="action-comments" />
+      <form action={toggleLater}><button id="part-toggle" type="submit">Toggle from the part</button></form>
+    </>
+  );
 }
 `,
   'later/action/page.tsx': `import { getApi } from '../../../../api';
@@ -3112,6 +3138,83 @@ async function leavesLater(server: Server): Promise<void> {
 /** The server component's `<Later>` page on the edge runtime (`/e2e/later/edge`). */
 const EDGE_LATER: LaterPage = { path: '/e2e/later/edge', link: '#to-later-edge', operation: 'later_queries_laterTodoQuery', title: 'edge-title', comments: 'edge-comments', pending: 'edge-pending', failed: 'edge-failed', by: 'server' };
 
+/**
+ * More server actions on the `<Later>` page with server actions (`/e2e/later/action`), reached
+ * with the part held: one that revalidates a tag while the part is open; one started from a
+ * form inside the part's own content as soon as the part arrived; two in a row while the part is
+ * open. What the page shows at each step, what the example server saw, and that no answer in
+ * parts is left open once the parts came.
+ */
+async function moreActionsWithLater(server: Server, browser: Browser): Promise<void> {
+  const seen: Record<string, string> = {};
+  const expected: Record<string, string> = {};
+  const ids = ['action-title', 'action-pending', 'action-comments'];
+  const QUERY = 'later_queries_laterActedQuery';
+  const MUTATION = 'later_action_actions_toggleLater_toggleTodoMutation';
+  const status = async () => (await stateOf(server)).todos.find((todo) => todo.startsWith('t1 '))!.split(' ')[1];
+  const renders = (count: number) => untilProgress(async () => (await sentFirstPart(server, QUERY)) >= count, server.output, { quiet: 60_000, cap: 180_000 });
+  for (const scenario of ['revalidateTag', 'updateTag', 'a form in the part, once it came', 'two in a row'] as const) {
+    const before = await stateOf(server);
+    const { page } = await load(server, browser, '/e2e/later/start', (page) => isHydrated($(page, '#to-later-action')));
+    await clear(server);
+    browserRequests.length = 0;
+    await holdParts(server);
+    const steps: string[] = [];
+    try {
+      click(page, '#to-later-action');
+      await until(() => isHydrated($(page, '#refresh-action')) && $(page, '#action-pending') !== null, 15_000, () => `${scenario}: no first part. ${page.virtualConsolePrinter.readAsString()}`);
+      steps.push(`opened: ${shows(page, ids)}`);
+      if (scenario === 'revalidateTag' || scenario === 'updateTag') {
+        click(page, scenario === 'revalidateTag' ? '#retag-action' : '#update-action');
+        await until(() => text(page, '#tagged') === '1', 30_000, () => `${scenario}: the action did not answer. ${page.virtualConsolePrinter.readAsString()}`);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        steps.push(`acted (rendered ${(await sentFirstPart(server, QUERY)) - 1} time(s) again): ${shows(page, ids)}`);
+        await releaseParts(server);
+      } else if (scenario === 'two in a row') {
+        click(page, '#refresh-action');
+        await renders(2);
+        click(page, '#toggle-action');
+        await renders(3);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        steps.push(`acted twice: ${shows(page, ids)}`);
+        await releaseParts(server);
+      } else {
+        await releaseParts(server);
+        await until(() => isHydrated($(page, '#part-toggle')), 15_000, () => `${scenario}: the part's form did not hydrate. ${shows(page, ids)}`);
+        steps.push(`the part came: ${shows(page, ids)}`);
+        click(page, '#part-toggle');
+        await renders(2);
+      }
+      const now = await status();
+      try {
+        await until(() => text(page, '#action-status') === now && $(page, '#action-comments') !== null && text(page, '#acting') === 'idle', 15_000);
+        steps.push(`then ${shows(page, ids)} with the status as it is now`);
+      } catch {
+        steps.push(`then ${shows(page, ids)}, the status ${text(page, '#action-status')} where it is ${now}, ${text(page, '#acting')}`);
+      }
+    } finally {
+      await releaseParts(server);
+    }
+    await until(async () => (await stateOf(server)).open === 0, 5_000).catch(() => {});
+    const { open } = await stateOf(server);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const asked = names(await log(server));
+    await toggleBack(server, before);
+    seen[scenario] = `${steps.join('; ')}; asked: server ${asked.join(' ')}, browser ${browserRequests.join(' ') || 'nothing'}; open: ${open}`;
+    const opened = 'opened: action-title,action-pending';
+    const after = 'then action-title,action-comments with the status as it is now';
+    expected[scenario] = {
+      // Next.js renders nothing again for a tag revalidated with a profile (stale while it revalidates).
+      revalidateTag: `${opened}; acted (rendered 0 time(s) again): action-title,action-pending; ${after}; asked: server ${QUERY}, browser nothing; open: 0`,
+      updateTag: `${opened}; acted (rendered 1 time(s) again): action-title,action-pending; ${after}; asked: server ${QUERY} ${QUERY}, browser nothing; open: 0`,
+      'a form in the part, once it came': `${opened}; the part came: action-title,action-comments; ${after}; asked: server ${QUERY} ${MUTATION} ${QUERY}, browser nothing; open: 0`,
+      'two in a row': `${opened}; acted twice: action-title,action-pending; ${after}; asked: server ${QUERY} ${QUERY} ${MUTATION} ${QUERY}, browser nothing; open: 0`,
+    }[scenario];
+    await page.close();
+  }
+  expect(seen).toEqual(expected);
+}
+
 /** A navigation's payload (Flight) of each `<Later>` page the server asks for streams the first part (the todo's text), then the part. */
 async function navigationStreams(server: Server): Promise<void> {
   const streamed: Record<string, string> = {};
@@ -3425,6 +3528,10 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
 
   it('<Later> a server action while the part is open (its refresh before the part), and one that changes what the part reads: the page shows the part as it is now', async () => {
     await actionWhileOpen(server, browser);
+  });
+
+  it('<Later> more server actions while the part is open: one that revalidates a tag, one that updates it, one from a form in the part as soon as it came, two in a row; the page shows the part as it is now, and nothing is left open', async () => {
+    await moreActionsWithLater(server, browser);
   });
 
   it('<Later> under loading.tsx: the route\'s loading, then the first part with the pending fallback, then the part, never back to the loading; the HTML in the same order', async () => {
