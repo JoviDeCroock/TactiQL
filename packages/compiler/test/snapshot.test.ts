@@ -929,3 +929,34 @@ describe("every example's committed snapshot", () => {
     }
   }, compileLimit(4));
 });
+
+// A call that removes an object (`remove`): the object belongs in no list or link, so an empty one
+// is not asked for it (the run time's rule, and print, leave it out). The snapshot says the same.
+describe('a call that removes an object, on Graphcache', () => {
+  let root: string | undefined;
+  afterAll(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  it("lists the removed object's ask, not an empty list of its type", async () => {
+    mkdirSync(scratch, { recursive: true });
+    root = realpathSync(mkdtempSync(join(scratch, 'removes-')));
+    cpSync(join(here, 'fixtures', 'patch-print'), root, { recursive: true });
+    const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true });
+    writeSchemaModule(config);
+    const compiler = await Compiler.create(config);
+    try {
+      const text = renderSnapshot(snapshotOf(compiler, compiler.check().operations));
+      const after = (call: string) => {
+        const block = text.slice(text.indexOf(`# calls_${call}_`));
+        return block.slice(0, block.indexOf('\n\n')).split('\n').find((line) => line.startsWith('# after this mutation: TicketsQuery:'));
+      };
+      // deleteTicket with `remove`: the removed ticket's own ask alone.
+      expect(after('besideRemove')).toBe('# after this mutation: TicketsQuery: asked again: when it holds the ticket the call removes: Ticket removed');
+      // A call that returns a ticket it does not remove: the empty list is asked.
+      expect(after('besideOptimistic')).toBe('# after this mutation: TicketsQuery: asked again: when it holds no Ticket: list of Ticket');
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(3));
+});

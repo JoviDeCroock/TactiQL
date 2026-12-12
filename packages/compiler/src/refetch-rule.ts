@@ -1375,6 +1375,15 @@ export interface MutationAsk {
  * `rule`: the cache's rule as the project's cache has it, where the caller computed it (with
  * Graphcache, `afterMutationGraphcache`: a query the rule does not name is asked by none of it).
  */
+/**
+ * Whether a reason is an empty list or a null link (`list of Ticket`, asked where it shows none) of
+ * a type the call removes (`remove`): an object the call removes belongs in no place, and the run
+ * time's `nullPlace` does not ask it for one. Print and the snapshot leave such a reason out.
+ */
+export function placeOfRemoved(why: { readonly rule: string; readonly when?: string | undefined }, removes: readonly string[] | undefined): boolean {
+  return /^when it (holds|shows) no /.test(why.when ?? '') && (removes ?? []).some((type) => why.rule === `list of ${type}` || why.rule.startsWith(`link to ${type} from `));
+}
+
 export function mutationAsks(
   call: PatchCall & {
     readonly entities?: ResultEntities | undefined;
@@ -1402,9 +1411,7 @@ export function mutationAsks(
     // A feed asked for its list alone is left alone where its stableUnder names what the mutation changes: the data decides.
     // Definite where its call writes its stableUnder (none: asked as any list).
     const feed = row?.feed && !('pagedBy' in row.feed) ? feedNote(row.feed) : undefined;
-    // An object the call removes belongs in no list or link: an empty one is not asked for it (the run time's `nullPlace`).
-    const removed = new Set(call.removes ?? []);
-    const kept = row?.why.filter((why) => !(/^when it (holds|shows) no /.test(why.when ?? '') && [...removed].some((type) => why.rule === `list of ${type}` || why.rule.startsWith(`link to ${type} from `))));
+    const kept = row?.why.filter((why) => !placeOfRemoved(why, call.removes));
     const ruled: { asked: 'yes' | 'may'; why: string }[] = row
       ? row.outcome === 'asked'
         ? kept!.map((why) => ({
