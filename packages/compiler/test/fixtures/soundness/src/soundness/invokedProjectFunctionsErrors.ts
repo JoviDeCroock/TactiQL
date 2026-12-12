@@ -47,9 +47,9 @@ function readSecond(first: Todo, second: Todo) {
   return [first.id, second.text];
 }
 
-export function AppliedGrown(other: Todo) {
-  const todo = startQuery().todo({ id: '1' })!;
-  const args: Todo[] = [todo];
-  args.push(other);
-  return [todo.id, readSecond.apply(null, args as [Todo, Todo])];
+export function AppliedGrown() {
+  const todos = startQuery().todos({ limit: 2 });
+  const args: Todo[] = [todos[0]!];
+  args.push(todos[1]!);
+  return [todos.length, readSecond.apply(null, args as [Todo, Todo])];
 }
