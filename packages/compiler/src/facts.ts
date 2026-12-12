@@ -49,7 +49,7 @@ export class TypeFacts {
   private carriedNames = new Map<number, readonly string[]>();
   private held = new Map<number, readonly Sync.Type[]>();
   private executorKinds = new Map<number, ExecutorKind | null>();
-  private lists = new Map<number, boolean>();
+  private arrays = new Map<number, boolean>();
   private symbolTypes = new WeakMap<Sync.Symbol, Sync.Type>();
   private parameterTypes = new Map<number, Map<number, Sync.Type>>();
   private aliases = new WeakMap<Sync.Symbol, Sync.Symbol>();
@@ -66,19 +66,24 @@ export class TypeFacts {
     this.generatedPath = generatedPath;
   }
 
+  /** The checker's array test is remote. Its tuple test reads a flag on the type. */
+  isArray(type: Sync.Type): boolean {
+    let array = this.arrays.get(type.id);
+    if (array === undefined) {
+      array = this.checker.isArrayType(type);
+      this.arrays.set(type.id, array);
+    }
+    return array;
+  }
+
   /**
    * Whether a type is an array or tuple type, also intersected with a function (a list
    * field whose arguments are optional, `$Field<readonly Comment[], ...>`).
    */
   isList(type: Sync.Type): boolean {
-    let list = this.lists.get(type.id);
-    if (list === undefined) {
-      list = type.flags & this.backend.sync.TypeFlags.Intersection
-        ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.isList(member))
-        : this.checker.isArrayType(type) || this.checker.isTupleType(type);
-      this.lists.set(type.id, list);
-    }
-    return list;
+    return type.flags & this.backend.sync.TypeFlags.Intersection
+      ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.isList(member))
+      : this.isArray(type) || this.checker.isTupleType(type);
   }
 
   /** A declaration has one signature in this snapshot. Instantiations still belong to individual calls. */
@@ -150,14 +155,12 @@ export class TypeFacts {
     this.api.batch(
       ...objects.map((type) => type.getSymbol.gen()),
       ...objects.map((type) => type.getCallSignatures.gen()),
-      ...objects.filter((type) => !this.lists.has(type.id)).map((type) => this.prefetchList(type)),
+      ...objects.filter((type) => !this.arrays.has(type.id)).map((type) => this.prefetchArray(type)),
     );
   }
 
-  /** Only for object types. Intersections go through isList member by member. */
-  private *prefetchList(type: Sync.Type) {
-    const array = yield* this.checker.isArrayType.gen(type);
-    this.lists.set(type.id, array || this.checker.isTupleType(type));
+  private *prefetchArray(type: Sync.Type) {
+    this.arrays.set(type.id, yield* this.checker.isArrayType.gen(type));
   }
 
   /** Call signatures of a function type, or of each function in a union (`ReactNode | ((item: T) => ReactNode)`). */
@@ -415,7 +418,7 @@ export class TypeFacts {
       !declaration.path.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(declaration.path) && declaration.path !== this.generatedPath);
   }
 
-  private typeArguments(type: Sync.Type): readonly Sync.Type[] {
+  typeArguments(type: Sync.Type): readonly Sync.Type[] {
     let args = this.argumentsByType.get(type.id);
     if (!args) this.argumentsByType.set(type.id, (args = this.checker.getTypeArguments(type as Sync.TypeReference)));
     return args;

@@ -3105,7 +3105,7 @@ export class ModuleAnalysis {
       return members.length > 0 && members.every((member) => this.isGenericData(member, own));
     }
     if (this.facts.isList(type)) {
-      return this.checker.getTypeArguments(type as Sync.TypeReference).every((argument) => this.isGenericData(argument, own));
+      return this.facts.typeArguments(type).every((argument) => this.isGenericData(argument, own));
     }
     if (type.flags & TypeFlags.Conditional) {
       // `Awaited<T>`: what awaiting data handed in gives, as an async function returns it.
@@ -3324,7 +3324,7 @@ export class ModuleAnalysis {
     }
     if (!(type.flags & TypeFlags.Object)) return undefined;
     if (this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return '() => {}';
-    if (this.checker.isArrayType(type) || this.checker.isTupleType(type)) return '[]';
+    if (this.facts.isArray(type) || this.checker.isTupleType(type)) return '[]';
     const properties = this.checker.getPropertiesOfType(type);
     return properties.every((property) => property.flags & SymbolFlags.Optional) ? '{}' : undefined;
   }
@@ -8262,7 +8262,7 @@ export class ModuleAnalysis {
     if (!this.mayBeObject(type)) return false;
     if (!(type.flags & TypeFlags.Object)) return true;
     if (this.facts.isList(type)) {
-      return this.checker.getTypeArguments(type as Sync.TypeReference).some((element) => this.typeCoercionRuns(element, depth + 1));
+      return this.facts.typeArguments(type).some((element) => this.typeCoercionRuns(element, depth + 1));
     }
     // A function converts with `Function.prototype.toString`, unless it has a method of its own.
     const symbol = type.getSymbol();
@@ -8478,7 +8478,7 @@ export class ModuleAnalysis {
     if (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) return false;
     if (this.facts.callSignaturesOf(type).length) return true;
     if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHoldsFunction(member, level + 1));
-    if (this.facts.isList(type)) return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.typeHoldsFunction(argument, level + 1));
+    if (this.facts.isList(type)) return this.facts.typeArguments(type).some((argument) => this.typeHoldsFunction(argument, level + 1));
     if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection))) return false;
     // A type of the language (a `Date`, a `Map`) holds methods of its own, which run code of the language.
     const symbol = type.getSymbol();
@@ -8555,7 +8555,7 @@ export class ModuleAnalysis {
         if (position < 0) return false;
         let declared = this.facts.parameterType(signature, position);
         // `...items: T[]`: an element.
-        if (index !== undefined && index >= count - 1 && this.facts.isList(declared)) declared = this.checker.getTypeArguments(declared as Sync.TypeReference)[0] ?? declared;
+        if (index !== undefined && index >= count - 1 && this.facts.isList(declared)) declared = this.facts.typeArguments(declared)[0] ?? declared;
         return this.facts.callSignaturesOf(this.withoutNullish(declared)).length > 0;
       });
     });
@@ -8586,7 +8586,7 @@ export class ModuleAnalysis {
         : [];
       if (resolved.some((value) => this.awaitRuns(value))) return 'opaque';
       if (first && qualified !== 'Promise.resolve' && first.kind !== k.ArrayLiteralExpression && this.facts.isList(this.checker.getNonNullableType(this.typeAt(first)))) {
-        const [element] = this.checker.getTypeArguments(this.checker.getNonNullableType(this.typeAt(first)) as Sync.TypeReference);
+        const [element] = this.facts.typeArguments(this.checker.getNonNullableType(this.typeAt(first)));
         if (element && this.awaitTypeRuns(element)) return 'opaque';
       }
     }
@@ -14104,7 +14104,7 @@ export class ModuleAnalysis {
       const type = this.typeAt(variable.name);
       const { ObjectFlags, TypeFlags } = this.host.backend.sync;
       const reference = type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference;
-      const [value] = reference ? this.checker.getTypeArguments(type as Sync.TypeReference) : [];
+      const [value] = reference ? this.facts.typeArguments(type) : [];
       const shape = value ? this.contextShape(value, 0) : [];
       if (shape.length) found = { declaration: variable, name: (variable.name as Ast.Identifier).text, shape };
     }
@@ -14133,7 +14133,7 @@ export class ModuleAnalysis {
     };
     const name = base.getSymbol()?.name;
     if (name && /^(Readonly)?(Weak)?(Map|Set)$/.test(name)) {
-      const args = this.checker.getTypeArguments(base as Sync.TypeReference);
+      const args = this.facts.typeArguments(base);
       if (args.some(holds)) return `a ${name.replace(/^(Readonly)?(Weak)?/, '')}`;
       return undefined;
     }
@@ -17885,7 +17885,7 @@ export class ModuleAnalysis {
     if (!(type.flags & TypeFlags.Object)) return false;
     if (this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return true;
     if ((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
-      return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.holdsFunctions(argument, depth + 1));
+      return this.facts.typeArguments(type).some((argument) => this.holdsFunctions(argument, depth + 1));
     }
     if (this.checker.getIndexInfosOfType(type).some((info) => this.holdsFunctions(info.valueType, depth + 1))) return true;
     const properties = this.checker.getPropertiesOfType(type);
@@ -17899,7 +17899,7 @@ export class ModuleAnalysis {
     if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsObjects(member, depth));
     if (!(type.flags & TypeFlags.Object) || this.checker.getSignaturesOfType(type, SignatureKind.Call).length) return false;
     if ((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
-      return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.holdsObjects(argument, depth + 1));
+      return this.facts.typeArguments(type).some((argument) => this.holdsObjects(argument, depth + 1));
     }
     const indexes = this.checker.getIndexInfosOfType(type);
     if (indexes.length) return indexes.some((info) => this.holdsObjects(info.valueType, depth + 1));
@@ -17948,7 +17948,7 @@ export class ModuleAnalysis {
     }
     if (!(type.flags & TypeFlags.Object) || this.facts.direct(type).length) return false;
     if ((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
-      return this.checker.getTypeArguments(type as Sync.TypeReference).some((argument) => this.mentionsTypeParameter(argument, depth + 1));
+      return this.facts.typeArguments(type).some((argument) => this.mentionsTypeParameter(argument, depth + 1));
     }
     if (!((type as Sync.ObjectType).objectFlags & ObjectFlags.Anonymous)) return false;
     const indexes = this.checker.getIndexInfosOfType(type);
@@ -19655,7 +19655,7 @@ export class ModuleAnalysis {
     const type = this.withoutNullishType(this.typeAt(name));
     const kind = type.getSymbol()?.name ?? '';
     const { IndexKind } = this.host.backend.sync;
-    const held = /Map$/.test(kind) ? this.checker.getTypeArguments(type as Sync.TypeReference)[1]
+    const held = /Map$/.test(kind) ? this.facts.typeArguments(type)[1]
       : this.isRecordType(type) ? this.checker.getIndexTypeOfType(type, IndexKind.String) ?? this.checker.getIndexTypeOfType(type, IndexKind.Number) : undefined;
     const lists = !!held && this.facts.isList(this.withoutNullishType(held));
     const form = /Map$/.test(kind) ? (lists ? `${label}.set(key, [...(${label}.get(key) ?? []), todo])` : `${label}.set(key, todo)`)
@@ -19763,8 +19763,8 @@ export class ModuleAnalysis {
     const base = this.withoutNullishType(type);
     if (base.flags & TypeFlags.Union) return (base as Sync.UnionOrIntersectionType).getTypes().some((member) => this.isContainerType(member, depth));
     if (!(base.flags & TypeFlags.Object)) return false;
-    if (this.checker.isArrayType(base)) return true;
-    if (this.checker.isTupleType(base)) return depth < 3 && this.checker.getTypeArguments(base as Sync.TypeReference).some((arg) => this.isContainerType(arg, depth + 1));
+    if (this.facts.isArray(base)) return true;
+    if (this.checker.isTupleType(base)) return depth < 3 && this.facts.typeArguments(base).some((arg) => this.isContainerType(arg, depth + 1));
     if (/^(Readonly)?(Weak)?(Map|Set)$/.test(base.getSymbol()?.name ?? '')) return true;
     if (this.facts.direct(base).length || this.checker.getSignaturesOfType(base, SignatureKind.Call).length) return false;
     return this.checker.getIndexInfosOfType(base).length > 0;
@@ -19774,7 +19774,7 @@ export class ModuleAnalysis {
   private isRecordType(type: Sync.Type): boolean {
     const { TypeFlags } = this.host.backend.sync;
     const base = this.withoutNullishType(type);
-    return !!(base.flags & TypeFlags.Object) && !this.checker.isArrayType(base) && !this.checker.isTupleType(base) &&
+    return !!(base.flags & TypeFlags.Object) && !this.facts.isArray(base) && !this.checker.isTupleType(base) &&
       !/^(Readonly)?(Weak)?(Map|Set)$/.test(base.getSymbol()?.name ?? '') && this.isContainerType(base);
   }
 
@@ -19784,8 +19784,8 @@ export class ModuleAnalysis {
     const base = this.withoutNullishType(type);
     if (base.flags & TypeFlags.Union) return (base as Sync.UnionOrIntersectionType).getTypes().some((member) => this.holdsContainers(member));
     if (!(base.flags & TypeFlags.Object)) return false;
-    if (this.checker.isArrayType(base) || this.checker.isTupleType(base) || /^(Readonly)?(Weak)?(Map|Set)$|Iterator|Iterable|Generator/.test(base.getSymbol()?.name ?? '')) {
-      return this.checker.getTypeArguments(base as Sync.TypeReference).some((arg) => this.isContainerType(arg));
+    if (this.facts.isArray(base) || this.checker.isTupleType(base) || /^(Readonly)?(Weak)?(Map|Set)$|Iterator|Iterable|Generator/.test(base.getSymbol()?.name ?? '')) {
+      return this.facts.typeArguments(base).some((arg) => this.isContainerType(arg));
     }
     const index = this.checker.getIndexTypeOfType(base, IndexKind.String) ?? this.checker.getIndexTypeOfType(base, IndexKind.Number);
     return !!index && this.isContainerType(index);
@@ -22748,7 +22748,7 @@ export class ModuleAnalysis {
       if (!type) return undefined;
       const base = this.withoutNullish(type);
       type = step === '*'
-        ? (this.facts.isList(base) ? this.checker.getTypeArguments(base as Sync.TypeReference)[0] : undefined)
+        ? (this.facts.isList(base) ? this.facts.typeArguments(base)[0] : undefined)
         : this.facts.propertyType(base, step);
     }
     return type;
@@ -22899,7 +22899,7 @@ export class ModuleAnalysis {
     const declared = calleeDeclaration && this.facts.parameterType(this.facts.declaredSignature(calleeDeclaration), input.index);
     if (!declared || !this.holdsFunctions(input.name !== undefined ? this.facts.propertyType(this.withoutNullish(declared), input.name) : declared, 0)) return false;
     const type = this.withoutNullish(this.typeAt(expression));
-    const items = this.facts.isList(type) ? this.checker.getTypeArguments(type as Sync.TypeReference).slice(0, 1) : [type];
+    const items = this.facts.isList(type) ? this.facts.typeArguments(type).slice(0, 1) : [type];
     const takesData = items.some((item) => {
       const members = [...this.checker.getTypeOfSymbol(this.checker.getPropertiesOfType(item)), ...this.checker.getIndexInfosOfType(item).map((info) => info.valueType)];
       return members.some((member) => this.fixedDataParameters(member).length > 0);
@@ -23736,7 +23736,7 @@ export class ModuleAnalysis {
         const parameter = fn.parameters[Math.min(index, fn.parameters.length - 1)];
         if (!parameter || (index >= fn.parameters.length && !parameter.dotDotDotToken)) continue;
         let declared = this.constraintOf(this.typeAt(parameter));
-        if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.checker.getTypeArguments(declared as Sync.TypeReference)[0] ?? declared : declared;
+        if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.facts.typeArguments(declared)[0] ?? declared : declared;
         // A parameter typed `any` of one of them (`flag ? show : showAny`): NOGQL1160, as where it is called by name (see `sinkInput`).
         if (declared.flags & this.host.backend.sync.TypeFlags.Any && fn.body) {
           for (const arg of this.argumentsAt(call, index)) {
@@ -24442,7 +24442,7 @@ export class ModuleAnalysis {
       if (!this.isContextCreation(variable.initializer)) continue;
       const type = this.typeAt(variable.name);
       const reference = type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference;
-      const [value] = reference ? this.checker.getTypeArguments(type as Sync.TypeReference) : [];
+      const [value] = reference ? this.facts.typeArguments(type) : [];
       if (!value || holds(value, 0)) out.push(variable);
     }
     return out;
@@ -26709,8 +26709,8 @@ export class ModuleAnalysis {
   /** A list of loosely typed items (`readonly unknown[]`, a hook's dependency list): nothing in it can be read either. */
   private isLooseList(expected: Sync.Type): boolean {
     const type = this.checker.getNonNullableType(this.constraintOf(expected));
-    if (!this.checker.isArrayType(type)) return false;
-    const [item] = this.checker.getTypeArguments(type as Sync.TypeReference);
+    if (!this.facts.isArray(type)) return false;
+    const [item] = this.facts.typeArguments(type);
     return !!item && this.isLoose(item);
   }
 
@@ -26749,7 +26749,7 @@ export class ModuleAnalysis {
 
     // Lists select on their items: TypeScript only lets lists go where arrays are expected.
     if (this.facts.isList(type)) {
-      for (const element of this.checker.getTypeArguments(type as Sync.TypeReference)) {
+      for (const element of this.facts.typeArguments(type)) {
         this.selectExpected(targets, element, site, unseen, depth + 1, listDepth + 1);
       }
       return;
@@ -26770,7 +26770,7 @@ export class ModuleAnalysis {
     // where it is written (`Map<string, { text: string }>`, `Record<string, { text: string }>`): what it holds is read.
     const { ObjectFlags } = this.host.backend.sync;
     if (type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
-      for (const argument of this.checker.getTypeArguments(type as Sync.TypeReference)) this.selectExpected(targets, argument, site, unseen, depth + 1);
+      for (const argument of this.facts.typeArguments(type)) this.selectExpected(targets, argument, site, unseen, depth + 1);
     }
     const properties = this.checker.getPropertiesOfType(type);
     const indexes = this.checker.getIndexInfosOfType(type);
@@ -28825,14 +28825,14 @@ export class ModuleAnalysis {
     let lists = true;
     for (let base = type && this.checker.getNonNullableType(type); base && boxes.length < 8;) {
       if (this.facts.isList(base)) {
-        const [element] = this.checker.getTypeArguments(base as Sync.TypeReference);
+        const [element] = this.facts.typeArguments(base);
         boxes.push('[$]');
         if (lists) list++;
         base = element && this.checker.getNonNullableType(element);
         continue;
       }
       const name = base.getSymbol()?.name ?? '';
-      const args = /^(Readonly)?(Map|Set)$/.test(name) ? this.checker.getTypeArguments(base as Sync.TypeReference) : [];
+      const args = /^(Readonly)?(Map|Set)$/.test(name) ? this.facts.typeArguments(base) : [];
       const keyOf = (key: Sync.Type | undefined) =>
         !key ? undefined : key.flags & TypeFlags.StringLike ? "'key'" : key.flags & TypeFlags.NumberLike ? '0' : key.flags & TypeFlags.BooleanLike ? 'true' : undefined;
       let inner: Sync.Type | undefined;
