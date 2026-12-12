@@ -26776,6 +26776,9 @@ export class ModuleAnalysis {
     const valueOf = () => resolved ??= this.resolve(input.expression);
     const given = this.withoutNullish(this.typeAt(input.expression));
     const expected = this.expectedAt(context, input.index, undefined, input.expression);
+    // Spread into an object written in a call to a library whose type lets it read anything (`isEqual({ ...todo }, {})`):
+    // every field the data has is handed, as the data itself would be (`libraryReadsAnything`).
+    if (!context.fn && expected && this.libraryReadsAnything(input, context, expected)) return;
     const wanted = expected && !this.isLoose(expected) ? this.withoutNullish(this.constraintOf(expected)) : undefined;
     // Only the properties its type has are passed; the type checker sees to the rest.
     for (const property of this.checker.getPropertiesOfType(given)) {
