@@ -7,13 +7,17 @@
  */
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildSchema, graphql, parse, getOperationAST, valueFromAST, type GraphQLDirective } from 'graphql';
+import type { Client } from '@urql/core';
 import { Window } from 'happy-dom';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { fingerprintsOf, type DirectiveValues } from '../src/directives.ts';
+import { HydrateNow } from '../src/hydrate.ts';
+import { HydrateClient } from '../src/hydrate-client.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
 import { mockClientOf, requestLog } from '../src/testing.ts';
 import { build, viewOf } from './compiled-project.ts';
+import { CONFIG, FILES, SDL, server, type Exports } from './operation-directives.ts';
 import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -22,112 +26,11 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const SDL = `
-enum CountryCode { CA US }
-enum LanguageCode { EN FR }
-directive @inContext(country: CountryCode, language: LanguageCode) on QUERY | MUTATION
-type Query {
-  product(id: ID!): Product
-  products(first: Int!, after: String): ProductConnection!
-}
-type Product { id: ID! title: String! price: String! }
-type ProductConnection { edges: [ProductEdge!]! pageInfo: PageInfo! }
-type ProductEdge { cursor: String! node: Product! }
-type PageInfo { hasNextPage: Boolean! endCursor: String }
-type Mutation { rename(id: ID!, title: String!): Product }
-type Subscription { priceChanged(id: ID!): Product }
-`;
-const schema = buildSchema(SDL);
-
-const FILES: Record<string, string> = {
-  'queries.ts': `import { connect, defineQuery, definePages, type Api } from './graphql';
-
-export { connect };
-
-export const product = defineQuery((query, id: string) => {
-  const found = query.product({ id });
-  return found && { title: found.title, price: found.price };
-});
-
-export const products = definePages(
-  (query, after: string | null = null) => {
-    const page = query.products({ first: 1, after });
-    return { prices: page.edges.map((edge) => edge.node.price), more: page.pageInfo.hasNextPage, end: page.pageInfo.endCursor };
-  },
-  (page) => (page.more ? page.end : null),
-);
-
-export async function rename(api: Api, id: string, title: string) {
-  const renamed = await api.mutation.rename({ id, title });
-  return renamed && { title: renamed.title, price: renamed.price };
-}
-`,
-  // In components: a definition, a query written inline, and a feed whose next page is asked by a click.
-  'Shop.tsx': `import { startPages, startQuery } from './graphql';
-import { product, products } from './queries';
-
-export function Shop({ id }: { id: string }) {
-  const defined = startQuery(product, id);
-  const inline = startQuery().product({ id: 'p2' });
-  const feed = startPages(products);
-  return (
-    <div>
-      <p>{defined?.title} {defined?.price}; {inline?.price}</p>
-      <ul>{feed.pages.flatMap((page) => page.prices).map((price) => <li key={price}>{price}</li>)}</ul>
-      {feed.hasMore && <button onClick={() => feed.loadMore()}>more</button>}
-    </div>
-  );
-}
-`,
-};
-
-const titles: Record<string, string> = { p1: 'Kettle', p2: 'Teapot' };
-/** Prices by country: what the server answers depends on the @inContext it was sent. */
-const price = (country: string | undefined, id: string) => `${country ?? 'default'} ${id === 'p1' ? 10 : 20}`;
-
-interface Sent { operation: string; variables: Record<string, unknown>; country: string | undefined }
-
-/** An in-process server: each request's operation, variables and the @inContext country it read. */
-function server() {
-  const sent: Sent[] = [];
-  const inContext = schema.getDirective('inContext') as GraphQLDirective;
-  const fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown>; operationName?: string };
-    const document = parse(body.query);
-    const operation = getOperationAST(document, body.operationName);
-    const node = operation?.directives?.find((directive) => directive.name.value === 'inContext');
-    const argument = node?.arguments?.find((each) => each.name.value === 'country');
-    const country = argument ? (valueFromAST(argument.value, inContext.args.find((arg) => arg.name === 'country')!.type, body.variables) as string | undefined) : undefined;
-    sent.push({ operation: operation?.name?.value ?? '', variables: body.variables ?? {}, country });
-    const product = (id: string) => (titles[id] ? { id, title: titles[id], price: price(country, id) } : null);
-    const ids = Object.keys(titles);
-    const rootValue = {
-      product: ({ id }: { id: string }) => product(id),
-      products: ({ first, after }: { first: number; after?: string | null }) => {
-        const start = after ? ids.indexOf(after) + 1 : 0;
-        const slice = ids.slice(start, start + first);
-        return { edges: slice.map((id) => ({ cursor: id, node: product(id) })), pageInfo: { hasNextPage: start + first < ids.length, endCursor: slice.at(-1) ?? null } };
-      },
-      rename: ({ id, title }: { id: string; title: string }) => ({ ...product(id), title }),
-    };
-    const result = await graphql({ schema, source: body.query, variableValues: body.variables, rootValue });
-    return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
-  };
-  return { sent, fetch: fetch as typeof globalThis.fetch };
-}
-
-type Exports = {
-  connect: (options: object) => any;
-  product: unknown;
-  products: unknown;
-  rename: (api: unknown, id: string, title: string) => Promise<unknown>;
-};
-
 describe('operation directives: the client\'s values are sent with every operation', () => {
   let exports: Exports;
   let shop: { Shop: unknown };
   beforeAll(async () => {
-    const built = await build('operation-directives', 'react', SDL, FILES, 'queries.ts', { operationDirectives: { inContext: ['country', 'language'] } });
+    const built = await build('operation-directives', 'react', SDL, FILES, 'queries.ts', CONFIG);
     exports = built.exports as Exports;
     shop = (await import(pathToFileURL(join(built.out, 'Shop.tsx')).href)) as { Shop: unknown };
   }, compileLimit(5));
@@ -214,6 +117,30 @@ describe('operation directives: the client\'s values are sent with every operati
     expect(await ask({})).toEqual([['queries_productQuery', { id: 'p1' }]]);
   });
 
+  it('development, in the browser: a boundary whose client sends other values than the server\'s api says which, never a value', async () => {
+    const view = await viewOf('react', window as never);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // What a server whose api was made with CA and FR sent, the boundary's own values given.
+    const payload = (directives: DirectiveValues | false) => ({
+      results: {}, sentAt: Date.now(), config: { url: 'http://127.0.0.1:9/graphql', preferGetMethod: false, directives },
+      directives: fingerprintsOf({ inContext: { country: 'CA', language: 'FR' } }),
+    });
+    try {
+      view.render(view.h(HydrateClient, payload({ inContext: { country: 'US', language: 'FR' } }), 'us'));
+      await until(() => expect(view.text()).toBe('us'));
+      view.render(view.h(HydrateClient, payload({ inContext: { country: 'CA', language: 'FR' } }), 'ca'));
+      await until(() => expect(view.text()).toBe('ca'));
+      view.render(view.h(HydrateClient, payload(false), 'none'));
+      await until(() => expect(view.text()).toBe('none'));
+      const said = warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('operation directives'));
+      expect(said.map((message) => /sent (.*?) of the config's/.exec(message)?.[1])).toEqual(['inContext.country', 'inContext.country, inContext.language']);
+      for (const message of said) expect(message).not.toMatch(/\b(CA|US|FR)\b/);
+    } finally {
+      warn.mockRestore();
+      view.unmount();
+    }
+  });
+
   it('a mutation is sent with them', async () => {
     const { sent, fetch } = server();
     const us = api(fetch, { inContext: { country: 'US', language: 'EN' } });
@@ -223,3 +150,16 @@ describe('operation directives: the client\'s values are sent with every operati
     ]);
   });
 });
+
+// The types: `<Hydrate api>` of an api whose type has the config's operation directives (the
+// generated `Api`'s `'~directives'`) requires `directives`, of their types, or `false`.
+type ShopApi = { readonly client: Client; readonly '~directives'?: { readonly inContext?: { readonly country?: 'CA' | 'US' | null } } };
+export const typed = (shopApi: ShopApi, plainApi: { readonly client: Client }) => [
+  // @ts-expect-error `directives` is required: what the browser's client sends
+  HydrateNow({ api: shopApi }),
+  HydrateNow({ api: shopApi, directives: { inContext: { country: 'CA' } } }),
+  HydrateNow({ api: shopApi, directives: false }),
+  // @ts-expect-error a value the schema does not have
+  HydrateNow({ api: shopApi, directives: { inContext: { country: 'FR' } } }),
+  HydrateNow({ api: plainApi }),
+];

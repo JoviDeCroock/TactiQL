@@ -52,6 +52,49 @@ export function withDirectives(
   return sent;
 }
 
+/** A copy of values that holds nothing else than plain data, as `<Hydrate directives>` sends them to the browser. */
+export function copyDirectives(values: DirectiveValues): DirectiveValues {
+  return JSON.parse(JSON.stringify(values)) as DirectiveValues;
+}
+
+/** A short hash of a value (FNV-1a over its JSON): tells two values apart without showing either. */
+function fingerprint(value: unknown): string {
+  let hash = 0x811c9dc5;
+  for (const char of JSON.stringify(value) ?? 'undefined') {
+    hash ^= char.codePointAt(0)!;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+/** Per `directive.argument`, the fingerprint of each value given; undefined when there is none. */
+export function fingerprintsOf(values: DirectiveValues | undefined): Record<string, string> | undefined {
+  if (!values) return undefined;
+  const out: Record<string, string> = {};
+  for (const [directive, each] of Object.entries(values)) {
+    for (const [argument, value] of Object.entries(each ?? {})) if (value !== undefined) out[`${directive}.${argument}`] = fingerprint(value);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * The `directive.argument`s whose value differs between the server's (by fingerprint) and a
+ * client's: given on one side only, or another value. Sorted.
+ */
+export function differingDirectives(server: Readonly<Record<string, string>> | undefined, client: Client): string[] {
+  const own = fingerprintsOf(valuesOf.get(client)) ?? {};
+  const theirs = server ?? {};
+  return [...new Set([...Object.keys(own), ...Object.keys(theirs)])].filter((name) => own[name] !== theirs[name]).sort();
+}
+
+/** Whether a client sends these values (`false`: none). */
+export function sameDirectives(client: Client, values: DirectiveValues | false): boolean {
+  const own = fingerprintsOf(valuesOf.get(client)) ?? {};
+  const given = (values && fingerprintsOf(values)) || {};
+  const names = new Set([...Object.keys(own), ...Object.keys(given)]);
+  return [...names].every((name) => own[name] === given[name]);
+}
+
 /** `withDirectives` with the values of the client. */
 export function sentWith(client: Client, operation: { readonly directives?: DirectiveVariables | undefined }, variables: Record<string, unknown>): Record<string, unknown> {
   return withDirectives(variables, operation, valuesOf.get(client));

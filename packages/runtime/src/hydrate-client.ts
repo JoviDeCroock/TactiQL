@@ -9,6 +9,33 @@ import type { Client } from '@urql/core';
 // `@tactiql/next` puts Next.js's `useServerInsertedHTML` here (see `insert-html.ts`).
 import { useInsertHTML, type InsertHTML } from '@tactiql/runtime/insert-html';
 import { replacedInSession } from './client.ts';
+import { differingDirectives, sameDirectives } from './directives.ts';
+
+declare const process: { env: { NODE_ENV?: string } };
+
+const warnedDirectives = new WeakMap<Client, Set<string>>();
+
+/**
+ * Development: the values of the config's operation directives the server's api sent with its
+ * requests (by fingerprint) differ from this client's. Each of those queries is another request
+ * here: the server's results are not used, and each asks once. Names only, never a value.
+ */
+function warnDirectives(client: Client, server: Readonly<Record<string, string>> | undefined): void {
+  const differing = differingDirectives(server, client);
+  if (!differing.length) return;
+  let said = warnedDirectives.get(client);
+  if (!said) warnedDirectives.set(client, (said = new Set()));
+  const named = differing.join(', ');
+  if (said.has(named)) return;
+  said.add(named);
+  console.warn(
+    `tactiql: the server's api sent ${named} of the config's operation directives with another value than this page's client ` +
+      'sends (<Hydrate directives>, or the client of a Provider): the server\'s results of the queries that carry them are not ' +
+      'used here, and each asks once. Give <Hydrate directives> the values the server\'s api was made with, read where both are ' +
+      'known (a cookie, the URL): <Hydrate api={api} url="/graphql" directives={{ inContext: { country } }}>. A value the page must ' +
+      'not hold (a token) stays out of <Hydrate directives>: what is read under it belongs in server components only.',
+  );
+}
 import { flush, followRest, htmlPassClient, isClient, mountBoundary, nameTab, openStream, restore, servesThisRequest, streamedScript, tabId, visitorClient, type HydrationPayload, type SentResult } from './hydration.ts';
 
 /** The client a `<Hydrate>` above provides: a nested one restores into the same client. */
@@ -69,7 +96,7 @@ interface Kept {
   tab: { id: string; client: Client } | undefined;
 }
 
-export function HydrateClient({ results, sentAt, request, session, config, visitor, withheld, render, rest, children }: HydrateClientProps): ReactNode {
+export function HydrateClient({ results, sentAt, request, session, config, visitor, withheld, render, rest, directives, children }: HydrateClientProps): ReactNode {
   const outer = useContext(Hydrating);
   // A client the app provides itself (a urql Provider in a client layout) is the tab's client.
   const provided = useContext(Context) as unknown;
@@ -86,7 +113,9 @@ export function HydrateClient({ results, sentAt, request, session, config, visit
   const own = visitorClient(config, visitor);
   let client: Client;
   if (own) client = own;
-  else if (outer) client = outer;
+  // A boundary inside another renders from its client, unless it gives other values of the
+  // config's operation directives (`<Hydrate directives>`): those are its own tab's client's.
+  else if (outer && (config.directives === undefined || sameDirectives(outer, config.directives))) client = outer;
   else if (isClient(provided) && servesThisRequest(provided, render ?? insert ?? request?.id)) client = provided;
   else {
     // On a server: the visitor's options when `<Hydrate>` filed them, else the browser's config.
@@ -95,6 +124,8 @@ export function HydrateClient({ results, sentAt, request, session, config, visit
   }
   // What the server streams for this boundary is named for its tab, and read by its client here.
   streamFrom(insert, client, id);
+  // Development, in the browser: the server's api sent other values of the config's operation directives.
+  if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') warnDirectives(client, directives);
   // A client that replaced another (this boundary's, or a `connect(signal)`'s last) takes
   // only what names its session, or was restored into it before (see `nameTab`).
   if (typeof window !== 'undefined') nameTab(client, id, replacedInSession(client));

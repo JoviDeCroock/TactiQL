@@ -610,10 +610,15 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += `  accept(result: unknown, options?: { refetch?: readonly ${mutationType || subscriptionType ? '$Typename' : 'string'}[]; keyFields?: readonly string[]; keys?: Readonly<Record<string, readonly string[] | null>> }): void;\n`;
     if (mutationType) out += `  readonly mutation: ${MUTATION_EXECUTOR};\n`;
     if (subscriptionType) out += `  readonly subscription: ${SUBSCRIPTION_STREAM};\n`;
-    out += '}\n';
-    if (free('Api')) out += `export type Api = ${API};\n`;
     // The config's operation directives: the values of the arguments it names, per directive.
     const directives = operationDirectivesOf(model, options.operationDirectives ?? {});
+    if (directives.length) {
+      out += "  /** In the types only, never set: the values of the config's operation directives. `<Hydrate api={api}>` requires them\n";
+      out += "   * (`directives={{ ... }}`, what the browser's client sends; `directives={false}`: none). */\n";
+      out += "  readonly '~directives'?: $Directives;\n";
+    }
+    out += '}\n';
+    if (free('Api')) out += `export type Api = ${API};\n`;
     let directivesOption = '';
     if (directives.length) {
       const argumentsOf = (directive: (typeof directives)[number]) => model.schema.getDirective(directive.directive)!.args

@@ -8,20 +8,38 @@ import type { Client } from '@urql/core';
 import { afterResponse, currentRender, type RenderScope } from '@tactiql/runtime/request';
 import { HydrateClient } from './hydrate-client.ts';
 import { processUniqueId } from './clock.ts';
+import type { DirectiveValues } from './directives.ts';
 import { fileVisitor, isSharedClient, isVisitorClient, restOfHydration, serverOnlyOptions, setRenderScope, settled, sharedRender, takeHydration } from './hydration.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
-export interface HydrateProps {
+/**
+ * The values of the config's operation directives an api's type has (the generated `Api`'s
+ * `'~directives'`, in the types only); `never` for an api without them.
+ */
+type DirectivesOfApi<A> = A extends { readonly '~directives'?: infer D } ? (unknown extends D ? never : NonNullable<D>) : never;
+
+export type HydrateProps<A extends { readonly client: Client } = { readonly client: Client }> = {
   /** The request's api, made by `connect(options)`. */
-  api: { readonly client: Client };
+  api: A;
   /**
    * The GraphQL endpoint as the browser reaches it, when the server uses another one (an
    * address inside the network). By default the `url` the api was made with.
    */
   url?: string;
   children?: ReactNode;
-}
+} & ([DirectivesOfApi<A>] extends [never]
+  ? { directives?: DirectiveValues | false }
+  : {
+      /**
+       * What the browser's client sends for the config's operation directives, as `url` is
+       * written here: `{ inContext: { country, language } }`. Nothing of the api's own values
+       * reaches the page unless given here. The server's results hydrate client components only
+       * for the same values (they are variables of each request). `false`: the browser sends
+       * none (data under a value the page must not hold, a token, belongs in server components).
+       */
+      directives: DirectivesOfApi<A> | false;
+    });
 
 /**
  * The render a server component is in: one object per React render (React's `cache()`
@@ -111,10 +129,10 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
  * (`clientComponentsAsVisitor`), what client components below fetch while the server
  * renders them to HTML goes out with those options too.
  */
-export async function Hydrate({ api, url, children }: HydrateProps): Promise<ReactNode> {
+export async function Hydrate<A extends { readonly client: Client }>({ api, url, directives, children }: HydrateProps<A>): Promise<ReactNode> {
   const extra = forHtmlPass(api.client, currentRender());
   await settled(api.client);
-  const payload = takeHydration(api.client, url);
+  const payload = takeHydration(api.client, url, directives as DirectiveValues | false | undefined);
   // First parts (a server that streams): their rest follows as a promise, which React streams when it resolves.
   const rest = restOfHydration(api.client, payload.results);
   return createElement(HydrateClient, { ...payload, ...extra, ...(rest ? { rest } : {}), render: renderId(), children });
@@ -124,8 +142,8 @@ export async function Hydrate({ api, url, children }: HydrateProps): Promise<Rea
  * `<Hydrate>` outside React Server Components (server rendering of your own): sends what
  * is in when it renders; preloads still on their way are left out.
  */
-export function HydrateNow({ api, url, children }: HydrateProps): ReactNode {
-  const payload = takeHydration(api.client, url);
+export function HydrateNow<A extends { readonly client: Client }>({ api, url, directives, children }: HydrateProps<A>): ReactNode {
+  const payload = takeHydration(api.client, url, directives as DirectiveValues | false | undefined);
   const rest = restOfHydration(api.client, payload.results);
   return createElement(HydrateClient, { ...payload, ...forHtmlPass(api.client, currentRender()), ...(rest ? { rest } : {}), children });
 }

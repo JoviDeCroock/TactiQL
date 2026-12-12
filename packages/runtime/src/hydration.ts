@@ -36,7 +36,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 // `@tactiql/next` puts Next.js's request store here (see `request.ts`).
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
-import { setDirectiveValues, type DirectiveValues } from './directives.ts';
+import { copyDirectives, directiveValuesOf, fingerprintsOf, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
@@ -58,6 +58,11 @@ export interface BrowserClientConfig {
   requestPolicy?: RequestPolicy;
   /** The api's `stream` (when it says): the server's HTML pass renders client components from first parts too. */
   stream?: boolean;
+  /**
+   * `<Hydrate directives>`: the values of the config's operation directives the tab's client
+   * sends (`false`: none). Absent when the boundary does not say: it renders from the client above.
+   */
+  directives?: DirectiveValues | false;
 }
 
 /**
@@ -182,6 +187,12 @@ export interface HydrationPayload {
   /** The session it was rendered for (`connect({ session })` on the server), when the app names one. */
   session?: string | undefined;
   config: BrowserClientConfig;
+  /**
+   * Development: a fingerprint of each value of the config's operation directives the server's
+   * api sent (`'inContext.country'` → a short hash), never the value. The browser warns when its
+   * client's differ: the server's results are other requests than its own.
+   */
+  directives?: Readonly<Record<string, string>> | undefined;
 }
 
 /** When a result a server sent was fetched, as the tab can tell (see the rule above). */
@@ -803,7 +814,7 @@ export function settled(client: Client): Promise<void> {
  * them. Failed results are left out (the browser asks again), except for the errors of parts,
  * which their `<Later>` shows after hydration as on the server.
  */
-export function takeHydration(client: Client, url?: string): HydrationPayload {
+export function takeHydration(client: Client, url?: string, directives?: DirectiveValues | false): HydrationPayload {
   const hydration = hydrations.get(client);
   if (!hydration) {
     throw new Error(
@@ -821,8 +832,16 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
     record!.sent.set(key, fetched);
     results[key] = result;
   }
-  const config = url && url !== hydration.config.url ? { ...hydration.config, url, serverUrl: hydration.config.url } : hydration.config;
-  return { results, sentAt: now(), request: hydration.request, ...(hydration.session !== undefined ? { session: hydration.session } : {}), config };
+  let config = url && url !== hydration.config.url ? { ...hydration.config, url, serverUrl: hydration.config.url } : hydration.config;
+  // What the browser's client sends for the config's operation directives: what `<Hydrate directives>`
+  // says, never the api's own values. Without the prop a boundary's client is the one above it.
+  if (directives !== undefined) config = { ...config, directives: directives && copyDirectives(directives) };
+  // Development: what the server's values were, by fingerprint only, for the browser to tell its own apart.
+  const fingerprints = process.env.NODE_ENV !== 'production' ? fingerprintsOf(directiveValuesOf(client)) : undefined;
+  return {
+    results, sentAt: now(), request: hydration.request, ...(hydration.session !== undefined ? { session: hydration.session } : {}), config,
+    ...(fingerprints ? { directives: fingerprints } : {}),
+  };
 }
 
 /**
@@ -1308,7 +1327,9 @@ export const tabId = (config: BrowserClientConfig): string => {
  * to HTML) every call makes a new one: a module-level client would share data between requests.
  */
 export function tabClient(config: BrowserClientConfig): Client {
-  const { serverUrl, ...browser } = config;
+  const { serverUrl, directives, ...rest } = config;
+  // `<Hydrate directives>`: the values its client sends (`false`: none).
+  const browser = { ...rest, ...(directives ? { directives } : {}) };
   const id = tabId(config);
   if (onServer()) return createClient({ ...browser, url: serverUrl ?? browser.url }, id);
   let client = tabClients.get(id);
@@ -1431,7 +1452,8 @@ export function visitorClient(config: BrowserClientConfig, handle: string | unde
   // gone: what the payload holds is answered, nothing is sent.
   if (sharedRender(currentRender())) return createClient({ url: config.url, exchanges: [cacheExchange, unanswered] }, tabId(config));
   const filed = visitors().get(handle);
-  return filed && (filed.client ??= createClient(filed.options, tabId(config)));
+  // With the values `<Hydrate directives>` gives the browser's client: the HTML pass renders as the browser will.
+  return filed && (filed.client ??= createClient({ ...filed.options, ...(config.directives ? { directives: config.directives } : {}) }, tabId(config)));
 }
 
 /** A render whose output serves more than one visitor (a prerender, a shared cache). */
