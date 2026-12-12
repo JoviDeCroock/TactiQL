@@ -2681,6 +2681,7 @@ function review(store: Store, key: number, data: unknown): void {
     // whose answer reached the cache (see `answered`) is not on its way: a later answer
     // from before can have overwritten it there.
     const coming = [...state.pending].some((at) => at > overlay.settled && !state.inCache.includes(at)) || [...(store.wire.get(key) ?? [])].some((sent) => !sent.left);
+    const blocked = overlay.contested && running(store, overlay);
     if ((state.answer > overlay.settled && newEnough(store, overlay, key)) || (!overlay.lists.has(key) && agreesFor(store, overlay, key, data))) {
       overlay.held.delete(key);
       overlay.later.delete(key);
@@ -2688,7 +2689,7 @@ function review(store: Store, key: number, data: unknown): void {
       store.freshAt.set(key, store.tick);
       changed = true;
     } else if (
-      !coming && !(overlay.contested && running(store, overlay)) &&
+      !coming && !blocked &&
       (overlay.asks(key) || (!overlay.keeps && uncarriedShown(store, overlay, key, data) !== undefined)) &&
       !overlay.asked.has(key) && !store.reexecuting.get(key)?.includes(overlay)
     ) {
@@ -2712,6 +2713,9 @@ function review(store: Store, key: number, data: unknown): void {
  * decides (a ticket query that reads no `commentCount`, beside two patches of it).
  */
 const agreesFor = (store: Store, overlay: Overlay, key: number, data: unknown): boolean =>
+  // An earlier call of its fields answered after it: what the cache holds now may be that answer, which data on
+  // screen from before it does not show yet. Only data from after lets the overlay go.
+  !overlay.reordered &&
   agrees(store, overlay, key, data) && !((contested(store, overlay, key) || overlay.strict) && writesShown(data, overlay.entities, store.typenames) !== undefined) &&
   !(overlay.uncarried?.size && writesShown(data, overlay.uncarried, store.typenames) !== undefined) &&
   uncarriedShown(store, overlay, key, data) === undefined;
@@ -2774,9 +2778,10 @@ const covering = (store: Store, overlay: Overlay): boolean =>
 function reexecute(store: Store, key: number): void {
   const overlays = store.reexecuting.get(key);
   if (!overlays) return;
-  // Asked again for one mutation: that is why; for several, the cache's rule asks. A key that
-  // shows a field of its `patch` the result does not carry says which (`cause.rule`).
-  const only = overlays.length === 1 ? overlays[0]! : undefined;
+  // Asked again for one mutation: that is why. For several (the mutations of a contest, asked
+  // once after the last answered), the latest call's. A key that shows a field of its `patch`
+  // the result does not carry says which (`cause.rule`).
+  const only = overlays.length ? overlays.reduce((latest, each) => (each.seq > latest.seq ? each : latest)) : undefined;
   const ask = (view: View, data: unknown) => {
     const rule = only && (only.rules?.get(key) ?? overlayRule(store, only, data));
     const why = rule && only!.why?.cause ? { ...only!.why, cause: { ...only!.why.cause, rule } } : only?.why;
@@ -3371,6 +3376,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
       rebuildTypenames(store);
       if (!store.overlays.length) deactivate(store);
       for (const later of covered) resettle(store, later);
+      unblock(store, overlay);
       update(store);
     },
   };
@@ -3482,6 +3488,7 @@ function confirm(
       rebuildTypenames(store);
       if (!store.overlays.length) deactivate(store);
       for (const later of covered) resettle(store, later);
+      unblock(store, overlay);
       update(store);
     }
     return;
@@ -3522,8 +3529,20 @@ function confirm(
   leftByRemove(store, overlay, data, shown);
   if (!pending) shadow(store, overlay);
   for (const later of covered) resettle(store, later);
+  if (pending) unblock(store, overlay);
   update(store);
   recheck(store, overlay, shown);
+}
+
+/**
+ * A mutation of a contest settled (answered or failed): the confirmed overlays of the contest
+ * did not ask while it ran (a request before it answered settles nothing), so each that no
+ * mutation of its fields keeps running any more is reviewed again, and asks what it has to.
+ */
+function unblock(store: Store, overlay: Overlay): void {
+  for (const other of store.overlays) {
+    if (other !== overlay && other.confirmed && other.contested && overlaps(other, overlay) && !running(store, other)) recheck(store, other, new Map());
+  }
 }
 
 /**

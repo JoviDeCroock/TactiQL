@@ -1456,7 +1456,9 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
               return undefined;
             };
             server.hold = ({ operation, variables }) => (operation === 'SetDoneMutation' ? answers[variables.done ? 0 : 1]!.promise : undefined);
-            const client = start(server.client(exchange()), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
+            // With afterCacheExchange(), as an app is told to: the overlay tells a request's answer from the cache
+            // reading the query again (Graphcache, after the late answer of the first edit), which is no newer.
+            const client = start(server.client(exchange(), afterCacheExchange()), h(Todos, { key: 'todos' }), h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' }));
             await until(() => expect(text()).toBe('t1:o t2:o t3:o t4:o t5:ot1:o t2:o'));
             const edit = (done: boolean) =>
               seen.mutate(setDone, 'setDone', { id: 't1', done }, { optimistic: { id: 't1', done }, ...(refetchOption === undefined ? {} : { refetch: refetchOption }) });
@@ -1475,10 +1477,9 @@ export function optimisticScenarios(view: Omit<View, 'reset'>, bindings: Binding
               // Without a refetch: the last edit's (not done), whichever answer arrived last.
               const shown = refetchOption === false ? false : last;
               const mark = shown ? 'x' : 'o';
-              // With nothing refetched, Graphcache has the first edit's result (it answered last): the last edit's
-              // overlay shows its value over it while a view shows it. urql's document cache never has a result,
-              // and its data from before both agrees with the last edit's value: the overlay goes.
-              const overlays = refetchOption === false && cacheName === 'Graphcache' ? 1 : 0;
+              // With nothing refetched, the last edit's overlay shows its value while a view shows it: Graphcache has
+              // the first edit's result (it answered last), and data from before that answer does not let it go.
+              const overlays = refetchOption === false ? 1 : 0;
               const settled = { text: `t1:${mark} t2:o t3:o t4:o t5:ot1:${mark} t2:o`, overlays };
               await until(() => expect({ text: text(), overlays: overlayCount(client) }).toEqual(settled), 1000);
               await sleep(50);
