@@ -121,15 +121,39 @@ likes. An event that goes into a list
 ([`insert`](mutations.md#a-subscriptions-events-in-a-list-insert-and-remove)) shows there,
 with what the list's rows read, and `requestLog` shows nothing asked for it:
 
-```tsx fragment
-// test/Replies.test.tsx
-const added: object[] = [];
+```tsx
+// src/TodoThread.tsx
+import { startQuery, startSubscription, type Todo } from './graphql';
+
+function Comments({ todo }: { todo: Todo }) {
+  const subscription = startSubscription();
+  subscription.commentAdded({ todo: todo.id }, { insert: { into: todo.comments({ first: 50 }), at: 'end' } });
+  return <ul>{todo.comments({ first: 50 }).map((comment) => <li key={comment.id}>{comment.body} ({comment.author.name})</li>)}</ul>;
+}
+
+export function TodoThread({ id }: { id: string }) {
+  const todo = startQuery().todo({ id });
+  return todo ? <Comments todo={todo} /> : <p>Not found</p>;
+}
+
+// src/TodoThread.test.tsx
+import { Provider } from '@tactiql/runtime/react';
+import { requestLog } from '@tactiql/runtime/testing';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { defineFixture, mockClient } from './graphql.testing';
+import { TodoThread } from './TodoThread';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const added: { id: string; body: string; author: { id: string; name: string } }[] = [];
 let wake = () => {};
 const fixture = defineFixture({
-  query: { thread: ({ id }) => ({ id, title: 'Launch', replies: [{ id: 'r1', body: 'first', author: { id: 'u2', name: 'Ada' } }] }) },
+  query: { todo: ({ id }) => ({ id, comments: [{ id: 'c1', body: 'first', author: { id: 'u2', name: 'Ada' } }] }) },
   subscription: {
     // One event per push: the stream waits between them.
-    replyAdded: async function* () {
+    commentAdded: async function* () {
       for (;;) {
         while (added.length) yield added.shift()!;
         await new Promise<void>((resolve) => (wake = resolve));
@@ -138,15 +162,18 @@ const fixture = defineFixture({
   },
 });
 
-it('shows each reply as it is added, and asks nothing', async () => {
+it('shows each comment as it is added, and asks nothing', async () => {
   const client = mockClient(fixture);
   const log = requestLog(client);
-  render(<Provider value={client}><ThreadPage id="th1" /></Provider>);
-  await screen.findByText('first (Ada)');
-  added.push({ id: 'r9', body: 'live', author: { id: 'u3', name: 'Bo' } });
-  wake();
-  await screen.findByText('live (Bo)');
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => root.render(<Provider value={client}><TodoThread id="t1" /></Provider>));
+  await vi.waitFor(() => expect(container.textContent).toBe('first (Ada)'));
+  added.push({ id: 'c9', body: 'live', author: { id: 'u3', name: 'Bo' } });
+  await act(async () => wake());
+  await vi.waitFor(() => expect(container.textContent).toBe('first (Ada)live (Bo)'));
   expect(log.sent.filter((line) => line.startsWith('query'))).toHaveLength(1);
+  await act(async () => root.unmount());
 });
 ```
 
@@ -154,16 +181,51 @@ A server component that awaits `getApi().fetch(definition, arg)`, or a server ac
 sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
 With Vitest, mock the module that exports it:
 
-```tsx fragment
-// test/search.test.tsx
+```tsx
+// src/api.ts
+import { cache } from 'react';
+import { connect } from './graphql';
+
+export const getApi = cache(() => connect({ url: 'http://localhost:4000/graphql' }));
+
+// src/SearchPage.tsx
+import { getApi } from './api';
+import { defineQuery } from './graphql';
+
+const search = defineQuery((query, text: string) => query.search({ text }));
+
+export async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  const { q = '' } = await searchParams;
+  const results = await getApi().fetch(search, q);
+  return <ul>{results.map((result) => <li key={result.id}>{result.__typename === 'User' ? result.name : result.text}</li>)}</ul>;
+}
+
+// src/actions.ts
+'use server';
+import { getApi } from './api';
+
+export async function toggleOnServer(id: string) {
+  const todo = await getApi().mutation.toggleTodo({ id });
+  return { __typename: todo.__typename, id: todo.id, status: todo.status };
+}
+
+// src/search.test.tsx
+import { renderToString } from 'react-dom/server';
+import { expect, it, vi } from 'vitest';
+import { toggleOnServer } from './actions';
+import { connect } from './graphql';
+import { mockClient } from './graphql.testing';
+import { SearchPage } from './SearchPage';
+
 let api = connect(mockClient({}));
-vi.mock('../src/api', () => ({ getApi: () => api }));
+vi.mock('./api', () => ({ getApi: () => api }));
 
 it('renders the results for the query in the URL', async () => {
   const texts: string[] = [];
   api = connect(mockClient({ query: { search: ({ text }) => (texts.push(text), [{ __typename: 'User', id: 'u1', name: 'Ada' }]) } }));
   const html = renderToString(await SearchPage({ searchParams: Promise.resolve({ q: 'ad' }) }));
   expect(texts).toEqual(['ad']);
+  expect(html).toBe('<ul><li>Ada</li></ul>');
 });
 
 it('toggles the todo it is given', async () => {
@@ -177,9 +239,42 @@ it fetched, as `connect(options)` does, and a `mockClient()` in a Provider above
 restores it as the tab's client would, asking its own fixture only for the rest. With one
 fixture, one client does both:
 
-```tsx fragment
+```tsx
+// src/TodoPage.tsx
+import { Hydrate } from '@tactiql/runtime/react';
+import { getApi } from './api';
+import { todoById } from './todoQueries';
+import { TodoStatus } from './TodoStatus';
+
+export async function TodoPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const api = getApi();
+  const todo = await api.fetch(todoById, id);
+  if (!todo) return <p>Not found</p>;
+  return <Hydrate api={api}><h1>{todo.text}</h1><TodoStatus id={id} /></Hydrate>;
+}
+
+// src/TodoStatus.tsx
+'use client';
+import { startQuery } from './graphql';
+
+export function TodoStatus({ id }: { id: string }) {
+  return <span id="status">{startQuery().todo({ id })?.status}</span>;
+}
+
+// src/TodoPage.test.tsx
+import { Provider } from '@tactiql/runtime/react';
+import { prerender } from 'react-dom/static';
+import { expect, it, vi } from 'vitest';
+import { connect } from './graphql';
+import { mockClient } from './graphql.testing';
+import { TodoPage } from './TodoPage';
+
+let api = connect(mockClient({}));
+vi.mock('./api', () => ({ getApi: () => api }));
+
 it('renders the todo page', async () => {
-  const client = mockClient(fixture);
+  const client = mockClient({ query: { todo: ({ id }) => ({ id, text: 'Write tests', status: 'OPEN' }) } });
   api = connect(client);
   const page = await TodoPage({ params: Promise.resolve({ id: 't1' }) });
   const { prelude } = await prerender(<Provider value={client}>{page}</Provider>);
