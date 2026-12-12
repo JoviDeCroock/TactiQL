@@ -65,6 +65,8 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL2006/add-definition': 'a schema file change; the schema error is thrown when the compiler starts: schema.test.ts',
   'TACTIQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',
   'TACTIQL1250/stop-generating': 'a tactiql.config.ts change',
+  'TACTIQL1353/install-runtime': 'a package to install: test/unresolved-runtime.test.ts reports a generated module whose runtime does not resolve, and not one whose does',
+  'TACTIQL1353/import-generated': 'an import that does not resolve breaks the program the recipes compile in: soundness.test.ts reports it (unresolvedGenerated.ts)',
   'TACTIQL1260/file-name-case': 'a file on disk in another case than the import: imports.test.ts "reports an import that names a file in other case, with the spelling on disk (TACTIQL1260)"',
   'TACTIQL1261/persisted-exchange': 'a tactiql.config.ts change (documents stripped) and a client module using Graphcache: imports.test.ts "reports Graphcache in a project that strips documents (TACTIQL1261)"',
   'TACTIQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',

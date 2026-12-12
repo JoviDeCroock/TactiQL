@@ -1,0 +1,95 @@
+/**
+ * The generated schema module types what startQuery() and the other entries return with
+ * types it imports from @tactiql/runtime. Where those imports do not resolve (the package is
+ * not installed where the module can find it), what the entries return is any and the compiler cannot follow the reads of it: a feed's
+ * items, say, would be missing from the query. That is an error (TACTIQL1353), in each module
+ * that imports an entry, and nothing where the runtime resolves.
+ */
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { BackendName } from '../src/backend.ts';
+import { Compiler, resolveConfig, type Diagnostic, type LinkedOperation } from '../src/index.ts';
+
+const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'src');
+
+const SDL = `
+type Query { team: Team! }
+type Team { id: ID! members(skip: Int): MemberPage! }
+type MemberPage { items: [User!]! total: Int! }
+type User { id: ID! name: String! }
+`;
+
+const FILES: Record<string, string> = {
+  'react.d.ts': `declare namespace JSX {
+  interface IntrinsicElements { [name: string]: any }
+  interface Element {}
+  interface ElementChildrenAttribute { children: {} }
+}
+`,
+  'Members.tsx': `import { startPages, startQuery } from './graphql';
+
+export function Members() {
+  const query = startQuery();
+  const feed = startPages(query.team, (team, skip = 0) => team.members({ skip }), (page, skip) => (skip + 5 < page.total ? skip + 5 : undefined));
+  return <ul>{feed.pages.flatMap((page) => page.items).map((user) => <li key={user.id}>{user.name}</li>)}</ul>;
+}
+`,
+  // Types alone: no entry, nothing to say.
+  'Row.tsx': `import type { User } from './graphql';
+
+export function Row({ user }: { user: User }) {
+  return <li>{user.name}</li>;
+}
+`,
+};
+
+/** How the project finds @tactiql/runtime: mapped to its sources, or not at all. */
+type Runtime = 'mapped' | 'missing';
+
+describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose runtime does not resolve, on %s', (backend) => {
+  const roots: string[] = [];
+  const compilers: Compiler[] = [];
+  const results = new Map<Runtime, { diagnostics: Diagnostic[]; operations: readonly LinkedOperation[] }>();
+  beforeAll(async () => {
+    for (const kind of ['mapped', 'missing'] as const) {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), `tactiql-unresolved-${kind}-`)));
+      roots.push(root);
+      mkdirSync(join(root, 'src'));
+      writeFileSync(join(root, 'schema.graphql'), SDL);
+      const paths = kind === 'mapped' ? { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] } : undefined;
+      writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [], ...(paths ? { paths } : {}) },
+        include: ['src'],
+      }));
+      for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
+      const config = resolveConfig({ root, schema: 'schema.graphql', backend });
+      const compiler = await Compiler.create(config);
+      compilers.push(compiler);
+      compiler.writeSchemaModule();
+      compiler.update({ created: [config.output] });
+      const result = compiler.check();
+      results.set(kind, { diagnostics: result.diagnostics, operations: result.operations });
+    }
+  });
+  afterAll(() => {
+    for (const compiler of compilers) compiler.close();
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  const errors = (kind: Runtime) => results.get(kind)!.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1353')
+    .map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`);
+
+  it('says nothing where the runtime resolves, and the feed selects what its items read', () => {
+    expect(errors('mapped')).toEqual([]);
+    expect(results.get('mapped')!.operations.find((operation) => operation.name === 'MembersQuery')!.document).toMatch(/items \{[^}]*\bname\b/);
+  });
+
+  it('names the runtime import that does not resolve, at each import of an entry', () => {
+    expect(errors('missing')).toEqual([
+      expect.stringMatching(/^Members\.tsx:1:40 startQuery\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/),
+    ]);
+  });
+});
