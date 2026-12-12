@@ -1711,7 +1711,7 @@ class OperationLink {
     return noted;
   }
 
-  /** Fields an optimistic value writes whole whose every read in the project the result carries (see `optimisticValues`). */
+  /** Fields an optimistic value (or a subscription's event) writes whole whose every read in the project the result carries (see `optimisticValues`). */
   private readonly carriedWhole = new Set<FieldNode>();
 
   /**
@@ -1723,6 +1723,11 @@ class OperationLink {
    * except a read with a variable argument (`reactors(first: $n)`), which the mutation cannot
    * repeat: a field below which such a read is left out of `carriedWhole`, and the queries that
    * show it are asked again after the mutation (see the runtime's `optimistic.ts`).
+   *
+   * A subscription's event asks nothing again, so what it carries is all a screen gets: a list of
+   * objects without arguments that the event selects is filled the same way, as if a value wrote
+   * it whole, and listed in `entities` where every read below it is carried; the runtime then
+   * writes it in place of a query's, as it does a mutation's (its `wholeList`).
    */
   private optimisticValues(root: SelectionSet): void {
     const { schema } = this.host;
@@ -1802,6 +1807,13 @@ class OperationLink {
       }
       return carried;
     };
+    const event = this.operation.operation === 'subscription';
+    /** A list of objects without arguments an event selects: written whole, like an optimistic value's (see above). */
+    const eventList = (owner: string, field: FieldNode) => {
+      if (!event || field.args.length || field.key !== field.name || !field.set) return false;
+      const definition = fieldOf(owner, field.name);
+      return !!definition && !definition.args.length && isListType(getNullableType(definition.type)) && isCompositeType(getNamedType(definition.type));
+    };
     const visit = (set: SelectionSet): void => {
       for (const field of [...set.fields.values()]) {
         if (field.perSet && !field.args.length) {
@@ -1830,7 +1842,7 @@ class OperationLink {
             continue;
           }
           if (field.set && fill(field.set, new Set())) this.carriedWhole.add(field);
-        }
+        } else if (eventList(set.type, field) && fill(field.set!, new Set())) this.carriedWhole.add(field);
         if (field.set) visit(field.set);
       }
       for (const inline of set.inline.values()) visit(inline);

@@ -378,6 +378,24 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
       }
     }, compileLimit(3));
 
+    it('an event that carries page one\'s item writes its checks into an empty list there too: the rule is not one of later pages', async () => {
+      const { exports, server, log, view, settled, stop } = await threePages('root');
+      try {
+        await until(() => expect(server.subscribers()).toBeGreaterThan(0));
+        const from = exports.seen.length;
+        await server.emit('a1', (todo) => {
+          todo.checks = [{ name: 'review', ok: false }];
+        });
+        await until(() => expect(exports.events.at(-1)).toBe('First:-:review'));
+        await until(() => expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:review:-;Second:-:-:-;Third:-:-:old;'));
+        await settled();
+        expect(view.text(), JSON.stringify(log, null, 1)).toBe('First:-:review:-;Second:-:-:-;Third:-:-:old;');
+        expect(rendered(exports.seen, 'First', from), JSON.stringify(log, null, 1)).toEqual(['First:-:review:-']);
+      } finally {
+        stop();
+      }
+    }, compileLimit(3));
+
     it.each(['root', 'key', 'path', 'union'] as const)('a feed asked by its %s: api.accept of a server function\'s result for page two\'s item writes its assignee over null and its checks into an empty list', async (feed) => {
       const { exports, client, log, view, settled, stop } = await threePages(feed);
       try {
