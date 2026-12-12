@@ -71,6 +71,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
       '# after addLabelsToLabelable: refetch: false, so no query is asked again but where the list the call inserts into is asked:',
       `#   Issue.labels: asked again: ${why} (NOGQL1363)`,
     ]);
+    // The insert's list is a connection with arguments (labels(first: 5)), held through its edges: print names the query that holds it.
+    expect(mutationAsks(insert, operations.filter((operation) => operation.kind === 'query'))).toEqual([{
+      query: 'LabelsCountedQuery', asked: 'may', why: ['inserts into Issue.labels (when it holds the Issue the call inserts into)'],
+    }]);
     // With refetch: false only the list the remove takes from is asked: where the query holds the issue.
     const queries = operations.filter((operation) => operation.kind === 'query');
     expect(mutationAsks(remove, queries)).toEqual([{

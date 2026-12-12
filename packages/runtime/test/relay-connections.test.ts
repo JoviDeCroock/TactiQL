@@ -18,7 +18,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Compiler, generateGraphcacheModule, resolveConfig, SchemaModel, type LinkedOperation } from '../../compiler/src/index.ts';
+import { Compiler, generateGraphcacheModule, mutationAsks, resolveConfig, SchemaModel, type LinkedOperation } from '../../compiler/src/index.ts';
 import { quiet, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -68,6 +68,17 @@ const out = join(scratch, 'app');
 const { diagnostics, operations } = await compile(out);
 const pages = Object.fromEntries(await Promise.all(PAGES.map(async (page) => [page, ((await import(pathToFileURL(join(out, `${page}.tsx`)).href)) as Record<string, unknown>)[page]] as const)));
 const generated = (await import(pathToFileURL(join(out, 'graphql.cache.ts')).href)) as { graphcache: Record<string, unknown> };
+
+/**
+ * What `nogql print` says is asked again after the mutation `name`: the queries it names as asked or
+ * maybe asked. Each query the runtime asks after a mutation has to be one of them (see `run`).
+ */
+const printed = (name: string) => {
+  const mutation = operations.find((operation) => operation.name === name) as LinkedOperation | undefined;
+  if (!mutation) throw new Error(`no operation ${name}`);
+  const queries = operations.filter((operation) => operation.kind === 'query');
+  return mutationAsks(mutation, queries).filter((ask) => ask.asked !== 'no').map((ask) => ask.query);
+};
 
 interface Label { __typename: 'Label'; id: string; name: string; color: string; description: string | null }
 
@@ -189,7 +200,11 @@ async function run(exchanges: Exchange[], page: (typeof PAGES)[number], click: (
     await until(() => expect(server.flight).toBe(0));
     await act(() => quiet(30));
     await until(() => expect(server.flight).toBe(0));
-    return { before, held, after: { shows: shown(container), asked: [...server.asked] }, server };
+    const after = { shows: shown(container), asked: [...server.asked] };
+    // nogql print never says less than the runtime does: each query asked after the mutation is one print names.
+    const mutation = after.asked[0]!;
+    expect(after.asked.slice(1).filter((name) => !printed(mutation).includes(name)), `asked after ${mutation} but not in nogql print`).toEqual([]);
+    return { before, held, after, server };
   } finally {
     await act(async () => screen.unmount());
   }
