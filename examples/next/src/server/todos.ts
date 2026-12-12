@@ -26,11 +26,12 @@ function createTodo(text: string, index: number, author = users[index % users.le
     text,
     status: index % 2 ? 'DONE' : 'OPEN',
     author,
-    comments: async ({ first }: { first?: number }) => {
+    comments: async ({ first }: { first?: number }, context: { authorization: string | null }) => {
       // A test may hold the comments (PATCH /graphql?hold): a part that brings them comes when it releases them.
       await state.held?.promise;
-      // Or fail them (PATCH /graphql?fail): the part fails.
-      if (state.failing) throw new Error('The comments service is down');
+      // Or fail them (PATCH /graphql?fail), or a caller may say they are down (\`Bearer comments-down\`,
+      // where no test reaches the state: a build's prerender): the part fails.
+      if (state.failing || context.authorization === 'Bearer comments-down') throw new Error('The comments service is down');
       return [
         { __typename: 'Comment', id: `c${index}a`, body: 'Looks good', author: users[1] },
         { __typename: 'Comment', id: `c${index}b`, body: 'Ship it', author: users[0] },
@@ -175,6 +176,47 @@ export interface Incremental {
 export interface Whole {
   data?: unknown;
   errors?: readonly unknown[];
+}
+
+/**
+ * The HTTP response for an answer: JSON, or one in parts as servers that answer `@defer` send
+ * it (multipart/mixed, each payload followed by its boundary).
+ */
+export function respond(result: Whole | Incremental): Response {
+  // Each answer closes its connection. The app's server components ask this server, which runs
+  // in the same next dev, over kept-alive sockets; one left idle while a route compiles can be
+  // closed by the server (Node's 5 s) as the next request reuses it: read ECONNRESET, a 500 for
+  // the page. Without reuse there is no such race.
+  const headers = { connection: 'close' };
+  if (!('initialResult' in result)) return Response.json(result, { headers });
+  const encoder = new TextEncoder();
+  const part = (payload: unknown, first: boolean) =>
+    encoder.encode(`${first ? '---' : ''}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${JSON.stringify(payload)}\r\n---`);
+  // Counted while open, for the tests (GET /graphql?state): a caller that went away cancels it.
+  opened();
+  let done = false;
+  const finish = () => {
+    if (!done) closed();
+    done = true;
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        controller.enqueue(part(result.initialResult, true));
+        for await (const payload of result.subsequentResults) {
+          if (done) return;
+          controller.enqueue(part(payload, false));
+        }
+        if (done) return;
+        controller.enqueue(encoder.encode('--\r\n'));
+        controller.close();
+      } finally {
+        finish();
+      }
+    },
+    cancel: finish,
+  });
+  return new Response(stream, { headers: { ...headers, 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
 }
 
 /**
