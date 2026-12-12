@@ -1022,6 +1022,8 @@ export interface LaterMount {
   readonly fields: readonly string[];
   /** The call inserts into a list: the queries that can hold what it inserts. */
   readonly inserts?: true;
+  /** Of `types`, those the result names by key alone (`subject { id }` of an interface): `nogql print` counts them when there are many. */
+  readonly keyOnly?: readonly string[];
 }
 
 /**
@@ -1037,14 +1039,26 @@ export function laterMount(entities: ResultEntities | undefined, call: PatchCall
   for (const type of [...(call.removes ?? []), ...(call.removesFromFeed ?? [])]) types.add(type);
   if (call.refetch?.kind === 'types') for (const type of call.refetch.types) types.add(type);
   const fields = reaches.filter((reach) => reach.queries.length && !types.has(reach.field.split('.')[0]!)).map((reach) => reach.field);
-  return types.size || fields.length || call.inserts ? { types: sorted(types), fields: sorted(fields), ...(call.inserts ? { inserts: true as const } : {}) } : undefined;
+  const keyOnly = [...types].filter((type) => entities?.[type]?.fields.every((name) => entities[type]!.keys.includes(name)));
+  return types.size || fields.length || call.inserts
+    ? { types: sorted(types), fields: sorted(fields), ...(call.inserts ? { inserts: true as const } : {}), ...(keyOnly.length ? { keyOnly: sorted(keyOnly) } : {}) }
+    : undefined;
 }
 
-/** `nogql print`'s line for `laterMount`. */
+/** More types than this that a result names by key alone are counted in `nogql print`, not named. */
+const NAMED_BY_KEY = 5;
+
+/**
+ * `nogql print`'s line for `laterMount`. Types the result names by key alone are counted when
+ * there are more than a few (`subject: Node` of GitHub's `addComment` names hundreds).
+ */
 export function laterMountLine(later: LaterMount | undefined): string[] {
   if (!later) return [];
+  const counted = (later.keyOnly?.length ?? 0) > NAMED_BY_KEY ? new Set(later.keyOnly) : undefined;
+  const named = counted ? later.types.filter((type) => !counted.has(type)) : later.types;
+  const byKey = counted ? `any of ${counted.size} types the result names by key alone (nogql print --json lists them)` : '';
   const what = [
-    ...(later.types.length ? [`can hold ${later.types.join(' or ')}`] : []),
+    ...(later.types.length ? [`can hold ${[...named, ...(byKey ? [byKey] : [])].join(' or ')}`] : []),
     ...(later.fields.length ? [`reads ${later.fields.join(' or ')}`] : []),
     ...(later.inserts ? ['can hold what it inserts'] : []),
   ].join(', or ');

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { afterMutationGraphcache, insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
+import { afterMutationGraphcache, insertedAt, laterMountLine, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -466,6 +466,19 @@ describe('what Graphcache keeps of a returned object a query reads', () => {
   it('counts a list or an object the result carries whole as carried, a field with arguments never', () => {
     expect(rows(['reactionGroups', 'subject', 'title', 'labels'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:)']);
     expect(rows(['reactionGroups', 'subject', 'title'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:)']);
+  });
+});
+
+// GitHub's `addComment { subject { id } }`: `subject` is a Node, which hundreds of types can be.
+describe('the line for a query mounted later', () => {
+  it('counts the types the result names by key alone when there are more than a few', () => {
+    const byKey = ['App', 'Bot', 'Commit', 'Gist', 'Label', 'Team'];
+    expect(laterMountLine({ types: ['IssueComment', ...byKey], fields: [], keyOnly: byKey })).toEqual([
+      '# a query not mounted when it succeeds that can hold IssueComment or any of 6 types the result names by key alone (nogql print --json lists them) asks once when it next mounts with a cached result from before it',
+    ]);
+    expect(laterMountLine({ types: ['Team', 'Todo', 'User'], fields: [], keyOnly: ['Team', 'User'] })).toEqual([
+      '# a query not mounted when it succeeds that can hold Team or Todo or User asks once when it next mounts with a cached result from before it',
+    ]);
   });
 });
 

@@ -415,7 +415,8 @@ describe('nogql CLI', () => {
     );
     const json = answer([...args, '--json'], inProcess ? await runHere(optimistic, [...args, '--json']) : runProcess(optimistic, [...args, '--json'])).json;
     const mutation = json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_updateTodoMutation2');
-    expect(mutation.laterMount).toEqual({ types: ['Team', 'Todo', 'User'], fields: ['Query.openCount'] });
+    // Team and User the result names by key alone: print counts them when there are more than a few.
+    expect(mutation.laterMount).toEqual({ types: ['Team', 'Todo', 'User'], fields: ['Query.openCount'], keyOnly: ['Team', 'User'] });
     // A field no query reads makes nothing older.
     expect(json.operations.find((operation: { name: string }) => operation.name === 'PatchOption_clearCompletedMutation').laterMount).toBeUndefined();
     expect(mutation.patch).toEqual([
