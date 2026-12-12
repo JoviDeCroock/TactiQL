@@ -70,7 +70,7 @@ The **Takes** column says which of three things a place uses:
 | `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
 | `calleesOf` | 2 | code | A conditional, an action's `run`, then `valueCallees`, then the checker's one. | `soundness/src/soundness/returnedFns.ts` |
 | `hooksCalled` | 2 | code | `valueCallees` first; a value it cannot follow runs no hook it knows of. | `soundness/src/soundness/hookBranches.ts` |
-| `calleeBodies` | 2 | code | A const of a member (`functionsRun`), a name holding a value (`valueBodies`), the symbol's declarations and reassignments, a class method's overrides, then a non-name callee (`callbacksIn`). The checker's one only for a property or parameter holding a function. | `app/src/soundness/pickedComponents.tsx` |
+| `calleeBodiesOnce` | 2 | code | (`calleeBodies` finds each call once at a time: a call that comes back to itself gets the functions found so far, and is found again until no more come.) A const of a member (`functionsRun`), a name holding a value (`valueBodies`), the symbol's declarations and reassignments, a class method's overrides, then a non-name callee (`callbacksIn`). The checker's one only for a property or parameter holding a function. | `app/src/soundness/pickedComponents.tsx` |
 | `dispatchedMethods` | 1 | code | Identity only: `functionsRun`'s one function is the declared one, so there is nothing to merge. | `soundness/src/soundness/classForms.ts` |
 | `fillsOf` | 1 | code | What a list is filled with by a helper: `valueCallees` first, each helper's puts (ef52e601: `addSecond`'s were missed). One it cannot follow is a hand-off. | `soundness/src/soundness/grouping.ts` |
 | `transparentlyWrapped` | 1 | code | A higher-order component of the project that renders what it wraps. A callee that is a value (`valueBodies`, `typeOnlyCallee`) is none. | `app/src/soundness/pickedComponents.tsx` |
@@ -403,7 +403,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `callMayThrow` | 1 | nodes | the body of the function a call runs |
 | `valueBodies` | 2 | nodes | a declaration's kind and initializer, and the body of the function a call runs |
 | `hooksCalled` | 1 | nodes | the body of the function a call runs |
-| `calleeBodies` | 4 | nodes | a const's initializer and the bodies of the functions a call runs |
+| `calleeBodiesOnce` | 4 | nodes | a const's initializer and the bodies of the functions a call runs |
 | `reassigned` | 1 | identity |  |
 | `computedBody` | 1 | nodes | a `computed()` const's initializer |
 | `opaqueCall` | 1 | identity |  |

@@ -3099,6 +3099,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('libraryQuiet.ts').diagnostics).toEqual([]);
   });
 
+  it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {
+    // Was (stack/twentyfive37): RangeError, `calleeBodies` and `functionsOf` asking each other about `given(1)` without end.
+    expect(errors('selfCallingVariable.ts')).toEqual([]);
+    const docs = documents('selfCallingVariable.ts');
+    expect(docs.selfCallingVariable_PickedQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(docs.selfCallingVariable_HandedOnlyQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(docs.selfCallingVariable_TwiceQuery).toMatch(/\btext\b/);
+    expect(docs.selfCallingVariable_EachShapeQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+  });
+
   it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
     // Was (9787e5e3, on TanStack Table and lodash in an app on GitHub's schema): an `accessorFn` in a const or written in
     // the call, and `map(todos, 'author.name')`, selected nothing and said nothing; columns made in `useMemo` or by a

@@ -1658,6 +1658,8 @@ export class ModuleAnalysis {
   private readonly reportedKeys = new Set<string>();
   /** The accesses `reportAddedMember` reported, once each. */
   private readonly reportedAdded = new Set<string>();
+  /** The calls `calleeBodies` is finding the functions of, with those found so far (a call that comes back to itself). */
+  private readonly bodiesInProgress = new Map<string, { fns: FnNode[]; again: boolean }>();
   private accessesInModule: readonly Ast.PropertyAccessExpression[] | undefined;
   /** The nodes of `insert.into` and `remove.from`: places, never data handed on (see `checkSerialized`). */
   private placeOptions = new Set<string>();
@@ -7554,7 +7556,41 @@ export class ModuleAnalysis {
     return hook ? [hook] : [];
   }
 
+  /**
+   * The project functions a call may run. A call that comes back to itself while they are found (`given = given(1)`: a
+   * value of the variable it calls is what it returns) gets the ones found so far, and is found again with them until
+   * no more come: what calling each returns joins them, so no function it may run is left out.
+   */
   private calleeBodies(call: Ast.CallExpression | Ast.NewExpression): FnNode[] {
+    const key = keyOf(call);
+    const pending = this.bodiesInProgress.get(key);
+    if (pending) {
+      pending.again = true;
+      return pending.fns;
+    }
+    const entry = { fns: [] as FnNode[], again: false };
+    this.bodiesInProgress.set(key, entry);
+    try {
+      for (let pass = 0; ; pass++) {
+        entry.again = false;
+        const found = this.calleeBodiesOnce(call);
+        const grew = found.some((fn) => !entry.fns.some((known) => same(known, fn)));
+        if (!entry.again || !grew || pass >= 8) return found;
+        entry.fns = found;
+      }
+    } finally {
+      this.bodiesInProgress.delete(key);
+    }
+  }
+
+  /** Whether a value is a call `calleeBodies` is finding the functions of: the one it is a value of (`given = given(1)`), or one around it. */
+  private callsItself(value: Ast.Node, call: Ast.CallExpression | Ast.NewExpression): boolean {
+    const node = this.skipOuter(value);
+    return (node.kind === this.kind.CallExpression || node.kind === this.kind.NewExpression) &&
+      (same(node, call) || this.bodiesInProgress.has(keyOf(node)));
+  }
+
+  private calleeBodiesOnce(call: Ast.CallExpression | Ast.NewExpression): FnNode[] {
     const k = this.kind;
     // `const run = makeHook().run; run(f)`: a const that holds what another expression names runs
     // what that may be (`functionsRun`), not the one declaration the checker names for it.
@@ -7583,6 +7619,11 @@ export class ModuleAnalysis {
       const assigned = handle.resolve() && this.reassigned(handle.resolve()!);
       if (assigned === 'unknown') return [];
       for (const value of assigned ?? []) {
+        // `given = given(1)`: what the functions it may be return, found again once they are known (`calleeBodies`).
+        if (this.callsItself(value, call)) {
+          for (const other of this.functionsOf(value)) if (!out.some((known) => same(known, other))) out.push(other);
+          continue;
+        }
         const fns = this.functionsOf(value);
         if (!fns.length && this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length) return [];
         for (const other of fns) if (!out.some((known) => same(known, other))) out.push(other);
