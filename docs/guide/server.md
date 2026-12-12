@@ -236,8 +236,8 @@ Data that depends on who is signed in comes from an api made per request from th
 visitor's session, flagged as theirs. Pages that are the same for everyone come from an
 api with the server's own credentials, never flagged. Keep the two apart:
 
-```ts fragment
-// src/api.ts
+```ts
+// src/visitor-api.ts
 import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { connect } from './graphql';
@@ -257,7 +257,11 @@ export const getApi = cache(async () => {
   });
 });
 
-// src/service-api.ts: the server's own, for pages that are the same for every visitor (no flag, no cookies()).
+// src/service-api.ts
+import { cache } from 'react';
+import { connect } from './graphql';
+
+/** The server's own, for pages that are the same for every visitor (no flag, no cookies()). */
 export const getServiceApi = cache(() =>
   connect({ url: process.env.API_URL!, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } } }),
 );

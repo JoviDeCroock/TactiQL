@@ -184,6 +184,12 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
     symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
   }
+  // Samples that read process.env (a server's): Node's types, as the repository has them.
+  const nodeTypes = [...files.values()].some((text) => text.includes('process.env'));
+  if (nodeTypes) {
+    mkdirSync(join(dir, 'node_modules', '@types'), { recursive: true });
+    symlinkSync(realpathSync(join(repo, 'node_modules', '@types', 'node')), join(dir, 'node_modules', '@types', 'node'));
+  }
   // Samples of Graphcache: the package, as the runtime has it.
   if ([...files.values()].some((text) => text.includes("from '@urql/exchange-graphcache'"))) {
     mkdirSync(join(dir, 'node_modules', '@urql'), { recursive: true });
@@ -206,7 +212,7 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
         strict: true,
         noEmit: true,
         skipLibCheck: true,
-        types: [],
+        types: nodeTypes ? ['node'] : [],
       },
       include: ['src', 'root'],
     }),
