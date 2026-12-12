@@ -34,7 +34,7 @@ import {
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 'wonka';
 // `@nogql/next` puts Next.js's request store here (see `request.ts`).
-import { currentRender, rendersInStream, type RenderScope } from '@nogql/runtime/request';
+import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
@@ -105,6 +105,18 @@ export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
    * word: on under Next.js (`@nogql/next`), off elsewhere.
    */
   stream?: boolean;
+  /**
+   * On a server: the signal of the visitor's response, or a function that gives it each time
+   * the client sends a request (an api made once at module level reads each request's). When it
+   * aborts (the visitor left, a redirect or a not-found page answered early), the queries and
+   * subscriptions this client sent under it that are still open are torn down: the request to
+   * the GraphQL server is aborted, and a query in parts reads no more of its response. A
+   * mutation runs to its end (aborting its request would not undo it). By default the
+   * framework's (`requestSignal` of `@nogql/runtime/request`; under `@nogql/next`, Next.js's
+   * request), none elsewhere. Not read in the browser. A call's own `signal` (`api.fetch(q, {
+   * signal })`) still aborts that call alone.
+   */
+  signal?: AbortSignal | (() => AbortSignal | undefined);
 };
 
 /** A result as it crosses to the browser (JSON text, as urql's `ssrExchange` sends it), and when it was fetched. */
@@ -246,6 +258,10 @@ interface Hydration {
   held: Map<number, Restored>;
   /** The queries the network answered complete since a server's first part of them reached their readers (see `awaitRest`). */
   completed: Set<number>;
+  /** On a server: `connect({ signal })` (see `sentUnder`). */
+  signal: ConnectOptions['signal'];
+  /** On a server: the signal each request still open was sent under, by key (see `sentUnder`). */
+  underSignal: Map<number, AbortSignal>;
   /** When each request of a server started, by this process's clock (see `startOf`). */
   starts: Map<string, number>;
   /** The request this client serves, on a server: what its payloads and scripts name. */
@@ -402,12 +418,14 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
           map((decided) => decided.operation),
           onPush((operation) => {
             if (hydration.withheld && operation.kind === 'query') noteWithheld(operation);
+            if (onServer()) sentUnder(hydration, client, operation);
           }),
         ),
       ),
       onPush((result) => {
         const at = now();
         const { kind, key } = result.operation;
+        if (!result.hasNext) settledUnder(hydration, client, key);
         if (kind === 'query') {
           hydration.latest.set(key, at);
           hydration.held.delete(key);
@@ -424,6 +442,47 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
   };
 };
 
+/** On a server, by signal: the requests still open that clients sent under it, by client and key (see `sentUnder`). */
+const openUnder = new WeakMap<AbortSignal, Map<Client, Map<number, Operation>>>();
+
+/**
+ * On a server, a request the client sends: it is torn down when the signal of the visitor's
+ * response it was sent under aborts (`connect({ signal })`, by default the framework's). Through
+ * the client, as a reader that leaves does: the fetch is aborted, every reader of it ends, and
+ * urql holds nothing of the key after. A mutation runs to its end.
+ */
+function sentUnder(hydration: Hydration, client: Client, operation: Operation): void {
+  if (operation.kind === 'teardown') return void settledUnder(hydration, client, operation.key);
+  if (operation.kind !== 'query' && operation.kind !== 'subscription') return;
+  const given = hydration.signal;
+  const signal = typeof given === 'function' ? given() : (given ?? requestSignal());
+  if (!signal) return;
+  const tearDown = (each: Operation) => client.reexecuteOperation(makeOperation('teardown', each, each.context));
+  if (signal.aborted) return void queueMicrotask(() => tearDown(operation));
+  let byClient = openUnder.get(signal);
+  if (!byClient) {
+    const open = (byClient = new Map());
+    openUnder.set(signal, open);
+    signal.addEventListener('abort', () => {
+      const all = [...open].flatMap(([each, keys]) => [...keys.values()].map((sent) => [each, sent] as const));
+      open.clear();
+      for (const [each, sent] of all) each.reexecuteOperation(makeOperation('teardown', sent, sent.context));
+    }, { once: true });
+  }
+  let keys = byClient.get(client);
+  if (!keys) byClient.set(client, (keys = new Map()));
+  keys.set(operation.key, operation);
+  hydration.underSignal.set(operation.key, signal);
+}
+
+/** A request sent under a signal ended (its last result, or torn down): its signal lets go of it. */
+function settledUnder(hydration: Hydration, client: Client, key: number): void {
+  const signal = hydration.underSignal.get(key);
+  if (!signal) return;
+  hydration.underSignal.delete(key);
+  openUnder.get(signal)?.get(client)?.delete(key);
+}
+
 /**
  * A urql client with the exchanges of hydration around the user's: one in front that sees
  * every query, and one before the exchange that sends (the last one of `exchanges`,
@@ -431,7 +490,7 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
  * `<Hydrate>`; restored results are handed out without a request.
  */
 export function createClient(given: ConnectOptions, tab?: string): Client {
-  const { clientComponentsAsVisitor, shared, session, stream, ...options } = given;
+  const { clientComponentsAsVisitor, shared, session, stream, signal, ...options } = given;
   if (clientComponentsAsVisitor && shared) {
     throw new Error(
       'nogql: connect({ clientComponentsAsVisitor: true, shared: true }): an api made once for every request is no visitor\'s. ' +
@@ -478,6 +537,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     serverOnly: (['fetchOptions', 'fetch', 'exchanges'] as const).filter((key) => options[key] !== undefined),
     withheld: false,
     stream,
+    signal,
+    underSignal: new Map(),
     partial: new Map(),
     waiters: new Set(),
     rests: new Set(),

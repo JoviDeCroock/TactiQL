@@ -64,3 +64,11 @@ export function afterResponse(release: () => void): boolean {
     return false;
   }
 }
+
+/**
+ * The signal of the visitor's response this render belongs to (see `@nogql/runtime/request`):
+ * undefined until it is wired to Next.js's request.
+ */
+export function requestSignal(): AbortSignal | undefined {
+  return undefined;
+}
