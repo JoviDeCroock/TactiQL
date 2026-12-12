@@ -2813,7 +2813,8 @@ export class ModuleAnalysis {
         if (!path.length) own = [...(this.objectProperties(literal) ?? [])].filter(([other]) => other !== name).map(([, value]) => value);
         path.unshift(name);
         node = literal;
-      } else if (parent.kind === k.ArrayLiteralExpression && path.length) {
+      } else if (parent.kind === k.ArrayLiteralExpression && (path.length || (!!parent.parent && this.isCallLike(parent.parent)))) {
+        // (Or an element of a list handed to a call itself: remeda's `sortBy(todos, [(todo) => todo.text, 'desc'])`.)
         path.unshift(ELEMENT);
         node = parent;
       } else if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {

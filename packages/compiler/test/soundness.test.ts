@@ -3244,6 +3244,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(['RamdaProp', 'RemedaProp'].filter((fn) => !/\btext\b/.test(docs[`libraryCurried_${fn}Query`] ?? ''))).toEqual([]);
   });
 
+  it('follows a function written in a list handed to a library call as called with the data beside it (remeda sortBy, library sweep M2)', () => {
+    // Was: the reads were selected, and each also gave TACTIQL1001 ("where todo comes from").
+    const name = 'libraryCallbackList.ts';
+    expect(errors(name)).toEqual(['15:59 TACTIQL1160']);
+    const docs = documents(name);
+    expect(docs.libraryCallbackList_PairQuery).toMatch(/\btext\b/);
+    expect(['text', 'done'].filter((field) => !new RegExp(`\\b${field}\\b`).test(docs.libraryCallbackList_TwoPairsQuery ?? ''))).toEqual([]);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';
