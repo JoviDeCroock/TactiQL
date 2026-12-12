@@ -16786,18 +16786,31 @@ export class ModuleAnalysis {
    * The types a parameter typed `unknown` (or `object`) of a function with a body is cast to inside it, other than
    * schema types (`(todo as { text: string }).text`): handed schema data, the function reads what they name of it, as a
    * parameter typed so would (see `followHanded`, `sinkInput`). A cast back to a schema type is TACTIQL1215 where it is read.
+   * With a path, of what the parameter holds there, typed so (`(box.todo as { text: string }).text`, `(pair[0] as ...)`).
    */
-  private castTypesOfParameter(fn: FnNode, index: number): Sync.Type[] {
+  private castTypesOfParameter(fn: FnNode, index: number, path: readonly string[] = []): Sync.Type[] {
     const k = this.kind;
     const parameter = fn.parameters?.[index];
     const annotation = parameter?.type;
-    if (!parameter || !fn.body || !annotation || (annotation.kind !== k.UnknownKeyword && annotation.kind !== k.ObjectKeyword)) return [];
+    if (!parameter || !fn.body || !annotation || (!path.length && annotation.kind !== k.UnknownKeyword && annotation.kind !== k.ObjectKeyword)) return [];
+    // The parameter read down `path`, by name or by a literal index.
+    const reaches = (node: Ast.Node, at: number): boolean => {
+      const inner = this.skipOuter(node);
+      if (!at) return inner.kind === k.Identifier && same(this.declarationOf(inner), parameter);
+      let name: string | undefined;
+      let object: Ast.Node | undefined;
+      if (inner.kind === k.PropertyAccessExpression) [name, object] = [(inner as Ast.PropertyAccessExpression).name.text, (inner as Ast.PropertyAccessExpression).expression];
+      else if (inner.kind === k.ElementAccessExpression) {
+        name = this.literalKey(this.skipOuter((inner as Ast.ElementAccessExpression).argumentExpression));
+        object = (inner as Ast.ElementAccessExpression).expression;
+      }
+      return name === path[at - 1] && !!object && reaches(object, at - 1);
+    };
     const out: Sync.Type[] = [];
     const visit = (node: Ast.Node) => {
       if (node.kind === k.AsExpression || node.kind === k.TypeAssertionExpression) {
-        const operand = this.skipOuter((node as Ast.AsExpression).expression);
         const type = this.withoutNullish(this.typeAt(node));
-        if (operand.kind === k.Identifier && same(this.declarationOf(operand), parameter) && !this.isLoose(type) && !this.facts.direct(type).length) out.push(type);
+        if (reaches((node as Ast.AsExpression).expression, path.length) && !this.isLoose(type) && !this.facts.direct(type).length) out.push(type);
       }
       node.forEachChild(visit);
     };
@@ -23538,7 +23551,7 @@ export class ModuleAnalysis {
       if (external) {
         // Library callees: what they call it with is what they were given.
         if (!this.isCallLike(node) || input.name !== undefined || input.nested) continue;
-        const targets = this.union([receiver, ...others.filter((other) => !this.isFunctionLiteral(other))]).targets;
+        const targets = this.rowTargets(this.union([receiver, ...others.filter((other) => !this.isFunctionLiteral(other))]));
         for (const slot of entry.slots) if (!slot.path.length) this.addSpread(targets, slot, entry, node, undefined);
         this.followHanded(node, input, fn!, entry, targets, expression);
         continue;
@@ -23599,14 +23612,14 @@ export class ModuleAnalysis {
    */
   private followThroughGeneric(node: CallLike, input: Input, fn: FnNode, entry: Entry | undefined, expression: Ast.Node, others: readonly (Ast.Node | undefined)[]): void {
     if (input.nested || input.name !== undefined || !this.isCallLike(node)) return;
-    const sources = others.filter((other): other is Ast.Node => !!other && this.carriedAt(other).length > 0);
+    const sources = others.filter((other): other is Ast.Node => !!other && (this.carriedAt(other).length > 0 || this.heldTypenames(this.typeAt(other)).length > 0));
     const resolved = this.signatureOf(node);
     const own = this.checker.isUnknownSignature(resolved) ? undefined : resolved.declaration?.resolve();
     const declaredAt = own && this.facts.parameterType(this.facts.declaredSignature(own), input.index);
     if (!sources.length || !declaredAt) return;
     const generic = (index: number) => this.unionMembers([this.withoutNullish(declaredAt)]).some((member) =>
       this.facts.callSignaturesOf(member).some((signature) => index < signature.parameters.length && this.isGenericData(this.facts.parameterType(signature, index))));
-    this.followHanded(node, input, fn, entry, this.union(sources).targets, expression, generic);
+    this.followHanded(node, input, fn, entry, this.rowTargets(this.union(sources)), expression, generic);
   }
 
   /**
@@ -23650,7 +23663,9 @@ export class ModuleAnalysis {
     const type = this.withoutNullish(this.typeAt(expression));
     if (!this.fixedDataParameters(type).length && !this.looseCalledWithData(node, input, type) && !this.rowsHandedAt(node, input).length) return;
     const others = inputs.filter((other) => other !== input && !other.spread && !this.isFunctionLiteral(this.skipOuter(other.expression))).map((other) => other.expression);
-    const targets = this.union([receiver, ...others].filter((other): other is Ast.Node => !!other && this.carriedAt(other).length > 0)).targets;
+    // (Rows that hold the data in members too, `todos.map((todo) => ({ todo }))`: see `selectHanded`.)
+    const targets = this.rowTargets(this.union([receiver, ...others].filter((other): other is Ast.Node => !!other &&
+      (this.carriedAt(other).length > 0 || this.heldTypenames(this.typeAt(other)).length > 0))));
     if (!targets.length) return;
     const found = this.callbacksIn(expression);
     const fns = [...found.fns];
@@ -23782,9 +23797,12 @@ export class ModuleAnalysis {
     const declared = this.withoutNullish(this.facts.parameterType(signature, input.index));
     for (const index of this.rowsHandedAt(node, input)) {
       const parameter = fn.parameters[index];
-      if (!parameter || parameter.dotDotDotToken || entry?.slots.some((slot) => slot.index === index) || (only && !only(index))) continue;
+      if (!parameter || parameter.dotDotDotToken || (only && !only(index))) continue;
       const handed = this.unionMembers([declared]).flatMap((member) => this.facts.callSignaturesOf(member))
         .map((callable) => this.facts.parameterType(callable, index));
+      // Rows that hold the data in members (`todos.map((todo) => ({ todo })).map(fn)`, a tuple): see `selectHanded`.
+      const holder = handed.length === 1 && this.holdsInMembers(handed[0]!);
+      if (entry?.slots.some((slot) => slot.index === index && (!holder || !slot.path.length))) continue;
       const typenames = [...new Set(handed.flatMap((type) => this.heldTypenames(type)))];
       const rows = this.compatible(targets, typenames);
       if (!rows.length) continue;
@@ -23794,6 +23812,10 @@ export class ModuleAnalysis {
       // so a member typed any that holds no data, `{ todo: Todo; extra?: any }`, says nothing).
       if (this.anyStands(own, handed[0])) {
         if (fn.body) this.anyHanded(node, parameter, expression, handed[0]!, own);
+        continue;
+      }
+      if (holder) {
+        this.selectHanded(node, rows, handed[0]!, own, fn, entry, index, [], expression, 0);
         continue;
       }
       if (this.facts.direct(this.withoutNullish(own)).length) continue;
@@ -23806,6 +23828,61 @@ export class ModuleAnalysis {
       }
       this.selectExpected(rows, own, expression, undefined, 0);
     }
+  }
+
+  /**
+   * For `followHanded`: the objects handed as rows, the data's own or, for rows that hold it in members
+   * (`todos.map((todo) => ({ todo }))`), the objects those members hold.
+   */
+  private rowTargets(value: Value): readonly Target[] {
+    return value.targets.length ? value.targets : this.boxedTargets(value, 0);
+  }
+
+  /** For `followHanded`: a row that is no schema object or list but holds one in its members (an object, a tuple). */
+  private holdsInMembers(type: Sync.Type): boolean {
+    const row = this.withoutNullish(type);
+    if (this.facts.direct(row).length || !(row.flags & this.host.backend.sync.TypeFlags.Object)) return false;
+    if (this.facts.isList(row) && !this.checker.isTupleType(row)) return false;
+    return this.heldTypenames(row).length > 0;
+  }
+
+  /**
+   * For `followHanded`: what a parameter typed `own` reads of rows that hold the data in members, walked down the row's
+   * type and the parameter's together to where the data sits (`[{ todo }].map(fn)` with `fn(box: { todo: { text: string }
+   * })` reads text; `{ todo: Todo }` is its fragment there; `{ todo: unknown }` cast inside reads what the cast names).
+   */
+  private selectHanded(node: CallLike, rows: readonly Target[], handed: Sync.Type, own: Sync.Type, fn: FnNode, entry: Entry | undefined,
+    index: number, path: readonly string[], expression: Ast.Node, depth: number): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const row = this.withoutNullish(handed);
+    const mine = this.withoutNullish(own);
+    if (depth < 4 && this.holdsInMembers(row)) {
+      for (const property of this.checker.getPropertiesOfType(row)) {
+        const at = this.facts.propertyType(row, property.name);
+        const typed = this.facts.propertyType(mine, property.name);
+        if (!at || !typed || !this.heldTypenames(at).length) continue;
+        this.selectHanded(node, rows, at, typed, fn, entry, index, [...path, property.name], expression, depth + 1);
+      }
+      return;
+    }
+    const here = this.compatible(rows, this.heldTypenames(row));
+    if (!here.length) return;
+    if (this.facts.direct(mine).length) {
+      // Typed by the schema type where the data sits: the parameter's fragment there.
+      for (const slot of entry?.slots ?? []) {
+        if (slot.index === index && slot.path.length === path.length && slot.path.every((name, at) => name === path[at])) {
+          this.addSpread(this.compatible(here, this.schema.possibleTypes(slot.on)), slot, entry!, node, undefined);
+        }
+      }
+      return;
+    }
+    if (this.isLoose(mine)) {
+      const casts = this.castTypesOfParameter(fn, index, path);
+      for (const cast of casts) this.selectExpected(here, cast, expression, undefined, 0);
+      if (!casts.length && mine.flags & TypeFlags.Unknown) this.serialized.push({ expression, targets: here });
+      return;
+    }
+    this.selectExpected(here, own, expression, undefined, 0);
   }
 
   /** For `followHanded`: TACTIQL1160 for a parameter typed any, or with any below it, of a function a call calls with schema data. */

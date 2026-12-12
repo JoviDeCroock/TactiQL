@@ -3245,6 +3245,30 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(exported(name)).toHaveLength(22);
     });
 
+  it.each([
+    // Said where it cannot be followed: reduce hands `{ todo: Todo }` its accumulator first (TACTIQL1001 in the function),
+    // renderAll fixed to the rows' type hands them on out of sight (TACTIQL1018), a call written out to `{ todo: unknown }`
+    // reads nothing (TACTIQL1096, a warning).
+    ['byReferenceRowsBox', 'text', { TACTIQL1001: 1, TACTIQL1018: 2, TACTIQL1160: 22 }, ['ProjectFixedStructural', 'ProjectFixedGeneric', 'ProjectFixedPicked',
+      'ReduceSchema', 'ProjectGenericSchema', 'ProjectFixedSchema', 'ProjectFixedSignature', 'CalledUnknown', 'CalledFindUnknown', 'ProjectFixedUnknown',
+      'ProjectFixedHandedOn']],
+    // Not followed yet, and silent: a call written out to `readonly [unknown, number]` cast inside (`(t[0] as ...)`).
+    ['byReferenceRowsTuple', 'text', { TACTIQL1160: 23 }, ['CalledUnknown', 'CalledFindUnknown']],
+    // A spread copy the compiler does not follow fetches every field of the data: nothing is missed whatever reads it.
+    ['byReferenceRowsSpread', 'body', { TACTIQL1018: 1, TACTIQL1160: 1 }, []],
+  ] as const)('follows a function of the project handed by name where rows that hold the data go: %s', (module, field, codes, unselected) => {
+    // Was: `todos.map((todo) => ({ todo })).map(key)` and the tuple `[todo, at]` selected nothing and said nothing at 140 and
+    // 139 of the 176 places (main 0a88e29a), where the call written out selects what `key` reads.
+    const name = `${module}.tsx`;
+    const counts: Record<string, number> = {};
+    for (const found of errors(name)) counts[found.split(' ')[1]!] = (counts[found.split(' ')[1]!] ?? 0) + 1;
+    expect(counts).toEqual(codes);
+    const docs = reportedDocuments(name);
+    const missing = exported(name).filter((fn) => !fn.endsWith('Any') && !new RegExp(`\\b${field}\\b`).test(docs[`${module}_${fn}Query`] ?? ''));
+    expect(missing).toEqual(unselected);
+    expect(exported(name)).toHaveLength(176);
+  });
+
   it('selects what a function another call makes says by its type it reads, where rows go (ramda and remeda prop, library sweep G)', () => {
     // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` selected no text and said nothing (then TACTIQL1055).
     const name = 'byReferenceMade.ts';
