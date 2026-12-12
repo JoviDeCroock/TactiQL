@@ -1395,9 +1395,12 @@ export function mutationAsks(
     // A feed asked for its list alone is left alone where its stableUnder names what the mutation changes: the data decides.
     // Definite where its call writes its stableUnder (none: asked as any list).
     const feed = row?.feed && !('pagedBy' in row.feed) ? feedNote(row.feed) : undefined;
+    // An object the call removes belongs in no list or link: an empty one is not asked for it (the run time's `nullPlace`).
+    const removed = new Set(call.removes ?? []);
+    const kept = row?.why.filter((why) => !(/^when it (holds|shows) no /.test(why.when ?? '') && [...removed].some((type) => why.rule === `list of ${type}` || why.rule.startsWith(`link to ${type} from `))));
     const ruled: { asked: 'yes' | 'may'; why: string }[] = row
       ? row.outcome === 'asked'
-        ? row.why.map((why) => ({
+        ? kept!.map((why) => ({
             asked: why.when || feed?.may ? 'may' as const : 'yes' as const,
             why: why.when ? `${why.rule} (${why.when})` : feed ? `${why.rule} (${feed.text})` : why.rule,
           }))
@@ -1424,8 +1427,8 @@ export function mutationAsks(
     const patched = refetch.kind === 'types' && !inserting ? [] : reaches.flatMap((reach) => patchAsks(reach, call, typenamesOf)).filter((ask) => ask.query === query.name && ask.asked !== 'no');
     if (refetch.kind === 'unknown') {
       reasons.push(...ruled.map((reason) => ({ asked: 'may' as const, why: `${reason.why}, unless refetch (\`${refetch.text}\`) says otherwise` })));
-      // A list of types asks every query that can hold one of them, whatever the result.
-      if (!ruled.length && !patched.length && query.typenames.length) {
+      // A list of types asks every query that can hold one of them, whatever the result: beside the rule's own reasons (a null place).
+      if (!patched.length && query.typenames.length) {
         reasons.push({ asked: 'may', why: `refetch is \`${refetch.text}\`, decided when the call runs: a list of types asks the queries that can hold one (this one holds ${query.typenames.join(', ')})` });
       }
     } else if (refetch.kind === 'types') {

@@ -663,6 +663,8 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
     // (see `reexecute`): its words come first (`Ticket removed`), as print names them.
     const own = rule.overlay && (rule.overlay.removed.size || rule.overlay.scoped.length || rule.overlay.inserts.length) ? rule.overlay : undefined;
     const asking = new Set<number>();
+    // What the call removes (`remove`): an empty list or a null link is not asked for it.
+    const gone = new Set(rule.overlay?.removed.keys());
     for (const view of store.views) {
       if (!hasPlaces(view.places) || !view.typenames?.some((typename) => types.has(typename))) continue;
       const shown = [...view.shown()];
@@ -675,7 +677,7 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
         const verdict = rule.verdicts.get(key);
         const found = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data, view.places) ??
           // A null link or an empty list the cache does not follow (what a feed's loaded pages show together).
-          (data == null ? undefined : nullPlace(rule.result, view.places!, view.stableUnder ? shown.map(([, each]) => each).filter((each) => each != null) : [data]));
+          (data == null ? undefined : nullPlace(rule.result, view.places!, view.stableUnder ? shown.map(([, each]) => each).filter((each) => each != null) : [data], gone));
         if (found) (words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found, stale.push(key));
       }
       if (!words) continue;
