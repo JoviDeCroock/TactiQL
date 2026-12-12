@@ -1673,6 +1673,12 @@ class OperationLink {
         const names = new Set(readsOf(set.type));
         // What queries select on an interface the object implements is selected on it too.
         if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
+        // A read with arguments (`avatar(size: 32)`), which these names leave out: no event can carry it for every query.
+        if (event) {
+          for (const owner of [set.type, ...type.getInterfaces().map((each) => each.name)]) {
+            for (const entry of this.host.readsOn?.(owner) ?? []) if (entry.includes('(')) this.unbrought.add(`${set.type}.${entry.slice(0, entry.indexOf('('))}`);
+          }
+        }
         for (const name of [...names].sort()) {
           const definition = fields[name];
           if (!definition || name.startsWith('__') || set.fields.has(name)) continue;
