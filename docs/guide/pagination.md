@@ -325,8 +325,6 @@ query feeds_todoFeedPagesQuery($status: Status, $offset: Int) {
 
 ### A list that belongs to something
 
-### A list that belongs to something
-
 Given schema data first, `startPages()` reads the list from it. The page function is
 written once and compiled twice: into the parent's selection of `author`, with the page
 parameter at its default (page one, no request of its own), and into a pages operation
