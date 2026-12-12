@@ -121,6 +121,43 @@ declare module '@tanstack/react-table' {
   export function getCoreRowModel<T>(): (table: Table<T>) => unknown;
   export function useReactTable<T>(options: { data: readonly T[]; columns: ColumnDef<T, any>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
 }
+// recharts 3.11.3, the declarations the chart fixtures use (rechartsCharts.tsx), copied from its types/
+// (util/typedDataKey.d.ts, util/types.d.ts, state/chartDataSlice.d.ts, chart/BarChart.d.ts, cartesian/Bar.d.ts,
+// cartesian/XAxis.d.ts, polar/Pie.d.ts) without the props the fixtures do not set. Not a dependency (it brings 43
+// packages and real React types this project stubs): test/rechartsTypes.test.ts holds the copy to an install of it.
+declare module 'recharts' {
+  export type TypedDataKey<DataPointType = any, DataValueType = unknown> = unknown extends DataPointType ? string | number | ((obj: DataPointType) => DataValueType) : string extends keyof DataPointType ? string | number | ((obj: DataPointType) => DataValueType) : {
+    [K in keyof DataPointType]: DataPointType[K] extends DataValueType ? K extends string | number ? K : never : never;
+  }[keyof DataPointType] | (DataPointType extends ReadonlyArray<infer E> ? (E extends DataValueType ? `${number}` : never) : never) | ((obj: DataPointType) => DataValueType);
+  export type DataKey<DataPointType, DataValueType = any> = TypedDataKey<DataPointType, DataValueType>;
+  export type ChartData<DataPointType = unknown> = ReadonlyArray<DataPointType>;
+  export interface DataProvider<DataPointType> {
+    data?: ChartData<DataPointType>;
+  }
+  export interface DataConsumer<DataPointType, DataValueType> {
+    dataKey?: DataKey<DataPointType, DataValueType>;
+  }
+  export interface CartesianChartProps<DataPointType = unknown> extends DataProvider<DataPointType> {
+    width?: number | string;
+    height?: number | string;
+    children?: unknown;
+  }
+  export const BarChart: <DataPointType = any>(props: CartesianChartProps<DataPointType>) => JSX.Element;
+  export interface BarProps<DataPointType, ValueAxisType> extends DataProvider<DataPointType> {
+    dataKey?: DataKey<DataPointType, ValueAxisType>;
+    fill?: string;
+  }
+  export const Bar: <DataPointType = any, ValueAxisType = any>(props: BarProps<DataPointType, ValueAxisType>) => JSX.Element;
+  export interface XAxisProps<DataPointType = any, DataValueType = any> extends DataConsumer<DataPointType, DataValueType> {}
+  export const XAxis: <DataPointType = any, DataValueType = any>(props: XAxisProps<DataPointType, DataValueType>) => JSX.Element;
+  export interface PieProps<DataPointType = any, DataValueType = any> extends DataProvider<DataPointType>, DataConsumer<DataPointType, DataValueType> {
+    nameKey?: DataKey<DataPointType, DataValueType>;
+  }
+  export const Pie: {
+    <DataPointType = any, DataValueType = any>(outsideProps: PieProps<DataPointType, DataValueType>): JSX.Element;
+    (outsideProps: PieProps<any, any>): JSX.Element;
+  };
+}
 // A chart whose data is typed any[], as recharts 2 types BarChart's (libraryAnyErrors.tsx).
 declare module 'any-chart' {
   export function BarChart(props: { data: any[]; dataKey: string; width?: number }): JSX.Element;

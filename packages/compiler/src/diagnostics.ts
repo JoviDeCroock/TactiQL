@@ -1055,6 +1055,22 @@ const entries = {
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{columns.map((column) => {{recipe}})}</p>;\n}",
         reads: ['Todo.text', 'Todo.done'],
       },
+      {
+        id: 'key-beside-the-data',
+        when: "A composition (lodash/fp's flow) names keys of data it gets only when it runs",
+        title: 'Hand each step the key and the data in one call',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return flow(sortBy<Todo>('text'), take(5))(todos).length;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return take(5, sortBy('text', todos)).length;",
+        setup: "import { flow, sortBy, take } from 'lodash/fp';\nexport function handler() {\n  {{recipe}}\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'curry-beside-the-data',
+        when: 'A curried function (lodash/fp) made in another module is called with the data',
+        title: 'Make the function beside the data',
+        before: "import { byText } from './sorters';\n\nexport function handler() {\n  return byText(startQuery().todos({ limit: 10 })).length;\n}",
+        after: "import { sortBy } from 'lodash/fp';\n\nexport function handler() {\n  return sortBy<Todo>('text')(startQuery().todos({ limit: 10 })).length;\n}",
+      },
     ],
   },
   TACTIQL1014: {
@@ -3914,6 +3930,16 @@ const entries = {
         setup: 'export function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text', 'Todo.done'],
       },
+      {
+        id: 'check-before-picking',
+        when: 'A pick of data that may be null is serialized',
+        title: 'Check the data first, so the pick is typed by the fields it names',
+        before: "const todo = startQuery().todo({ id: '1' });\n  return JSON.stringify(pick(todo, ['done']));",
+        after: "const todo = startQuery().todo({ id: '1' });\n  return todo && JSON.stringify(pick(todo, ['done']));",
+        setup: 'declare function pick<T extends object, K extends keyof T>(object: T, keys: K[]): Pick<T, K>;\n' +
+          'declare function pick<T>(object: T | null | undefined, keys: string[]): Partial<T>;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.done'],
+      },
     ],
   },
   TACTIQL1352: {
@@ -3944,6 +3970,17 @@ const entries = {
         before: "const todo = startQuery().todo({ id: '1' });\n  return todo && track(todo);",
         after: "const todo = startQuery().todo({ id: '1' });\n  return todo && track({ id: todo.id, text: todo.text });",
         setup: 'declare function track(event: unknown): number;\nexport function handler() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'rows-for-the-children',
+        when: "A chart's children read its data by keys their own types do not tie to it (recharts' <Bar dataKey>)",
+        title: 'Hand the chart plain rows of the fields its children read',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Chart data={todos}><Series dataKey=\"text\" /></Chart>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Chart data={todos.map((todo) => ({ text: todo.text }))}><Series dataKey=\"text\" /></Chart>;",
+        setup: 'type Key<T> = keyof T | ((row: T) => unknown);\n' +
+          'declare const Chart: <T = any>(props: { data?: readonly T[]; children?: unknown }) => JSX.Element;\n' +
+          'declare const Series: <T = any>(props: { dataKey?: Key<T> }) => JSX.Element;\nexport function Page() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
     ],

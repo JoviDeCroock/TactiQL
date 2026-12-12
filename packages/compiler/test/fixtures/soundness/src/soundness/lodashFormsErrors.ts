@@ -41,3 +41,9 @@ export function OmitStringified() {
 export function PickOfMaybeStringified() {
   return JSON.stringify(pick(startQuery().todo({ id: '1' }), ['done']));
 }
+
+// Held in a name, the help says to check it first: `todo && JSON.stringify(pick(todo, ['done']))`, a pick of the fields it names.
+export function PickOfMaybeNamed() {
+  const todo = startQuery().todo({ id: '1' });
+  return JSON.stringify(pick(todo, ['done']));
+}

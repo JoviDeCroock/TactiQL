@@ -3142,6 +3142,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       SortBy: ['text'], OrderBy: ['done'], UniqBy: ['text'], MapKey: ['text'], GetPath: ['author', 'name'], PickStringified: ['done'],
       SumBy: ['done'], MaxBy: ['text'], FilterShape: ['done'], FindPair: ['text'], KeyByKeys: ['text'], Predicates: ['done', 'text'],
       ByKey: ['done', 'text'], Paths: ['author', 'done', 'name', 'tags', 'text'], Wrapped: ['text'], Chained: ['done'], GroupedEntries: ['done', 'text'],
+      PickChecked: ['done'],
     });
     expect(errors('lodashEsForms.tsx')).toEqual([]);
     expect(fields('lodashEsForms.tsx', 'lodashEsForms')).toEqual({
@@ -3152,8 +3153,36 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // key (TACTIQL1352), and what `omit` leaves, or a `pick` of data that may be null (typed as an omit's result), handed to
     // JSON.stringify (TACTIQL1351).
     expect(errors('lodashFormsErrors.ts')).toEqual(['6:51 TACTIQL1013', '11:51 TACTIQL1055', '15:48 TACTIQL1055', '19:51 TACTIQL1055', '24:18 TACTIQL1352',
-      '28:20 TACTIQL1352', '32:24 TACTIQL1352', '38:25 TACTIQL1351', '42:25 TACTIQL1351']);
-    expect(exported('lodashFormsErrors.ts')).toHaveLength(9);
+      '28:20 TACTIQL1352', '32:24 TACTIQL1352', '38:25 TACTIQL1351', '42:25 TACTIQL1351', '48:25 TACTIQL1351']);
+    expect(exported('lodashFormsErrors.ts')).toHaveLength(10);
+    // A pick of data that may be null held in a name: the help says to check it first (as PickChecked does).
+    expect(compile('lodashFormsErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === 48)!.message)
+      .toContain('"todo" may be null, and pick() of data that may be null is typed with every field of it. Check it first, and what it gives has only the fields it names: todo && JSON.stringify(pick(todo, [\'done\'])).');
+    // What omit leaves: the fix names fields it has (not `text`).
+    expect(compile('lodashFormsErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === 38)!.message).not.toMatch(/\.text\b/);
+    // lodash/fp's curried forms: the call that makes the function names the keys, and the alias it returns passes its
+    // type parameter on to the data's (`LodashSortBy1x1<T>`). Made where the data is not (another module) or composed
+    // (`flow`, `compose`): TACTIQL1013, naming the function or the keys and the forms that hand keys and data to one call.
+    expect(errors('lodashFp.ts')).toEqual([]);
+    expect(fields('lodashFp.ts', 'lodashFp')).toEqual({
+      Curried: ['text'], BothAtOnce: ['done'], Held: ['text'], Filtered: ['done'], Mapped: ['text'],
+    });
+    expect(errors('lodashFpErrors.ts')).toEqual(['7:74 TACTIQL1001', '7:84 TACTIQL1013', '12:17 TACTIQL1013', '16:58 TACTIQL1013']);
+    const fpMessages = compile('lodashFpErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
+    expect(fpMessages[1]).toContain("the keys its steps name ('text') meet the data only when the composed function runs");
+    expect(fpMessages[1]).toContain("fp.sortBy('text', startQuery().todos({ limit: 2 })), or use lodash's own form, sortBy(startQuery().todos({ limit: 2 }), 'text')");
+    expect(fpMessages[2]).toContain('"byDone" reads on "startQuery().todos({ limit: 2 })": it is a function made in "./lodashFpSorter"');
+    expect(fpMessages[3]).toContain("fp.sortBy('done', startQuery().todos({ limit: 2 }))");
+    // recharts 3 (a copy of its declarations, held to the package by rechartsTypes.test.ts): an element's keys typed by
+    // its own `DataPointType` name fields of the data handed to it; children's keys are typed apart from the chart's
+    // data, so TACTIQL1352 names each (was TACTIQL1055, "Cannot see which components <BarChart> may render", naming none).
+    expect(errors('rechartsCharts.tsx')).toEqual([]);
+    expect(fields('rechartsCharts.tsx', 'rechartsCharts')).toEqual({ PieOfTodos: ['done', 'text'], BarOfTodos: ['tags'], Rows: ['done', 'text'] });
+    expect(errors('rechartsChartsErrors.tsx')).toEqual(['18:37 TACTIQL1001', '8:21 TACTIQL1352', '17:21 TACTIQL1352', '25:21 TACTIQL1352']);
+    const chartMessages = compile('rechartsChartsErrors.tsx').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1352').map((diagnostic) => diagnostic.message);
+    expect(chartMessages[0]).toContain('its children read it by keys their own types do not tie to it (<XAxis dataKey="text">, <Bar dataKey="done">)');
+    expect(chartMessages[0]).toContain('startQuery().todos({ limit: 5 }).map((todo) => ({ text: todo.text, done: todo.done }))');
+    expect(chartMessages[1]).toContain('(<Bar dataKey={(todo: Todo) => todo.tags.length}>)');
   });
 
   it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {

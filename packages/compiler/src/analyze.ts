@@ -24224,6 +24224,11 @@ export class ModuleAnalysis {
       const declaration = this.declarationOf(tag);
       // A parameter too (`list.map((Read) => <Read todo={todo} />)`): any component its callers pass, not the one its type names.
       if (!declaration || (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter)) return undefined;
+      // A `const` declared without a value (`declare const Bar: <T>(props: BarProps<T>) => JSX.Element`, as recharts 3 declares
+      // its components): only a declaration can be one, so it is the one component its type names, as a declared function is.
+      // (Typed any or unknown it may still be any component.)
+      if (declaration.kind === k.VariableDeclaration && !(declaration as Ast.VariableDeclaration).initializer &&
+        this.isConstName((declaration as Ast.VariableDeclaration).name) && this.facts.callSignaturesOf(this.typeAt(tag)).length > 0) return undefined;
     } else if (tag.kind !== k.PropertyAccessExpression) return undefined;
     if (this.facts.propertySymbol(this.withoutNullish(this.typeAt(tag)), 'Provider')) return undefined;
     if (!this.carriedAt(node).length && !node.attributes.properties.some((attribute) => {
@@ -26840,6 +26845,30 @@ export class ModuleAnalysis {
    * (`[]`); otherwise its schema types, read whole (TACTIQL1351), as `PartialObject<T>` is, which `pick` and `omit` of data
    * that may be null both return. Undefined for any other value.
    */
+  /**
+   * For TACTIQL1351's help: a call that gives a part of a schema type (`pick(todo, ['done'])`) whose first argument may be
+   * null, where an overload of the same function takes that argument only when it is not (lodash's
+   * `pick<T, U extends keyof T>(object: T, ...)`): checked first, the call gives the fields it names. The argument's
+   * text when it narrows (a name, or a property of one), else undefined.
+   */
+  private pickedOfNullable(value: Ast.Node): string | undefined {
+    const k = this.kind;
+    if (value.kind !== k.CallExpression) return undefined;
+    const call = value as Ast.CallExpression;
+    const first = call.arguments[0] && this.skipOuter(call.arguments[0]);
+    if (!first || !this.partOfSchemaType(this.withoutNullish(this.typeAt(call))).length) return undefined;
+    let root: Ast.Node = first;
+    while (root.kind === k.PropertyAccessExpression) root = (root as Ast.PropertyAccessExpression).expression;
+    if (root.kind !== k.Identifier && root.kind !== k.ThisKeyword) return undefined;
+    const { TypeFlags } = this.host.backend.sync;
+    const argument = this.typeAt(first);
+    const members = argument.flags & TypeFlags.Union ? (argument as Sync.UnionOrIntersectionType).getTypes() : [argument];
+    if (!members.some((member) => member.flags & (TypeFlags.Null | TypeFlags.Undefined))) return undefined;
+    const strict = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(call.expression))).some((signature) =>
+      signature.typeParameters?.length && signature.parameters.length > 0 && !!(this.facts.parameterType(signature, 0).flags & TypeFlags.TypeParameter));
+    return strict ? this.text(first) : undefined;
+  }
+
   private wholePart(value: Ast.Node): string[] | undefined {
     if (value.kind !== this.kind.CallExpression) return undefined;
     const type = this.withoutNullish(this.typeAt(value));
@@ -26896,7 +26925,10 @@ export class ModuleAnalysis {
       const name = this.shortText(expression);
       const type = this.schema.schema.getType(typenames[0]!);
       const fields = type && 'getFields' in type ? Object.values((type as { getFields(): Record<string, GraphQLField<unknown, unknown>> }).getFields()) : [];
-      const shown = fields.filter((field) => !field.args.length && !isCompositeType(getNamedType(field.type))).slice(0, 2).map((field) => field.name);
+      // Of a part of the type (`omit(todo, ['text'])`), the fields it has.
+      const part = this.withoutNullish(this.typeAt(expression));
+      const has = (field: string) => !this.partOfSchemaType(part).length || !!this.checker.getPropertyOfType(part, field);
+      const shown = fields.filter((field) => !field.args.length && !isCompositeType(getNamedType(field.type)) && has(field.name)).slice(0, 2).map((field) => field.name);
       const named = shown.length ? shown : ['id'];
       // The fields named on the data itself: in a literal that holds or copies it (`{ todo: one }`, `{ ...todo }`), there.
       const fieldsOf = (value: Ast.Node) => {
@@ -26921,6 +26953,15 @@ export class ModuleAnalysis {
         }
       }
       const holds = literal.kind === k.ObjectLiteralExpression || literal.kind === k.ArrayLiteralExpression;
+      const checked = lists ? undefined : this.pickedOfNullable(literal);
+      if (checked) {
+        this.report('error', codes.wholeRead, expression,
+          `"${name}" is ${typenames.join(' | ')} data handed whole to ${reader}, which reads every field the object has: "${checked}" may be ` +
+            `null, and ${this.calleeText(literal as Ast.CallExpression)}() of data that may be null is typed with every field of it. Check it ` +
+            `first, and what it gives has only the fields it names: ${checked} && ${reader.replace(/\(\)$/, '')}(${before}${this.shortText(literal)}).`,
+          { recipe: 'check-before-picking' });
+        return;
+      }
       this.report('error', codes.wholeRead, expression,
         `"${name}" ${holds ? 'holds' : 'is'} ${typenames.join(' | ')} data handed whole to ${reader}, which ${lists ? 'lists' : 'reads'} every field the object has. The query ` +
           'selects the fields code reads by name, and "every field" is no selection (fields with arguments, objects that refer back), so it would get ' +
@@ -27099,7 +27140,24 @@ export class ModuleAnalysis {
     const declaration = signature.declaration.resolve();
     if (!declaration) return false;
     const declared = this.facts.declaredSignature(declaration);
-    const parameters = declared.typeParameters ?? [];
+    let parameters = declared.typeParameters ?? [];
+    // lodash/fp's curried forms (`fp.sortBy<Todo>('text')(todos)`): the data goes to the function an out-of-sight call
+    // returned, typed by an alias or interface over that call's type parameter (`LodashSortBy1x1<T>`). The call that made
+    // it names the keys: in the call, or a const of this module it is held in. One made where the data is not (another
+    // module, a parameter, a composition of such calls) is refused by name (`curriedRefused`).
+    let curried: Ast.CallExpression | undefined;
+    if (!parameters.length && node.kind === k.CallExpression) {
+      const source = this.curriedSource((node as Ast.CallExpression).expression, 0);
+      const owner = declaration.parent;
+      const ownerParameters = owner && (owner.kind === k.TypeAliasDeclaration || owner.kind === k.InterfaceDeclaration)
+        ? (owner as Ast.InterfaceDeclaration).typeParameters ?? [] : [];
+      if (source?.call && ownerParameters.length && !this.composedKeys(source.call).length) {
+        parameters = ownerParameters.map((parameter) => this.checker.getTypeAtLocation(parameter).id);
+        curried = source.call;
+      } else if (source?.call || (source?.from && ownerParameters.length)) {
+        return this.curriedRefused(input, node as Ast.CallExpression, source);
+      }
+    }
     if (!parameters.length) return false;
     const call = this.isCallLike(node);
     const position = (index: number, name: string | undefined): Sync.Type[] => {
@@ -27117,6 +27175,8 @@ export class ModuleAnalysis {
     // data, and what they name or read of it is the data's, found by the walk of the data's input in the same call.
     if (!targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
     if (!targets.length || !typenames.length) return false;
+    // A curried function's own parameter may also take an object (`List<T> | object` of lodash/fp): only a list is its `T`'s.
+    if (curried && !this.facts.isList(this.withoutNullish(this.typeAt(input.expression)))) return false;
     // The type parameters a string names a field of the data through: `T`'s own, and those a type alias takes with one
     // of them (`GetFieldType<TObject, TPath>` in what `_.get` returns ties `TPath` to `TObject`).
     const tied = new Set<number>(own);
@@ -27362,6 +27422,24 @@ export class ModuleAnalysis {
         walk(spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(declared, index)], false, false, [], 0);
       });
       argumentIndex = undefined;
+      // The call that made a curried function: its arguments in terms of its own type parameters, which the alias the
+      // function is typed by passes on (`<T>(iteratees: Many<ValueIteratee<T>>): LodashSortBy1x1<T>`).
+      if (curried) {
+        const made = this.signatureOf(curried).declaration?.resolve();
+        if (made) {
+          const madeDeclared = this.facts.declaredSignature(made);
+          for (const parameter of madeDeclared.typeParameters ?? []) tied.add(parameter);
+          currentCall = curried;
+          curried.arguments.forEach((argument, index) => {
+            const spread = argument.kind === k.SpreadElement;
+            argumentIndex = index;
+            namingArgument = argument;
+            walk(spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(madeDeclared, index)], false, false, [], 0);
+          });
+          argumentIndex = undefined;
+          currentCall = node;
+        }
+      }
       // `_(todos).sortBy('text').value()`, `chain(todos).orderBy(['done'])`: a wrapper of the data whose methods are declared on
       // an interface over it (lodash's `Collection<T>`): what each method of the chain names of the interface's `T` is the
       // data's too. Up to a method that gives anything but such a wrapper (`.value()`).
@@ -27406,6 +27484,23 @@ export class ModuleAnalysis {
         namingArgument = initializer;
         if (name !== undefined && initializer) walk(initializer, position(0, name), false, false, [], 0);
       }
+      // Children that read the data by keys of their own (`<BarChart data={todos}><Bar dataKey="done" /></BarChart>`: recharts
+      // types each child with a type parameter of its own, which nothing ties to the chart's): see `childKeys`.
+      const children = this.childKeys(node as Ast.JsxOpeningLikeElement);
+      if (children.length) {
+        const keys = children.flatMap((child) => child.key !== undefined && typenames.some((typename) => this.schema.field(typename, child.key!.split('.')[0]!)) ? [child.key] : []);
+        const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : this.fieldsToShow(typenames);
+        const text = this.shortText(input.expression);
+        const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+        const tag = this.shortText((node as Ast.JsxOpeningLikeElement).tagName);
+        this.report('error', codes.libraryAny, input.expression,
+          `"${text}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, and its children read it by keys their own types ` +
+            `do not tie to it (${children.map((child) => child.text).join(', ')}), so the compiler cannot see which fields of the data they are: only the ` +
+            'fields the code names are fetched, and a field they read would be missing at run time. Hand it plain rows of the fields they read: ' +
+            `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+          { recipe: 'rows-for-the-children' });
+        return true;
+      }
     }
     const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
     for (const { value, where } of unknown) {
@@ -27419,6 +27514,144 @@ export class ModuleAnalysis {
         { recipe: 'type-key' });
     }
     for (const [name, at] of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at);
+    return true;
+  }
+
+  /**
+   * The keys the children of a library element name by types of their own (`<XAxis dataKey="text" />` in a `<BarChart>`,
+   * `dataKey?: DataKey<DataPointType>` with `XAxis`'s own `DataPointType`): a string at a key position of the child's own
+   * type parameters, or a function taking one of them. What the element holds, they read, and nothing in the types says
+   * which of its fields. Children given data of their own tie their keys to it, and are left to their own walk.
+   */
+  private childKeys(element: Ast.JsxOpeningLikeElement): { text: string; key?: string }[] {
+    const k = this.kind;
+    if (element.kind !== k.JsxOpeningElement) return [];
+    const out: { text: string; key?: string }[] = [];
+    const visit = (node: Ast.Node, depth: number): void => {
+      if (depth > 12) return;
+      if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) {
+        const child = node as Ast.JsxOpeningLikeElement;
+        const signature = this.signatureOf(child);
+        const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+        const resolved = declaration && !(declaration.resolve() as { body?: Ast.Node } | undefined)?.body ? declaration.resolve() : undefined;
+        const declared = resolved && this.facts.declaredSignature(resolved);
+        const own = new Set<number>(declared?.typeParameters ?? []);
+        const props = declared && own.size ? this.facts.parameterType(declared, 0) : undefined;
+        // (Given data of its own at a position of its type parameter, `<Bar data={rows} dataKey="x" />`: its keys are that data's.)
+        const ownData = !!props && child.attributes.properties.some((attribute) => {
+          const name = attribute.kind === k.JsxAttribute ? this.nameOfProperty((attribute as Ast.JsxAttribute).name) : undefined;
+          const initializer = attribute.kind === k.JsxAttribute ? (attribute as Ast.JsxAttribute).initializer : undefined;
+          const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
+          if (name === undefined || !value) return false;
+          const literal = this.skipOuter(value);
+          if (literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral || this.isFunctionLiteral(literal)) return false;
+          return this.genericMember([props], name).some((type) => [...own].some((parameter) => this.typeMentions(type, parameter, 0)));
+        });
+        if (props && !ownData) {
+          for (const attribute of child.attributes.properties) {
+            if (attribute.kind !== k.JsxAttribute) continue;
+            const name = this.nameOfProperty((attribute as Ast.JsxAttribute).name);
+            const initializer = (attribute as Ast.JsxAttribute).initializer;
+            const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
+            if (name === undefined || !value) continue;
+            const at = this.genericMember([props], name);
+            const literal = this.skipOuter(value);
+            const quoted = literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral;
+            const text = `<${this.shortText(child.tagName)} ${name}=${quoted ? this.shortText(value) : `{${this.shortText(value)}}`}>`;
+            if ((literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral) && at.some((type) => this.keyPosition(type, own, 0))) {
+              out.push({ text, key: (literal as Ast.StringLiteral).text });
+            } else if (this.isFunctionLiteral(literal) && at.some((type) => [...own].some((parameter) => this.typeMentions(type, parameter, 0)))) {
+              out.push({ text });
+            }
+          }
+        }
+      }
+      node.forEachChild((each) => visit(each, depth + 1));
+    };
+    for (const child of (element.parent as Ast.JsxElement).children) visit(child, 0);
+    return out;
+  }
+
+  /**
+   * What a function called with schema data was made by, when it was made by a call of code out of sight (lodash/fp's
+   * `fp.sortBy<Todo>('text')`): that call, written in place or held in a const of this module; or the name it is
+   * reached by when it was made where this module cannot see the call (imported, a parameter, a `let`). Undefined for
+   * anything else (a project function, a library function itself, a parameter: what is handed in is followed as before).
+   */
+  private curriedSource(callee: Ast.Node, depth: number): { call?: Ast.CallExpression; name?: Ast.Node; from?: string } | undefined {
+    const k = this.kind;
+    const value = this.skipOuter(callee);
+    if (depth > 4) return undefined;
+    if (value.kind === k.CallExpression) return this.isExternalCall(value as Ast.CallExpression) ? { call: value as Ast.CallExpression } : undefined;
+    if (value.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(value);
+    if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return undefined;
+    if (declaration.getSourceFile().fileName !== this.file) {
+      const specifier = this.importedFrom((value as Ast.Identifier).text);
+      return { name: value, from: specifier ? `"${specifier}"` : 'another module' };
+    }
+    const variable = declaration.kind === k.VariableDeclaration && this.isConstName((declaration as Ast.VariableDeclaration).name)
+      ? declaration as Ast.VariableDeclaration : undefined;
+    return variable?.initializer ? this.curriedSource(variable.initializer, depth + 1) : undefined;
+  }
+
+  /**
+   * The keys the steps of a composition name (`fp.flow(fp.sortBy('text'), fp.map('id'))`): string literals, or lists of
+   * them, handed to the out-of-sight calls given to a call of code out of sight. Each with the step that names it.
+   */
+  private composedKeys(call: Ast.CallExpression): { step: Ast.CallExpression; key: string }[] {
+    const k = this.kind;
+    const out: { step: Ast.CallExpression; key: string }[] = [];
+    for (const argument of call.arguments) {
+      const step = this.skipOuter(argument);
+      if (step.kind !== k.CallExpression || !this.isExternalCall(step as Ast.CallExpression)) continue;
+      for (const given of (step as Ast.CallExpression).arguments) {
+        const value = this.skipOuter(given);
+        const text = (node: Ast.Node) => {
+          const literal = this.skipOuter(node);
+          return literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral ? (literal as Ast.StringLiteral).text : undefined;
+        };
+        const texts = value.kind === k.ArrayLiteralExpression ? (value as Ast.ArrayLiteralExpression).elements.map(text) : [text(value)];
+        for (const key of texts) if (key !== undefined) out.push({ step: step as Ast.CallExpression, key });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Schema data handed to a function made by a call of code out of sight where this module cannot tie the keys that call
+   * was given to the data (`curriedSource`): made in another module or handed in, or composed (`fp.flow(...)`). TACTIQL1013,
+   * naming the function and the keys it can see, with the forms that hand the keys and the data to one call. True when
+   * it reported; false when the input is not schema data, or a composition names no key (then the data is what the
+   * declared types say: a callback, or TACTIQL1352).
+   */
+  private curriedRefused(input: Input, node: Ast.CallExpression, source: { call?: Ast.CallExpression; name?: Ast.Node; from?: string }): boolean {
+    const targets = this.resolve(input.expression).targets;
+    let item = this.withoutNullish(this.typeAt(input.expression));
+    for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
+    const typenames = this.facts.direct(item);
+    if (!targets.length || !typenames.length || input.nested?.length || input.spread) return false;
+    const data = this.shortText(input.expression);
+    const callee = this.shortText(node.expression);
+    if (source.call) {
+      const keys = this.composedKeys(source.call);
+      if (!keys.length) return false;
+      const first = keys[0]!;
+      const step = this.shortText(first.step.expression).replace(/<[^<>]*>$/, '');
+      const member = step.split('.').at(-1)!;
+      this.report('error', codes.computedKey, input.expression,
+        `Cannot tell which fields "${callee}" reads on "${data}": the keys its steps name (${keys.map((each) => `'${each.key}'`).join(', ')}) meet ` +
+          'the data only when the composed function runs, where the compiler cannot tie them to it, and only the fields the code names are fetched. ' +
+          `Hand each step the key and the data in one call, ${step}('${first.key}', ${data}), or use lodash's own form, ${member}(${data}, '${first.key}').`,
+        { recipe: 'key-beside-the-data' });
+      return true;
+    }
+    const name = this.shortText(source.name!);
+    this.report('error', codes.computedKey, input.expression,
+      `Cannot tell which fields "${name}" reads on "${data}": it is a function made in ${source.from} by a call of code out of sight, with the ` +
+        'keys that call was given there, and the compiler ties keys to the data only where the call that takes them and the data meet in one ' +
+        `module. Make the function in this module, beside the data, or call it with the data in ${source.from}.`,
+      { recipe: 'curry-beside-the-data' });
     return true;
   }
 

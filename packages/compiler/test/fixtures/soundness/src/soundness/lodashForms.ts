@@ -78,3 +78,8 @@ export function Chained() {
 export function GroupedEntries() {
   return Object.entries(groupBy(startQuery().todos({ limit: 2 }), 'done')).map(([done, todos]) => done + todos.map(({ text }) => text).join());
 }
+
+export function PickChecked() {
+  const todo = startQuery().todo({ id: '1' });
+  return todo && JSON.stringify(pick(todo, ['done']));
+}
