@@ -3147,12 +3147,14 @@ const entries = {
       'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. The same ' +
       'holds for what a function typed any returns where it is handed schema data (directly, or as what a function it is ' +
       'given returns): an import that does not resolve, a name its module does not export, a package declared without ' +
-      'types, a value annotated any. Data handed to code out of sight that takes any or unknown and whose result is not ' +
+      'types, a value annotated any. Any inside the type counts as any: a list of any (any[], [any]), Promise<any>, a type ' +
+      'argument (useState<any[]>), a narrowing to one (Array.isArray makes a readonly list of the generated module any[]). ' +
+      'Data handed to code out of sight that takes any or unknown and whose result is not ' +
       'used (JSON.stringify, a library) is another matter: TACTIQL1096.',
     recipes: [
       {
         id: 'remove-any',
-        when: 'Schema data is cast to any, or a variable that holds it is annotated any',
+        when: 'Schema data is cast to any or to a type with any in it (any[], [any], Promise<any>), or a variable that holds it is annotated so',
         title: 'Leave out the annotation or the cast',
         before: 'const todos: any = startQuery().todos({ limit: 10 });',
         after: 'const todos = startQuery().todos({ limit: 10 });',
@@ -3184,6 +3186,15 @@ const entries = {
         before: 'function describe(todo: any) {\n  return todo.text;\n}',
         after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
         setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'narrowed-any',
+        when: 'Schema data is narrowed to a type with any in it: Array.isArray on a list of the generated module (readonly), a predicate x is any[]',
+        title: 'Read the list as it is typed, without narrowing it',
+        before: 'return <ul>{Array.isArray(todos) && todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;',
+        after: 'return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;',
+        setup: 'export function Page() {\n  const todos = startQuery().todos({ limit: 10 });\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
     ],

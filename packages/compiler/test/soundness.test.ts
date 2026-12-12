@@ -2213,7 +2213,46 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it.each([
-    ['GroupAnnotated', ['todo 2']], ['GroupAnnotatedUntyped', ['todo 2']], ['MapGroupAnnotated', ['todo 2']], ['FromAnnotated', ['false', 'true']],
+    ['CastList', 'remove-any'], ['CastArrayOf', 'remove-any'], ['CastReadonly', 'remove-any'], ['CastReadonlyArray', 'remove-any'],
+    ['CastTuple', 'remove-any'], ['CastPartial', 'remove-any'], ['AngleList', 'remove-any'], ['Annotated', 'remove-any'],
+    ['Destructured', 'remove-any'], ['Parameter', 'type-parameter'], ['Returned', 'remove-any'], ['ReturnedAny', 'remove-any'],
+    ['StateOf', 'remove-any'], ['TypeArgument', 'remove-any'], ['PromiseOf', 'remove-any'], ['MapOf', 'remove-any'], ['Alias', 'remove-any'],
+    ['AliasCast', 'remove-any'], ['Member', 'remove-any'], ['Predicate', 'narrowed-any'],
+    ['PredicateObject', 'narrowed-any'], ['Asserted', 'narrowed-any'], ['IsArray', 'narrowed-any'], ['IsArrayUnknown', 'narrowed-any'],
+    ['BoxItems', 'remove-any'], ['BoxArgument', 'remove-any'], ['NestedArgument', 'remove-any'], ['TreeArgument', 'remove-any'],
+  ])('reports schema data given a type with any at or below its place, where it takes that type: %s', (name, recipe) => {
+    const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes(`function ${name}(`)) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    const own = compile('anyInsideErrors.ts').diagnostics.filter((d) => d.line > start && d.line <= end).map((d) => `${d.code}[${d.recipe}]`);
+    expect(own).toEqual([`TACTIQL1160[${recipe}]`]);
+  });
+
+  it('reports schema data read by name through an index signature of any as TACTIQL1013 alone, not TACTIQL1160 too', () => {
+    const lines = readFileSync(file('anyInsideErrors.ts'), 'utf8').split('\n');
+    const start = lines.findIndex((text) => text.includes('function IndexArgument(')) + 1;
+    const end = lines.findIndex((text, index) => index >= start && text.startsWith('}')) + 1;
+    expect(compile('anyInsideErrors.ts').diagnostics.filter((d) => d.line > start && d.line <= end).map((d) => d.code)).toEqual(['TACTIQL1013']);
+  });
+
+  it('reports schema data copied by Object.assign into an object typed any, where it is copied', () => {
+    expect(compile('anyInsideAssigned.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['6:30 TACTIQL1160[remove-any]']);
+  });
+
+  it.each(['Plain', 'Annotated', 'Destructured', 'Parameter', 'Satisfied', 'MutableList', 'ShelfMethod'])(
+    'follows schema data where its type keeps it, as the fixes of TACTIQL1160 leave it: %s', async (name) => {
+      expect(compile('anyInside.ts').diagnostics).toEqual([]);
+      expect(documents('anyInside.ts')[`anyInside_${name}Query`]).toMatch(/\btext\b/);
+      expect((await run('anyInside.ts', name)).value).toEqual(['todo 1', 'todo 2']);
+    });
+
+  it('follows schema data into useState without a type argument, as the fix of TACTIQL1160 leaves it', () => {
+    expect(compile('anyInsideState.ts').diagnostics).toEqual([]);
+    expect(documents('anyInsideState.ts').anyInsideState_StateOfQuery).toMatch(/\btext\b/);
+  });
+
+  it.each([
+    ['GroupAnnotated', ['todo 2']],['GroupAnnotatedUntyped', ['todo 2']], ['MapGroupAnnotated', ['todo 2']], ['FromAnnotated', ['false', 'true']],
   ])('follows a callback annotated with the schema type into a library call generic in it: %s', async (name, value) => {
     expect(compile('annotatedLibraryCallbacks.ts').diagnostics).toEqual([]);
     expect((await run('annotatedLibraryCallbacks.ts', name)).value).toEqual(value);
@@ -3255,6 +3294,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const docs = reportedDocuments(name);
     expect(docs.libraryCallbackList_PairQuery).toMatch(/\btext\b/);
     expect(['text', 'done'].filter((field) => !new RegExp(`\\b${field}\\b`).test(docs.libraryCallbackList_TwoPairsQuery ?? ''))).toEqual([]);
+  });
+
+  it('says a function handed by name where a call gives it schema data cannot be followed when any stands below its parameter type', () => {
+    // Was: `[todo.comments].map(bodies)` and `apply(bodies, todo.comments)` with `bodies(comments: readonly any[])` selected
+    // no body and said nothing, where `bodies(todo.comments)` written out is TACTIQL1160.
+    // `{ items: any[] }` holding the list is the same; `{ todo: Todo; extra?: any }` given only the todo says nothing.
+    expect(new Set(errors('byReferenceAnyBelow.ts'))).toEqual(new Set(['6:27 TACTIQL1160', '10:31 TACTIQL1160', '14:32 TACTIQL1160', '40:25 TACTIQL1160']));
+    expect(reportedDocuments('byReferenceAnyBelow.ts').byReferenceAnyBelow_ExtraQuery).toMatch(/\btext\b/);
   });
 
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {

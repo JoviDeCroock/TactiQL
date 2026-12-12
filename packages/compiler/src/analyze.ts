@@ -1839,6 +1839,8 @@ export class ModuleAnalysis {
     | { accesses: Ast.Node[]; bindings: Ast.BindingElement[]; stores: Ast.BinaryExpression[]; calls: CallLike[]; tags: Ast.TaggedTemplateExpression[]; flows: Ast.Node[]; casts: Ast.Node[] }
     | undefined;
   private erasures = new Map<string, string | null>();
+  /** Schema data put where `any` stands in the type of the place: reported after the other checks (see `reportAnyInside`). */
+  private anyPending: Ast.Node[] = [];
   private preparing = false;
   private bases: Map<string, string> | undefined;
   private boundNames: Map<string, string> | undefined;
@@ -23757,7 +23759,7 @@ export class ModuleAnalysis {
    * `todos.map((todo) => byText(todo))`: a parameter of a schema type gets a fragment (its slot, spread by the caller),
    * one typed by what it reads (`{ text: string }`, `Pick<Todo, 'text'>`, `<T extends { text: string }>`) selects
    * that, one typed unknown what it is cast to inside (else it is data handed whole: TACTIQL1096 when nothing reads it),
-   * and one typed any is TACTIQL1160. `only` keeps the parameters a callee of the project calls with the data alongside.
+   * and one typed any, or with any below it (`readonly any[]` handed a list), is TACTIQL1160. `only` keeps the parameters a callee of the project calls with the data alongside.
    */
   private followHanded(node: CallLike, input: Input, fn: FnNode, entry: Entry | undefined, targets: readonly Target[], expression: Ast.Node,
     only?: (index: number) => boolean): void {
@@ -23775,8 +23777,11 @@ export class ModuleAnalysis {
       const rows = this.compatible(targets, typenames);
       if (!rows.length) continue;
       const own = this.constraintOf(this.typeAt(parameter));
-      if (own.flags & TypeFlags.Any) {
-        if (fn.body) this.anyHanded(node, parameter, expression, handed[0]!);
+      // Typed any, or with any below it where the data goes (`readonly any[]` given a list, `{ items: any[] }` given an
+      // object holding it): as a call written out is (`anyStands`, the same test for both, given what the call hands it,
+      // so a member typed any that holds no data, `{ todo: Todo; extra?: any }`, says nothing).
+      if (this.anyStands(own, handed[0])) {
+        if (fn.body) this.anyHanded(node, parameter, expression, handed[0]!, own);
         continue;
       }
       if (this.facts.direct(this.withoutNullish(own)).length) continue;
@@ -23791,12 +23796,14 @@ export class ModuleAnalysis {
     }
   }
 
-  /** For `followHanded`: TACTIQL1160 for a parameter typed any of a function a library call calls with schema data. */
-  private anyHanded(node: CallLike, parameter: Ast.ParameterDeclaration, expression: Ast.Node, handed: Sync.Type): void {
+  /** For `followHanded`: TACTIQL1160 for a parameter typed any, or with any below it, of a function a call calls with schema data. */
+  private anyHanded(node: CallLike, parameter: Ast.ParameterDeclaration, expression: Ast.Node, handed: Sync.Type, own: Sync.Type): void {
     const type = this.checker.typeToString(handed);
     const name = this.foreignText(parameter.name);
     const callee = this.calleeText(node);
-    const message = `"${this.shortText(expression)}" is called by "${callee}" with schema data (${type}) as "${name}", which is typed any, so the ` +
+    const typed = own.flags & this.host.backend.sync.TypeFlags.Any ? 'which is typed any' :
+      `which is typed ${this.checker.typeToString(own)}, where any stands for it or for data inside it`;
+    const message = `"${this.shortText(expression)}" is called by "${callee}" with schema data (${type}) as "${name}", ${typed}, so the ` +
       `fields it reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
     const annotation = parameter.type;
     if (!annotation) {
@@ -28783,8 +28790,12 @@ export class ModuleAnalysis {
       if (unseen !== undefined && this.constraintOf(expected).flags & (TypeFlags.Any | TypeFlags.Unknown)) this.serializedIn(expression, 0);
       return;
     }
-    // A list of anything (`useEffect(..., [feed])`'s dependencies) reads only identities.
-    if (this.isLooseList(expected)) return;
+    // A list of anything (`useEffect(..., [feed])`'s dependencies) reads only identities; a list of `any` in sight
+    // (`const steps: readonly any[] = todo.steps`) is read untyped (TACTIQL1160).
+    if (this.isLooseList(expected)) {
+      if (unseen === undefined && this.anyStands(expected, this.typeAt(expression)) && this.carriedAt(expression).length && !this.anyQuietPlace(expression)) this.anyInside(expression);
+      return;
+    }
     if (this.carriedAt(expression).length) {
       const value = this.resolve(expression);
       if (!value.targets.length) {
@@ -29014,6 +29025,159 @@ export class ModuleAnalysis {
 
   /** Types that give no typed reads: nothing needs to be selected for them. */
   /** A list of loosely typed items (`readonly unknown[]`, a hook's dependency list): nothing in it can be read either. */
+  /**
+   * Whether `any` stands in a type at the place of what is put there, or below it through lists, tuples, type arguments
+   * and the members of an object type (`readonly any[]`, `[any]`, `Promise<any>`, `Map<string, any>`, `{ items: any[] }`;
+   * an alias is the type it names). What is read of schema data through it is read untyped (TACTIQL1160). `unknown` is not:
+   * it is read only after a narrowing or a cast, the place then.
+   *
+   * Members are the data's places only in an object type of the project: not those of a library type (Promise's `then`,
+   * an array's methods: their type arguments and elements are followed instead) or of the generated module (a scalar
+   * typed `any` is what the schema says), not a method or a member typed as a function (what it is given is another
+   * place, followed where it is called), and not an index signature (`{ [k: string]: any }` reads by name: TACTIQL1013).
+   * Given `source`, the type of what is put there, only the members it has and holds schema data in are followed (a
+   * scalar under `any` loses no field; a member the data does not have holds none of it).
+   */
+  private anyStands(type: Sync.Type, source?: Sync.Type, seen = new Set<Sync.Type>(), depth = 0): boolean {
+    const { TypeFlags, ObjectFlags, SymbolFlags, SignatureKind, IndexKind } = this.host.backend.sync;
+    if (type.flags & TypeFlags.Any) return true;
+    if (depth > 6 || seen.has(type)) return false;
+    seen.add(type);
+    if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
+      return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.anyStands(member, source, seen, depth + 1));
+    }
+    if (!(type.flags & TypeFlags.Object)) return false;
+    const flags = (type as Sync.ObjectType).objectFlags;
+    if (flags & ObjectFlags.Reference) {
+      const list = this.facts.isList(type);
+      const item = list && source ? this.checker.getIndexTypeOfType(this.withoutNullish(source), IndexKind.Number) : undefined;
+      if (this.dataArguments(type).some((argument) => this.anyStands(argument, item, seen, depth + 1))) return true;
+      if (list) return false;
+    }
+    const declarations = type.getSymbol()?.declarations ?? [];
+    if (!(flags & ObjectFlags.Mapped) && declarations.some((declaration) => isExternalPath(declaration.path) || declaration.path === this.host.generatedPath)) return false;
+    const properties = this.checker.getPropertiesOfType(type).filter((property) => !(property.flags & SymbolFlags.Method));
+    const types = this.facts.typesOfSymbols(properties);
+    return properties.some((property, index) => {
+      const at = types[index]!;
+      if (this.checker.getSignaturesOfType(this.withoutNullish(at), SignatureKind.Call).length) return false;
+      if (!source) return this.anyStands(at, undefined, seen, depth + 1);
+      const own = this.facts.propertySymbol(this.withoutNullish(source), property.name);
+      const below = own && this.facts.typesOfSymbols([own])[0];
+      return !!below && this.holdsDeep(below, 0) && this.anyStands(at, below, seen, depth + 1);
+    });
+  }
+
+  /**
+   * The type arguments of a reference that hold what is put in it: each of a list or tuple, the first of an iterable or
+   * iterator (`Iterable<T, TReturn = any, TNext = any>`: what it returns at the end and is given are no data), every
+   * one of another.
+   */
+  private dataArguments(type: Sync.Type): readonly Sync.Type[] {
+    const all = this.facts.typeArguments(type);
+    if (this.facts.isList(type)) return all;
+    const name = type.getSymbol()?.name ?? '';
+    return /^(?:Async)?(?:Iterable|Iterator|IterableIterator|Generator)$|^(?:Array|Map|Set|String|RegExpString)Iterator$/.test(name) ? all.slice(0, 1) : all;
+  }
+
+  /**
+   * A place whose type says nothing the code wrote: `satisfies` checks a type and leaves the value's own; a destructuring
+   * without annotation (`const [todo] = await Promise.all(...)`) gives its initializer a type of `any`s from its pattern.
+   */
+  private anyQuietPlace(node: Ast.Node): boolean {
+    const k = this.kind;
+    let at = node;
+    while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.AwaitExpression)) at = at.parent;
+    const parent = at.parent;
+    if (parent?.kind === k.SatisfiesExpression) return true;
+    if (parent && (parent.kind === k.VariableDeclaration || parent.kind === k.BindingElement || parent.kind === k.Parameter)) {
+      const declaration = parent as Ast.VariableDeclaration;
+      return same(declaration.initializer, at) && !declaration.type &&
+        (declaration.name.kind === k.ObjectBindingPattern || declaration.name.kind === k.ArrayBindingPattern);
+    }
+    return false;
+  }
+
+  /**
+   * For `sinkFlows`: a place typed `any` without the word `any` on a const or a cast (`checkAnyTyped` reports those): a
+   * const or cast typed by an alias of it, or a return from a function with a return type.
+   */
+  private anyByName(node: Ast.Node): boolean {
+    const k = this.kind;
+    const parent = node.parent;
+    if (!parent) return false;
+    if (parent.kind === k.VariableDeclaration) {
+      const type = (parent as Ast.VariableDeclaration).type;
+      return !!type && type.kind !== k.AnyKeyword;
+    }
+    if (parent.kind === k.AsExpression || parent.kind === k.TypeAssertionExpression) {
+      let outer = parent.parent;
+      while (outer?.kind === k.ParenthesizedExpression) outer = outer.parent;
+      // (`x as Loose as Todo` is a cast on the way to another type: TACTIQL1001.)
+      if (outer && (outer.kind === k.AsExpression || outer.kind === k.TypeAssertionExpression || outer.kind === k.SatisfiesExpression)) return false;
+      return (parent as Ast.AsExpression).type.kind !== k.AnyKeyword;
+    }
+    if (parent.kind === k.ReturnStatement || (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node))) {
+      let fn: Ast.Node | undefined = parent;
+      while (fn && fn.kind !== k.FunctionDeclaration && fn.kind !== k.FunctionExpression && fn.kind !== k.ArrowFunction &&
+        fn.kind !== k.MethodDeclaration && fn.kind !== k.GetAccessor) fn = fn.parent;
+      return !!(fn as Ast.SignatureDeclaration | undefined)?.type;
+    }
+    return false;
+  }
+
+  /**
+   * Schema data put where its type has `any` in place of it or of data inside it (TACTIQL1160): a cast, an annotation, a
+   * parameter, a return type. The fields read from it after that are not followed. Reported at the place, once.
+   */
+  private anyInside(site: Ast.Node): void {
+    this.anyPending.push(site);
+  }
+
+  /** `anyInside`'s reports, where no other error is already on the place (TACTIQL1352 for a library's `any[]`). */
+  private reportAnyInside(): void {
+    const pending = this.anyPending;
+    this.anyPending = [];
+    for (const site of pending) {
+      const start = site.getStart(this.sourceFile);
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+        ((diagnostic.start >= start && diagnostic.end <= site.end) || (diagnostic.start <= start && diagnostic.end >= site.end && diagnostic.code !== codes.typedAny)))) continue;
+      this.anyInsideNow(site);
+    }
+  }
+
+  private anyInsideNow(site: Ast.Node): void {
+    const k = this.kind;
+    let at = site;
+    while (at.parent?.kind === k.ParenthesizedExpression) at = at.parent;
+    const parent = at.parent;
+    const own = this.checker.typeToString(this.typeAt(site));
+    const place = this.checker.getContextualType(at as Ast.Expression);
+    const given = place ? this.checker.typeToString(place) : 'a type with any in it';
+    const lost = `"${this.shortText(site)}" is schema data (${own}) typed ${given} here, where any stands for it or for data inside it, ` +
+      'so the fields read from it after that cannot be followed back to the query and are not fetched.';
+    if (parent && (parent.kind === k.AsExpression || parent.kind === k.TypeAssertionExpression)) {
+      const cast = parent as Ast.AsExpression;
+      const removed = parent.kind === k.TypeAssertionExpression ? { start: cast.getStart(this.sourceFile), end: at.getStart(this.sourceFile) } : { start: at.end, end: cast.end };
+      this.report('error', codes.typedAny, cast, `${lost} Remove the cast; to name its type, use ${own}.`,
+        { recipe: 'remove-any', fix: { description: 'Remove the cast', edits: [{ file: this.file, ...removed, text: '' }] } });
+      return;
+    }
+    if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).type) {
+      const declaration = parent as Ast.VariableDeclaration;
+      this.report('error', codes.typedAny, declaration.type!, `${lost} Remove the annotation, or type it as ${own}.`,
+        { recipe: 'remove-any', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type!.end, text: '' }] } });
+      return;
+    }
+    const argument = !!parent && (parent.kind === k.CallExpression || parent.kind === k.NewExpression) &&
+      !!(parent as Ast.CallExpression).arguments?.some((each) => same(each, at));
+    // Typed so by type arguments written at the call (`useState<readonly any[]>(todo.steps)`): those are what to change.
+    const written = argument && (parent as Ast.CallExpression).typeArguments?.some((each) => this.anyStands(this.typeAt(each)));
+    this.report('error', codes.typedAny, at,
+      `${lost} ${written ? `Leave the type arguments out, or write ${own} in them` : argument ? `Type the parameter as ${own}` : `Type it as ${own}`}.`,
+      { recipe: argument && !written ? 'type-parameter' : 'remove-any' });
+  }
+
   private isLooseList(expected: Sync.Type): boolean {
     const type = this.checker.getNonNullableType(this.constraintOf(expected));
     if (!this.facts.isArray(type)) return false;
@@ -29045,6 +29209,11 @@ export class ModuleAnalysis {
     }
     // Not `getNonNullableType`: that turns a type parameter into `T & {}`.
     const type = this.constraintOf(expected);
+    // `any` below the type of the place (`Promise<any>`, `{ labels: any }`): the data there is read untyped (TACTIQL1160).
+    if (depth > 0 && unseen === undefined && type.flags & TypeFlags.Any && targets.length && !this.anyQuietPlace(site)) {
+      this.anyInside(site);
+      return;
+    }
     if (this.isLoose(type)) return;
     if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) {
       for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) this.selectExpected(targets, member, site, unseen, depth, listDepth);
@@ -29077,7 +29246,12 @@ export class ModuleAnalysis {
     // where it is written (`Map<string, { text: string }>`, `Record<string, { text: string }>`): what it holds is read.
     const { ObjectFlags } = this.host.backend.sync;
     if (type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
-      for (const argument of this.facts.typeArguments(type)) this.selectExpected(targets, argument, site, unseen, depth + 1);
+      const places = this.dataArguments(type);
+      for (const argument of this.facts.typeArguments(type)) {
+        // (`Iterable<T, any, any>`: an `any` that holds no data is no place of it.)
+        if (argument.flags & TypeFlags.Any && !places.includes(argument)) continue;
+        this.selectExpected(targets, argument, site, unseen, depth + 1);
+      }
     }
     const properties = this.checker.getPropertiesOfType(type);
     const indexes = this.checker.getIndexInfosOfType(type);
@@ -29091,6 +29265,9 @@ export class ModuleAnalysis {
         source = this.checker.getIndexTypeOfType(this.withoutNullish(source), this.host.backend.sync.IndexKind.Number);
       }
       if (source && this.facts.direct(source).length) this.serialized.push({ expression: site, targets, keyed: true });
+      // The items of a list read through index values typed `any` (`todo.steps as Partial<any>`): TACTIQL1160.
+      else if (unseen === undefined && source && this.facts.isList(this.withoutNullish(source)) && indexes.some((info) => this.anyStands(info.valueType)) &&
+        !this.anyQuietPlace(site)) this.anyInside(site);
       return;
     }
     for (const info of indexes) this.selectExpected(targets, info.valueType, site, unseen, depth + 1);
@@ -29282,6 +29459,12 @@ export class ModuleAnalysis {
         if (attributes.slice(attributes.indexOf(node.parent as Ast.JsxSpreadAttribute) + 1).some((other) => other.kind === k.JsxAttribute)) continue;
       }
       const expected = this.checker.getContextualType(node as Ast.Expression);
+      // `any` by another name where the data is put (`const v: Loose = todo`, `todo as Loose`), or a return type with
+      // `any` (`function get(): any`): TACTIQL1160. (`any` written on a const or a cast is `checkAnyTyped`'s.)
+      if (expected && expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyByName(node)) {
+        this.anyInside(node);
+        continue;
+      }
       if (!expected || this.isLoose(expected) || this.facts.carried(expected).length) continue;
       this.sink(node, expected, undefined);
     }
@@ -29436,6 +29619,122 @@ export class ModuleAnalysis {
             `followed back to the query and are not fetched. Remove the annotation, or type it as ${shown(expected)}.`,
           { recipe: 'type-parameter', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
       }
+    }
+  }
+
+  /**
+   * Schema data that a call gives back typed with `any` in it (TACTIQL1160): type arguments with `any` written at the call
+   * (`useState<readonly any[]>(todo.steps)`, `new Map<string, any>(...)`), `Object.assign` into an `any`, and a narrowing
+   * to a type with `any` in it (`Array.isArray` makes a readonly list `any[]`; `x is any[]`, `asserts x is any[]`), taken
+   * from the call's signature as the narrowing takes it.
+   */
+  private checkAnyCalls(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    // The first part of an argument that holds schema data (`todo.steps` in `[['k', todo.steps]]`), not inside a function.
+    const holding = (argument: Ast.Node): Ast.Node | undefined => {
+      if (this.carriedAt(argument).length) return argument;
+      let found: Ast.Node | undefined;
+      const visit = (node: Ast.Node) => {
+        if (found || this.isFunctionBoundary(node)) return;
+        if ((node.kind === k.Identifier || node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) && this.carriedAt(node).length) {
+          found = node;
+          return;
+        }
+        node.forEachChild(visit);
+      };
+      argument.forEachChild(visit);
+      return found;
+    };
+    const covered = (node: Ast.Node) => {
+      const start = node.getStart(this.sourceFile);
+      return this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= start && diagnostic.end <= node.end);
+    };
+    for (const each of calls) {
+      if (each.kind !== k.CallExpression && each.kind !== k.NewExpression) continue;
+      const call = each as Ast.CallExpression;
+      const args = call.arguments ?? [];
+      if (!args.length) continue;
+      const callee = this.skipOuter(call.expression);
+      if (call.typeArguments?.some((argument) => this.anyStands(this.typeAt(argument)))) {
+        // An argument holding schema data whose own type the type arguments write with any at or below where it holds it
+        // (`useState<{ todo: Todo; extra: any }>({ todo, extra: 1 })` keeps no data under any).
+        const under = args.find((argument) => !!holding(argument) && call.typeArguments!.some((written) => this.anyStands(this.typeAt(written), this.typeAt(argument))));
+        const input = under && holding(under);
+        if (!input || covered(call)) continue;
+        const written = call.typeArguments.map((argument) => this.text(argument)).join(', ');
+        this.report('error', codes.typedAny, call,
+          `"${this.shortText(input)}" is schema data (${this.checker.typeToString(this.typeAt(input))}) handed to ${this.shortText(callee)} with the type ` +
+            `argument${call.typeArguments.length > 1 ? 's' : ''} <${written}>, where any stands for it or for data inside it, so the fields read from what comes ` +
+            `back cannot be followed back to the query and are not fetched. Leave the type arguments out, or write the data's type in them.`,
+          { recipe: 'remove-any' });
+        continue;
+      }
+      if (callee.kind === k.PropertyAccessExpression && this.text(callee) === 'Object.assign' && this.typeAt(args[0]!).flags & TypeFlags.Any) {
+        const input = args.slice(1).map(holding).find(Boolean);
+        if (!input || covered(call)) continue;
+        this.report('error', codes.typedAny, args[0]!,
+          `"${this.shortText(input)}" is schema data copied by Object.assign into "${this.shortText(args[0]!)}", which is typed any, so the copy is any and the ` +
+            'fields read from it cannot be followed back to the query and are not fetched. Copy it into an object typed by the data: { ...' +
+            `${this.shortText(input)} }.`,
+          { recipe: 'remove-any' });
+        continue;
+      }
+      // A narrowing: only an argument that holds schema data or is typed unknown, which may hold it.
+      if (call.kind !== k.CallExpression || !args.some((argument) => this.carriedAt(argument).length || this.typeAt(argument).flags & (TypeFlags.Unknown | TypeFlags.Any))) continue;
+      const signature = this.signatureOf(call);
+      if (this.checker.isUnknownSignature(signature)) continue;
+      const predicate = this.checker.getTypePredicateOfSignature(signature) as { parameterIndex?: number; type?: Sync.Type } | undefined;
+      if (!predicate?.type || predicate.parameterIndex === undefined || !this.anyStands(predicate.type)) continue;
+      const argument = args[predicate.parameterIndex];
+      if (!argument || argument.kind === k.SpreadElement || !this.narrowsAfter(call, signature)) continue;
+      const declared = this.typeAt(argument);
+      const carried = this.carriedAt(argument).length > 0;
+      if (!carried && !this.resolve(argument).targets.length) continue;
+      // The narrowing keeps a member that is already of the type, and gives the predicate's type (or both) to the others.
+      const members = declared.flags & TypeFlags.Union ? (declared as Sync.UnionOrIntersectionType).getTypes() : [declared];
+      const narrowed = members.some((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined)) &&
+        (!carried || this.facts.carried(member).length > 0) && (member.flags & TypeFlags.Unknown || !this.checker.isTypeAssignableTo(member, predicate.type!)));
+      if (!narrowed || covered(call)) continue;
+      const own = this.checker.typeToString(declared);
+      this.report('error', codes.typedAny, argument,
+        `"${this.shortText(argument)}" is schema data (${carried ? own : 'typed unknown here'}) that ${this.shortText(callee)}() narrows to ` +
+          `${this.checker.typeToString(predicate.type)}, where any stands for it or for data inside it, so the fields read from it after that cannot be followed ` +
+          `back to the query and are not fetched. ${carried ? `It is ${own} already: read it as it is (test it against null where it may be missing).` : 'Keep the type it has where it comes from instead of unknown, and read it typed.'}`,
+        { recipe: 'narrowed-any' });
+    }
+  }
+
+  /**
+   * Whether a call of a type predicate narrows what comes after it: a condition (`if`, `? :`, a loop's, the left of `&&` or
+   * `||`, through `!` and parentheses), or, for `asserts`, a statement of its own. As a value (`[Array.isArray(todos)]`) it
+   * narrows nothing.
+   */
+  private narrowsAfter(call: Ast.CallExpression, signature: Sync.Signature): boolean {
+    const k = this.kind;
+    if (call.parent?.kind === k.ExpressionStatement) {
+      return !!(this.checker.getReturnTypeOfSignature(signature).flags & this.host.backend.sync.TypeFlags.Void);
+    }
+    let at: Ast.Node = call;
+    for (;;) {
+      const parent = at.parent;
+      if (!parent) return false;
+      if (parent.kind === k.ParenthesizedExpression || (parent.kind === k.PrefixUnaryExpression && (parent as Ast.PrefixUnaryExpression).operator === k.ExclamationToken)) {
+        at = parent;
+        continue;
+      }
+      if (parent.kind === k.BinaryExpression) {
+        const binary = parent as Ast.BinaryExpression;
+        const operator = binary.operatorToken.kind;
+        if (operator !== k.AmpersandAmpersandToken && operator !== k.BarBarToken) return false;
+        if (same(binary.left, at)) return true;
+        at = parent;
+        continue;
+      }
+      if (parent.kind === k.IfStatement || parent.kind === k.WhileStatement || parent.kind === k.DoStatement) return same((parent as Ast.IfStatement).expression, at);
+      if (parent.kind === k.ConditionalExpression) return same((parent as Ast.ConditionalExpression).condition, at);
+      if (parent.kind === k.ForStatement) return same((parent as Ast.ForStatement).condition, at);
+      return false;
     }
   }
 
@@ -29772,6 +30071,8 @@ export class ModuleAnalysis {
     this.sinkFlows(flows);
     this.checkErasures(casts);
     this.checkAnyTyped(casts);
+    this.reportAnyInside();
+    this.checkAnyCalls(calls);
     this.checkUntypedCalls(calls, tags);
     this.checkIndirectCalls(calls);
     this.checkWholeReads(calls);
