@@ -85,7 +85,9 @@ mutation BookDetails_renameBookMutation($id: ID!, $title: String!) {
   cache asks the urql screens' queries again, as after their own mutations. With Graphcache the TactiQL
   query is not asked either while it shows the book. `tactiql print` says when it would be: when
   the author's list of books it shows is empty. That list could be where the returned book
-  belongs, and tactiql cannot tell from the schema that a renamed book stays where it was.
+  belongs, and tactiql cannot tell from the schema that a renamed book stays where it was. A call
+  that knows says so: with Graphcache, `mutation.renameBook({ id, title }, { refetch: false })`
+  asks nothing more (with the document cache it would leave the urql screens' old titles too).
 - **Going back**: import `before/BookDetails` in `App.tsx` again. Nothing else changed.
 
 [`test/unit.test.ts`](test/unit.test.ts) is the app's CI: its tests, its `tsc` (TypeScript 5.9,
