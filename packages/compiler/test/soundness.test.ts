@@ -3304,6 +3304,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(reportedDocuments('byReferenceAnyBelow.ts').byReferenceAnyBelow_ExtraQuery).toMatch(/\btext\b/);
   });
 
+  it('follows a function a component was given and hands its rows to by name: by its name as called with the row, written in place in the component', () => {
+    // Was (stack/next41): the render prop written in place got a fragment of its own, spread from the component's, where
+    // `todos.map((todo) => props.renderItem(todo))` reads into the component's fragment.
+    expect(errors('byReferenceProp.tsx')).toEqual(['10:22 TACTIQL1160']);
+    const docs = compile('byReferenceProp.tsx').operations.map((operation) => operation.document);
+    expect(docs).toHaveLength(3);
+    for (const doc of docs) expect(doc).toMatch(/fragment byReferenceProp_Items_todos on Todo \{\s*__typename\s*tags\s*text\s*\}/);
+    expect(docs.filter((doc) => /renderItem/.test(doc))).toEqual([]);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';
