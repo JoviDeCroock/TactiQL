@@ -301,7 +301,7 @@ describe('a pages operation without shapes', () => {
 });
 
 // Once per process, on React and the document cache: development says each once.
-describe('what an event cannot write, said in development', () => {
+describe('what an event or api.accept cannot write, said in development', () => {
   it('an event that moves a link to a user it cannot bring the avatar of keeps the former value; print and development say so, with refetch', async () => {
     // The row reads the assignee's avatar, a field with arguments: no event can carry it for every query.
     const withAvatar = row.replace(
@@ -333,6 +333,27 @@ describe('what an event cannot write, said in development', () => {
       ]));
       await settled();
       expect(view.text()).toBe('First:-:-:-:-;');
+    } finally {
+      warn.mockRestore();
+      stop();
+    }
+  }, compileLimit(3));
+
+  it('api.accept of a list of objects with key fields on page one writes nothing of it, and development says so once, naming refetch', async () => {
+    const { exports } = await build('feed-writers-accept', 'react', sdl, { 'Row.tsx': row, ...feeds.root }, 'Page.tsx', { graphcache: true, keys: { Board: null, Check: null } });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { client, view, settled, stop } = await mount('react', exports, 'document cache');
+    try {
+      await until(() => expect(view.text()).toBe('First:-:-:-;'));
+      await settled();
+      const accepted = { __typename: 'Todo', id: 'a1', tags: [{ __typename: 'Tag', id: 't1', name: 'old' }] };
+      exports.connect(client).accept(accepted);
+      exports.connect(client).accept(accepted);
+      await settled();
+      expect(view.text()).toBe('First:-:-:-;');
+      expect(warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('api.accept'))).toEqual([
+        "tactiql: api.accept writes no list of objects with key fields (Todo.tags): a screen that shows it keeps its list. Pass { refetch: ['Tag'] } to ask the queries that hold one.",
+      ]);
     } finally {
       warn.mockRestore();
       stop();
