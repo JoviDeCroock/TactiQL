@@ -99,17 +99,24 @@ describe('a schema of GitHub’s size', () => {
     writeFileSync(join(root, 'schema.graphql'), schema.sdl);
   }, compileLimit(8));
 
-  it('the document and artifact of an operation at an abstract position stay within their budget', async () => {
+  it('the document and artifact of an operation at an abstract position, and the module\'s lists of types, stay within their budget', async () => {
     const compiler = await Compiler.create(config);
     try {
       const code = compiler.transform(join(root, 'src', 'shapes.ts'))!.code;
-      const artifacts = Object.fromEntries(artifactsIn(code).map(([name, text]) => [name, { artifact: text.length, document: (JSON.parse(text) as { document: string }).document.length }]));
-      // Bytes today, a ceiling: they may only go down.
+      const declared = declarationsIn(code);
+      // The artifact: its declaration, compact or not; the document: in its first object.
+      const artifacts = Object.fromEntries([...declared].filter(([name]) => name.startsWith('$nogql_')).map(([name, text]) => {
+        const object = text.slice(text.indexOf('{'));
+        return [name.slice('$nogql_'.length), { artifact: text.length, document: (JSON.parse(object.slice(0, closing(object) + 1)) as { document: string }).document.length }];
+      }));
       expect(Object.keys(artifacts).sort()).toEqual([`shapes_act_${schema.mutation}Mutation`, 'shapes_nodeTitleQuery', 'shapes_timelineQuery'].sort());
+      // Bytes today, a ceiling: they may only go down.
       const over = Object.entries(BUDGET).flatMap(([name, budget]) => {
         const measured = artifacts[name === 'mutation' ? `shapes_act_${schema.mutation}Mutation` : `shapes_${name}Query`]!;
         return (['artifact', 'document'] as const).filter((part) => measured[part] > budget[part]).map((part) => `${name} ${part}: ${measured[part]} B, budget ${budget[part]} B`);
       });
+      const lists = declared.get('$nogqlTypes')?.length ?? 0;
+      if (lists > LISTS_BUDGET) over.push(`lists: ${lists} B, budget ${LISTS_BUDGET} B`);
       expect(over).toEqual([]);
     } finally {
       compiler.close();
@@ -117,33 +124,45 @@ describe('a schema of GitHub’s size', () => {
   }, compileLimit(8));
 });
 
-/** Each artifact compiled code holds, by operation name, as its JSON text. */
-function artifactsIn(code: string): [string, string][] {
-  return [...code.matchAll(/const \$nogql_(\w+) = \{/g)].map((match) => {
-    let depth = 0;
-    let quoted = false;
-    let end = match.index + match[0].length - 1;
-    for (; end < code.length; end++) {
-      const char = code[end];
-      if (quoted) {
-        if (char === '\\') end++;
-        else if (char === '"') quoted = false;
-      } else if (char === '"') quoted = true;
-      else if (char === '{' || char === '[') depth++;
-      else if ((char === '}' || char === ']') && --depth === 0) break;
-    }
-    return [match[1]!, code.slice(match.index + match[0].length - 1, end + 1)];
-  });
+/** The end of the object, array or call that starts `text`: the index of its closing character. */
+function closing(text: string): number {
+  let depth = 0;
+  let quoted = false;
+  for (let end = 0; end < text.length; end++) {
+    const char = text[end]!;
+    if (quoted) {
+      if (char === '\\') end++;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if ('{[('.includes(char)) depth++;
+    else if ('}])'.includes(char) && --depth === 0) return end;
+  }
+  return text.length - 1;
+}
+
+/** Each declaration compiled code adds (artifacts, compact or not, and the module's lists of types), by name, as its text. */
+function declarationsIn(code: string): Map<string, string> {
+  return new Map([...code.matchAll(/const (\$nogql\w*) = /g)].map((match) => {
+    const start = match.index + match[0].length;
+    const value = code.slice(start);
+    // A compact artifact is a call: its value ends where the call's parentheses close.
+    const open = value.search(/[{[(]/);
+    return [match[1]!, code.slice(match.index, start + open + closing(value.slice(open)) + 1)] as const;
+  }));
 }
 
 /**
  * Bytes as compiled today, as ceilings. The Node position's document repeats `__typename id` for
- * each of the 300 Node types, and the artifacts list every possible type in `typenames`, `entities`,
- * `reads`, `open` and `nullable`: these budgets come down as that is written once. The union selects
- * the key of every member it can be, `... on Node { __typename id }`, once for all 40.
+ * each of the 300 Node types: this budget comes down as that is written once. The union selects
+ * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
+ * artifacts are compact: each entry once for the types that share it, the names of the types in
+ * the module's lists; the mutation's `entities` still has an entry per type.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'mutation', { artifact: number; document: number }> = {
-  nodeTitle: { artifact: 34643, document: 19618 },
-  timeline: { artifact: 5919, document: 299 },
-  mutation: { artifact: 23374, document: 615 },
+  nodeTitle: { artifact: 21127, document: 19618 },
+  timeline: { artifact: 756, document: 299 },
+  mutation: { artifact: 17110, document: 615 },
 };
+
+/** The module's lists of types (`$nogqlTypes`), which its compact artifacts point at. */
+const LISTS_BUDGET = 7274;

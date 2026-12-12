@@ -29,6 +29,7 @@ import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
+import { compactArtifact, TypeLists } from './compact.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
@@ -3462,10 +3463,25 @@ export class Compiler implements AnalysisHost {
     const verify = !!options.verify;
     let declarations = '';
     const linkedOf = new Map(analysis.operations.map((operation, index) => [operation, operations[index]!]));
+    // An artifact that names many types at its interface and union positions is written compact,
+    // with the module's lists of types (see compact.ts); the core runtime expands it.
+    const core = coreRuntimeOf(this.config.runtime);
+    const lists = new TypeLists();
+    let compacted = false;
     for (const operation of analysis.operations) {
       const linked = linkedOf.get(operation)!;
       const artifact = this.artifact(operation, linked, { strip, verify, pages: analysis.isFeed(operation) });
-      declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
+      const compact = core ? compactArtifact(artifact, lists) : undefined;
+      if (compact) {
+        compacted = true;
+        const rest = Object.fromEntries(Object.entries(artifact).filter(([name]) => !Object.hasOwn(compact, name)));
+        declarations += `const ${analysis.artifactBinding(operation)} = ${analysis.binding('$nogqlArtifact')}(${JSON.stringify(rest)}, ${JSON.stringify(compact)}, ${analysis.binding('$nogqlTypes')});`;
+      } else {
+        declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
+      }
+    }
+    if (compacted) {
+      declarations = `import { compactArtifact as ${analysis.binding('$nogqlArtifact')} } from ${JSON.stringify(core)};const ${analysis.binding('$nogqlTypes')} = ${JSON.stringify(lists.lists)};` + declarations;
     }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
