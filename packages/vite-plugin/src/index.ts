@@ -181,6 +181,8 @@ export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
      */
     configureVitest({ vitest, project, defineCacheKeyGenerator }) {
       inVitest = true;
+      // Vite can start the build (`buildStart`, which schedules the write) before Vitest calls this.
+      session.cancelSnapshot();
       defineCacheKeyGenerator?.(({ id, sourceCode }) => session.cacheKey(id, sourceCode));
       const follow = (event: ChangeEvent) => (file: string) => {
         for (const module of changed(file, event)) vitest.watcher.onFileChange(module);
