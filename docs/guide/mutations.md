@@ -523,7 +523,12 @@ updates them.
 - **A type keyed by something else** goes in the config's `keys`: `keys: { Repository:
   ['nameWithOwner'] }` (scalar fields of the type), or `null` for a type without a key,
   which Graphcache keeps inside the object that holds it and `startQuery(object)` cannot read
-  again (NOGQL1348). Selections, `graphql.cache.ts`, optimistic values, printed fixtures and
+  again (NOGQL1348). Key fields tell an object apart from every other object of its type
+  anywhere in the data, not only from those beside it: GitHub's `ReactionGroup` is one per
+  subject and `content`, so `['content']` would make the `HEART` groups of an issue and of its
+  comments one object, in Graphcache and in nogql's matching of results and optimistic values
+  (a heart the viewer gives the issue would show as theirs on each comment with hearts); it is `null`.
+  Selections, `graphql.cache.ts`, optimistic values, printed fixtures and
   `startQuery(object)` all read it, so the cache's keys and the documents agree. In a project
   with Graphcache, `nogql check` notes once the types the operations select that have no key
   and no entry in `keys`, until each has one.
