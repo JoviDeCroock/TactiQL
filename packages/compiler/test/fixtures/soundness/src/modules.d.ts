@@ -127,3 +127,18 @@ declare module 'any-chart' {
   export function track(event: unknown): void;
   export function store(key: string, value: object): void;
 }
+// A small grid library that calls its callbacks with the rows inside its own types (`info.row.original`, a row's
+// `parent`), the way table libraries do (libraryCallbackReach*.tsx).
+declare module 'row-grid' {
+  export interface Row<T> { id: string; original: T; parent?: Row<T>; getValue(key: string): unknown }
+  export interface CellInfo<T, V> { row: Row<T>; rows: Row<T>[]; getValue(): V }
+  export interface Column<T, V = unknown> {
+    key?: keyof T & string;
+    read?: (item: T) => V;
+    render?: (info: CellInfo<T, V>) => unknown;
+    compare?: (a: Row<T>, b: Row<T>) => number;
+  }
+  export interface Columns<T> { column<V = unknown>(def: Column<T, V>): Column<T, V> }
+  export function columnsOf<T>(): Columns<T>;
+  export function useGrid<T>(options: { items: readonly T[]; columns: readonly Column<T, any>[]; childrenOf?: (item: T) => readonly T[] | undefined }): { rows: Row<T>[] };
+}

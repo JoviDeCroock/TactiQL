@@ -40,7 +40,10 @@
     "tsrs": "^7.1.0-rc.1"
   },
   "devDependencies": {
+    "@tanstack/react-table": "9.3.1",
     "@types/lodash": "4.17.28",
-    "@types/lodash-es": "4.17.12"
+    "@types/lodash-es": "4.17.12",
+    "@types/react": "19.3.3",
+    "tanstack-table-v8": "npm:@tanstack/react-table@8.21.3"
   }
 }

@@ -3183,6 +3183,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(handedOn.recipe).toBe('plain-rows');
   });
 
+  it('selects what callbacks of a library read of a row they reach through its types, or says where it goes (TanStack cell, Dec 12)', () => {
+    // Was (stack/twentyeight40, on TanStack Table 8 and 9): `cell: (info) => info.row.original.text`, a row taken apart in
+    // the parameter, a comparator's rows and the rows of a list in the context selected nothing and said nothing: a read
+    // was a path from the parameter (`row.original.text`), whose first name is no field. A second table of the same
+    // columns selected nothing either: a function was read for the first call it was handed to.
+    const docs = documents('libraryCallbackReach.tsx');
+    const fields = (name: string) => new Set(docs[`libraryCallbackReach_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
+    expect(Object.fromEntries(exported('libraryCallbackReach.tsx').map((name) => [name, [...fields(name)].sort()]))).toEqual({
+      Rendered: ['text'], Destructured: ['done'], RenderedAgain: ['text'], Compared: ['text'], Inline: ['author', 'name'], Valued: ['done', 'text'],
+    });
+    // A row handed to a function without a body (TACTIQL1007, said once), the item kept and returned, and items given back
+    // to the library as rows (TACTIQL1001).
+    expect(errors('libraryCallbackReachErrors.tsx')).toEqual(['7:64 TACTIQL1007', '15:92 TACTIQL1001', '25:69 TACTIQL1001']);
+    expect(compile('libraryCallbackReachErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === 25)!.message)
+      .toContain('"todo.author?.todos" holds data of the items of "todos" that "useGrid" calls "(todo) => todo.author?.todos" with');
+  });
+
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
     // Was (88e34511): BracketGetter, ConstantKeyGetter, ObjectSpreadGetter, DestructureGetter, RestGetter,
     // AssignedPatternGetter and ShadowedUndefined compiled, `1n / divisor` hoisted past the getter (or the `valueOf` that
