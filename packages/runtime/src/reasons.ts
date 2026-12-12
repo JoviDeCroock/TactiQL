@@ -198,6 +198,11 @@ interface Tagging {
   mutating: Set<number>;
   /** Keys asked for because the cache dropped its own ask (see `dropped`), until their answer. */
   droppedAsked: Set<number>;
+  /**
+   * Keys of asks for a mutation forwarded since the latest mutation result passed, until their
+   * answer or teardown: a reader's own read the cache misses meanwhile waits on it (see `afterCache`).
+   */
+  askedForMutation: Set<number>;
   /** Keys whose latest answer from the network came from such an ask (with data). */
   droppedAnswered: Set<number>;
   /**
@@ -279,7 +284,7 @@ export function tagRequests(client: Client): void {
     next: 0, settled: [], holds: new Map(), listeners: new Set(), unattributed: [], answered: new WeakSet(), cacheAndNetwork: new WeakSet(), fetched: new Set(), restored: new Set(),
     reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
     ledger, partsEnded: new Set(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
-    droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(),
+    droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(), askedForMutation: new Set(),
     screen: undefined, owedAsks: new Map(), asking: new Map(), asks: new WeakSet(),
   };
   tagging.set(client, state);
@@ -492,18 +497,28 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
     seen?.(operation);
     const state = tagging.get(client);
     if (!state || !acts()) return;
-    if (operation.kind === 'teardown') return void state.sending.delete(operation.key);
+    if (operation.kind === 'teardown') {
+      state.askedForMutation.delete(operation.key);
+      return void state.sending.delete(operation.key);
+    }
     const own = tagOf(operation);
     if (own) state.forwarded.add(own);
     if (operation.kind !== 'query') return;
     state.sending.add(operation.key);
+    if (own?.reason === 'mutation') state.askedForMutation.add(operation.key);
     for (const listener of state.listeners) listener.forwarded?.(operation);
   };
   // What comes back answered what was forwarded (the network, or an exchange after this one that restores it).
   const answered = (result: OperationResult) => {
     const state = tagging.get(client);
-    if (!state || !acts() || result.operation.kind !== 'query' || refilled.has(result)) return;
-    if (!result.hasNext) state.sending.delete(result.operation.key);
+    if (!state || !acts()) return;
+    // What is asked from now on is asked after this result.
+    if (result.operation.kind === 'mutation') return void state.askedForMutation.clear();
+    if (result.operation.kind !== 'query' || refilled.has(result)) return;
+    if (!result.hasNext) {
+      state.sending.delete(result.operation.key);
+      state.askedForMutation.delete(result.operation.key);
+    }
     for (const listener of state.listeners) listener.answered?.(result);
   };
   // A read the document cache missed because it let go of the key for a mutation's result the
@@ -524,9 +539,20 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
     refilled.add(result);
     return result;
   };
+  // A reader's own read (`mount`) the cache missed while the key's ask for the latest mutation
+  // is on its way: that answer is the reader's too (urql hands a query's results out by key).
+  // The reader's call site committed before urql's hook subscribed and the mutation's result
+  // landed in between: urql let the read through as the ask went out (it handed the key's last
+  // result out again as stale), and Graphcache, which counts the key a miss until the answer, would
+  // send it as a second request (`mount`). Subscribed first, the read is a hit and asks nothing.
+  const waits = (operation: Operation) => {
+    if (operation.kind !== 'query' || operation.context.requestPolicy !== 'cache-first' || !acts()) return false;
+    const state = tagging.get(client);
+    return !!state?.askedForMutation.has(operation.key) && tagOf(operation)?.reason === 'mount';
+  };
   return (operations$) => {
     const shared = pipe(operations$, onPush(refill), share);
-    const forwarded = forward(pipe(shared, filter((operation) => !refills.has(operation)), onPush(forwarding)));
+    const forwarded = forward(pipe(shared, filter((operation) => !refills.has(operation) && !waits(operation)), onPush(forwarding)));
     return pipe(
       merge([forwarded, pipe(shared, filter((operation) => refills.has(operation)), map(answer))]),
       filter((result) => !acts() || refilled.has(result) || !superseded(client, result)),
