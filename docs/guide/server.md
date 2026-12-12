@@ -189,7 +189,9 @@ fragment Author_todo on Todo { author { id name } id }
   action applies what it returns to the tab's readers with `api.accept(result)`, which
   updates the objects it holds wherever they are shown (`{ refetch: ['Todo'] }` also
   refetches the queries that can contain those types; it finds objects by `id`, or by the
-  config's key fields given as `{ keyFields, keys }`). A `QueryBoundary` in a server component
+  config's key fields given as `{ keyFields, keys }`; a list of objects with key fields in the
+  result is not written, as a mutation's is not, and development says to pass
+  `{ refetch: ['Tag'] }` for it). A `QueryBoundary` in a server component
   takes a node as its `fallback`: a function cannot be passed to a client component.
 
 ```tsx

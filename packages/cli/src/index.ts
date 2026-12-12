@@ -1312,6 +1312,8 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
           ...(operation.refetch ? { refetch: operation.refetch } : {}),
           // The types of the objects its `remove` takes out of lists: a query that holds one is asked again.
           ...(operation.removes ? { removes: operation.removes } : {}),
+          // A subscription: what queries read of the objects its event holds that the event cannot bring.
+          ...(operation.unbrought ? { unbrought: operation.unbrought } : {}),
           // A mutation: per query of the project, whether it is asked again once the call succeeds (the project's cache).
           ...(operation.kind === 'mutation' ? { asks: mutationAsks(operation, (queries ??= compiler.check().operations.filter((each) => each.kind === 'query')), patchOf(operation) ?? [], compiler.afterMutation(operation, queries)) } : {}),
           ...(operation.patch ? { patch: patchOf(operation)!.map((reach) => ({ ...reach, asks: patchAsks(reach, operation, typenamesOf) })) } : {}),

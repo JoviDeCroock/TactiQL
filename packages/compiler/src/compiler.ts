@@ -127,6 +127,8 @@ export interface LinkedOperation {
   removesFromFeeds?: readonly string[] | undefined;
   /** A mutation call's `remove: { from: list }` of lists read from query data: each list, and the types it takes out of it. */
   removesFromLists?: readonly InsertTarget[] | undefined;
+  /** A subscription: what queries read of the objects its event holds that the event cannot bring (see `LinkResult.unbrought`). */
+  unbrought?: readonly string[] | undefined;
   /**
    * Its insert's list, or its remove's, is asked again whatever `refetch` says: a page reads the
    * connection's count or its edges' cursors beside the rows (TACTIQL1363). The artifact's `counted`.
@@ -4191,6 +4193,8 @@ export class Compiler implements AnalysisHost {
       ...(removedFrom?.length && removedFrom.every((each) => each.names) ? { removesFromFeeds: [...new Set(removedFrom.flatMap((each) => each.names!))].sort() } : {}),
       // Each list read from query data it removes from (`remove: { from: issue.labels({ first: 10 }) }`): `tactiql print` asks the queries that hold it.
       ...(operation.removeLists?.length ? { removesFromLists: removeTargets(operation.removeLists, this.schema.queryType ?? 'Query', counted) } : {}),
+      // A subscription: what its event cannot bring of what queries read (`tactiql print` says it, with the way out).
+      ...(result.unbrought?.length ? { unbrought: result.unbrought } : {}),
       // The lists asked again whatever refetch says: a page reads their count or cursors (TACTIQL1363).
       ...(() => {
         const asks = { ...(operation.inserts?.some((check) => counted(check)) ? { insert: true as const } : {}), ...(operation.removeLists?.some((check) => counted(check)) ? { remove: true as const } : {}) };

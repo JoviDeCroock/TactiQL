@@ -320,6 +320,12 @@ export interface LinkResult {
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }> | undefined;
   /** The document with comments on what was selected for the cache or for other queries; when anything was. */
   annotated: string | undefined;
+  /**
+   * A subscription: what queries read of the objects its event holds that the event cannot
+   * bring (`User.avatar`, a field with arguments; a list of objects with key fields; what they
+   * read on the members of an interface the event does not narrow to), sorted.
+   */
+  unbrought?: string[] | undefined;
   /** The routes of nested feeds without a key lookup that the operation selects page one of. */
   routes: DerivedRoute[];
   problems: LinkProblem[];
@@ -1363,6 +1369,11 @@ class OperationLink {
       if (nativeSet) this.optimisticValues(nativeSet);
       noted = this.forTheCache(inlineSet, this.inlineFragments);
       if (nativeSet) this.forTheCache(nativeSet, this.nativeFragments);
+      // The lists an event carries for other queries are filled as the ones it selects itself.
+      if (operation.operation === 'subscription') {
+        this.optimisticValues(inlineSet);
+        if (nativeSet) this.optimisticValues(nativeSet);
+      }
     }
     // A first page that comes with its parent is noted where it is selected (`startPages(issue, ...)`).
     noted ||= hasNote(inlineSet) || [...this.inlineFragments.values()].some((fragment) => hasNote(fragment.set));
@@ -1398,6 +1409,7 @@ class OperationLink {
           : [])),
       typenames: this.typenames(inlineSet),
       entities: operation.operation === 'query' ? undefined : this.entities(inlineSet),
+      ...(this.unbrought.size ? { unbrought: [...this.unbrought].sort() } : {}),
       annotated: noted ? print(inlineSet, inlineUsed, this.inlineFragments, true) : undefined,
       routes,
       problems: [...this.problems.values()],
@@ -1638,81 +1650,127 @@ class OperationLink {
         for (const inline of set.inline.values()) parents.set(inline, parents.get(set) ?? set);
       });
     }
-    const candidates: { set: SelectionSet; name: string; child: string | undefined }[] = [];
-    for (const set of sets) {
-      if (!keysOf(set.type).length) continue;
-      const type = schema.getType(set.type);
-      // At an interface or union, only the types the code narrowed to: the document does not
-      // depend on what every screen reads of every type a `Node` can be.
-      if (!isObjectType(type) || (parents.has(set) && !narrowed.has(set))) continue;
-      const fields = type.getFields();
-      const names = new Set(readsOf(set.type));
-      // What queries select on an interface the object implements is selected on it too.
-      if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
-      for (const name of [...names].sort()) {
-        const definition = fields[name];
-        if (!definition || definition.args.length || name.startsWith('__') || set.fields.has(name)) continue;
-        // The key fields of a type an interface can be: printed where the interface's are not.
-        if (parents.has(set) && keysOf(set.type).includes(name)) continue;
-        const named = getNamedType(definition.type);
-        if (!isCompositeType(named)) candidates.push({ set, name, child: undefined });
-        else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) candidates.push({ set, name, child: named.name });
-      }
-    }
-
-    // Each response key, in the set fields merge into (with its inline fragments and the
-    // fragments spread there), by the shape of its response as GraphQL compares them: the
-    // field, its lists and non-nulls, and which scalar or enum it ends in (`author: {}`
-    // and `author: {}!` cannot merge).
-    const shapes = new Map<SelectionSet, Map<string, Set<string>>>();
-    const shapeOf = (owner: string, name: string) => {
-      const type = schema.getType(owner);
-      const definition = isObjectType(type) || isInterfaceType(type) ? type.getFields()[name] : undefined;
-      if (!definition) return `${name}: ?`;
-      const print = (of: GraphQLOutputType): string =>
-        isNonNullType(of) ? `${print(of.ofType)}!` : isListType(of) ? `[${print(of.ofType)}]` : isCompositeType(of) ? '{}' : of.name;
-      return `${name}: ${print(definition.type)}`;
+    // A subscription's event asks nothing again: what it carries is all a screen gets of an
+    // object it moves a link to. Below the links it adds, it carries what queries read there
+    // too, at every level, and a list of objects without keys whole (see `optimisticValues`).
+    const event = this.operation.operation === 'subscription';
+    const keylessList = (type: GraphQLOutputType) => {
+      const named = getNamedType(type);
+      return isListType(getNullableType(type)) && isCompositeType(named) && !keyedTypes(named.name).length;
     };
-    const keysIn = (group: SelectionSet) => {
-      let known = shapes.get(group);
-      if (known) return known;
-      known = new Map();
-      const seen = new Set<string>();
-      const collect = (set: SelectionSet) => {
-        for (const field of set.fields.values()) {
-          if (field.name.startsWith('__')) continue;
-          let at = known!.get(field.key);
-          if (!at) known!.set(field.key, (at = new Set()));
-          at.add(shapeOf(set.type, field.name));
+    const collect = (sets: readonly SelectionSet[]) => {
+      const candidates: { set: SelectionSet; name: string; child: string | undefined }[] = [];
+      for (const set of sets) {
+        if (!keysOf(set.type).length) continue;
+        const type = schema.getType(set.type);
+        // At an interface or union, only the types the code narrowed to: the document does not
+        // depend on what every screen reads of every type a `Node` can be.
+        if (!isObjectType(type) || (parents.has(set) && !narrowed.has(set))) {
+          if (event && added.has(set) && !isObjectType(type)) this.unbrought.add(`what queries read on the members of ${set.type}`);
+          continue;
         }
-        for (const inline of set.inline.values()) collect(inline);
-        for (const spread of set.spreads.values()) {
-          const fragment = fragments.get(spread.name);
-          if (fragment && !seen.has(spread.name)) {
-            seen.add(spread.name);
-            collect(fragment.set);
+        const fields = type.getFields();
+        const names = new Set(readsOf(set.type));
+        // What queries select on an interface the object implements is selected on it too.
+        if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
+        // A read with arguments (`avatar(size: 32)`), which these names leave out: no event can carry it for every query.
+        if (event) {
+          for (const owner of [set.type, ...type.getInterfaces().map((each) => each.name)]) {
+            for (const entry of this.host.readsOn?.(owner) ?? []) if (entry.includes('(')) this.unbrought.add(`${set.type}.${entry.slice(0, entry.indexOf('('))}`);
           }
         }
+        for (const name of [...names].sort()) {
+          const definition = fields[name];
+          if (!definition || name.startsWith('__') || set.fields.has(name)) continue;
+          if (definition.args.length) {
+            if (event) this.unbrought.add(`${set.type}.${name}`);
+            continue;
+          }
+          // The key fields of a type an interface can be: printed where the interface's are not.
+          if (parents.has(set) && keysOf(set.type).includes(name)) continue;
+          const named = getNamedType(definition.type);
+          if (!isCompositeType(named)) candidates.push({ set, name, child: undefined });
+          else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) candidates.push({ set, name, child: named.name });
+          else if (event && keylessList(definition.type)) candidates.push({ set, name, child: named.name });
+          else if (event && isListType(getNullableType(definition.type))) this.unbrought.add(`${set.type}.${name}`);
+        }
+      }
+
+      // Each response key, in the set fields merge into (with its inline fragments and the
+      // fragments spread there), by the shape of its response as GraphQL compares them: the
+      // field, its lists and non-nulls, and which scalar or enum it ends in (`author: {}`
+      // and `author: {}!` cannot merge).
+      const shapes = new Map<SelectionSet, Map<string, Set<string>>>();
+      const shapeOf = (owner: string, name: string) => {
+        const type = schema.getType(owner);
+        const definition = isObjectType(type) || isInterfaceType(type) ? type.getFields()[name] : undefined;
+        if (!definition) return `${name}: ?`;
+        const print = (of: GraphQLOutputType): string =>
+          isNonNullType(of) ? `${print(of.ofType)}!` : isListType(of) ? `[${print(of.ofType)}]` : isCompositeType(of) ? '{}' : of.name;
+        return `${name}: ${print(definition.type)}`;
       };
-      collect(group);
-      shapes.set(group, known);
-      return known;
+      const keysIn = (group: SelectionSet) => {
+        let known = shapes.get(group);
+        if (known) return known;
+        known = new Map();
+        const seen = new Set<string>();
+        const collect = (set: SelectionSet) => {
+          for (const field of set.fields.values()) {
+            if (field.name.startsWith('__')) continue;
+            let at = known!.get(field.key);
+            if (!at) known!.set(field.key, (at = new Set()));
+            at.add(shapeOf(set.type, field.name));
+          }
+          for (const inline of set.inline.values()) collect(inline);
+          for (const spread of set.spreads.values()) {
+            const fragment = fragments.get(spread.name);
+            if (fragment && !seen.has(spread.name)) {
+              seen.add(spread.name);
+              collect(fragment.set);
+            }
+          }
+        };
+        collect(group);
+        shapes.set(group, known);
+        return known;
+      };
+      for (const { set, name } of candidates) {
+        const known = keysIn(parents.get(set) ?? set);
+        let at = known.get(name);
+        if (!at) known.set(name, (at = new Set()));
+        at.add(shapeOf(set.type, name));
+      }
+      const next: SelectionSet[] = [];
+      for (const { set, name, child } of candidates) {
+        if ((shapes.get(parents.get(set) ?? set)!.get(name)?.size ?? 0) > 1) continue;
+        add(set, name, child, 'for other queries');
+        const node = set.fields.get(name);
+        if (event && child !== undefined && node?.set && node.note === 'for other queries') {
+          // Followed once per type on the way down: a type below itself (`User.manager`) stops there.
+          const above = new Set([...(trail.get(set) ?? []), set.type]);
+          if (above.has(child)) continue;
+          trail.set(node.set, above);
+          added.add(node.set);
+          concrete(node.set);
+          walkSelectionSets(node.set, (each) => {
+            next.push(each);
+            for (const inline of each.inline.values()) parents.set(inline, parents.get(each) ?? each);
+          });
+        }
+      }
+      return next;
     };
-    for (const { set, name } of candidates) {
-      const known = keysIn(parents.get(set) ?? set);
-      let at = known.get(name);
-      if (!at) known.set(name, (at = new Set()));
-      at.add(shapeOf(set.type, name));
-    }
-    for (const { set, name, child } of candidates) {
-      if ((shapes.get(parents.get(set) ?? set)!.get(name)?.size ?? 0) > 1) continue;
-      add(set, name, child, 'for other queries');
-    }
+    // The sets a subscription added below a link, and the types above each on the way down.
+    const added = new Set<SelectionSet>();
+    const trail = new Map<SelectionSet, ReadonlySet<string>>();
+    for (let todo: readonly SelectionSet[] = sets; todo.length; todo = collect(todo));
     return noted;
   }
 
-  /** Fields an optimistic value writes whole whose every read in the project the result carries (see `optimisticValues`). */
+  /** Fields an optimistic value (or a subscription's event) writes whole whose every read in the project the result carries (see `optimisticValues`). */
   private readonly carriedWhole = new Set<FieldNode>();
+  /** A subscription: what queries read of the objects its event holds that the event cannot bring (see `forTheCache`). */
+  private readonly unbrought = new Set<string>();
 
   /**
    * What a field an optimistic value writes whole (`FieldNode.whole`) selects: below a list or
@@ -1723,6 +1781,11 @@ class OperationLink {
    * except a read with a variable argument (`reactors(first: $n)`), which the mutation cannot
    * repeat: a field below which such a read is left out of `carriedWhole`, and the queries that
    * show it are asked again after the mutation (see the runtime's `optimistic.ts`).
+   *
+   * A subscription's event asks nothing again, so what it carries is all a screen gets: a list of
+   * objects without arguments that the event selects is filled the same way, as if a value wrote
+   * it whole, and listed in `entities` where every read below it is carried; the runtime then
+   * writes it in place of a query's, as it does a mutation's (its `wholeList`).
    */
   private optimisticValues(root: SelectionSet): void {
     const { schema } = this.host;
@@ -1802,6 +1865,21 @@ class OperationLink {
       }
       return carried;
     };
+    const event = this.operation.operation === 'subscription';
+    /**
+     * A list of objects without key fields and without arguments that an event selects on an
+     * object with key fields: written whole, like an optimistic value's (see above). A list of
+     * objects with key fields is not: the patch writes its items by key, never the list.
+     */
+    const eventList = (owner: string, field: FieldNode) => {
+      if (!event || field.args.length || field.key !== field.name || !field.set || !keysOf(owner).length) return false;
+      const definition = fieldOf(owner, field.name);
+      if (!definition || definition.args.length || !isListType(getNullableType(definition.type))) return false;
+      const named = schema.getType(getNamedType(definition.type).name);
+      if (!named || !isCompositeType(named)) return false;
+      const items = isAbstractType(named) ? schema.getPossibleTypes(named).map((each) => each.name) : [named.name];
+      return !items.some((item) => keysOf(item).length);
+    };
     const visit = (set: SelectionSet): void => {
       for (const field of [...set.fields.values()]) {
         if (field.perSet && !field.args.length) {
@@ -1830,7 +1908,7 @@ class OperationLink {
             continue;
           }
           if (field.set && fill(field.set, new Set())) this.carriedWhole.add(field);
-        }
+        } else if (eventList(set.type, field) && fill(field.set!, new Set())) this.carriedWhole.add(field);
         if (field.set) visit(field.set);
       }
       for (const inline of set.inline.values()) visit(inline);

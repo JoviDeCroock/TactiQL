@@ -969,6 +969,14 @@ updates them.
     other screens. Graphcache keeps the old value of a field the result does not carry, so a
     mounted query that holds an object of the result and shows such a field is asked again
     (`tactiql print`: `asked again when it holds the todo: reads Todo.text`).
+  - A subscription's event asks nothing again, so what it carries is all a screen gets: on
+    each keyed object it holds, and on the object it moves a link to (`assignee`), the fields
+    any query reads there, at every level, and a list of objects without key fields whole.
+    What it cannot carry, `tactiql print` lists (`a todoChanged event cannot bring what queries
+    read of: User.avatar`): a field with arguments, a list of objects with key fields, what
+    queries read on the members of an interface it does not narrow to. A screen that shows
+    one keeps the former value; in development, an event that moves a link to an object
+    without such a field says so, naming `refetch: ['User']` for the subscription.
   - At an interface or union (`pin(id:): Node`, `Todo | ValidationError`): only of the types
     the mutation's code narrows to, and of the others their keys. A query that holds the
     object the result names, of a type the code did not narrow to, is asked again, with
@@ -1077,9 +1085,10 @@ export function Retitle({ id }: { id: string }) {
   of exactly those types. Either is for that call only: what it left out, the screen
   shows from the result's patch, which is then the author's to make enough; the next
   mutation, `refetch()`, a poll or a remount asks it as if the call had not been made.
-  A subscription's events patch and refetch nothing (an event put into a list, or taken out,
-  with [`insert` and `remove`](#a-subscriptions-events-in-a-list-insert-and-remove) asks
-  nothing either), unless its options say `refetch: ['Todo']`, which refetches on each event: the option given with
+  A subscription's events refetch nothing: each patches what is on screen with what it
+  carries (above). An event put into a list, or taken out,
+  with [`insert` and `remove`](#a-subscriptions-events-in-a-list-insert-and-remove), asks
+  nothing either, unless its options say `refetch: ['Todo']`, which refetches on each event: the option given with
   the variables that opened the stream (an event of the previous variables' stream,
   arriving before Preact cleans it up, does not use the new variables' option).
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a

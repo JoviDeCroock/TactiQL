@@ -280,6 +280,8 @@ interface Inserted {
   /** Development: whether it was shown in a list, and the field it lacked where a list it was not shown in selects one. */
   shown?: boolean;
   missing?: string;
+  /** Development: the path an empty list was looked up under where the query has no shape of its items to build the object to. */
+  unshaped?: string;
 }
 
 /**
@@ -1066,6 +1068,13 @@ const ALIAS = /^(.+)_[0-9a-f]{8}$/;
 /** In what `apply` collects for memoization: a value written whole the result did not carry, at the entity and response key that follow. */
 const UNCARRIED = Symbol('uncarried');
 
+/**
+ * Development, while `warnUnbrought` applies an event: each link `build` could not show for a
+ * field the event does not have of the object it now points at (`assignee` moved to a user whose
+ * `name` it did not bring), by the path with its members.
+ */
+let unbuilt: { path: string; typename: string; field: string }[] | undefined;
+
 /** What a value gives for a response key: the field, or for a field read with arguments (`avatar_1a2b3c4d`), the value written once for all of them. */
 function valueAt(value: Record<string, unknown>, name: string): unknown {
   // `in` first: a value may be query data, whose development guard throws on fields it does not select.
@@ -1467,7 +1476,7 @@ function apply(
       if (out === value) out = { ...value };
       out[name] = next;
     }
-    if (merged.inserts.length) out = insertInto(out, own, path, trail);
+    if (merged.inserts.length) out = insertInto(out, own, path, trail, here);
     if (merged.scoped.length) out = removeFrom(out, own, path, trail);
     if (out !== value) originals.set(out, value);
     return out;
@@ -1706,8 +1715,11 @@ function apply(
     return out;
   };
 
-  /** The lists of this object (or of the root, or of a feed's page) that inserts add to. */
-  const insertInto = (object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined): Record<string, unknown> => {
+  /**
+   * The lists of this object (or of the root, or of a feed's page) that inserts add to. `typed`
+   * is the path with its members (see `visit`), under which the query's shapes are found.
+   */
+  const insertInto = (object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined, typed = path): Record<string, unknown> => {
     let out = object;
     for (const inserted of merged.inserts) {
       let name: string | undefined;
@@ -1725,17 +1737,18 @@ function apply(
       } else continue;
       const list = out[name];
       const where = at(path, name);
+      const shaped = at(typed, name);
       let next: unknown;
-      if (Array.isArray(list)) next = add(list, where, inserted, false);
+      if (Array.isArray(list)) next = add(list, where, inserted, false, undefined, shaped);
       else if (isObject(list) && (Array.isArray(list.edges) || Array.isArray(list.nodes))) {
         // A connection: its edges and its nodes, whichever the query reads, each gain the object.
         let connection = list;
         if (Array.isArray(list.edges)) {
-          const edges = add(list.edges, at(where, 'edges'), inserted, true, list);
+          const edges = add(list.edges, at(where, 'edges'), inserted, true, list, at(shaped, 'edges'));
           if (edges !== list.edges) connection = { ...connection, edges };
         }
         if (Array.isArray(list.nodes)) {
-          const nodes = add(list.nodes, at(where, 'nodes'), inserted, false);
+          const nodes = add(list.nodes, at(where, 'nodes'), inserted, false, undefined, at(shaped, 'nodes'));
           if (nodes !== list.nodes) connection = { ...connection, nodes };
         }
         next = connection;
@@ -1747,8 +1760,12 @@ function apply(
     return out;
   };
 
-  /** The list with the inserted object at its start or end: unless it has it, or the value lacks a field its items select. */
-  const add = (list: readonly unknown[], path: string, inserted: Inserted, edges: boolean, connection?: Record<string, unknown>): readonly unknown[] => {
+  /**
+   * The list with the inserted object at its start or end: unless it has it, or the value lacks a
+   * field its items select. `path` is where the list is; `shaped` the same with its members, under
+   * which the query's shapes are (`node|Project.todos.nodes.tags`, a feed's page asked by key).
+   */
+  const add = (list: readonly unknown[], path: string, inserted: Inserted, edges: boolean, connection?: Record<string, unknown>, shaped = path): readonly unknown[] => {
     const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
     const itemOf = (item: unknown) => (edges && isObject(item) ? item.node : item);
     // Removed by a call made after the one that inserts it.
@@ -1756,10 +1773,10 @@ function apply(
     if (list.some((item) => isObject(itemOf(item)) && entityOf(itemOf(item) as Record<string, unknown>, typenames) === inserted.entity)) return list;
     const sample = list.find((item) => isObject(itemOf(item)) && (itemOf(item) as Record<string, unknown>).__typename === typename);
     // The query's shape of this type's items (a list of an interface or union has one per type), or of every item, or another item.
-    const typed = `${path}|${typename}`;
-    const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[path] ?? list.find((item) => isObject(item));
+    const typed = `${shaped}|${typename}`;
+    const form = isObject(sample) ? sample : shapes?.[typed] ?? shapes?.[shaped] ?? list.find((item) => isObject(item));
     if (!isObject(form)) {
-      inserted.missing ??= '(the query selects nothing the runtime knows of on its items)';
+      inserted.unshaped ??= shaped;
       return list;
     }
     let missing: string | undefined;
@@ -1853,14 +1870,14 @@ function apply(
     };
     // An edge's node: the sample's, what the query selects on a node of this type (a connection of an
     // interface or union has one per type), or the node of another edge only when it is of this type.
-    const node = at(path, 'node');
+    const node = at(shaped, 'node');
     const nodeTyped = `${node}|${typename}`;
     const edgeNode = isObject(sample) ? sample.node : undefined;
     const itemForm = edges
       ? isObject(edgeNode) ? edgeNode : shapes?.[nodeTyped] ?? (isObject(form.node) && (form.node.__typename === undefined || form.node.__typename === typename) ? form.node : shapes?.[node])
       : form;
-    const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : path;
-    const itemShape = edges ? shapes?.[nodeTyped] ?? shapes?.[node] : shapes?.[typed] ?? shapes?.[path];
+    const itemPath = edges ? (!isObject(edgeNode) && shapes?.[nodeTyped] ? nodeTyped : node) : !isObject(sample) && shapes?.[typed] ? typed : shaped;
+    const itemShape = edges ? shapes?.[nodeTyped] ?? shapes?.[node] : shapes?.[typed] ?? shapes?.[shaped];
     let item: Record<string, unknown> | undefined;
     if (isObject(itemForm)) item = build(inserted.value, itemForm, itemPath, typename, itemShape);
     if (item && edges) {
@@ -1874,7 +1891,7 @@ function apply(
           const given = valueAt(inserted.edgeFields, name);
           const template = form[name];
           edge[name] = isObject(given) && isObject(template)
-            ? build(given, template, at(path, name), typeof given.__typename === 'string' ? given.__typename : String(template.__typename ?? ''), shapes?.[at(path, name)])
+            ? build(given, template, at(shaped, name), typeof given.__typename === 'string' ? given.__typename : String(template.__typename ?? ''), shapes?.[at(shaped, name)])
             : given;
           if (edge[name] === undefined) {
             missing ??= name;
@@ -1896,7 +1913,7 @@ function apply(
     inserted.shown = true;
     used.push('inserted', inserted.entity, inserted.value, path);
     // What other mutations write of the object (a patch of the row the insert shows) applies to it too.
-    item = visit(item, path) as Record<string, unknown>;
+    item = visit(item, path, undefined, itemPath) as Record<string, unknown>;
     return inserted.at === 'end' ? [...list, item] : [item, ...list];
   };
 
@@ -1973,7 +1990,10 @@ function apply(
       else if (Object.hasOwn(entity.keys, name)) out[name] = entity.keys[name];
       else {
         const found = writtenAt(fields, name);
-        if (!found) return undefined;
+        if (!found) {
+          unbuilt?.push({ path: typed, typename: entity.typename, field: ALIAS.exec(name)?.[1] ?? name });
+          return undefined;
+        }
         const field = found.field;
         used.push(target, name, field);
         if (field instanceof Whole) {
@@ -3815,6 +3835,7 @@ export function event(client: Client, artifact: OperationArtifact, data: unknown
     const store = storeOf(client);
     const overlay = overlayFor(store, artifact, { refetch: refetch ?? false });
     confirm(store, overlay, artifact, undefined, data, false);
+    if (process.env.NODE_ENV !== 'production' && artifact.kind === 'subscription' && !refetch?.length) warnUnbrought(store, overlay, artifact);
     // The root field's value: what `insert` puts in a list and `remove` takes out.
     const root = isObject(data) ? Object.values(data)[0] : undefined;
     if (lists?.insert) eventInsert(store, artifact, root, data, lists);
@@ -4317,6 +4338,37 @@ function recheck(store: Store, overlay: Overlay, shown: ReadonlyMap<number, unkn
   }, 0);
 }
 
+/** The subscriptions and paths `warnUnbrought` has warned of: once each. */
+const warnedUnbrought = new Set<string>();
+
+/**
+ * Development: where an event moves a link on screen to an object it does not bring a field of
+ * that the mounted query reads there (`tactiql print` lists what an event cannot bring), the screen
+ * keeps the former object, and nothing asks: said once per subscription and path, with the way out.
+ */
+function warnUnbrought(store: Store, overlay: Overlay, artifact: OperationArtifact): void {
+  const name = artifact.name;
+  const found: NonNullable<typeof unbuilt> = [];
+  // The event's own key fields: the store learns them once its overlays are next rebuilt.
+  const typenames = new Map(store.typenames);
+  for (const [typename, entity] of Object.entries(artifact.entities ?? {})) if (!typenames.has(typename) && entity.keys.length) typenames.set(typename, entity.keys);
+  unbuilt = found;
+  try {
+    for (const view of store.views) for (const [key, data] of view.shown()) apply(data, merge([overlay]), typenames, shapesOf(store, key), [], key, store.variables.get(key));
+  } finally {
+    unbuilt = undefined;
+  }
+  for (const { path, typename, field } of found) {
+    const id = `${name} ${path}`;
+    if (warnedUnbrought.has(id)) continue;
+    warnedUnbrought.add(id);
+    console.warn(
+      `tactiql: an event of ${name} moves ${path} to a ${typename} without its ${field}, which a mounted query reads there: the screen keeps ` +
+        `the former value, and an event asks nothing again. Give the subscription refetch: ['${typename}'] to ask the queries that hold a ${typename} on each event.`,
+    );
+  }
+}
+
 function warnUnmatched(store: Store, overlay: Overlay): void {
   // A condition's arm that is nothing (`c ? { ... } : null`) and an empty list name no object on purpose.
   if (asArray(overlay.literal).some(isObject) && !overlay.own.size) {
@@ -4358,7 +4410,10 @@ function warnUnmatched(store: Store, overlay: Overlay): void {
       inserted.missing
         ? `tactiql: the object ${overlay.name} inserts is shown in no list: the list's items select "${inserted.missing}", which ` +
             'insert.value does not have. Write every field the list\'s items read (a nested object may be query data, like the viewer).'
-        : `tactiql: insert in ${overlay.name} found its list in nothing on screen: the list is shown by no mounted query.`,
+        : inserted.unshaped !== undefined
+          ? `tactiql: the object ${overlay.name} inserts is shown in no list: the list is empty and the query has no shape of its items ` +
+              `under "${inserted.unshaped}" to build the object to. This is a bug in tactiql: please report it with the query.`
+          : `tactiql: insert in ${overlay.name} found its list in nothing on screen: the list is shown by no mounted query.`,
     );
   }
 }
