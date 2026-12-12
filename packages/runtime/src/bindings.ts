@@ -55,7 +55,7 @@ import {
 } from './client.ts';
 import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, restComing, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
 import { followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
@@ -1333,12 +1333,16 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // the network, in the browser (see parts.ts): a refetch, a poll, a re-ask after a mutation,
     // new arguments with `keepPrevious` and a server's render show what they bring once complete.
     const inParts = result.operation?.key === key && !!result.hasNext;
-    // A first part a server sent (`stream: true`) is one too, though the client's cache hands it out.
-    const firstPart = inParts && parts && (result.operation!.context.meta?.cacheOutcome !== 'hit' || isRestoredPart(result)) && (!had || !!had.open) && !(keep && !had && (site.good ?? site.shown));
+    // A first part a server sent (`stream: true`) is one too, though the client's cache hands it out:
+    // also to a reader that left and came back, or whose variables came back, while its rest is on
+    // its way (the cache's read of it until the rest comes, `restComing`). It shows what it showed.
+    const restHeld = inParts && restComing(client, key);
+    const firstPart = inParts && parts && (result.operation!.context.meta?.cacheOutcome !== 'hit' || isRestoredPart(result) || restHeld) && (!had || !!had.open) && !(keep && !had && (site.good ?? site.shown));
     // Graphcache reads a response in parts that ended without a part as `partial` (the part's
     // fields missing): all of it that comes, an answer (its <Later> says the part did not arrive).
     const ended = !!parts && cachePartial(result) && result.operation?.key === key && partsEnded(client, key);
-    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result) || ended) && (!inParts || firstPart);
+    // Graphcache reads a first part whose rest is on its way as `partial` (the part's fields missing).
+    const answered = result.operation?.key === key && (result.data != null || !!result.error) && (partial || !cachePartial(result) || ended || (firstPart && restHeld)) && (!inParts || firstPart);
     if (!answered && had) {
       // Rendered again before the hook caught up (it does once the render commits): the
       // result this call site already received. `awaitResult` hands a result over once,

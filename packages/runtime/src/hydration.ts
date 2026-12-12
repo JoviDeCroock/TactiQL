@@ -37,7 +37,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 import { currentRender, rendersInStream, type RenderScope } from '@nogql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { letGo } from './ledger.ts';
-import { isPartError, listen, markPartError, markRestComing, markRestoredPart, mayComeInParts, tellPayload, withAfterCache } from './reasons.ts';
+import { isPartError, listen, markPartError, markRestComing, markRestoredPart, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -333,6 +333,20 @@ function resultOf(operation: Operation, sent: SentResult, outcome: 'hit' | 'miss
   };
 }
 
+/**
+ * A reader that left and came back (or whose variables came back) while the rest of a first part a
+ * server sent is on its way: the first part its readers held, as a cache that lacks the part asks
+ * for it (Graphcache). The rest follows to this ask (see `awaitRest`). What asks on purpose (a
+ * refetch, a poll, a mutation's re-ask: `network-only`, or a reason other than a mount) goes to the
+ * network, and the rest that comes after its answer is older.
+ */
+function stillComing(hydration: Hydration, operation: Operation): Restored | undefined {
+  const delivered = hydration.delivered.get(operation.key);
+  if (!hydration.partial.has(operation.key) || delivered?.result.state !== 'open' || operation.context.requestPolicy === 'network-only') return undefined;
+  const reason = tagOf(operation)?.reason;
+  return reason === 'mount' || reason === 'arguments' ? delivered : undefined;
+}
+
 /** First of a client's exchanges: what runs, including what a cache answers. */
 const tracking = (hydration: Hydration): Exchange => ({ forward }) => (operations$) =>
   forward(
@@ -364,7 +378,7 @@ const hydrating = (hydration: Hydration): Exchange => ({ forward, client }) => {
     const decided$ = pipe(
       operations$,
       map((operation) => {
-        const taken = operation.kind === 'query' ? take(hydration, operation.key) : undefined;
+        const taken = operation.kind === 'query' ? (take(hydration, operation.key) ?? stillComing(hydration, operation)) : undefined;
         if (taken) enter(hydration, operation, taken, true);
         const sent = taken?.result;
         // A first part (`stream: true`): the rest follows in the HTML, for this operation.

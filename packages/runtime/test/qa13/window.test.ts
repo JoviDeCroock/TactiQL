@@ -162,8 +162,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect({ text: container.textContent, requests: sentTo(server), errors }).toEqual({ text: 'first;viewer me;hello', requests: [], errors: [] });
   });
 
-  // QA13 finding 5.
-  open(5, ALL)('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
+  it('the reader gone and back before the rest: the first part shows again (it is in the tab), nothing is asked, and the rest brings the part', async () => {
     const { server, log, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
     expect(container.textContent).toBe('');
@@ -178,8 +177,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect(sentTo(server)).toEqual([]);
   });
 
-  // QA13 finding 5.
-  open(5, GRAPHCACHE)('the reader gone and back before the rest, then the rest: the part, and nothing asked', async () => {
+  it('the reader gone and back before the rest, then the rest: the part, and nothing asked', async () => {
     const { server, container, show, restCame, loaded } = await hydrateShell();
     await show(undefined);
     await show('t1');
@@ -190,8 +188,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect(sentTo(server)).toEqual([]);
   });
 
-  // QA13 finding 6.
-  open(6, GRAPHCACHE)('the reader gone and back before the rest, and the rest never comes: once the page loaded the query is asked once and the part shows', async () => {
+  it('the reader gone and back before the rest, and the rest never comes: once the page loaded the query is asked once and the part shows', async () => {
     const { server, container, show, loaded } = await hydrateShell();
     await show(undefined);
     await show('t1');
@@ -221,8 +218,7 @@ describe.each(caches)('between the first part and the rest, on %s', (cache, exch
     expect(sentTo(server)).toEqual([]);
   });
 
-  // QA13 finding 5.
-  open(5, ALL)('variables changed and changed back before the rest: one request, for the other todo; back on the first, its first part, then the part from the rest', async () => {
+  it('variables changed and changed back before the rest: one request, for the other todo; back on the first, its first part, then the part from the rest', async () => {
     const { server, container, show, restCame, loaded } = await hydrateShell();
     await show('t2');
     await until(() => expect(container.textContent).toBe('second;viewer me;hiyo'));
