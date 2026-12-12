@@ -644,9 +644,10 @@ export function TodoPanel() {
 
   (`refetch: ['User']` asks the list and the queries that can hold a `User`.) With
   Graphcache, the cache itself also asks again the queries that hold other objects of a type
-  when the result has an object of it that it has not seen, whatever `refetch` says, unless an
-  updater of the mutation's field says what changes. A query that holds none (a null link,
-  an empty list) the cache does not ask: tactiql does, as [the cache](#the-cache)'s rule says.
+  when the mutation's field returns an object of it that it has not seen, whatever `refetch`
+  says, unless an updater of the mutation's field says what changes. A query that holds none
+  (a null link, an empty list), or shows none where the object belongs while it holds others,
+  the cache does not ask: tactiql does, as [the cache](#the-cache)'s rule says.
 - `refetch: false` beside an insert says the server puts the object where `at` put it: the
   list is not asked again, and the row stays there until the list is next asked
   (`refetch(query)`, a poll, new variables, a page loaded). A message sent, a comment
@@ -1039,8 +1040,8 @@ export function Retitle({ id }: { id: string }) {
   | has a root field that takes the key and another argument | once: it can stop matching | `openTicket(status:) may stop matching` |
   | is a feed (`startPages`) one of whose pages holds such an object | each loaded page, as above | as above |
   | holds what `remove` hides, or the list an `insert` names | as with the document cache | `Todo removed`, `inserts into Todo.comments` |
-  | shows no object of a type in the result, where it has a link to one (null: a guest's `activeOrder`, a customer's `activeOrder`) or a list of them (empty) | once, unless the result carries the object the link or the list hangs from, with it: the cache reads a query again only for what the result writes of objects it holds | `link to Order from Query`, `link to Order from Customer`, `list of Order` |
-  | has a list of a type in the result with objects in it | only when the result has an object the cache has not seen: Graphcache asks it itself | `it can hold Todo` |
+  | holds an object of a type the mutation's field returns, and the field returns one the cache has not seen (a new order) | Graphcache asks it itself: it lets go of the other objects of the type | `it can hold Order` |
+  | shows no object of a type in the result at a link to one (null: a guest's `activeOrder`, a customer's `activeOrder` beside its `lastOrder`) or in a list of them (empty), and the cache does not ask it itself (above) | once, unless the result carries the object the link or the list hangs from, with it: the cache reads a query again only for what the result writes of objects it holds | `link to Order from Query`, `link to Order from Customer`, `list of Order` |
   | anything else | never: the cache wrote the result into it | |
 
   On either cache, after a mutation settles no mounted query shows a value of an object the
@@ -1052,9 +1053,9 @@ export function Retitle({ id }: { id: string }) {
   so is a query not mounted. `tactiql print <mutation>` says the same per query, in the same
   words (a type the result holds only through a link it may not have is `when the result
   names a User`; a link to an object the result names by key only is `when the result names
-  another User than it holds`; with Graphcache, a null link or an empty list is `when it
-  holds no Order`, as in `HeaderQuery: asked again when it holds no Order: link to Order from
-  Query`); in the todos
+  another User than it holds`; with Graphcache, a null link or an empty list is `when it shows
+  no Order at` the link or `in` the list, as in `LastQuery: asked again when it shows no Order
+  at Customer.activeOrder or Customer.lastOrder: link to Order from Customer`); in the todos
   example (`AllTodos` declares `stableUnder: ['status']`, so a toggle there asks none of its
   pages):
 
