@@ -8,7 +8,7 @@ import type { Client } from '@urql/core';
 import { afterResponse, currentRender, type RenderScope } from '@tactiql/runtime/request';
 import { HydrateClient } from './hydrate-client.ts';
 import { processUniqueId } from './clock.ts';
-import { fileVisitor, isSharedClient, isVisitorClient, restOfHydration, serverOnlyOptions, settled, sharedRender, takeHydration } from './hydration.ts';
+import { fileVisitor, isSharedClient, isVisitorClient, restOfHydration, serverOnlyOptions, setRenderScope, settled, sharedRender, takeHydration } from './hydration.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -29,6 +29,13 @@ export interface HydrateProps {
  * with Cache Components renders one request again with new stores, and the same scope.
  */
 const thisRender = cache((): object => ({}));
+// The render a definition runs in, for what each `<Hydrate>` sends (see hydration.ts): React's
+// request with React Server Components, where `cache()` keeps one object per request. Elsewhere
+// `cache()` keeps nothing (each call makes another object): no render is known.
+setRenderScope(() => {
+  const render = thisRender();
+  return render === thisRender() ? render : undefined;
+});
 /**
  * The same render as an id for the HTML pass (`render`), which tells requests apart by it
  * (see `servesThisRequest`). Outside React Server Components there is no such scope.
@@ -73,7 +80,7 @@ function forHtmlPass(client: Client, scope: RenderScope | undefined): { visitor?
     if (process.env.NODE_ENV !== 'production') {
       tell(client, console.warn,
         'tactiql: <Hydrate> was given the same api in two requests: it is made once for every request (at module level, or kept ' +
-          'outside a request), so its cache hands one request\'s data to the next and the second page gets nothing sent. Make it per ' +
+          'outside a request), so its cache answers one request with what another fetched. Make it per ' +
           'request: export const getApi = cache(() => connect({ url })) from React, and call getApi() where you need it. An api of ' +
           'public data made once on purpose says so: connect({ url, shared: true }).');
     }

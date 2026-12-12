@@ -17,7 +17,8 @@ import { HydrateNow } from '../src/hydrate.ts';
 import { openStream, streamedScript } from '../src/hydration.ts';
 import { toDocument } from '../src/index.ts';
 import { resetHydration } from '../src/testing.ts';
-import { todoPage } from './flight/definitions.mjs';
+// The page's definition, as the server half runs it (a module without types, as the other Flight tests read it).
+const { todoPage } = (await import('./flight/definitions.mjs' as string)) as { todoPage: CompiledDefinition };
 
 afterEach(resetHydration);
 
@@ -66,15 +67,15 @@ describe('React Server Components: two requests at once on a shared api', () => 
 
   it("each page's payload holds its own results only: not the other's data, key or response count", () => {
     const { ada, grace } = pages();
-    const [adaKey, graceKey] = [keyOf(todoPage as CompiledDefinition, { id: 't1' }), keyOf(todoPage as CompiledDefinition, { id: 't2' })];
+    const [adaKey, graceKey] = [keyOf(todoPage, { id: 't1' }), keyOf(todoPage, { id: 't2' })];
     // Grace's page: her todo, nothing of Ada's (her todo's text, its part's comment, its key).
     expect(grace).toContain(`\\"text\\":\\"second\\"`);
     expect(grace).toContain(`"${graceKey}":`);
     expect(grace).not.toContain('first');
     expect(grace).not.toContain('hello');
     expect(grace).not.toContain(`"${adaKey}"`);
-    // Her result is the first response of its key: a number does not count Ada's.
-    expect([...grace.matchAll(/"r":(\d+)/g)].map((match) => match[1])).toEqual(['1']);
+    // Her result (its first part, then the rest) is the first response of its key: a number does not count Ada's.
+    expect(new Set([...grace.matchAll(/"r":(\d+)/g)].map((match) => match[1]))).toEqual(new Set(['1']));
     // Ada's page: her own result and its part, though Grace's <Hydrate> rendered first.
     expect(ada).toContain(`"${adaKey}":`);
     expect(ada).toContain(`\\"text\\":\\"first\\"`);
