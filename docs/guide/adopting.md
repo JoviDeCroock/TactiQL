@@ -232,17 +232,28 @@ export const api = connect({
 });
 ```
 
+```tsx
+// src/TactiqlScreens.tsx
+import { Provider } from '@tactiql/runtime/react';
+import type { ReactNode } from 'react';
+import { api } from './tactiql';
+
+/** The client of the TactiQL screens below it. */
+export function TactiqlScreens({ children }: { children: ReactNode }) {
+  return <Provider value={api.client}>{children}</Provider>;
+}
+```
+
 ```tsx fragment
 // src/main.tsx
 import { ApolloProvider } from '@apollo/client';
-import { Provider } from '@tactiql/runtime/react';
-import { api } from './tactiql';
+import { TactiqlScreens } from './TactiqlScreens';
 
 root.render(
   <ApolloProvider client={apolloClient}>
-    <Provider value={api.client}>
+    <TactiqlScreens>
       <App />
-    </Provider>
+    </TactiqlScreens>
   </ApolloProvider>,
 );
 ```
