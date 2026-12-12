@@ -418,9 +418,15 @@ export class TypeFacts {
       !declaration.path.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(declaration.path) && declaration.path !== this.generatedPath);
   }
 
+  /**
+   * The type arguments of a type reference (`Todo[]`, a tuple, `Map<K, V>`); none of any other type. The checker answers
+   * only for a reference: asked of another (an intersection, `ColumnDef<TData>[] & [...TColumns]` of TanStack Table 9,
+   * which `isList` takes for a list) its process panics and the compile stops. `isTypeReference` reads the type's own
+   * flags (an object type with `ObjectFlags.Reference`), with no round trip.
+   */
   typeArguments(type: Sync.Type): readonly Sync.Type[] {
     let args = this.argumentsByType.get(type.id);
-    if (!args) this.argumentsByType.set(type.id, (args = this.checker.getTypeArguments(type as Sync.TypeReference)));
+    if (!args) this.argumentsByType.set(type.id, (args = type.isTypeReference() ? this.checker.getTypeArguments(type) : []));
     return args;
   }
 

@@ -3174,7 +3174,7 @@ export class ModuleAnalysis {
       return members.length > 0 && members.every((member) => this.isGenericData(member, own));
     }
     if (this.facts.isList(type)) {
-      return this.facts.typeArguments(type).every((argument) => this.isGenericData(argument, own));
+      return this.listItemTypes(type).every((argument) => this.isGenericData(argument, own));
     }
     if (type.flags & TypeFlags.Conditional) {
       // `Awaited<T>`: what awaiting data handed in gives, as an async function returns it.
@@ -8656,7 +8656,7 @@ export class ModuleAnalysis {
     if (type.flags & (TypeFlags.Any | TypeFlags.Unknown)) return false;
     if (this.facts.callSignaturesOf(type).length) return true;
     if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.typeHoldsFunction(member, level + 1));
-    if (this.facts.isList(type)) return this.facts.typeArguments(type).some((argument) => this.typeHoldsFunction(argument, level + 1));
+    if (this.facts.isList(type)) return this.listItemTypes(type).some((argument) => this.typeHoldsFunction(argument, level + 1));
     if (!(type.flags & (TypeFlags.Object | TypeFlags.Intersection))) return false;
     // A type of the language (a `Date`, a `Map`) holds methods of its own, which run code of the language.
     const symbol = type.getSymbol();
@@ -8733,7 +8733,7 @@ export class ModuleAnalysis {
         if (position < 0) return false;
         let declared = this.facts.parameterType(signature, position);
         // `...items: T[]`: an element.
-        if (index !== undefined && index >= count - 1 && this.facts.isList(declared)) declared = this.facts.typeArguments(declared)[0] ?? declared;
+        if (index !== undefined && index >= count - 1 && this.facts.isList(declared)) declared = this.listItemTypes(declared)[0] ?? declared;
         return this.facts.callSignaturesOf(this.withoutNullish(declared)).length > 0;
       });
     });
@@ -8764,7 +8764,7 @@ export class ModuleAnalysis {
         : [];
       if (resolved.some((value) => this.awaitRuns(value))) return 'opaque';
       if (first && qualified !== 'Promise.resolve' && first.kind !== k.ArrayLiteralExpression && this.facts.isList(this.checker.getNonNullableType(this.typeAt(first)))) {
-        const [element] = this.facts.typeArguments(this.checker.getNonNullableType(this.typeAt(first)));
+        const [element] = this.listItemTypes(this.checker.getNonNullableType(this.typeAt(first)));
         if (element && this.awaitTypeRuns(element)) return 'opaque';
       }
     }
@@ -23488,7 +23488,7 @@ export class ModuleAnalysis {
       if (!type) return undefined;
       const base = this.withoutNullish(type);
       type = step === '*'
-        ? (this.facts.isList(base) ? this.facts.typeArguments(base)[0] : undefined)
+        ? (this.facts.isList(base) ? this.listItemTypes(base)[0] : undefined)
         : this.facts.propertyType(base, step);
     }
     return type;
@@ -23849,7 +23849,7 @@ export class ModuleAnalysis {
     const declared = calleeDeclaration && this.facts.parameterType(this.facts.declaredSignature(calleeDeclaration), input.index);
     if (!declared || !this.holdsFunctions(input.name !== undefined ? this.facts.propertyType(this.withoutNullish(declared), input.name) : declared, 0)) return false;
     const type = this.withoutNullish(this.typeAt(expression));
-    const items = this.facts.isList(type) ? this.facts.typeArguments(type).slice(0, 1) : [type];
+    const items = this.facts.isList(type) ? this.listItemTypes(type).slice(0, 1) : [type];
     const takesData = items.some((item) => {
       const members = [...this.checker.getTypeOfSymbol(this.checker.getPropertiesOfType(item)), ...this.checker.getIndexInfosOfType(item).map((info) => info.valueType)];
       return members.some((member) => this.fixedDataParameters(member).length > 0);
@@ -24784,7 +24784,7 @@ export class ModuleAnalysis {
         const parameter = fn.parameters[Math.min(index, fn.parameters.length - 1)];
         if (!parameter || (index >= fn.parameters.length && !parameter.dotDotDotToken)) continue;
         let declared = this.constraintOf(this.typeAt(parameter));
-        if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.facts.typeArguments(declared)[0] ?? declared : declared;
+        if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.listItemTypes(declared)[0] ?? declared : declared;
         // A parameter typed `any` of one of them (`flag ? show : showAny`): TACTIQL1160, as where it is called by name (see `sinkInput`).
         if (declared.flags & this.host.backend.sync.TypeFlags.Any && fn.body) {
           for (const arg of argumentsFor(fn, index)) {
@@ -27472,7 +27472,7 @@ export class ModuleAnalysis {
     if (!filled.some((parameter) => this.typeMentions(result, parameter, 0))) return false;
     // Built from `T` itself, not its keys (`T`, `T[]`, `T | undefined`): the data, followed where it is read.
     if (this.unionMembers([this.withoutNullish(result)]).some((member) => filled.includes(member.id) ||
-      (this.facts.isList(member) && this.facts.typeArguments(member).some((item) => filled.includes(item.id))))) return false;
+      this.listItemTypes(member).some((item) => filled.includes(item.id)))) return false;
     // The rows themselves, or a copy of them (`groupBy`'s record, `merge(todo, extra)`): followed where they are read. Data
     // the argument holds in its fields is not a copy of it (`values(todo)` lists its author with its text).
     const own = this.facts.carried(this.withoutNullish(this.checker.getTypeAtLocation(argument)));
@@ -28498,13 +28498,13 @@ export class ModuleAnalysis {
     return this.unionMembers(types).flatMap((member) => this.listItemTypes(member));
   }
 
-  /** The item types of a list, also one intersected with a function (a list field with optional arguments). */
+  /** The item types of a list, also one intersected with a function (a list field with optional arguments) or with more (`ColumnDef<TData>[] & [...TColumns]` of TanStack Table 9): those of each list in it. */
   private listItemTypes(type: Sync.Type): Sync.Type[] {
     if (!this.facts.isList(type)) return [];
     if (type.flags & this.host.backend.sync.TypeFlags.Intersection) {
       return (type as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.listItemTypes(member));
     }
-    return [...this.checker.getTypeArguments(type as Sync.TypeReference)];
+    return [...this.facts.typeArguments(type)];
   }
 
   /** The members of each type, a union taken apart, without null and undefined. */
@@ -29246,7 +29246,7 @@ export class ModuleAnalysis {
 
     // Lists select on their items: TypeScript only lets lists go where arrays are expected.
     if (this.facts.isList(type)) {
-      for (const element of this.facts.typeArguments(type)) {
+      for (const element of this.listItemTypes(type)) {
         this.selectExpected(targets, element, site, unseen, depth + 1, listDepth + 1);
       }
       return;
@@ -31540,7 +31540,7 @@ export class ModuleAnalysis {
     let lists = true;
     for (let base = type && this.checker.getNonNullableType(type); base && boxes.length < 8;) {
       if (this.facts.isList(base)) {
-        const [element] = this.facts.typeArguments(base);
+        const [element] = this.listItemTypes(base);
         boxes.push('[$]');
         if (lists) list++;
         base = element && this.checker.getNonNullableType(element);
