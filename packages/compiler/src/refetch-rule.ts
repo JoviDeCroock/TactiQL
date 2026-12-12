@@ -94,6 +94,13 @@ function isList(type: GraphQLOutputType): boolean {
 /** An entry of `reads` the patch never writes: a field with arguments, a list of objects, an object without key fields. */
 export const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 
+/**
+ * Whether the result carries what an entry of `reads` reads of its object, for Graphcache to
+ * write: the field is in the result's `fields` (a list or an object without keys there is
+ * written whole, with what every query reads below it), and it takes no arguments.
+ */
+const carriedWhole = (entity: ResultEntities[string], entry: string): boolean => !entry.includes('(') && entity.fields.includes(fieldOfEntry(entry));
+
 /** The field an entry of `reads` names. */
 export const fieldOfEntry = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)![0];
 
@@ -603,7 +610,7 @@ export function afterMutationGraphcache(
       // A nested key-only link identifies its target: the cache writes nothing of it.
       if (onlyLinked(type, entity)) continue;
       for (const entry of selections(query.name, type) ?? []) {
-        if (unpatched(entry) || !entity.fields.includes(fieldOfEntry(entry))) why.push({ rule: `reads ${type}.${entry}`, when: `when it holds ${theObject(type)}`, type });
+        if (!carriedWhole(entity, entry)) why.push({ rule: `reads ${type}.${entry}`, when: `when it holds ${theObject(type)}`, type });
       }
     }
     if (!why.length) {

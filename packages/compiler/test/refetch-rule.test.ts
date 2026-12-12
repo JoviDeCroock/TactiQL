@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
+import { afterMutationGraphcache, insertedAt, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -446,6 +446,26 @@ describe('what is asked again after a mutation with Graphcache', () => {
       "#   TodosQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
       "#   calls_CallsQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
     ]);
+  });
+});
+
+// GitHub's shapes: `addReaction { subject { id } }` carries only the key of the issue a page
+// holds, and the page reads its reactions (a list of keyless objects), its labels (a field with
+// arguments), its title. A list or an object without keys the result carries whole is carried;
+// a field with arguments never is.
+describe('what Graphcache keeps of a returned object a query reads', () => {
+  const rows = (fields: readonly string[]) => afterMutationGraphcache(
+    { Issue: { keys: ['id'], fields: ['id', ...fields] } }, ['AddReactionPayload', 'Issue'], [{ name: 'IssuePageQuery', typenames: ['Issue', 'Label'] }],
+    ['Issue'], [], () => ['labels(first:)', 'reactionGroups[]', 'subject{}', 'title'],
+  ).map((row) => `${row.query}: ${row.outcome}${row.why.length ? ` ${row.why.map((each) => each.rule).join(', ')}` : ''}`);
+
+  it('asks the query that reads a field the result does not carry: its key alone carries nothing', () => {
+    expect(rows([])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:), reads Issue.reactionGroups[], reads Issue.subject{}, reads Issue.title']);
+  });
+
+  it('counts a list or an object the result carries whole as carried, a field with arguments never', () => {
+    expect(rows(['reactionGroups', 'subject', 'title', 'labels'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:)']);
+    expect(rows(['reactionGroups', 'subject', 'title'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:)']);
   });
 });
 
