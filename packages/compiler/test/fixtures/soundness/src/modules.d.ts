@@ -127,3 +127,10 @@ declare module 'any-chart' {
   export function track(event: unknown): void;
   export function store(key: string, value: object): void;
 }
+// ramda 0.32 (types-ramda), the declarations of `sortBy`, `indexBy` and `prop` it takes data first and keys before it.
+declare module 'ramda' {
+  type Ord = number | string | boolean | Date;
+  export function sortBy<T>(fn: (a: T) => Ord, list: readonly T[]): T[];
+  export function indexBy<T, K extends string | number = string>(fn: (a: T) => K, list: readonly T[]): { [key in K]: T };
+  export function prop<K extends PropertyKey>(prop: K): <U extends { [P in K]?: unknown }>(obj: U) => U[K];
+}

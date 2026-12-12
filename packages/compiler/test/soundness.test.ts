@@ -3170,6 +3170,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(exported(name)).toHaveLength(22);
     });
 
+  it('says a function another call makes, generic in its own parameter, cannot be followed where rows go (ramda prop, library sweep G)', () => {
+    // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` on ramda's types selected no text and said nothing.
+    expect(errors('byReferenceMade.ts')).toEqual(['6:17 TACTIQL1055', '10:30 TACTIQL1055']);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';
