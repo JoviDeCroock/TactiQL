@@ -23,6 +23,9 @@ import {
   type PropertyValues,
   type Returned,
   laterRefusal,
+  moduleNameOf,
+  moduleNamesFor,
+  moduleParts,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
@@ -243,6 +246,12 @@ export interface ModuleDependencies {
    */
   readonly names: readonly string[];
   /**
+   * Base names (\`baseNameKey\`) of the modules it is named from: a file of one of these base
+   * names created, deleted or moved anywhere in the project can rename its operations and
+   * fragments (\`users/List.tsx\` becomes \`users_List\` when \`orders/List.tsx\` is added).
+   */
+  readonly baseNames: readonly string[];
+  /**
    * One of its calls runs every implementation the receiver's type admits: a tool that only
    * knows files (a loader's dependencies) is given every file of the project, any of which
    * may add one.
@@ -260,10 +269,12 @@ interface Uses {
   anything: boolean;
   /** Member names it looked up across the project (see `ModuleDependencies.names`). */
   readonly names: Set<string>;
+  /** Base names whose files named a module (see `ModuleDependencies.baseNames`). */
+  readonly baseNames: Set<string>;
 }
 
 function newUses(): Uses {
-  return { analyses: new Set(), importers: new Set(), anything: false, names: new Set() };
+  return { analyses: new Set(), importers: new Set(), anything: false, names: new Set(), baseNames: new Set() };
 }
 
 export interface TransformOptions {
@@ -555,6 +566,23 @@ export class Compiler implements AnalysisHost {
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
   private filesInSnapshot: readonly string[] | undefined;
+  /** Module names by base name (see `moduleNameFor`), of the program. */
+  private moduleNames: Map<string, Map<string, string>> | undefined;
+  /**
+   * The modules that name each other (`namingFiles`), of the program, listed once: by base name
+   * (`baseNameKey`), and by their path in lower case. A name is asked for every module of the
+   * project, often more than once per compile: each answer is a lookup here, not a pass over
+   * the program's files.
+   */
+  private naming: { byKey: Map<string, string[]>; spelled: Map<string, string> } | undefined;
+  /** The base name of each file asked (`baseNameKey`), of the program. */
+  private readonly baseNameKeys = new Map<string, string>();
+  /** Names of files that are not among the modules naming each other (see `moduleNameFor`), of the program. */
+  private readonly strangerNames = new Map<string, string>();
+  /** Directories asked whether they hold a package.json (see `isPackage`), of the program. */
+  private readonly packageDirs = new Map<string, boolean>();
+  /** Directories asked whether they are in one of NoGQL's own packages (see `inNogqlPackage`). */
+  private readonly nogqlDirs = new Map<string, boolean>();
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   private readonly writeCycles = new FieldWriteCycles();
@@ -739,6 +767,12 @@ export class Compiler implements AnalysisHost {
     // What a walk up from a fragment found (scope.ts) is of the program before.
     forgetWalks(this);
     this.filesInSnapshot = undefined;
+    this.moduleNames = undefined;
+    this.naming = undefined;
+    this.baseNameKeys.clear();
+    this.strangerNames.clear();
+    this.packageDirs.clear();
+    this.nogqlDirs.clear();
     this.checker = project.checker;
     this.languageService = project.languageService;
     const generated = this.program.getSourceFile(config.output);
@@ -1659,6 +1693,97 @@ export class Compiler implements AnalysisHost {
     return this.filesInSnapshot ??= this.program.getSourceFileNames();
   }
 
+  /** The name a module's operations and fragments start with (see `moduleNamesFor`). */
+  moduleNameFor(file: string): string {
+    const key = this.baseNameKey(file);
+    const naming = this.namingIndex();
+    let names = this.moduleNames?.get(key);
+    if (!names) {
+      this.moduleNames ??= new Map();
+      names = moduleNamesFor(naming.byKey.get(key) ?? [], this.config.root, this.isPackage);
+      this.moduleNames.set(key, names);
+    }
+    // A path spelled otherwise than the program's (an importer's spelling, on a file system that ignores case) is that file.
+    const spelled = names.has(file) ? file : naming.spelled.get(file.toLowerCase());
+    if (spelled !== undefined) return names.get(spelled) ?? moduleNameOf(file);
+    // A file that is not one of the modules naming each other (one of NoGQL's own packages, or not
+    // in the program yet) is named among them, but never changes their names: those are cached.
+    let name = this.strangerNames.get(file);
+    if (name === undefined) {
+      name = moduleNamesFor([...names.keys(), file], this.config.root, this.isPackage).get(file) ?? moduleNameOf(file);
+      this.strangerNames.set(file, name);
+    }
+    return name;
+  }
+
+  /** The program's other modules of a file's base name: what may have given its module's name a directory. */
+  namesakesOf(file: string): string[] {
+    const lower = file.toLowerCase();
+    return (this.namingIndex().byKey.get(this.baseNameKey(file)) ?? []).filter((other) => other.toLowerCase() !== lower);
+  }
+
+  /** The modules naming each other, by base name and by lower-case path (see `naming`). */
+  private namingIndex(): { byKey: Map<string, string[]>; spelled: Map<string, string> } {
+    if (this.naming) return this.naming;
+    const byKey = new Map<string, string[]>();
+    const spelled = new Map<string, string>();
+    for (const file of this.namingFiles()) {
+      const key = this.baseNameKey(file);
+      const group = byKey.get(key);
+      if (group) group.push(file);
+      else byKey.set(key, [file]);
+      const lower = file.toLowerCase();
+      // Two files whose paths differ only by case: the first, as the program lists them.
+      if (!spelled.has(lower)) spelled.set(lower, file);
+    }
+    return this.naming = { byKey, spelled };
+  }
+
+  /**
+   * The modules whose paths name each other (`moduleNameFor`): the program's sources but,
+   * outside the project's root, NoGQL's own packages', which a project may compile from source
+   * (`paths` to the runtime's `src`) and which are never the app's modules.
+   */
+  private namingFiles(): string[] {
+    const root = this.config.root;
+    return this.sourceFiles().filter((file) => !relative(root, file).startsWith('..') || !this.inNogqlPackage(dirname(file)));
+  }
+
+  /** Whether a directory is inside a package named `@nogql/...`, by its nearest package.json, asked once per directory. */
+  private inNogqlPackage(dir: string): boolean {
+    let found = this.nogqlDirs.get(dir);
+    if (found !== undefined) return found;
+    let manifest: string | undefined;
+    try {
+      manifest = readFileSync(join(dir, 'package.json'), 'utf8');
+    } catch {
+      manifest = undefined;
+    }
+    if (manifest !== undefined) {
+      try {
+        found = /^@nogql\//.test(String((JSON.parse(manifest) as { name?: unknown }).name ?? ''));
+      } catch {
+        found = false;
+      }
+    } else found = dirname(dir) === dir ? false : this.inNogqlPackage(dirname(dir));
+    this.nogqlDirs.set(dir, found);
+    return found;
+  }
+
+  /** What groups modules that may need their directories in their names: the base name, in any case (see `moduleParts`). */
+  baseNameKey(file: string): string {
+    let key = this.baseNameKeys.get(file);
+    if (key === undefined) this.baseNameKeys.set(file, key = moduleParts(file, this.config.root, this.isPackage).base.toLowerCase());
+    return key;
+  }
+
+  /** Whether a directory holds a package.json (whose `src` a module name skips), asked once per program. */
+  private readonly isPackage = (dir: string): boolean => {
+    let found = this.packageDirs.get(dir);
+    if (found === undefined) this.packageDirs.set(dir, found = existsSync(join(dir, 'package.json')));
+    return found;
+  };
+
   /** The text of a file as the checker has it now (an overlay included), or undefined when it is no file of the program. */
   sourceTextOf(file: string): string | undefined {
     return this.program.getSourceFile(file)?.text;
@@ -1703,6 +1828,11 @@ export class Compiler implements AnalysisHost {
       get signals() { return compiler.signals; },
       batch: (requests) => compiler.batch(requests),
       locate: (at, start, end, message) => compiler.locate(at, start, end, message),
+      // A module's name depends on the paths of the project's files of its base name.
+      moduleName: (target) => {
+        uses.baseNames.add(compiler.baseNameKey(target));
+        return compiler.moduleNameFor(target);
+      },
       position: (node) => compiler.position(node),
       identityOf: (type) => compiler.identityOf(type),
       keyFieldsOf: (type) => compiler.keyFieldsOf(type),
@@ -1914,6 +2044,10 @@ export class Compiler implements AnalysisHost {
   }
 
   /** A second location for a diagnostic, with its line and column. */
+  moduleName(file: string): string {
+    return this.moduleNameFor(file);
+  }
+
   locate(file: string, start: number, end: number, message: string): RelatedLocation {
     const at = this.analysisOf(file)?.diagnostic('error', '', start, end, '');
     return { file, start, end, line: at?.line ?? 1, column: at?.column ?? 1, message };
@@ -2675,7 +2809,8 @@ export class Compiler implements AnalysisHost {
    */
   changes(depends: ModuleDependencies, changed: ReadonlySet<string>, reached: ReadonlySet<string>): boolean {
     return depends.anything || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
-      (depends.names.length > 0 && [...changed].some((file) => this.isProjectSource(file) && this.writesMember(file, depends.names)));
+      (depends.names.length > 0 && [...changed].some((file) => this.isProjectSource(file) && this.writesMember(file, depends.names))) ||
+      (depends.baseNames.length > 0 && [...changed].some((file) => this.isProjectSource(file) && depends.baseNames.includes(this.baseNameKey(file))));
   }
 
   /** What a module's output (`linked`: the linking of its operations too) or else its analysis depends on (see `dependencyOf`). */
@@ -2687,6 +2822,7 @@ export class Compiler implements AnalysisHost {
     const importersOf = new Set<string>(own?.importers ?? []);
     let anything = own?.anything ?? false;
     const names = new Set<string>(own?.names ?? []);
+    const baseNames = new Set<string>(own?.baseNames ?? []);
     while (queue.length) {
       const next = queue.pop()!;
       const module = this.analysisOf(next)?.file ?? next;
@@ -2696,6 +2832,7 @@ export class Compiler implements AnalysisHost {
       if (!uses) continue;
       if (uses.anything) anything = true;
       for (const name of uses.names) names.add(name);
+      for (const name of uses.baseNames) baseNames.add(name);
       for (const importer of uses.importers) importersOf.add(this.analysisOf(importer)?.file ?? importer);
       for (const used of uses.analyses) if (!reached.has(this.analysisOf(used)?.file ?? used)) queue.push(used);
     }
@@ -2719,7 +2856,7 @@ export class Compiler implements AnalysisHost {
     for (const config of this.configFiles()) files.add(config);
     files.delete(self);
     files.delete(file);
-    return { files: [...files].sort(), importersOf: [...importersOf].sort(), anything, names: [...names].sort(), dispatched };
+    return { files: [...files].sort(), importersOf: [...importersOf].sort(), anything, names: [...names].sort(), baseNames: [...baseNames].sort(), dispatched };
   }
 
   /**

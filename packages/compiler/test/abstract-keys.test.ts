@@ -198,6 +198,16 @@ describe("the config's keys", () => {
     expect(compiler.keyFragmentsOf('Actor')).toEqual([{ on: 'Organization', keys: ['login'], types: ['Organization'] }, { on: 'User', keys: ['id'], types: ['User'] }]);
   });
 
+  it('a type set to null still shares the interface its siblings are keyed through: its id is an extra field, not a key', async () => {
+    const own = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', keys: { Bot: null } }));
+    try {
+      expect(own.keyFragmentsOf('Actor')).toEqual([{ on: 'Node', keys: ['id'], types: ['Organization', 'User'] }]);
+      expect(own.keyFieldsOf('Bot')).toEqual([]);
+    } finally {
+      own.close();
+    }
+  }, COLD_START);
+
   it('startQuery(object) of a type without a key is NOGQL1348', () => {
     const result = compiler.transform(join(root, 'src', 'BotCard.tsx'))!;
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([

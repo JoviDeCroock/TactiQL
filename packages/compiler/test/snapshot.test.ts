@@ -198,6 +198,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
       const path = join(root, 'src', name);
       if (text === null) continue;
       next.add(path);
+      mkdirSync(dirname(path), { recursive: true });
       if (!present.has(path)) created.push(path);
       else if (readFileSync(path, 'utf8') !== text) changed.push(path);
       else continue;
@@ -394,6 +395,25 @@ export function Details({ todo }: { todo: Todo | undefined }) {
     ];
     expect(minus(before, after)).toEqual(lines('src/Details.tsx › Details'));
     expect(minus(after, before)).toEqual(lines('src/Details.tsx › Title'));
+  });
+
+  it('a module whose name takes a directory, because a module of its file name came, is renamed in the diff, with the file that came', () => {
+    const page = APP['Page.tsx']!.replace("'./graphql'", "'../graphql'");
+    const before = project({ 'Page.tsx': null, 'pages/Page.tsx': page });
+    // Nothing else is named Page: the module is.
+    expect(before.operations.map((operation) => operation.name)).toContain('PageQuery');
+    // admin/Page.tsx comes, as deep: each takes its directory, and the base's PageQuery is pages_PageQuery.
+    const after = project({ 'Page.tsx': null, 'pages/Page.tsx': page, 'admin/Page.tsx': page });
+    const diff = diffSnapshots(before, after, (file) => (file === 'src/pages/Page.tsx' ? ['src/admin/Page.tsx'] : []));
+    expect(diff.operations.map(({ name, status, renamed }) => ({ name, status, renamed }))).toEqual([
+      { name: 'admin_PageQuery', status: 'added', renamed: undefined },
+      { name: 'pages_PageQuery', status: 'renamed', renamed: { from: 'PageQuery', because: ['src/admin/Page.tsx'] } },
+    ]);
+    expect(formatDiff(diff, BASE)).toContain(
+      "pages_PageQuery   src/pages/Page.tsx:4\n  renamed: was PageQuery; its module's name took a directory, since src/admin/Page.tsx has the same file name\n  persisted id",
+    );
+    expect(formatDiff(diff, BASE).split('\n')[0]).toMatch(/1 new request, 1 operation renamed\.$/);
+    project({});
   });
 
   it('a guard the query cannot keep is said where the field is: why every row pays, in the NOGQL1342 note\'s words', async () => {

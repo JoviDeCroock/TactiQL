@@ -28,6 +28,12 @@ export interface Payload {
   label?: string;
   /** Not sent: told when the stream ended after a payload with `hasNext: true` (the connection was cut). */
   ended?: true;
+  /**
+   * Not sent: told for a result a server sent (see hydration.ts), which the client hands out
+   * right after, from below its cache: its first part, what the rest brought since, or that it
+   * ended. The response it is part of is one that this tab never requested.
+   */
+  sent?: true;
 }
 
 /**

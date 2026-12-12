@@ -277,6 +277,10 @@ export function tagRequests(client: Client): void {
     observes: () => observing.has(client),
     partsEnded: (key) => !!tagging.get(client)?.partsEnded.has(key),
     restComing: (operation) => restComing(client, operation.key) && !tagOf(operation)?.reasked,
+    refetches: (operation) => {
+      const tag = tagOf(operation);
+      return !!tag && !tag.reasked && tag.reason === 'refetch';
+    },
   });
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
@@ -751,6 +755,26 @@ function inPartsMaybe(document: Operation['query']): boolean {
   return known;
 }
 
+/** A payload of a response in parts came for an operation: from its fetch, or from a server's render (see `tellPayload`). */
+function told(state: Tagging, operation: Operation, payload: Payload): void {
+  if ('data' in payload) state.partsEnded.delete(operation.key);
+  if (payload.hasNext === false || payload.ended) state.partsEnded.add(operation.key);
+  for (const listener of state.listeners) listener.payload?.(operation, payload);
+}
+
+/**
+ * A payload of a response a server sent for the operation (`payload.sent`, see hydration.ts):
+ * told as its fetch tells one from the network, right before the client hands out its result,
+ * so what follows a response in parts (parts.ts, the ledger) reads one record for both.
+ */
+export function tellPayload(client: Client, operation: Operation, payload: Payload): void {
+  tagRequests(client);
+  told(tagging.get(client)!, operation, payload);
+}
+
+/** Whether a query may be answered in parts (it defers a fragment, or nothing tells: a persisted document). */
+export const mayComeInParts = (operation: Operation): boolean => operation.kind === 'query' && inPartsMaybe(operation.query);
+
 /** The operation with a new tag. */
 function tag(state: Tagging, operation: Operation, why: Why): Operation {
   const tagged: Tag = { id: ++state.next, ...why };
@@ -760,11 +784,7 @@ function tag(state: Tagging, operation: Operation, why: Why): Operation {
   // A query answered in parts: its fetch keeps what urql drops of the payloads (payloads.ts).
   if (operation.kind === 'query' && inPartsMaybe(operation.query)) {
     const own = operation.context.fetch;
-    context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => {
-      if ('data' in payload) state.partsEnded.delete(result.key);
-      else if (payload.hasNext === false || payload.ended) state.partsEnded.add(result.key);
-      for (const listener of state.listeners) listener.payload?.(result, payload);
-    });
+    context.fetch = inParts((input, init) => (own ?? globalThis.fetch)(input, init), (payload) => told(state, result, payload));
   }
   const result = makeOperation(operation.kind, operation, context);
   for (const listener of state.listeners) listener.tagged?.(result);

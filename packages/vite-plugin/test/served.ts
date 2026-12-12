@@ -861,6 +861,28 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    // A keyed helper with no caller reads every field its key can name, the user's avatar too, which takes arguments:
+    // while its one caller imports a copy of its module, the build fails. Rollup's watch mode then hands the next build
+    // the cache of the last one that succeeded, in which the caller's text is what it is again after: the caller is
+    // compiled again because the build that failed compiled it (its operation spread the copy's fragment).
+    name: 'a build fails in between: the one caller of a keyed helper imports a copy of its module, then the helper again',
+    steps: [
+      ['a helper reading the key its callers give of a user, imported by the entry, and one module calling it with name', (root) => {
+        write(root, 'src/keyedcopy/field.ts', "import type { User } from '../graphql';\n\nexport const field = <K extends keyof User>(key: K) => (user: User) => user[key];\n");
+        write(root, 'src/keyedcopy/names.ts', "import { startQuery } from '../graphql';\nimport { field } from './field';\n\nexport const name = () => field('name')(startQuery().viewer);\n");
+        replace(root, 'src/main.tsx', "import { App } from './App';", "import { App } from './App';\nimport './keyedcopy/field';\nimport './keyedcopy/names';");
+      }],
+      ['the caller imports a copy of the helper: the helper has no caller, an error', (root) => {
+        write(root, 'src/keyedcopy/fieldCopy.ts', read(root, 'src/keyedcopy/field.ts'));
+        replace(root, 'src/keyedcopy/names.ts', "from './field'", "from './fieldCopy'");
+      }],
+      ['and the helper again, the copy deleted: the text the caller had before the error', (root) => {
+        replace(root, 'src/keyedcopy/names.ts', "from './fieldCopy'", "from './field'");
+        remove(root, 'src/keyedcopy/fieldCopy.ts');
+      }],
+    ],
+  },
+  {
     // Only the operations snapshot shows a page the dev server never loads (see `SnapshotTracker.update`):
     // its fragment's module, then a key another caller of its keyed helper takes from a fourth module.
     name: 'a page the dev server never loads: its fragment changes, then a key a fourth module declares',

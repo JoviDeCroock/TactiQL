@@ -25,6 +25,7 @@ $ nogql print setStatus
 - The `refetch` option is for that call only: `refetch: false` asks nothing again (the patch is enough),
   `refetch: ['Todo']` asks exactly the queries that can hold those types. Return the changed fields instead of
   widening `refetch`: what the result carries, the screen shows without a request.
+- An object is patched by its key (`id`, or the config's `keys`: `{ Repository: ['nameWithOwner'] }`, `null`: none). Without one, the document cache asks the queries that can hold its type again and Graphcache keeps it inside its holder (`nogql check` notes those types).
 
 ## Optimistic values
 
