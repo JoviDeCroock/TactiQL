@@ -224,6 +224,14 @@ export interface TransformResult {
    * of created files compiles it again when the project's directories change.
    */
   watchesProject?: true;
+  /**
+   * Base names (`baseNameKey`) of the modules whose names (`moduleNameFor`) the code holds: the
+   * operations and fragments a checked read names (`verify`), a `<Later>` part's label, a client
+   * component's fragment checked again (`serverComponents` with `verify`), and the artifacts of
+   * its operations. A file of one of these base names created or deleted anywhere changes the
+   * code, though no file of `dependencies` changes.
+   */
+  namesInCode: readonly string[];
   diagnostics: readonly Diagnostic[];
 }
 
@@ -3732,11 +3740,15 @@ export class Compiler implements AnalysisHost {
     const diagnostics = this.shown(unique([...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
     // Computed when the module is done: rewriting it can still ask about other modules.
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
-    const done = <T extends object>(result: T) => {
+    const done = <T extends { code: string | undefined }>(result: T, written: ReadonlySet<string> = new Set()) => {
       const depends = this.dependencyOf(file);
       // A tool that only knows files is given every file a dispatched call's next implementation may be written in.
       const dependencies = depends.dispatched ? [...new Set([...depends.files, ...this.callerIndex().projectFiles()])].filter((other) => other !== analysis.file).sort() : depends.files;
-      return { ...result, dependencies, depends, ...watching };
+      const names = new Set([...written].map((other) => this.baseNameKey(other)));
+      // An operation's artifact holds its name, its id and its document, which spreads fragments by theirs: every
+      // module name its linking asked for (`depends.baseNames`).
+      if (result.code !== undefined && operations.length) for (const name of depends.baseNames) names.add(name);
+      return { ...result, dependencies, depends, namesInCode: [...names].sort(), ...watching };
     };
     // What compiled code needs of the generated module's runtime comes from the core where it
     // can: a module that only calls `connect` is rewritten for that alone.
@@ -3817,12 +3829,15 @@ export class Compiler implements AnalysisHost {
         `import.meta.hot.prune((data) => data.nogqlLive${stop}); }\n`);
     }
 
+    // A client component's fragment checked again names it after this module.
+    const written = new Set(analysis.namesWritten);
+    if (snapshots.length) written.add(analysis.file);
     return done({
       code: output.toString(),
       map: output.generateMap({ hires: true, source: analysis.file, includeContent: true }),
       operations: sentOperations(operations),
       diagnostics,
-    });
+    }, written);
   }
 
   /** The paths to what a part brings on an object, which tell it is in (see `partKeys`). */

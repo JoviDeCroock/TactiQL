@@ -611,9 +611,9 @@ positions `locate` and `position` give. Today the import closures cover them.
 A dev server asks the session what a change affects (`BuildSession.changed`), and the session
 holds every use. Webpack, Rspack and Next's loader hold only the files a module's output
 depends on (`SessionResult.dependencies`) and compile it again when one of them changes. An
-answer with **importers** or **names** can change through a file outside that list, so such a
-module is marked `watchesEveryFile` and compiled again at every change. What each tool needed
-the mark for:
+answer with **importers** or **names**, and a module name in a module's code, can change through
+a file outside that list, so such a module is marked `watchesEveryFile` and compiled again at
+every change. What each tool needed the mark for:
 
 - **Turbopack** (`next dev`): a route added that hands a keyed helper a key of its own edits no
   file the helper depends on. With the mark, the loader makes the helper depend on the
@@ -627,6 +627,23 @@ the mark for:
   helper's NOGQL1343 warning stayed). Two things hide most other cases:
   - webpack builds a module that failed again at every compilation;
   - a helper with any caller left depends on every file its search read.
+- **base names**: a file of a module's name that comes or goes renames the module's operations
+  and fragments. The compiler records where it writes a module's name into code: the result's
+  `namesInCode` lists the base names. The writers are:
+  - a checked read (`verify`, on in `next dev`) naming the operations and fragments it reads in;
+  - a `<Later>` part's label;
+  - a client component's fragment checked again under `serverComponents`;
+  - the artifacts of a module's operations.
+
+  A module with such names is marked. Without the mark, webpack and Rspack kept a checked read's
+  old name when the file went (`packages/unplugin/test/webpack.test.ts`; the full matrix found it
+  on four modules of the soundness fixture). A module with operations is held three ways: by its
+  operations (`cacheable(false)`), by its artifacts in `namesInCode`, and often by `depends.names`.
+  With `verify` on, the record marks 3 of the 86 modules of `examples/next` and 1 of 35 of
+  `examples/pokedex` that nothing else marked, and none in the other examples. A dev server
+  compiles every module again when a file comes or goes (`BuildSession.changed`). The cut's two
+  `moduleName` rows hold both kinds of module, with the file beside the module's directory and
+  below it.
 
 The edit matrix's webpack model (`test/editMatrix.ts`) compiles every module of the project at
 each step. Webpack compiles only the modules in its graph, and a module that leaves the graph

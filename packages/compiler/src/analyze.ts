@@ -152,6 +152,8 @@ interface CheckedRead {
    * places is told apart at runtime by where the receiver is, spread path plus this.
    */
   readonly roots: Map<string, Set<string>>;
+  /** The modules declaring those operations and fragments, whose names theirs start with. */
+  readonly rootFiles: Set<string>;
   /** Pairs of a path into the argument object (`filter.status`) and the variable sent for it. */
   readonly paths: readonly string[];
   /**
@@ -1629,6 +1631,11 @@ export class ModuleAnalysis {
   private decoded: string | undefined;
   /** Whether the last `rewrites(..., true)` holds a receiver in `RECEIVER_BINDING`. */
   private holdsReceiver = false;
+  /**
+   * The modules whose names (`AnalysisHost.moduleName`) the edits of the last `rewrites()` and `laterEdits()` write
+   * into the code: the operations and fragments a checked read names (`verifyEdit`), the labels of `<Later>` parts.
+   */
+  readonly namesWritten = new Set<string>();
   private reported = new Set<string>();
   private functions: FnNode[] = [];
   /** Field reads that name a list for `insert.into` (see `listOptions`): not reads, nothing is selected for them. */
@@ -15521,8 +15528,9 @@ export class ModuleAnalysis {
     const id = keyOf(access);
     let known = this.checkedReads.get(id);
     // Equal keys mean equal printed arguments, so the same variables at the same paths.
-    if (!known) this.checkedReads.set(id, (known = { access, call, key, roots: new Map(), paths, rootPaths: new Map() }));
+    if (!known) this.checkedReads.set(id, (known = { access, call, key, roots: new Map(), rootFiles: new Set(), paths, rootPaths: new Map() }));
     else if (known.key !== key) return;
+    known.rootFiles.add(root.file);
     if (!known.rootPaths.has(root.name)) known.rootPaths.set(root.name, paths);
     let places = known.roots.get(root.name);
     if (!places) known.roots.set(root.name, (places = new Set()));
@@ -27518,6 +27526,7 @@ export class ModuleAnalysis {
     keys: KeyRewrites = NO_KEYS,
   ): Edit[] {
     const checked = verify ? this.checked() : [];
+    this.namesWritten.clear();
     const replaced = new Set(checked.flatMap((read) => {
       const id = keyOf(read.access);
       return [this.aliasEdits.get(id), this.aliasEdits.get(`${id}:call`), this.aliasEdits.get(`${id}:close`)];
@@ -27715,6 +27724,8 @@ export class ModuleAnalysis {
     const out: Edit[] = [];
     for (const [at, sites] of byElement) {
       const entries = sites.map((site) => {
+        // The label is qualified by this module's name (`<Function>_<Component>`).
+        this.namesWritten.add(this.file);
         const of = site.of as Exclude<LaterSite['of'], { reason: string }>;
         const path = of.path.length ? `, path: ${JSON.stringify(of.path)}` : '';
         return `{ label: ${JSON.stringify(site.label)}, of: ${this.textWithEdits(of.start, of.end, edits)}${path}, has: ${JSON.stringify(keysOf(site))} }`;
@@ -27821,6 +27832,8 @@ export class ModuleAnalysis {
     // An operation by its name; a fragment with the places of the receiver inside it.
     const sorted = [...read.roots].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const roots = sorted.map(([name, places]) => (places.size ? [name, ...[...places].sort()] : name));
+    // Each is named after the module that declares it.
+    for (const file of read.rootFiles) this.namesWritten.add(file);
     const binding = this.lookups.get(keyOf(access));
     const keyText = binding === undefined ? JSON.stringify(key) : lookupText(binding, key);
     const check = `${this.binding(VERIFY_BINDING)}(${held}, ${keyText}, ${JSON.stringify(roots)}, ${JSON.stringify(checkedPaths(read, sorted.map(([name]) => name)))}, ${first ? text(first) : 'undefined'})`;
