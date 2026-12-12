@@ -1385,7 +1385,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9:29 TACTIQL1001 plain-rows']);
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
     expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author.name }))');
-    expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:51');
+    // The columns handed to the table (14:51) are no second cause: the helper that made them is handed no data.
+    expect(diagnostics[0]!.related ?? []).toEqual([]);
     // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
     // was a TACTIQL1013 for each column when the key walk met the table, before it opened the helper's call.
     expect(compile('tableColumns.tsx').operations[0]!.document.replace(/\s+/g, ' ')).toContain('{ __typename text }');
@@ -3187,13 +3188,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was (stack/twentyeight40, on TanStack Table 8 and 9): `cell: (info) => info.row.original.text`, a row taken apart in
     // the parameter, a comparator's rows and the rows of a list in the context selected nothing and said nothing: a read
     // was a path from the parameter (`row.original.text`), whose first name is no field. A second table of the same
-    // columns selected nothing either: a function was read for the first call it was handed to; and a function declaration
-    // named in a column was not opened.
+    // columns selected nothing either: a function was read for the first call it was handed to; a function declaration
+    // named in a column was not opened; and a column helper of the library, handed no data, was taken for a list that
+    // keeps data (TACTIQL1001, and TACTIQL1013 for the column it made).
     const docs = documents('libraryCallbackReach.tsx');
     const fields = (name: string) => new Set(docs[`libraryCallbackReach_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
     expect(Object.fromEntries(exported('libraryCallbackReach.tsx').map((name) => [name, [...fields(name)].sort()]))).toEqual({
-      Rendered: ['text'], Destructured: ['done'], RenderedAgain: ['text'], Compared: ['text'], Inline: ['author', 'name'], Named: ['done'],
-      Valued: ['done', 'text'],
+      Rendered: ['text'], Destructured: ['done'], RenderedAgain: ['text'], Compared: ['text'], Inline: ['author', 'name'], Helped: ['text'],
+      Named: ['done'], Valued: ['done', 'text'],
     });
     // A row handed to a function without a body (TACTIQL1007, said once), the item kept and returned, and items given back
     // to the library as rows (TACTIQL1001).

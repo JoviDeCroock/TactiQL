@@ -177,7 +177,12 @@ a key the type maps over `T` (`filterFn` in TanStack Table 9's column definition
 intersections of each feature's types) is followed all the same. Each call the value is handed to
 reads it for its own data: two tables of one const of columns select for both. A function handed
 to the call itself is a callback, followed as any; items it returns are rows again
-(`getSubRows`), TACTIQL1001. Fixtures: `soundness/src/soundness/libraryCallbackReach.tsx`,
+(`getSubRows`), TACTIQL1001. A helper the library makes (`const column = createColumnHelper<Todo>()`)
+holds no data of a query when it is a const of the module, not exported, made by calls of a package
+given no data, and every use is a call of one of its methods given none, also through a function
+that names data declared outside it (`sealedHelper`): what it makes (`column.columns([...])`,
+`column.display({ cell })`) is no list that lost data, and its functions are followed where it
+meets the data. Fixtures: `soundness/src/soundness/libraryCallbackReach.tsx`,
 `libraryCallbackReachErrors.tsx`, and the real TanStack Table 8 and 9 forms in
 `libraries/src/libraries/` (compiled by `test/libraries.test.ts` against the packages'
 declarations and React's). A string where the declared type takes
@@ -448,6 +453,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
 | `libraryKeys` | 6 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper) |
+| `sealedHelper` | 3 | mixed | the helper's own declaration and its uses (own); for a name a function handed to it closes over, only the file and position of its declaration, whether it is declared inside that function |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
 | `libraryColumn` | 1 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
 | `madeColumns` | 1 | path |  |

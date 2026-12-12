@@ -513,6 +513,11 @@ interface Value {
    * and array callbacks keep its members (`feed.pages.map((page) => page.list)`).
    */
   page?: true | undefined;
+  /**
+   * Made by a library given no data, of a type nothing can put data into later (`createColumnHelper<Todo>()`): it holds
+   * none, whatever its type arguments name, so it is not a value the data was lost in (see `libraryResult`).
+   */
+  sealed?: true | undefined;
 }
 
 /** A module-level `const` holding `api.live(definition, arg)` (see `ModuleAnalysis.liveOf`). */
@@ -1618,6 +1623,7 @@ export class ModuleAnalysis {
   private values = new Map<string, Value>();
   /** `heldTypenames` by type id: lists and collections of the same types recur in a module. */
   private held = new Map<number, readonly string[]>();
+  private sealed = new Map<string, boolean>();
   private resolving = new Set<string>();
   /** The states of `useState` whose values are being worked out (see `heldState`). */
   private statesResolving = new Map<string, Target[]>();
@@ -2974,7 +2980,8 @@ export class ModuleAnalysis {
       // (An array method of a list of objects the code makes, `page`, hands its items on itself: see `resolveParameter`.)
       // In a generic function, a list it is given (`a.map((item) => ...)` of `a: readonly A[]`) holds whatever the caller passes.
       const given = (node: Ast.Node) => this.isArrayCallback(fn) && this.inGeneric(node) && this.mentionsTypeParameter(this.typeAt(node), 0) && !!this.resolve(node).param;
-      const sources = site.receiver && (carrying(site.receiver) || (holding(site.receiver) && !(this.isArrayCallback(fn) && this.resolve(site.receiver).page)) || given(site.receiver))
+      // (A helper no code hands data to, `column.display({ cell })`, calls nothing with data: see `sealedHelper`.)
+      const sources = site.receiver && !this.sealedHelper(site.receiver) && (carrying(site.receiver) || (holding(site.receiver) && !(this.isArrayCallback(fn) && this.resolve(site.receiver).page)) || given(site.receiver))
         ? [site.receiver]
         : [];
       // A parameter the library types as what it is given (`(item: T) => K` with `items: Iterable<T>`) gets that, typed
@@ -15838,14 +15845,14 @@ export class ModuleAnalysis {
     const values = present.map((node) => this.resolve(node));
     // An object or a list the code made (`todos.map((todo) => ({ todo }))`) is followed by its members.
     // (A feed, `[feed, remove]`, also as a function returns it, is followed by its pages.)
-    const lost = (value: Value) => value !== CYCLE && !value.targets.length && !value.param && !value.feed && !value.lazy?.has('pages');
+    const lost = (value: Value) => value !== CYCLE && !value.targets.length && !value.param && !value.feed && !value.lazy?.has('pages') && !value.sealed;
     this.prefetchTypes(present.filter((_, index) => lost(values[index]!)));
     for (let index = 0; index < present.length; index++) {
       const value = values[index]!;
       // (Data in a box it is lost with, `Record<string, Todo>`, too.)
       // (A fixture of `mock()`, in a list or not, holds no data of a query: it selects nothing.)
       if (lost(value) && !this.isEmptyLiteral(present[index]!) && !value.why && this.isMockValue(present[index]!)) continue;
-      if (lost(value) && !this.isEmptyLiteral(present[index]!) &&
+      if (lost(value) && !this.isEmptyLiteral(present[index]!) && !this.sealedHelper(present[index]!) &&
           (this.carriedAt(present[index]!).length || (!!value.why && this.heldTypenames(this.typeAt(present[index]!)).length > 0))) {
         return { targets: EMPTY.targets, why: value.why ?? this.untracedStep(present[index]!) };
       }
@@ -15954,6 +15961,8 @@ export class ModuleAnalysis {
   /** A value that may be any of several, none of which is untraceable schema data. */
   private mergeValues(values: readonly Value[]): Value {
     if (values.length === 1) return values[0]!;
+    // Values that each hold no data of a query (see `sealedHelper`): so does what they make together.
+    if (values.length && values.every((value) => value !== CYCLE && value.sealed && !value.targets.length)) return { targets: EMPTY.targets, sealed: true };
     const targets: Target[] = [];
     let members: Map<string, Ast.Node[]> | undefined;
     let lazy: Map<string, (() => Value)[]> | undefined;
@@ -16691,6 +16700,8 @@ export class ModuleAnalysis {
     if (read && field !== undefined) this.recordUntraced(read, field, node, at);
     // Read through a class field that holds a live query: TACTIQL1148 at the field says why, once.
     if (why === REPORTED || this.throughLiveField(node)) return;
+    // Holds no data of a query (columns a helper no code hands data to makes, see `sealedHelper`): nothing is lost.
+    if (!why && (this.sealedHelper(node) || this.resolve(node).sealed)) return;
     const count = this.diagnostics.length;
     if (!this.castBack(node)) this.reportUntraceable(node, why, at);
     // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
@@ -18129,6 +18140,96 @@ export class ModuleAnalysis {
   }
 
   /**
+   * A `const` of this module made by a library call that no code hands data to: every use of it is a call of one of its
+   * methods given no schema data, outside the functions it is given (`const column = createColumnHelper<Todo>()`, used as
+   * `column.accessor('text', { cell: (info) => ... })`). Whatever its type arguments name, it holds no data of a query:
+   * the functions it is given are called with the data where what it makes meets it. Not exported, not handed anywhere.
+   */
+  private sealedHelper(node: Ast.Node): boolean {
+    const k = this.kind;
+    const inner = this.skipOuter(node);
+    if (inner.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(inner);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return false;
+    const key = keyOf(declaration);
+    const known = this.sealed.get(key);
+    if (known !== undefined) return known;
+    this.sealed.set(key, false);
+    const variable = declaration as Ast.VariableDeclaration;
+    const statement = variable.parent?.parent;
+    const exported = statement?.kind === k.VariableStatement &&
+      ((statement as Ast.VariableStatement).modifiers ?? []).some((modifier) => modifier.kind === k.ExportKeyword);
+    // Data in an argument. A function there hands data only through a name of data declared outside it (`(id) =>
+    // todos.filter(...)`): what it is given (`(info) => info.row.original`) is data where what it makes meets it.
+    const handsData = (argument: Ast.Node): boolean => {
+      let found = false;
+      const own = (each: Ast.Node) => this.skipOuter(each).kind === k.Identifier && same(this.declarationOf(this.skipOuter(each)), variable);
+      const closes = (fn: Ast.Node): boolean => {
+        let closed = false;
+        const look = (each: Ast.Node): void => {
+          if (closed) return;
+          if (each.kind === k.Identifier && !(each.parent?.kind === k.PropertyAccessExpression && same((each.parent as Ast.PropertyAccessExpression).name, each))) {
+            const declared = this.declarationOf(each);
+            const inside = !!declared && declared.getSourceFile().fileName === this.file && declared.pos >= fn.pos && declared.end <= fn.end;
+            if (!inside && !own(each) && this.heldTypenames(this.typeAt(each)).length > 0) closed = true;
+            return;
+          }
+          each.forEachChild(look);
+        };
+        fn.forEachChild(look);
+        return closed;
+      };
+      const visit = (each: Ast.Node): void => {
+        if (found) return;
+        if (this.isFunctionLiteral(each)) {
+          if (closes(each)) found = true;
+          return;
+        }
+        // What it makes itself (`column.columns([column.accessor('text')])`): only its arguments are looked into.
+        const callee = each.kind === k.CallExpression ? this.skipOuter((each as Ast.CallExpression).expression) : undefined;
+        if (callee?.kind === k.PropertyAccessExpression && own((callee as Ast.PropertyAccessExpression).expression)) {
+          for (const inner of (each as Ast.CallExpression).arguments) visit(inner);
+          return;
+        }
+        if ((each.kind === k.Identifier || each.kind === k.PropertyAccessExpression || each.kind === k.ElementAccessExpression ||
+          each.kind === k.CallExpression) && !own(each) && this.heldTypenames(this.typeAt(each)).length > 0) {
+          found = true;
+          return;
+        }
+        each.forEachChild(visit);
+      };
+      visit(argument);
+      return found;
+    };
+    if (exported || variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer) return false;
+    // Made by calls of a package, given no data (`createColumnHelper<Todo>()`, `columnsOf<Todo>().group('a')`): not by the
+    // schema module (`startQuery().todos()`), and not a library handed rows (`useTable({ data: todos })`).
+    let made: Ast.Node | undefined = this.skipOuter(variable.initializer);
+    if (made.kind !== k.CallExpression) return false;
+    while (made?.kind === k.CallExpression) {
+      const call = made as Ast.CallExpression;
+      // (Each function the callee may be is a package's: `mayBeProjectFunction`, which the schema module is not.)
+      if (this.mayBeProjectFunction(call.expression) || call.arguments.some(handsData)) return false;
+      const callee = this.skipOuter(call.expression);
+      made = callee.kind === k.CallExpression ? callee
+        : callee.kind === k.PropertyAccessExpression ? this.skipOuter((callee as Ast.PropertyAccessExpression).expression)
+        : undefined;
+    }
+    // (Rooted at a name, `lib.make()`, that is no data itself: not `todos.slice()`.)
+    if (made && (made.kind !== k.Identifier || this.heldTypenames(this.typeAt(made)).length > 0)) return false;
+    const free = this.usesOf(variable.name as Ast.Identifier).every((use) => {
+      let access = use.parent;
+      while (access && (access.kind === k.NonNullExpression || access.kind === k.ParenthesizedExpression)) access = access.parent;
+      const call = access?.parent;
+      return access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, use) &&
+        call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, access) &&
+        !(call as Ast.CallExpression).arguments.some(handsData);
+    });
+    this.sealed.set(key, free);
+    return free;
+  }
+
+  /**
    * What a library call or constructor returns: only data it was given, the same
    * objects in another box (`Object.groupBy`, `new Map(entries)`, `Array.from(set)`),
    * so it reads from the selections of its receiver and arguments, for the schema types
@@ -18140,6 +18241,9 @@ export class ModuleAnalysis {
     const passed = this.returnSources(call.arguments ?? []);
     if (typeof passed === 'string') return { targets: EMPTY.targets, why: passed };
     const given = this.union([receiver, ...passed]);
+    // Made from a helper no code hands data to, given none itself (`column.accessor('text')`): it holds none either.
+    if (receiver && this.sealedHelper(receiver) && !given.targets.length && !given.why &&
+      passed.every((node) => this.resolve(node).sealed || !this.heldTypenames(this.typeAt(node)).length)) return { targets: EMPTY.targets, sealed: true };
     const targets = this.compatible(this.boxedTargets(given, 0), typenames);
     // Given a value that is being worked out (`m.get(key)` while `m` is filled with what it returns): that path adds nothing.
     if (!targets.length && !given.why && [receiver, ...passed].some((node) => node && this.resolve(node) === CYCLE)) return CYCLE;
@@ -27826,9 +27930,12 @@ export class ModuleAnalysis {
       } else if (keyOf(this.facts.parameterType(generic, index))) {
         key(argument);
         said = true;
-      } else {
-        // The rest of a column's definition (`{ cell: (info) => info.row.original.text }`): its functions are given the rows too.
-        other?.(argument);
+      } else if (other) {
+        // The rest of a column's definition (`{ cell: (info) => info.row.original.text }`): its functions are given the rows
+        // too. Written out there (an object or a list, `column.columns([...])`), it says what the column holds.
+        other(argument);
+        const inner = this.skipOuter(argument);
+        if (inner.kind === k.ObjectLiteralExpression || inner.kind === k.ArrayLiteralExpression) said = true;
       }
     });
     return said;
