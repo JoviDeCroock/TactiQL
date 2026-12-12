@@ -5,8 +5,8 @@
  * takes a pasted list fixture in either spelling. requestLog(client) on a mockClient: what a
  * click sends, and why.
  */
-import { Provider } from '@nogql/runtime/react';
-import { mock, networkError, requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { mock, networkError, requestLog } from '@tactiql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { prerender } from 'react-dom/static';
@@ -123,7 +123,7 @@ it('shows a page that failed with a retry, which asks for that page again', asyn
 });
 
 it('says what to render a feed in when no Provider gives a client', async () => {
-  await expect(prerender(<Feed />, { onError: () => {} })).rejects.toThrow(/^nogql: startPages\(\) needs a urql client.*<Provider value=\{mockClient\(/);
+  await expect(prerender(<Feed />, { onError: () => {} })).rejects.toThrow(/^tactiql: startPages\(\) needs a urql client.*<Provider value=\{mockClient\(/);
 });
 
 it('renders a list prop from a pasted list fixture, in either spelling', async () => {

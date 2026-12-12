@@ -1,6 +1,6 @@
 import { startMutation, startQuery, useAction, type Todo } from '../graphql';
 
-// What NOGQL1001 says to write for a rest parameter (actionsRest.ts): the list as one parameter.
+// What TACTIQL1001 says to write for a rest parameter (actionsRest.ts): the list as one parameter.
 export async function Rest() {
   const todos = startQuery().todos({ limit: 3 });
   const mutation = startMutation();

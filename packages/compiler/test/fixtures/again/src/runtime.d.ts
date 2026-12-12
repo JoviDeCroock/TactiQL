@@ -1,5 +1,5 @@
 // What the fixture needs from the runtime the generated module imports.
-declare module '@nogql/runtime/react' {
+declare module '@tactiql/runtime/react' {
   export const startQuery: unknown;
   export const startPages: unknown;
   export const refetch: unknown;
@@ -106,6 +106,6 @@ declare module '@nogql/runtime/react' {
   }
 }
 
-declare module '@nogql/runtime/testing' {
+declare module '@tactiql/runtime/testing' {
   export function mock<T>(data: unknown): T;
 }

@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 
 // Each way a write after the query starts can reach `p.n` (or the list's first
-// element), along the syntactic axes the analysis classifies. Every read is NOGQL1004.
+// element), along the syntactic axes the analysis classifies. Every read is TACTIQL1004.
 
 type Box = { n: number };
 class Counter {

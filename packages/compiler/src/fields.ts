@@ -1,5 +1,5 @@
 /**
- * `nogql print --fields`: why each field of an operation's document is there. One row per
+ * `tactiql print --fields`: why each field of an operation's document is there. One row per
  * field the document selects, by its response path from the operation's data (the
  * `operation`/`path`/`when` of `why --brief` rows, so the two join), with every reason the
  * compiler selected it for:
@@ -251,7 +251,7 @@ export function becauseOfNote(note: string): FieldBecause {
     if (kind === 'optimistic' && match[1] !== undefined) return { kind, list: match[1] };
     return { kind } as FieldBecause;
   }
-  throw new Error(`nogql: no kind for the note "${note}": add it to BECAUSE_NOTES (fields.ts).`);
+  throw new Error(`tactiql: no kind for the note "${note}": add it to BECAUSE_NOTES (fields.ts).`);
 }
 
 export interface OperationFields {
@@ -392,7 +392,7 @@ export function operationFields(compiler: Compiler, operation: LinkedOperation, 
   };
 }
 
-/** A field no read selected, as `nogql print` comments it. */
+/** A field no read selected, as `tactiql print` comments it. */
 function labelOf(entry: FieldBecause): string | undefined {
   switch (entry.kind) {
     case 'call':

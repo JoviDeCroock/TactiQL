@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 
 const repo = dirname(import.meta.dirname);
 const app = process.cwd();
-const usage = 'From your npm app, run node ../NoGQL/scripts/install.mjs [--dry-run] [--built].';
+const usage = 'From your npm app, run node ../TactiQL/scripts/install.mjs [--dry-run] [--built].';
 
 function plan() {
   if (app === repo || !existsSync('package.json')) throw new Error(usage);
@@ -53,7 +53,7 @@ function run(command, args, cwd) {
 function install(args) {
   if (args.some(arg => !['--built', '--dry-run'].includes(arg))) throw new Error(usage);
   const { packages, peers, before } = plan();
-  console.log(`Packages for ${app}\n  ${[...packages.map(name => '@nogql/' + name), ...Object.keys(peers)].join(', ')}`);
+  console.log(`Packages for ${app}\n  ${[...packages.map(name => '@tactiql/' + name), ...Object.keys(peers)].join(', ')}`);
   if (args.includes('--dry-run')) return;
 
   const { packageManager } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
@@ -65,21 +65,21 @@ function install(args) {
 
   // A new build still has version 0.0.0. Give changed packages new paths so npm
   // refreshes both the installed files and the integrity hashes in the lockfile.
-  const scratch = mkdtempSync(join(tmpdir(), 'nogql-pack-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'tactiql-pack-'));
   const settings = Object.entries(peers).map(([name, range]) => `dependencies.${name}=${range}`);
   try {
-    const pack = ['--silent', ...packages.flatMap(name => ['--filter', '@nogql/' + name]), 'pack', '--out', join(scratch, '%s.tgz')];
+    const pack = ['--silent', ...packages.flatMap(name => ['--filter', '@tactiql/' + name]), 'pack', '--out', join(scratch, '%s.tgz')];
     if (built) run('pnpm', pack, repo);
     else run('npx', ['--yes', packageManager, ...pack], repo);
     if (readFileSync('package.json', 'utf8') !== before) throw new Error('The app’s package.json changed during the build. Rerun the installer.');
-    mkdirSync('vendor/nogql', { recursive: true });
+    mkdirSync('vendor/tactiql', { recursive: true });
     for (const name of packages) {
-      const archive = readFileSync(join(scratch, `nogql-${name}.tgz`));
+      const archive = readFileSync(join(scratch, `tactiql-${name}.tgz`));
       const hash = createHash('sha256').update(archive).digest('hex').slice(0, 12);
-      const path = `vendor/nogql/nogql-${name}-${hash}.tgz`;
+      const path = `vendor/tactiql/tactiql-${name}-${hash}.tgz`;
       if (!existsSync(path)) writeFileSync(path, archive, { flag: 'wx' });
       else if (!readFileSync(path).equals(archive)) throw new Error(`A different file already exists at ${path}.`);
-      settings.push(`${name === 'runtime' ? 'dependencies' : 'devDependencies'}.@nogql/${name}=file:${path}`);
+      settings.push(`${name === 'runtime' ? 'dependencies' : 'devDependencies'}.@tactiql/${name}=file:${path}`);
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -95,7 +95,7 @@ function install(args) {
     if (readFileSync('package.json', 'utf8') === changed) writeFileSync('package.json', before);
     throw error;
   }
-  console.log('Keep vendor/nogql with your lockfile. With your schema in place, run npx nogql init.');
+  console.log('Keep vendor/tactiql with your lockfile. With your schema in place, run npx tactiql init.');
 }
 
 try {

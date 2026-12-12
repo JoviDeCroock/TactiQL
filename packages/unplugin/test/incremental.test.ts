@@ -14,13 +14,13 @@ import { watch as rolldownWatch } from 'rolldown';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin, type RollupCache } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogqlEsbuild from '../src/esbuild.ts';
-import nogqlRolldown from '../src/rolldown.ts';
-import nogqlRollup from '../src/rollup.ts';
+import tactiqlEsbuild from '../src/esbuild.ts';
+import tactiqlRolldown from '../src/rolldown.ts';
+import tactiqlRollup from '../src/rollup.ts';
 import { rolldownWatch as rolldownPolling, rollupWatch as rollupPolling } from '../../vite-plugin/test/watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-incremental-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-incremental-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** The project of the Vitest test of the Vite plugin: a definition, its readers, a parent and child. */
@@ -165,7 +165,7 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
       outdir: 'dist',
       write: false,
       packages: 'external',
-      plugins: [nogqlEsbuild({ config })],
+      plugins: [tactiqlEsbuild({ config })],
       logLevel: 'silent',
     });
     try {
@@ -182,7 +182,7 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
       cwd: root,
       input: Object.fromEntries(entries.map((name) => [name, join(root, 'src', `${name}.ts`)])),
       external,
-      plugins: [nogqlRolldown({ root, config }), output.plugin],
+      plugins: [tactiqlRolldown({ root, config }), output.plugin],
       output: { dir: join(root, 'dist'), format: 'esm' },
       watch: rolldownPolling,
     }) as unknown as Watcher;
@@ -199,7 +199,7 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
     const watcher = rollupWatch({
       input: Object.fromEntries(entries.map((name) => [name, join(root, 'src', `${name}.ts`)])),
       external,
-      plugins: [nogqlRollup({ root, config }), typescript, output.plugin],
+      plugins: [tactiqlRollup({ root, config }), typescript, output.plugin],
       output: { dir: join(root, 'dist'), format: 'esm' },
       watch: rollupPolling,
     }) as unknown as Watcher;
@@ -218,7 +218,7 @@ describe('incremental builds', { timeout: compileLimit(6) }, () => {
         input: Object.fromEntries(entries.map((name) => [name, join(root, 'src', `${name}.ts`)])),
         external,
         cache,
-        plugins: [nogqlRollup({ root, config }), typescript],
+        plugins: [tactiqlRollup({ root, config }), typescript],
       });
       cache = bundle.cache;
       const { output } = await bundle.generate({ format: 'esm' });

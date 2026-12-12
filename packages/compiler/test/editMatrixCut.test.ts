@@ -70,7 +70,7 @@ const SOUNDNESS: readonly Row[] = [
   { member: 'exportsNamed', module: 'src/soundness/lazyAdvice.tsx', kinds: ['a function renamed', ...IMPORTERS] },
   // A module whose operation depends on no search of the project: only the files of its name rename it.
   { member: 'moduleName', module: 'src/soundness/againUnion.ts', kinds: NAMESAKE },
-  // A module without operations whose code names its fragment: a read checked at run time (`$nogqlVerify`).
+  // A module without operations whose code names its fragment: a read checked at run time (`$tactiqlVerify`).
   { member: 'moduleName', module: 'src/soundness/moduleClassShown.ts', kinds: NAMESAKE },
 ];
 
@@ -81,7 +81,7 @@ const LIVE: readonly Row[] = [
 ];
 
 const APP: readonly Row[] = [
-  // A related location names a line of another module (NOGQL1011).
+  // A related location names a line of another module (TACTIQL1011).
   { member: 'locate', module: 'src/argErrors.tsx', kinds: ['a line added above everything'] },
   // An insert's diagnostic names a reader of the list in another module.
   { member: 'consumersOf', module: 'src/executors/listErrors.tsx', kinds: IMPORTERS },

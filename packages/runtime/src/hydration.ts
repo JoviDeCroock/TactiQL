@@ -33,8 +33,8 @@ import {
   getOperationName,
 } from '@urql/core';
 import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 'wonka';
-// `@nogql/next` puts Next.js's request store here (see `request.ts`).
-import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@nogql/runtime/request';
+// `@tactiql/next` puts Next.js's request store here (see `request.ts`).
+import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
@@ -62,7 +62,7 @@ export interface BrowserClientConfig {
 /**
  * What `connect(options)` takes: urql's client options (all of them reach the client:
  * `url`, `fetch`, `fetchOptions`, `preferGetMethod`, `requestPolicy`, ...), `exchanges`
- * optional (`cacheExchange` and `fetchExchange`), and three of nogql's own.
+ * optional (`cacheExchange` and `fetchExchange`), and three of tactiql's own.
  */
 export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
   exchanges?: Exchange[];
@@ -79,7 +79,7 @@ export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
   clientComponentsAsVisitor?: boolean;
   /**
    * The api is made once and serves every request on purpose (public data only): no
-   * warning when a `<Hydrate>` in another request gets it again, and no NOGQL1186.
+   * warning when a `<Hydrate>` in another request gets it again, and no TACTIQL1186.
    */
   shared?: boolean;
   /**
@@ -102,7 +102,7 @@ export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
    * result, as a renderer that cannot stream (`renderToString`) needs. In a render whose
    * output serves other visitors (a prerender, a `'use cache'` scope) it waits for the
    * complete result anyway: a cache never keeps half a result. By default the framework's
-   * word: on under Next.js (`@nogql/next`), off elsewhere.
+   * word: on under Next.js (`@tactiql/next`), off elsewhere.
    */
   stream?: boolean;
   /**
@@ -112,7 +112,7 @@ export type ConnectOptions = Omit<ClientOptions, 'exchanges'> & {
    * subscriptions this client sent under it that are still open are torn down: the request to
    * the GraphQL server is aborted, and a query in parts reads no more of its response. A
    * mutation runs to its end (aborting its request would not undo it). By default the
-   * framework's (`requestSignal` of `@nogql/runtime/request`; under `@nogql/next`, Next.js's
+   * framework's (`requestSignal` of `@tactiql/runtime/request`; under `@tactiql/next`, Next.js's
    * request), none elsewhere. Not read in the browser. A call's own `signal` (`api.fetch(q, {
    * signal })`) still aborts that call alone.
    */
@@ -333,7 +333,7 @@ function serialize(result: OperationResult, at: number, hasNext = !!result.hasNe
  * request sent after them answers.
  */
 function resultOf(operation: Operation, sent: SentResult, outcome: 'hit' | 'miss'): OperationResult {
-  const { nogqlStamp: _, ...context } = operation.context as typeof operation.context & { nogqlStamp?: unknown };
+  const { tactiqlStamp: _, ...context } = operation.context as typeof operation.context & { tactiqlStamp?: unknown };
   const error = sent.error
     ? new CombinedError({ graphQLErrors: sent.error.graphQLErrors.map((each) => (typeof each === 'object' && each.part ? { message: each.message, path: each.path, extensions: each.extensions } : each)) as never, networkError: sent.error.networkError ? new Error(sent.error.networkError) : undefined })
     : undefined;
@@ -498,7 +498,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const { clientComponentsAsVisitor, shared, session, stream, signal, ...options } = given;
   if (clientComponentsAsVisitor && shared) {
     throw new Error(
-      'nogql: connect({ clientComponentsAsVisitor: true, shared: true }): an api made once for every request is no visitor\'s. ' +
+      'tactiql: connect({ clientComponentsAsVisitor: true, shared: true }): an api made once for every request is no visitor\'s. ' +
         'Make the visitor\'s api per request (cache(() => connect({ url, fetchOptions, clientComponentsAsVisitor: true })) from React), ' +
         'and keep shared: true for an api of public data without it.',
     );
@@ -634,7 +634,7 @@ function sayShared(url: string, why: string): void {
   if (saidShared.has(url)) return;
   saidShared.add(url);
   console.error(
-    `nogql: connect({ url: ${JSON.stringify(url)}, shared: true }) ${why}: shared: true says what the api fetches is the same for ` +
+    `tactiql: connect({ url: ${JSON.stringify(url)}, shared: true }) ${why}: shared: true says what the api fetches is the same for ` +
       "every visitor, and one cache serves them all, so one visitor's data would answer another's. Make an api of a visitor's data " +
       'per request without shared: export const getApi = cache(async () => connect({ url, fetchOptions })) from React (with ' +
       'clientComponentsAsVisitor: true for client components); keep shared: true for the same options in every request.',
@@ -734,7 +734,7 @@ export function takeHydration(client: Client, url?: string): HydrationPayload {
   const hydration = hydrations.get(client);
   if (!hydration) {
     throw new Error(
-      'nogql: <Hydrate api={api}> takes an api made by connect(options), e.g. connect({ url }): its client records what it ' +
+      'tactiql: <Hydrate api={api}> takes an api made by connect(options), e.g. connect({ url }): its client records what it ' +
         'fetches for the browser. An api of a client you made yourself has nothing to send.',
     );
   }
@@ -918,7 +918,7 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
   if (!hydration) {
     if (Object.keys(payload.results).length) {
       throw new Error(
-        'nogql: <Hydrate> found a urql Provider above it whose client was not made by connect(options): it cannot restore ' +
+        'tactiql: <Hydrate> found a urql Provider above it whose client was not made by connect(options): it cannot restore ' +
           'what the server fetched. Make that client with connect({ url, ... }).client, or remove the Provider.',
       );
     }
@@ -1026,7 +1026,7 @@ function noteRefused(hydration: Hydration, why: string): void {
       'another account) cannot say whose it is. Name the session on both sides: connect({ url, session: sessionId }) ' +
       'for the api the server renders with and for the browser\'s client, where sessionId is a random id kept with the ' +
       'signed-in session (the same on both sides, never a credential nor derived from one).';
-  console.warn(`nogql: <Hydrate> did not restore what the server sent into the page's client: ${why}. Its readers ask the client instead.${advice}`);
+  console.warn(`tactiql: <Hydrate> did not restore what the server sent into the page's client: ${why}. Its readers ask the client instead.${advice}`);
 }
 
 /** Tabs whose refusal was said (see `noteRefused`). */
@@ -1133,7 +1133,7 @@ function awaitRest(hydration: Hydration, client: Client, operation: Operation): 
     if (hydration.completed.has(operation.key)) return;
     if (process.env.NODE_ENV !== 'production') {
       console.error(
-        `nogql: the server sent the first part of ${getOperationName(operation.query) ?? 'a query'} (its api has stream: true), and the page ` +
+        `tactiql: the server sent the first part of ${getOperationName(operation.query) ?? 'a query'} (its api has stream: true), and the page ` +
           'loaded without the rest: its renderer does not stream (renderToString waits for nothing). Render with a renderer that ' +
           'streams (renderToPipeableStream, renderToReadableStream; Next.js does), or remove stream: true from that connect() so the ' +
           'server waits for the complete result. The browser asks for the query now.',
@@ -1263,7 +1263,7 @@ interface Filed {
 /** The registry, one per process: shared by both layers of a server render. */
 function visitors(): Map<string, Filed> {
   const global = globalThis as { [key: symbol]: Map<string, Filed> | undefined };
-  return (global[Symbol.for('nogql.visitors')] ??= new Map());
+  return (global[Symbol.for('tactiql.visitors')] ??= new Map());
 }
 
 /** 128 random bits, as hex. */
@@ -1301,7 +1301,7 @@ function refuseVisitorIn(scope: RenderScope | undefined, what: string): void {
   if (scope?.kind !== 'cache') return;
   const where = scope.name === 'unstable-cache' ? 'unstable_cache()' : "a 'use cache' function or component";
   throw new Error(
-    `nogql: an api with clientComponentsAsVisitor: true ${what} inside ${where}, whose result is kept for every visitor: ` +
+    `tactiql: an api with clientComponentsAsVisitor: true ${what} inside ${where}, whose result is kept for every visitor: ` +
       "one visitor's data would answer the next. Mark it 'use cache: private' (kept for this visitor only), or fetch outside " +
       'the cached function and pass it what it needs.',
   );
@@ -1385,7 +1385,7 @@ export function servesThisRequest(client: Client, request: unknown): boolean {
   if (providedFor.get(client) === request) return true;
   providedToMany.add(client);
   console.warn(
-    'nogql: the urql Provider above <Hydrate> gives a client that serves more than one server request (it was made once, at ' +
+    'tactiql: the urql Provider above <Hydrate> gives a client that serves more than one server request (it was made once, at ' +
       'module level): its cache holds what an earlier request fetched. <Hydrate> renders this request\'s client components from a ' +
       'client of its own instead, as without a Provider, and restores nothing into the shared one; the browser keeps the ' +
       'Provider\'s client. Make the client per request, e.g. const [client] = useState(() => connect({ url }).client) in the ' +
@@ -1402,7 +1402,7 @@ function noteWithheld(operation: Operation): void {
   if (noted.has(name)) return;
   noted.add(name);
   console.warn(
-    `nogql: ${name} was sent by the server's HTML pass (a client component's query) without the options of the api given to ` +
+    `tactiql: ${name} was sent by the server's HTML pass (a client component's query) without the options of the api given to ` +
       `the nearest <Hydrate> above that component (the api of ${operation.context.url}, with fetchOptions, fetch or exchanges): ` +
       "the server rendered it as an anonymous visitor. If that api is the signed-in visitor's, add clientComponentsAsVisitor: true " +
       "to its connect(); never for an api that holds the server's own token (a layout's service api): render the component under " +
@@ -1431,7 +1431,7 @@ interface Streamed {
   results: Record<string, SentResult | Increment | undefined>;
 }
 
-const STREAMED = Symbol.for('nogql.streamed');
+const STREAMED = Symbol.for('tactiql.streamed');
 
 /** The lists whose `push` hands the rest of first parts on (see `restParts`). */
 const watchedLists = new WeakSet<Streamed[]>();
@@ -1712,7 +1712,7 @@ export function openStream(client: Client): boolean {
   if (hydration.renders > 1 && !warnedShared.has(client)) {
     warnedShared.add(client);
     console.warn(
-      'nogql: the client under <Hydrate> serves more than one server render (it was made once, at module level), so what client ' +
+      'tactiql: the client under <Hydrate> serves more than one server render (it was made once, at module level), so what client ' +
         'components fetch is not sent in the HTML (the browser asks again): another request\'s data must not reach this page. ' +
         'Make the client per request, e.g. const [client] = useState(() => connect({ url }).client) in the component with the Provider.',
     );
@@ -1751,5 +1751,5 @@ export function streamedScript(client: Client, tab?: string): string | undefined
   // Once it ran, its element leaves the document: the results live in the list only, where a
   // client takes them (and deletes them), and the page's text never holds a visitor's data
   // after a sign-out without a full load.
-  return `(globalThis[Symbol.for("nogql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}));var s=document.currentScript;s&&s.remove()`;
+  return `(globalThis[Symbol.for("tactiql.streamed")]??=[]).push(Object.assign(${json},{arrived:Date.now()}));var s=document.currentScript;s&&s.remove()`;
 }

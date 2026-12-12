@@ -1,4 +1,4 @@
-# nogql agents client-state: selection, drafts, computed values, objects not saved yet
+# tactiql agents client-state: selection, drafts, computed values, objects not saved yet
 
 There is no client state in the cache: no client-only fields, local resolvers or store writes. Keep the app's
 state in React state, a context or a signal, keyed by the data's ids, and combine the two where a component reads
@@ -59,7 +59,7 @@ export function TodoEditor({ todo }: { todo: Todo }) {
 ```
 
 A Map by id beside the data; the server's value shows again once the draft is dropped. Drafts that outlive the
-component go in a module store (`useSyncExternalStore`) or a signal, read the same way: "Client state" in the NoGQL guide (https://github.com/JoviDeCroock/NoGQL/blob/main/docs/guide/mutations.md#client-state).
+component go in a module store (`useSyncExternalStore`) or a signal, read the same way: "Client state" in the TactiQL guide (https://github.com/JoviDeCroock/NoGQL/blob/main/docs/guide/mutations.md#client-state).
 
 ## Computed values
 
@@ -115,5 +115,5 @@ export function Checklist() {
 ```
 
 Plain objects shaped like the data; a component typed `Pick<Todo, …>` takes both. One that will be saved goes
-in with `insert` (`nogql agents mutations`): it shows in the server's list until the server's object replaces it.
+in with `insert` (`tactiql agents mutations`): it shows in the server's list until the server's object replaces it.
 Counts and totals the mutation does not return: `patch` on the call, not state.

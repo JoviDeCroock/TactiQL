@@ -3,7 +3,7 @@ import { startQuery } from '../graphql';
 // The stale arguments of an earlier review that compiled on the branch it reviewed:
 // each changes a value after the query starts through a write the compiler sees now.
 // (Its callbacks a helper runs with the object were caught at the read then; now they are
-// NOGQL1004: callbacksRunErrors.ts.) The guard of `BracketGuard` is not hoisted.
+// TACTIQL1004: callbacksRunErrors.ts.) The guard of `BracketGuard` is not hoisted.
 
 // B1: a literal bracket call of an array method with a callback, and of a method.
 export function BracketForEach(items: { n: number }[]) {

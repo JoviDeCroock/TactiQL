@@ -15,7 +15,7 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { pollingEnv } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// Inside the package, so the project resolves `@nogql/vite-plugin`, the runtime and Vitest.
+// Inside the package, so the project resolves `@tactiql/vite-plugin`, the runtime and Vitest.
 const scratch = join(here, '.scratch', `vitest-${process.pid}`);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');

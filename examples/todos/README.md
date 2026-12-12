@@ -1,6 +1,6 @@
 # Todos
 
-Every feature of nogql on a schema of its own, served by graphql-js inside the page
+Every feature of tactiql on a schema of its own, served by graphql-js inside the page
 ([`src/server.ts`](src/server.ts)), so it runs with no backend: a list with comments you can
 show or hide, add, toggle, delete and "Mark all done"; a subscription to new todos; a search; a
 feed of every todo that polls; a todo's details with the author's other todos. Read it after the
@@ -37,7 +37,7 @@ public-API examples: this is where mutations are.
 
 The main screen's query, from the list, the row, the avatar and both context readers:
 
-<!-- $ nogql print TodoListQuery -->
+<!-- $ tactiql print TodoListQuery -->
 ```graphql
 # TodoListQuery (query) in src/TodoList.tsx
 # id: f2ae7f8a8ff890fcde9ce817fd78dfe197a5097d054bb2ae33c3c83b0fee8667
@@ -93,13 +93,13 @@ fragment TodoItem_todo on Todo {
   status
   text
 }
-# why each field: nogql print TodoListQuery --json --fields
+# why each field: tactiql print TodoListQuery --json --fields
 ```
 
 The row's `todo.author.id === viewer?.id` reads from two places, a fragment and a context;
-`nogql why` says where each one is selected:
+`tactiql why` says where each one is selected:
 
-<!-- $ nogql why src/TodoItem.tsx:28 -->
+<!-- $ tactiql why src/TodoItem.tsx:28 -->
 ```text
 src/TodoItem.tsx:28:13: todo.author
   selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
@@ -124,17 +124,17 @@ them), [`Search`](src/Search.tsx) (a union narrowed on `__typename`, `keepPrevio
 list that belongs to the author), [`TodoPage`](src/TodoPage.tsx) (a part that may come later:
 the comments are a query of their own under `<Suspense>`, preloaded together with the header by
 [`preloadTodoPage`](src/pageQueries.ts)), and [`entry-server.tsx`](src/entry-server.tsx) (the same app
-rendered to HTML). [`nogql.config.ts`](nogql.config.ts) turns on persisted operations: a build
+rendered to HTML). [`tactiql.config.ts`](tactiql.config.ts) turns on persisted operations: a build
 writes `persisted-operations.json`, and the in-page server answers ids.
 
 ## Run it, and its tests
 
 ```sh
 pnpm install
-pnpm --filter nogql-example-todos dev      # http://localhost:5173
-pnpm --filter nogql-example-todos check    # nogql check
-pnpm --filter nogql-example-todos build    # vite build, with persisted-operations.json
-pnpm --filter nogql-example-todos test     # the screens on the fixture client
+pnpm --filter tactiql-example-todos dev      # http://localhost:5173
+pnpm --filter tactiql-example-todos check    # tactiql check
+pnpm --filter tactiql-example-todos build    # vite build, with persisted-operations.json
+pnpm --filter tactiql-example-todos test     # the screens on the fixture client
 ```
 
 - [`test/App.test.tsx`](test/App.test.tsx): `TodoList` and `AllTodos` on `mockClient()`, its
@@ -143,10 +143,10 @@ pnpm --filter nogql-example-todos test     # the screens on the fixture client
   for both loaded pages again (`refetch: poll`); a todo added to the feed is its first row and one
   removed leaves it, each while its mutation runs.
 - [`test/TodoPage.test.tsx`](test/TodoPage.test.tsx): both requests of `TodoPage` go out together;
-  the header shows while the comments are still on their way (`nogql agents later-parts`).
+  the header shows while the comments are still on their way (`tactiql agents later-parts`).
 - [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, rendered on the
   server and used in happy-dom, with and without persisted operations; the hover's preload
   (one first page, no fallback on the click) and the server's `api.pages()` loop.
 - [`test/fixtures.test.ts`](test/fixtures.test.ts) and
-  [`test/screen-fixtures.test.ts`](test/screen-fixtures.test.ts): what `nogql print --fixture`
+  [`test/screen-fixtures.test.ts`](test/screen-fixtures.test.ts): what `tactiql print --fixture`
   prints, pasted as it is, renders every screen.

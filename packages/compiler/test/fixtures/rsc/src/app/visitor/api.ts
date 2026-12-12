@@ -4,13 +4,13 @@ import { connect } from '../../graphql';
 
 const url = 'http://localhost/graphql';
 
-/** Flagged as the visitor's, made once for every request: NOGQL1270 (not NOGQL1186 as well). */
+/** Flagged as the visitor's, made once for every request: TACTIQL1270 (not TACTIQL1186 as well). */
 export const everyone = connect({ url, clientComponentsAsVisitor: true });
 
-/** Public data, one client for every request on purpose: no NOGQL1186. */
+/** Public data, one client for every request on purpose: no TACTIQL1186. */
 export const publicApi = connect({ url, shared: true });
 
-/** The server's own token, flagged: NOGQL1270. */
+/** The server's own token, flagged: TACTIQL1270. */
 export const getServiceApi = cache(() =>
   connect({ url, fetchOptions: { headers: { authorization: `Bearer ${process.env.SERVICE_TOKEN}` } }, clientComponentsAsVisitor: true }),
 );
@@ -33,5 +33,5 @@ export function apiFor(request: Request) {
   return connect({ url, fetchOptions: { headers: { cookie: request.headers.get('cookie') ?? '' } }, clientComponentsAsVisitor: true });
 }
 
-/** The flag off: no NOGQL1270. */
+/** The flag off: no TACTIQL1270. */
 export const getPlainApi = cache(() => connect({ url, clientComponentsAsVisitor: false }));

@@ -215,11 +215,11 @@ interface Shown {
 
 /**
  * The error of variables that read the live query computing them: a query cannot depend on
- * its own result (the compiler rejects it, NOGQL1149; this stops what it could not see).
+ * its own result (the compiler rejects it, TACTIQL1149; this stops what it could not see).
  */
 function ownRead(name: string): Error {
   return new Error(
-    `nogql: the variables of ${name} read the live query that runs it (its data, loading or error), and a query cannot depend on its ` +
+    `tactiql: the variables of ${name} read the live query that runs it (its data, loading or error), and a query cannot depend on its ` +
       'own result. Make a second definition that takes the value as its argument and run it on the first one\'s data: ' +
       'api.live(second, computed(() => current.data.value?.count)).',
   );
@@ -255,7 +255,7 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
   let shown: Shown | undefined;
   /** Set while the variables are computed: a read of this live query's own signals then throws instead of looping. */
   let computing = false;
-  /** What a test put in the signals (`mockLive()` of `@nogql/runtime/testing`): nothing is requested meanwhile. */
+  /** What a test put in the signals (`mockLive()` of `@tactiql/runtime/testing`): nothing is requested meanwhile. */
   let mocked: MockedState | undefined;
   /**
    * Written when the cache may have changed while nothing observes the live query: every
@@ -841,7 +841,7 @@ let outside: ReturnType<typeof createPages> | undefined;
 const feedContexts = new WeakMap<Client, WeakMap<OperationArtifact, Partial<OperationContext>>>();
 function outsidePages(): ReturnType<typeof createPages> {
   const rendering = (): never => {
-    throw new Error('nogql: a live feed does not render.');
+    throw new Error('tactiql: a live feed does not render.');
   };
   return (outside ??= createPages({
     useClient: rendering,
@@ -1132,8 +1132,8 @@ function liveArgs(definition: unknown, rest: readonly unknown[]): [CompiledDefin
   if (isFeedDefinition(definition)) return [definition, rest[0], rest[1] as LiveOptions | undefined];
   if (!isDefinition(definition)) {
     throw new Error(
-      'nogql: live() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else. ' +
-        'Pass the definition by its name, and make sure the nogql compiler runs on the module that defines it.',
+      'tactiql: live() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else. ' +
+        'Pass the definition by its name, and make sure the tactiql compiler runs on the module that defines it.',
     );
   }
   const [arg, options] = split(definition, rest);
@@ -1151,7 +1151,7 @@ const sessions = new WeakMap<object, SessionApi>();
 /** What a call that needs a client rejects with while the signal holds none. */
 function noClient(what: string): Error {
   return new Error(
-    `nogql: ${what} needs a client, and the signal connect() was given holds null (signed out). It is not kept for the next ` +
+    `tactiql: ${what} needs a client, and the signal connect() was given holds null (signed out). It is not kept for the next ` +
       'client: call it once there is one (after sign-in), or check api.client first.',
   );
 }
@@ -1159,7 +1159,7 @@ function noClient(what: string): Error {
 /** What a call on its way when the client changed rejects with: its answer belongs to the last session. */
 function switched(): DOMException {
   return new DOMException(
-    'nogql: the client changed (sign-in, sign-out or another account) while this was on its way: its answer belongs to the ' +
+    'tactiql: the client changed (sign-in, sign-out or another account) while this was on its way: its answer belongs to the ' +
       'last session and reaches nothing.',
     'AbortError',
   );
@@ -1242,10 +1242,10 @@ function sessionApi(clients: ReadonlySignal<Client | null>): SessionApi {
       return untilSwitch(clients, core.client, options?.signal, (signal) => core.query(artifact, variables, read, withSignal(options, signal)));
     },
     watch: (definition, ...rest) => {
-      if (!isDefinition(definition)) throw new Error('nogql: watch() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else.');
+      if (!isDefinition(definition)) throw new Error('tactiql: watch() takes a definition, export const name = defineQuery((query, arg) => ...), and was given something else.');
       let arg = definition.arity ? rest[0] : undefined;
       const listener = (definition.arity ? rest[1] : rest[0]) as (state: WatchState<unknown>) => void;
-      if (typeof listener !== 'function') throw new Error('nogql: watch() takes a listener function after the definition and its argument.');
+      if (typeof listener !== 'function') throw new Error('tactiql: watch() takes a listener function after the definition and its argument.');
       let inner: Watching | undefined;
       let first = true;
       let stopped = false;
@@ -1357,7 +1357,7 @@ const NOT_A_TARGET =
 /** `refetch(live)` for a runtime without a view library: asks the network for the live query's current argument again. */
 export function refetch(target: unknown, options?: RefetchOptions): Promise<void> {
   const found = targetOf(target);
-  if (!found) throw new Error(`nogql: refetch() ${NOT_A_TARGET}`);
+  if (!found) throw new Error(`tactiql: refetch() ${NOT_A_TARGET}`);
   return found.refetch(options?.requestPolicy ?? 'network-only');
 }
 

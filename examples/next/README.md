@@ -28,11 +28,11 @@ union. Read it after [todos](../todos/README.md).
 The definition's query: the page, the server components and the client component all read
 from it (a test that reads it adds nothing: what the app fetches is what the app reads):
 
-<!-- $ nogql print queries_todoByIdQuery -->
+<!-- $ tactiql print queries_todoByIdQuery -->
 ```graphql
 # queries_todoByIdQuery (query) in src/queries.ts
 # id: 7b7b0fbced44eff24bcc43b527e090a3a5b8e13ed3cefad989a67f2f8195e786
-# $id: ID! = $nogql_param
+# $id: ID! = $tactiql_param
 # typenames: Todo, User
 # includes Author_todo from src/app/todos/[id]/Author.tsx (Author)
 # includes Avatar_user from src/app/todos/[id]/Avatar.tsx (Avatar)
@@ -85,13 +85,13 @@ fragment TodoCard_todo on Todo {
   text
   ...Author_todo
 }
-# why each field: nogql print queries_todoByIdQuery --json --fields
+# why each field: tactiql print queries_todoByIdQuery --json --fields
 ```
 
 `status` is read only in the browser, in a client component, yet it is in the query the server
 sends:
 
-<!-- $ nogql why src/app/todos/[id]/LiveStatus.tsx:21 -->
+<!-- $ tactiql why src/app/todos/[id]/LiveStatus.tsx:21 -->
 ```text
 src/app/todos/[id]/LiveStatus.tsx:21:31: todo.status
   selects Todo.status in fragment LiveStatus_todoById (src/app/todos/[id]/LiveStatus.tsx) at status
@@ -110,18 +110,18 @@ with the request's api (`await api.preload(inbox)`; in a signed-in app, the memb
 the client component [`Inbox`](src/app/inbox/Inbox.tsx) with "Load more" from the browser, while
 [`Compose`](src/app/inbox/Compose.tsx), another client component, adds a todo that shows at the
 top of the inbox at once (`insert: { into: feed }` on the same definition). Nothing is asked
-again on load: not by the server's HTML pass, not by the browser. [`nogql.config.ts`](nogql.config.ts) turns on server components and persisted
+again on load: not by the server's HTML pass, not by the browser. [`tactiql.config.ts`](tactiql.config.ts) turns on server components and persisted
 operations (production builds send ids only).
 
 ## Run it, and its tests
 
 ```sh
 pnpm install
-pnpm --filter nogql-example-next dev        # http://localhost:3000
-pnpm --filter nogql-example-next check      # nogql check
-pnpm --filter nogql-example-next build      # next build (its type check covers test/ too)
-pnpm --filter nogql-example-next test       # the unit tests, on the fixture client
-pnpm --filter nogql-example-next test:e2e   # next dev and next start, heavy
+pnpm --filter tactiql-example-next dev        # http://localhost:3000
+pnpm --filter tactiql-example-next check      # tactiql check
+pnpm --filter tactiql-example-next build      # next build (its type check covers test/ too)
+pnpm --filter tactiql-example-next test       # the unit tests, on the fixture client
+pnpm --filter tactiql-example-next test:e2e   # next dev and next start, heavy
 ```
 
 - [`test/hydrate.test.tsx`](test/hydrate.test.tsx): the page with `<Hydrate>` on `mockClient()`:

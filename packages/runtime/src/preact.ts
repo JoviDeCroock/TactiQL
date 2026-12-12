@@ -71,7 +71,7 @@ if (process.env.NODE_ENV !== 'production') {
   };
 }
 
-/** The client of the Provider above, or a nogql error naming the fix (urql's own `useClient` throws only in development, and says less). */
+/** The client of the Provider above, or a tactiql error naming the fix (urql's own `useClient` throws only in development, and says less). */
 function useClient(entry: string): Client {
   const client = useContext(Context) as Client | undefined;
   if (typeof client?.executeRequestOperation !== 'function') throw noClient(entry, 'preact');

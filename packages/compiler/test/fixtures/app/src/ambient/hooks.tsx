@@ -13,7 +13,7 @@ export function Caller() {
 
 export const page = defineQuery((query, after: string) => query.todoPages({ first: 2, after }).edges);
 
-// A reader of a definition: a signal is fine, a context is not (NOGQL1138).
+// A reader of a definition: a signal is fine, a context is not (TACTIQL1138).
 export function DefinitionReader({ after }: { after: string }) {
   const settings = useContext(LocaleContext);
   return startQuery(page, after).map(({ node }) => [node.note({ locale: locale.value }), node.comments({ first: settings.detailed ? 3 : 1 }).length]);

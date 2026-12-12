@@ -1,6 +1,6 @@
 import { startMutation } from './graphql';
 
-// The mutations the help desk calls, for nogql print.
+// The mutations the help desk calls, for tactiql print.
 export function Actions({ id }: { id: string }) {
   const mutation = startMutation();
   const wrapped = () => mutation.setStatusPayload({ id, status: 'CLOSED' });

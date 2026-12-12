@@ -13,7 +13,7 @@ afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: tr
 
 /** A project whose node_modules has `typescript` at `version`, without the TypeScript 7 API (5.x has no `sync` entry). */
 function projectOn(version: string): string {
-  const root = mkdtempSync(join(tmpdir(), 'nogql-backend-'));
+  const root = mkdtempSync(join(tmpdir(), 'tactiql-backend-'));
   roots.push(root);
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'app', devDependencies: { typescript: version } }));
   mkdirSync(join(root, 'node_modules/typescript/lib'), { recursive: true });
@@ -23,7 +23,7 @@ function projectOn(version: string): string {
 }
 
 describe('the type checker', () => {
-  it('is tsrs, which @nogql/compiler depends on, in a project on TypeScript 5', async () => {
+  it('is tsrs, which @tactiql/compiler depends on, in a project on TypeScript 5', async () => {
     const backend = await loadBackend(undefined, projectOn('5.9.3'));
     expect(backend.name).toBe('tsrs');
     expect(typeof backend.sync.API).toBe('function');
@@ -40,8 +40,8 @@ describe('the type checker', () => {
     // repository it resolves the workspace's).
     const root = projectOn('5.9.3');
     await expect(loadBackend('typescript', root, join(root, 'package.json'))).rejects.toThrow(
-      `nogql: backend 'typescript' needs typescript 7.1 or newer, and this project has typescript 5.9.3. ` +
-        'Remove "backend" from the config: the compiler then runs on tsrs, which @nogql/compiler brings, and the project keeps its TypeScript.',
+      `tactiql: backend 'typescript' needs typescript 7.1 or newer, and this project has typescript 5.9.3. ` +
+        'Remove "backend" from the config: the compiler then runs on tsrs, which @tactiql/compiler brings, and the project keeps its TypeScript.',
     );
   });
 

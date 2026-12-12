@@ -10,10 +10,10 @@ import * as esbuild from 'esbuild';
 import { watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import type { BackendName } from '@nogql/compiler';
-import nogqlEsbuild from '../src/esbuild.ts';
-import nogqlRollup from '../src/rollup.ts';
-import { nogql } from '../src/index.ts';
+import type { BackendName } from '@tactiql/compiler';
+import tactiqlEsbuild from '../src/esbuild.ts';
+import tactiqlRollup from '../src/rollup.ts';
+import { tactiql } from '../src/index.ts';
 import { errorText, makeProject, play, scenarios, scratch, type Live, type Tool } from '../../vite-plugin/test/served.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
@@ -46,7 +46,7 @@ function typescript(): RollupPlugin {
 }
 
 async function rollupLive(root: string): Promise<Live> {
-  /** What nogql last compiled each module to: a module Rollup takes from its cache is served as it was. */
+  /** What tactiql last compiled each module to: a module Rollup takes from its cache is served as it was. */
   const compiled = new Map<string, string>();
   /** The modules of the last build, and those it transformed. */
   let modules: string[] = [];
@@ -72,10 +72,10 @@ async function rollupLive(root: string): Promise<Live> {
       modules = [...this.getModuleIds()].filter((id) => id.startsWith(`${root}/`)).map((id) => relative(root, id));
     },
   };
-  // A module nogql reports an error for: the error is what is served of it (by the module
+  // A module tactiql reports an error for: the error is what is served of it (by the module
   // it compiled, not the file the diagnostic is in).
-  const nogql = nogqlRollup({ root }) as RollupPlugin;
-  const hook = nogql.transform as { handler: (this: unknown, code: string, id: string) => unknown } | ((this: unknown, code: string, id: string) => unknown);
+  const tactiql = tactiqlRollup({ root }) as RollupPlugin;
+  const hook = tactiql.transform as { handler: (this: unknown, code: string, id: string) => unknown } | ((this: unknown, code: string, id: string) => unknown);
   const handler = typeof hook === 'function' ? hook : hook.handler;
   const wrapped = async function (this: unknown, code: string, id: string) {
     try {
@@ -88,11 +88,11 @@ async function rollupLive(root: string): Promise<Live> {
       throw thrown;
     }
   };
-  nogql.transform = (typeof hook === 'function' ? wrapped : { ...hook, handler: wrapped }) as RollupPlugin['transform'];
+  tactiql.transform = (typeof hook === 'function' ? wrapped : { ...hook, handler: wrapped }) as RollupPlugin['transform'];
   const watcher = rollupWatch({
     input: join(root, 'src', 'main.tsx'),
     external: (id) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0'),
-    plugins: [nogql, record, typescript()],
+    plugins: [tactiql, record, typescript()],
     output: { dir: join(root, 'dist'), format: 'esm' },
     // Polling (see watching.ts), and the files a step hides (`Live.hide`) ignored.
     watch: { buildDelay: 50, chokidar: { ...rollupPolling.chokidar, ignored: (path: string) => hidden.has(path) } },
@@ -127,7 +127,7 @@ async function rollupLive(root: string): Promise<Live> {
   return {
     async served() {
       if (building) return undefined;
-      // After an error, what it compiled (an error of nogql's included).
+      // After an error, what it compiled (an error of tactiql's included).
       const files = error ? [...transformed] : modules;
       const served: Map<string, string> = new Map();
       for (const file of files) if (compiled.has(file)) served.set(file, compiled.get(file)!);
@@ -147,7 +147,7 @@ async function rollupLive(root: string): Promise<Live> {
     // created as Rollup adds the project's directories to its watcher again after a build,
     // which it takes as there from the start (Rollup's own gap: see dependencies.test.ts). The
     // files are saved again (touched) every 250 ms until it reports one or a build starts; 5 s
-    // for a file nogql does not have watched, which stays unseen.
+    // for a file tactiql does not have watched, which stays unseen.
     async after(files) {
       const paths = files.flatMap((file) => [join(root, file), dirname(join(root, file))]);
       for (let round = 0; round < 20 && !files.some((file) => reported.has(file)) && !(await starts(before, 250)); round++) touch(paths);
@@ -162,9 +162,9 @@ async function esbuildLive(root: string): Promise<Live> {
   const compiled = new Map<string, string>();
   let loaded = new Set<string>();
   let state: { modules: string[] } | { error: unknown; file?: string } = { modules: [] };
-  const plugin = nogqlEsbuild();
+  const plugin = tactiqlEsbuild();
   const setup = plugin.setup.bind(plugin);
-  // What nogql's `onLoad` hands esbuild is what it compiled.
+  // What tactiql's `onLoad` hands esbuild is what it compiled.
   plugin.setup = (build) => setup(new Proxy(build, {
     get(target, key) {
       if (key !== 'onLoad') return Reflect.get(target, key);
@@ -201,14 +201,14 @@ async function esbuildLive(root: string): Promise<Live> {
       const result = await context.rebuild();
       state = { modules: Object.keys(result.metafile!.inputs) };
     } catch (error) {
-      const first = (error as esbuild.BuildFailure).errors?.find((message) => /NOGQL\d{4}/.test(message.text));
+      const first = (error as esbuild.BuildFailure).errors?.find((message) => /TACTIQL\d{4}/.test(message.text));
       state = { error: first ? first.text : error, file: first?.location?.file && join(root, first.location.file) };
     }
   };
   await build();
   return {
     async served() {
-      // After an error, what it compiled (an error of nogql's included, by the module it compiled).
+      // After an error, what it compiled (an error of tactiql's included, by the module it compiled).
       if ('error' in state) return new Map([...loaded].flatMap((file) => (compiled.has(file) ? [[file, compiled.get(file)!]] : [])));
       const served: Map<string, string> = new Map();
       for (const file of state.modules) if (compiled.has(file)) served.set(file, compiled.get(file)!);
@@ -231,16 +231,16 @@ interface Built {
 }
 
 /**
- * Webpack and Rspack in watch mode, as nogql meets them: neither asks the session which
+ * Webpack and Rspack in watch mode, as tactiql meets them: neither asks the session which
  * modules an edit affects. A build hands the plugin the files the watcher saw change
  * (`watchChange`), runs `watchRun` and `buildStart`, then builds a module again only when it
  * is new to the build, its loader marked it not cacheable, or its file or a file its loader
  * added as a dependency changed; every other module is served from the cache as it was.
- * Which modules the build reaches, and in what order, esbuild resolves; nogql's transform
+ * Which modules the build reaches, and in what order, esbuild resolves; tactiql's transform
  * runs through the context a webpack loader gives it.
  */
 async function webpackLive(root: string): Promise<Live> {
-  const plugin = nogql.raw({ root }, { framework: 'webpack' }) as unknown as {
+  const plugin = tactiql.raw({ root }, { framework: 'webpack' }) as unknown as {
     buildStart(this: object): Promise<void>;
     watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }): void;
     transform: { handler(this: object, code: string, id: string): { code: string } | undefined };
@@ -296,7 +296,7 @@ async function webpackLive(root: string): Promise<Live> {
         }
         served.set(file, built!.output);
         if (/^(ERROR|THROWS)/.test(built!.output)) failed = true;
-        // esbuild bundles the source: only what nogql served is compared.
+        // esbuild bundles the source: only what tactiql served is compared.
         return { contents: code, loader: args.path.endsWith('x') ? 'tsx' : 'ts' };
       });
     },

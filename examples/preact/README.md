@@ -1,7 +1,7 @@
 # Preact
 
-The todos app in Preact (`runtime: '@nogql/runtime/preact'` in
-[`nogql.config.ts`](nogql.config.ts)), on a smaller schema whose `toggleTodo` returns a payload
+The todos app in Preact (`runtime: '@tactiql/runtime/preact'` in
+[`tactiql.config.ts`](tactiql.config.ts)), on a smaller schema whose `toggleTodo` returns a payload
 wrapper, served by graphql-js inside the page ([`src/server.ts`](src/server.ts)). What differs
 from [todos](../todos/README.md) is what to read here; for signals, read
 [rick-and-morty](../rick-and-morty/README.md).
@@ -21,7 +21,7 @@ from [todos](../todos/README.md) is what to read here; for signals, read
 
 The list's query; the fragment carries the props as variables:
 
-<!-- $ nogql print src/TodoList.tsx -->
+<!-- $ tactiql print src/TodoList.tsx -->
 ```graphql
 # TodoListQuery (query) in src/TodoList.tsx
 # id: 28a9af017b3cc3bfe4dd72c713ca3ce711380dec1c82519b1b4ff3c1b500d680
@@ -59,12 +59,12 @@ fragment TodoItem_todo_cbe8fda7 on Todo {
   status
   text
 }
-# why each field: nogql print TodoListQuery --json --fields
+# why each field: tactiql print TodoListQuery --json --fields
 ```
 
-`todo.author.name` is read under a prop; `nogql why` says what guards it and where that comes from:
+`todo.author.name` is read under a prop; `tactiql why` says what guards it and where that comes from:
 
-<!-- $ nogql why src/TodoItem.tsx:18 -->
+<!-- $ tactiql why src/TodoItem.tsx:18 -->
 ```text
 src/TodoItem.tsx:18:36: todo.author
   selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
@@ -87,9 +87,9 @@ a subscription with a reducer).
 
 ```sh
 pnpm install
-pnpm --filter nogql-example-preact dev      # http://localhost:5173
-pnpm --filter nogql-example-preact check    # nogql check
-pnpm --filter nogql-example-preact build    # vite build
+pnpm --filter tactiql-example-preact dev      # http://localhost:5173
+pnpm --filter tactiql-example-preact check    # tactiql check
+pnpm --filter tactiql-example-preact build    # vite build
 pnpm exec vitest run examples/preact        # from the repository root
 ```
 

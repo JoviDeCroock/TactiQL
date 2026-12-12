@@ -1,5 +1,5 @@
 /**
- * `@nogql/runtime/react` in React Server Components (the `react-server` export condition):
+ * `@tactiql/runtime/react` in React Server Components (the `react-server` export condition):
  * server components have no hooks and no state. They run definitions with
  * `await api.fetch(definition, arg)` and render client components, which run the hooks.
  */
@@ -47,7 +47,7 @@ async function LaterParts({ parts, fallback, children }: { parts: readonly Later
 function serverOnly(name: string): () => never {
   return () => {
     throw new Error(
-      `nogql: ${name}() runs in a client component, and this is a server component (React Server Components have no hooks). ` +
+      `tactiql: ${name}() runs in a client component, and this is a server component (React Server Components have no hooks). ` +
         "In a server component, await api.fetch(definition, arg) with const api = getApi() (React's cache(() => connect({ url }))), " +
         "and pass the data on as props; or move the read into a component of a module that starts with 'use client'.",
     );

@@ -32,7 +32,7 @@ const runs = Number(values.runs);
 const backend = values.backend as BackendName;
 
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-bench-')));
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-bench-')));
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1]!;
 try {
   generate(root, features);

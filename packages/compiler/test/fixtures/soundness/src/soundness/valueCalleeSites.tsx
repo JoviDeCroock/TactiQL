@@ -26,7 +26,7 @@ function showAny(todo: any) {
   return String(todo.done);
 }
 
-/** One of them takes it typed any: NOGQL1160, as when it is called by name. */
+/** One of them takes it typed any: TACTIQL1160, as when it is called by name. */
 export function AnyEither({ flag }: { flag: boolean }) {
   const todo = startQuery().todos({ limit: 1 })[0]!;
   const show = flag ? showTyped : showAny;

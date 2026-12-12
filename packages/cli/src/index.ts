@@ -72,7 +72,7 @@ import {
   writeSnapshot,
   CHANGE_KINDS,
   type WhyGuarded,
-} from '@nogql/compiler';
+} from '@tactiql/compiler';
 import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
@@ -93,37 +93,37 @@ interface Command {
 
 const COMMANDS: Record<string, Command> = {
   init: {
-    usage: 'nogql init [--schema <file-or-url> [--header "Name: value"]...] [--dry-run] [--agents]',
-    summary: 'Set NoGQL up in a project, an existing urql app included: config, schema module, Vite plugin',
+    usage: 'tactiql init [--schema <file-or-url> [--header "Name: value"]...] [--dry-run] [--agents]',
+    summary: 'Set TactiQL up in a project, an existing urql app included: config, schema module, Vite plugin',
     details:
       'Finds the schema (schema.graphql or another *.graphql file, here or in src/, graphql/, schema/); --schema <url>\n' +
       'introspects an endpoint into schema.graphql, sending each --header (write "Authorization: Bearer $TOKEN": the\n' +
-      'shell reads it from your environment; nogql writes it nowhere). Writes nogql.config.ts (pointing at the tsconfig\n' +
+      'shell reads it from your environment; tactiql writes it nowhere). Writes tactiql.config.ts (pointing at the tsconfig\n' +
       'that includes the generated module: a tsconfig.json that only references tsconfig.app.json is followed), the\n' +
-      'generated module and src/QueryRoot.tsx; adds nogql() to the Vite config when the edit is unambiguous and prints\n' +
+      'generated module and src/QueryRoot.tsx; adds tactiql() to the Vite config when the edit is unambiguous and prints\n' +
       'the two lines otherwise; finds the app\'s urql Provider and client and adds no second one. Prints every decision\n' +
       'and the first component to write, on the schema\'s first query field. Writes nothing the project already has:\n' +
       'running it again changes nothing. --dry-run prints the same and writes nothing. With --agents, also writes the\n' +
       'guide for coding agents into AGENTS.md, between markers, replacing the section when it is already there.',
-    example: 'nogql init --schema https://api.example.com/graphql --header "Authorization: Bearer $API_TOKEN"',
+    example: 'tactiql init --schema https://api.example.com/graphql --header "Authorization: Bearer $API_TOKEN"',
   },
   codegen: {
-    usage: 'nogql codegen [--check] [--snapshot]',
+    usage: 'tactiql codegen [--check] [--snapshot]',
     summary: 'Generate the TypeScript schema module from the GraphQL schema, and the operations snapshot',
     details:
       'Writes the schema module (output), and next to it graphql.cache.ts (Graphcache\'s possibleTypes and keys) when the\n' +
       'package depends on @urql/exchange-graphcache or the config says graphcache: true. --check writes nothing and\n' +
-      'exits 1 when a generated file is not what codegen would write (for CI). Warns (NOGQL1250) when the installed\n' +
+      'exits 1 when a generated file is not what codegen would write (for CI). Warns (TACTIQL1250) when the installed\n' +
       'Graphcache is older than 8.1, which ignores possibleTypes.\n' +
-      'The operations snapshot (nogql.operations.graphql, the config\'s snapshot): every request the app sends, field by\n' +
+      'The operations snapshot (tactiql.operations.graphql, the config\'s snapshot): every request the app sends, field by\n' +
       'field, with where each field is read and how many times it is fetched, for pull requests to show what a change\n' +
       'costs. Written when the config names it or the file is there; --snapshot writes it the first time. It compiles the\n' +
       'project, and is not written while the project has errors. After a merge conflict in it, run codegen: it never\n' +
       'reads the old one.',
-    example: 'nogql codegen --check',
+    example: 'tactiql codegen --check',
   },
   diff: {
-    usage: 'nogql diff [--base <ref>] [--json | --markdown] [--fail-on <kinds>]',
+    usage: 'tactiql diff [--base <ref>] [--json | --markdown] [--fail-on <kinds>]',
     summary: 'Say what a change costs on the network: the operations against the base branch\'s snapshot',
     details:
       'Compiles the working tree\'s operations and compares them with the snapshot committed at the base, read with git\n' +
@@ -138,10 +138,10 @@ const COMMANDS: Record<string, Command> = {
       'changes: [{ kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query? }] }],\n' +
       `counts }. Exit code 0, or 1 with --fail-on <kinds> (comma-separated: ${CHANGE_KINDS.join(', ')}) when a change of\n` +
       'one of them is there. A base without a snapshot: says how to get one, exit code 0.',
-    example: 'nogql diff --base origin/main --markdown',
+    example: 'tactiql diff --base origin/main --markdown',
   },
   check: {
-    usage: 'nogql check [files...] [--fix | --watch [--poll [ms]]]',
+    usage: 'tactiql check [files...] [--fix | --watch [--poll [ms]]]',
     summary: 'Analyze the project, or only the given modules and what their queries spread',
     details:
       'Exit code 0: no errors. 1: there are errors. 2: usage or config problem.\n' +
@@ -152,14 +152,14 @@ const COMMANDS: Record<string, Command> = {
       'or never. --poll [ms]: no file system events, only looking, every ms (1000 by default): for a network volume.\n' +
       '--fix applies the edits of every diagnostic that has a fix (a fix whose edits overlap another\'s waits for the\n' +
       'next round, up to 10), prints each fix and the files it changed (--json: fixed), then checks again: the exit\n' +
-      'code is that check\'s. A fix of the config file (NOGQL1147) regenerates the schema module.\n' +
+      'code is that check\'s. A fix of the config file (TACTIQL1147) regenerates the schema module.\n' +
       'Checking a module that only has fragments reports its own problems; problems of a fragment inside a query\n' +
       '(arguments, conflicts) are reported for the module that starts the query. The operations of other modules\n' +
       'that its reads are part of (the query of a hook it reads from) are checked too and listed (--json: feeds).',
-    example: 'nogql check src/TodoList.tsx --json',
+    example: 'tactiql check src/TodoList.tsx --json',
   },
   print: {
-    usage: 'nogql print [files-or-names...] [--json --fields] | nogql print [files...] --fixture <Component> [--type <Name>]',
+    usage: 'tactiql print [files-or-names...] [--json --fields] | tactiql print [files...] --fixture <Component> [--type <Name>]',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
@@ -176,7 +176,7 @@ const COMMANDS: Record<string, Command> = {
       'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
       'count), 1 when none matches or a module they are built from has an error.\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
-      '(with the fragments it spreads), as a mock() call of @nogql/runtime/testing to paste into a test; for a live\n' +
+      '(with the fragments it spreads), as a mock() call of @tactiql/runtime/testing to paste into a test; for a live\n' +
       'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
       'an interface or union is printed as one of its object types (the first one the component narrows to), with\n' +
       'that type\'s fields; a comment names the others, and --type <Name> prints that one instead. A list prop is\n' +
@@ -189,10 +189,10 @@ const COMMANDS: Record<string, Command> = {
       'one, the same placeholders, as a const: const fixture = { ... } satisfies ClientFixture (satisfies keeps\n' +
       'literal types a const alone widens); render <Provider value={mockClient(fixture)}><Screen /></Provider>. Files\n' +
       'given narrow where the function is looked for. --json adds screen ({ code, const, operations, import }).',
-    example: 'nogql print src/TodoList.tsx --json',
+    example: 'tactiql print src/TodoList.tsx --json',
   },
   why: {
-    usage: 'nogql why <file>:<line>[:<column>] [--brief]',
+    usage: 'tactiql why <file>:<line>[:<column>] [--brief]',
     summary: 'Explain where the reads at a position or on a line end up, or why they cannot be traced',
     details:
       'Prints the field a read selects, the fragment or operation it lands in, the response path, and every\n' +
@@ -204,10 +204,10 @@ const COMMANDS: Record<string, Command> = {
       '(no read there: the nearest read on the line is named). A line without reads lists its calls (array methods,\n' +
       'functions) and what each does with schema data. --brief: one row per read and operation that includes it:\n' +
       'line, column, text, kind, operation, path, when (its conditions), and lost (the expression the compiler could not follow).',
-    example: 'nogql why src/TodoItem.tsx:5 --brief --json',
+    example: 'tactiql why src/TodoItem.tsx:5 --brief --json',
   },
   transform: {
-    usage: 'nogql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
+    usage: 'tactiql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
     summary: 'Write the compiled modules, for build systems without a plugin (a plain tsc pipeline)',
     details:
       'Compiles the given modules, or the whole project (its modules, declaration files and the generated schema\n' +
@@ -216,48 +216,48 @@ const COMMANDS: Record<string, Command> = {
       'do not name, so it starts with // @ts-nocheck: type-check the sources (npx --no -- tsc --noEmit), not the output.\n' +
       '--stdout prints one compiled module. Nothing is written when there are errors (exit code 1).\n' +
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
-      '--verify compiles the development check of hoisted arguments in. The manifest: "nogql persist".\n' +
+      '--verify compiles the development check of hoisted arguments in. The manifest: "tactiql persist".\n' +
       "A module's output depends on other files: a query's document holds what the modules that read its data read\n" +
       'and the fragments of the components it renders, and the compiler follows the types those modules import (a\n' +
       'constant used as a key, an interface, a Pick<> alias), the schema and the tsconfig. A pipeline that keeps\n' +
       'outputs between runs keys each module on its own text and its --json "dependencies", and when a file changes\n' +
       'transforms again: that file, the modules whose dependencies list it, and the modules in its "dependents" as the\n' +
       'run after the change reports them (a module that starts running a definition is not among its dependencies yet).',
-    example: 'nogql transform --out-dir build/compiled && npx --no -- tsc -p build/compiled',
+    example: 'tactiql transform --out-dir build/compiled && npx --no -- tsc -p build/compiled',
   },
   persist: {
-    usage: 'nogql persist [file]',
+    usage: 'tactiql persist [file]',
     summary: 'Write the persisted operations manifest ({ id: document })',
-    example: 'nogql persist dist/persisted-operations.json',
+    example: 'tactiql persist dist/persisted-operations.json',
   },
   agents: {
-    usage: 'nogql agents [topic] [--topics | --all]',
+    usage: 'tactiql agents [topic] [--topics | --all]',
     summary: 'Print the guide for coding agents, to pipe into AGENTS.md or CLAUDE.md, or one of its topics',
     details:
       'Without arguments: the guide, with the list of topics at its top. A topic (or one of its other names, such as\n' +
       'sign-in for auth or load-more for pagination) prints that topic; --topics lists them, one line each; --all\n' +
-      'prints the guide and every topic. An unknown name prints the list (exit code 1). "nogql init --agents" writes\n' +
-      'the guide into AGENTS.md instead, replacing the nogql section when there is one; "nogql check" notes when that\n' +
+      'prints the guide and every topic. An unknown name prints the list (exit code 1). "tactiql init --agents" writes\n' +
+      'the guide into AGENTS.md instead, replacing the tactiql section when there is one; "tactiql check" notes when that\n' +
       'section is another version\'s.',
-    example: 'nogql agents sign-in',
+    example: 'tactiql agents sign-in',
   },
   explain: {
-    usage: 'nogql explain [code]',
+    usage: 'tactiql explain [code]',
     summary: 'Explain a diagnostic code and how to fix it; lists all codes without one',
-    example: 'nogql explain NOGQL1001',
+    example: 'tactiql explain TACTIQL1001',
   },
 };
 
 const OPTIONS = `Options:
   --json            Print one JSON object on stdout ({ "version": ${JSON_VERSION}, "ok": ..., "diagnostics": [...] }),
                     also when the command cannot run (a usage or config problem, exit code 2)
-  --config <file>   Config file (default: nogql.config.{ts,mts,mjs,js,json} in the directory). Relative paths
+  --config <file>   Config file (default: tactiql.config.{ts,mts,mjs,js,json} in the directory). Relative paths
                     in it (schema, output, tsconfig, manifest) resolve against the config file's directory
   --cwd <dir>       Directory to run in
   -h, --help        Show help
 
-Run nogql in the package that has the config and depends on @nogql/cli: npx --no -- nogql, pnpm exec nogql, yarn nogql
-or bunx --no-install nogql. Never plain npx nogql: where @nogql/cli is not installed, it downloads and runs an unrelated
+Run tactiql in the package that has the config and depends on @tactiql/cli: npx --no -- tactiql, pnpm exec tactiql, yarn tactiql
+or bunx --no-install tactiql. Never plain npx tactiql: where @tactiql/cli is not installed, it downloads and runs an unrelated
 package of that name.`;
 
 function help(command?: string): string {
@@ -267,7 +267,7 @@ function help(command?: string): string {
   }
   const width = Math.max(...Object.values(COMMANDS).map((value) => value.usage.length - 6));
   const lines = Object.values(COMMANDS).map((value) => `  ${value.usage.slice(6).padEnd(width)}  ${value.summary}`);
-  return `nogql <command> [options]\n\nCommands:\n${lines.join('\n')}\n\n${OPTIONS}\n\nRun "nogql <command> --help" for an example.\n`;
+  return `tactiql <command> [options]\n\nCommands:\n${lines.join('\n')}\n\n${OPTIONS}\n\nRun "tactiql <command> --help" for an example.\n`;
 }
 
 
@@ -285,7 +285,7 @@ interface JsonDiagnostic {
   help: string | undefined;
   /** The registry's recipe for this cause: `id` tells causes of one code apart. */
   recipe: { id: string; title: string; before: string; after: string } | undefined;
-  /** The topic of the agents' guide about its cause: \`nogql agents <topic>\`. */
+  /** The topic of the agents' guide about its cause: \`tactiql agents <topic>\`. */
   topic?: string;
   file: string;
   range: { start: Position; end: Position };
@@ -524,8 +524,8 @@ export async function main(argv: string[]): Promise<void> {
     process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], failOn: values['fail-on'], dryRun: values['dry-run'] });
   } catch (error) {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
-    // What the compiler says to the user starts with `nogql:` (a config it cannot use); anything else is a bug in nogql.
-    const internal = !usage && !String((error as Error)?.message).startsWith('nogql:');
+    // What the compiler says to the user starts with `tactiql:` (a config it cannot use); anything else is a bug in tactiql.
+    const internal = !usage && !String((error as Error)?.message).startsWith('tactiql:');
     const said = internal ? internalMessage(context?.command ?? argv.find((arg) => !arg.startsWith('-')), error, context) : (error as Error).message;
     if (context?.json || argv.includes('--json')) {
       // The envelope of every other answer, so tools read one shape; `error` repeats the message.
@@ -534,9 +534,9 @@ export async function main(argv: string[]): Promise<void> {
       const diagnostic = {
         code: kind,
         severity: 'error',
-        title: kind === 'config' ? 'Config problem' : kind === 'usage' ? 'Usage problem' : 'nogql failed',
+        title: kind === 'config' ? 'Config problem' : kind === 'usage' ? 'Usage problem' : 'tactiql failed',
         message: said,
-        help: kind === 'internal' ? 'This is a bug in nogql: report it with the command and the message.' : 'Run "nogql <command> --help" for the options.',
+        help: kind === 'internal' ? 'This is a bug in tactiql: report it with the command and the message.' : 'Run "tactiql <command> --help" for the options.',
         file: file ? context?.display(file) ?? file : null,
         range: null,
         related: [],
@@ -545,14 +545,14 @@ export async function main(argv: string[]): Promise<void> {
       console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
     }
     // Where it was thrown only when asked: what it was doing is what a report needs.
-    console.error(process.env.NOGQL_DEBUG && process.env.NOGQL_DEBUG !== '0' ? `${said}\n${(error as Error)?.stack ?? ''}` : said);
+    console.error(process.env.TACTIQL_DEBUG && process.env.TACTIQL_DEBUG !== '0' ? `${said}\n${(error as Error)?.stack ?? ''}` : said);
     // Config problems surface as errors from loading the config or the project.
     process.exitCode = 2;
   }
 }
 
 /**
- * A throw in nogql itself, as the command boundary says it: the command, what the compiler was
+ * A throw in tactiql itself, as the command boundary says it: the command, what the compiler was
  * doing (`during`: the operation and module), the message, and that it is a bug to report.
  */
 function internalMessage(command: string | undefined, error: unknown, context: Context | undefined): string {
@@ -562,31 +562,31 @@ function internalMessage(command: string | undefined, error: unknown, context: C
     ? ` while ${[doing.task, doing.operation].filter(Boolean).join(' ')}${file ? ` in ${file}` : ''}`
     : file ? ` in ${file}` : '';
   const message = error instanceof Error ? error.message : String(error);
-  return `nogql${command ? ` ${command}` : ''} stopped on an error in nogql itself${what}: ${message}\n` +
-    'This is a bug in nogql: report it with this message and the command. NOGQL_DEBUG=1 prints where it was thrown.';
+  return `tactiql${command ? ` ${command}` : ''} stopped on an error in tactiql itself${what}: ${message}\n` +
+    'This is a bug in tactiql: report it with this message and the command. TACTIQL_DEBUG=1 prints where it was thrown.';
 }
 
-const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
+const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
 
 async function load(context: Context, file: string | undefined): Promise<ResolvedConfig> {
   const path = file ? resolve(context.cwd, file) : CONFIG_FILES.map((name) => join(context.cwd, name)).find((candidate) => existsSync(candidate));
   if (!path) {
-    // A monorepo root: the config is in an app's package, where `nogql` is installed too.
+    // A monorepo root: the config is in an app's package, where `tactiql` is installed too.
     const below = configsBelow(context.cwd).map((directory) => relative(context.cwd, directory));
-    const looked = `No nogql config in ${context.cwd} (looked for ${CONFIG_FILES.join(', ')}).`;
+    const looked = `No tactiql config in ${context.cwd} (looked for ${CONFIG_FILES.join(', ')}).`;
     if (below.length) {
       throw new UsageError(
-        `${looked} ${below.length === 1 ? 'The project below it is in' : 'Projects below it are in'} ${below.join(', ')}: run nogql ` +
-          `in ${below.length === 1 ? 'that package' : 'one of those packages'}, which has the config and depends on @nogql/cli ` +
+        `${looked} ${below.length === 1 ? 'The project below it is in' : 'Projects below it are in'} ${below.join(', ')}: run tactiql ` +
+          `in ${below.length === 1 ? 'that package' : 'one of those packages'}, which has the config and depends on @tactiql/cli ` +
           `(cd ${below[0]} && ${runner(join(context.cwd, below[0]!))} ${context.command}), ` +
           `or pass --cwd ${below[0]}.`,
         'config',
       );
     }
     throw new UsageError(
-      `${looked} Run nogql in the package that has ` +
-        'the config and depends on @nogql/cli, or point at the config with --config <file> (paths in it resolve against ' +
-        'its directory) or at its directory with --cwd <dir>. "nogql init" creates one.',
+      `${looked} Run tactiql in the package that has ` +
+        'the config and depends on @tactiql/cli, or point at the config with --config <file> (paths in it resolve against ' +
+        'its directory) or at its directory with --cwd <dir>. "tactiql init" creates one.',
       'config',
     );
   }
@@ -599,7 +599,7 @@ async function load(context: Context, file: string | undefined): Promise<Resolve
   return context.config;
 }
 
-/** Directories below this one (not in dependencies or build output) that have a nogql config, nearest first. */
+/** Directories below this one (not in dependencies or build output) that have a tactiql config, nearest first. */
 function configsBelow(root: string, depth = 4): string[] {
   const found: string[] = [];
   let level = [root];
@@ -668,7 +668,7 @@ interface FixedEntry {
 }
 
 /**
- * `nogql check --fix`: the fixes of what check reports, applied and written, in rounds (a fix
+ * `tactiql check --fix`: the fixes of what check reports, applied and written, in rounds (a fix
  * whose edits overlap one taken in this round is reported again, at its new offsets, by the
  * next check). A round that changes the config file starts the compiler again from it, with
  * the schema module generated for it (signals: true changes what connect() returns).
@@ -731,7 +731,7 @@ async function codegenSnapshot(context: Context, configFile: string | undefined,
     return await withCompiler(context, configFile, (compiler) => {
       const result = compiler.check();
       if (result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        return { file, stale: false, written: false, skipped: 'the project has errors ("nogql check" lists them); run codegen again once it compiles' };
+        return { file, stale: false, written: false, skipped: 'the project has errors ("tactiql check" lists them); run codegen again once it compiles' };
       }
       const state = snapshotState(compiler, result.operations, true)!;
       const stale = state.current !== state.text;
@@ -834,7 +834,7 @@ async function run(
         if (snapshot?.skipped) context.log(`Not written: ${snapshot.file}: ${snapshot.skipped}`);
         else if (snapshot) console.log(`${options.check ? (snapshot.stale ? 'Out of date:' : 'Up to date:') : snapshot.written ? 'Wrote' : 'Up to date:'} ${snapshot.file}`);
         if (snapshot?.renamed) console.log(snapshot.renamed);
-        if (!ok) console.log('Run "nogql codegen" and commit what it writes.');
+        if (!ok) console.log('Run "tactiql codegen" and commit what it writes.');
         const hint = scalarsHint(unconfigured);
         if (hint) console.log(hint);
       }
@@ -868,12 +868,12 @@ async function run(
           }),
         }, { poll });
       }
-      if (options.poll !== undefined) throw new UsageError('--poll goes with --watch: nogql check --watch --poll.');
+      if (options.poll !== undefined) throw new UsageError('--poll goes with --watch: tactiql check --watch --poll.');
       const fixed = options.fix ? await fixProject(context, options.config, args) : undefined;
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
         const checked = compiler.check(files);
-        // The notes (NOGQL1342) of what is checked: made only here and in a dev server, by place and line (and those
+        // The notes (TACTIQL1342) of what is checked: made only here and in a dev server, by place and line (and those
         // of operations elsewhere that land here: a definition's rows, see `checkedNotes`).
         const notes = compiler.checkedNotes(checked, files);
         const result = { ...checked, diagnostics: [...checked.diagnostics, ...notes] };
@@ -887,8 +887,8 @@ async function run(
           if (stale) diagnostics = [...diagnostics, stale];
           const asked = compiler.config.snapshot;
           if (asked && !asked.explicit && !snapshotFile(compiler.config)) {
-            unkept = `no operations snapshot: "nogql codegen --snapshot" writes ${context.display(asked.file)} (every request, field by field, ` +
-              'with where each field is read): commit it, and pull requests show what a change costs ("nogql diff"). "snapshot: false" in the config stops this note.';
+            unkept = `no operations snapshot: "tactiql codegen --snapshot" writes ${context.display(asked.file)} (every request, field by field, ` +
+              'with where each field is read): commit it, and pull requests show what a change costs ("tactiql diff"). "snapshot: false" in the config stops this note.';
           }
         }
         const ok = context.report(diagnostics);
@@ -899,12 +899,12 @@ async function run(
         const keyless = compiler.keylessNote(result.operations);
         // Key fields that are enums or Booleans only: how few objects such a key tells apart.
         const finite = compiler.finiteKeysNotes();
-        const note = stale && `${context.display(stale.file)} holds the nogql guide of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
-          `this is ${CLI_VERSION}. Run "nogql init --agents" to write this version's (topics printed by "nogql agents" are always current).`;
+        const note = stale && `${context.display(stale.file)} holds the tactiql guide of ${stale.version ? `version ${stale.version}` : 'an earlier version'}; ` +
+          `this is ${CLI_VERSION}. Run "tactiql init --agents" to write this version's (topics printed by "tactiql agents" are always current).`;
         // What graphql-js says of the server's schema, once: documents are validated against it as it is.
         const problems = compiler.schema.problems;
         const invalid = problems.length ? `the server's schema has ${problems.length} problem${problems.length === 1 ? '' : 's'} graphql-js reports; ` +
-          `NoGQL compiles against it as it is: ${problems.slice(0, 3).join(' ')}${problems.length > 3 ? ` (and ${problems.length - 3} more)` : ''}` : undefined;
+          `TactiQL compiles against it as it is: ${problems.slice(0, 3).join(' ')}${problems.length > 3 ? ` (and ${problems.length - 3} more)` : ''}` : undefined;
         const time = Math.round(performance.now() - context.started);
         if (context.json) {
           context.emit({
@@ -942,7 +942,7 @@ async function run(
           if (keyless) context.log(`Note: ${keyless}`);
           for (const each of finite) context.log(`Note: ${each}`);
           context.log(`Checked ${files ? `${files.length} module(s)` : 'the project'} in ${time}ms`);
-          if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`nogql agents ${topic}\``).join(', ')}`);
+          if (topics.length) console.log(`More on what these files use: ${topics.map((topic) => `\`tactiql agents ${topic}\``).join(', ')}`);
         }
         return ok ? 0 : 1;
       });
@@ -989,7 +989,7 @@ function testOnlySummary(operations: readonly LinkedOperation[]): string {
   return count ? ` (${count} operation${count === 1 ? '' : 's'} only tests use, not in the manifest)` : '';
 }
 
-/** `nogql agents [topic] [--topics | --all]`. */
+/** `tactiql agents [topic] [--topics | --all]`. */
 function agents(args: string[], options: { topics?: boolean | undefined; all?: boolean | undefined }): number {
   if (options.all) {
     process.stdout.write(fullGuide());
@@ -1024,7 +1024,7 @@ function explain(context: Context, code: string | undefined): number {
   }
   const key = code.toUpperCase();
   const info = registry[key];
-  if (!info) throw new UsageError(`Unknown code "${code}". Run "nogql explain" for the list.`);
+  if (!info) throw new UsageError(`Unknown code "${code}". Run "tactiql explain" for the list.`);
   if (context.json) context.emit({ ok: true, diagnostics: [], codes: [{ code: key, ...info }] });
   else console.log(formatExplanation(key));
   return 0;
@@ -1384,7 +1384,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others, after.cache).join('\n')}\n` : '') + removed +
       events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
-    console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: nogql print ${operation.name} --json --fields\n${asked}`);
+    console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: tactiql print ${operation.name} --json --fields\n${asked}`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
@@ -1419,7 +1419,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     }
   }
   if (!selected.length && !unsent.length && !fragments.length) context.log('No operations or fragments match.');
-  if (withFields && answered && errors.length) context.log(`${errors.length} error(s) in modules these operations are not built from: nogql check`);
+  if (withFields && answered && errors.length) context.log(`${errors.length} error(s) in modules these operations are not built from: tactiql check`);
   return answered ? 0 : 1;
 }
 
@@ -1717,7 +1717,7 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       const via = inclusion.via.length ? ` via ${inclusion.via.map(hop).join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
       if (inclusion.test) {
-        lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: NOGQL1320'}`);
+        lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: TACTIQL1320'}`);
       }
       if (inclusion.sent) lines.push(`    sent with ${inclusion.sent.join(', ')}`);
       if (inclusion.part) {
@@ -1726,7 +1726,7 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
           : `    arrives with part ${inclusion.part.label} (<Later>), after the first part`);
       }
       if (inclusion.key) {
-        lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $nogql`);
+        lines.push(`    under ${inclusion.key.key}, the key of its own of the site at ${inclusion.key.site} (${inclusion.key.why}); the compiler passes it in $tactiql`);
       }
       for (const guard of inclusion.dropped ?? []) lines.push(`    ${ignoredGuardLine(context, guard)}${lateHint(guard.why)}`);
       if (!inclusion.conditions.length) continue;

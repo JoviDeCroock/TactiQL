@@ -42,7 +42,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     transform(name, by).operations.find((candidate) => candidate.name === operationName)!;
   const artifact = (code: string, name: string) => {
     const line = code.split('\n')[0]!;
-    const start = line.indexOf(`const $nogql_${name} = `) + `const $nogql_${name} = `.length;
+    const start = line.indexOf(`const $tactiql_${name} = `) + `const $tactiql_${name} = `.length;
     const end = line.indexOf('};', start) + 1;
     return JSON.parse(line.slice(start, end)) as Record<string, unknown>;
   };
@@ -69,7 +69,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       "
     `);
     // `InsertNested` reads nothing of its query (it only names the list to insert into): the warning says so.
-    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['NOGQL1175:67']);
+    expect(transform('executors/lists.tsx').diagnostics.map(({ code, line }) => `${code}:${line}`)).toEqual(['TACTIQL1175:67']);
   });
 
   it('selects only what the code reads with mutationResults: own, and the keyed objects of a payload', () => {
@@ -254,13 +254,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const diagnostics = transform('executors/insertListErrors.tsx', values).diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
-        "24:138 NOGQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
-        "25:160 NOGQL1129: The Comment in comments in the value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
-        "29:82 NOGQL1129: The value addTodo() inserts is a Board, and Board has no key fields (the keyFields config, \`id\` by default): nothing tells it from the Board the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes when the mutation returns.",
-        "22:96 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments", which insertListErrors_InsertListErrorsQuery (insertListErrors.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write comments in it (once: a new object has the same value whatever arguments it is read with): comments: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... }))). (Other lists of the same type show it only where it has every field their items read.)",
-        "23:139 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments.author", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments of each item of that list: without it the list cannot show the new object until the server answers. Write author in it. (Other lists of the same type show it only where it has every field their items read.)",
-        "26:103 NOGQL1129: The value addTodo() inserts into query.search({ text: 'missing' }) has no "name", which insertListErrors_MissingHit_hit (insertListErrors.tsx:8) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
-        "27:149 NOGQL1129: author: viewer in the value addTodo() inserts into query.todos({ limit: 14 }) is query data without "name", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments.author of each item of that list: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write author as an object literal: { id: viewer.id, name: viewer.name }.",
+        "24:138 TACTIQL1129: Write "comments" of the value addTodo() inserts as a list the compiler can see the items of: [] for none yet, a list of object literals ([{ id: temporaryId(), ... }]) or picked.map((item) => ({ ... })), not "picked": each Comment is checked like the value, against what the list's items read of it.",
+        "25:160 TACTIQL1129: The Comment in comments in the value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
+        "29:82 TACTIQL1129: The value addTodo() inserts is a Board, and Board has no key fields (the keyFields config, \`id\` by default): nothing tells it from the Board the server returns, so the list cannot show it while the mutation runs. Leave insert out: the list refreshes when the mutation returns.",
+        "22:96 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments", which insertListErrors_InsertListErrorsQuery (insertListErrors.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write comments in it (once: a new object has the same value whatever arguments it is read with): comments: [] for none yet, or its items (object literals, or xs.map((x) => ({ ... }))). (Other lists of the same type show it only where it has every field their items read.)",
+        "23:139 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 14 }) has no "comments.author", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments of each item of that list: without it the list cannot show the new object until the server answers. Write author in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "26:103 TACTIQL1129: The value addTodo() inserts into query.search({ text: 'missing' }) has no "name", which insertListErrors_MissingHit_hit (insertListErrors.tsx:8) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "27:149 TACTIQL1129: author: viewer in the value addTodo() inserts into query.todos({ limit: 14 }) is query data without "name", which insertListErrors_Body_comment (insertListErrors.tsx:4) reads on the comments.author of each item of that list: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write author as an object literal: { id: viewer.id, name: viewer.name }.",
       ]
     `);
     const [first] = diagnostics.filter((diagnostic) => diagnostic.message.includes('has no "comments"'));
@@ -293,15 +293,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const diagnostics = transform('executors/insertUnionErrors.tsx', values).diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
-        "20:106 NOGQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
-        "22:103 NOGQL1129: related: hit in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where hit comes from, hit.__typename === 'User' ? hit.name : null (so its query fetches it).",
-        "24:136 NOGQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 42 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:16) reads on the related.related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
-        "25:176 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 42 }) has no "related.related.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:16) reads on the related.related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
-        "27:168 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 43 }) has no "links.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:17) reads on the links of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
-        "29:102 NOGQL1129: owner: me in the value addTodo() inserts into query.todos({ limit: 44 }) is query data without "email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where me comes from, me.__typename === 'User' ? me.email : null (so its query fetches it).",
-        "30:124 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write email in it, or email: null. (Other lists of the same type show it only where it has every field their items read.)",
-        "31:124 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a Team: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
-        "39:84 NOGQL1129: The value addTodo() inserts into hits has no "name", which insertUnionErrors_SearchFeedErrors_hitsPagesQuery (insertUnionErrors.tsx:40) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "20:106 TACTIQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
+        "22:103 TACTIQL1129: related: hit in the value addTodo() inserts into query.todos({ limit: 41 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:15) reads on the related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where hit comes from, hit.__typename === 'User' ? hit.name : null (so its query fetches it).",
+        "24:136 TACTIQL1129: related: viewer in the value addTodo() inserts into query.todos({ limit: 42 }) is query data without "name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:16) reads on the related.related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read viewer.name where viewer comes from (so its query fetches it), or write related as an object literal: { __typename: 'User', id: viewer.id, name: viewer.name }.",
+        "25:176 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 42 }) has no "related.related.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:16) reads on the related.related of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "27:168 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 43 }) has no "links.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:17) reads on the links of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "29:102 TACTIQL1129: owner: me in the value addTodo() inserts into query.todos({ limit: 44 }) is query data without "email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Read it where me comes from, me.__typename === 'User' ? me.email : null (so its query fetches it).",
+        "30:124 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.email", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a User: without it the list cannot show the new object until the server answers. Write email in it, or email: null. (Other lists of the same type show it only where it has every field their items read.)",
+        "31:124 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 44 }) has no "owner.name", which insertUnionErrors_InsertUnionErrorsQuery (insertUnionErrors.tsx:18) reads on the owner of each item of that list when it is a Team: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
+        "39:84 TACTIQL1129: The value addTodo() inserts into hits has no "name", which insertUnionErrors_SearchFeedErrors_hitsPagesQuery (insertUnionErrors.tsx:40) reads on each User of that list: without it the list cannot show the new object until the server answers. Write name in it. (Other lists of the same type show it only where it has every field their items read.)",
       ]
     `);
     expect(diagnostics.map((diagnostic) => diagnostic.related?.[0]?.message)).toMatchInlineSnapshot(`
@@ -361,8 +361,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const errors = transform('patches/BulkErrors.tsx', values).diagnostics;
     expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
-        "8:49 NOGQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "todos.map(done)", so the compiler sees which type each is and which fields it writes.",
-        "9:69 NOGQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+        "8:49 TACTIQL1125: clearCompleted() returns Int!, not an object, so its optimistic value names the objects it changes: write each as an object literal, like { __typename: 'Todo', id: todo.id, done: true }, or a list of them made with todos.map((todo) => ({ __typename: 'Todo', id: todo.id, done: true })), not "todos.map(done)", so the compiler sees which type each is and which fields it writes.",
+        "9:69 TACTIQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
       ]
     `);
     expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`
@@ -376,22 +376,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   it('names an argument the list reads as the reader wrote it, a value every query computes included (not its variable)', () => {
     const [diagnostic, ...others] = transform('inserts/AmbientInsert.tsx', values).diagnostics;
     expect(others).toEqual([]);
-    expect(diagnostic!.code).toBe('NOGQL1129');
+    expect(diagnostic!.code).toBe('TACTIQL1129');
     expect(diagnostic!.message).toContain('Read me.avatar({ size: AVATAR }) where me comes from');
     expect(diagnostic!.message).toContain('{ id: me.id, avatar: me.avatar({ size: AVATAR }) }');
     expect(`${diagnostic!.message}\n${diagnostic!.help}`).not.toContain('ambient_');
   });
 
-  it('with refetch: false, leaves an insert\'s list alone where the result has an object to take the row\'s place, and warns where it has none (NOGQL1360)', () => {
+  it('with refetch: false, leaves an insert\'s list alone where the result has an object to take the row\'s place, and warns where it has none (TACTIQL1360)', () => {
     const { operations, diagnostics } = transform('inserts/Promised.tsx', values);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual(['NOGQL1360 warning 11', 'NOGQL1360 warning 12']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity} ${diagnostic.line}`)).toEqual(['TACTIQL1360 warning 11', 'TACTIQL1360 warning 12']);
     expect(diagnostics[0]!.message).toBe(
       'addTodos() inserts into query.todos({ limit: 1360 }) with refetch: false, but addTodos returns [Todo!]!, no Todo to take the row\'s place: ' +
         'the row would stay as the value wrote it, so the list is asked again once the mutation succeeds, whatever refetch says. ' +
         'Call a mutation that returns the new Todo (addTodo), or leave refetch: false out.',
     );
     expect(diagnostics[1]!.message).toContain('but deleteTodo returns Boolean!, no Todo');
-    // Quiet where the result has the object: the row stays at insert.at, as nogql print says.
+    // Quiet where the result has the object: the row stays at insert.at, as tactiql print says.
     const quiet = (name: string) => operations.find((operation) => operation.name === name)!.insertsInto?.map((target) => target.quiet);
     expect([quiet('Promised_kept_addTodoMutation'), quiet('Promised_wrapped_saveTodoMutation')]).toEqual([
       ['you said refetch: false; the row is at the start until the list is next asked'],
@@ -416,7 +416,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
       '# each todoDeleted event removes the Todo it names from every list on screen: asked again: nothing',
     ]);
     // `into` becomes what the runtime finds the list by, as for a mutation's insert.
-    expect(code).toContain('subscription($nogql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo" }, at: \'end\' } })');
+    expect(code).toContain('subscription($tactiql_Events_todoAddedSubscription, "todoAdded", undefined, { insert: { into: { parent: null, key: "todos_dee03ee7", type: "Todo" }, at: \'end\' } })');
     expect(code).toContain('{ remove: \'Todo\' }');
   });
 
@@ -424,10 +424,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const { code, operations, diagnostics } = transform('inserts/ConnectEvents.tsx', values);
     expect(diagnostics).toEqual([]);
     expect(code).toContain(
-      'connect(client).subscription($nogql_ConnectEvents_listen_todoAddedSubscription, "todoAdded", undefined, ' +
+      'connect(client).subscription($tactiql_ConnectEvents_listen_todoAddedSubscription, "todoAdded", undefined, ' +
         '{ insert: { into: { parent: null, key: "todos_02390586", type: "Todo" }, at: \'end\' } })',
     );
-    expect(code).toContain('connect(client).subscription($nogql_ConnectEvents_forget_todoDeletedSubscription, "todoDeleted", undefined, { remove: \'Todo\' })');
+    expect(code).toContain('connect(client).subscription($tactiql_ConnectEvents_forget_todoDeletedSubscription, "todoDeleted", undefined, { remove: \'Todo\' })');
     const added = operations.find((operation) => operation.name === 'ConnectEvents_listen_todoAddedSubscription')!;
     expect(added.annotated).toContain('text  # selected for query.todos({ limit: 1364 })');
     expect(added.insertsInto).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_02390586', quiet: "an event's row: it is at the end until the list is next asked" }]);
@@ -455,28 +455,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(own!.operations.find((operation) => operation.name === 'EventKeys_todoAddedSubscription')!.document).toContain('\n    text\n  }');
     // remove: 'Todo' takes each event as a Todo's key: a text now, and todoDeleted's events are IDs.
     expect(events!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}: ${diagnostic.message}`)).toEqual([
-      "NOGQL1362[event-remove] 17: remove: 'Todo' takes each event as the ID of the Todo to remove, a String as its text is, but each todoDeleted() event is ID!. " +
+      "TACTIQL1362[event-remove] 17: remove: 'Todo' takes each event as the ID of the Todo to remove, a String as its text is, but each todoDeleted() event is ID!. " +
         "Subscribe to a field that returns the Todo's text.",
     ]);
   }, COLD_START);
 
-  it('inserts and removes no row of a type the config gives no key (keys: { Todo: null }): NOGQL1362 for events, NOGQL1129 for a mutation\'s value', async () => {
+  it('inserts and removes no row of a type the config gives no key (keys: { Todo: null }): TACTIQL1362 for events, TACTIQL1129 for a mutation\'s value', async () => {
     const [none, events] = await withKeys({ Todo: null }, ['inserts/EventKeys.tsx', 'inserts/Events.tsx']);
     const found = (result: typeof none) => result!.diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`);
-    expect(found(none)).toEqual(['NOGQL1362[event-key] 9', 'NOGQL1362[event-remove] 11', 'NOGQL1129[keyless] 12']);
+    expect(found(none)).toEqual(['TACTIQL1362[event-key] 9', 'TACTIQL1362[event-remove] 11', 'TACTIQL1129[keyless] 12']);
     for (const diagnostic of none!.diagnostics) expect(diagnostic.message).toContain('the config says Todo has none (keys: { Todo: null })');
     expect(none!.diagnostics[0]!.message).toContain("Leave insert out and refetch the list on each event (refetch: ['Todo']), or give Todo key fields.");
-    expect(found(events)).toEqual(['NOGQL1362[event-key] 13', 'NOGQL1362[event-key] 15', 'NOGQL1362[event-remove] 17']);
+    expect(found(events)).toEqual(['TACTIQL1362[event-key] 13', 'TACTIQL1362[event-key] 15', 'TACTIQL1362[event-remove] 17']);
     expect(events!.diagnostics[2]!.message).toBe(
       "remove: 'Todo' takes each event of todoDeleted() as the ID of the Todo to remove: the config says Todo has none (keys: { Todo: null }). " +
         "Refetch the lists on each event (refetch: ['Todo']), or give Todo key fields in keys.",
     );
   }, COLD_START);
 
-  it('refuses a row read the events cannot be asked with (NOGQL1361), and an insert or remove the events have no object for (NOGQL1362)', () => {
+  it('refuses a row read the events cannot be asked with (TACTIQL1361), and an insert or remove the events have no object for (TACTIQL1362)', () => {
     const { diagnostics } = transform('inserts/EventErrors.tsx', values);
     expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.severity} ${diagnostic.line}`)).toEqual([
-      'NOGQL1362[event-type] error 16', 'NOGQL1362[event-remove] error 17', 'NOGQL1362[event-remove] error 18', 'NOGQL1361[constant] error 8',
+      'TACTIQL1362[event-type] error 16', 'TACTIQL1362[event-remove] error 17', 'TACTIQL1362[event-remove] error 18', 'TACTIQL1361[constant] error 8',
     ]);
     expect(diagnostics[3]!.message).toBe(
       'Each todoAdded() event goes into query.todos({ limit: 1362 }), whose items EventErrors_LocalizedQuery (EventErrors.tsx:9) reads with a value of ' +
@@ -505,13 +505,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const errors = transform('patches/PatchErrors.tsx', values).diagnostics;
     expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
-        "8:105 NOGQL1125: clearCompleted() returns Int!, so its optimistic value and patch are the same thing: a typed patch of the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.",
-        "9:45 NOGQL1070: Write the patch as an object literal in the call, { patch: { __typename: 'Todo', id: todo.id, done: true } }, not as a variable: the compiler checks every object and field written in it, so it has to see them.",
-        "10:52 NOGQL1125: The patch of addTodo() names each object it changes by its type: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
-        "11:52 NOGQL1071: The Todo in the patch of addTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
-        "12:75 NOGQL1073: "todos" takes arguments, so its value depends on them and cannot be patched. Leave it out: the queries that read it are asked again when the mutation returns.",
-        "13:75 NOGQL1075: Query.viewer is an object: write a patch of the User itself, { __typename: 'User', id: …, ... }, or insert into the list (insert: { into, value }); the root takes fields whose values are not objects.",
-        "14:87 NOGQL1073: "note" takes arguments, so its value depends on them and cannot be patched. Leave it out: the queries that read it are asked again when the mutation returns.",
+        "8:105 TACTIQL1125: clearCompleted() returns Int!, so its optimistic value and patch are the same thing: a typed patch of the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.",
+        "9:45 TACTIQL1070: Write the patch as an object literal in the call, { patch: { __typename: 'Todo', id: todo.id, done: true } }, not as a variable: the compiler checks every object and field written in it, so it has to see them.",
+        "10:52 TACTIQL1125: The patch of addTodo() names each object it changes by its type: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+        "11:52 TACTIQL1071: The Todo in the patch of addTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
+        "12:75 TACTIQL1073: "todos" takes arguments, so its value depends on them and cannot be patched. Leave it out: the queries that read it are asked again when the mutation returns.",
+        "13:75 TACTIQL1075: Query.viewer is an object: write a patch of the User itself, { __typename: 'User', id: …, ... }, or insert into the list (insert: { into, value }); the root takes fields whose values are not objects.",
+        "14:87 TACTIQL1073: "note" takes arguments, so its value depends on them and cannot be patched. Leave it out: the queries that read it are asked again when the mutation returns.",
       ]
     `);
     expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`
@@ -554,7 +554,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   it('takes optimistic and patch on a scalar mutation where one of them is nothing, or may be (QA #20)', () => {
     const { operations, diagnostics } = transform('patches/PatchUndefined.tsx', values);
     // Both from variables: each is a variable the compiler cannot see, not both given.
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['20 NOGQL1125 literal', '20 NOGQL1125 literal']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['20 TACTIQL1125 literal', '20 TACTIQL1125 literal']);
     expect(diagnostics.map((diagnostic) => diagnostic.message.slice(diagnostic.message.lastIndexOf('not "')))).toEqual([
       'not "first", so the compiler sees which type each is and which fields it writes.',
       'not "second", so the compiler sees which type each is and which fields it writes.',
@@ -565,7 +565,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
 
   it('reads a patch written after a spread of the options, and refuses a spread that may replace it (QA #24)', () => {
     const { operations, diagnostics } = transform('patches/PatchSpread.tsx', values);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['23:90 NOGQL1070', '25:102 NOGQL1070']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['23:90 TACTIQL1070', '25:102 TACTIQL1070']);
     expect(diagnostics[0]!.message).toContain('"options" may hold a patch, which would replace the one written here');
     expect(diagnostics[1]!.message).toContain('"more" may hold a patch, which would replace the one written here');
     expect(diagnostics[1]!.message).toContain('or write it in the call after the spread, where it wins');
@@ -586,11 +586,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     const errors = transform('choices/ChoiceErrors.tsx', values).diagnostics;
     expect(errors.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`)).toMatchInlineSnapshot(`
       [
-        "14:94 NOGQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
-        "15:56 NOGQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "patch": the compiler selects every field written in it, so it has to see them.",
-        "16:110 NOGQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
-        "21:93 NOGQL1129: An item of a list in the value addTodo() inserts cannot be nothing ("(body ? { id: temporaryId(), body, author: { id: 'u1', name: 'Al' } } : null)" may be null, undefined or false): the list would hold it. Write the items it has, like xs.filter((x) => x.ready).map((x) => ({ ... })).",
-        "17:153 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 16 }) has no "author", which ChoiceErrors_Row_todo (ChoiceErrors.tsx:4) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write author in it, or author: null. (Other lists of the same type show it only where it has every field their items read.)",
+        "14:94 TACTIQL1071: The Todo in the optimistic value of updateTodo() has no id: objects on screen are found by their key fields, so without it the value changes nothing; write id in it. An object that is being created has no id yet: show it with insert: { into, value } next to optimistic.",
+        "15:56 TACTIQL1070: Write the optimistic value of updateTodo() as an object literal with the fields to show, like { id: todo.id, done: true } (or a condition between literals, c ? { ... } : null), not "patch": the compiler selects every field written in it, so it has to see them.",
+        "16:110 TACTIQL1125: clearCompleted() returns Int!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+        "21:93 TACTIQL1129: An item of a list in the value addTodo() inserts cannot be nothing ("(body ? { id: temporaryId(), body, author: { id: 'u1', name: 'Al' } } : null)" may be null, undefined or false): the list would hold it. Write the items it has, like xs.filter((x) => x.ready).map((x) => ({ ... })).",
+        "17:153 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 16 }) has no "author", which ChoiceErrors_Row_todo (ChoiceErrors.tsx:4) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write author in it, or author: null. (Other lists of the same type show it only where it has every field their items read.)",
       ]
     `);
     expect(errors.map((diagnostic) => diagnostic.help?.split('\n')[0])).toMatchInlineSnapshot(`
@@ -608,22 +608,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(transform('executors/listErrors.tsx').diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}: ${diagnostic.message}`))
       .toMatchInlineSnapshot(`
         [
-          "10:68 NOGQL1071: SaveTodoPayload in saveTodo() has no key fields, so nothing finds it on screen and its own fields ("clientMutationId") cannot be shown: it only leads to the objects inside it that have them. Leave it out, and write the objects with an id, like { issue: { id: issue.id, status: 'DONE' } }.",
-          "11:57 NOGQL1125: deleteTodo() returns Boolean!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
-          "12:57 NOGQL1125: deleteTodo() returns Boolean!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true } ("TodoInput" is not an object type of the schema).",
-          "13:53 NOGQL1126: Cannot tell which object "{ id: props.id }" removed by deleteTodo() is: pass an object read from query data, or write its type and key fields, { __typename: 'Comment', id: comment.id }.",
-          "14:53 NOGQL1126: The Todo removed by deleteTodo() has no id: lists on screen find it by its key fields. Write { __typename: 'Todo', id: ... }, or pass the object read from query data.",
-          "15:53 NOGQL1126: SaveTodoPayload has no key fields (the keyFields config, \`id\` by default), so nothing finds it in the lists on screen: deleteTodo() cannot remove it while it runs. Leave remove out; the lists refresh when the mutation returns.",
-          "16:55 NOGQL1127: "todos.filter((todo) => !todo.done)" is not a list the compiler can find on screen, so addTodo() cannot insert into it: it is not read from query data where it is named, and no definition returns it as it is (a list made in the code, like feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), of the query root (into: query.todos({ limit: 10 })), what startPages() returned (into: feed), or a list a definition returns, as startQuery(), api.live() or a member of what they return hand it out (into: timeline, where timeline = startQuery(timelineQuery, id); into: data.messages; into: current.data.value).",
-          "17:39 NOGQL1127: Write the insert option of addTodo() as an object literal in the call, { into: todo.comments({ first: 20 }), value: { ... } }, not "insert": the compiler resolves the list it names when it compiles the call.",
-          "18:37 NOGQL1070: Write the options of addTodo() as an object literal in the call, like { insert: { into: query.todos(), value: { id: temporaryId(), text } } }, not "props.options": its type allows an insert, and the compiler has to see that: it resolves the list insert.into names.",
-          "19:39 NOGQL1070: "props.options" may hold an insert, which would be hidden when the options of addTodo() are spread: the compiler reads it in the call (it resolves the list insert.into names). Spread only options without one (a type without an "insert" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, insert: { into: query.todos(), value: { id: temporaryId(), text } } }.",
-          "20:90 NOGQL1129: The value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
-          "21:111 NOGQL1129: Todo has no field "isDone", so the value addTodo() inserts cannot have one.",
-          "23:91 NOGQL1129: The value addTodo() inserts is a SearchResult, which can be Todo or User: write which one it is, { __typename: 'Todo', ... }.",
-          "22:90 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "text", which ArgItem_todo (ArgItem.tsx:18) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write text in it. (Other lists of the same type show it only where it has every field their items read.)",
-          "22:90 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "author", which ArgItem_todo (ArgItem.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write author in it, or author: null. (Other lists of the same type show it only where it has every field their items read.)",
-          "22:90 NOGQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "done", which ArgItem_todo (ArgItem.tsx:20) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write done in it. (Other lists of the same type show it only where it has every field their items read.)",
+          "10:68 TACTIQL1071: SaveTodoPayload in saveTodo() has no key fields, so nothing finds it on screen and its own fields ("clientMutationId") cannot be shown: it only leads to the objects inside it that have them. Leave it out, and write the objects with an id, like { issue: { id: issue.id, status: 'DONE' } }.",
+          "11:57 TACTIQL1125: deleteTodo() returns Boolean!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true }.",
+          "12:57 TACTIQL1125: deleteTodo() returns Boolean!, so its optimistic value cannot be shaped like the result: write which object it changes, with its type, its key fields and the fields to show, like { __typename: 'Todo', id: todo.id, done: true } ("TodoInput" is not an object type of the schema).",
+          "13:53 TACTIQL1126: Cannot tell which object "{ id: props.id }" removed by deleteTodo() is: pass an object read from query data, or write its type and key fields, { __typename: 'Comment', id: comment.id }.",
+          "14:53 TACTIQL1126: The Todo removed by deleteTodo() has no id: lists on screen find it by its key fields. Write { __typename: 'Todo', id: ... }, or pass the object read from query data.",
+          "15:53 TACTIQL1126: SaveTodoPayload has no key fields (the keyFields config, \`id\` by default), so nothing finds it in the lists on screen: deleteTodo() cannot remove it while it runs. Leave remove out; the lists refresh when the mutation returns.",
+          "16:55 TACTIQL1127: "todos.filter((todo) => !todo.done)" is not a list the compiler can find on screen, so addTodo() cannot insert into it: it is not read from query data where it is named, and no definition returns it as it is (a list made in the code, like feed.pages.flatMap(...), a filtered or sorted copy, or a fallback such as ?? [] written here, is in no query). Name the list where it is read from query data: a field of an object with key fields (into: todo.comments({ first: 20 })), of the query root (into: query.todos({ limit: 10 })), what startPages() returned (into: feed), or a list a definition returns, as startQuery(), api.live() or a member of what they return hand it out (into: timeline, where timeline = startQuery(timelineQuery, id); into: data.messages; into: current.data.value).",
+          "17:39 TACTIQL1127: Write the insert option of addTodo() as an object literal in the call, { into: todo.comments({ first: 20 }), value: { ... } }, not "insert": the compiler resolves the list it names when it compiles the call.",
+          "18:37 TACTIQL1070: Write the options of addTodo() as an object literal in the call, like { insert: { into: query.todos(), value: { id: temporaryId(), text } } }, not "props.options": its type allows an insert, and the compiler has to see that: it resolves the list insert.into names.",
+          "19:39 TACTIQL1070: "props.options" may hold an insert, which would be hidden when the options of addTodo() are spread: the compiler reads it in the call (it resolves the list insert.into names). Spread only options without one (a type without an "insert" property, like { context }), or write it in the call after the spread, where it wins: { ...rest, insert: { into: query.todos(), value: { id: temporaryId(), text } } }.",
+          "20:90 TACTIQL1129: The value addTodo() inserts has no id: write id: temporaryId() for an object the server has not made yet (temporaryId() from the runtime makes one that cannot collide).",
+          "21:111 TACTIQL1129: Todo has no field "isDone", so the value addTodo() inserts cannot have one.",
+          "23:91 TACTIQL1129: The value addTodo() inserts is a SearchResult, which can be Todo or User: write which one it is, { __typename: 'Todo', ... }.",
+          "22:90 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "text", which ArgItem_todo (ArgItem.tsx:18) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write text in it. (Other lists of the same type show it only where it has every field their items read.)",
+          "22:90 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "author", which ArgItem_todo (ArgItem.tsx:19) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write author in it, or author: null. (Other lists of the same type show it only where it has every field their items read.)",
+          "22:90 TACTIQL1129: The value addTodo() inserts into query.todos({ limit: 10 }) has no "done", which ArgItem_todo (ArgItem.tsx:20) reads on each Todo of that list: without it the list cannot show the new object until the server answers. Write done in it. (Other lists of the same type show it only where it has every field their items read.)",
         ]
       `);
   });

@@ -213,7 +213,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('why each field of the examples is fetched, on %s', (backend) => {
-  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('nogql.config.ts')))('%s', async (name) => {
+  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('%s', async (name) => {
     const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend });
     try {
       checkReasons(compiler, compiler.check().operations);

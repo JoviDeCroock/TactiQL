@@ -6,7 +6,7 @@ function Note({ todo }: { todo: Todo }) {
   return <i>{todo.note({ locale: useContext(Locale) })}</i>;
 }
 
-// Providers in plain sight on the way: NOGQL1137.
+// Providers in plain sight on the way: TACTIQL1137.
 
 // A layout the element is handed to as a prop other than children.
 function Layout({ header }: { header: ReactNode }) {

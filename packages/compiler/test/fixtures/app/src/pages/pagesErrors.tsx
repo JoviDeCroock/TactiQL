@@ -3,7 +3,7 @@ import { refetch, startPages, startQuery, type Pages, type Todo } from '../graph
 const readPage = (query: Parameters<Parameters<typeof startPages>[0]>[0], offset = 0) => query.todos({ limit: 10, offset });
 
 export function NotInline() {
-  // NOGQL1060: the compiler has to see the page function.
+  // TACTIQL1060: the compiler has to see the page function.
   const feed = startPages(readPage, (page, offset) => (page.length ? offset + 10 : undefined));
   return feed.pages.length;
 }
@@ -11,7 +11,7 @@ export function NotInline() {
 export function StartsInside() {
   const feed = startPages(
     (query, offset = 0) => {
-      // NOGQL1061: one query per page.
+      // TACTIQL1061: one query per page.
       const viewer = startQuery().viewer;
       return { todos: query.todos({ limit: 10, offset }), viewer };
     },
@@ -24,7 +24,7 @@ let kept: unknown;
 export function Escapes() {
   const feed = startPages(
     (query, offset = 0) => {
-      // NOGQL1062: the root of one page, kept elsewhere.
+      // TACTIQL1062: the root of one page, kept elsewhere.
       kept = query;
       return query.todos({ limit: 10, offset });
     },
@@ -34,7 +34,7 @@ export function Escapes() {
 }
 
 export function Shape() {
-  // NOGQL1063: pages are read while rendering.
+  // TACTIQL1063: pages are read while rendering.
   const feed = startPages(
     async (query, offset = 0) => query.todos({ limit: 10, offset }),
     (page, offset) => (offset < 100 ? offset + 10 : undefined),
@@ -43,7 +43,7 @@ export function Shape() {
 }
 
 export function NothingRead() {
-  // NOGQL1064: nothing to fetch.
+  // TACTIQL1064: nothing to fetch.
   const feed = startPages(
     (query, offset = 0) => offset,
     (page, offset) => (offset < 100 ? offset + 10 : undefined),
@@ -52,7 +52,7 @@ export function NothingRead() {
 }
 
 export function DataParameter({ first }: { first: Todo }) {
-  // NOGQL1065: the page parameter becomes variables.
+  // TACTIQL1065: the page parameter becomes variables.
   const feed = startPages(
     (query, after: Todo = first) => query.todoPages({ first: 10, after: after.id }),
     (page) => page.edges.at(-1)?.node,
@@ -63,7 +63,7 @@ export function DataParameter({ first }: { first: Todo }) {
 export function LocalInPage() {
   const feed = startPages(
     (query, offset = 0) => {
-      // NOGQL1004: computed inside the page function.
+      // TACTIQL1004: computed inside the page function.
       const limit = offset * 2;
       return query.todos({ limit, offset });
     },
@@ -73,7 +73,7 @@ export function LocalInPage() {
 }
 
 function List({ todos }: { todos: Todo[] }) {
-  // NOGQL1066: data a component received cannot be refetched.
+  // TACTIQL1066: data a component received cannot be refetched.
   return <button onClick={() => refetch(todos as never)}>{todos.length}</button>;
 }
 

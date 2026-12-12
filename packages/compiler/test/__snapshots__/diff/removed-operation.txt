@@ -1,4 +1,4 @@
-nogql diff against origin/main (merge base 012345678): 1 operation changed, 1 request removed.
+tactiql diff against origin/main (merge base 012345678): 1 operation changed, 1 request removed.
 
 Add_addTodoMutation (mutation)   src/Add.tsx:5
   - text   in addTodo(text: "x")

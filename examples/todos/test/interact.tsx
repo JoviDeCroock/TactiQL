@@ -1,6 +1,6 @@
 // Runs the app in a DOM and uses it like a person would: the end-to-end test builds this
 // next to the server entry and runs it with happy-dom's window installed as the global one.
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/App';
 import { createClient } from '../src/client';

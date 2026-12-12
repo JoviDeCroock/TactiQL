@@ -120,16 +120,16 @@ describe('module names', () => {
     });
   });
 
-  it("never take a directory for a module of one of NoGQL's own packages the project compiles from source, whichever is named first", async () => {
+  it("never take a directory for a module of one of TactiQL's own packages the project compiles from source, whichever is named first", async () => {
     // As a test of the runtime compiles it: `paths` to the runtime's src/errors.ts, beside the app's src/Errors.tsx.
     const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-names-')));
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-names-')));
     const app = join(dir, 'app');
     const own = join(dir, 'runtime', 'src', 'errors.ts');
     const errors = join(app, 'src', 'Errors.tsx');
     try {
       mkdirSync(dirname(own), { recursive: true });
-      writeFileSync(join(dir, 'runtime', 'package.json'), JSON.stringify({ name: '@nogql/runtime' }));
+      writeFileSync(join(dir, 'runtime', 'package.json'), JSON.stringify({ name: '@tactiql/runtime' }));
       writeFileSync(own, 'export const reason = 1;\n');
       mkdirSync(join(app, 'src'), { recursive: true });
       copyFileSync(join(fixture, 'schema.graphql'), join(app, 'schema.graphql'));
@@ -154,7 +154,7 @@ describe('module names', () => {
     // Every module's name is asked on each compile, some of them often: an answer that walked
     // the program's files made a project of n modules cost n passes over them, each time a file changed.
     const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-names-')));
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-names-')));
     const files = ['src/users/List.tsx', 'src/orders/List.tsx', 'src/Detail.tsx', 'src/admin/Detail.tsx', 'src/Home.tsx', 'src/About.tsx'].map((file) => join(dir, file));
     const listed = vi.spyOn(Compiler.prototype as unknown as { namingFiles(): string[] }, 'namingFiles');
     try {
@@ -188,7 +188,7 @@ describe('module names', () => {
     // A read whose arguments are checked at run time names the fragment it reads in; a file of its base name coming
     // or going renames that fragment, which webpack and Rspack would not compile again without this record.
     const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-names-')));
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-names-')));
     const file = (name: string) => join(dir, 'src', name);
     try {
       copyFileSync(join(fixture, 'schema.graphql'), join(dir, 'schema.graphql'));

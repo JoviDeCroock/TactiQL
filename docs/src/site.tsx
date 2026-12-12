@@ -7,7 +7,7 @@ export function head() {
 }
 
 export function Wordmark() {
-  return <a class="wordmark" href={base} aria-label="NoGQL home"><span class="mark" aria-hidden="true"><i /></span>NoGQL</a>;
+  return <a class="wordmark" href={base} aria-label="TactiQL home"><span class="mark" aria-hidden="true"><i /></span>TactiQL</a>;
 }
 
 export function Shell({ children }: ShellProps) {

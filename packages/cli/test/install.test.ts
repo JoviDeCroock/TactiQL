@@ -1,9 +1,9 @@
 /**
  * The packages as they would be published (`pnpm pack`), installed with npm into an app on
- * TypeScript 5.9 that already uses urql: npm resolves them next to typescript 5.x, `nogql init`
- * sets the app up, and the app's own `tsc` (5.9, skipLibCheck off) and `nogql check` pass on
+ * TypeScript 5.9 that already uses urql: npm resolves them next to typescript 5.x, `tactiql init`
+ * sets the app up, and the app's own `tsc` (5.9, skipLibCheck off) and `tactiql check` pass on
  * the component init prints. Needs the npm registry for the app's other packages: skipped,
- * and says so, when it cannot be reached (or with NOGQL_SKIP_INSTALL=1).
+ * and says so, when it cannot be reached (or with TACTIQL_SKIP_INSTALL=1).
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const repo = join(here, '..', '..', '..');
 const installer = join(repo, 'scripts', 'install.mjs');
 
 describe('source installer', () => {
-  const scratch = mkdtempSync(join(tmpdir(), 'nogql-plan-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'tactiql-plan-'));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
   const plan = (dependencies: Record<string, string>, files: string[] = []) => {
     const app = mkdtempSync(join(scratch, 'app-'));
@@ -34,16 +34,16 @@ describe('source installer', () => {
 
   it('chooses the app’s integration without installing anything', () => {
     const preact = plan({ preact: '^11', vite: '^8' });
-    expect(preact).toContain('@nogql/vite-plugin, @urql/core, @urql/preact');
+    expect(preact).toContain('@tactiql/vite-plugin, @urql/core, @urql/preact');
     const next = plan({ react: '^19', next: '^16', urql: '^5', '@urql/core': '^6' });
-    expect(next).toContain('@nogql/unplugin, @nogql/next');
+    expect(next).toContain('@tactiql/unplugin, @tactiql/next');
     expect(next).not.toContain('urql');
-    expect(plan({ react: '^19', vite: '^8' })).toContain('@nogql/vite-plugin, @urql/core, urql');
+    expect(plan({ react: '^19', vite: '^8' })).toContain('@tactiql/vite-plugin, @urql/core, urql');
   });
 
   it('includes the Vite plugin whenever init can edit a Vite config, even with Next or a hoisted Vite', () => {
-    expect(plan({ next: '^16', react: '^19' }, ['vite.config.ts'])).toContain('@nogql/unplugin, @nogql/next, @nogql/vite-plugin');
-    expect(plan({ react: '^19' }, ['vite.config.mts'])).toContain('@nogql/vite-plugin');
+    expect(plan({ next: '^16', react: '^19' }, ['vite.config.ts'])).toContain('@tactiql/unplugin, @tactiql/next, @tactiql/vite-plugin');
+    expect(plan({ react: '^19' }, ['vite.config.mts'])).toContain('@tactiql/vite-plugin');
   });
 
   it('leaves other package managers alone', () => {
@@ -58,7 +58,7 @@ describe('source installer', () => {
 });
 
 function registry(): string | undefined {
-  if (process.env.NOGQL_SKIP_INSTALL === '1') return 'NOGQL_SKIP_INSTALL=1';
+  if (process.env.TACTIQL_SKIP_INSTALL === '1') return 'TACTIQL_SKIP_INSTALL=1';
   const result = spawnSync('npm', ['view', 'typescript@5.9.3', 'version'], { encoding: 'utf8', timeout: 30_000 });
   return result.status === 0 && result.stdout.trim() === '5.9.3' ? undefined : `the npm registry cannot be reached (${(result.stderr || result.error?.message || '').trim().split('\n')[0]})`;
 }
@@ -67,12 +67,12 @@ const unreachable = registry();
 if (unreachable) console.warn(`install.test.ts skipped: ${unreachable}`);
 
 describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 that uses urql (npm)', () => {
-  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-install-')));
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-install-')));
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
   const app = join(scratch, 'app');
   const run = (command: string, args: string[]) => spawnSync(command, args, { cwd: app, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' }, timeout: 300_000 });
 
-  it('installs, sets up with nogql init, and passes the app\'s tsc and nogql check', () => {
+  it('installs, sets up with tactiql init, and passes the app\'s tsc and tactiql check', () => {
     const files: Record<string, string> = {
       'package.json': JSON.stringify({
         name: 'library-app',
@@ -109,24 +109,24 @@ describe.skipIf(!!unreachable)('the packed packages in an app on TypeScript 5.9 
     expect(install.status, `${install.stdout}\n${install.stderr}`).toBe(0);
     const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'));
     expect(pkg.dependencies.urql).toBe('^5.0.5');
-    expect(pkg.dependencies['@nogql/runtime']).toMatch(/^file:vendor\/nogql\/nogql-runtime-/);
-    for (const name of ['cli', 'compiler', 'vite-plugin']) expect(pkg.devDependencies['@nogql/' + name]).toContain('file:vendor/nogql/');
-    expect(readdirSync(join(app, 'vendor/nogql'))).toHaveLength(4);
+    expect(pkg.dependencies['@tactiql/runtime']).toMatch(/^file:vendor\/tactiql\/tactiql-runtime-/);
+    for (const name of ['cli', 'compiler', 'vite-plugin']) expect(pkg.devDependencies['@tactiql/' + name]).toContain('file:vendor/tactiql/');
+    expect(readdirSync(join(app, 'vendor/tactiql'))).toHaveLength(4);
     // A fresh install uses only the app's own committed files.
     const ci = run('npm', ['ci', '--no-audit', '--no-fund', '--prefer-offline']);
     expect(ci.status, `${ci.stdout}\n${ci.stderr}`).toBe(0);
     // The app kept its TypeScript.
     expect(JSON.parse(readFileSync(join(app, 'node_modules/typescript/package.json'), 'utf8')).version).toMatch(/^5\.9\./);
 
-    const init = run(process.execPath, [join(app, 'node_modules/@nogql/cli/bin/nogql.js'), 'init', '--json']);
+    const init = run(process.execPath, [join(app, 'node_modules/@tactiql/cli/bin/tactiql.js'), 'init', '--json']);
     expect(init.status, init.stderr).toBe(0);
     const json = JSON.parse(init.stdout);
     expect(json.decisions).toContain('tsconfig: tsconfig.app.json (tsconfig.json only references it; it includes src/graphql.ts).');
     expect(json.edited).toEqual(['vite.config.ts']);
-    expect(readFileSync(join(app, 'vite.config.ts'), 'utf8')).toContain('plugins: [nogql(), react()]');
+    expect(readFileSync(join(app, 'vite.config.ts'), 'utf8')).toContain('plugins: [tactiql(), react()]');
     writeFileSync(join(app, json.component.file), json.component.code);
 
-    const check = run(process.execPath, [join(app, 'node_modules/@nogql/cli/bin/nogql.js'), 'check']);
+    const check = run(process.execPath, [join(app, 'node_modules/@tactiql/cli/bin/tactiql.js'), 'check']);
     expect(check.stdout, check.stderr).toContain('1 operation(s) OK');
     expect(check.status).toBe(0);
     const tsc = run(process.execPath, [join(app, 'node_modules/typescript/bin/tsc'), '-b']);

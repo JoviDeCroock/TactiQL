@@ -1,5 +1,5 @@
 /**
- * NOGQL1342, a note: a guard the query cannot compute where it starts covers something that
+ * TACTIQL1342, a note: a guard the query cannot compute where it starts covers something that
  * costs (a component, a hook or function given the data, a list, a field with arguments), so
  * that is fetched whatever the guard says. Made where an operation is linked, from what `why`
  * says it drops (`droppedIn`): the same guards, the same reasons.
@@ -11,7 +11,7 @@ import type { FragmentIR, OperationIR, SelectionSet } from './ir.ts';
 import { droppedIn, keyedSitesIn, type KeyedSite, type WhyDroppedGuard } from './why.ts';
 
 /**
- * NOGQL1349, a note: a component that reads its object again by its key (`startQuery(todo)`)
+ * TACTIQL1349, a note: a component that reads its object again by its key (`startQuery(todo)`)
  * rendered for every item of a list with no guard, one request per item.
  */
 export function keyedNotes(compiler: Compiler, ir: OperationIR, operation: LinkedOperation): Diagnostic[] {
@@ -28,7 +28,7 @@ export function keyedNotes(compiler: Compiler, ir: OperationIR, operation: Linke
     out.push(analysis.diagnostic('note', codes.keyedPerItem, site.start, site.end,
       `${element} renders ${site.rendered} for every item of ${site.list}, and ${reads}: ` +
       `a request per item (${keyed.name}), each sent as its row mounts. Behind a guard ({open && ${element}}) a row asks only when it ` +
-      `shows it; ${site.rendered} reading ${text} itself asks it with the list, in one request. Or keep it with // nogql-ignore ` +
+      `shows it; ${site.rendered} reading ${text} itself asks it with the list, in one request. Or keep it with // tactiql-ignore ` +
       `${codes.keyedPerItem} on the line before.`, { recipe: 'on-demand' }));
   }
   return out;
@@ -71,7 +71,7 @@ export function guardNotes(compiler: Compiler, ir: OperationIR, operation: Linke
     const shown = fields.slice(0, 4).join(', ') + (fields.length > 4 ? `, and ${fields.length - 4} more` : '');
     const what = guard.around.spread !== undefined ? `what ${guard.around.text} reads (${shown})` : `"${guard.around.text}"`;
     const whom = guard.list ? ` for every item of ${guard.list}` : '';
-    // A call that could move before the query starts: that fix, written out (of a root field it is NOGQL1101, said already).
+    // A call that could move before the query starts: that fix, written out (of a root field it is TACTIQL1101, said already).
     const fix = guard.why === 'a call' && !guard.passed && guard.file === ir.file ? analysis.movableGuardFix(ir, guard.start, guard.end) : undefined;
     if (fix && analysis.diagnostics.some((diagnostic) => diagnostic.code === codes.rootGuardNotDecided && diagnostic.start === guard.start)) continue;
     const { subject } = droppedGuard(guard);
@@ -80,7 +80,7 @@ export function guardNotes(compiler: Compiler, ir: OperationIR, operation: Linke
     const part = own ?? 'give the part its own query by id (a second request, only where it is shown)';
     const diagnostic = analysis.diagnostic('note', codes.guardDropped, at.start, at.end,
       `${subject} is ${reason}, so the query cannot keep it as a condition: ${what} is fetched${whom} whatever it says. ${instead}` +
-      `${instead ? `Or ${part}` : part[0]!.toUpperCase() + part.slice(1)}, or keep it with // nogql-ignore ${codes.guardDropped} on the line before.`,
+      `${instead ? `Or ${part}` : part[0]!.toUpperCase() + part.slice(1)}, or keep it with // tactiql-ignore ${codes.guardDropped} on the line before.`,
       { recipe });
     if (guard.passed) diagnostic.related = [compiler.locate(guard.file, guard.start, guard.end, `the guard "${guard.text}" it decides`)];
     out.push(diagnostic);
@@ -89,7 +89,7 @@ export function guardNotes(compiler: Compiler, ir: OperationIR, operation: Linke
 }
 
 /**
- * The second way of NOGQL1342's note for a component (`<Details todo={todo} />`): read the
+ * The second way of TACTIQL1342's note for a component (`<Details todo={todo} />`): read the
  * object again by its key in it, `startQuery(todo)`, a request of its own sent only where it
  * shows; or the config line that would make its type asked again; undefined when nothing can.
  */
@@ -145,7 +145,7 @@ function fragmentIn(compiler: Compiler, set: SelectionSet, name: string, seen: S
 
 /**
  * A dropped guard in the note's words: what it is (`"open"`, or `"todo.done", passed for
- * "done",`) and why the query cannot keep it. The operations snapshot and `nogql diff` say it
+ * "done",`) and why the query cannot keep it. The operations snapshot and `tactiql diff` say it
  * with them; `places` leaves out a line number (`declared after the query starts`), as the
  * snapshot file has none.
  */

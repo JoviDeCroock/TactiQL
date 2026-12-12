@@ -10,7 +10,7 @@
  *    payload of a response in parts too (`superseded`, called by `afterCacheExchange()` right
  *    after the cache: no cache stores it, no reader sees it; the request log says
  *    `superseded`). Without that exchange (a client of the app's own that does not list it)
- *    nogql cannot see it, and does not guess.
+ *    tactiql cannot see it, and does not guess.
  * 2. A mutation's re-ask is sent after it, at once. urql forwards no query of a key it has on
  *    its way (until that one answers, every payload of a response in parts); when a request
  *    of the key sent before this client's last write is on its way (`fromBefore`), a
@@ -41,7 +41,7 @@ interface Waiting {
 
 interface Ledger {
   tick: number;
-  /** The tick each operation the client forwarded was sent at: by its tag (`context.nogql`), else its context. */
+  /** The tick each operation the client forwarded was sent at: by its tag (`context.tactiql`), else its context. */
   readonly sent: WeakMap<object, number>;
   /** The tick of this client's latest mutation event: a mutation sent or settled. */
   wrote: number;
@@ -74,7 +74,7 @@ interface Ledger {
   readonly waiting: Map<number, Set<Waiting>>;
   /** With `afterCacheExchange()`: per key, the tick of the newest network answer it passed to the cache. */
   readonly passed: Map<number, number>;
-  /** urql's own `reexecuteOperation`, before nogql's wrappers. */
+  /** urql's own `reexecuteOperation`, before tactiql's wrappers. */
   readonly reexecute: (operation: Operation) => void;
   /** A superseded answer was dropped: the request log marks its entry. */
   readonly superseded: Set<(operation: Operation, by: number) => void>;
@@ -96,7 +96,7 @@ interface Ledger {
 const ledgers = new WeakMap<Client, Ledger>();
 
 /** The object an operation's tick is kept by: its tag, which every copy of it carries. */
-const idOf = (operation: Operation): object => (operation.context as { nogql?: object }).nogql ?? operation.context;
+const idOf = (operation: Operation): object => (operation.context as { tactiql?: object }).tactiql ?? operation.context;
 
 /**
  * A result the network gave, not a read of the cache: an answer with neither data nor errors
@@ -295,7 +295,7 @@ function reread(client: Client, ledger: Ledger, operation: Operation): void {
   // Once per write: what this ask brings is from after it, and the cache reads again as it comes.
   if (ledger.reread.get(operation.key) === ledger.wrote || !fromBefore(ledger, operation.key)) return;
   ledger.reread.set(operation.key, ledger.wrote);
-  const { nogql: _tag, nogqlStamp: _stamp, nogqlSent: _sent, meta: _meta, ...context } = operation.context as Operation['context'] & Record<string, unknown>;
+  const { tactiql: _tag, tactiqlStamp: _stamp, tactiqlSent: _sent, meta: _meta, ...context } = operation.context as Operation['context'] & Record<string, unknown>;
   // Through the client's own method: tagged as a request of its own (its line in the log).
   client.reexecuteOperation(makeOperation('query', operation, { ...context, requestPolicy: 'network-only' }));
 }
@@ -303,7 +303,7 @@ function reread(client: Client, ledger: Ledger, operation: Operation): void {
 /**
  * Has urql forward a query although it has the key on its way. urql lets a key go again when
  * it is asked for it with another policy while on its way (it then forwards nothing for that
- * ask): the ask after it is forwarded. The one way nogql makes urql forward what it holds
+ * ask): the ask after it is forwarded. The one way tactiql makes urql forward what it holds
  * (`ensure`; `letGo` lets go only).
  */
 function force(ledger: Ledger, operation: Operation): void {
@@ -388,11 +388,11 @@ function rewritten(ledger: Ledger, result: OperationResult): void {
   if (process.env.NODE_ENV === 'production' || ledger.told) return;
   ledger.told = true;
   console.warn(
-    `nogql: the user can see data from before the mutation: an answer of ${operationName(result.operation)} came out of the cache ` +
+    `tactiql: the user can see data from before the mutation: an answer of ${operationName(result.operation)} came out of the cache ` +
       'under the operation of a request answered already. A normalized cache (Graphcache) hands every answer out as the latest ' +
       'request of its query and variables, so with two of them on their way at once nothing after the cache can tell which ' +
       'request an answer is for: one from before a mutation shows as if from after it, lets go of its optimistic value and ' +
-      "settles a refetch(). The line that fixes it: add afterCacheExchange() from '@nogql/runtime' right after the cache, " +
+      "settles a refetch(). The line that fixes it: add afterCacheExchange() from '@tactiql/runtime' right after the cache, " +
       'exchanges: [cacheExchange({ ...graphcache }), afterCacheExchange(), fetchExchange] (connect(options) does it by itself).',
   );
 }

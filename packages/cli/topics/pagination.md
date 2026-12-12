@@ -1,4 +1,4 @@
-# nogql agents pagination: lists loaded page by page
+# tactiql agents pagination: lists loaded page by page
 
 Three ways, from the least machinery to the most:
 
@@ -56,11 +56,11 @@ query AllTodos_feedPagesQuery($after: String) {
 query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11, offset: $offset) { id text } }
 ```
 
-- **Two inline functions** (NOGQL1060): the page function reads one page; its second parameter is the page
-  parameter, with the first page's as its default (a cursor, an offset or an id, never schema data: NOGQL1065).
+- **Two inline functions** (TACTIQL1060): the page function reads one page; its second parameter is the page
+  parameter, with the first page's as its default (a cursor, an offset or an id, never schema data: TACTIQL1065).
   The next function returns the next page's parameter, or `null`/`undefined` when there is none. Neither
-  starts another operation (NOGQL1061). Values the page function captures are variables, known when a page is
-  requested (NOGQL1004).
+  starts another operation (TACTIQL1061). Values the page function captures are variables, known when a page is
+  requested (TACTIQL1004).
 - It returns `{ pages, hasMore, loading, error, loadMore }`. The first page suspends like a first load;
   `loadMore()` does not: it sets `loading`, then `error` when the page fails (the pages stay; call it again to
   retry). Calls while a page loads share it.
@@ -72,16 +72,16 @@ query RecentTodos_feedPagesQuery($offset: Int) { todos_182860f7: todos(limit: 11
 - A new captured value (`status` from a filter) starts over from the first page, which suspends.
 - `refetch(feed)` loads every loaded page again, then shows them together.
 - Costs: one request per page; with urql's document cache a mutation returning a type the pages contain
-  refetches every loaded page (`nogql print <mutation>` says which queries it asks again).
+  refetches every loaded page (`tactiql print <mutation>` says which queries it asks again).
 - Adding or removing an item: `insert: { into: feed, value }`, `remove: { from: feed, value }` or `remove: todo`
-  (`nogql agents mutations`).
-- A chat: `{ previous }` for `next` with `last`/`before`, `loadPrevious()`; an insert names its end (`at`, NOGQL1296).
+  (`tactiql agents mutations`).
+- A chat: `{ previous }` for `next` with `last`/`before`, `loadPrevious()`; an insert names its end (`at`, TACTIQL1296).
 
 ## A list that belongs to something
 
 Given schema data first, `startPages(author, ...)` reads the list from it: page one comes with the parent's
 query (no request of its own, and in its preload and its server render), later pages read the parent again by
-its key (`node(id:)`, the call's `refetchFrom`, or the config's `refetch: { Board: 'board' }`; none: NOGQL1165).
+its key (`node(id:)`, the call's `refetchFrom`, or the config's `refetch: { Board: 'board' }`; none: TACTIQL1165).
 
 ```tsx
 // src/AuthorTodos.tsx
@@ -111,9 +111,9 @@ export function TodoAuthor({ id }: { id: string }) {
 }
 ```
 
-- The page function uses its first parameter, the page parameter with a literal default (NOGQL1168), and what a
-  fragment argument may be (props, literals). Local state (a search box) is NOGQL1167: such a list is its own
-  `startPages((query, after = null) => ...)`. The source is schema data the function received (NOGQL1169),
-  never `null` there (NOGQL1235), and the page function reads no other schema data (NOGQL1170).
+- The page function uses its first parameter, the page parameter with a literal default (TACTIQL1168), and what a
+  fragment argument may be (props, literals). Local state (a search box) is TACTIQL1167: such a list is its own
+  `startPages((query, after = null) => ...)`. The source is schema data the function received (TACTIQL1169),
+  never `null` there (TACTIQL1235), and the page function reads no other schema data (TACTIQL1170).
 - In server components: a standalone feed is a client component's, under `<Hydrate>` (the HTML pass sends its
-  first page); a nested one rides in the definition's query (`nogql agents server-components`).
+  first page); a nested one rides in the definition's query (`tactiql agents server-components`).

@@ -16,7 +16,7 @@
  * answer that comes after a newer one, not this one, which comes first) and without it (an
  * app's own client). Without it, Graphcache with the view's own `refetch()` lets go of both
  * overlays when the second reader mounts, and both readers show the data from before the
- * mutation: that row is `it.fails`, the case nogql cannot see without the exchange.
+ * mutation: that row is `it.fails`, the case tactiql cannot see without the exchange.
  */
 import { effect } from '@preact/signals-core';
 import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';

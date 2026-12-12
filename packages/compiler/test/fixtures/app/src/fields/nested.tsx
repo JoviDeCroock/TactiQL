@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { startQuery, type Todo } from '../graphql';
 
-// `nogql print --fields`: guards written in functions nested in the one that starts the query.
+// `tactiql print --fields`: guards written in functions nested in the one that starts the query.
 
 // In an array callback: `show` is local state the fragment-less query cannot have.
 export function InCallback() {

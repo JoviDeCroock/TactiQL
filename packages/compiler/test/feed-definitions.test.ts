@@ -150,7 +150,7 @@ function write(name: string, files: Record<string, string>): string {
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
       target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      paths: { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')] },
+      paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
     },
     include: ['src'],
   }));
@@ -236,11 +236,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
     const { code, diagnostics } = compiler.transform(src('queries.ts'))!;
     expect(diagnostics).toEqual([]);
     expect(code!.slice(code!.indexOf('export const todoFeed'))).toMatchInlineSnapshot(`
-      "export const todoFeed = { artifact: $nogql_queries_todoFeedPagesQuery, arity: 1, variables: ($nogql_param: string | null = null, filter: { status: Status | null } = { status: null }) => [{ after: $nogql_param, status: filter.status }, $nogql_param], read: (query, after: string | null = null, filter: { status: Status | null } = { status: null }) =>
+      "export const todoFeed = { artifact: $tactiql_queries_todoFeedPagesQuery, arity: 1, variables: ($tactiql_param: string | null = null, filter: { status: Status | null } = { status: null }) => [{ after: $tactiql_param, status: filter.status }, $tactiql_param], read: (query, after: string | null = null, filter: { status: Status | null } = { status: null }) =>
           query.todoPages_4c2f651e, next: (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null), pages: true };
 
       /** Without an argument: the page parameter only. */
-      export const allTodos = { artifact: $nogql_queries_allTodosPagesQuery, arity: 0, variables: ($nogql_param: string | null = null) => [{ after: $nogql_param }, $nogql_param], read: (query, after: string | null = null) => query.todoPages_2e050dfb, next: (page) => page.pageInfo.endCursor, pages: true };
+      export const allTodos = { artifact: $tactiql_queries_allTodosPagesQuery, arity: 0, variables: ($tactiql_param: string | null = null) => [{ after: $tactiql_param }, $tactiql_param], read: (query, after: string | null = null) => query.todoPages_2e050dfb, next: (page) => page.pageInfo.endCursor, pages: true };
       "
     `);
     // Readers are left as written: the definition carries its operation.
@@ -261,15 +261,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
     const { diagnostics } = compiler.transform(src('errors.tsx'))!;
     expect(show(diagnostics)).toMatchInlineSnapshot(`
       [
-        "errors.tsx:18:10 NOGQL1090",
-        "errors.tsx:22:26 NOGQL1090",
-        "errors.tsx:25:51 NOGQL1091",
-        "errors.tsx:31:68 NOGQL1092",
-        "errors.tsx:5:15 NOGQL1150",
-        "errors.tsx:6:16 NOGQL1150",
-        "errors.tsx:12:9 NOGQL1150",
-        "errors.tsx:13:28 NOGQL1150",
-        "errors.tsx:14:38 NOGQL1095",
+        "errors.tsx:18:10 TACTIQL1090",
+        "errors.tsx:22:26 TACTIQL1090",
+        "errors.tsx:25:51 TACTIQL1091",
+        "errors.tsx:31:68 TACTIQL1092",
+        "errors.tsx:5:15 TACTIQL1150",
+        "errors.tsx:6:16 TACTIQL1150",
+        "errors.tsx:12:9 TACTIQL1150",
+        "errors.tsx:13:28 TACTIQL1150",
+        "errors.tsx:14:38 TACTIQL1095",
       ]
     `);
     expect(diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toMatchSnapshot();
@@ -278,7 +278,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('feed definitions on %s', (ba
   it('checks a value inserted into a feed of a definition against what the feed\'s items read', () => {
     const diagnostics = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/Add.tsx'));
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}: ${diagnostic.message}`)).toEqual([
-      expect.stringMatching(/^8 NOGQL1129: The value addTodo\(\) inserts into feed has no "text", which Row_todo \(Row\.tsx:\d+\) reads on each Todo of that list/),
+      expect.stringMatching(/^8 TACTIQL1129: The value addTodo\(\) inserts into feed has no "text", which Row_todo \(Row\.tsx:\d+\) reads on each Todo of that list/),
     ]);
   });
 

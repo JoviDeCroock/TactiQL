@@ -1,1 +1,1 @@
-declare function nogqlPassGlobal(t: import('../graphql').Todo): import('../graphql').Todo;
+declare function tactiqlPassGlobal(t: import('../graphql').Todo): import('../graphql').Todo;

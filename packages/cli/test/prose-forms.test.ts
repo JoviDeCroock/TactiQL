@@ -1,7 +1,7 @@
 /**
  * An option form the README or the guide (docs/guide) names in its prose, in inline code
  * (`refetch: false`, `remove: { from, value }`, `{ __typename: 'Todo', id }`), is shown in a block
- * that compiles: snippets.test.ts compiles those blocks with nogql and type-checks them with the
+ * that compiles: snippets.test.ts compiles those blocks with tactiql and type-checks them with the
  * real runtime's types, so a form the prose names and no block shows is a form nothing checks.
  *
  * A form must appear in a compiled block (```ts or ```tsx, not `fragment` or `error`) of its own

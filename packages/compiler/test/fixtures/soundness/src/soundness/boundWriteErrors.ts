@@ -3,7 +3,7 @@ import { increment } from './checkHelpers';
 
 // The review's bound functions (reviewCaught.ts compiled them, and the development
 // check threw at the read): `bind` is followed, so the function runs with what it is
-// bound to first. Each is NOGQL1004 at the read.
+// bound to first. Each is TACTIQL1004 at the read.
 
 type Item = { n: number };
 

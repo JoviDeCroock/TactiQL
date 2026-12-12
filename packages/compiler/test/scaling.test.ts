@@ -13,7 +13,7 @@ const HOOK = `import { startQuery } from './graphql';\nexport function useData()
 
 /** A project with the fixture's schema and the given modules under `src/`. */
 function project(files: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), 'nogql-scaling-'));
+  const root = mkdtempSync(join(tmpdir(), 'tactiql-scaling-'));
   mkdirSync(join(root, 'src'));
   for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, name), join(root, name));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', name), text);
@@ -349,7 +349,7 @@ export function page() {
     try {
       const counts = countEditRequests(compiler);
       const result = compiler.check();
-      expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['NOGQL1007', 5]]);
+      expect(result.diagnostics.map(({ code, line }) => [code, line])).toEqual([['TACTIQL1007', 5]]);
       expect((counts.get('getTypeAtLocation') ?? 0) + (counts.get('getTypeAtLocations') ?? 0)).toBeLessThan(20);
     } finally {
       compiler.close();
@@ -496,11 +496,11 @@ export function page() {
       compilerOptions: {
         target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', jsxImportSource: 'react',
         strict: true, noEmit: true, skipLibCheck: true, types: [],
-        paths: { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')] },
+        paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
       },
       include: ['src'],
     }));
-    const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/react' });
+    const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/react' });
     const compiler = await Compiler.create(config);
     try {
       let result: ReturnType<Compiler['transform']>;
@@ -638,11 +638,11 @@ export function page() {
     try {
       const leaf = compiler.transform(join(root, 'src', 'Leaf.tsx'))!;
       expect(leaf.diagnostics).toEqual([]);
-      expect(leaf.code).toContain('$nogql: $nogqlKeys');
+      expect(leaf.code).toContain('$tactiql: $tactiqlKeys');
       expect(leaf.dependencies.filter((file) => /Page\d|Both/.test(file))).toEqual([]);
       const both = compiler.transform(join(root, 'src', 'Both.tsx'))!;
       expect(both.diagnostics).toEqual([]);
-      expect(both.code).toMatch(/size=\{96\} \$nogql=\{\{"avatar_[0-9a-f]{8}":"avatar_[0-9a-f]{8}"\}\}/);
+      expect(both.code).toMatch(/size=\{96\} \$tactiql=\{\{"avatar_[0-9a-f]{8}":"avatar_[0-9a-f]{8}"\}\}/);
     } finally {
       compiler.close();
     }
@@ -689,7 +689,7 @@ interface Measured {
 }
 
 async function measure(backend: BackendName, features: number, edits: readonly (keyof typeof EDITS)[], graphcache = false): Promise<Measured> {
-  const root = mkdtempSync(join(tmpdir(), `nogql-scaling-${features}-`));
+  const root = mkdtempSync(join(tmpdir(), `tactiql-scaling-${features}-`));
   const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend, graphcache } });
   try {
     generate(root, features);

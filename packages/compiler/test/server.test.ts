@@ -75,13 +75,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     const own = /(avatar_[0-9a-f]{8}): avatar\(size: 96\)/.exec(documentOf('avatars_page_profileQuery'))![1];
     const page = compiler.transform(file('app/avatars/page.tsx'))!;
     expect(page.diagnostics).toEqual([]);
-    expect(page.code).toContain(`<Avatar user={me} size={24} /><Avatar user={me} size={96} $nogql={{"avatar_8958ccf1":"${own}"}} />`);
+    expect(page.code).toContain(`<Avatar user={me} size={24} /><Avatar user={me} size={96} $tactiql={{"avatar_8958ccf1":"${own}"}} />`);
     // The client component takes the prop next to the snapshot it is handed, and reads its key through it.
     const avatar = compiler.transform(file('app/avatars/Avatar.tsx'), undefined, { verify: true })!;
     expect(avatar.diagnostics).toEqual([]);
-    expect(avatar.code).toContain('export function Avatar({ user, size, $nogql: $nogqlKeys }');
-    expect(avatar.code).toContain('user = $nogqlSnapshot(user, "Avatar_user");');
-    expect(avatar.code).toContain('$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"');
+    expect(avatar.code).toContain('export function Avatar({ user, size, $tactiql: $tactiqlKeys }');
+    expect(avatar.code).toContain('user = $tactiqlSnapshot(user, "Avatar_user");');
+    expect(avatar.code).toContain('$tactiqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"');
   });
 
   it('follows a promise a server component started and did not await: use(promise), await, .then()', () => {
@@ -126,23 +126,23 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     `);
     // A promise kept where the compiler cannot follow it: the error says use() waits for it.
     const lost = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/promise/'));
-    expect(lost.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['NOGQL1001 10:14', 'NOGQL1001 9:21']);
+    expect(lost.map((diagnostic) => `${diagnostic.code} ${diagnostic.line}:${diagnostic.column}`)).toEqual(['TACTIQL1001 10:14', 'TACTIQL1001 9:21']);
     expect(lost[0]!.message).toContain('use() waits for the promise "waiting.get(id)!", and the compiler cannot follow where it is made');
   });
 
   it('names the fragments of Next.js route files by their path: two page.tsx with a Page that fetches one definition', () => {
-    // Before, both were page_Page_todoById: two fragments of one name in one query (NOGQL2001).
+    // Before, both were page_Page_todoById: two fragments of one name in one query (TACTIQL2001).
     const diagnostics = compiler.check().diagnostics;
-    expect(diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL2001' || diagnostic.file.includes('/app/routes/'))).toEqual([]);
+    expect(diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL2001' || diagnostic.file.includes('/app/routes/'))).toEqual([]);
   });
 
-  it("reports a client flagged as the visitor's (clientComponentsAsVisitor) made where no visitor is known, and no NOGQL1186 for shared: true", () => {
+  it("reports a client flagged as the visitor's (clientComponentsAsVisitor) made where no visitor is known, and no TACTIQL1186 for shared: true", () => {
     const found = compiler.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/visitor/'));
     const [top, service] = [...found].sort((a, b) => a.line - b.line);
     expect(top!.message).toContain("made once, when the server loads this module, for every request");
     expect(service!.message).toContain('the function that makes it neither reads cookies() or headers() nor takes a request');
     expect(service!.message).toContain("An api with the server's own token never has the flag.");
-    // Without serverComponents, nothing (as NOGQL1185 and 1186).
+    // Without serverComponents, nothing (as TACTIQL1185 and 1186).
     expect(plain.check().diagnostics.filter((diagnostic) => diagnostic.file.includes('/app/visitor/'))).toEqual([]);
   });
 
@@ -150,16 +150,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     const { diagnostics } = compiler.check();
     const found = diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.severity}`);
     expect(found.sort()).toEqual([
-      'NOGQL1001 app/promise/Lost.tsx:10:14 error',
-      'NOGQL1001 app/promise/Lost.tsx:9:21 error',
-      'NOGQL1185 app/bad/LiveTitle.tsx:6:15 error',
-      'NOGQL1185 app/island/Shared.tsx:6:14 error',
-      'NOGQL1185 app/mixed/Shared.tsx:14:14 error',
-      'NOGQL1185 app/mixed/Shared.tsx:19:14 error',
-      'NOGQL1186 app/bad/page.tsx:7:20 warning',
-      'NOGQL1186 app/session/page.tsx:13:20 warning',
-      'NOGQL1270 app/visitor/api.ts:15:3 warning',
-      'NOGQL1270 app/visitor/api.ts:8:25 warning',
+      'TACTIQL1001 app/promise/Lost.tsx:10:14 error',
+      'TACTIQL1001 app/promise/Lost.tsx:9:21 error',
+      'TACTIQL1185 app/bad/LiveTitle.tsx:6:15 error',
+      'TACTIQL1185 app/island/Shared.tsx:6:14 error',
+      'TACTIQL1185 app/mixed/Shared.tsx:14:14 error',
+      'TACTIQL1185 app/mixed/Shared.tsx:19:14 error',
+      'TACTIQL1186 app/bad/page.tsx:7:20 warning',
+      'TACTIQL1186 app/session/page.tsx:13:20 warning',
+      'TACTIQL1270 app/visitor/api.ts:15:3 warning',
+      'TACTIQL1270 app/visitor/api.ts:8:25 warning',
     ]);
     // connect(signal) is a browser session's: what a server does instead.
     const session = diagnostics.find((diagnostic) => diagnostic.file.endsWith('session/page.tsx'))!;
@@ -185,19 +185,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
     expect(compiler.transform(file('app/island/Island.test.tsx'))!.diagnostics).toEqual([]);
     // Without the option, nothing is a server module: only the promise it cannot follow is reported.
     expect(plain.check().diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.file.slice(root.length + 5)}`)).toEqual(
-      ['NOGQL1001 app/promise/Lost.tsx', 'NOGQL1001 app/promise/Lost.tsx'],
+      ['TACTIQL1001 app/promise/Lost.tsx', 'TACTIQL1001 app/promise/Lost.tsx'],
     );
   });
 
   it('wraps snapshot props again where a client component receives them, in development builds only', () => {
     const verified = compiler.transform(file('app/todos/Status.tsx'), undefined, { verify: true })!.code!;
     expect(verified.split('\n').slice(0, 6).join('\n')).toMatchInlineSnapshot(`
-      "'use client'; import { guardSnapshot as $nogqlSnapshot } from "@nogql/runtime";
+      "'use client'; import { guardSnapshot as $tactiqlSnapshot } from "@tactiql/runtime";
       import type { Todo } from '../../graphql';
       import { useState } from '../../react';
 
       /** A client component handed a snapshot: its reads are selected in the server's operation. */
-      export function Status({ todo }: { todo: Todo }) { todo = $nogqlSnapshot(todo, "Status_todo");"
+      export function Status({ todo }: { todo: Todo }) { todo = $tactiqlSnapshot(todo, "Status_todo");"
     `);
     expect(compiler.transform(file('app/todos/Status.tsx'))!.code).toBeUndefined();
     // A server component's props stay as they are: the guard's proxy is what it receives.

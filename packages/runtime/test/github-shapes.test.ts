@@ -47,7 +47,7 @@ type Cache = 'document' | 'Graphcache';
  * more of its items than the result selects): `reactionGroups` in the fields of the reacting
  * call's issue and comment (its `subject` is a Reactable).
  */
-const listed = (code: string) => code.replace(/(const \$nogql_calls_reactShown_addReactionMutation = .*?"entities":\{)(.*?\}\})/, (_match, head: string, entities: string) =>
+const listed = (code: string) => code.replace(/(const \$tactiql_calls_reactShown_addReactionMutation = .*?"entities":\{)(.*?\}\})/, (_match, head: string, entities: string) =>
   head + entities.replace(/"(Issue|IssueComment)":\{"keys":\["id"\],"fields":\[\]\}/g, '"$1":{"keys":["id"],"fields":["reactionGroups"]}'));
 
 /** The fixture compiled as a project on the cache is, its modules written as an app's build would. */
@@ -73,7 +73,7 @@ async function compile(cache: Cache, carried = false) {
       const compiled = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
       const code = carried && file === 'calls.tsx' ? listed(compiled) : compiled;
       if (carried && file === 'calls.tsx' && code === compiled) throw new Error('the reacting call\'s entities are not where the test looks for them');
-      const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+      const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
     }
     const load = async <T,>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;

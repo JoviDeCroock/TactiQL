@@ -1,4 +1,4 @@
-// Components whose printed fixtures (`nogql print --fixture`) the fixtures test renders as
+// Components whose printed fixtures (`tactiql print --fixture`) the fixtures test renders as
 // printed: custom scalars configured as object types and classes, list props, a callback
 // written inline, and a union value handed to children.
 import type { ReactNode } from 'react';
