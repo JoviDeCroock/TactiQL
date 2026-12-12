@@ -553,14 +553,12 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const client = new Client({ ...options, exchanges });
   hydrations.set(client, hydration);
   clientsOf.set(hydration, client);
-  if (onServer()) {
-    // Every reader, also one urql gives a request already on its way (its operation goes no further).
-    const execute = client.executeRequestOperation.bind(client);
-    client.executeRequestOperation = (operation) => {
-      readUnder(hydration, operation);
-      return execute(operation);
-    };
-  }
+  // On a server, every reader, also one urql gives a request already on its way (its operation goes no further).
+  const execute = client.executeRequestOperation.bind(client);
+  client.executeRequestOperation = (operation) => {
+    if (onServer()) readUnder(hydration, operation);
+    return execute(operation);
+  };
   // On a server, the payloads of each response in parts the network sends, for `record`: a
   // response cut midway ends with the last result urql made, and nothing more of it comes.
   if (onServer()) {
