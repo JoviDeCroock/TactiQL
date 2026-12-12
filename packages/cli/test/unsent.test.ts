@@ -101,7 +101,7 @@ function project(name: string, graphcache: boolean): string {
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'schema.graphql'), SCHEMA);
   copyFileSync(join(app, 'tsconfig.json'), join(root, 'tsconfig.json'));
-  for (const file of ['jsx.d.ts', 'modules.d.ts']) copyFileSync(join(app, 'src', file), join(root, 'src', file));
+  for (const file of ['jsx.d.ts', 'modules.d.ts', 'runtime.d.ts']) copyFileSync(join(app, 'src', file), join(root, 'src', file));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, file), text);
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name, private: true, ...(graphcache ? { dependencies: { '@urql/exchange-graphcache': '9.0.3' } } : {}) }));
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));

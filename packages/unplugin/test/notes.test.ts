@@ -14,6 +14,7 @@ import * as esbuild from 'esbuild';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlEsbuild from '../src/esbuild.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-notes-')));
@@ -44,6 +45,7 @@ describe('notes in an incremental build', { timeout: compileLimit(1) }, () => {
   it('esbuild.build(): a one-off build makes no note', async () => {
     const root = join(scratch, 'esbuild-once');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    linkRuntime(root);
     writeFileSync(join(root, 'src', 'guarded.ts'), guarded('once', second));
     const result = await esbuild.build({
       absWorkingDir: root,
@@ -63,6 +65,7 @@ describe('notes in an incremental build', { timeout: compileLimit(1) }, () => {
   it('esbuild context().rebuild(): no note on the first build; a rebuild is watched, and says each note once', async () => {
     const root = join(scratch, 'esbuild');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    linkRuntime(root);
     const file = join(root, 'src', 'guarded.ts');
     writeFileSync(file, guarded('one'));
     const context = await esbuild.context({

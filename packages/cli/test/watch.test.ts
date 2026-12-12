@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -23,6 +24,7 @@ const BROKEN = "import type { User } from './graphql';\n\ndeclare function loadU
 function watching(name: string, json: boolean, options: readonly string[] = []) {
   const root = join(scratch, name);
   cpSync(fixture, root, { recursive: true });
+  linkRuntime(root);
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }));
   rmSync(join(root, 'tactiql.config.ts'));
   const child: ChildProcess = spawn(process.execPath, [bin, 'check', '--watch', ...(json ? ['--json'] : []), ...options], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });

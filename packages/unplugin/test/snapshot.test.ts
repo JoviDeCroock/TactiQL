@@ -18,6 +18,7 @@ import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
 import tactiqlRollup from '../src/rollup.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-snapshot-')));
@@ -29,6 +30,7 @@ const entries = ['name', 'contact', 'card', 'settings'];
 function project(name: string): string {
   const root = join(scratch, name);
   cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  linkRuntime(root);
   return root;
 }
 

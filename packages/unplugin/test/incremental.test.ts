@@ -18,6 +18,7 @@ import tactiqlEsbuild from '../src/esbuild.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
 import tactiqlRollup from '../src/rollup.ts';
 import { rolldownWatch as rolldownPolling, rollupWatch as rollupPolling } from '../../vite-plugin/test/watching.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-incremental-')));
@@ -27,6 +28,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 function project(name: string): string {
   const root = join(scratch, name);
   cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  linkRuntime(root);
   return root;
 }
 

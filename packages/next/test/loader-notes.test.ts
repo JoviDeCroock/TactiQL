@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-loader-notes-')));
@@ -57,6 +58,7 @@ describe('next dev: notes', { timeout: compileLimit(1) }, () => {
   it('prints a note once, on the compile that brings it, not again while it stays', async () => {
     const root = join(scratch, 'dev');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    linkRuntime(root);
     const file = join(root, 'src', 'guarded.ts');
     const options: LoaderOptions = { root, config: { schema: 'schema.graphql' } };
     const notes = (warnings: string[]) => warnings.filter((warning) => warning.includes('TACTIQL1342'));
@@ -83,6 +85,7 @@ describe('next dev: notes', { timeout: compileLimit(1) }, () => {
   it('next build prints none', async () => {
     const root = join(scratch, 'build');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    linkRuntime(root);
     const file = join(root, 'src', 'guarded.ts');
     const built = await load({ root, config: { schema: 'schema.graphql' } }, file, save(file, guarded('one')), 'production');
     expect(built.code).toContain("'one'");

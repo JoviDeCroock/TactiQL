@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-unplugin-')));
@@ -17,6 +18,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 function project(name: string): string {
   const root = join(scratch, name);
   cpSync(join(here, 'fixture'), root, { recursive: true });
+  linkRuntime(root);
   return root;
 }
 
@@ -170,6 +172,7 @@ describe('webpack and Rspack', () => {
     it(`${framework}: a module depends on the modules and schema its output does; one with operations, or that a module it does not know of can change, is not cached`, async () => {
       const root = join(scratch, `${framework}-cache`);
       cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      linkRuntime(root);
       const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
         buildStart(this: object): Promise<void>;
         transform: { handler(this: object, code: string, id: string): unknown };
@@ -220,6 +223,7 @@ describe('webpack and Rspack', () => {
     it(`${framework}: a module the watcher never reported is in the next compilation`, async () => {
       const root = join(scratch, `${framework}-unreported`);
       cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      linkRuntime(root);
       const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
         buildStart(this: object): Promise<void>;
         watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }): void;
