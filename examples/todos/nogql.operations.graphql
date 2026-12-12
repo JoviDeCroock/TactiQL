@@ -109,12 +109,11 @@ query TeamQuery {
   }
 }
 
-# TodoDetails_AuthorTodos_feedPagesQuery · query · src/TodoDetails.tsx › AuthorTodos · id 41a76332e02e
+# TodoDetails_AuthorTodos_feedPagesQuery · query · src/TodoDetails.tsx › AuthorTodos · id e688c05dd3b6
 query TodoDetails_AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   node(id: $id) {  # how TodoDetails_AuthorTodos_feedPagesQuery finds its entity
     id  # key
     ... on User {
-      id  # key · how TodoDetails_AuthorTodos_feedPagesQuery finds its entity
       #@ read at src/TodoDetails.tsx › AuthorTodos › feed
       todoPages(after: $after, first: 2) {
         #@ read at src/TodoDetails.tsx › AuthorTodos

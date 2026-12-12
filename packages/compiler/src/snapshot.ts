@@ -1150,6 +1150,29 @@ function rootsOf(operation: SnapshotOperation): string {
   return [...flat.values()].filter((each) => !each.parent).map((each) => folded(flat, each.key)).join(' ');
 }
 
+/** A field's condition: its directives, or the `when ...` note of one under a guarded fragment. */
+const conditionOf = (field: SnapshotField) => directivesOf(field.text) || field.notes.find((note) => note.startsWith('when ')) || '';
+
+/**
+ * Whether a field of `flat` only repeats, in an inline fragment, what the set the fragment is in
+ * selects in both snapshots (`node(id: $id) › ... on User › id` where `node(id: $id) › id` is
+ * selected under the same condition): a field without a selection, or a fragment of only such
+ * fields. The compiler writes it once, in the set; the same fields are asked for either way.
+ */
+function repeated(flat: Map<string, Flat>, other: Map<string, Flat>, key: string): boolean {
+  const own = flat.get(key)!;
+  if (own.bare.startsWith('... on ')) {
+    const children = [...flat.values()].filter((each) => each.parent === key);
+    return children.length > 0 && children.every((child) => repeated(flat, other, child.key));
+  }
+  if (own.field.open || !own.ancestors.at(-1)?.startsWith('... on ')) return false;
+  const outer = [...own.ancestors.slice(0, -1), own.bare].join(' › ');
+  return [flat, other].every((map) => {
+    const there = map.get(outer);
+    return !!there && !there.field.open && conditionOf(there.field) === conditionOf(own.field);
+  });
+}
+
 function diffOperation(before: SnapshotOperation, after: SnapshotOperation, existed: (query: string) => boolean = () => true): Change[] {
   const old = flatten(before);
   const now = flatten(after);
@@ -1181,8 +1204,8 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
 
   for (const key of added) {
     const flat = now.get(key)!;
-    // A field that came with its parent is told with it.
-    if (added.includes(flat.parent)) continue;
+    // A field that came with its parent is told with it; one its set selects already is not asked for.
+    if (added.includes(flat.parent) || repeated(now, old, key)) continue;
     const field = flat.field;
     const lists = perItem(field);
     // By line when the snapshot was just compiled (the working tree), else by place.
@@ -1206,7 +1229,7 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
   }
   for (const key of removed) {
     const flat = old.get(key)!;
-    if (removed.includes(flat.parent) || renamed.has(moved(key))) continue;
+    if (removed.includes(flat.parent) || renamed.has(moved(key)) || repeated(old, now, key)) continue;
     changes.push({ kind: 'removed-field', field: folded(old, key), ...(flat.parent ? { path: flat.parent } : {}) });
   }
   // The same field, now always fetched, or now only when its condition holds.
@@ -1397,7 +1420,7 @@ function operationLines(operation: OperationDiff): string[] {
     if (change.provenance) lines.push(`      ${change.provenance}`);
     if (change.everyItem) lines.push(`      why every item: ${change.everyItem}`);
   }
-  const why = operation.changes.length ? '' : operation.renamed ? ' (the name is in the document)' : ' (the document changed: whitespace, order or a fragment)';
+  const why = operation.changes.length ? '' : operation.renamed ? ' (the name is in the document)' : ' (the same fields; the document changed: whitespace, order, a fragment, or a field it wrote twice)';
   if (operation.id) lines.push(`  persisted id  ${operation.id.before} → ${operation.id.after}${why}`);
   return lines;
 }

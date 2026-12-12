@@ -107,7 +107,7 @@ describe('a schema of GitHub’s size', () => {
   it('the document and artifact of an operation at an abstract position, and the module\'s lists of types, stay within their budget', async () => {
     const compiler = await Compiler.create(config);
     try {
-      const code = compiler.transform(join(root, 'src', 'shapes.ts'))!.code;
+      const code = compiler.transform(join(root, 'src', 'shapes.ts'))!.code ?? '';
       const declared = declarationsIn(code);
       // The artifact: its declaration, compact or not; the document: in its first object.
       const artifacts = Object.fromEntries([...declared].filter(([name]) => name.startsWith('$nogql_')).map(([name, text]) => {
@@ -157,8 +157,9 @@ function declarationsIn(code: string): Map<string, string> {
 }
 
 /**
- * Bytes as compiled today, as ceilings. The Node position's document repeats `__typename id` for
- * each of the 300 Node types: this budget comes down as that is written once. The union selects
+ * Bytes as compiled today, as ceilings. The Node position read by `__typename` selects
+ * `__typename id` once for every Node type (its document wrote them again for each of the 300
+ * types: 19,618 B, 154 B now; the artifact 21,127 B, 443 B). The union selects
  * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
  * artifacts are compact: each entry once for the types that share it, the names of the types in
  * the module's lists, and in `nullable` each shape of an interface's members once for the members
@@ -168,7 +169,7 @@ function declarationsIn(code: string): Map<string, string> {
  * `actor { login }` included.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> = {
-  nodeTitle: { artifact: 21127, document: 19618 },
+  nodeTitle: { artifact: 443, document: 154 },
   timeline: { artifact: 756, document: 299 },
   timelineActors: { artifact: 11549, document: 9582 },
   mutation: { artifact: 1602, document: 1019 },

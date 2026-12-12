@@ -28,7 +28,7 @@ export function Selected({ id }: { id: string }) {
 
 ```graphql
 query DetailsQuery($id: ID!, $keyed: Boolean!) {
-  node_ddac779b: node(id: $id) @include(if: $keyed) { id ... on Todo { author { id name } id } }
+  node_ddac779b: node(id: $id) @include(if: $keyed) { id ... on Todo { author { id name } } }
 }
 query SelectedQuery($id: ID!) { todo_ddac779b: todo(id: $id) { id ...Details_todo } }
 fragment Details_todo on Todo { id text }

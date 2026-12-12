@@ -369,7 +369,7 @@ fragment AuthorTodos_author on User {
 query AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
   node_ddac779b: node(id: $id) {
     id
-    ... on User { id todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } } }
+    ... on User { todoPages_2e050dfb: todoPages(after: $after, first: 10) { edges { node { id text } } pageInfo { endCursor hasNextPage } } }
   }
 }
 ```
