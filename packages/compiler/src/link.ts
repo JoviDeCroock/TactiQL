@@ -108,6 +108,14 @@ export interface LinkHost {
    * when results select only what their callers read.
    */
   sharedFields?(type: string): readonly string[];
+  /**
+   * Every field queries and fragments of the project read on a type: by name, and those with
+   * arguments as `name(args)` (`reactors(first: 0)`): what an optimistic value written whole
+   * selects below it.
+   */
+  readsOn?(type: string): readonly string[];
+  /** The arguments of a `name(args)` entry of `readsOn`. */
+  argumentsRead?(type: string, entry: string): readonly Argument[] | undefined;
   /** The operations and fragments of a module of the project, for the keys of its JSX sites (see `KeyPlan`). */
   rootsOf?(file: string): readonly RootIR[];
   /**
@@ -1351,6 +1359,8 @@ class OperationLink {
     // they select the objects a payload leads to, and what other queries show of them.
     let noted = false;
     if (operation.operation !== 'query') {
+      this.optimisticValues(inlineSet);
+      if (nativeSet) this.optimisticValues(nativeSet);
       noted = this.forTheCache(inlineSet, this.inlineFragments);
       if (nativeSet) this.forTheCache(nativeSet, this.nativeFragments);
     }
@@ -1692,6 +1702,118 @@ class OperationLink {
     return noted;
   }
 
+  /** Fields an optimistic value writes whole whose every read in the project the result carries (see `optimisticValues`). */
+  private readonly carriedWhole = new Set<FieldNode>();
+
+  /**
+   * What a field an optimistic value writes whole (`FieldNode.whole`) selects: below a list or
+   * object, every field the project's queries and fragments read on its type (and the types
+   * below it, those with key fields to their fields that are not objects); a field with
+   * arguments, once per set of literal arguments it is read with, under the response key those
+   * reads have (none without such a read). The result then carries what each query shows of it,
+   * except a read with a variable argument (`reactors(first: $n)`), which the mutation cannot
+   * repeat: a field below which such a read is left out of `carriedWhole`, and the queries that
+   * show it are asked again after the mutation (see the runtime's `optimistic.ts`).
+   */
+  private optimisticValues(root: SelectionSet): void {
+    const { schema } = this.host;
+    const readsOn = this.host.readsOn;
+    if (!readsOn) return;
+    const consulted = this.sharedReads ??= new Map<string, readonly string[]>();
+    const entriesOf = (type: string) => {
+      const object = schema.getType(type);
+      const own = [type, ...(isObjectType(object) ? object.getInterfaces().map((each) => each.name) : [])];
+      const out: { owner: string; entry: string }[] = [];
+      for (const owner of own) {
+        let entries = consulted.get(`${owner}()`);
+        if (!entries) consulted.set(`${owner}()`, (entries = readsOn(owner)));
+        for (const entry of entries) out.push({ owner, entry });
+      }
+      return out;
+    };
+    const keysOf = (type: string) => this.host.keyFields?.(type) ?? [];
+    const variable = (value: ArgValue): boolean =>
+      value.kind === 'variable' || (value.kind === 'list' && value.items.some(variable)) || (value.kind === 'object' && value.fields.some((field) => variable(field.value)));
+    /** The sets of `name` of a type read with arguments: the literal ones, and whether one has a variable. */
+    const argumentSets = (type: string, name: string) => {
+      const sets: Argument[][] = [];
+      let varies = false;
+      for (const { owner, entry } of entriesOf(type)) {
+        if (!entry.startsWith(`${name}(`)) continue;
+        const args = this.host.argumentsRead?.(owner, entry);
+        if (!args) continue;
+        if (args.some((arg) => variable(arg.value))) varies = true;
+        else if (!sets.some((each) => printArguments(each) === printArguments(args))) sets.push([...args]);
+      }
+      return { sets, varies };
+    };
+    /** Adds the read with these arguments to `set` (merging into one there), filled below; false when something below cannot be carried. */
+    const select = (set: SelectionSet, name: string, args: readonly Argument[], seen: ReadonlySet<string>): boolean => {
+      const definition = fieldOf(set.type, name);
+      if (!definition) return true;
+      const named = getNamedType(definition.type);
+      const composite = isCompositeType(named);
+      const key = args.length ? `${name}_${hash(printArguments(args)).slice(0, 8)}` : name;
+      let node = set.fields.get(key);
+      if (!node) set.fields.set(key, (node = { key, name, args, set: composite ? createSelectionSet(named.name) : undefined, cond: null, note: 'in an optimistic value' }));
+      return !node.set || fill(node.set, seen);
+    };
+    const fieldOf = (type: string, name: string) => {
+      const object = schema.getType(type);
+      return isObjectType(object) || isInterfaceType(object) ? object.getFields()[name] : undefined;
+    };
+    /** What the project reads below a set of a type, selected in it; false when a read there takes a variable argument. */
+    const fill = (set: SelectionSet, seen: ReadonlySet<string>): boolean => {
+      const type = schema.getType(set.type);
+      if (!type || seen.has(set.type)) return true;
+      const inner = new Set([...seen, set.type]);
+      let carried = true;
+      const members = isAbstractType(type) ? schema.getPossibleTypes(type).map((each) => each.name) : [set.type];
+      if (isAbstractType(type) && !set.fields.has('__typename')) set.fields.set('__typename', { key: '__typename', name: '__typename', args: [], set: undefined, cond: null, note: 'in an optimistic value' });
+      for (const member of members) {
+        let target = set;
+        if (member !== set.type) {
+          target = set.inline.get(member) ?? createSelectionSet(member);
+          set.inline.set(member, target);
+        }
+        // An object with key fields below: what it shows that is not an object (its key fields are selected anyway).
+        const keyed = keysOf(member).length > 0;
+        const names = new Set<string>();
+        for (const { entry } of entriesOf(member)) names.add(entry.includes('(') ? entry.slice(0, entry.indexOf('(')) : entry);
+        for (const name of [...names].sort()) {
+          const definition = fieldOf(member, name);
+          if (!definition || name.startsWith('__')) continue;
+          if (keyed && isCompositeType(getNamedType(definition.type))) continue;
+          if (definition.args.length) {
+            const { sets, varies } = argumentSets(member, name);
+            if (varies) carried = false;
+            for (const args of sets) carried = select(target, name, args, inner) && carried;
+          } else carried = select(target, name, [], inner) && carried;
+        }
+      }
+      return carried;
+    };
+    const visit = (set: SelectionSet): void => {
+      for (const field of [...set.fields.values()]) {
+        if (field.whole) {
+          const definition = fieldOf(set.type, field.name);
+          if (definition?.args.length && !field.args.length) {
+            // Written for every set of arguments: one read per literal set the project reads it with.
+            set.fields.delete(field.key);
+            const { sets, varies } = argumentSets(set.type, field.name);
+            for (const args of sets) select(set, field.name, args, new Set());
+            if (!varies && sets.length) for (const each of set.fields.values()) if (each.name === field.name && each.args.length) this.carriedWhole.add(each);
+            continue;
+          }
+          if (field.set && fill(field.set, new Set())) this.carriedWhole.add(field);
+        }
+        if (field.set) visit(field.set);
+      }
+      for (const inline of set.inline.values()) visit(inline);
+    };
+    visit(root);
+  }
+
   /** The objects with key fields a result can hold, by typename (see `LinkResult.entities`). */
   private entities(root: SelectionSet): LinkResult['entities'] {
     const { schema } = this.host;
@@ -1708,7 +1830,8 @@ class OperationLink {
         for (const field of set.fields.values()) {
           const definition = object.getFields()[field.name];
           if (!definition || field.args.length || field.key !== field.name || field.name.startsWith('__')) continue;
-          if (isCompositeType(getNamedType(definition.type)) && isListType(getNullableType(definition.type))) continue;
+          // A list an optimistic value writes whole, every read below which the result carries (see `optimisticValues`).
+          if (isCompositeType(getNamedType(definition.type)) && isListType(getNullableType(definition.type)) && !this.carriedWhole.has(field)) continue;
           entry.fields.add(field.name);
         }
       }

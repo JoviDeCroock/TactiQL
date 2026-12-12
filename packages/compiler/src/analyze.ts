@@ -5258,7 +5258,7 @@ export class ModuleAnalysis {
           `${field.name}() returns ${String(field.type)}, so its optimistic value and patch are the same thing: a typed patch of ` +
           'the objects it changes. Keep patch (it says what it is next to any mutation) and move the objects of optimistic into ' +
           "it: { patch: [{ __typename: 'Todo', id: todo.id, done: true }, ...] }.", { recipe: 'both' });
-      } else if (read.optimistic) operation.optimistic = optimisticShape(host, field, read.optimistic, executor.target);
+      } else if (read.optimistic) operation.optimistic = optimisticShape(this.listOptionsHost(host, operation), field, read.optimistic, executor.target);
       if (read.patch) {
         const writes: Record<string, string[]> = {};
         operation.patch = patchShape(host, field, read.patch, writes);
@@ -5390,6 +5390,7 @@ export class ModuleAnalysis {
         return lists.length ? lists : undefined;
       },
       insertCheck: (check) => void (operation.inserts ??= []).push(check),
+      valueCheck: (check) => void (operation.values ??= []).push(check),
       dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
         const path = responsePath(target.root.set, target.set);
         return path ? [{ root: target.root, path }] : [];

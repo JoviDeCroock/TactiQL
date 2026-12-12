@@ -158,6 +158,8 @@ export const codes = {
   keyedPerItem: 'NOGQL1349',
   mutationPromiseMember: 'NOGQL1350',
   wholeRead: 'NOGQL1351',
+  optimisticValue: 'NOGQL1370',
+  optimisticValueKept: 'NOGQL1371',
   duplicateName: 'NOGQL2001',
   fragmentCycle: 'NOGQL2002',
   invalidDocument: 'NOGQL2003',
@@ -1736,9 +1738,10 @@ const entries = {
     explanation:
       'When the mutation returns an interface or a union, the object could be any of its types, and two types can share an ' +
       'id. The runtime finds the objects to change by typename and key fields, so a value for an abstract type writes its ' +
-      '`__typename`, as a string literal of one of the possible types: a variable, even one typed as a union of names, does ' +
-      'not tell the compiler which fields to select. A mutation that returns a scalar names the type of each object it ' +
-      'changes the same way.',
+      '`__typename`: a string literal of one of the possible types, or the `__typename` of query data (`subject.__typename`), ' +
+      'whose type is the names it can be: the compiler selects the fields for each and checks the value for each. A value ' +
+      'typed `string` does not tell it which. A mutation that returns a scalar names the type of each object it changes with a ' +
+      'string literal.',
     recipes: [
       {
         id: 'missing',
@@ -1751,7 +1754,7 @@ const entries = {
         id: 'literal',
         when: 'The __typename is not a string literal',
         title: "Write the __typename as a string literal",
-        before: "mutation.pin({ id: item.id }, { optimistic: { __typename: item.__typename, id: item.id, pinned: true } })",
+        before: "mutation.pin({ id: item.id }, { optimistic: { __typename: text, id: item.id, pinned: true } })",
         after: "mutation.pin({ id: item.id }, { optimistic: { __typename: 'Todo', id: item.id, pinned: true } })",
       },
       {
@@ -1764,12 +1767,15 @@ const entries = {
     ],
   },
   NOGQL1073: {
-    title: 'A field with arguments is in the optimistic value',
+    title: 'A field with arguments that returns objects with key fields, or one in a patch, is in the optimistic value',
     topic: 'mutations',
     rule: 'Leave the field out',
     explanation:
-      'A field that takes arguments has a value per set of arguments, and an optimistic value has no way to say which one it ' +
-      'changes. The field shows its new value when the mutation returns.',
+      'A field that takes arguments has a value per set of arguments. In an optimistic value, one that returns a scalar or an ' +
+      'object without key fields can be written: `reactors: { totalCount: n }`, one value for every set of arguments, or ' +
+      '`reactors: (args) => ({ totalCount: n })`, a value per set (NOGQL1370 says which). One that returns objects with key ' +
+      'fields returns other objects per set of arguments, which a value cannot pick; in a `patch`, none can be written. ' +
+      'The field shows its new value when the mutation returns.',
     recipes: [
       {
         id: 'arguments',
@@ -1788,8 +1794,11 @@ const entries = {
       'written from the list itself, keeping some of its objects or putting them in another order (`todo.labels.filter(...)`, ' +
       '`.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)`): those are references to objects already ' +
       'on screen, and each query shows the list from its own objects, found by their key fields (a `null` item keeps its ' +
-      'place; objects without key fields cannot be found, and such a list cannot be written). A list with an object that is not in it is an insert: ' +
-      '`insert: { into, value }` names the list and writes the new object. A list a mutation returns refreshes when it does. ' +
+      'place). A list with an object that is not in it is an insert: `insert: { into, value }` names the list and writes the ' +
+      'new object. A list a mutation returns refreshes when it does. A list of objects without key fields under an object ' +
+      'with them (`reactionGroups`) is a value of that object: it is written whole, as a list literal (spreading lists, ' +
+      '`...(c ? [] : [{ ... }])`) or `xs.map((x) => ({ ... }))`, and replaces the list each query shows, so the compiler has ' +
+      'to see its items (NOGQL1370 checks them). ' +
       "A list of scalars, like tags: ['urgent'], is a plain value: it can be written, and replaces the list whole.",
     recipes: [
       {
@@ -1822,10 +1831,17 @@ const entries = {
       },
       {
         id: 'keyless',
-        when: 'The list is written from the list itself, and its objects have no key fields',
+        when: 'The list is written from the list itself, and some of the types its objects can be have no key fields',
         title: "Objects without key fields cannot be found in each query's list: leave the list out",
-        before: "mutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: todo.steps.toReversed() } })",
-        after: "mutation.reorderSteps({ id: todo.id })",
+        before: "mutation.reorderPins({ id: todo.id }, { optimistic: { id: todo.id, pins: todo.pins.toReversed() } })",
+        after: "mutation.reorderPins({ id: todo.id })",
+      },
+      {
+        id: 'whole',
+        when: 'A list of objects without key fields is written some way the compiler cannot see the items of',
+        title: 'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole',
+        before: "mutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: Array.from(todo.steps) } })",
+        after: "mutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: todo.steps.map((step) => ({ text: step.text })).toReversed() } })",
       },
     ],
   },
@@ -3706,6 +3722,65 @@ const entries = {
         after: "const todo = startQuery().todo({ id: '1' });\n  return todo && [`text: ${todo.text}`, `done: ${todo.done}`];",
         setup: 'export function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text', 'Todo.done'],
+      },
+    ],
+  },
+  NOGQL1370: {
+    title: 'A value written whole in an optimistic value lacks a field the queries read, or is one value for a field read with several sets of arguments',
+    topic: 'mutations',
+    rule: 'Write every field the queries read in it, and a function of the arguments where they differ',
+    explanation:
+      'A list of objects without key fields under an object with them (`reactionGroups`), and a field with arguments ' +
+      '(`reactors(first: 0)`), are written whole in an optimistic value: each query that shows the object shows the value in ' +
+      'place of its own, built to what that query reads there. So the value has every field any query of the project reads ' +
+      'below it, on each type the object can be (a type no query reads the field on needs nothing), or the queries that read ' +
+      'the missing one cannot show it; query data in it (`g`, an item of the list on screen) has to select those fields too. ' +
+      'A field with arguments written as one value (`reactors: { totalCount: n }`) is that value under every set of ' +
+      'arguments, which is right while the project reads it with one set; where it reads it with more (`first: 0` here, ' +
+      '`first: $n` there), write a function of the arguments, `reactors: (args) => ({ totalCount: n })`, which the runtime ' +
+      'calls for each set a query reads (`() => ...` says the value is the same for all). Adding a read of the field with ' +
+      'other arguments anywhere in the project makes this diagnostic ask for the function, naming that read.',
+    recipes: [
+      {
+        id: 'fill',
+        when: 'An object of the value lacks a field a query reads there',
+        title: 'Write the field in each object of the value',
+        before: "void todo.steps.map((step) => step.text)\nmutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: [{}] } })",
+        after: "void todo.steps.map((step) => step.text)\nmutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: [{ text }] } })",
+      },
+      {
+        id: 'data',
+        when: 'Query data in the value does not select a field a query reads there',
+        title: 'Write the item as an object literal with what the queries read',
+        before: "void todo.steps.map((step) => step.text)\nmutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: item.steps.toReversed() } })",
+        after: "void todo.steps.map((step) => step.text)\nmutation.reorderSteps({ id: todo.id }, { optimistic: { id: todo.id, steps: item.steps.map((step) => ({ text: step.text })).toReversed() } })",
+      },
+      {
+        id: 'function',
+        when: 'A field with arguments is written as one value, and the project reads it with several sets of arguments',
+        title: 'Write a function of the arguments: (args) => value, called for each set a query reads',
+        before: "void [todo.size({ unit: 'kb' }), todo.size({ unit: 'mb' })]\nmutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, size: text.length } })",
+        after: "void [todo.size({ unit: 'kb' }), todo.size({ unit: 'mb' })]\nmutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, size: (args) => (args.unit === 'mb' ? 0 : text.length) } })",
+      },
+    ],
+  },
+  NOGQL1371: {
+    title: 'With refetch: false, a value written whole stays where a query reads it with a variable argument (warning)',
+    topic: 'mutations',
+    rule: 'Leave refetch: false out, or accept that those queries keep the value until their next answer',
+    explanation:
+      'The mutation selects a value written whole (a list of objects without key fields, a field with arguments) as the ' +
+      'queries of the project read it, so its result carries what they show, and each shows the server\'s value when it ' +
+      'returns. A read with a variable argument (`reactors(first: $n)`) cannot be repeated in the mutation: the query that ' +
+      'has it is asked again once the mutation succeeds. With refetch: false nothing is asked, so that query keeps showing ' +
+      'the written value until its next answer; this warning names the read.',
+    recipes: [
+      {
+        id: 'leave-refetch',
+        when: 'The query should show the server\'s value once the mutation succeeds',
+        title: 'Leave refetch: false out: the query is asked once, after the mutation',
+        before: "void todo.size({ unit: text })\nmutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, size: () => text.length }, refetch: false })",
+        after: "void todo.size({ unit: text })\nmutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, size: () => text.length } })",
       },
     ],
   },

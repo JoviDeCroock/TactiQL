@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, isCompositeType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
-import { printValue, type KeyFragment } from './print.ts';
+import { printArguments, printValue, type KeyFragment } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
   MAX_CALLBACK_HOPS,
@@ -51,7 +51,9 @@ import {
   type FeedOrigin,
   type FieldNode,
   type FragmentIR,
+  type ArgValue,
   type InsertCheck,
+  type ValueCheck,
   type OperationIR,
   type OperationType,
   type RootIR,
@@ -863,6 +865,8 @@ export class Compiler implements AnalysisHost {
       ...(this.config.mutationResults === 'shared' && this.config.keyFields.length ? {
         sharedFields: (type: string) => this.sharedFields(type),
       } : {}),
+      readsOn: (type: string) => this.readsOn(type),
+      argumentsRead: (type: string, entry: string) => this.queryFields.argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)),
     };
     this.linker = new Linker(host);
     this.appLinker = new Linker({
@@ -898,6 +902,14 @@ export class Compiler implements AnalysisHost {
     return this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
   }
 
+  /**
+   * Every field queries and fragments read on a type, those with arguments as `name(args)`: what
+   * an optimistic value written whole selects below it (see `Linker`'s `optimisticValues`).
+   */
+  readsOn(type: string): readonly string[] {
+    return this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
+  }
+
   /** Whether this operation's document consulted the project-wide field index. */
   readsSharedFields(operation: LinkedOperation): boolean {
     return this.sharedReads.has(operation);
@@ -908,7 +920,8 @@ export class Compiler implements AnalysisHost {
     const reads = this.sharedReads.get(operation);
     if (!reads) return false;
     for (const [type, before] of reads) {
-      const now = this.sharedFields(type);
+      // `Type()`: every field read on it, with arguments too (an optimistic value written whole).
+      const now = type.endsWith('()') ? this.readsOn(type.slice(0, -2)) : this.sharedFields(type);
       if (before !== now && (before.length !== now.length || before.some((name, i) => name !== now[i]))) return true;
     }
     return false;
@@ -1001,7 +1014,7 @@ export class Compiler implements AnalysisHost {
     const diagnostics: Diagnostic[] = [];
     const readers = new Set<string>();
     const analysis = this.analysisOf(operation.file);
-    if (!analysis || !operation.inserts) return { diagnostics, readers: [] };
+    if (!analysis || (!operation.inserts && !operation.values)) return { diagnostics, readers: [] };
     const applies = (condition: string, type: string) => condition === type || this.schema.possibleTypes(condition).includes(type);
     /** What these selections select on objects of `type`, by response key: fragments spread in them and inline fragments for it included. */
     const itemFields = (sources: readonly Source[], type: string) => {
@@ -1044,10 +1057,38 @@ export class Compiler implements AnalysisHost {
       return { file: source.root.file, ...range, text: `${source.root.name} (${basename(source.root.file)}:${located.line})` };
     };
 
-    for (const check of operation.inserts) {
+    // A value an optimistic value writes whole is checked like an insert's, once per type its
+    // object can be, against the reads of the field on that type: the object of that type with
+    // the field, as written (a type no query reads the field on needs nothing).
+    type Check = InsertCheck & { readonly value?: { readonly only: string; readonly check: ValueCheck; readonly first: boolean } };
+    const checks: Check[] = [...operation.inserts ?? []];
+    for (const value of operation.values ?? []) {
+      value.parents.forEach((member, index) => {
+        const holder: WrittenObject = {
+          type: member,
+          start: value.start,
+          end: value.end,
+          fields: new Map([[value.field, value.values.filter((each) => this.schema.field(member, value.field) && applies(getNamedType(this.schema.field(member, value.field)!.type).name, each.type))]]),
+          ...(value.data.length ? { data: new Map([[value.field, value.data]]) } : {}),
+        };
+        checks.push({ where: value.where, into: value.path, field: value.field, type: member, parents: [member], values: [holder], value: { only: value.field, check: value, first: index === 0 } });
+      });
+    }
+    /** A value's missing field, once for every type its object can be that reads it the same way. */
+    const valueReported = new Set<string>();
+    for (const check of checks) {
       let sources: Source[] = [];
       let listType: string | undefined;
-      if (check.feed) {
+      if (check.value) {
+        // The sets that read the field on objects of this type.
+        const seen = new Set<SelectionSet>();
+        for (const read of this.readsOf(check.value.only)) {
+          if (!applies(read.owner.type, check.type) || seen.has(read.owner)) continue;
+          seen.add(read.owner);
+          sources.push({ set: read.owner, root: read.root, path: read.path.slice(0, -1) });
+        }
+        listType = check.type;
+      } else if (check.feed) {
         const feeds = this.feedsOf(check.feed());
         for (const file of feeds.files) readers.add(file);
         for (const at of feeds.pages) {
@@ -1086,6 +1127,7 @@ export class Compiler implements AnalysisHost {
           listType = read.field.set.type;
         }
       }
+      if (check.value?.first) diagnostics.push(...this.valueArguments(operation, check.value.check, analysis, readers, describe));
       if (!sources.length || listType === undefined) continue;
       // In the order of the files and the places they are in, not the order the project's
       // modules were analyzed in: the reader a message names is the first one's.
@@ -1153,10 +1195,10 @@ export class Compiler implements AnalysisHost {
         return sets[0]?.type;
       };
       /** `member`: the value is the object of a field of an interface or union (or an item of a list of one), of this member. */
-      const fill = (value: WrittenObject, sources: readonly Source[], prefix: string, member?: string) => {
+      const fill = (value: WrittenObject, sources: readonly Source[], prefix: string, member?: string, only?: string) => {
         const keys = this.identityOf(value.type);
         for (const field of itemFields(sources, value.type).values()) {
-          if (field.name.startsWith('__') || keys.includes(field.name)) continue;
+          if (field.name.startsWith('__') || (only === undefined ? keys.includes(field.name) : field.name !== only)) continue;
           const written = value.fields.get(field.name);
           const definition = this.schema.field(value.type, field.name);
           const named = definition && getNamedType(definition.type);
@@ -1202,6 +1244,18 @@ export class Compiler implements AnalysisHost {
                 ? `{ __typename: '${missing.member}', id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`
                 : `{ id: ${data.text}.id, ${first}: ${data.text}.${missing.call.startsWith(`${first}(`) ? missing.call : first} }`;
               const where = missing.member === undefined ? '' : missing.at ? ` when its ${missing.at} is a ${missing.member}` : ` when it is a ${missing.member}`;
+              if (check.value) {
+                const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
+                  `${data.text} in the optimistic value of ${check.where} is query data written for ${check.into}, ` +
+                  (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
+                  `${reader.text} reads on each ${field.name === check.value.only ? '' : `${prefix}${field.name} of each `}${named!.name} of ${check.type}.${check.value.only}${where}: ` +
+                  `the value replaces what that query shows there, so it cannot show it until the server answers. Read ${known ? read : `it, ${read},`} ` +
+                  `where ${data.text} comes from (so its query fetches it), or write the items as object literals with what the queries read.`, { recipe: 'data' });
+                diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${missing.what.split('.').pop()} is read here`)];
+                diagnostics.push(diagnostic);
+                readers.add(source.root.file);
+                break;
+              }
               const diagnostic = analysis.diagnostic('error', codes.insertValue, value.start, value.end,
                 `${field.name}: ${data.text} in the value ${check.where} inserts into ${check.into} is query data ` +
                 (missing.when !== undefined ? `that has "${missing.what}" only when ${missing.when}` : `without "${missing.what}"`) + ', which ' +
@@ -1228,6 +1282,21 @@ export class Compiler implements AnalysisHost {
           const list = type.startsWith('[');
           const nullable = !type.endsWith('!');
           const what = `${prefix}${field.name}`;
+          if (check.value) {
+            const once = `${value.start}:${what}:${reader.text}`;
+            if (valueReported.has(once)) continue;
+            valueReported.add(once);
+            const path = prefix ? `${check.into}.${prefix.slice(check.value.only.length + 1)}` : check.into;
+            const diagnostic = analysis.diagnostic('error', codes.optimisticValue, value.start, value.end,
+              `The ${value.type} written for ${path.replace(/\.$/, '')} in the optimistic value of ${check.where} has no "${field.name}", which ` +
+              `${reader.text} reads there${member !== undefined ? ` when it is a ${member}` : ''} on a ${check.type}: the value replaces what that query ` +
+              `shows, so it cannot show it until the server answers. Write ${field.name} in it` +
+              (field.args ? ` (${field.name}: value for every set of arguments, or ${field.name}: (args) => value)` : '') +
+              (list ? `: ${field.name}: [] for none, or its items` : nullable ? `, or ${field.name}: null` : '') + '.', { recipe: 'fill' });
+            diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${field.name} is read here`)];
+            diagnostics.push(diagnostic);
+            continue;
+          }
           const message = `The value ${check.where} inserts into ${check.into} has no "${what}", which ${reader.text} reads on ${prefix ? `the ${prefix.slice(0, -1)} of each item` : `each ${value.type}`} ` +
               `of that list${prefix && member !== undefined ? ` when it is a ${member}` : ''}: without it the list cannot show the new object until the server answers. Write ${field.name} in it` +
               (field.args ? ' (once: a new object has the same value whatever arguments it is read with)' : '') +
@@ -1238,9 +1307,95 @@ export class Compiler implements AnalysisHost {
           diagnostics.push(diagnostic);
         }
       };
-      for (const value of check.values) fill(value, sources, '');
+      for (const value of check.values) fill(value, sources, '', undefined, check.value?.only);
     }
     return { diagnostics, readers: [...readers] };
+  }
+
+  /**
+   * The fields with arguments an optimistic value writes as one value (`reactors: { totalCount }`),
+   * against the sets of arguments the project reads each with on the types it writes them for:
+   * more than one (a variable is a set of its own) is NOGQL1370, listing each with where it is
+   * read, which asks for a function of the arguments. With `refetch: false`, a read with a
+   * variable argument below the value is NOGQL1371: the mutation cannot repeat it, and nothing
+   * asks that query again.
+   */
+  private valueArguments(operation: OperationIR, check: ValueCheck, analysis: ModuleAnalysis, readers: Set<string>, describe: (source: Source) => { text: string }): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    const applies = (condition: string, type: string) => condition === type || this.schema.possibleTypes(condition).includes(type);
+    const variable = (value: ArgValue): boolean =>
+      value.kind === 'variable' || (value.kind === 'list' && value.items.some(variable)) || (value.kind === 'object' && value.fields.some((field) => variable(field.value)));
+    /** The arguments of a read as code: a variable as its reader wrote it. */
+    const written = (read: ListRead) => read.field.args.map((arg) => {
+      if (arg.value.kind !== 'variable') return `${arg.name}: ${printValue(arg.value)}`;
+      const name = arg.value.name;
+      const root = read.root;
+      const ambient = 'ambient' in root && Array.isArray(root.ambient) ? root.ambient.find((value) => value.name === name) : undefined;
+      const variable = 'variables' in root ? root.variables.find((each) => each.name === name) : undefined;
+      return `${arg.name}: ${ambient?.text ?? variable?.expr ?? name}`;
+    }).join(', ');
+    const sorted = (reads: readonly ListRead[]) => [...reads].sort((a, b) => compareText(a.root.file, b.root.file) || a.root.start - b.root.start || compareText(a.path.join('.'), b.path.join('.')));
+    for (const plain of check.plain) {
+      const sets = new Map<string, ListRead>();
+      for (const read of sorted(this.readsOf(plain.field))) {
+        if (!read.field.args.length || !plain.owners.some((owner) => applies(read.owner.type, owner))) continue;
+        readers.add(read.root.file);
+        const key = read.field.args.some((arg) => variable(arg.value)) ? `${read.root.file}#${read.root.name}#${read.path.join('.')}` : printArguments(read.field.args);
+        if (!sets.has(key)) sets.set(key, read);
+      }
+      if (sets.size < 2) continue;
+      const listed = [...sets.values()].map((read) => `(${written(read)}) in ${describe({ set: read.owner, root: read.root, path: read.path }).text}`);
+      const diagnostic = analysis.diagnostic('error', codes.optimisticValue, plain.start, plain.end,
+        `"${plain.field}" is written as one value in the optimistic value of ${check.where}, and the project reads ${plain.owners.join(' | ')}.${plain.field} ` +
+        `with ${sets.size} sets of arguments: ${listed.join('; ')}. One value would show under each of them: write a function of the arguments, ` +
+        `${plain.field}: (args) => ..., which the runtime calls for each set a query reads (${plain.field}: () => ... says it is the same for all).`, { recipe: 'function' });
+      diagnostic.related = [...sets.values()].map((read) => {
+        const at = describe({ set: read.owner, root: read.root, path: read.path }) as { file?: string; start?: number; end?: number; text: string };
+        return this.locate(at.file ?? read.root.file, at.start ?? read.root.start, at.end ?? read.root.end, `${plain.field}(${written(read)}) is read here`);
+      });
+      out.push(diagnostic);
+    }
+    if (operation.refetch?.kind !== 'false') return out;
+    const kept = (start: number, end: number, where: string, path: string, found: ListRead) => {
+      readers.add(found.root.file);
+      const at = describe({ set: found.owner, root: found.root, path: found.path });
+      const diagnostic = analysis.diagnostic('warning', codes.optimisticValueKept, start, end,
+        `With refetch: false, ${at.text} keeps the value the optimistic value of ${where} writes for ${path} until its next answer: ` +
+        `it reads ${found.field.name}(${written(found)}), whose variable argument the mutation cannot repeat, so its result does not carry ` +
+        'what that query shows there, and nothing asks it again. Leave refetch: false out to ask it once the mutation succeeds.', { recipe: 'leave-refetch' });
+      diagnostic.related = [this.locate(found.root.file, found.root.start, found.root.end, `${found.field.name}(${written(found)}) is read here`)];
+      out.push(diagnostic);
+    };
+    // A read with a variable argument at or below the field, on a type the value is written for.
+    const below = (set: SelectionSet, read: ListRead, seen: Set<string>): ListRead | undefined => {
+      for (const field of set.fields.values()) {
+        if (field.args.some((arg) => variable(arg.value))) return { ...read, owner: set, field, path: [...read.path, field.key] };
+        if (field.set) {
+          const deeper = below(field.set, { ...read, path: [...read.path, field.key] }, seen);
+          if (deeper) return deeper;
+        }
+      }
+      for (const inline of set.inline.values()) {
+        const deeper = below(inline, read, seen);
+        if (deeper) return deeper;
+      }
+      for (const spread of set.spreads.values()) {
+        if (seen.has(spread.name)) continue;
+        seen.add(spread.name);
+        const fragment = this.analyze(spread.file)?.fragments.get(spread.name);
+        const deeper = fragment && below(fragment.set, { ...read, root: fragment, path: [] }, seen);
+        if (deeper) return deeper;
+      }
+      return undefined;
+    };
+    for (const read of sorted(this.readsOf(check.field))) {
+      if (!check.parents.some((parent) => applies(read.owner.type, parent))) continue;
+      const found = read.field.args.some((arg) => variable(arg.value)) ? read : read.field.set && below(read.field.set, read, new Set());
+      if (!found) continue;
+      kept(check.start, check.end, check.where, check.path, found);
+      break;
+    }
+    return out;
   }
 
   /**
@@ -3373,11 +3528,11 @@ export class Compiler implements AnalysisHost {
       }
     }
     // What the inserts of a mutation write, against what their lists' items read.
-    const inserted = operation.inserts ? this.insertDiagnostics(operation) : undefined;
+    const inserted = operation.inserts || operation.values ? this.insertDiagnostics(operation) : undefined;
     if (inserted) diagnostics.push(...inserted.diagnostics);
     // The lists' readers it compared with were found among every query of the project: any
     // change can change them (see `dependencyOf`).
-    if (operation.inserts?.length) {
+    if (operation.inserts?.length || operation.values?.length) {
       let uses = this.linkUses.get(owner.file);
       if (!uses) this.linkUses.set(owner.file, (uses = newUses()));
       uses.anything = true;

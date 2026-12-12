@@ -1,31 +1,50 @@
-import { walkSelectionSets, type SelectionSet } from './ir.ts';
+import { walkSelectionSets, type Argument, type SelectionSet } from './ir.ts';
 import type { ModuleAnalysis } from './analyze.ts';
+import { printArguments } from './print.ts';
 
 type Fields = Map<string, Set<string>>;
+/** Per type, per `name(args)` entry: the arguments it is read with. */
+type Arguments = Map<string, Map<string, readonly Argument[]>>;
 const EMPTY: readonly string[] = Object.freeze([]);
 
-function fieldsReadBy(analysis: ModuleAnalysis | undefined): Fields {
+function fieldsReadBy(analysis: ModuleAnalysis | undefined): { fields: Fields; args: Arguments } {
   const fields: Fields = new Map();
+  const args: Arguments = new Map();
   const record = (set: SelectionSet) => {
     for (const field of set.fields.values()) {
-      if (field.args.length || field.name.startsWith('__')) continue;
+      if (field.name.startsWith('__')) continue;
       let names = fields.get(set.type);
       if (!names) fields.set(set.type, (names = new Set()));
-      names.add(field.name);
+      if (!field.args.length) {
+        names.add(field.name);
+        continue;
+      }
+      // A field with arguments, by how they print: what an optimistic value written for every set of them selects.
+      const entry = `${field.name}${printArguments(field.args)}`;
+      names.add(entry);
+      let byEntry = args.get(set.type);
+      if (!byEntry) args.set(set.type, (byEntry = new Map()));
+      byEntry.set(entry, field.args);
     }
   };
   if (analysis) {
     for (const fragment of analysis.fragments.values()) walkSelectionSets(fragment.set, record);
     for (const operation of analysis.operations) if (operation.operation === 'query') walkSelectionSets(operation.set, record);
   }
-  return fields;
+  return { fields, args };
 }
 
-/** The argumentless fields selected by queries and fragments. Only names cross checker snapshots. */
+/**
+ * The fields selected by queries and fragments, per type: by name without arguments, and as
+ * `name(args)` with them (`reactors(first: 0)`, `reactors(first: $first)`). Only names cross
+ * checker snapshots, and the arguments of each entry.
+ */
 export class SharedFields {
   private contributors = new Map<string, Fields>();
+  private argumentsBy = new Map<string, Arguments>();
   private counts = new Map<string, Map<string, number>>();
   private sorted = new Map<string, readonly string[]>();
+  private entries = new Map<string, readonly string[]>();
   /** Undefined before the first full scan. Several edits may arrive before another mutation needs the index. */
   private dirty: Set<string> | undefined;
 
@@ -37,27 +56,55 @@ export class SharedFields {
     if (!files) {
       this.dirty = undefined;
       this.contributors.clear();
+      this.argumentsBy.clear();
       this.counts.clear();
       this.sorted.clear();
+      this.entries.clear();
     } else {
       for (const file of files) if (this.contributors.has(file)) this.dirty?.add(file);
     }
   }
 
+  /** The fields without arguments read on a type. */
   fieldsOf(type: string, sources: () => readonly string[], analyze: (file: string) => ModuleAnalysis | undefined): readonly string[] {
+    this.refresh(sources, analyze);
+    const counts = this.counts.get(type);
+    if (!counts) return EMPTY;
+    let names = this.sorted.get(type);
+    if (!names) this.sorted.set(type, (names = Object.freeze([...counts.keys()].filter((name) => !name.includes('(')).sort())));
+    return names;
+  }
+
+  /** Every field read on a type: by name, and those with arguments as `name(args)`. */
+  entriesOf(type: string, sources: () => readonly string[], analyze: (file: string) => ModuleAnalysis | undefined): readonly string[] {
+    this.refresh(sources, analyze);
+    const counts = this.counts.get(type);
+    if (!counts) return EMPTY;
+    let names = this.entries.get(type);
+    if (!names) this.entries.set(type, (names = Object.freeze([...counts.keys()].sort())));
+    return names;
+  }
+
+  /** The arguments of a `name(args)` entry of `fieldsOf(type)`. */
+  argumentsOf(type: string, entry: string, sources: () => readonly string[], analyze: (file: string) => ModuleAnalysis | undefined): readonly Argument[] | undefined {
+    this.refresh(sources, analyze);
+    for (const args of this.argumentsBy.values()) {
+      const found = args.get(type)?.get(entry);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  private refresh(sources: () => readonly string[], analyze: (file: string) => ModuleAnalysis | undefined): void {
     const dirty = this.dirty ??= new Set(sources());
     for (const file of dirty) {
       this.replace(file, fieldsReadBy(analyze(file)));
       dirty.delete(file);
     }
-    const counts = this.counts.get(type);
-    if (!counts) return EMPTY;
-    let names = this.sorted.get(type);
-    if (!names) this.sorted.set(type, (names = Object.freeze([...counts.keys()].sort())));
-    return names;
   }
 
-  private replace(file: string, next: Fields): void {
+  private replace(file: string, read: { fields: Fields; args: Arguments }): void {
+    const next = read.fields;
     const previous = this.contributors.get(file);
     if (previous) for (const [type, names] of previous) {
       const counts = this.counts.get(type)!;
@@ -68,6 +115,7 @@ export class SharedFields {
         else {
           counts.delete(name);
           this.sorted.delete(type);
+          this.entries.delete(type);
         }
       }
       if (!counts.size) this.counts.delete(type);
@@ -79,9 +127,14 @@ export class SharedFields {
         if (previous?.get(type)?.has(name)) continue;
         const count = counts.get(name) ?? 0;
         counts.set(name, count + 1);
-        if (!count) this.sorted.delete(type);
+        if (!count) {
+          this.sorted.delete(type);
+          this.entries.delete(type);
+        }
       }
     }
     this.contributors.set(file, next);
+    if (read.args.size) this.argumentsBy.set(file, read.args);
+    else this.argumentsBy.delete(file);
   }
 }

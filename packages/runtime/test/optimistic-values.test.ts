@@ -497,21 +497,21 @@ export function Wrong() {
   return () => mutation.markNotificationsRead({}, { optimistic: unread.map((notification) => ({ __typename: 'Notification' as const, id: notification.id, read: true })) });
 }
 `,
-      // A list of objects without key fields, written from itself: nothing finds its objects in each query's list.
+      // A list of objects without key fields is written whole, and the compiler has to see its items: not through Array.from.
       'Steps.tsx': `import { startMutation, startQuery } from './graphql';
 
 export function Steps({ id }: { id: string }) {
   const ticket = startQuery().ticket({ id });
   const mutation = startMutation();
-  return () => mutation.reorderSteps({ ticketId: id }, { optimistic: { id, steps: ticket!.steps.toReversed() } });
+  return () => mutation.reorderSteps({ ticketId: id }, { optimistic: { id, steps: Array.from(ticket!.steps) } });
 }
 `,
     }, `${backend}-wrong`);
     expect(wrong.diagnostics.map((diagnostic) => [diagnostic.file.split('/').pop(), diagnostic.code, diagnostic.line, diagnostic.help?.split('\n')[0]])).toEqual([
-      ['Steps.tsx', 'NOGQL1074', 6, 'Objects without key fields cannot be found in each query\'s list: leave the list out:'],
+      ['Steps.tsx', 'NOGQL1074', 6, 'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:'],
       ['Wrong.tsx', 'NOGQL1032', 7, 'Pass only the options to a mutation without arguments:'],
     ]);
-    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1074')?.message).toMatch(/^"steps" is a list of Step, and Step has no key fields/);
+    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1074')?.message).toMatch(/^Write "steps" in .* as a list the compiler can see the items of/);
     // Bell calls it with its options only: the value shows before the server answers.
     const view = await mount('Bell.js', 'Bell', {});
     await until(() => expect(view.text('unread')).toBe('2 unread'));
