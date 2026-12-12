@@ -114,3 +114,18 @@ export async function viewOf(framework: Framework, window: { document: { createE
   const bindings = await import('../src/preact.ts');
   return { h: h as (...args: unknown[]) => unknown, StrictMode: undefined, bindings: bindings as any, render: (tree: unknown) => render(tree as never, container), unmount: () => render(null, container), text: () => container.textContent ?? '', click };
 }
+
+/** A compiled module without the `nullable` of its artifacts, as compilers before wrote a pages operation's. */
+export function withoutShapes(code: string): string {
+  let out = code;
+  for (let at = out.indexOf(',"nullable":{'); at !== -1; at = out.indexOf(',"nullable":{')) {
+    let depth = 0;
+    let end = at + ',"nullable":'.length;
+    for (; end < out.length; end++) {
+      if (out[end] === '{') depth++;
+      else if (out[end] === '}' && --depth === 0) break;
+    }
+    out = out.slice(0, at) + out.slice(end + 1);
+  }
+  return out;
+}

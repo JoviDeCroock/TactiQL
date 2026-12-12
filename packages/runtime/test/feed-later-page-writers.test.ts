@@ -15,11 +15,11 @@ import { Client, cacheExchange as documentCache, fetchExchange, subscriptionExch
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
-import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { build, scratch, viewOf, type Framework, withoutShapes } from './compiled-project.ts';
 import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -258,6 +258,39 @@ const rendered = (seen: readonly string[], text: string, from = 0) => {
 };
 
 const three = 'First:-:-:-;Second:-:-:-;Third:-:-:old;';
+
+// Once per process, on React and the document cache: what development says is the same on each.
+describe('a pages operation without shapes', () => {
+  it('an insert into an empty list of page two does not show, and development says the query has no shape of its items, and where it looked', async () => {
+    const files = { 'Row.tsx': row, ...feeds.key };
+    const { exports } = await build('feed-writers-unshaped', 'react', sdl, files, 'Page.tsx', { graphcache: true, keys: { Board: null, Check: null } }, [], undefined, (file, code) => (file === 'Todos.tsx' ? withoutShapes(code) : code));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { server, view, settled, stop } = await mount('react', exports, 'document cache');
+    try {
+      await until(() => expect(view.text()).toBe('First:-:-:-;'));
+      await settled();
+      await exports.calls.more();
+      await until(() => expect(view.text()).toBe('First:-:-:-;Second:-:-:-;'));
+      await settled();
+      server.hold = ['Mutation'];
+      const tagging = exports.rows.a2.tag('urgent');
+      await until(() => expect(server.waiting()).toBe(1));
+      expect(view.text()).toBe('First:-:-:-;Second:-:-:-;');
+      const said = warn.mock.calls.map(([message]) => String(message).replace(/_[0-9a-f]{8}/g, '')).filter((message) => message.includes('inserts is shown in no list'));
+      expect(said).toEqual([
+        'tactiql: the object Row_tag_tagMutation inserts is shown in no list: the list is empty and the query has no shape of its items ' +
+          'under "node.todos.nodes.tags" to build the object to. This is a bug in tactiql: please report it with the query.',
+      ]);
+      server.release();
+      await tagging;
+      await settled();
+      expect(view.text()).toBe('First:-:-:-;Second:-:-:urgent;');
+    } finally {
+      warn.mockRestore();
+      stop();
+    }
+  }, compileLimit(3));
+});
 
 describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const projects = new Map<Feed, Promise<Awaited<ReturnType<typeof build>>>>();

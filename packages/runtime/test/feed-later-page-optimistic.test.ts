@@ -25,7 +25,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { afterCacheExchange } from '../src/index.ts';
 import { requestLog } from '../src/testing.ts';
-import { build, scratch, viewOf, type Framework } from './compiled-project.ts';
+import { build, scratch, viewOf, type Framework, withoutShapes } from './compiled-project.ts';
 import { until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -227,21 +227,6 @@ async function mount(framework: Framework, exports: Record<string, any>, cache: 
     view.unmount();
   };
   return { server, log, view, settled, stop };
-}
-
-/** A compiled module without the `nullable` of its artifacts, as compilers before wrote a pages operation's. */
-function withoutShapes(code: string): string {
-  let out = code;
-  for (let at = out.indexOf(',"nullable":{'); at !== -1; at = out.indexOf(',"nullable":{')) {
-    let depth = 0;
-    let end = at + ',"nullable":'.length;
-    for (; end < out.length; end++) {
-      if (out[end] === '{') depth++;
-      else if (out[end] === '}' && --depth === 0) break;
-    }
-    out = out.slice(0, at) + out.slice(end + 1);
-  }
-  return out;
 }
 
 /** What a row rendered since `from`, each change once: a value that flashes shows here. */
