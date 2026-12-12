@@ -477,8 +477,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `callLeaves` | 2 | path |  |
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
-| `libraryKeys` | 7 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper); the declaration of the call that made a curried function (lodash/fp's), for its generic signature |
-| `childKeys` | 1 | nodes | the declaration of a library component a child element renders (its generic signature, and that it has no body) |
+| `libraryKeys` | 8 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper); the declaration of the call that made a curried function (lodash/fp's), for its generic signature |
+| `childKeys` | 2 | nodes | the declaration of a library component a child element renders (its generic signature, and that it has no body) |
 | `curriedSource` | 1 | path | whether the name a curried function is called by is declared in another module (then refused by name), else its const's initializer in this module |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
 | `libraryColumn` | 2 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
