@@ -80,9 +80,10 @@ The **Takes** column says which of three things a place uses:
 | `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is NOGQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
 | `spreadsByReference` | 1 | code | As `bindCallbacks`, for a function with fragments passed by reference. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `anyParameter` | 5 | code | The function whose parameter is typed `any`. For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
-| `libraryKeys` | 3 | outside, type | Schema data handed to a library at a position typed with a type parameter `T`: the generic signature the checker's one declares says which arguments of the same call name keys of `T` (see [Libraries that read fields by name](#libraries-that-read-fields-by-name)). A value of project functions is followed before this; a value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryKeys.ts` |
+| `libraryKeys` | 4 | outside, type | Schema data handed to a library at a position typed with a type parameter `T`: the generic signature the checker's one declares says which arguments of the same call name keys of `T` (see [Libraries that read fields by name](#libraries-that-read-fields-by-name)). A method called on the call's result where that is a wrapper of the data (`_(todos).sortBy('text')`, `chain(todos)`) is the checker's one, and its declaration's interface ties its own type parameters to the data the same way. A value of project functions is followed before this; a value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryKeys.ts` |
 | `libraryReadsAnything` | 4 | outside, type | Schema data handed to a library at a position typed so it can read any field is NOGQL1352. Whether the declaration has no code and is not the runtime's or the generated module's, and its parameter type. A value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryAnyErrors.tsx` |
 | `libraryColumn` | 1 | outside, type | A value `libraryKeys` cannot open made by a call of code out of sight (`helper.accessor('text', ...)` of TanStack's column helper): the generic signature the checker's one declares says which arguments are at a `keyof` position, whose strings name fields; a function it is given reads the data as any callback does. A value of several functions, or a project function, is not opened: the value's type says what it holds, as before. | `soundness/src/soundness/tableColumns.tsx` |
+| `looseCalledWithData` | 1 | outside, type | A function whose own parameters are typed loose (`matches({ done: true })`, `iteratee('text')`) handed where the call's declared parameter, or the parameter at that place of a sibling overload, takes a function of the data: NOGQL1055, as a function of the data that cannot be followed. The checker's signature of the call; a value of several library functions takes its one. Not probed for that: open. | `soundness/src/soundness/lodashFormsErrors.ts` |
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
 | `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
@@ -173,6 +174,27 @@ module, `useMemo` of them, a library call given none of the project's functions:
 function (`helper.accessor((todo) => ...)`) is not one: the function is called where the column
 meets the table, and the handoff stays what its NOGQL1001 points at. Fixtures:
 `soundness/src/soundness/libraryColumnsMade.tsx`, `libraryColumnsMadeErrors.tsx`.
+
+A key position is also found by the declaration's shape where the type parameter does not reach
+it: a parameter whose type is a union of `string`, `number` and `symbol` (lodash's `PropertyName`,
+`PropertyPath`), where some overload of the same function has a key of `T` at that place
+(`sumBy`, `maxBy`, `uniqBy`), or beside a function taking `T` in the same union (`ValueIteratee<T>`).
+There is no list of names. A method called on the call's result, where that is a wrapper declared
+out of sight that holds the data (`_(todos)`, `chain(todos)`: lodash's `Collection<T>`), is walked
+the same way, with the wrapper interface's type parameters tied, up to a method that returns
+something else (`.value()`). A function whose own parameters are typed loose (`matches(...)`,
+`property(...)`, `iteratee(...)` return `(value: any) => ...`), at a place where the call's
+declaration, or a sibling overload's, takes a function of the data, is NOGQL1055
+(`looseCalledWithData`). A record that the library builds from the data (`Dictionary<T[]>` of
+`groupBy`, `keyBy`'s, a `reduce` into `Record<string, Todo[]>`) is not data. Its values are, so a
+read of them is selected, and `Object.keys` or `Object.entries` of it is not NOGQL1351. A part of
+a schema type (`omit`'s and `pick`'s `PartialObject<T>`, `Pick<T, K>`) is the data as far as
+NOGQL1351 is concerned (`partOfSchemaType`). A `pick` of only leaf fields, of data that is not
+nullable, handed to `JSON.stringify` selects them (`wholePart`). On data that may be null,
+`pick` returns `PartialObject<T>`, the type `omit` returns, so the two cannot be told apart, and
+NOGQL1351 stays. Fixtures, compiled against `@types/lodash` and `@types/lodash-es` as published (devDependencies of
+this package): `soundness/src/soundness/lodashForms.ts`, `lodashEsForms.tsx`,
+`lodashFormsErrors.ts`.
 
 Quiet where the declared type says "anything" but the code only compares, keeps, converts or prints
 the reference (`QUIET_ANY_CALLEES` in `analyze.ts`, an explicit list of the language's built-ins;
@@ -411,7 +433,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `callLeaves` | 2 | path |  |
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
-| `libraryKeys` | 3 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`) |
+| `libraryKeys` | 6 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper) |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
 | `libraryColumn` | 1 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
 | `madeColumns` | 1 | path |  |

@@ -837,6 +837,12 @@ call hands the library in terms of the data's type parameter (`T` in
 may be written in the call, in a `const` the call is handed, or in a column a helper makes
 (`accessorKey: 'text'`, `helper.accessor('text')`). A dotted string is a path
 (`'author.name'`), as are lodash's shorthands for one.
+The same holds for each method of a chain (`_(todos).sortBy('text')`, `chain(todos)`), an
+object or a `[key, value]` pair that matches the data (`filter(todos, { done: true })`), and a
+record the library groups the data into (`groupBy`, `keyBy`, `countBy`, `partition`): its keys
+are strings, and reading its values reads the data. An iteratee that another call makes
+(`matches(...)`, `property(...)`, `iteratee(...)`) is a function the compiler cannot see into,
+and is an error (NOGQL1055): write the function out.
 
 **A function taking `T`** is called with the data's items. Handed in the call that has the data
 (`sortBy(todos, (todo) => todo.text)`), it is followed like any callback. Written in a column
