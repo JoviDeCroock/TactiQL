@@ -1526,8 +1526,8 @@ function hasStreamed(hydration: Hydration, key: number): boolean {
 /**
  * What the scripts this client takes brought for the key, in the order they ran, on top of
  * `base` (what it holds of the response): the newest whole result, with each increment of it
- * after it applied (see `applied`). Each is taken from the page's list; an increment of what
- * it holds no more is dropped. Undefined when nothing is newer than `base`.
+ * after it applied (see `applied`). Each it takes is taken from the page's list; an increment of
+ * a response it does not hold is left there. Undefined when nothing is newer than `base`.
  */
 function takeStreamed(hydration: Hydration, key: number, base?: Restored): Restored | undefined {
   const entries = ownStreamed(hydration);
@@ -1538,12 +1538,17 @@ function takeStreamed(hydration: Hydration, key: number, base?: Restored): Resto
   entries.forEach((entry, index) => {
     const result = entry.results[key];
     if (!result) return;
-    delete entry.results[key];
     if ('from' in result) {
+      // An increment of a response this client does not hold stays for the client that does (a
+      // client of the tab that shares its scripts, see `sharesWith`): one whose page is gone, its
+      // own rest never come, takes nothing of the next page's.
       const grown = found && applied(found, result, entry.request?.id, entry.sentAt);
-      if (grown) found = grown;
+      if (!grown) return;
+      delete entry.results[key];
+      found = grown;
       return;
     }
+    delete entry.results[key];
     const fetched: Restored = { result, at: entry.request ? hydration.starts.get(entry.request.id)! : starts[index]!, request: entry.request?.id, fetchedAt: result.at };
     if (!found || newer(fetched, found)) found = fetched;
   });
