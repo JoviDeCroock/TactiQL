@@ -23,8 +23,9 @@
  * (`first: $size`), the mutation cannot repeat the read, so the query is asked again once and
  * shows the written value until that answers (with `refetch: false`, it keeps it).
  *
- * GitHub's shapes around a comment (`shapesSdl`): a comment reached through a union's member (the
- * issue's timeline) shows the toggle at once, then the server's. Two toggles of one group that
+ * GitHub's shapes around a comment (`shapesSdl`): a reaction on a comment in a feed's later page
+ * (`startPages(issue, ...)`, page two by `node(id:)`) and on a comment reached through a union's
+ * member (the issue's timeline) shows at once, then the server's. Two toggles of one group that
  * overlap with `refetch: false` (add, then remove before the add answers) show the last call's
  * value throughout, whichever answer comes first. Each bar records what it renders (`seen`), so a
  * value that shows for one render between two others fails too.
@@ -166,6 +167,33 @@ const variable = (options = '') => bar(
   options,
 );
 
+/** The issue's comments as a feed, one per page: the second comes with `loadMore()`. */
+const thread = `import { startPages, type Issue } from './graphql';
+import { ReactionBar } from './ReactionBar';
+
+export const more: (() => Promise<unknown>)[] = [];
+
+export function Thread({ issue }: { issue: Issue }) {
+  const feed = startPages(
+    issue,
+    (issue, after: string | null = null) => issue.commentPages({ first: 1, after }),
+    (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),
+  );
+  more[0] = () => feed.loadMore();
+  return <>{feed.pages.flatMap((page) => page.nodes).map((comment) => <ReactionBar key={comment.id} subject={comment} />)}{feed.loading ? 'loading more;' : ''}</>;
+}
+`;
+const threadPage = `import { startQuery } from './graphql';
+import { Thread } from './Thread';
+export { graphcache } from './graphql.cache';
+export { handles, seen } from './ReactionBar';
+export { more } from './Thread';
+
+export function IssuePage({ id }: { id: string }) {
+  const issue = startQuery().issue({ id });
+  return issue ? <div><Thread issue={issue} /></div> : null;
+}
+`;
 /** The timeline: a comment reached through the union's member, beside a label event. */
 const timelinePage = `import { startQuery } from './graphql';
 import { ReactionBar } from './ReactionBar';
@@ -585,6 +613,39 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
 
     /** What one bar rendered since `from`, each change once: a value that flashes shows here. */
     const rendered = (seen: readonly string[], id: string, from = 0) => seen.slice(from).filter((each) => each.startsWith(`${id}: `)).filter((each, index, all) => each !== all[index - 1]);
+
+    it('a reaction on a comment in a feed\'s later page shows at once, then the server\'s, with nothing from before in between', async () => {
+      const files = { 'ReactionBar.tsx': one, 'Thread.tsx': thread, 'IssuePage.tsx': threadPage };
+      const { exports } = await project('thread', files, shapesSdl);
+      const { server, log, view, settled, stop } = await mount(framework, exports, cache, {}, shapesSdl);
+      try {
+        await until(() => expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=0;'));
+        await settled();
+        await exports.more[0]();
+        await until(() => expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=0;c2: THUMBS_UP=0 HEART=0;'));
+        await settled();
+        const before = server.requests.length;
+        const from = exports.seen.length;
+        server.hold = ['Mutation'];
+        server.crowd = 1;
+        const heart = exports.handles.c2('HEART');
+        await until(() => expect(server.waiting()).toBe(1));
+        expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=0;c2: THUMBS_UP=0 HEART=1*;');
+        server.release();
+        await heart;
+        await settled();
+        expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=0;c2: THUMBS_UP=0 HEART=2*;');
+        expect(rendered(exports.seen, 'c2', from), JSON.stringify(log, null, 1)).toEqual(['c2: THUMBS_UP=0 HEART=1*', 'c2: THUMBS_UP=0 HEART=2*']);
+        // The document cache asks both pages again (page one comes with the issue's query): the page holds a list of comments.
+        expect(server.requests.slice(before), JSON.stringify(log, null, 1)).toEqual(['ReactionBar_addReactionMutation', ...(cache === 'document cache' ? ['Thread_feedPagesQuery', 'IssuePageQuery'] : [])]);
+        expect(log.filter((entry) => entry.reason === 'mutation' && entry.outcome === 'network').map((entry) => `${entry.operation}: ${entry.cause?.rule}`), JSON.stringify(log, null, 1))
+          .toEqual(cache === 'document cache' ? ['Thread_feedPagesQuery: list of IssueComment', 'IssuePageQuery: list of IssueComment'] : []);
+        const print = await printDisagrees('thread', files, cache, log, shapesSdl);
+        expect(print.disagreements, print.compared.join('\n')).toEqual([]);
+      } finally {
+        stop();
+      }
+    }, compileLimit(3));
 
     it('a reaction on a comment reached through a union\'s member (the timeline) shows at once, then the server\'s', async () => {
       const files = { 'ReactionBar.tsx': one, 'IssuePage.tsx': timelinePage };
