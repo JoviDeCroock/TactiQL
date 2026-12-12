@@ -26553,7 +26553,7 @@ export class ModuleAnalysis {
     if (!own.length) return false;
     const targets = this.resolve(input.expression).targets;
     let item = this.withoutNullish(this.typeAt(input.expression));
-    for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItems(item)[0] ?? item);
+    for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
     const typenames = this.facts.direct(item);
     if (!targets.length || !typenames.length) return false;
     // The type parameters a string names a field of the data through: `T`'s own, and those a type alias takes with one
@@ -26664,7 +26664,7 @@ export class ModuleAnalysis {
       }
       for (const member of members) {
         if (this.facts.isList(member)) {
-          for (const item of this.listItems(member)) typed(item, this.genericElement(declaredTypes), false, path, value, where, depth + 1);
+          for (const item of this.listItemTypes(member)) typed(item, this.genericElement(declaredTypes), false, path, value, where, depth + 1);
         } else if (member.flags & (TypeFlags.Object | TypeFlags.Intersection) && !this.facts.callSignaturesOf(member).length && !this.facts.direct(member).length) {
           for (const property of this.checker.getPropertiesOfType(member)) {
             const declaredMember = this.genericMember(declaredTypes, property.name);
@@ -26797,7 +26797,7 @@ export class ModuleAnalysis {
     if (type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.NonPrimitive)) return true;
     if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.readsAnything(member, depth + 1));
     if (!(type.flags & TypeFlags.Object)) return false;
-    if (this.facts.isList(type)) return this.listItems(type).some((item) => this.readsAnything(item, depth + 1));
+    if (this.facts.isList(type)) return this.listItemTypes(type).some((item) => this.readsAnything(item, depth + 1));
     if (this.facts.callSignaturesOf(type).length) return false;
     // `{}`, `Record<string, any>`, `{ [key: string]: unknown }`: an object of any keys.
     if (this.checker.getIndexInfosOfType(type).some((info) => this.readsAnything(info.valueType, depth + 1))) return true;
@@ -26862,14 +26862,14 @@ export class ModuleAnalysis {
 
   /** The declared type of the items of a list type, or of each member of a union that is one (`Many<X>`: `X`). */
   private genericElement(types: readonly Sync.Type[]): Sync.Type[] {
-    return this.unionMembers(types).flatMap((member) => this.listItems(member));
+    return this.unionMembers(types).flatMap((member) => this.listItemTypes(member));
   }
 
   /** The item types of a list, also one intersected with a function (a list field with optional arguments). */
-  private listItems(type: Sync.Type): Sync.Type[] {
+  private listItemTypes(type: Sync.Type): Sync.Type[] {
     if (!this.facts.isList(type)) return [];
     if (type.flags & this.host.backend.sync.TypeFlags.Intersection) {
-      return (type as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.listItems(member));
+      return (type as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.listItemTypes(member));
     }
     return [...this.checker.getTypeArguments(type as Sync.TypeReference)];
   }
@@ -26933,7 +26933,7 @@ export class ModuleAnalysis {
     if (type.isIndexType()) return tied.has(type.getTarget().id) || next(type.getTarget());
     if (type.isTypeParameter()) return next(type.getConstraint());
     if (type.isTemplateLiteralType()) return type.getTypes().some(next);
-    if (this.facts.isList(type)) return this.listItems(type).some(next);
+    if (this.facts.isList(type)) return this.listItemTypes(type).some(next);
     return false;
   }
 
