@@ -224,3 +224,31 @@ declare module 'remeda' {
 declare module 'any-copy' {
   export function mergeAll<T extends object, S extends object>(target: T, source: S): Record<string, T[keyof T] | S[keyof S]>;
 }
+// A grid whose component is a generic class, as AG Grid's `AgGridReact<TData>` is (classGrid*.tsx): its columns name a
+// field by a path type built from the row's (`ColDefField<TData>`), and take a renderer typed `any`. `FunctionGrid` is
+// the same props on a generic function component.
+declare module 'class-grid' {
+  import { Component } from 'react';
+  type Keys<T> = Extract<keyof T, string>;
+  type OwnPaths<T> = { [K in Keys<T>]: `${K}` }[Keys<T>];
+  type NestedPaths<T, D extends unknown[]> = D['length'] extends 2 ? never : {
+    [K in Keys<T>]: T[K] extends ((...args: any[]) => any) | undefined ? never
+      : T[K] extends readonly unknown[] | null | undefined ? `${K}.${number}`
+      : T[K] extends object | null | undefined ? `${K}.${FieldPaths<NonNullable<T[K]>, [...D, unknown]>}` : never;
+  }[Keys<T>];
+  export type FieldPaths<T, D extends unknown[] = []> = OwnPaths<T> | NestedPaths<T, D>;
+  export interface CellParams<TData> { data: TData | undefined; value: unknown }
+  export interface ColDef<TData = any> {
+    field?: FieldPaths<TData>;
+    headerName?: string;
+    valueGetter?: (params: CellParams<TData>) => unknown;
+    cellRenderer?: any;
+  }
+  export interface GridProps<TData = any> {
+    rowData?: TData[] | null;
+    columnDefs?: ColDef<TData>[] | null;
+    getRowId?: (params: { data: TData }) => string;
+  }
+  export class Grid<TData = any> extends Component<GridProps<TData>> {}
+  export function FunctionGrid<TData = any>(props: GridProps<TData>): JSX.Element;
+}

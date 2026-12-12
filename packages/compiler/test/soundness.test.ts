@@ -3172,6 +3172,33 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('libraryQuiet.ts').diagnostics).toEqual([]);
   });
 
+  it('selects what a generic class component\'s columns name and read of its rows, as a generic function component\'s (AG Grid)', () => {
+    // Was: nothing selected and nothing said for the class (`class Grid<TData> extends Component<GridProps<TData>>`): its
+    // element resolves to `Component`'s constructor, whose type parameters are not the row's, and a const handed to a
+    // prop of a component without a body was taken for a list the component may write. A `field` typed by a path type
+    // selects the path; a renderer typed `any` is followed through its parameter's annotation.
+    const docs = documents('classGrid.tsx');
+    const fields = (name: string) => docs[`classGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    expect(errors('classGrid.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('classGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+      Field: '{ { text } }', FieldFn: '{ { text } }', Path: '{ { author { name todos { } } } }', Inferred: '{ { done } }',
+      Rendered: '{ { done } }', RenderedFn: '{ { done } }', ComponentRendered: '{ { text } }', Held: '{ { author { name } text } }',
+      HeldFn: '{ { author { name } text } }', Imported: '{ { done text } }', RowId: '{ { id } }', ArrowRendered: '{ { text } }',
+    });
+    // A renderer whose parameter does not carry the row (TACTIQL1352, where it is given), columns handed in as a prop
+    // (TACTIQL1055 at the value), and a renderer of another module (TACTIQL1055 at its name; was silent, also for TanStack's
+    // `cell`).
+    // A renderer typed any in another module's list is said at the name that hands the list (was: silent).
+    expect(errors('classGridErrors.tsx')).toEqual(['12:92 TACTIQL1352', '16:100 TACTIQL1352', '25:93 TACTIQL1352', '30:55 TACTIQL1055', '37:63 TACTIQL1055',
+      '48:93 TACTIQL1352', '55:92 TACTIQL1055', '59:92 TACTIQL1055', '63:88 TACTIQL1055', '70:55 TACTIQL1055']);
+    const said = (line: number) => compile('classGridErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(25)).toContain('"PlainCell" is given as "cellRenderer", which "Grid" types any, beside the rows "[...todos]"');
+    expect(said(30)).toContain('"columns" may hold functions (valueGetter, cellRenderer) that "Grid" calls with the rows of "[...todos]"');
+    expect(said(55)).toContain('"OtherCell" is a function of another module, given as "cellRenderer" to "Grid"');
+    expect(said(55)).toContain('Write it in this module (cellRenderer: (...) => ...)');
+    expect(said(70)).toContain('"untypedColumns" is a list of another module handed to "Grid" with the rows of "[...todos]", and its function');
+  });
+
   it('selects what lodash names of schema data on its published types, by the shape of its declarations, and a record of it is not data (Vendure trial, Dec 12)', () => {
     // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
     // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,
