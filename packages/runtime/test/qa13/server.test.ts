@@ -125,9 +125,8 @@ describe('a server that streams', () => {
     }
   });
 
-  // QA13 finding 7 (one by one): a test of it fails (`it.fails`) until the fix lands, whose commit takes the mark off.
   for (const how of ['at once', 'one by one'])
-  (how === 'one by one' ? it.fails : it)(`thirty rows with a part each, the parts ${how}: one request, the browser hydrates without one, and the scripts weigh no more than twice the response`, async () => {
+  it(`thirty rows with a part each, the parts ${how}: one request, the browser hydrates without one, and the scripts weigh no more than twice the response`, async () => {
     const upstream = createDeferServer();
     upstream.todos = Array.from({ length: 30 }, (_, index) => ({ id: `t${index}`, text: `todo ${index}`, comments: [{ id: `c${index}`, body: `comment ${index}` }], note: null }));
     const gates = new Map(upstream.todos.map((todo) => [todo.id, gate()]));

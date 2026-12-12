@@ -186,7 +186,9 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   follows when the part came; one that failed renders the `<Later>`'s fallback there. Each part
   reaches the browser in a script ahead of the HTML it belongs to, so hydration asks nothing,
   also when it runs before the part's HTML arrived, and a failed part shows the same fallback
-  after it, with no request until `retry`. The objects `api.fetch` gave get the part's fields
+  after it, with no request until `retry`. A script after the response's first carries only
+  what its part added: a part per row costs that row's fields and a few hundred bytes of
+  script around them, not the whole result again. The objects `api.fetch` gave get the part's fields
   when it comes, all of a part's in one step: serialized at once (`Response.json({ text:
   todo.text })` in a route handler) they are the first part, and nothing changes under a
   copy. In a server component `<Later>` waits for its part, so the payload streams the same way
