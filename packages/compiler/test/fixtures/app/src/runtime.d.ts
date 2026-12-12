@@ -26,6 +26,8 @@ declare module '@nogql/runtime/react' {
   export interface StreamOptions<Typename extends string = string> {
     context?: object;
     refetch?: readonly Typename[];
+    insert?: SubscriptionOptions<Typename>['insert'];
+    remove?: SubscriptionOptions<Typename>['remove'];
   }
   export function temporaryId(): string;
   export const errorsOf: unknown;

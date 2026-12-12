@@ -590,6 +590,11 @@ export function LiveComments({ todo }: { todo: Todo }) {
   as events come is a [`{ previous }` feed](pagination.md#a-list-read-from-its-end--previous-),
   `insert: { into: feed, at: 'end' }`. Into a list a `<Later>` part still has to bring, the
   row waits for the part and shows with it.
+- A subscription of [`connect(client)`](definitions.md) takes `insert` and `remove` the same
+  way: `for await (const comment of api.subscription.commentAdded({ todo: todo.id }, { insert:
+  { into: todo.comments({ first: 50 }), at: 'end' } }))`. The loop's events go into the list
+  as one entry of the optimistic store; leaving the loop ends the stream, and the rows already
+  in stay until the list is next asked.
 - `remove: true` takes each event's object out of every list on screen, as a mutation's
   `remove: comment` does; `remove: 'Comment'` takes each event as the ID of the Comment to
   remove (the field returns the type's key, an `ID`); `remove: { from: feed }` takes the

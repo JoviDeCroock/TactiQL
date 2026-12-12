@@ -21,7 +21,7 @@ import { accept, type AcceptOptions } from './accept.ts';
 import { guardData, sentVariables } from './guard.ts';
 import { createClient, isClient, refuseInSharedCache, streams, trackDefinition, type ConnectOptions } from './hydration.ts';
 import { followParts, pageError, place } from './parts.ts';
-import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry } from './index.ts';
+import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry, type SubscriptionOptions } from './index.ts';
 import { now } from './clock.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
@@ -182,6 +182,10 @@ export interface StreamOptions<Typename extends string = string> {
   context?: Partial<OperationContext>;
   /** The object types whose queries refetch on each event; by default, events only patch what is on screen. */
   refetch?: readonly Typename[];
+  /** Each event's object goes into this list, as a component's subscription puts it (see `SubscriptionOptions.insert`): nothing is asked. */
+  insert?: SubscriptionOptions<Typename>['insert'];
+  /** Each event takes an object out of the lists, as a component's subscription does (see `SubscriptionOptions.remove`). */
+  remove?: SubscriptionOptions<Typename>['remove'];
 }
 
 /** What `connect(client)` returns, as the runtime sees it (the generated module types it per schema). */
@@ -1009,6 +1013,8 @@ function subscriptionStream(client: Client): Subscribe {
           for (const read of waiting.splice(0)) read.resolve(DONE);
         };
         const request = createRequest(toDocument(artifact), variables);
+        // Its insert and remove: the events of this loop go into one overlay per list.
+        const lists: optimism.EventLists = { insert: options?.insert, remove: options?.remove, overlays: new Map() };
         let previous: OperationResult | undefined;
         subscription = observe<OperationResult>(
           because({ reason: 'call', cause: { name: field } }, () => client.executeSubscription(request, options?.context)),
@@ -1019,7 +1025,7 @@ function subscriptionStream(client: Client): Subscribe {
             previous = result;
             if (answer.error) return finish(answer.error);
             // Its objects patch what is on screen, as a mutation's result does.
-            because({ reason: 'subscription', cause: { name: field }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, result.data, options?.refetch));
+            because({ reason: 'subscription', cause: { name: field }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, result.data, options?.refetch, lists));
             const value = event(result);
             const read = waiting.shift();
             if (read) read.resolve({ done: false, value });

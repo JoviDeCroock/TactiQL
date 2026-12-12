@@ -707,6 +707,34 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       });
     }
 
+    it('puts the events of connect(client).subscription into the list, or out of it, as a component\'s, and asks nothing', async () => {
+      const server = createServer();
+      const transport = events();
+      const client = start(server.client(cacheExchange, transport.exchange), h(Todos, { key: 'todos' }));
+      await until(() => expect(text()).toBe(ALL));
+      const asked = server.requests.length;
+      // `into` as the compiler writes it: where the runtime finds the list.
+      const stream = connect(client).subscription(changed, 'todoChanged', {}, { insert: { into: TODOS as never, at: 'end' } })[Symbol.asyncIterator]();
+      const next = stream.next();
+      await until(() => expect(transport.sinks).toHaveLength(1));
+      transport.push({ id: 'e1', done: false });
+      expect(await next).toEqual({ done: false, value: { __typename: 'Todo', id: 'e1', done: false } });
+      for (let index = 2; index <= 20; index++) transport.push({ id: `e${index}`, done: false });
+      await until(() => expect(text()).toBe(`${ALL} ${Array.from({ length: 20 }, (_, index) => `e${index + 1}:o`).join(' ')}`));
+      // The loop's events into the list are one entry of the optimistic store.
+      expect(overlayCount(client)).toBe(1);
+      await stream.return!();
+      const removing = connect(client).subscription(changed, 'todoChanged', {}, { remove: true })[Symbol.asyncIterator]();
+      const removed = removing.next();
+      await until(() => expect(transport.sinks).toHaveLength(1));
+      transport.push({ id: 't2', done: false });
+      await removed;
+      await until(() => expect(text()).not.toContain('t2:'));
+      await sleep(40);
+      expect(server.requests.length).toBe(asked);
+      await removing.return!();
+    });
+
     it('puts an event at the start where insert.at is left out, and keeps it until the list is next asked', async () => {
       const server = createServer();
       const transport = events();

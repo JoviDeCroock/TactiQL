@@ -420,6 +420,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(code).toContain('{ remove: \'Todo\' }');
   });
 
+  it('compiles connect(client).subscription with insert and remove as a component\'s subscription: the list as the runtime finds it, and what its rows read', () => {
+    const { code, operations, diagnostics } = transform('inserts/ConnectEvents.tsx', values);
+    expect(diagnostics).toEqual([]);
+    expect(code).toContain(
+      'connect(client).subscription($nogql_ConnectEvents_listen_todoAddedSubscription, "todoAdded", undefined, ' +
+        '{ insert: { into: { parent: null, key: "todos_02390586", type: "Todo" }, at: \'end\' } })',
+    );
+    expect(code).toContain('connect(client).subscription($nogql_ConnectEvents_forget_todoDeletedSubscription, "todoDeleted", undefined, { remove: \'Todo\' })');
+    const added = operations.find((operation) => operation.name === 'ConnectEvents_listen_todoAddedSubscription')!;
+    expect(added.annotated).toContain('text  # selected for query.todos({ limit: 1364 })');
+    expect(added.insertsInto).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_02390586', quiet: "an event's row: it is at the end until the list is next asked" }]);
+    expect(operations.find((operation) => operation.name === 'ConnectEvents_forget_todoDeletedSubscription')!.removes).toEqual(['Todo']);
+  });
+
   // The config's keys: an inserted row (an event's, a mutation's) is told from the list's rows by the key it sets.
   const withKeys = async (keys: Record<string, readonly string[] | null>, names: readonly string[]) => {
     const keyed = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, keys }));
