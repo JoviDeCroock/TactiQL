@@ -623,6 +623,8 @@ export class Compiler implements AnalysisHost {
   private naming: { byKey: Map<string, string[]>; spelled: Map<string, string> } | undefined;
   /** The base name of each file asked (`baseNameKey`), of the program. */
   private readonly baseNameKeys = new Map<string, string>();
+  /** See `changedBaseNames`. */
+  private readonly baseNamesOfChanged = new WeakMap<ReadonlySet<string>, ReadonlySet<string>>();
   /** Names of files that are not among the modules naming each other (see `moduleNameFor`), of the program. */
   private readonly strangerNames = new Map<string, string>();
   /** Directories asked whether they hold a package.json (see `isPackage`), of the program. */
@@ -3076,7 +3078,14 @@ export class Compiler implements AnalysisHost {
   changes(depends: ModuleDependencies, changed: ReadonlySet<string>, reached: ReadonlySet<string>): boolean {
     return depends.anything || depends.files.some((file) => changed.has(file)) || depends.importersOf.some((file) => reached.has(file)) ||
       (depends.names.length > 0 && [...changed].some((file) => this.isProjectSource(file) && this.writesMember(file, depends.names))) ||
-      (depends.baseNames.length > 0 && [...changed].some((file) => this.isProjectSource(file) && depends.baseNames.includes(this.baseNameKey(file))));
+      (depends.baseNames.length > 0 && depends.baseNames.some((name) => this.changedBaseNames(changed).has(name)));
+  }
+
+  /** The base names of the project's sources among `changed`, worked out once per set (`changes` asks it for every module). */
+  private changedBaseNames(changed: ReadonlySet<string>): ReadonlySet<string> {
+    let names = this.baseNamesOfChanged.get(changed);
+    if (!names) this.baseNamesOfChanged.set(changed, names = new Set([...changed].filter((file) => this.isProjectSource(file)).map((file) => this.baseNameKey(file))));
+    return names;
   }
 
   /** What a module's output (`linked`: the linking of its operations too) or else its analysis depends on (see `dependencyOf`). */

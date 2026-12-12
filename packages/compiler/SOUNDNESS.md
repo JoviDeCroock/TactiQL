@@ -598,6 +598,10 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `checkSerialized` | 1 | nodes | a callee's declared return type syntax (a type predicate) |
 | `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `storeInProperty` | 1 | own |  |
+| `mentions` | 1 | identity |  |
+| `followedSetter` | 1 | own |  |
+| `updatedState` | 1 | own |  |
+| `stateOf` | 1 | own |  |
 | `libraryArgument` | 1 | path |  |
 | `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
 | `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |

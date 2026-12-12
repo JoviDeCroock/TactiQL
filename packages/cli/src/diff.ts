@@ -79,9 +79,16 @@ export function diffCommand(context: Context, compiler: Compiler, options: DiffO
     return 1;
   }
   // A renamed operation: the project's other files of its file's base name; those new since the base where any is.
+  // (Each file is looked up in the base commit once, however many renamed operations name it.)
+  const inBase = new Map<string, boolean>();
+  const existed = (other: string) => {
+    let found = inBase.get(other);
+    if (found === undefined) inBase.set(other, found = git(top, 'cat-file', '-e', `${base.commit}:${relative(top, resolve(config.root, other)).split(sep).join('/')}`) !== undefined);
+    return found;
+  };
   const namesakes = (file: string) => {
     const others = compiler.namesakesOf(resolve(config.root, file)).map((other) => relative(config.root, other).split(sep).join('/'));
-    const added = others.filter((other) => git(top, 'cat-file', '-e', `${base.commit}:${relative(top, resolve(config.root, other)).split(sep).join('/')}`) === undefined);
+    const added = others.filter((other) => !existed(other));
     return added.length ? added : others;
   };
   const diff = diffSnapshots(parseSnapshot(text), snapshotOf(compiler, result.operations), namesakes);

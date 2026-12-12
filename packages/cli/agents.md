@@ -97,7 +97,7 @@ export function CommentItem({ comment }: { comment: Comment }) {
 fragment CommentItem_comment on Comment { author { id name } body id }
 ```
 
-**3. Keep a selection as an id in state** (state, refs and stores are not traced; context is: pattern 9).
+**3. Keep a selection as an id in state**, so it shows the current object after a refetch (state its own component sets from its data is followed too, but keeps the object it was given; refs and stores are not; context is: pattern 9).
 
 ```tsx
 // src/TodoPicker.tsx

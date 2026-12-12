@@ -59,6 +59,11 @@ export interface WhyLanding {
   path: string[];
   /** Selected because the data is passed to a structural type that names the field, not read here. */
   structural?: true;
+  /**
+   * Read through the state of a `useState` that its component sets with query data (`selected.text`):
+   * the state, and where it is declared. Fetched whatever the conditions of the read.
+   */
+  state?: { name: string; line: number; column: number };
 }
 
 export interface WhyInclusion {
@@ -839,6 +844,8 @@ class Why {
       };
     }
     let context: GuardContext | undefined;
+    const held = this.analysis.stateOf(read.start, read.end);
+    const state = held && { name: held.name, ...this.position(held.start) };
     for (const land of read.lands) {
       const inRoot = rootPath(land.root, land.set);
       if (!inRoot) continue;
@@ -850,6 +857,7 @@ class Why {
         key: land.key,
         path,
         ...(land.structural ? { structural: true as const } : {}),
+        ...(state ? { state } : {}),
       });
       context ??= this.analysis.readContext(read.start, true);
       const around = { text: result.read.text, file: this.analysis.file, line: result.read.line, column: result.read.column };

@@ -584,6 +584,14 @@ class Places {
     return [this.display(file), ...names].join(' › ');
   }
 
+  /** ` › selected (state)` for a read through the state of a `useState` the compiler follows (see `stateOf`), else nothing. */
+  state(file: string, offset: number): string {
+    const analysis = this.compiler.analyze(file);
+    const read = analysis?.readAt(offset);
+    const state = read && analysis!.stateOf(read.start, read.end);
+    return state ? ` › ${state.name} (state)` : '';
+  }
+
   line(file: string, offset: number): string {
     const text = this.compiler.analyze(file)?.sourceText ?? '';
     return `${this.display(file)}:${text.slice(0, offset).split('\n').length}`;
@@ -613,7 +621,8 @@ function readSites(row: FieldRow, places: Places): Site[] {
   for (const entry of row.because) {
     if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
     const read = entry as ReadBecause;
-    const place = places.place(read.file, places.offset(read.file, read.line, read.column));
+    const offset = places.offset(read.file, read.line, read.column);
+    const place = places.place(read.file, offset) + places.state(read.file, offset);
     const known = sites.get(place);
     if (!known || read.line < known.at) sites.set(place, { line: `${places.display(read.file)}:${read.line}`, at: read.line });
   }
@@ -1130,7 +1139,14 @@ export function diffSnapshots(before: Snapshot, after: Snapshot, namesakes?: (fi
  * whose name ends as the new one's does the longest.
  */
 function renamesOf(before: Snapshot, after: Snapshot, old: Map<string, SnapshotOperation>, now: Map<string, SnapshotOperation>): Map<string, SnapshotOperation> {
-  const gone = before.operations.filter((operation) => !now.has(operation.name));
+  // The operations that went, by place, kind and root fields: each operation is flattened once.
+  const place = (operation: SnapshotOperation) => `${operation.at}\0${operation.kind}\0${rootsOf(operation)}`;
+  const gone = new Map<string, SnapshotOperation[]>();
+  for (const operation of before.operations) {
+    if (now.has(operation.name)) continue;
+    const key = place(operation);
+    gone.set(key, [...(gone.get(key) ?? []), operation]);
+  }
   const renames = new Map<string, SnapshotOperation>();
   const taken = new Set<SnapshotOperation>();
   const tail = (a: string, b: string) => {
@@ -1140,8 +1156,7 @@ function renamesOf(before: Snapshot, after: Snapshot, old: Map<string, SnapshotO
   };
   for (const operation of after.operations) {
     if (old.has(operation.name)) continue;
-    const roots = rootsOf(operation);
-    const candidates = gone.filter((each) => !taken.has(each) && each.at === operation.at && each.kind === operation.kind && rootsOf(each) === roots);
+    const candidates = (gone.get(place(operation)) ?? []).filter((each) => !taken.has(each));
     const from = candidates.sort((a, b) => tail(b.name, operation.name) - tail(a.name, operation.name) || compare(a.name, b.name))[0];
     if (!from) continue;
     taken.add(from);

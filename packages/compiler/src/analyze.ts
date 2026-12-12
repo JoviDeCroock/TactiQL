@@ -110,6 +110,8 @@ export interface Edit {
  * `this` an ad-hoc query's read is handed (see `copiedThis`).
  */
 const VERIFY_BINDING = '$nogqlVerify';
+/** What compiled development code calls the runtime's `verifyHeld` with (see `heldEdits`). */
+const HELD_BINDING = '$nogqlHeld';
 /** The binding a component takes the hidden prop with the keys of its site in (see `keyParameter`). */
 const KEYS_BINDING = '$nogqlKeys';
 /** The runtime's `again` and `isTemporaryKey`, which `startQuery(todo)` compiles to (see `buildKeyedPath`). */
@@ -1128,6 +1130,8 @@ const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Targ
 
 /** Library hooks whose result is computed from the current render: they pass data through. */
 const RENDER_HOOKS = new Set(['useMemo', 'useCallback', 'useDeferredValue']);
+/** React's hooks whose second argument is a list of dependencies. */
+const DEPENDENCY_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useMemo', 'useCallback']);
 
 /** Hooks and functions whose callback runs after rendering, never while it runs. */
 const EFFECT_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useSignalEffect', 'effect']);
@@ -1615,6 +1619,18 @@ export class ModuleAnalysis {
   /** `heldTypenames` by type id: lists and collections of the same types recur in a module. */
   private held = new Map<number, readonly string[]>();
   private resolving = new Set<string>();
+  /** The states of `useState` whose values are being worked out (see `heldState`). */
+  private statesResolving = new Map<string, Target[]>();
+  /** Why the state of a `useState` is not followed, by its holder's key (see `heldState`). */
+  private stateRefusals = new Map<string, string>();
+  /** What `heldState` found for each state, null when it is not followed. */
+  private heldStates = new Map<string, Value | null>();
+  /** The states `heldStates` follows, by the same key. */
+  private heldElements = new Map<string, Ast.BindingElement>();
+  /** Whether `rewrites(..., true)` checks a state (see `heldEdits`). */
+  private checksHeld = false;
+  /** See `setterNames`. */
+  private setters: ReadonlySet<string> | undefined;
   /** Bumped whenever a cycle cuts resolution short; values computed meanwhile are not cached. */
   private cycles = 0;
   private entries = new Map<string, Entry | null>();
@@ -16994,18 +17010,26 @@ export class ModuleAnalysis {
         `or put plain objects with the fields that are read: set({ ${many}: ${many}.map((${one}) => ({ id: ${one}.id, ... })) }).`;
     }
     const hook = holder.hook;
+    const refused = this.stateRefusals.get(holder.key);
     if (holder.pages) {
-      return `"${holder.name}" keeps pages of ${type} appended one after another (${hook}), so where they are read the compiler cannot tell which query's data they hold, ` +
-        `or whether that query has changed since. Pages appended to state one after another are what ${START_PAGES}() is for: it reads each page from its query and ` +
-        'keeps them all current.';
+      return `"${holder.name}" keeps pages of ${type} appended one after another (${hook}), ` +
+        (refused ? `and ${refused}. ` : 'so where they are read the compiler cannot tell which query\'s data they hold, or whether that query has changed since. ') +
+        `Pages appended to state one after another are what ${START_PAGES}() is for: it reads each page from its query and keeps them all current.`;
     }
+    const followed = `State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "${holder.name}" is fetched like a read of that data. `;
     if (holder.list) {
-      return `"${holder.name}" keeps a list of ${type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
-        'or whether that query has changed since. ' +
-        `Keep the order as ids: ${hook}(() => ${many}.map((${one}) => ${one}.id)), and look each ${one} up in the query's current data ` +
+      return `"${holder.name}" keeps a list of ${type} across renders (${hook}), ` +
+        (refused ? `and ${refused}. ${followed}Set it only here, or keep` : 'so where it is read the compiler cannot tell which query\'s data it holds, or whether that query has changed since. Keep') +
+        ' ' +
+        `the order as ids: ${hook}(() => ${many}.map((${one}) => ${one}.id)), and look each ${one} up in the query's current data ` +
         `(${many}.find((${one}) => ${one}.id === id)). A ${one} the query brings later is not in the order until its id is added.`;
     }
     const id = `${holder.name}Id`;
+    if (refused) {
+      return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), and ${refused}. ${followed}` +
+        `Set it only here, or keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : `${hook}(${one}.id)`}) and look the ${one} up in the query's current data: ` +
+        `${many}.find((${one}) => ${one}.id === ${id}).`;
+    }
     return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
       'or whether that query has changed since. ' +
       `Keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
@@ -20219,6 +20243,9 @@ export class ModuleAnalysis {
     const k = this.kind;
     const pattern = element.parent;
     const owner = pattern.parent;
+    // `const [selected, setSelected] = useState<Todo | null>(null)`: one more name for what it is given.
+    const held = pattern.kind === k.ArrayBindingPattern && owner.kind === k.VariableDeclaration ? this.heldState(element) : undefined;
+    if (held) return held;
     let source: Value;
     if (owner.kind === k.VariableDeclaration) source = this.resolveVariable(owner as Ast.VariableDeclaration);
     else if (owner.kind === k.Parameter) source = this.resolveParameter(owner as Ast.ParameterDeclaration);
@@ -20252,6 +20279,172 @@ export class ModuleAnalysis {
     return this.memberOf(source, name, element.name ?? element, source.targets.length && !source.members && !source.lazy ? pattern : undefined);
   }
 
+  /** Whether a node is the list of dependencies of a React hook (`useEffect(fn, [a, b])`), which React compares and never calls. */
+  private isDependencyList(node: Ast.Node | undefined): boolean {
+    const k = this.kind;
+    if (node?.kind !== k.ArrayLiteralExpression) return false;
+    let call: Ast.Node = node;
+    while (call.parent && this.isWrapper(call.parent)) call = call.parent;
+    const parent = call.parent;
+    if (parent?.kind !== k.CallExpression || !same((parent as Ast.CallExpression).arguments[1], call)) return false;
+    const hook = this.hookName((parent as Ast.CallExpression).expression);
+    return !!hook && DEPENDENCY_HOOKS.has(hook) && this.isExternalCall(parent as Ast.CallExpression);
+  }
+
+  /**
+   * The state of a `useState` set and read in one component (`const [selected, setSelected] =
+   * useState<Todo | null>(null)`, then `setSelected(todo)`): one more name for the data it is
+   * given, like `cond ? a : b`. Every value it gets is seen (`boundValues`): the initial one,
+   * what a lazy initializer returns, each call of the setter and what each updater returns
+   * (`previous`, the state as it was, adds nothing). Each is null or undefined, an empty list,
+   * or data the compiler traces; the setter is only called, never handed on. A read through it is
+   * selected whatever its conditions (late): the state may hold an object of an earlier render's
+   * result, fetched under that render's conditions. Undefined for anything else, which stays
+   * the diagnostic of state that keeps data across renders.
+   */
+  private heldState(element: Ast.BindingElement): Value | undefined {
+    const k = this.kind;
+    const pattern = element.parent as Ast.ArrayBindingPattern;
+    // State is followed in the module that declares it: another file's is never this component's.
+    if (element.getSourceFile() !== this.sourceFile || element.dotDotDotToken || !same(pattern.elements[0], element)) return undefined;
+    const initializer = (pattern.parent as Ast.VariableDeclaration).initializer;
+    const made = initializer && this.skipOuter(initializer);
+    if (made?.kind !== k.CallExpression || this.hookName((made as Ast.CallExpression).expression) !== 'useState' ||
+        !this.isExternalCall(made as Ast.CallExpression)) return undefined;
+    const key = keyOf(element);
+    const known = this.heldStates.get(key);
+    if (known !== undefined) return known ?? undefined;
+    // The state set from what it holds (`setOrder([...order].reverse())`, an updater's `previous`):
+    // what it was found to hold so far, while that is worked out. Nothing computed meanwhile is
+    // kept, as for any value that depends on itself (see `resolve`).
+    const partial = this.statesResolving.get(key);
+    if (partial) {
+      this.cycles++;
+      return partial.length ? { targets: lateTargets(dedupeTargets(partial)) } : CYCLE;
+    }
+    const targets: Target[] = [];
+    this.statesResolving.set(key, targets);
+    const cycles = this.cycles;
+    let result: Value | undefined;
+    // Why it is not followed, for the diagnostic of the state (see `keptMessage`).
+    const refuse = (why: string | undefined): undefined => {
+      if (why) this.stateRefusals.set(`state:${pattern.parent.getStart(this.sourceFile)}`, why);
+      return undefined;
+    };
+    try {
+      result = this.heldStateValue(element, made as Ast.CallExpression, targets, refuse);
+      return result;
+    } finally {
+      this.statesResolving.delete(key);
+      // What was worked out with nothing else in progress is complete (see `resolve`).
+      if (this.cycles === cycles || !this.statesResolving.size) {
+        this.heldStates.set(key, result ?? null);
+        if (result) this.heldElements.set(key, element);
+      }
+    }
+  }
+
+  /** What `heldState` finds once nothing else is in progress for the state: the union of its values, or why not. */
+  private heldStateValue(element: Ast.BindingElement, made: Ast.CallExpression, targets: Target[], refuse: (why: string | undefined) => undefined): Value | undefined {
+    const k = this.kind;
+    const pattern = element.parent as Ast.ArrayBindingPattern;
+    const bound = this.boundValues(element, 0);
+    if (!bound) return undefined;
+    if (bound.unknown || bound.params.length) return refuse(bound.unknown && this.keptLost.get(keyOf(bound.unknown)));
+    // Values that need the state come last, so they see what the others give it.
+    const values = [...bound.values].sort((a, b) => Number(this.mentions(a, element)) - Number(this.mentions(b, element)));
+    for (const value of values) {
+      if (this.isNullish(value) || this.isEmptyArray(value)) continue;
+      const found = this.resolve(value);
+      if (found === CYCLE) continue;
+      if (!found.targets.length || found.why) {
+        // Given in useState(...) itself, or to the setter (in a call or an update).
+        const setter = pattern.elements[1];
+        const inside = value.getStart(this.sourceFile) >= made.getStart(this.sourceFile) && value.end <= made.end;
+        const by = !inside && setter?.kind === k.BindingElement && (setter as Ast.BindingElement).name?.kind === k.Identifier
+          ? ((setter as Ast.BindingElement).name as Ast.Identifier).text : 'useState';
+        return refuse(`${this.usedAt(by, 'given', value)}, which is not data of a query the compiler follows here`);
+      }
+      targets.push(...found.targets);
+    }
+    return targets.length ? { targets: lateTargets(dedupeTargets(targets)) } : undefined;
+  }
+
+  /**
+   * Whether an expression names the state a pattern element declares (`order` in
+   * `[...order].reverse()`), or an updater's `previous` of it.
+   */
+  private mentions(node: Ast.Node, element: Ast.BindingElement): boolean {
+    const k = this.kind;
+    let found = false;
+    const visit = (at: Ast.Node): void => {
+      if (found) return;
+      if (at.kind === k.Identifier) {
+        const declaration = this.declarationOf(at);
+        found = same(declaration, element) || (declaration?.kind === k.Parameter && this.isFnNode(declaration.parent) &&
+          same((declaration.parent as FnNode).parameters[0], declaration) && same(this.updatedState(declaration.parent as FnNode), element));
+      } else at.forEachChild(visit);
+    };
+    visit(node);
+    return found;
+  }
+
+  /** Whether a callee is the setter of a `useState` the compiler follows (see `heldState`). */
+  private followedSetter(callee: Ast.Node): boolean {
+    const k = this.kind;
+    const name = this.skipOuter(callee);
+    if (name.kind !== k.Identifier || !this.setterNames().has((name as Ast.Identifier).text)) return false;
+    const setter = this.declarationOf(name);
+    if (setter?.kind !== k.BindingElement || setter.getSourceFile() !== this.sourceFile || setter.parent.kind !== k.ArrayBindingPattern) return false;
+    const pattern = setter.parent as Ast.ArrayBindingPattern;
+    const state = pattern.elements[0];
+    return same(pattern.elements[1], setter) && state?.kind === k.BindingElement && pattern.parent.kind === k.VariableDeclaration &&
+      !!this.heldState(state as Ast.BindingElement);
+  }
+
+  /** The names the second element of `const [a, b] = call(...)` declares anywhere in this module: what may be a state's setter. */
+  private setterNames(): ReadonlySet<string> {
+    if (this.setters) return this.setters;
+    const k = this.kind;
+    const names = new Set<string>();
+    const visit = (node: Ast.Node): void => {
+      if (node.kind === k.VariableDeclaration) {
+        const name = (node as Ast.VariableDeclaration).name;
+        const second = name.kind === k.ArrayBindingPattern ? (name as Ast.ArrayBindingPattern).elements[1] : undefined;
+        if (second?.kind === k.BindingElement && (second as Ast.BindingElement).name?.kind === k.Identifier) {
+          names.add(((second as Ast.BindingElement).name as Ast.Identifier).text);
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return this.setters = names;
+  }
+
+  /**
+   * The state whose setter a function is handed to as an update (`setSelected((previous) =>
+   * ...)`): the element that declares it, for its first parameter. Undefined otherwise.
+   */
+  private updatedState(fn: FnNode): Ast.BindingElement | undefined {
+    const k = this.kind;
+    let argument: Ast.Node = fn;
+    while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
+    const call = argument.parent;
+    if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).arguments[0], argument)) return undefined;
+    const callee = this.skipOuter((call as Ast.CallExpression).expression);
+    // (By name first: most calls given a function are not of a setter, and the checker is asked only for those that may be.)
+    if (callee.kind !== k.Identifier || !this.setterNames().has((callee as Ast.Identifier).text)) return undefined;
+    const setter = this.declarationOf(callee);
+    if (setter?.kind !== k.BindingElement || setter.getSourceFile() !== this.sourceFile || setter.parent.kind !== k.ArrayBindingPattern) return undefined;
+    const pattern = setter.parent as Ast.ArrayBindingPattern;
+    const state = pattern.elements[0];
+    if (!same(pattern.elements[1], setter) || state?.kind !== k.BindingElement) return undefined;
+    const initializer = pattern.parent.kind === k.VariableDeclaration ? (pattern.parent as Ast.VariableDeclaration).initializer : undefined;
+    const made = initializer && this.skipOuter(initializer);
+    return made?.kind === k.CallExpression && this.hookName((made as Ast.CallExpression).expression) === 'useState' &&
+      this.isExternalCall(made as Ast.CallExpression) ? state as Ast.BindingElement : undefined;
+  }
+
   private bindingMember(element: Ast.BindingElement, source: Value, typenames: readonly string[], name: string): Value {
     if (name !== '__typename' && !typenames.some((typename) => this.schema.field(typename, name))) return EMPTY;
     if (!source.targets.length) {
@@ -20271,6 +20464,10 @@ export class ModuleAnalysis {
     if (!this.isFnNode(fn)) return EMPTY;
     // A function of `startPages()` whose shape is wrong (NOGQL1063): that error is why its reads have no query.
     if (this.rejectedPages.has(keyOf(fn))) return { targets: EMPTY.targets, why: REPORTED };
+
+    // `setSelected((previous) => ...)`: the state as it was.
+    const state = same(fn.parameters[0], parameter) ? this.updatedState(fn) : undefined;
+    if (state) return this.resolveBindingElement(state);
 
     // `<Ctx.Consumer>{(value) => ...}</Ctx.Consumer>`: what the context holds, read like useContext(Ctx).
     const consumers = this.consumerElementsOf(fn);
@@ -21458,6 +21655,8 @@ export class ModuleAnalysis {
       const reference = handle.resolve();
       if (!reference || same(reference, name)) continue;
       const call = reference.parent;
+      // A dependency of a hook (`useEffect(..., [setRender])`) is compared, never called.
+      if (this.isDependencyList(call)) continue;
       // Handed on (`keepSetter(setRender)`, a prop): what is set there is out of sight here.
       if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, reference)) {
         const use = this.callAround(reference) ?? reference;
@@ -26691,6 +26890,8 @@ export class ModuleAnalysis {
 
   /** Something passed where the callee has no fragment slot: the place it lands decides what to select. */
   private sinkInput(input: Input, context: SinkContext): void {
+    // `setSelected(todo)` of a state the compiler follows: what is read through the state is selected where it is read.
+    if (context.node.kind === this.kind.CallExpression && this.followedSetter((context.node as Ast.CallExpression).expression)) return;
     // Landing in a rest parameter of the project's: what the function reads of its items is one
     // NOGQL1001 there, saying how to pass the list (see `restParameterWhy`).
     const rest = context.fn?.parameters.findIndex((parameter) => !!parameter.dotDotDotToken) ?? -1;
@@ -28548,7 +28749,52 @@ export class ModuleAnalysis {
       ...checked.map((read) => ({ size: read.call.end - read.call.getStart(this.sourceFile), apply: () => [this.verifyEdit(read, edits)] })),
     ].sort((a, b) => a.size - b.size);
     for (const { apply } of composite) edits.push(...apply());
-    return outermost(edits);
+    const held = verify ? this.heldEdits() : [];
+    this.checksHeld = held.length > 0;
+    return outermost([...edits, ...held]);
+  }
+
+  /**
+   * In a development build, a check of each state the compiler follows (see `heldState`) that
+   * holds data of a query its component starts: after the state and the query's data are both
+   * declared, `$nogqlHeld(selected, [todos], "selected", "Selected")` hands the runtime the state
+   * and the names the component declares from the query, so it can say (once per component and
+   * state) when the state holds an object of an earlier result than the one shown now.
+   */
+  private heldEdits(): Edit[] {
+    const k = this.kind;
+    const edits: Edit[] = [];
+    for (const [key, element] of this.heldElements) {
+      const value = this.heldStates.get(key);
+      const name = element.name;
+      const statement = element.parent.parent.parent?.parent;
+      const body = statement?.parent;
+      const fn = body?.parent;
+      if (!value || name?.kind !== k.Identifier || statement?.kind !== k.VariableStatement || body?.kind !== k.Block || !fn || !this.isFnNode(fn) ||
+          !same((fn as FnNode).body, body)) continue;
+      const statements = (body as Ast.Block).statements;
+      let last = statements.indexOf(statement as Ast.Statement);
+      const current: string[] = [];
+      for (const target of value.targets) {
+        const operation = this.operations.find((each) => each === target.root);
+        const call = operation && this.operationMeta.get(operation)?.call;
+        if (!call) continue;
+        // The statement of the component that declares what the query's data is called (`const todos = startQuery()...`).
+        let around: Ast.Node = call;
+        while (around.parent && !same(around.parent, body)) around = around.parent;
+        if (around.kind !== k.VariableStatement || same(around, statement)) continue;
+        for (const declaration of (around as Ast.VariableStatement).declarationList.declarations) {
+          if (declaration.name.kind === k.Identifier && !current.includes((declaration.name as Ast.Identifier).text)) current.push((declaration.name as Ast.Identifier).text);
+        }
+        last = Math.max(last, statements.indexOf(around as Ast.Statement));
+      }
+      if (!current.length) continue;
+      const component = this.functionName(fn as FnNode) ?? 'the component';
+      const state = (name as Ast.Identifier).text;
+      const at = statements[last]!.end;
+      edits.push({ start: at, end: at, text: `${this.binding(HELD_BINDING)}(${state}, [${current.join(', ')}], ${JSON.stringify(state)}, ${JSON.stringify(component)});` });
+    }
+    return edits;
   }
 
   /** The bindings reads look their keys up in, for the `rewrites()` under way (see `keyRewrites`). */
@@ -28739,15 +28985,19 @@ export class ModuleAnalysis {
     return `import { again as ${this.binding(AGAIN_BINDING)}, isTemporaryKey as ${this.binding(IS_TEMPORARY_BINDING)} } from ${JSON.stringify(runtime)};`;
   }
 
-  /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `verifyEdit`). */
+  /** Whether `rewrites(..., true)` calls the runtime's `verifyArguments` (see `verifyEdit`) or `verifyHeld` (see `heldEdits`). */
   get verifies(): boolean {
-    return this.checked().length > 0;
+    return this.checked().length > 0 || this.checksHeld;
   }
 
   /** What compiled code that `rewrites(..., true)` returned declares at the top of the module. */
   verifyDeclarations(runtime: string): string {
     if (!this.verifies) return '';
-    const imported = `import { verifyArguments as ${this.binding(VERIFY_BINDING)} } from ${JSON.stringify(runtime)};`;
+    const names = [
+      ...(this.checked().length ? [`verifyArguments as ${this.binding(VERIFY_BINDING)}`] : []),
+      ...(this.checksHeld ? [`verifyHeld as ${this.binding(HELD_BINDING)}`] : []),
+    ];
+    const imported = `import { ${names.join(', ')} } from ${JSON.stringify(runtime)};`;
     return this.holdsReceiver ? `${imported}let ${this.binding(RECEIVER_BINDING)};` : imported;
   }
 
@@ -29697,6 +29947,28 @@ export class ModuleAnalysis {
    * The innermost read of schema data around an offset of this module. A position in
    * the argument list of a called read (`avatar({ size: 48 })`) means that read.
    */
+  /**
+   * The state of a `useState` that a read at this span is made through, when the compiler
+   * follows it (`selected.author.name`, an update's `previous.id`; see `heldState`): its name
+   * and where it is declared. For `nogql why` and the snapshot's `#@` lines.
+   */
+  stateOf(start: number, end: number): { name: string; start: number } | undefined {
+    const k = this.kind;
+    let node = this.nodeAt(start, end);
+    while (node && (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression || node.kind === k.CallExpression ||
+        node.kind === k.NonNullExpression || node.kind === k.ParenthesizedExpression)) {
+      node = (node as Ast.PropertyAccessExpression).expression;
+    }
+    if (node?.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (declaration?.getSourceFile() !== this.sourceFile) return undefined;
+    const element = declaration?.kind === k.Parameter && this.isFnNode(declaration.parent) && same((declaration.parent as FnNode).parameters[0], declaration)
+      ? this.updatedState(declaration.parent as FnNode)
+      : declaration?.kind === k.BindingElement && declaration.parent.kind === k.ArrayBindingPattern ? declaration as Ast.BindingElement : undefined;
+    if (!element || element.name?.kind !== k.Identifier || !this.heldState(element)) return undefined;
+    return { name: (element.name as Ast.Identifier).text, start: element.getStart(this.sourceFile) };
+  }
+
   /** The reads that landed in a root of this module, for checks across modules (see test-reads.ts). */
   readsOf(root: RootIR): ReadProvenance[] {
     this.run();

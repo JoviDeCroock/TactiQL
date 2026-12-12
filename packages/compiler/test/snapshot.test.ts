@@ -24,6 +24,7 @@ import {
   resolveConfig,
   writeSchemaModule,
   snapshotOf,
+  why,
   type BackendName,
   type ChangeKind,
   type DiffBase,
@@ -345,6 +346,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('operations snapshot and diff
       return false;
     });
   };
+
+  it('says a field read through state its component sets is read through that state, in the snapshot and in why', () => {
+    // (useState: the global the fixture's react.d.ts declares.)
+    const selected = `import { startQuery, type Todo } from './graphql';
+export function Selected() {
+  const todos = startQuery().todos({ limit: 3 });
+  const [selected, setSelected] = useState<Todo | null>(null);
+  return <div>{todos.map((todo) => <button key={todo.id} onClick={() => setSelected(todo)} />)}<p>{selected?.text}</p></div>;
+}
+`;
+    const lines = renderSnapshot(project({ 'Selected.tsx': selected })).split('\n');
+    const text = lines.findIndex((line, index) => index > lines.findIndex((each) => each.startsWith('# SelectedQuery')) && line.startsWith('    text '));
+    expect(lines[text - 1]).toBe('    #@ read at src/Selected.tsx › Selected › selected (state)');
+    const answer = why(compiler, join(root, 'src', 'Selected.tsx'), 5, 110)!;
+    expect(answer.read?.text).toBe('selected?.text');
+    expect(answer.landings).toEqual([expect.objectContaining({ field: 'text', state: { name: 'selected', line: 4, column: 10 } })]);
+    project({});
+  });
 
   it('one read added is one line added, and the line above it that says where it is read', () => {
     const before = renderSnapshot(project({})).split('\n');
