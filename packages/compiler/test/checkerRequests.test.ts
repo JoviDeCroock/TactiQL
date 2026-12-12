@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
+import type { Sync } from '../src/backend.ts';
+import { TypeFacts } from '../src/facts.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 
 describe.each<BackendName>(['typescript', 'tsrs'])('checker requests on %s', (backend) => {
@@ -114,4 +116,22 @@ export function page() {
     expect(result.operations[0]!.document).toMatch(/\btext\b/);
     expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
   }, compileLimit(1));
+});
+
+describe('type arguments', () => {
+  it('are asked of a type reference only: of another type (a list intersected with more) the answer is none, with no request', () => {
+    // The checker answers getTypeArguments only for a reference (an object type with ObjectFlags.Reference): asked of an
+    // intersection (`ColumnDef<TFeatures, TData, any>[] & [...TColumns]` of TanStack Table 9) its process panicked, and
+    // the compile stopped with a Go stack.
+    const asked: number[] = [];
+    const item = { id: 3 } as Sync.Type;
+    const checker = { getTypeArguments: (type: Sync.Type) => (asked.push(type.id), [item]) } as unknown as Sync.Checker;
+    const facts = new TypeFacts(undefined as never, undefined as never, checker, undefined as never, '');
+    const intersection = { id: 1, isTypeReference: () => false } as unknown as Sync.Type;
+    const list = { id: 2, isTypeReference: () => true } as unknown as Sync.Type;
+    expect(facts.typeArguments(intersection)).toEqual([]);
+    expect(facts.typeArguments(list)).toEqual([item]);
+    expect(facts.typeArguments(list)).toEqual([item]);
+    expect(asked).toEqual([2]);
+  });
 });
