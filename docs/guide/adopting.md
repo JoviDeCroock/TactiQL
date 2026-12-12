@@ -119,6 +119,15 @@ how the cache learns about a mutation.
   client's last mutation. Requests on their way are told apart one by one: an older answer
   that comes first leaves the newer request shareable, and with `afterCacheExchange()` an
   older answer that comes after a newer one is dropped (`superseded`).
+- **A screen that mounts as a mutation's result comes in**: urql's hooks subscribe in an
+  effect after the screen's render commits, and a result that lands in between finds no
+  reader of the screen's query: urql's document cache lets go of that query's result and
+  asks nothing. nogql counts the screen as mounted from its commit, so the outcome does not
+  depend on when the result lands: a query the refetch rule (or `refetch: false`) leaves
+  alone keeps what the screen shows, and one the rule asks again is sent once, for the
+  mutation (the request log's reason `mutation`), not as a new `mount`. Keeping it takes
+  `afterCacheExchange()`, which answers the hook's read with what the screen shows and lets
+  the cache store it again; without it that query is sent again (`mount`).
 - **Refetching by type costs one request per loaded page**: a feed with 20 pages loaded
   sends 20 requests after each mutation that returns its type. Keep
   feeds that grow long on fields a frequent mutation does not return, or use Graphcache
