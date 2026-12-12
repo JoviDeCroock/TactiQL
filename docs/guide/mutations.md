@@ -289,13 +289,17 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   at once, and a confirmed value or a subscription event's shows in it.
 - Mutations that overlap stack: the later one wins a field, and each is taken back or
   confirmed on its own. A later one that succeeded keeps covering an earlier one still
-  running. Once all of them have answered, what shows is the server's last word and no
-  value of theirs stays over it. A result is the server's state when it answered, so of
-  two results for one field the one that arrived last shows. A request from after both
-  (the refetch) then says what the server holds, whichever order it ran them in. With
-  `refetch: false` nothing does: the result that arrived last stays, as one mutation's
-  would (urql's document cache keeps it over its data while the query is on screen;
-  Graphcache has it).
+  running. While edits of one field overlap, the field shows the last edit's value, first
+  the written one, then its result, whichever order the answers come in: an earlier call's
+  late answer does not show over it (close, then reopen, shows open throughout). A result
+  says what the server held when it answered, not which order it ran the calls in: where
+  the answers came in another order than the calls, once the last of them answered the
+  queries that show the field are asked again, once, even where a result carried every
+  field they read, and that answer is the server's word. Answered in the order of the
+  calls, the last answer is the last edit's, as if they had not overlapped. No value of
+  theirs stays over the server's word. With `refetch: false` nothing asks: the last edit's
+  result stays over what the cache holds while the query is on screen, until its next
+  answer.
 - In a `startPages()` feed it changes what the pages show, not which pages are loaded:
   the second callback reads the server's data. A feed that holds a page's new data back
   (the pages before it are still on their way) keeps the values on the list it shows
