@@ -28,7 +28,7 @@ export function TrackedInObject() {
   return todo.id;
 }
 
-// Columns handed in: what their accessorKey names is a string here, not known until the program runs.
+// Columns handed in: their accessorKey is a string not known until the program runs, and their functions are not seen.
 export function TableOfColumns(columns: ColumnDef<Todo>[]) {
   const todos = startQuery().todos({ limit: 2 });
   const table = useReactTable({ data: [...todos], columns, getCoreRowModel: getCoreRowModel() });

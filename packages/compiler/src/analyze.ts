@@ -28254,6 +28254,25 @@ export class ModuleAnalysis {
     // A member that names a field by a string in one place and holds a value known only when it runs in another
     // (`[{ field: 'title' }, { field: name }]`): which field the other names is not seen.
     for (const { name, value } of plainOther) if (plainNamed.has(name)) unknown.push({ value, where: [] });
+    // Functions first: a value that also holds strings not known here is said once, with both (see `keys`).
+    for (const { value } of opaque) {
+      if (this.reportedKeys.has(keyOf(value))) continue;
+      // Another module's list handed to the call (`renderTable(todos, columns)`): `registryHandedOut` says it, with the fix for it.
+      if (call && value.kind === k.Identifier && (() => { const declaration = this.declarationOf(value); return !!declaration && !!this.importedLiteral(declaration); })()) continue;
+      this.reportedKeys.add(keyOf(value));
+      const members = [...new Set(opaque.filter((each) => keyOf(each.value) === keyOf(value)).map((each) => each.where.join('.')))];
+      // Strings it holds that are not known here (`field`, `dataIndex` typed by the row type), said in the same diagnostic:
+      // its fix, the value written where the compiler sees it, covers them too.
+      const keys = [...new Set(unknown.filter((each) => keyOf(each.value) === keyOf(value)).map((each) => each.where.join('.') || this.shortText(value)))];
+      const text = this.shortText(input.expression);
+      const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+      this.report('error', codes.libraryAny, value,
+        `Cannot tell which fields "${callee}" reads on "${text}": "${this.shortText(value)}" may hold functions it calls with the data ` +
+          `(${members.slice(0, 3).join(', ')}${members.length > 3 ? ', ...' : ''}), and the compiler cannot see the ones it holds${keys.length ? `, nor which fields the strings it holds name (${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', ...' : ''})` : ''}, ` +
+          'so what they read is not fetched and would be missing at run time. Write the value in the call, or in a const of this module that nothing ' +
+          `changes, where the compiler follows each function${keys.length ? ' and sees each string' : ''}; or hand plain rows of the fields they read: ${text}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+        { recipe: 'functions-in-sight' });
+    }
     for (const { value, where } of unknown) {
       if (this.reportedKeys.has(keyOf(value))) continue;
       this.reportedKeys.add(keyOf(value));
@@ -28263,21 +28282,6 @@ export class ModuleAnalysis {
           'not known until the program runs, and only the fields the code names are fetched. Pass the field name written out ' +
           `(${this.keyExample(typenames)}) where the compiler can see it, or a value typed as the field names it may be.`,
         { recipe: 'type-key' });
-    }
-    for (const { value } of opaque) {
-      if (this.reportedKeys.has(keyOf(value))) continue;
-      // Another module's list handed to the call (`renderTable(todos, columns)`): `registryHandedOut` says it, with the fix for it.
-      if (call && value.kind === k.Identifier && (() => { const declaration = this.declarationOf(value); return !!declaration && !!this.importedLiteral(declaration); })()) continue;
-      this.reportedKeys.add(keyOf(value));
-      const members = [...new Set(opaque.filter((each) => each.value === value).map((each) => each.where.join('.')))];
-      const text = this.shortText(input.expression);
-      const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
-      this.report('error', codes.libraryAny, value,
-        `Cannot tell which fields "${callee}" reads on "${text}": "${this.shortText(value)}" may hold functions it calls with the data ` +
-          `(${members.slice(0, 3).join(', ')}${members.length > 3 ? ', ...' : ''}), and the compiler cannot see the ones it holds, so what they read is ` +
-          'not fetched and would be missing at run time. Write the value in the call, or in a const of this module that nothing changes, where ' +
-          `the compiler follows each function; or hand plain rows of the fields they read: ${text}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
-        { recipe: 'functions-in-sight' });
     }
     // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
