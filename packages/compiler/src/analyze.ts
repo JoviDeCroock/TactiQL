@@ -23759,7 +23759,7 @@ export class ModuleAnalysis {
    * `todos.map((todo) => byText(todo))`: a parameter of a schema type gets a fragment (its slot, spread by the caller),
    * one typed by what it reads (`{ text: string }`, `Pick<Todo, 'text'>`, `<T extends { text: string }>`) selects
    * that, one typed unknown what it is cast to inside (else it is data handed whole: TACTIQL1096 when nothing reads it),
-   * and one typed any is TACTIQL1160. `only` keeps the parameters a callee of the project calls with the data alongside.
+   * and one typed any, or with any below it (`readonly any[]` handed a list), is TACTIQL1160. `only` keeps the parameters a callee of the project calls with the data alongside.
    */
   private followHanded(node: CallLike, input: Input, fn: FnNode, entry: Entry | undefined, targets: readonly Target[], expression: Ast.Node,
     only?: (index: number) => boolean): void {
@@ -23777,8 +23777,11 @@ export class ModuleAnalysis {
       const rows = this.compatible(targets, typenames);
       if (!rows.length) continue;
       const own = this.constraintOf(this.typeAt(parameter));
-      if (own.flags & TypeFlags.Any) {
-        if (fn.body) this.anyHanded(node, parameter, expression, handed[0]!);
+      // Typed any, or with any below it where the data goes (`readonly any[]` given a list, `{ items: any[] }` given an
+      // object holding it): as a call written out is (`anyStands`, the same test for both, given what the call hands it,
+      // so a member typed any that holds no data, `{ todo: Todo; extra?: any }`, says nothing).
+      if (this.anyStands(own, handed[0])) {
+        if (fn.body) this.anyHanded(node, parameter, expression, handed[0]!, own);
         continue;
       }
       if (this.facts.direct(this.withoutNullish(own)).length) continue;
@@ -23793,12 +23796,14 @@ export class ModuleAnalysis {
     }
   }
 
-  /** For `followHanded`: TACTIQL1160 for a parameter typed any of a function a library call calls with schema data. */
-  private anyHanded(node: CallLike, parameter: Ast.ParameterDeclaration, expression: Ast.Node, handed: Sync.Type): void {
+  /** For `followHanded`: TACTIQL1160 for a parameter typed any, or with any below it, of a function a call calls with schema data. */
+  private anyHanded(node: CallLike, parameter: Ast.ParameterDeclaration, expression: Ast.Node, handed: Sync.Type, own: Sync.Type): void {
     const type = this.checker.typeToString(handed);
     const name = this.foreignText(parameter.name);
     const callee = this.calleeText(node);
-    const message = `"${this.shortText(expression)}" is called by "${callee}" with schema data (${type}) as "${name}", which is typed any, so the ` +
+    const typed = own.flags & this.host.backend.sync.TypeFlags.Any ? 'which is typed any' :
+      `which is typed ${this.checker.typeToString(own)}, where any stands for it or for data inside it`;
+    const message = `"${this.shortText(expression)}" is called by "${callee}" with schema data (${type}) as "${name}", ${typed}, so the ` +
       `fields it reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
     const annotation = parameter.type;
     if (!annotation) {

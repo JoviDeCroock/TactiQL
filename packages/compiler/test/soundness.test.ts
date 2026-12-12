@@ -3296,6 +3296,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(['text', 'done'].filter((field) => !new RegExp(`\\b${field}\\b`).test(docs.libraryCallbackList_TwoPairsQuery ?? ''))).toEqual([]);
   });
 
+  it('says a function handed by name where a call gives it schema data cannot be followed when any stands below its parameter type', () => {
+    // Was: `[todo.comments].map(bodies)` and `apply(bodies, todo.comments)` with `bodies(comments: readonly any[])` selected
+    // no body and said nothing, where `bodies(todo.comments)` written out is TACTIQL1160.
+    // `{ items: any[] }` holding the list is the same; `{ todo: Todo; extra?: any }` given only the todo says nothing.
+    expect(new Set(errors('byReferenceAnyBelow.ts'))).toEqual(new Set(['6:27 TACTIQL1160', '10:31 TACTIQL1160', '14:32 TACTIQL1160', '40:25 TACTIQL1160']));
+    expect(reportedDocuments('byReferenceAnyBelow.ts').byReferenceAnyBelow_ExtraQuery).toMatch(/\btext\b/);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';
