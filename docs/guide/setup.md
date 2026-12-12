@@ -34,7 +34,8 @@ in the app references them.
 endpoint: `--schema <url>`), writes `nogql.config.ts`, generates `src/graphql.ts`, adds the
 Vite plugin and prints every decision it took and the first component to write; `--dry-run`
 writes nothing. In an app that already uses urql, see [Adopting NoGQL in an app that uses
-urql](adopting.md#adopting-nogql-in-an-app-that-uses-urql).
+urql](adopting.md#adopting-nogql-in-an-app-that-uses-urql); in one on Apollo Client, see
+[Coming from Apollo Client](adopting.md#coming-from-apollo-client).
 
 Run `nogql` in the package that has the config and depends on `@nogql/cli`, with your package
 manager's runner in a form that never downloads a package: `npx --no -- nogql` (npm),
