@@ -13,7 +13,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession } from '@nogql/compiler';
 import { withNogql } from '../src/index.ts';
-import nogqlLoader, { optionsVariable, sessionCount, type LoaderOptions, type TracedCall } from '../src/loader.ts';
+import nogqlLoader, { isCall, optionsVariable, sessionCount, type LoaderOptions, type Traced } from '../src/loader.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-next-loader-options-')));
@@ -85,7 +85,7 @@ describe("Turbopack's loader, called with options of an earlier config", { timeo
     expect(sessionCount(root)).toBe(1);
     expect(snapshot(root)).toBeUndefined();
     // NOGQL_NEXT_LOADER_TRACE: each call, the options it carried and those it ran with.
-    const calls = readFileSync(traced, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as TracedCall);
+    const calls = readFileSync(traced, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Traced).filter(isCall);
     // The stale calls carried snapshot: true (the default); every call ran with snapshot: false.
     expect(new Set(calls.map(({ given, used, current }) => JSON.stringify([given, used, current])))).toEqual(new Set(['[true,false,true]', '[false,false,true]']));
     expect(calls.filter((call) => call.given).length).toBeGreaterThan(calls.filter((call) => !call.given).length);
