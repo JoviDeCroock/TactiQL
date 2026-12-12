@@ -101,15 +101,25 @@ function isList(type: GraphQLOutputType): boolean {
 export const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 
 /**
- * Whether the result carries what an entry of `reads` reads of its object: a field in the
- * result's `fields` that the patch writes (no arguments, not a list of objects nor an object
- * without keys), or a list it writes whole (`whole`, see `wholeLists`). An object without keys
- * (`address{}`) is not: the result may carry less of it than a query reads.
+ * Whether the result carries what an entry of `reads` reads of its object, so that no request
+ * is needed for it. Three cases, each its own branch:
+ *
+ * - a field the result does not carry is not, whatever it is: a scalar, a field with arguments, a
+ *   link to an object with keys (`author`) or a list of them (`comments[]`) too. The mutation may
+ *   have changed it (`addComment { subject { id } }` adds to `comments`), and a cache writes only
+ *   what the result carries;
+ * - a list of objects is carried only where the result writes it whole (`whole`, see
+ *   `wholeLists`: no item has keys). A list of objects with keys is not, even in the result:
+ *   the patch writes objects by key and no list of them (the run time's `heldStale` asks it too);
+ * - otherwise a field with arguments (`timeline(first:)`) or an object without keys
+ *   (`address{}`) is not (the result may carry less of it than a query reads); a scalar or a link
+ *   to an object with keys is.
  */
 const carriedWhole = (entity: ResultEntities[string], type: string, entry: string, whole: ReadonlySet<string>): boolean => {
   const field = fieldOfEntry(entry);
   if (!entity.fields.includes(field)) return false;
-  return !unpatched(entry) || (entry === `${field}[]` && whole.has(`${type}.${field}`));
+  if (entry === `${field}[]`) return whole.has(`${type}.${field}`);
+  return !unpatched(entry);
 };
 
 /**
@@ -678,8 +688,11 @@ export function afterMutation(
  * what the result carries of an object into every query that holds it, and keeps the old value
  * of each field it does not carry. A query that can hold a type of the result and selects a field
  * of it the result does not carry (`selections`: what the query selects on the type, wherever it
- * holds one) is asked again when it holds the object; otherwise it is updated from the result.
- * Lists and links are the cache's own: it asks a query whose data it no longer has whole.
+ * holds one) is asked again once when it holds the object; otherwise it is updated from the
+ * result. That includes a list or a link to objects with keys (`reads Issue.comments[]`): the
+ * mutation may have added to the list or moved the link, and the cache writes only what the
+ * result carries (see `carriedWhole`). What the cache does follow itself is a link or a list the
+ * result does carry: it asks a query whose data it no longer has whole.
  */
 export function afterMutationGraphcache(
   entities: ResultEntities | undefined,

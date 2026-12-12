@@ -47,8 +47,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     const remove = operations.find((operation) => operation.name === 'LabelsByNodes_removeLabelsFromLabelableMutation') as LinkedOperation;
     expect(remove.removesFromLists).toEqual([{ list: 'Issue.labels', type: 'Label' }]);
     expect(remove.counted).toBeUndefined();
-    // Its result links the issue: the cache's rule asks the query in any case.
-    expect(mutationAsks(remove, queries).find((ask) => ask.query === 'LabelsByNodesQuery')).toEqual({ query: 'LabelsByNodesQuery', asked: 'yes', why: ['link to Issue from Repository'] });
+    // The result names the issue only through `labelable`, a nullable Labelable: the cache's rule asks
+    // when it does. The remove asks the query that holds the issue whatever the result (the run time
+    // asks it once, `Label removed`, also when the server answers labelable: null).
+    expect(mutationAsks(remove, queries).find((ask) => ask.query === 'LabelsByNodesQuery')).toEqual({
+      query: 'LabelsByNodesQuery',
+      asked: 'may',
+      why: ['link to Issue from Repository (when the result names an Issue)', 'Label removed from Issue.labels (when it holds the Issue the call removes from)'],
+    });
   });
 
   it('asks the list a page reads the count of beside its rows whatever refetch says (NOGQL1363), and prints why', () => {

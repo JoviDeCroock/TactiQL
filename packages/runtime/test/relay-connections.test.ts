@@ -19,6 +19,7 @@ import { buildSchema, execute, parse } from 'graphql';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, generateGraphcacheModule, mutationAsks, resolveConfig, SchemaModel, type LinkedOperation } from '../../compiler/src/index.ts';
+import { requestLog } from '../src/testing.ts';
 import { quiet, until } from './scenarios.ts';
 
 const window = new Window({ url: 'http://localhost/' });
@@ -134,6 +135,8 @@ function createServer() {
   const server = {
     /** The operations asked, by name, in the order they were sent (subscriptions are not: they come as events). */
     asked: [] as string[],
+    /** The mutations' payload names no labelable (`labelable: null`), as a server may answer. */
+    answersNull: false,
     /** A label put on (or taken off) issue `number` on the server, and the event of it sent to every open stream of `field`. */
     async event(field: 'labelAdded' | 'labelRemoved', number: number, id: string) {
       const found = issues.find((each) => each.number === number)!;
@@ -166,7 +169,7 @@ function createServer() {
     const found = issues.find((each) => each.id === input.labelableId);
     if (!found) return { labelable: null };
     found.on = add ? [...found.on, ...input.labelIds.filter((id) => !found.on.includes(id))] : found.on.filter((id) => !input.labelIds.includes(id));
-    return { clientMutationId: null, labelable: issueObject(found) };
+    return { clientMutationId: null, labelable: server.answersNull ? null : issueObject(found) };
   };
   const rootValue = {
     repository: ({ owner, name }: { owner: string; name: string }) => (owner === 'octo' && name === 'hello' ? repository : null),
@@ -217,9 +220,11 @@ function shown(container: HTMLElement) {
  * what shows and what was asked while it is held, and once it answered and every request is in:
  * `asks` requests in all (the mutation's included), counted rather than waited for.
  */
-async function run(exchanges: Exchange[], page: keyof typeof pages & string, click: (container: HTMLElement) => Element | null | undefined, asks: number) {
+async function run(exchanges: Exchange[], page: keyof typeof pages & string, click: (container: HTMLElement) => Element | null | undefined, asks: number, answersNull = false) {
   const server = createServer();
+  server.answersNull = answersNull;
   const client = server.client(...exchanges);
+  const log = requestLog(client);
   const container = window.document.createElement('div') as unknown as HTMLElement;
   const screen = createRoot(container);
   try {
@@ -242,8 +247,11 @@ async function run(exchanges: Exchange[], page: keyof typeof pages & string, cli
     // nogql print never says less than the runtime does: each query asked after the mutation is one print names.
     const mutation = after.asked[0]!;
     expect(after.asked.slice(1).filter((name) => !printed(mutation).includes(name)), `asked after ${mutation} but not in nogql print`).toEqual([]);
-    return { before, held, after, server };
+    // Why each query was asked after the mutation, as the request log says.
+    const rules = log.filter((entry) => entry.kind === 'query' && entry.outcome === 'network' && entry.cause?.rule !== undefined).map((entry) => `${entry.operation}: ${entry.cause!.rule}`);
+    return { before, held, after, server, rules };
   } finally {
+    log.stop();
     await act(async () => screen.unmount());
   }
 }
@@ -315,6 +323,17 @@ describe('an insert into a Relay connection, as GitHub declares one', () => {
         expect(after).toEqual({ shows: ' | bug docs ui', asked: [`${page}_removeLabelsFromLabelableMutation`, `${page}Query`] });
       });
     }
+
+    // The query that holds the issue is asked for the remove, once, whether or not the result names
+    // the issue (`labelable` is a nullable Labelable): print's link reason is the result's to meet
+    // (`when the result names an Issue`), the remove's the query's (`when it holds the Issue`).
+    it(`${cacheName}: a remove from the issue's list asks the query that holds the issue once, for the remove, also when the result names no issue`, async () => {
+      const asked = ['LabelsByNodes_removeLabelsFromLabelableMutation', 'LabelsByNodesQuery'];
+      for (const answersNull of [false, true]) {
+        const { after, rules } = await run(exchanges(), 'LabelsByNodes', drop('bug'), 2, answersNull);
+        expect({ answersNull, asked: after.asked, rules }).toEqual({ answersNull, asked, rules: ['LabelsByNodesQuery: Label removed'] });
+      }
+    });
 
     it(`${cacheName}: an edge inserted at the end has the last edge's cursor; with refetch: false the count is asked again`, async () => {
       const { before, held, after, server } = await run(exchanges(), 'LabelsCounted', add('ui'), 2);

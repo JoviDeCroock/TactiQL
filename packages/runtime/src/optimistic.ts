@@ -673,7 +673,7 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
         // A root field that takes the key and other arguments (`openTicket(id:, status:)`) can stop
         // matching the object: Graphcache keeps the link, the server may answer null now.
         const verdict = rule.verdicts.get(key);
-        const found = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data);
+        const found = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data, view.places);
         if (found) (words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found, stale.push(key));
       }
       if (!words) continue;
