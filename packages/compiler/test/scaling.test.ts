@@ -92,6 +92,36 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     return best!;
   };
 
+  it('asks once per snapshot about the declaration and properties shared by eight callers', async () => {
+    const read = 'export function read(props: { todo: { text: string }; label: string }) { return props.todo.text; }';
+    const files: Record<string, string> = { 'Read.ts': read };
+    for (let i = 0; i < 8; i++) {
+      files[`Page${i}.ts`] = `import { startQuery } from './graphql'; import { read } from './Read';
+export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!, label: 'a' }); }`;
+    }
+    const { root, compiler } = await compilerFor(files);
+    try {
+      const counts = countEditRequests(compiler);
+      const check = (field: string, removed: string) => {
+        counts.clear();
+        const result = compiler.check();
+        expect(result.diagnostics).toEqual([]);
+        expect(result.operations).toHaveLength(8);
+        for (const operation of result.operations) {
+          expect(operation.document).toContain(field);
+          expect(operation.document).not.toContain(removed);
+        }
+        expect(counts.get('getSignatureFromDeclaration')).toBe(1);
+        expect(counts.get('getTypeOfPropertyOfType')).toBe(2);
+      };
+      check('text', 'done');
+      compiler.update({ overlay: { [join(root, 'src', 'Read.ts')]: read.replace('text: string', 'done: boolean').replace('todo.text', 'todo.done') } });
+      check('done', 'text');
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
   it('compiles a module with thousands of calls of a hook in linear time', async () => {
     // Up to 4000 calls in 600 functions: each call's reads are merged into the hook's query.
     const files = (count: number) => ({

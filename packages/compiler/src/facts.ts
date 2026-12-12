@@ -1,4 +1,4 @@
-import type { Backend, Sync } from './backend.ts';
+import type { Ast, Backend, Sync } from './backend.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
 
@@ -38,6 +38,9 @@ export class TypeFacts {
   private readonly schema: SchemaModel;
   /** Canonical path key of the generated schema module. */
   private readonly generatedPath: string;
+  private declaredSignatures = new WeakMap<Ast.Node, Sync.Signature>();
+  private propertyTypes = new Map<string, Sync.Type | undefined>();
+  private propertySymbols = new Map<string, Sync.Symbol | undefined>();
   private callSignatures = new Map<number, readonly Sync.Signature[]>();
   private argumentsByType = new Map<number, readonly Sync.Type[]>();
   private childrenByType = new Map<number, readonly Sync.Type[]>();
@@ -76,6 +79,29 @@ export class TypeFacts {
       this.lists.set(type.id, list);
     }
     return list;
+  }
+
+  /** A declaration has one signature in this snapshot. Instantiations still belong to individual calls. */
+  declaredSignature(node: Ast.Node): Sync.Signature {
+    let signature = this.declaredSignatures.get(node);
+    if (!signature) {
+      signature = this.checker.getSignatureFromDeclaration(node);
+      this.declaredSignatures.set(node, signature);
+    }
+    return signature;
+  }
+
+  /** Ask about the instantiated receiver, including lookups that find no such property. */
+  propertyType(type: Sync.Type, name: string): Sync.Type | undefined {
+    const key = `${type.id}:${name}`;
+    if (!this.propertyTypes.has(key)) this.propertyTypes.set(key, this.checker.getTypeOfPropertyOfType(type, name));
+    return this.propertyTypes.get(key);
+  }
+
+  propertySymbol(type: Sync.Type, name: string): Sync.Symbol | undefined {
+    const key = `${type.id}:${name}`;
+    if (!this.propertySymbols.has(key)) this.propertySymbols.set(key, this.checker.getPropertyOfType(type, name));
+    return this.propertySymbols.get(key);
   }
 
   /** Call signatures of a function type, or of each function in a union (`ReactNode | ((item: T) => ReactNode)`). */
