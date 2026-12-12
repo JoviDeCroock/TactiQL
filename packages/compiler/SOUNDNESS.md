@@ -390,15 +390,17 @@ only" or "a fix only" change a diagnostic's text or a recipe, not a document.
 ## The reads
 
 A **site** here is a line of `src/analyze.ts`, outside a comment, that reads
-`.declarations`, `valueDeclaration` or `.declaration`, or that calls `declarationOf(` or
-`calleeFunction(`. A line reading a `VariableDeclarationList`'s `.declarations` (syntax of M
-itself) is not a site. Sites are counted per method, as in [The table](#the-table).
+`.declarations`, `valueDeclaration` or `.declaration`, that calls `declarationOf(` or
+`calleeFunction(`, or that resolves a handle to its node (`.resolve()`), so a helper handed a
+declaration has a row of its own. A line reading a `VariableDeclarationList`'s `.declarations`
+(syntax of M itself) is not a site, nor one resolving a handle that `referencesTo` or
+`getReferencesToSymbolInFile` gave (a reference in M's own file). Sites are counted per method, as in [The table](#the-table).
 
 | Method | Sites | Reads | What it reads of another file |
 | --- | --- | --- | --- |
 | `refetchFieldOf` | 1 | path | (`declarationKeys`, a function of the module after it) each declaration's path and index |
 | `isLocalBinding` | 2 | own |  |
-| `declarationOf` | 2 | nodes | the gateway: the declaration of a name, in whichever file it is; each caller says what it reads of it |
+| `declarationOf` | 3 | nodes | the gateway: the declaration of a name, in whichever file it is; each caller says what it reads of it |
 | `isExternalCallLike` | 1 | path |  |
 | `callbackAt` | 3 | nodes | the parameters of the function a call runs (through `calleeFunction`) |
 | `isGenericData` | 1 | path |  |
@@ -420,12 +422,12 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `pageParamText` | 1 | own |  |
 | `pageParamEdits` | 1 | nodes | an imported const's initializer (through `argumentLocal`) |
 | `movableCall` | 1 | own |  |
-| `accessorSymbolMayThrow` | 1 | nodes | the bodies of getters and setters declared in other files |
+| `accessorSymbolMayThrow` | 2 | nodes | the bodies of getters and setters declared in other files |
 | `valueCandidates` | 1 | nodes | the kind of a callee's declaration |
-| `callMayThrow` | 1 | nodes | the body of the function a call runs |
+| `callMayThrow` | 2 | nodes | the body of the function a call runs |
 | `valueBodies` | 2 | nodes | a declaration's kind and initializer, and the body of the function a call runs |
-| `hooksCalled` | 1 | nodes | the body of the function a call runs |
-| `calleeBodiesOnce` | 4 | nodes | a const's initializer and the bodies of the functions a call runs |
+| `hooksCalled` | 2 | nodes | the body of the function a call runs |
+| `calleeBodiesOnce` | 7 | nodes | a const's initializer and the bodies of the functions a call runs |
 | `reassigned` | 1 | identity |  |
 | `computedBody` | 1 | nodes | a `computed()` const's initializer |
 | `opaqueCall` | 1 | identity |  |
@@ -433,31 +435,31 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `callLeaves` | 2 | path |  |
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
-| `libraryKeys` | 6 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper) |
+| `libraryKeys` | 7 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper) |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
-| `libraryColumn` | 1 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
+| `libraryColumn` | 2 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
 | `madeColumns` | 1 | path |  |
 | `addedMemberOwner` | 3 | path | whether a member is declared only by signatures of the project's interfaces, and whether the type it is read on is the library's with an interface of the project merged in (paths and kinds) |
 | `hasInstanceRuns` | 1 | path |  |
 | `definedAccessorsOf` | 2 | own |  |
 | `holdsHidden` | 1 | own |  |
-| `declaredSignatures` | 1 | nodes | the declarations of a callee's symbol |
+| `declaredSignatures` | 2 | nodes | the declarations of a callee's symbol |
 | `handsOn` | 1 | identity |  |
-| `accessorLeaves` | 1 | nodes | the bodies of getters declared in other files |
+| `accessorLeaves` | 2 | nodes | the bodies of getters declared in other files |
 | `constructedOpaque` | 1 | path |  |
 | `partialWrite` | 1 | own |  |
 | `reassignedIn` | 1 | identity |  |
 | `bindingPlace` | 1 | nodes | a declaration's kind and position |
 | `returnedPlace` | 1 | path |  |
 | `readRoots` | 1 | nodes | a declaration's position (its key) |
-| `fieldSitesIn` | 1 | nodes | the bodies of accessors declared in other files |
+| `fieldSitesIn` | 2 | nodes | the bodies of accessors declared in other files |
 | `runByHidden` | 1 | path |  |
 | `callWrites` | 2 | path |  |
 | `boundOf` | 2 | mixed | a const's initializer; and whether the bound function is a library's (path) |
 | `libraryFunction` | 1 | path |  |
 | `invokedBy` | 1 | path |  |
-| `heldClass` | 1 | nodes | a const's initializer (the class it holds) |
-| `classesOf` | 1 | nodes | a class declaration's members |
+| `heldClass` | 2 | nodes | a const's initializer (the class it holds) |
+| `classesOf` | 2 | nodes | a class declaration's members |
 | `writeTarget` | 1 | own |  |
 | `copyOf` | 1 | path |  |
 | `bindingDiffers` | 1 | own |  |
@@ -484,7 +486,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `liveAt` | 1 | host |  |
 | `signalSites` | 1 | own |  |
 | `liveReadersOf` | 1 | identity |  |
-| `fromSignals` | 1 | nodes | the parents of a symbol's declarations |
+| `fromSignals` | 2 | nodes | the parents of a symbol's declarations |
 | `foreignComputed` | 1 | nodes | an imported const's initializer (`computed()`) |
 | `liveHandoff` | 2 | path | the file of the function a call runs |
 | `aliasHandoff` | 1 | identity |  |
@@ -506,12 +508,13 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `madeHere` | 1 | own |  |
 | `signalHeld` | 1 | own |  |
 | `isMockValue` | 2 | own |  |
-| `isMock` | 1 | path |  |
+| `isMock` | 1 | nodes | the path of `mock`'s declarations, and through `declaredInModule` whether one sits inside `declare module '@tactiql/runtime/testing'` |
+| `declaredInModule` | 1 | nodes | the ancestors of a declaration handed to it, up to a `declare module '…'` and its name. A project file declaring an ambient module or augmenting one is a global file, which every module depends on |
 | `memberOf` | 1 | path |  |
 | `resolveUncached` | 3 | mixed | the declaration of a name (a live query's, in any file); whether a collection is a library's (path); this module's own copies |
 | `keysOfType` | 1 | own |  |
 | `keysPassed` | 1 | own |  |
-| `impossibleCause` | 3 | nodes | a declaration's name and a callee's body (a message only) |
+| `impossibleCause` | 4 | nodes | a declaration's name and a callee's body (a message only) |
 | `castBack` | 1 | nodes | a declaration's type annotation |
 | `originNodeOf` | 2 | mixed | whether a receiver is a library's (path); this module's own declarations |
 | `prototypeMethodWhy` | 1 | nodes | a class declaration's methods (a message only) |
@@ -521,21 +524,21 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `checkPages` | 1 | identity |  |
 | `foreignDataIn` | 1 | identity |  |
 | `readsFromRoot` | 1 | identity |  |
-| `resolveCall` | 2 | nodes | the body of the function a call runs, and a declaration's kind |
+| `resolveCall` | 3 | nodes | the body of the function a call runs, and a declaration's kind |
 | `listOfObjects` | 1 | path |  |
 | `indexHolds` | 1 | path |  |
 | `madeFunction` | 1 | own |  |
 | `dispatchedMethods` | 1 | identity |  |
-| `calledFunctions` | 5 | nodes | a const's initializer and a function's body |
+| `calledFunctions` | 6 | nodes | a const's initializer and a function's body |
 | `isDirectCall` | 1 | nodes | a declaration's parents |
 | `isCallResult` | 1 | own |  |
-| `calleesOf` | 1 | nodes | the body of the function a call runs |
-| `isSignalMember` | 1 | nodes | the class around a member's declaration |
-| `calleeTarget` | 1 | nodes | a const's initializer |
+| `calleesOf` | 2 | nodes | the body of the function a call runs |
+| `isSignalMember` | 2 | nodes | the class around a member's declaration |
+| `calleeTarget` | 2 | nodes | a const's initializer |
 | `holderOfHookCall` | 2 | nodes | (grouping only, `groupKept`) whether the hook a call runs is declared with code, and whether an imported hook is a store: a module-level `const use… = call(...)` |
 | `holderOfIdentifier` | 1 | nodes | (grouping only) an imported name's declaration: a store, or a binding of a state hook's call |
 | `isClassComponent` | 1 | path |  |
-| `libraryCallbackOf` | 1 | nodes | (grouping only) whether the function a call runs is the project's, with a body |
+| `libraryCallbackOf` | 2 | nodes | (grouping only) whether the function a call runs is the project's, with a body |
 | `libraryCallbackReading` | 2 | own |  |
 | `sliceOf` | 1 | identity |  |
 | `accumulates` | 1 | identity |  |
@@ -544,16 +547,16 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `declaredAfter` | 1 | own |  |
 | `unknownLeaf` | 1 | nodes | an imported const's initializer (a literal) |
 | `reassignedBinding` | 1 | own |  |
-| `fillsOf` | 1 | nodes | the body of a helper a call runs |
+| `fillsOf` | 2 | nodes | the body of a helper a call runs |
 | `isContainer` | 1 | path |  |
 | `actionsOfUncached` | 1 | nodes | a declaration's kind and initializer |
 | `unbound` | 2 | nodes | the kind of a method's declaration |
 | `isUseAction` | 1 | path |  |
 | `functionFromExpression` | 1 | nodes | a declaration, followed to a function's code |
-| `transparentlyWrapped` | 2 | nodes | what a wrapper function returns |
+| `transparentlyWrapped` | 3 | nodes | what a wrapper function returns |
 | `wrapperOf` | 1 | nodes | a const's initializer (a wrapper call) |
 | `isExternalCall` | 1 | path |  |
-| `calleeFunction` | 3 | nodes | the gateway: the function a call runs, through a const's initializer and a wrapper's returned expression |
+| `calleeFunction` | 4 | nodes | the gateway: the function a call runs, through a const's initializer and a wrapper's returned expression |
 | `propertyValues` | 2 | nodes | what an imported const holds (through `heldValues`) |
 | `isNamespaceImport` | 1 | own |  |
 | `elementValues` | 1 | own |  |
@@ -583,11 +586,11 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `mayBeProjectFunction` | 1 | path |  |
 | `valueCallees` | 3 | nodes | the kind of a callee's declaration, and the function a call runs |
 | `typeOnlyCallee` | 2 | nodes | the kind of a callee's declaration |
-| `spreadCallees` | 4 | nodes | a run's declaration (`isActionRun`), and the function a call runs |
+| `spreadCallees` | 5 | nodes | a run's declaration (`isActionRun`), and the function a call runs |
 | `changedHolder` | 1 | host |  |
 | `spreadTagged` | 4 | nodes | a wrapper const's initializer and the functions it runs |
 | `memberImplementations` | 1 | nodes | the class or interface around a member's declarations |
-| `classMethodCall` | 1 | nodes | the class around a member's declarations |
+| `classMethodCall` | 2 | nodes | the class around a member's declarations |
 | `builtinMemberWrites` | 1 | own |  |
 | `staysLocal` | 2 | own |  |
 | `writtenMembers` | 1 | nodes | a const's initializer |
@@ -611,7 +614,8 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `contextFeeds` | 2 | nodes | a const's initializer (a hook call) |
 | `spreadPassThrough` | 1 | own |  |
 | `expectedAt` | 1 | nodes | a signature's declaration and the type syntax around it |
-| `unseen` | 1 | nodes | a run's declaration (`isActionRun`) |
+| `unseen` | 2 | nodes | a run's declaration (`isActionRun`); through `builtPackage`, a `.d.ts` callee's parameter type syntax (a message only) |
+| `builtPackage` | 1 | nodes | the parameter type syntax of a callee declared in a `.d.ts` (a message only). A workspace package's `dist/` resolves to a project file, in the import closure |
 | `actionGiven` | 3 | nodes | a bound method's parameters |
 | `refHolding` | 1 | nodes | a const's initializer (`useRef`) |
 | `blindCallee` | 1 | nodes | the parameter type syntax of a callee's declaration |
@@ -637,7 +641,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `isTakenMethod` | 1 | identity |  |
 | `handedOut` | 1 | nodes | a const's initializer (`api.live(...)`), in whichever file it is |
 | `listLocal` | 1 | own |  |
-| `libraryHook` | 1 | own |  |
+| `libraryHook` | 2 | own |  |
 | `throughLiveField` | 1 | nodes | a class field's initializer |
 | `copiedData` | 1 | nodes | the pattern and initializer around a rest binding |
 | `checkWholeReads` | 1 | nodes | whether a const's initializer is an object literal |
