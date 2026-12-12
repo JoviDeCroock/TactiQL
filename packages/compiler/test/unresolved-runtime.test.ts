@@ -68,8 +68,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose run
       const config = resolveConfig({ root, schema: 'schema.graphql', backend });
       const compiler = await Compiler.create(config);
       compilers.push(compiler);
-      compiler.writeSchemaModule();
-      compiler.update({ created: [config.output] });
       const result = compiler.check();
       results.set(kind, { diagnostics: result.diagnostics, operations: result.operations });
     }
