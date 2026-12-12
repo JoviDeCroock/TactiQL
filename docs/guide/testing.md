@@ -115,6 +115,40 @@ export const fixture = defineFixture({
 });
 ```
 
+A subscription's events come from the fixture's async iterable, so a test sends each when it
+likes. An event that goes into a list
+([`insert`](mutations.md#a-subscriptions-events-in-a-list-insert-and-remove)) shows there,
+with what the list's rows read, and `requestLog` shows nothing asked for it:
+
+```tsx fragment
+// test/Replies.test.tsx
+const added: object[] = [];
+let wake = () => {};
+const fixture = defineFixture({
+  query: { thread: ({ id }) => ({ id, title: 'Launch', replies: [{ id: 'r1', body: 'first', author: { id: 'u2', name: 'Ada' } }] }) },
+  subscription: {
+    // One event per push: the stream waits between them.
+    replyAdded: async function* () {
+      for (;;) {
+        while (added.length) yield added.shift()!;
+        await new Promise<void>((resolve) => (wake = resolve));
+      }
+    },
+  },
+});
+
+it('shows each reply as it is added, and asks nothing', async () => {
+  const client = mockClient(fixture);
+  const log = requestLog(client);
+  render(<Provider value={client}><ThreadPage id="th1" /></Provider>);
+  await screen.findByText('first (Ada)');
+  added.push({ id: 'r9', body: 'live', author: { id: 'u3', name: 'Bo' } });
+  wake();
+  await screen.findByText('live (Bo)');
+  expect(log.sent.filter((line) => line.startsWith('query'))).toHaveLength(1);
+});
+```
+
 A server component that awaits `getApi().fetch(definition, arg)`, or a server action that
 sends a mutation through it, is tested with `getApi()` handing out `connect(mockClient(...))`.
 With Vitest, mock the module that exports it:
