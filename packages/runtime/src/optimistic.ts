@@ -62,7 +62,7 @@ import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, onScreen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
 import { now, onSuperseded, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
-import { decidable, decide, decideChanged, hasPlaces, heldStale, listOf, membersIn, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
+import { decidable, decide, decideChanged, hasPlaces, heldStale, listOf, membersIn, nullPlace, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -673,7 +673,9 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
         // A root field that takes the key and other arguments (`openTicket(id:, status:)`) can stop
         // matching the object: Graphcache keeps the link, the server may answer null now.
         const verdict = rule.verdicts.get(key);
-        const found = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data, view.places);
+        const found = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data, view.places) ??
+          // A null link or an empty list the cache does not follow (what a feed's loaded pages show together).
+          (data == null ? undefined : nullPlace(rule.result, view.places!, view.stableUnder ? shown.map(([, each]) => each).filter((each) => each != null) : [data]));
         if (found) (words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found, stale.push(key));
       }
       if (!words) continue;
