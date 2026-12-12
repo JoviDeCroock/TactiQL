@@ -696,7 +696,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
 | `anyParameter` | 4 | nodes | the parameters and body of the function a call runs |
 | `anyStands` | 1 | path | whether the object type the data sits under is declared by a package, the language or the generated module, whose members it does not look under |
-| `checkGeneratedImports` | 2 | nodes | whether the module an entry is imported from is the generated module (path); through `unresolvedRuntime`, that module's SourceFile (`generated.resolve()`) and whether the specifiers of its `import type` statements resolve (a message only). The generated module is in M's import closure, so rewriting it compiles M again |
+| `checkGeneratedImports` | 2 | nodes | whether the module an entry is imported from is the generated module (path), and that module's declaration handed to `unresolvedRuntime`. The generated module is in M's import closure, so rewriting it compiles M again |
+| `unresolvedRuntime` | 1 | nodes | the generated module's SourceFile (`generated.resolve()`) and whether the specifiers of its `import type` statements resolve (a message only) |
 | `importEdits` | 1 | path |  |
 | `namespaceImportEdits` | 2 | path |  |
 | `adhocCaptures` | 3 | nodes | the kind of a captured name's declaration, and whether it is a `let` |
