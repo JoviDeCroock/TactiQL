@@ -48,4 +48,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) 
       session.close();
     }
   }, compileLimit(2));
+
+  it("compiles again the parent whose document spreads a module's fragment when a module of that module's file name comes", async () => {
+    const root = join(scratch, `${backend}-names`);
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(join(root, 'src', 'users'), { recursive: true });
+    mkdirSync(join(root, 'src', 'orders'), { recursive: true });
+    for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(app, name), join(root, name));
+    for (const name of FILES.slice(0, 7)) cpSync(join(app, 'src', name), join(root, 'src', name));
+    const list = (field: string) => `import type { Todo } from '../graphql';\n\nexport function List({ todo }: { todo: Todo }) {\n  return <li>{todo.${field}}</li>;\n}\n`;
+    const child = join(root, 'src', 'users', 'List.tsx');
+    const parent = join(root, 'src', 'Page.tsx');
+    writeFileSync(child, list('text'));
+    writeFileSync(parent, `import { startQuery } from './graphql';\nimport { List } from './users/List';\n\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo ? <List todo={todo} /> : null;\n}\n`);
+    const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
+    await session.start(root, { serve: true, production: false });
+    try {
+      const fragments = () => session.transform(parent, readFileSync(parent, 'utf8'))!.code.match(/fragment \w+/g);
+      for (const file of session.compiler!.sourceFiles()) session.transform(file, readFileSync(file, 'utf8'));
+      expect(fragments()).toEqual(['fragment List_todo']);
+
+      // orders/List.tsx comes, as deep: users/List.tsx is users_List now, and the parent's document says so.
+      const other = join(root, 'src', 'orders', 'List.tsx');
+      writeFileSync(other, list('done'));
+      // The parent's document names the fragment; the child's own code does not, and is the same.
+      expect(session.changed([{ file: other, event: 'create' }])).toContain(parent);
+      expect(fragments()).toEqual(['fragment users_List_todo']);
+    } finally {
+      session.close();
+    }
+  }, compileLimit(2));
 });
