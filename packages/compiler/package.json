@@ -38,5 +38,9 @@
     "graphql": "^17.1.0",
     "magic-string": "^1.4.5",
     "tsrs": "^7.1.0-rc.1"
+  },
+  "devDependencies": {
+    "@types/lodash": "4.17.28",
+    "@types/lodash-es": "4.17.12"
   }
 }

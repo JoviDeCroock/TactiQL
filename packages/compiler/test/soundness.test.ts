@@ -3095,6 +3095,46 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('unresolvedGenerated.ts').diagnostics[0]!.message).toContain('Import it from the generated schema module, "../graphql" from here');
   });
 
+  it('selects what lodash names of schema data on its published types, by the shape of its declarations, and a record of it is not data (Vendure trial, Dec 12)', () => {
+    // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
+    // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,
+    // `iteratee('text')` was taken to read nothing, and `Object.keys(keyBy(xs, 'text'))` and the entries of a `groupBy` were
+    // NOGQL1351 (a record whose values are the data was taken for the data).
+    const fields = (file: string, prefix: string) => {
+      const docs = documents(file);
+      return Object.fromEntries(exported(file).map((name) => [name, [...new Set(docs[`${prefix}_${name}Query`]!
+        .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+|fragment \w+ on \w+|\.\.\.\s*\w+/g, '').match(/\b[a-z]\w*\b/g))]
+        .filter((field) => field !== 'id' && field !== 'on').sort()]));
+    };
+    expect(errors('lodashForms.ts')).toEqual([]);
+    expect(fields('lodashForms.ts', 'lodashForms')).toEqual({
+      SortBy: ['text'], OrderBy: ['done'], UniqBy: ['text'], MapKey: ['text'], GetPath: ['author', 'name'], PickStringified: ['done'],
+      SumBy: ['done'], MaxBy: ['text'], FilterShape: ['done'], FindPair: ['text'], KeyByKeys: ['text'], Predicates: ['done', 'text'],
+      ByKey: ['done', 'text'], Paths: ['author', 'done', 'name', 'tags', 'text'], Wrapped: ['text'], Chained: ['done'], GroupedEntries: ['done', 'text'],
+    });
+    expect(errors('lodashEsForms.tsx')).toEqual([]);
+    expect(fields('lodashEsForms.tsx', 'lodashEsForms')).toEqual({
+      SortBy: ['text'], OrderBy: ['done'], KeyByKeys: ['text'], Grouped: ['author', 'name', 'text'], Counted: ['done'], Parted: ['done', 'text'],
+      KeyedValues: ['tags', 'text'], ObjectGroupBy: ['done', 'text'], MapGroupBy: ['done', 'text'], Reduced: ['done', 'text'],
+    });
+    // A key not known until run time (NOGQL1013), an iteratee another call makes (NOGQL1055), a parameter that admits any
+    // key (NOGQL1352), and what `omit` leaves, or a `pick` of data that may be null (typed as an omit's result), handed to
+    // JSON.stringify (NOGQL1351).
+    expect(errors('lodashFormsErrors.ts')).toEqual(['6:51 NOGQL1013', '11:51 NOGQL1055', '15:48 NOGQL1055', '19:51 NOGQL1055', '24:18 NOGQL1352',
+      '28:20 NOGQL1352', '32:24 NOGQL1352', '38:25 NOGQL1351', '42:25 NOGQL1351']);
+    expect(exported('lodashFormsErrors.ts')).toHaveLength(9);
+  });
+
+  it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {
+    // Was (stack/twentyfive37): RangeError, `calleeBodies` and `functionsOf` asking each other about `given(1)` without end.
+    expect(errors('selfCallingVariable.ts')).toEqual([]);
+    const docs = documents('selfCallingVariable.ts');
+    expect(docs.selfCallingVariable_PickedQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(docs.selfCallingVariable_HandedOnlyQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(docs.selfCallingVariable_TwiceQuery).toMatch(/\btext\b/);
+    expect(docs.selfCallingVariable_EachShapeQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+  });
+
   it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
     // Was (9787e5e3, on TanStack Table and lodash in an app on GitHub's schema): an `accessorFn` in a const or written in
     // the call, and `map(todos, 'author.name')`, selected nothing and said nothing; columns made in `useMemo` or by a
