@@ -61,7 +61,7 @@ import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
 
 import { because, currentReason, listen, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
-import { now, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
+import { now, onSuperseded, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
 import { decidable, decide, decideChanged, hasPlaces, listOf, membersIn, type Changed, type FeedOf, type Places, type Result, type Verdict } from './refetch-rule.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -742,6 +742,8 @@ function mark(store: Store, operation: Operation): Operation {
     const before = operation.context.nogqlSent as Sent | undefined;
     const sent: Sent = { at: -1, fetch: before ? before.fetch : operation.context.fetch };
     context.nogqlSent = sent;
+    // The request's stamp: which request of `pending` an answer delivered with it is (see `answeredBy`).
+    if (context.nogqlStamp) stampOfSent.set(sent, context.nogqlStamp as Stamp);
     const key = operation.key;
     context.fetch = ((...args: Parameters<typeof globalThis.fetch>) => {
       sent.at = store.tick;
@@ -761,6 +763,9 @@ function mark(store: Store, operation: Operation): Operation {
   }
   return makeOperation(operation.kind, operation, context);
 }
+
+/** The stamp of the operation each request went to the network with (see `mark`). */
+const stampOfSent = new WeakMap<Sent, Stamp>();
 
 /**
  * The response, with `done` called once its body was read to the end, or the request failed
@@ -2118,8 +2123,20 @@ function activate(store: Store): void {
       talkback?.(0);
     }
   });
+  // An answer `afterCacheExchange()` drops (an answer to a later request of its key passed
+  // already) shows nowhere: its request is not on its way any more, and what it held is reviewed.
+  const unheard = onSuperseded(client, (operation) => {
+    const stamp = operation.context.nogqlStamp as Stamp | undefined;
+    const sent = operation.context.nogqlSent as Sent | undefined;
+    if (sent) unwire(store, operation.key, sent);
+    if (stamp?.run !== run || !store.keys.get(operation.key)?.pending.delete(stamp.at)) return;
+    queueMicrotask(() => {
+      for (const view of store.views) for (const [key, data] of view.shown()) if (key === operation.key) review(store, key, data);
+    });
+  });
   store.stop = () => {
     store.stamping = undefined;
+    unheard();
     if (!ended) {
       ended = true;
       talkback?.(1);
@@ -2203,9 +2220,24 @@ export function received(client: Client, key: number, result: Received): void {
     // Graphcache hands out an answer with the latest operation it saw for the key: when that
     // one's request is still on its way, the answer is another request's, the oldest one.
     const sent = result.operation?.context.nogqlSent as Sent | undefined;
-    at = sent && sent.at >= 0 && !sent.settled ? oldestBut(state, stamp.at) : requestOf(state, stamp.at);
+    const delivered = answeredBy(store, state, result);
+    // Else: the answer `answered` counted when it reached the cache, now shown; or another one,
+    // which is not the answer of a request whose answer reached the cache already.
+    const known = typeof result.data === 'object' && result.data !== null ? answeredWith.get(result.data) : undefined;
+    at = delivered.length
+      ? delivered[0]!
+      : known !== undefined && state.pending.has(known)
+      ? known
+      : sent && sent.at >= 0 && !sent.settled
+      ? oldestBut(state, stamp.at, state.inCache)
+      : requestOf(state, stamp.at, state.inCache);
     state.pending.delete(at);
     seen(state, at);
+    // The others whose response had come when the client delivered it were answered before it.
+    for (const other of delivered) {
+      state.pending.delete(other);
+      seen(state, other);
+    }
     // Older answers that reached the cache without the view (see `answered`) are not on
     // their way any more: the view shows a newer one, which replaced them in the cache.
     for (const answer of [...state.inCache]) {
@@ -2248,7 +2280,32 @@ export function answered(client: Client, key: number, result: Received): void {
   if ((result.operation?.context.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit') return;
   const stamp = result.operation?.context.nogqlStamp as Stamp | undefined;
   const state = keyState(store, key);
-  state.inCache.push(stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at) : -1);
+  const delivered = answeredBy(store, state, result);
+  const at = delivered.length ? delivered[0]! : stamp?.run === store.run && stamp.at >= 0 ? requestOf(state, stamp.at, state.inCache) : -1;
+  state.inCache.push(...(delivered.length ? delivered : [at]).filter((one) => one < 0 || !state.inCache.includes(one)));
+  if (at >= 0 && typeof result.data === 'object' && result.data !== null) answeredWith.set(result.data, at);
+}
+
+/** The request `answered` counted an answer for, by the answer's data: the view gets that data when it shows it. */
+const answeredWith = new WeakMap<object, number>();
+
+/**
+ * The requests of `pending` whose response had come when the client delivered the result
+ * (see `instrument`), oldest first: the result is the answer of the oldest, and the others
+ * were answered before it. One answer counts for one request: two answers a normalized
+ * cache (Graphcache) hands out under the same operation, each the response of another
+ * request, count for those two. Empty when the client did not deliver it (or before the
+ * first patch, when requests are not followed to the network): the operation's stamp says.
+ */
+function answeredBy(store: Store, state: KeyState, result: Received): number[] {
+  const sents = result.operation && store.delivered.get(result as OperationResult);
+  if (!sents?.length) return [];
+  const ats: number[] = [];
+  for (const sent of sents) {
+    const stamp = stampOfSent.get(sent);
+    if (stamp?.run === store.run && state.pending.has(stamp.at)) ats.push(stamp.at);
+  }
+  return ats.sort((a, b) => a - b);
 }
 
 /**
@@ -2313,18 +2370,29 @@ function fresh(store: Store, key: number, result: Received): void {
  * operation its result carries. A normalized cache (Graphcache) gives the answer the
  * latest operation it saw for the key, which may be one it meant to answer from its own
  * data and never sent: the answer is then counted for the oldest request on its way,
- * the one least likely to let an overlay go.
+ * the one least likely to let an overlay go. One answer counts for one request: not for
+ * one whose answer was counted already (`answered`, the cache has it), while another
+ * request is on its way.
  */
-function requestOf(state: KeyState, at: number): number {
+function requestOf(state: KeyState, at: number, counted: readonly number[] = []): number {
+  if (state.pending.has(at) && !counted.includes(at)) return at;
+  let oldest: number | undefined;
+  for (const pending of state.pending) if (pending < at && !counted.includes(pending) && (oldest === undefined || pending < oldest)) oldest = pending;
+  if (oldest !== undefined) return oldest;
   if (state.pending.has(at)) return at;
-  let oldest = at;
+  oldest = at;
   for (const pending of state.pending) if (pending < oldest) oldest = pending;
   return oldest;
 }
 
-/** The oldest request on its way for the key other than `at`, or -1 (from before) when there is none. */
-function oldestBut(state: KeyState, at: number): number {
+/**
+ * The oldest request on its way for the key other than `at`, or -1 (from before) when there
+ * is none; one whose answer was counted already only when no other is on its way.
+ */
+function oldestBut(state: KeyState, at: number, counted: readonly number[] = []): number {
   let oldest = -1;
+  for (const pending of state.pending) if (pending !== at && !counted.includes(pending) && (oldest < 0 || pending < oldest)) oldest = pending;
+  if (oldest >= 0) return oldest;
   for (const pending of state.pending) if (pending !== at && (oldest < 0 || pending < oldest)) oldest = pending;
   return oldest;
 }
