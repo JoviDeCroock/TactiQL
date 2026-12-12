@@ -1786,17 +1786,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
       export async function twice(text: string) {
         const mutation = startMutation();
-        return mutation($nogql_nested_twice_addTodoMutation, "addTodo", { text: (await mutation($nogql_nested_twice_addTodoMutation2, "addTodo", { text: text })).text });
+        return mutation($nogql_executors_nested_twice_addTodoMutation, "addTodo", { text: (await mutation($nogql_executors_nested_twice_addTodoMutation2, "addTodo", { text: text })).text });
       }
 
       export function fromQuery() {
         const mutation = startMutation();
-        return mutation($nogql_nested_fromQuery_addTodoMutation, "addTodo", { text: startQuery($nogql_nested_fromQueryQuery).todos_e398fa63[0]?.text ?? '' });
+        return mutation($nogql_executors_nested_fromQuery_addTodoMutation, "addTodo", { text: startQuery($nogql_executors_nested_fromQueryQuery).todos_e398fa63[0]?.text ?? '' });
       }
 
       export function Feed() {
         const subscription = startSubscription();
-        return subscription($nogql_nested_Feed_todoAddedSubscription, "todoAdded", { id: startQuery($nogql_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
+        return subscription($nogql_executors_nested_Feed_todoAddedSubscription, "todoAdded", { id: startQuery($nogql_executors_nested_FeedQuery).viewer?.id }, (_: string | undefined, todo) => todo.comments_f42f3e5c[0]?.body);
       }
       "
     `);
@@ -1830,9 +1830,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const { code } = compiler.transform(file('transforms/shapes.ts'))!;
     const lines = code!.split('\n');
     expect(lines[0]).toBe('/** @jsxImportSource preact */');
-    expect(lines[1]).toMatch(/^const \$nogql_shapes_todoCountQuery = .*; import \{ startQuery \} from '..\/graphql';$/);
-    expect(lines[3]).toMatch(/^export const todoCount = \(\) => \(startQuery\(\$nogql_shapes_todoCountQuery\)\.todos_[0-9a-f]+\)\.length;$/);
-    expect(lines[5]).toMatch(/^export const avatar = \(\) => startQuery\(\$nogql_shapes_avatarQuery\)\.viewer\?\.\["avatar_[0-9a-f]+"\];$/);
+    expect(lines[1]).toMatch(/^const \$nogql_transforms_shapes_todoCountQuery = .*; import \{ startQuery \} from '..\/graphql';$/);
+    expect(lines[3]).toMatch(/^export const todoCount = \(\) => \(startQuery\(\$nogql_transforms_shapes_todoCountQuery\)\.todos_[0-9a-f]+\)\.length;$/);
+    expect(lines[5]).toMatch(/^export const avatar = \(\) => startQuery\(\$nogql_transforms_shapes_avatarQuery\)\.viewer\?\.\["avatar_[0-9a-f]+"\];$/);
   });
 
   it('reports a field call nested in arguments instead of failing to rewrite', () => {
@@ -1919,22 +1919,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(code).toContain('{ id: (p.user ? p.user.id : undefined) ?? undefined, user: !!(p.user) }');
   });
 
-  it('reports colliding fragment names and response keys, unknown keys and guards it cannot hoist', () => {
-    const { diagnostics } = compiler.transform(file('reviewErrors.tsx'))!;
+  it('reports colliding response keys, unknown keys and guards it cannot hoist, and tells two Row modules apart by their directories', () => {
+    const { diagnostics, operations } = compiler.transform(file('reviewErrors.tsx'))!;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
       '13:45 NOGQL1014',
       '19:10 NOGQL1013',
       '25:45 NOGQL1015',
-      '8:28 NOGQL2001',
     ]);
-    const [collision, key, guard, name] = diagnostics.map((diagnostic) => diagnostic.message);
+    const [collision, key, guard] = diagnostics.map((diagnostic) => diagnostic.message);
     expect(collision).toContain('todos(limit: 67493) and todos(limit: 48275) get the same response key "todos_02babecf"');
     expect(key).toContain('the key "props.key as any" is not a string literal');
     expect(guard).toContain('"p.opts.limit" is only safe to evaluate when "ready && p.opts" holds');
-    expect(name).toContain('Two different fragments are named "Row_t"');
-    // Its files, named from the project's root like the rest of the messages.
-    expect(name).toMatch(/\((src\/)?[\w/]+\.tsx? and (src\/)?[\w/]+\.tsx?\)/);
-    expect(name).not.toContain(root);
+    // a/Row.ts and b/Row.ts used to both make Row_t (NOGQL2001); their directories now name them.
+    const both = operations.find((operation) => operation.name === 'reviewErrors_BothRowsQuery')!;
+    expect(both.fragments.map((fragment) => fragment.name).sort()).toEqual(['a_Row_t', 'b_Row_t']);
   });
 
   it('names the two files of operations that share a name from the root, when the manifest is asked with one', () => {
@@ -2185,15 +2183,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('adds what a callback reads to the data the component it is passed to calls it with', () => {
     expect(documents('callbacks/List.tsx')).toMatchInlineSnapshot(`
-      "query ListQuery {
+      "query callbacks_ListQuery {
         todos_40b2a072: todos(limit: 10) {
           __typename
           id
-          ...Row_todo
+          ...callbacks_Row_todo
         }
       }
 
-      fragment Row_todo on Todo {
+      fragment callbacks_Row_todo on Todo {
         __typename
         done
         id
@@ -2203,7 +2201,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     `);
     const [list] = compiler.transform(file('callbacks/List.tsx'))!.operations;
     // Merged into the selection, not spread: the callback's fragment is bookkeeping.
-    expect(list!.fragments).toContainEqual({ name: 'List_onSelect_t', file: file('callbacks/List.tsx'), merged: true, into: ['Row_todo'] });
+    expect(list!.fragments).toContainEqual({ name: 'callbacks_List_onSelect_t', file: file('callbacks/List.tsx'), merged: true, into: ['callbacks_Row_todo'] });
     expect(list!.dependencies).toEqual([file('callbacks/Row.tsx')]);
   });
 
@@ -2350,7 +2348,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('binds callbacks through library wrappers, and leaves structurally typed and generic callbacks as they were', () => {
     expect(documents('callbacks/wrapped.tsx')).toMatchInlineSnapshot(`
-      "query wrapped_WrappedQuery {
+      "query callbacks_wrapped_WrappedQuery {
         todos_bdede9dc: todos(limit: 7) {
           __typename
           author {
@@ -2358,18 +2356,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
             name
           }
           id
-          ...wrapped_MemoRow_todo
-          ...wrapped_PickRow_todo
+          ...callbacks_wrapped_MemoRow_todo
+          ...callbacks_wrapped_PickRow_todo
         }
       }
 
-      fragment wrapped_MemoRow_todo on Todo {
+      fragment callbacks_wrapped_MemoRow_todo on Todo {
         __typename
         id
         text
       }
 
-      fragment wrapped_PickRow_todo on Todo {
+      fragment callbacks_wrapped_PickRow_todo on Todo {
         __typename
         done
         id
@@ -2567,7 +2565,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       // What the new caller reads is merged into the hook's selection.
       const viewer = hook.operations.find((operation) => operation.name === 'useTodos_useViewerQuery')!;
       expect(viewer.document).toContain('viewer {\n    __typename\n    id\n    name\n  }');
-      expect(viewer.fragments.map((fragment) => fragment.name)).toContain('later_Later_useViewer');
+      expect(viewer.fragments.map((fragment) => fragment.name)).toContain('hooks_later_Later_useViewer');
     } finally {
       compiler.update({ overlay: { [later]: original } });
     }
@@ -2584,7 +2582,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         overlay: { [later]: "import { useViewer } from './useTodos';\nexport function Later() {\n  return useViewer()?.id;\n}\n" },
       });
       const after = viewerOf();
-      expect(after.fragments.map((fragment) => fragment.name)).toContain('later_Later_useViewer');
+      expect(after.fragments.map((fragment) => fragment.name)).toContain('hooks_later_Later_useViewer');
       expect(after.document).toBe(before.document);
       expect(after.persistedDocument).toBe(before.persistedDocument);
       expect(after.id).toBe(before.id);
@@ -2609,7 +2607,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           const { operations, diagnostics } = instance.transform(hook)!;
           expect(diagnostics).toEqual([]);
           const [after] = operations;
-          expect(after!.fragments.map((fragment) => fragment.name)).toContain('later_Later_useFragmentTodo');
+          expect(after!.fragments.map((fragment) => fragment.name)).toContain('hooks_later_Later_useFragmentTodo');
           const same = after!.document === before!.document && after!.persistedDocument === before!.persistedDocument && after!.id === before!.id;
           expect([read, same]).toEqual([read, covered.includes(read)]);
         }
@@ -2671,7 +2669,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // The owner computes them with its own names for what they read, importing those.
     expect(result.code).toContain('import { locale as $nogql_locale, sizes as $nogql_sizes, LocaleContext as $nogql_LocaleContext } from "./session";');
     expect(result.code).toContain(
-      'startQuery($nogql_ListQuery, { locale: $nogql_locale.value, avatar: $nogql_sizes.avatar, ' +
+      'startQuery($nogql_ambient_ListQuery, { locale: $nogql_locale.value, avatar: $nogql_sizes.avatar, ' +
         'first: (useContext($nogql_LocaleContext)).locale === \'en\' ? 2 : 3, detailed: !!((useContext($nogql_LocaleContext)).detailed) })',
     );
     // In its own module, a binding needs no export and no import.
@@ -2682,7 +2680,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     // The native document uses the operation's variables in the fragments, not arguments.
     const nativeList = native.transform(file('ambient/List.tsx'))!;
     expect(nativeList.diagnostics).toEqual([]);
-    expect(nativeList.operations[0]!.persistedDocument).toContain('query ListQuery($locale: String, $avatar: Int!, $first: Int, $detailed: Boolean!)');
+    expect(nativeList.operations[0]!.persistedDocument).toContain('query ambient_ListQuery($locale: String, $avatar: Int!, $first: Int, $detailed: Boolean!)');
     // A hook's caller: merged into the hook's query, computed where it starts.
     const hooks = compiler.transform(file('ambient/hooks.tsx'))!;
     const useTodos = hooks.operations.find((operation) => operation.name === 'hooks_useTodosQuery')!;
@@ -2870,7 +2868,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const result = compiler.transform(file('ambient/guards/guards.tsx'))!;
     expect(result.diagnostics).toEqual([]);
     const operation = (name: string) => result.operations.find((each) => each.name === name)!;
-    const app = operation('guards_AppQuery');
+    const app = operation('ambient_guards_AppQuery');
     expect(app.variables.map((variable) => `$${variable.name} = ${variable.expr}`)).toEqual([
       '$detailed = !!(CFG.detailed)', '$on = !!(CFG.deep.on)', '$show = !!(show.value)', '$shown = !!(useContext(Detailed))', '$detailed_2 = !!(detailed)', '$on_2 = !!(on)',
     ]);
@@ -2878,14 +2876,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(app.document).toContain('comments_cfae54d3: comments(first: 1) @include(if: $detailed)');
     expect(app.document).toMatch(/author @include\(if: \$on_2\) \{\n\s+__typename\n\s+id/);
     // A hook's caller, a context's reader, a definition's reader.
-    for (const name of ['guards_useTodoQuery', 'guards_ProviderQuery', 'guards_thirdQuery']) {
-      expect([name, operation(name).document.match(/@include\(if: \$\w+\)/g)?.length]).toEqual([name, name === 'guards_thirdQuery' ? 2 : 3]);
+    for (const name of ['ambient_guards_useTodoQuery', 'ambient_guards_ProviderQuery', 'ambient_guards_thirdQuery']) {
+      expect([name, operation(name).document.match(/@include\(if: \$\w+\)/g)?.length]).toEqual([name, name === 'ambient_guards_thirdQuery' ? 2 : 3]);
     }
     // `nogql why` names each guard where the hook's caller tests it, though its fields are merged into the hook's query.
     const lines = readFileSync(file('ambient/guards/guards.tsx'), 'utf8').split('\n');
     const conditions = (read: string) => {
       const result = why(compiler, file('ambient/guards/guards.tsx'), 55, lines[54]!.indexOf(read) + read.length)!;
-      return result.operations.find((inclusion) => inclusion.operation.name === 'guards_useTodoQuery')!.conditions
+      return result.operations.find((inclusion) => inclusion.operation.name === 'ambient_guards_useTodoQuery')!.conditions
         .map((alternative) => alternative.map(({ variable, sources }) => [variable, sources.map((source) => `${source.line}:${source.column} ${source.text}`)]));
     };
     expect(conditions('todo?.text')).toEqual([[['detailed', ['55:14 CFG.detailed']]]]);
@@ -2905,7 +2903,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!;
     expect(message(43).message).toContain('"currency.peek()" is computed where each query including Helped starts, before Helped renders, but `bump()` at line 43 (it runs `currency.value = \'JPY\'`');
     expect(message(43).related?.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual(['44:34 the read of "currency.peek()" it makes stale']);
-    expect(message(78).message).toContain('"CFG.size" is computed where writes_PathWriteQuery starts its query');
+    expect(message(78).message).toContain('"CFG.size" is computed where ambient_writes_PathWriteQuery starts its query');
     expect(message(78).related?.map((related) => `${related.file.split('/src/')[1]}:${related.line}:${related.column} ${related.message}`))
       .toEqual(['ambient/writes/writes.tsx:24:34 the read of "CFG.size" it makes stale']);
     // Writes in event handlers and effects, or after the read, run after what the query sent.
@@ -3265,7 +3263,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     const result = compiler.transform(file('hoc/wrapped.tsx'))!;
     expect(result.diagnostics).toEqual([]);
     const document = result.operations[0]!.document;
-    for (const fragment of ['wrapped_Item_todo', 'wrapped_Done_todo', 'wrapped_Forwarded_todo']) expect(document).toContain(`...${fragment}`);
+    for (const fragment of ['hoc_wrapped_Item_todo', 'hoc_wrapped_Done_todo', 'hoc_wrapped_Forwarded_todo']) expect(document).toContain(`...${fragment}`);
     // A wrapper that renders it with other props says what it is.
     const [diagnostic, ...rest] = compiler.transform(file('hoc/wrappedErrors.tsx'))!.diagnostics;
     expect(rest).toEqual([]);
@@ -3304,14 +3302,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('follows callbacks held in the items of a list passed as a prop (column definitions)', () => {
     expect(documents('flows/columns.tsx')).toMatchInlineSnapshot(`
-      "query columns_OrdersQuery {
+      "query flows_columns_OrdersQuery {
         todos {
           __typename
-          ...columns_DataTable_rows
+          ...flows_columns_DataTable_rows
         }
       }
 
-      fragment columns_DataTable_rows on Todo {
+      fragment flows_columns_DataTable_rows on Todo {
         __typename
         author {
           __typename
@@ -3322,14 +3320,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         text
       }
 
-      query columns_InlineQuery {
+      query flows_columns_InlineQuery {
         todos {
           __typename
-          ...columns_DataTable_rows
+          ...flows_columns_DataTable_rows
         }
       }
 
-      fragment columns_DataTable_rows on Todo {
+      fragment flows_columns_DataTable_rows on Todo {
         __typename
         author {
           __typename
@@ -3571,7 +3569,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
   it('compiles refetch() and request policies without selecting anything more', () => {
     expect(documents('pages/callers.tsx')).toMatchInlineSnapshot(`
-      "query callers_RefreshableQuery {
+      "query pages_callers_RefreshableQuery {
         viewer {
           __typename
           name
@@ -3580,7 +3578,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       "
     `);
     expect(body('pages/callers.tsx')).toContain(
-      "startQuery($nogql_callers_RefreshableQuery, undefined, { requestPolicy: 'network-only' })",
+      "startQuery($nogql_pages_callers_RefreshableQuery, undefined, { requestPolicy: 'network-only' })",
     );
     expect(body('pages/useFeed.ts')).toContain("startQuery($nogql_useFeed_useViewerQuery, undefined, { requestPolicy: 'cache-and-network' })");
   });
@@ -3637,7 +3635,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   describe('feeds whose first page comes with their parent', () => {
     it('selects page one in the parent, specialized per spread, and later pages through node(id:)', () => {
       expect(documents('pages/nested.tsx')).toMatchInlineSnapshot(`
-        "query nested_UserTodos_feedPagesQuery($id: ID!, $first: Int!, $after: String) {
+        "query pages_nested_UserTodos_feedPagesQuery($id: ID!, $first: Int!, $after: String) {
           node_ddac779b: node(id: $id) {
             __typename
             ... on User {
@@ -3678,10 +3676,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           text
         }
 
-        query nested_ProfileQuery {
+        query pages_nested_ProfileQuery {
           viewer {
             __typename
-            ...nested_UserTodos_user_15c6be2b
+            ...pages_nested_UserTodos_user_15c6be2b
           }
         }
 
@@ -3700,7 +3698,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           text
         }
 
-        fragment nested_UserTodos_user_15c6be2b on User {
+        fragment pages_nested_UserTodos_user_15c6be2b on User {
           __typename
           id
           todoPages_6ff4bf27: todoPages(after: null, first: 5) {
@@ -3721,12 +3719,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           }
         }
 
-        query nested_AuthorsQuery {
+        query pages_nested_AuthorsQuery {
           todos_63f06fd0: todos(limit: 3) {
             __typename
             author {
               __typename
-              ...nested_UserTodos_user_8976684a
+              ...pages_nested_UserTodos_user_8976684a
             }
           }
         }
@@ -3746,7 +3744,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           text
         }
 
-        fragment nested_UserTodos_user_8976684a on User {
+        fragment pages_nested_UserTodos_user_8976684a on User {
           __typename
           id
           todoPages_6ff4bf27: todoPages(after: null, first: 20) {
@@ -3767,7 +3765,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           }
         }
 
-        query nested_useUserTodosPagesQuery($id: ID!, $after: String) {
+        query pages_nested_useUserTodosPagesQuery($id: ID!, $after: String) {
           node_ddac779b: node(id: $id) {
             __typename
             ... on User {
@@ -3791,7 +3789,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           }
         }
 
-        query nested_RootTodosQuery {
+        query pages_nested_RootTodosQuery {
           todoPages_2e050dfb: todoPages(after: null, first: 10) {
             __typename
             edges {
@@ -3813,7 +3811,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           }
         }
 
-        query nested_RootTodos_feedPagesQuery($after: String) {
+        query pages_nested_RootTodos_feedPagesQuery($after: String) {
           todoPages_2e050dfb: todoPages(after: $after, first: 10) {
             __typename
             edges {
@@ -3831,7 +3829,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           }
         }
 
-        query nested_BoardTodos_feedPagesQuery($name: String!, $after: String) {
+        query pages_nested_BoardTodos_feedPagesQuery($name: String!, $after: String) {
           board_023fdf6d: board(name: $name) {
             __typename
             todoPages_2e050dfb: todoPages(after: $after, first: 10) {
@@ -3851,15 +3849,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           }
         }
 
-        query nested_BoardsQuery {
+        query pages_nested_BoardsQuery {
           boards {
             __typename
             name
-            ...nested_BoardTodos_board
+            ...pages_nested_BoardTodos_board
           }
         }
 
-        fragment nested_BoardTodos_board on Board {
+        fragment pages_nested_BoardTodos_board on Board {
           __typename
           name
           todoPages_2e050dfb: todoPages(after: null, first: 10) {
@@ -3878,14 +3876,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           }
         }
 
-        query nested_MineQuery {
+        query pages_nested_MineQuery {
           viewer {
             __typename
-            ...nested_OpenTodos_user
+            ...pages_nested_OpenTodos_user
           }
         }
 
-        fragment nested_OpenTodos_user on User {
+        fragment pages_nested_OpenTodos_user on User {
           __typename
           todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {
             __typename
@@ -3897,10 +3895,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
               }
             }
           }
-          ...nested_useUserTodos_user
+          ...pages_nested_useUserTodos_user
         }
 
-        fragment nested_useUserTodos_user on User {
+        fragment pages_nested_useUserTodos_user on User {
           __typename
           id
           todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {
@@ -3918,22 +3916,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('passes the source and the page variables to startPages()', () => {
       const calls = body('pages/nested.tsx').split('\n').filter((line) => line.includes('startPages($nogql'));
       expect(calls.join('\n')).toMatchInlineSnapshot(`
-        "  const feed = startPages($nogql_nested_UserTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, first: first, after: $nogql_param }, $nogql_param], user,
-          return startPages($nogql_nested_useUserTodosPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, after: $nogql_param }, $nogql_param], user,
-          const feed = startPages($nogql_nested_RootTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param }, $nogql_param], query,
-          const feed = startPages($nogql_nested_BoardTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ name: board.name, after: $nogql_param }, $nogql_param], board,"
+        "  const feed = startPages($nogql_pages_nested_UserTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, first: first, after: $nogql_param }, $nogql_param], user,
+          return startPages($nogql_pages_nested_useUserTodosPagesQuery, ($nogql_param: string | null = null) => [{ id: user.id, after: $nogql_param }, $nogql_param], user,
+          const feed = startPages($nogql_pages_nested_RootTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ after: $nogql_param }, $nogql_param], query,
+          const feed = startPages($nogql_pages_nested_BoardTodos_feedPagesQuery, ($nogql_param: string | null = null) => [{ name: board.name, after: $nogql_param }, $nogql_param], board,"
       `);
     });
 
     it('tells the runtime how to find the entity in a later page', () => {
       const { code } = compiler.transform(file('pages/nested.tsx'))!;
-      const feeds = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"feed":(\{[^}]*\})/g)].map(([, name, feed]) => `${name} ${feed}`);
+      const feeds = [...code!.matchAll(/"name":"(pages_nested_\w+PagesQuery)".*?"feed":(\{[^}]*\})/g)].map(([, name, feed]) => `${name} ${feed}`);
       expect(feeds).toMatchInlineSnapshot(`
         [
-          "nested_UserTodos_feedPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
-          "nested_useUserTodosPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
-          "nested_RootTodos_feedPagesQuery {"path":[],"keys":[],"type":"Query","via":"root"}",
-          "nested_BoardTodos_feedPagesQuery {"path":["board_023fdf6d"],"keys":[],"type":"Board","via":"refetchFrom"}",
+          "pages_nested_UserTodos_feedPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
+          "pages_nested_useUserTodosPagesQuery {"path":["node_ddac779b"],"keys":["id"],"type":"User","via":"node"}",
+          "pages_nested_RootTodos_feedPagesQuery {"path":[],"keys":[],"type":"Query","via":"root"}",
+          "pages_nested_BoardTodos_feedPagesQuery {"path":["board_023fdf6d"],"keys":[],"type":"Board","via":"refetchFrom"}",
         ]
       `);
     });
@@ -3945,10 +3943,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       };
       expect([...lists('pages/nested.tsx'), ...lists('pages/Feed.tsx')]).toMatchInlineSnapshot(`
         [
-          "nested_UserTodos_feedPagesQuery [["node_ddac779b","todoPages_6ff4bf27","edges"]]",
-          "nested_useUserTodosPagesQuery [["node_ddac779b","todoPages_de729563","edges"]]",
-          "nested_RootTodos_feedPagesQuery [["todoPages_2e050dfb","edges"]]",
-          "nested_BoardTodos_feedPagesQuery [["board_023fdf6d","todoPages_2e050dfb","edges"]]",
+          "pages_nested_UserTodos_feedPagesQuery [["node_ddac779b","todoPages_6ff4bf27","edges"]]",
+          "pages_nested_useUserTodosPagesQuery [["node_ddac779b","todoPages_de729563","edges"]]",
+          "pages_nested_RootTodos_feedPagesQuery [["todoPages_2e050dfb","edges"]]",
+          "pages_nested_BoardTodos_feedPagesQuery [["board_023fdf6d","todoPages_2e050dfb","edges"]]",
           "Feed_feedPagesQuery [["todoPages_4c2f651e","edges"]]",
           "Feed_Offsets_feedPagesQuery [["todos_dcffc55c"]]",
           "Feed_Board_openPagesQuery [["todoPages_09cf8841","edges"]]",
@@ -3974,13 +3972,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
 
     it('tells the runtime the key fields of the objects in the pages, which a feed shows once each', () => {
       const { code } = compiler.transform(file('pages/nested.tsx'))!;
-      const keys = [...code!.matchAll(/"name":"(nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(([, name, keys]) => `${name} ${keys}`);
+      const keys = [...code!.matchAll(/"name":"(pages_nested_\w+PagesQuery)".*?"keys":(\{[^}]*\})/g)].map(([, name, keys]) => `${name} ${keys}`);
       expect(keys).toMatchInlineSnapshot(`
         [
-          "nested_UserTodos_feedPagesQuery {"Comment":["id"],"Todo":["id"],"User":["id"]}",
-          "nested_useUserTodosPagesQuery {"Comment":["id"],"Todo":["id"],"User":["id"]}",
-          "nested_RootTodos_feedPagesQuery {"Todo":["id"]}",
-          "nested_BoardTodos_feedPagesQuery {"Todo":["id"]}",
+          "pages_nested_UserTodos_feedPagesQuery {"Comment":["id"],"Todo":["id"],"User":["id"]}",
+          "pages_nested_useUserTodosPagesQuery {"Comment":["id"],"Todo":["id"],"User":["id"]}",
+          "pages_nested_RootTodos_feedPagesQuery {"Todo":["id"]}",
+          "pages_nested_BoardTodos_feedPagesQuery {"Todo":["id"]}",
         ]
       `);
     });
@@ -3991,24 +3989,24 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         (operation.annotated ?? '').split('\n').filter((line) => line.includes('#')).map((line) => `${operation.name}: ${line.trim()}`));
       expect(notes).toMatchInlineSnapshot(`
         [
-          "nested_UserTodos_feedPagesQuery: node_ddac779b: node(id: $id) {  # how nested_UserTodos_feedPagesQuery finds its entity",
-          "nested_UserTodos_feedPagesQuery: id  # how nested_UserTodos_feedPagesQuery finds its entity",
-          "nested_ProfileQuery: todoPages_6ff4bf27: todoPages(after: null, first: 5) {  # first page of nested_UserTodos_feedPagesQuery",
-          "nested_AuthorsQuery: todoPages_6ff4bf27: todoPages(after: null, first: 20) {  # first page of nested_UserTodos_feedPagesQuery",
-          "nested_useUserTodosPagesQuery: node_ddac779b: node(id: $id) {  # how nested_useUserTodosPagesQuery finds its entity",
-          "nested_useUserTodosPagesQuery: id  # how nested_useUserTodosPagesQuery finds its entity",
-          "nested_RootTodosQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_RootTodos_feedPagesQuery",
-          "nested_BoardsQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of nested_BoardTodos_feedPagesQuery",
-          "nested_MineQuery: todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {  # first page of nested_useUserTodosPagesQuery",
+          "pages_nested_UserTodos_feedPagesQuery: node_ddac779b: node(id: $id) {  # how pages_nested_UserTodos_feedPagesQuery finds its entity",
+          "pages_nested_UserTodos_feedPagesQuery: id  # how pages_nested_UserTodos_feedPagesQuery finds its entity",
+          "pages_nested_ProfileQuery: todoPages_6ff4bf27: todoPages(after: null, first: 5) {  # first page of pages_nested_UserTodos_feedPagesQuery",
+          "pages_nested_AuthorsQuery: todoPages_6ff4bf27: todoPages(after: null, first: 20) {  # first page of pages_nested_UserTodos_feedPagesQuery",
+          "pages_nested_useUserTodosPagesQuery: node_ddac779b: node(id: $id) {  # how pages_nested_useUserTodosPagesQuery finds its entity",
+          "pages_nested_useUserTodosPagesQuery: id  # how pages_nested_useUserTodosPagesQuery finds its entity",
+          "pages_nested_RootTodosQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of pages_nested_RootTodos_feedPagesQuery",
+          "pages_nested_BoardsQuery: todoPages_2e050dfb: todoPages(after: null, first: 10) {  # first page of pages_nested_BoardTodos_feedPagesQuery",
+          "pages_nested_MineQuery: todoPages_de729563: todoPages(after: null, first: 3, status: OPEN) {  # first page of pages_nested_useUserTodosPagesQuery",
         ]
       `);
       for (const operation of operations) expect(operation.annotated?.replace(/ {2}# .*$/gm, '') ?? operation.document).toBe(operation.document);
       expect(operations.flatMap((operation) => (operation.feed ? [`${operation.name} ${JSON.stringify(operation.feed)}`] : []))).toMatchInlineSnapshot(`
         [
-          "nested_UserTodos_feedPagesQuery {"type":"User","via":"node","parent":"nested_UserTodos_user"}",
-          "nested_useUserTodosPagesQuery {"type":"User","via":"node","parent":"nested_useUserTodos_user"}",
-          "nested_RootTodos_feedPagesQuery {"type":"Query","via":"root","parent":"nested_RootTodosQuery"}",
-          "nested_BoardTodos_feedPagesQuery {"type":"Board","via":"refetchFrom","parent":"nested_BoardTodos_board"}",
+          "pages_nested_UserTodos_feedPagesQuery {"type":"User","via":"node","parent":"pages_nested_UserTodos_user"}",
+          "pages_nested_useUserTodosPagesQuery {"type":"User","via":"node","parent":"pages_nested_useUserTodos_user"}",
+          "pages_nested_RootTodos_feedPagesQuery {"type":"Query","via":"root","parent":"pages_nested_RootTodosQuery"}",
+          "pages_nested_BoardTodos_feedPagesQuery {"type":"Board","via":"refetchFrom","parent":"pages_nested_BoardTodos_board"}",
         ]
       `);
     });
@@ -4020,15 +4018,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       expect(result.operations.map((inclusion) => [inclusion.operation.name, inclusion.path.join('.')])).toMatchInlineSnapshot(`
         [
           [
-            "nested_UserTodos_feedPagesQuery",
+            "pages_nested_UserTodos_feedPagesQuery",
             "node_ddac779b.todoPages_6ff4bf27",
           ],
           [
-            "nested_ProfileQuery",
+            "pages_nested_ProfileQuery",
             "viewer.todoPages_6ff4bf27",
           ],
           [
-            "nested_AuthorsQuery",
+            "pages_nested_AuthorsQuery",
             "todos_63f06fd0.author.todoPages_6ff4bf27",
           ],
         ]
@@ -4336,12 +4334,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     it('puts reads of tuple slots and conditional roots under their own root, and follows objects a definition makes around its data', () => {
       const { diagnostics } = compiler.transform(file('definitions/returned.ts'))!;
       expect(diagnostics).toEqual([]);
-      const documents = ['returned_pairQuery', 'returned_eitherQuery', 'returned_rowsQuery'].map((name) => operation(name).document.replace(/\s+/g, ' ').trim());
+      const documents = ['definitions_returned_pairQuery', 'definitions_returned_eitherQuery', 'definitions_returned_rowsQuery'].map((name) => operation(name).document.replace(/\s+/g, ' ').trim());
       expect(documents).toMatchInlineSnapshot(`
         [
-          "query returned_pairQuery { todos_e398fa63: todos(limit: 1) { __typename ... on Todo { __typename text } } viewer { __typename ... on User { __typename name } } }",
-          "query returned_eitherQuery($mine: Boolean!, $not_mine: Boolean!) { todo_58c353e4: todo(id: "1") @include(if: $mine) { __typename ... on Todo { __typename text } } viewer @include(if: $not_mine) { __typename ... on User { __typename name } } }",
-          "query returned_rowsQuery { todos_63f06fd0: todos(limit: 3) { __typename author { __typename name } text } }",
+          "query definitions_returned_pairQuery { todos_e398fa63: todos(limit: 1) { __typename ... on Todo { __typename text } } viewer { __typename ... on User { __typename name } } }",
+          "query definitions_returned_eitherQuery($mine: Boolean!, $not_mine: Boolean!) { todo_58c353e4: todo(id: "1") @include(if: $mine) { __typename ... on Todo { __typename text } } viewer @include(if: $not_mine) { __typename ... on User { __typename name } } }",
+          "query definitions_returned_rowsQuery { todos_63f06fd0: todos(limit: 3) { __typename author { __typename name } text } }",
         ]
       `);
     });
@@ -4575,12 +4573,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const { code, diagnostics, operations } = compiler.transform(file('definitions/argumentObjects.tsx'), undefined, { verify: true })!;
       expect(diagnostics).toEqual([]);
       const document = (part: string) => operations.find((operation) => operation.name.includes(part))!.document.split('\n')[0];
-      expect(document('byId')).toBe('query argumentObjects_byIdQuery($id: ID!) {');
-      expect(document('page')).toBe('query argumentObjects_pageQuery($first: Int!, $after: String) {');
-      expect(document('someTodos')).toBe('query argumentObjects_someTodosQuery($limit: Int, $status: Status) {');
+      expect(document('byId')).toBe('query definitions_argumentObjects_byIdQuery($id: ID!) {');
+      expect(document('page')).toBe('query definitions_argumentObjects_pageQuery($first: Int!, $after: String) {');
+      expect(document('someTodos')).toBe('query definitions_argumentObjects_someTodosQuery($limit: Int, $status: Status) {');
       // Each variable is read from the member where the query starts, and the check compares each member at the read.
       expect(code).toContain('variables: ($nogql_param: { id: string }) => [{ id: $nogql_param.id }, $nogql_param]');
-      expect(code).toContain('startQuery($nogql_argumentObjects_RowsQuery, { limit: filter.limit, offset: filter.offset })');
+      expect(code).toContain('startQuery($nogql_definitions_argumentObjects_RowsQuery, { limit: filter.limit, offset: filter.offset })');
       expect(code).toContain('["limit","limit","offset","offset"], filter)');
       // In a fragment, a member of a parameter is a fragment argument, bound where the caller passes the object.
       expect(operations.find((operation) => operation.name.includes('ListQuery'))!.document).toContain('comments_656db218: comments(first: 1)');
@@ -4742,7 +4740,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'Feed_Discussed_feedPagesQuery',
       'Feed_Offsets_feedPagesQuery',
       'Feed_feedPagesQuery',
-      'ListQuery',
       'PickerQuery',
       'TodoListQuery',
       'abstract_describeNodeQuery',
@@ -4800,17 +4797,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'argumentObjectErrors_extraQuery',
       'argumentObjectErrors_looseQuery',
       'argumentObjectErrors_optionalIdQuery',
-      'argumentObjects_ListQuery',
-      'argumentObjects_RowsQuery',
-      'argumentObjects_byIdQuery',
-      'argumentObjects_pageQuery',
-      'argumentObjects_someTodosQuery',
       'basic_ComponentQuery',
       'bindingErrors_ChangingQuery',
       'bindingErrors_UnfollowedQuery',
       'bindings_ReboundQuery',
       'byId_ByIdQuery',
       'callbackErrors_CallbackErrorsQuery',
+      'callbacks_ListQuery',
+      'callbacks_wrapped_WrappedQuery',
       'calleeHooks_useAliasedQuery',
       'calleeHooks_useBracketQuery',
       'calleeHooks_useConstKeyQuery',
@@ -4820,7 +4814,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'calleeHooks_useHeldBracketQuery',
       'calleeHooks_useHeldQuery',
       'calleeHooks_useTemplateKeyQuery',
-      'callers_RefreshableQuery',
       'chain_ChainQuery',
       'conditions_ConditionalQuery',
       'conditions_DeferredQuery',
@@ -4837,6 +4830,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'definitionErrors_readsNothingQuery',
       'definitionErrors_sameTodoQuery',
       'definitionErrors_twoArgsQuery',
+      'definitions_argumentObjects_ListQuery',
+      'definitions_argumentObjects_RowsQuery',
+      'definitions_argumentObjects_byIdQuery',
+      'definitions_argumentObjects_pageQuery',
+      'definitions_argumentObjects_someTodosQuery',
+      'definitions_returned_eitherQuery',
+      'definitions_returned_pairQuery',
+      'definitions_returned_rowsQuery',
       'directive_viewerNameQuery',
       'errors_lateVariableQuery',
       'evaluated_countedQuery',
@@ -4872,17 +4873,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'nestedErrors_WrongType_feedPagesQuery',
       'nestedInsert_UserTodosAdd_feedPagesQuery',
       'nestedInsert_add_addTodoMutation',
-      'nestedQuery',
-      'nestedQuery2',
-      'nested_AuthorsQuery',
-      'nested_BoardTodos_feedPagesQuery',
-      'nested_BoardsQuery',
-      'nested_MineQuery',
-      'nested_ProfileQuery',
-      'nested_RootTodosQuery',
-      'nested_RootTodos_feedPagesQuery',
-      'nested_UserTodos_feedPagesQuery',
-      'nested_useUserTodosPagesQuery',
       'nodeDefinitions_sameNodeQuery',
       'nodeDefinitions_todoNodeQuery',
       'nodeDefinitions_userNodeQuery',
@@ -4899,6 +4889,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'pagesErrors_RefetchDataQuery',
       'pagesErrors_StartsInside_feedPagesQuery',
       'pagesErrors_feedQuery',
+      'pages_callers_RefreshableQuery',
+      'pages_nested_AuthorsQuery',
+      'pages_nested_BoardTodos_feedPagesQuery',
+      'pages_nested_BoardsQuery',
+      'pages_nested_MineQuery',
+      'pages_nested_ProfileQuery',
+      'pages_nested_RootTodosQuery',
+      'pages_nested_RootTodos_feedPagesQuery',
+      'pages_nested_UserTodos_feedPagesQuery',
+      'pages_nested_useUserTodosPagesQuery',
       'pastedSweep_PastedGrouped_deleteTodoMutation',
       'policy_AlwaysQuery',
       'policy_EitherQuery',
@@ -4918,9 +4918,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'renderProps_RenderPropsQuery',
       'returnErrors_NotGenericQuery',
       'returnErrors_OutOfSightQuery',
-      'returned_eitherQuery',
-      'returned_pairQuery',
-      'returned_rowsQuery',
       'returns_AuthorNameQuery',
       'returns_DashboardQuery',
       'returns_RenderedQuery',
@@ -4941,8 +4938,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'script_main_todoAddedSubscription',
       'serialize_handler_allQuery',
       'serialize_handler_readQuery',
-      'shapes_avatarQuery',
-      'shapes_todoCountQuery',
       'sharedErrors_profileQuery',
       'signalReads_byGuardQuery',
       'signalReads_byPeekQuery',
@@ -4963,6 +4958,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'subscriptions_Feed_todoAddedSubscription',
       'subscriptions_Feed_todoAddedSubscription2',
       'subscriptions_Feed_todoAddedSubscription3',
+      'transforms_nestedQuery',
+      'transforms_nestedQuery2',
+      'transforms_shapes_avatarQuery',
+      'transforms_shapes_todoCountQuery',
       'useFeed_useTodoFeedPagesQuery',
       'useFeed_useTodoPages_feedPagesQuery',
       'useFeed_useViewerQuery',
@@ -4972,7 +4971,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       'variables_filteredQuery',
       'variables_namedQuery',
       'whyDestructured_DestructuredQuery',
-      'wrapped_WrappedQuery',
     ]);
     const kinds = Object.groupBy(operations, (operation) => operation.kind);
     expect([kinds.query?.length, kinds.mutation?.length, kinds.subscription?.length]).toEqual([224, 21, 6]);

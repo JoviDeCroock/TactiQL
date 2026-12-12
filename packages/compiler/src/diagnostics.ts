@@ -3711,18 +3711,21 @@ const entries = {
   },
   NOGQL2001: {
     title: 'Two operations or fragments have the same name',
-    rule: 'Rename one of the functions or files',
+    rule: 'Rename one of the functions',
     explanation:
-      'Operation and fragment names come from module and function names. Two modules with the same file name exporting ' +
-      'functions with the same name produce the same GraphQL name, and GraphQL documents need unique names. So do the ' +
-      'labels of the parts of a response (`<Later>`: the function and the component inside it, after the module), which ' +
-      'a response tells its parts apart by.',
+      'Operation and fragment names come from module and function names, and GraphQL documents need unique names. A ' +
+      'module is named by its file, after the directories that tell it apart from other modules of that file name ' +
+      '(src/users/List.tsx and src/orders/List.tsx are users_List and orders_List), so two names are the same only when ' +
+      'one module names two functions alike (in different scopes), or names joined by `_` meet: the function Page of ' +
+      'src/a/list.ts and the function list_Page of src/a.ts are both a_list_Page. So do the labels of the parts of a ' +
+      'response (`<Later>`: the function and the component inside it, after the module), which a response tells its ' +
+      'parts apart by.',
     recipes: [
       {
         id: 'rename',
-        title: 'Rename one of the functions or modules',
-        before: 'src/a/List.tsx: export function List()\nsrc/b/List.tsx: export function List()',
-        after: 'src/a/List.tsx: export function List()\nsrc/b/TodoList.tsx: export function TodoList()',
+        title: 'Rename one of the functions',
+        before: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function list_Page()',
+        after: 'src/a/list.ts: export function Page()\nsrc/a.ts: export function ListPage()',
       },
     ],
   },

@@ -53,7 +53,6 @@ The **Takes** column says which of three things a place uses:
 | `callbackAt` | 3 | outside, type | A callback handed to a value of several functions that calls it with schema data is refused before this: NOGQL1055 "Call or render "each" by its name". Probed; a value of library functions is outside. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
 | `guardContext` | 2 | type | Only `nogql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (nogql why) |
 | `checkSerialized` | 1 | type | A type predicate or `asserts` looks at the data and does not copy it, so it is no serialization warning (a warning, not a selection). | `soundness/src/soundness/erased.ts` |
-| `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `nestedExpected` | 2 | type | The parameter type the checker's one declares for a value nested in an argument, before inference. Not probed for a value. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `expectedAt` | 2 | type | The parameter type the checker's one declares for an input. For a value of several, `spreadEach` also selects by each function's own parameter types. | `app/src/soundness/declared.ts` |
 | `bindListedCallbacks` | 1 | type | The instantiated parameter type of a generic callee (`table<Row>(rows, columns)`). The function it binds to comes from `bindCallbacks`. | `app/src/soundness/columns.ts` |
@@ -530,6 +529,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `selectIndexedParameter` | 1 | identity |  |
 | `sink` | 1 | nodes | an imported list's declaration (`importedRegistry`) |
 | `checkSerialized` | 1 | nodes | a callee's declared return type syntax (a type predicate) |
+| `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `storeInProperty` | 1 | own |  |
 | `libraryArgument` | 1 | path |  |
 | `whyAny` | 2 | nodes | a declaration's initializer and annotation, and an ambient module's declarations (a message only) |
@@ -550,7 +550,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 
 ## The host
 
-`hostFor` in `src/compiler.ts` builds each analysis's `AnalysisHost`. It records three kinds of use:
+`hostFor` in `src/compiler.ts` builds each analysis's `AnalysisHost`. It records four kinds of use:
 
 - **analyses**: files whose analysis answered. M's output depends on everything that analysis
   depends on.
@@ -558,6 +558,9 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
   importing one of them changes the answer.
 - **names**: member names looked up across the project. A module that starts writing a member of
   that name changes the answer.
+- **base names**: the file names (`List` of `src/users/List.tsx`, in any case) whose modules the
+  module's name is told apart from. A file of that name that comes or goes changes the answer; it
+  reads paths only, no code.
 
 | Member | Records |
 | --- | --- |
@@ -570,6 +573,7 @@ itself) is not a site. Sites are counted per method, as in [The table](#the-tabl
 | `batch` | nothing: the checker's answers, batched |
 | `locate` | nothing: the line and column of a position in a file, for a related location |
 | `position` | nothing: the line and column of a node, for a message |
+| `moduleName` | base names: the module's own (the paths of the project's files of that name) |
 | `identityOf` | nothing: the schema and the config |
 | `keyFieldsOf` | nothing: the schema and the config |
 | `refetchFieldOf` | nothing: the schema and the config |

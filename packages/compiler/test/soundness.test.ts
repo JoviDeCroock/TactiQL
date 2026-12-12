@@ -1634,7 +1634,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('guards.ts', 'TypeGuardExit', undefined)).value).toBeNull();
     expect((await run('guards.ts', 'TypeGuardExit', { on: true })).value).toBe('user 0');
     // Operands keep their order, made optional where the source relies on narrowing.
-    const order = compile('guards.ts').operations.find((operation) => operation.name === 'guards_OperandOrderQuery')!;
+    const order = compile('guards.ts').operations.find((operation) => operation.name === 'soundness_guards_OperandOrderQuery')!;
     expect(order.variables.map((variable) => variable.expr)).toEqual([
       '!!(p.opts) && !!(p.opts.size > 0)',
       '!!(p.opts) && !!(p.opts.size > 0) ? p.opts?.size : 0',
@@ -2528,11 +2528,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('reads signals where the query starts, guards included, with the check on', async () => {
     const peeked = await run('signals.ts', 'Peeked', signal(2), signal(true));
     expect(peeked.value).toEqual([['todo 1', 'todo 2'], 'user 0']);
-    expect(peeked.sent).toEqual([{ operation: 'signals_PeekedQuery', variables: { limit: 2, show: true } }]);
+    expect(peeked.sent).toEqual([{ operation: 'soundness_signals_PeekedQuery', variables: { limit: 2, show: true } }]);
     expect((await run('signals.ts', 'Peeked', signal(1), signal(false))).value).toEqual([['todo 1'], null]);
     const effect = await run('signals.ts', 'Effect', signal(1));
     expect(effect.value).toEqual([1, 1]);
-    expect(effect.sent).toEqual([{ operation: 'signals_EffectQuery', variables: { first: 1 } }]);
+    expect(effect.sent).toEqual([{ operation: 'soundness_signals_EffectQuery', variables: { first: 1 } }]);
   });
 
   it('sends what ambient values of fragments are where the query starts, and catches a provider out of sight at the read', async () => {
@@ -2784,14 +2784,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[7]!.message).toContain('`bumpOne(p)` at line 58 (it runs `o.n++` at writeErrors.ts:42:3) changes "p.n" after that');
     expect(diagnostics[12]!.message).toContain('`o.n++` at line 90 changes "p.o.n" after that (it writes "n"), so the value sent would be stale where it is read');
     expect(diagnostics[14]!.message).toContain('`defaults.n++` at line 104 changes "defaults.n" after that');
-    expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
+    expect((await run('writes.ts', 'WrittenBefore', { limit: 1 })).sent).toEqual([{ operation: 'soundness_writes_WrittenBeforeQuery', variables: { limit: 2 } }]);
     // The guard widens: the field is fetched whatever `show` was when the query started.
     expect((await run('writes.ts', 'GuardWritten', { show: false })).value).toBe('todo 1');
     expect((await run('writes.ts', 'OtherProperty', { limit: 2, seen: 0 })).value).toBe(2);
     expect((await run('writes.ts', 'LocalOtherMember', { size: 2 })).value).toBe(3);
     // Changes before the query starts are done by then, through calls and other names too.
-    expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_CalledBeforeQuery', variables: { n: 2 } }]);
-    expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'writes_DestructuredBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'CalledBefore', { n: 1 })).sent).toEqual([{ operation: 'soundness_writes_CalledBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'DestructuredBefore', { o: { n: 1 } })).sent).toEqual([{ operation: 'soundness_writes_DestructuredBeforeQuery', variables: { n: 2 } }]);
     // A binding of the same name in an inner block is another object.
     expect((await run('writes.ts', 'Shadowed', { n: 3 })).value).toBe(3);
   });
@@ -2821,13 +2821,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const diagnostics = compile('unseenWriteErrors.ts').diagnostics;
     expect(diagnostics[1]!.message).toContain('`p.bump()` at line 25 (it runs `this.n++` at unseenWriteErrors.ts:16:5) changes "p.n" after that');
     expect(diagnostics[9]!.message).toContain('`bumpLimits()` at line 84 (it runs `limits.n++` at counter.ts:13:3) changes "limits.n" after that');
-    expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'writes_MethodBeforeQuery', variables: { n: 2 } }]);
-    expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'writes_ForEachBeforeQuery', variables: { n: 2 } }]);
-    expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'writes_RestBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'MethodBefore')).sent).toEqual([{ operation: 'soundness_writes_MethodBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'ForEachBefore', [{ n: 1 }])).sent).toEqual([{ operation: 'soundness_writes_ForEachBeforeQuery', variables: { n: 2 } }]);
+    expect((await run('writes.ts', 'RestBefore', { n: 1 })).sent).toEqual([{ operation: 'soundness_writes_RestBeforeQuery', variables: { n: 2 } }]);
     expect((await run('writes.ts', 'OtherMember', { n: 3 })).value).toBe(3);
     // The guard widens: the field is fetched whatever the flag was when the query started.
     expect((await run('writes.ts', 'GuardByMethod')).value).toBe('todo 1');
-    expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'writes_HandlerQuery', variables: { n: 1 } }]);
+    expect((await run('writes.ts', 'Handler', { n: 1 })).sent).toEqual([{ operation: 'soundness_writes_HandlerQuery', variables: { n: 1 } }]);
   });
 
   it('sees writes through every other name for an object, and only those', async () => {
@@ -3586,9 +3586,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('argumentObjects.ts', 'AfterReturn', { id: '3' })).value).toBe('todo 3');
     expect((await run('argumentObjects.ts', 'PropOfProps', {})).value).toBeUndefined();
     expect((await run('argumentObjects.ts', 'PropOfProps', { paging: { limit: 1, offset: 1 } })).sent).toEqual([
-      { operation: 'argumentObjects_PropOfPropsQuery', variables: { limit: 1, offset: 1, paging: true } },
+      { operation: 'soundness_argumentObjects_PropOfPropsQuery', variables: { limit: 1, offset: 1, paging: true } },
     ]);
-    const variables = compile('argumentObjects.ts').operations.find((operation) => operation.name === 'argumentObjects_ConditionalQuery')!.variables;
+    const variables = compile('argumentObjects.ts').operations.find((operation) => operation.name === 'soundness_argumentObjects_ConditionalQuery')!.variables;
     expect(variables.map((variable) => `${variable.name} = ${variable.expr}`)).toEqual([
       'limit = paging ? paging.limit : undefined', 'offset = paging ? paging.offset : undefined', 'paging = !!(paging)',
     ]);
@@ -3604,8 +3604,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('actions.ts', 'Renamed')).value).toBeNull();
     expect((await run('actions.ts', 'RenamedToo')).value).toBeNull();
     const fragments = compile('actions.ts').operations.flatMap((operation) => operation.fragments.map((fragment) => fragment.name));
-    expect(fragments).toContain('actions_Renamed_rename_todo');
-    expect(fragments).toContain('actions_RenamedToo_rename_todo');
+    expect(fragments).toContain('soundness_actions_Renamed_rename_todo');
+    expect(fragments).toContain('soundness_actions_RenamedToo_rename_todo');
   });
 
   it('compiles arguments objects in every form, each member computed under the guards of the call', async () => {
@@ -3759,7 +3759,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('actions.ts', 'ReturnsNamed')).value).toBe(false);
     expect((await run('actions.ts', 'ReturnsUnread')).value).toBe('sent');
     expect((await run('actions.ts', 'ReturnsWithData')).value).toEqual(['todo 2', false]);
-    const document = (name: string) => compile('actions.ts').operations.find((operation) => operation.name === `actions_${name}_addTodoMutation`)!.document.replace(/\s+/g, ' ');
+    const document = (name: string) => compile('actions.ts').operations.find((operation) => operation.name === `soundness_actions_${name}_addTodoMutation`)!.document.replace(/\s+/g, ' ');
     expect(document('ReturnsUnread')).toContain('addTodo(text: $text) { __typename }');
   });
 
@@ -3794,9 +3794,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect([position, (value as { text: string }).text]).toEqual([position, 'todo 1']);
     }
     const sinks = documents('sinks.ts');
-    expect(Object.keys(sinks).sort()).toEqual([...positions, 'TemplateSpan'].map((name) => `sinks_${name}Query`).sort());
+    expect(Object.keys(sinks).sort()).toEqual([...positions, 'TemplateSpan'].map((name) => `soundness_sinks_${name}Query`).sort());
     // A template span reads a string, and hands nothing on.
-    expect(sinks.sinks_TemplateSpanQuery).not.toContain('text');
+    expect(sinks.soundness_sinks_TemplateSpanQuery).not.toContain('text');
     const jsx = documents('sinksJsx.tsx');
     for (const name of ['JsxAttribute', 'JsxSpread', 'JsxChild', 'NewArgument']) {
       expect([name, /\btext\b/.test(jsx[`sinksJsx_${name}Query`]!)]).toEqual([name, true]);

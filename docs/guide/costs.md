@@ -136,10 +136,13 @@ own operation is not a new request of its own), `patched`, `left-alone` (a query
   `git show` (no checkout, no install): where the branch left `origin/HEAD` (its merge base,
   named in the first line), or `--base`. A base without a snapshot: it says so and how to get
   one, exit code 0. `--markdown`: a line per operation with the details folded; `--json`:
-  `{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before,
-  after }, changes: [{ kind, field?, path?, perItemOf?, provenance?, everyItem?, because?,
-  before?, after?, query? }] }], counts }`. Exit code 0, unless `--fail-on <kinds>` names a kind
-  the diff has (1).
+  `{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, renamed?: {
+  from, because? }, id?: { before, after }, changes: [{ kind, field?, path?, perItemOf?,
+  provenance?, everyItem?, because?, before?, after?, query? }] }], counts }`; `status` is
+  `added`, `removed`, `changed` or `renamed`: an operation whose module's name took a directory
+  because a module of its file name came (`renamed: was PageQuery; its module's name took a
+  directory, since src/admin/Page.tsx has the same file name`, and its new persisted id). Exit
+  code 0, unless `--fail-on <kinds>` names a kind the diff has (1).
 
 ### In every pull request
 

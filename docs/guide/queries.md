@@ -15,7 +15,12 @@ then follows every read:
    parameter of the function you are in.** However far a value travels (variables,
    destructuring, array methods, callbacks), each property you read adds a field.
 2. **A function parameter typed with a schema type is a fragment**, named
-   `Module_function_parameter`. Passing data to that function, as a call or JSX,
+   `Module_function_parameter`. `Module` is the file's name; where other modules have the
+   same file name, it starts with the directories that tell them apart
+   (`src/users/List.tsx` and `src/orders/List.tsx` are `users_List` and `orders_List`; one
+   nearer the root than the others keeps `List`, and a test elsewhere never renames a module).
+   A module that gets a directory changes its operations' names and persisted ids:
+   `nogql diff` says `renamed:` and names the file that came. Passing data to that function, as a call or JSX,
    spreads the fragment where the data came from (one that selects nothing, like a helper
    that hands its parameters back in an object, is left out). Queries are linked across modules.
    `Todo | undefined` is a fragment too. A parameter typed structurally

@@ -479,7 +479,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export const Later: typeof $Later = $Later;');
   }, compileLimit(1));
 
-  it('one label for two parts of a document is NOGQL2001 at each <Later> site; two modules of one name are NOGQL2001 already', async () => {
+  it('one label for two parts of a document is NOGQL2001 at each <Later> site; two modules of one name take their directories', async () => {
     const module = (fn: string, component: string) =>
       "import { Later, type Todo } from '../graphql';\n" +
       `function ${component}({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 5 }).length}</p>;\n}\n` +
@@ -490,10 +490,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
       'later/rows_X.tsx': module('Row', 'Comments'),
       'later/twoLabels.tsx': "import { startQuery } from '../graphql';\nimport { X } from './rows';\nimport { Row } from './rows_X';\n" +
         'export function TwoLabels() {\n  const todo = startQuery().todo({ id: "1" });\n  if (!todo) return null;\n  return <ul><X todo={todo} /><Row todo={todo} /></ul>;\n}\n',
-      // Two modules of one name: their fragments' names are one already.
-      'a/rows.tsx': module('Row', 'Comments'),
-      'b/rows.tsx': module('Row', 'Comments'),
-      'later/twoNamed.tsx': "import { startQuery } from '../graphql';\nimport { Row as A } from '../a/rows';\nimport { Row as B } from '../b/rows';\n" +
+      // Two modules of one name, deeper than later/rows.tsx: each takes its directories (a_x_rows, b_x_rows), and
+      // later/rows.tsx, nearer the root, keeps its name.
+      'a/x/rows.tsx': module('Row', 'Comments').replaceAll("'../graphql'", "'../../graphql'"),
+      'b/x/rows.tsx': module('Row', 'Comments').replaceAll("'../graphql'", "'../../graphql'"),
+      'later/twoNamed.tsx': "import { startQuery } from '../graphql';\nimport { Row as A } from '../a/x/rows';\nimport { Row as B } from '../b/x/rows';\n" +
         'export function TwoNamed() {\n  const todo = startQuery().todo({ id: "1" });\n  if (!todo) return null;\n  return <ul><A todo={todo} /><B todo={todo} /></ul>;\n}\n',
     };
     for (const [name, text] of Object.entries(files)) {
@@ -512,7 +513,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
           'fragment names have it: rename one of the functions or modules.',
         expect.stringMatching(/^NOGQL2001 src\/later\/rows_X\.tsx:6 The part "rows_X_Row_Comments" of twoLabels_TwoLabelsQuery is also deferred by src\/later\/rows\.tsx: /),
       ]);
-      expect(said('twoNamed.tsx')).toEqual([expect.stringMatching(/^NOGQL2001 src\/later\/twoNamed\.tsx:7 Two different fragments are named "rows_Row_todo" /)]);
+      // Their fragments' names are told apart by the modules' directories: no collision.
+      expect(said('twoNamed.tsx')).toEqual([]);
+      expect(compiler.transform(join(dir, 'src', 'later', 'twoNamed.tsx'))!.code.match(/fragment \w+_Row_todo/g)?.sort()).toEqual(['fragment a_x_rows_Row_todo', 'fragment b_x_rows_Row_todo']);
     } finally {
       compiler.close();
       for (const name of Object.keys(files)) rmSync(join(dir, 'src', name), { force: true });
