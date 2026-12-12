@@ -15,7 +15,7 @@ import {
   type GraphQLInputType,
   type GraphQLOutputType,
 } from 'graphql';
-import { identityFields, plainType } from './optimistic.ts';
+import { identityFields } from './optimistic.ts';
 import type { SchemaModel } from './schema.ts';
 
 export interface CodegenOptions {
@@ -222,8 +222,9 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   };
   let optimisticTypes = '';
   /** Whether no type a value of `name` can be has key fields. */
-  // Written whole in an optimistic value: no key fields on it or on any type below it.
-  const keyless = (name: string) => plainType(model, (member) => identityFields(model, options.keyFields ?? [], member, options.keys), name);
+  const keyless = (name: string) =>
+    (isObjectType(model.schema.getType(name)) ? [name] : model.possibleTypes(name))
+      .every((member) => !identityFields(model, options.keyFields ?? [], member, options.keys).length);
   /**
    * A value written in an optimistic value under an object with key fields: a type without key
    * fields with every field optional (what the queries read of it is checked by the compiler), an

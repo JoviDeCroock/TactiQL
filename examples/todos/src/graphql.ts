@@ -275,7 +275,10 @@ type $OptimisticPatch = ($OptimisticComment & { readonly __typename: 'Comment' }
 /** What `patch` takes on any mutation: objects that say their type, and the root's own values. */
 type $Patch = $OptimisticPatch | { readonly __typename: 'Query'; readonly openCount?: number };
 /** What `optimistic` takes per object: its key fields, and the fields to show while the mutation runs. */
-type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string; readonly avatar?: string | ((args: { size: number }) => string); readonly status?: string | null };
+type $OptimisticValueTodoEdge = { readonly __typename?: 'TodoEdge'; readonly cursor?: string; readonly node?: $OptimisticTodo };
+type $OptimisticValuePageInfo = { readonly __typename?: 'PageInfo'; readonly hasNextPage?: boolean; readonly endCursor?: string | null };
+type $OptimisticValueTodoConnection = { readonly __typename?: 'TodoConnection'; readonly edges?: readonly $OptimisticValueTodoEdge[]; readonly pageInfo?: $OptimisticValuePageInfo };
+type $OptimisticUser = { readonly __typename?: 'User'; readonly id: string; readonly name?: string; readonly avatar?: string | ((args: { size: number }) => string); readonly status?: string | null; readonly todoPages?: $OptimisticValueTodoConnection | ((args: { first: number; after?: string | null }) => $OptimisticValueTodoConnection) };
 type $OptimisticTodo = { readonly __typename?: 'Todo'; readonly id: string; readonly text?: string; readonly status?: Status; readonly author?: $OptimisticUser };
 type $OptimisticComment = { readonly __typename?: 'Comment'; readonly id: string; readonly body?: string; readonly author?: $OptimisticUser };
 

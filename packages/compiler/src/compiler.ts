@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { getNamedType, isCompositeType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printArguments, printValue, type KeyFragment } from './print.ts';
 import MagicString, { type SourceMap } from 'magic-string';
 import {
@@ -1088,6 +1088,28 @@ export class Compiler implements AnalysisHost {
           sources.push({ set: read.owner, root: read.root, path: read.path.slice(0, -1) });
         }
         listType = check.type;
+        // An object with key fields a query reads under the field (a connection's nodes): a value
+        // written whole cannot hold it, the objects are found by their key fields.
+        const keyed = this.keyedBelow(itemFields, sources, check.type, check.value.only);
+        if (keyed) {
+          const once = `${check.value.check.start}:keyed`;
+          if (valueReported.has(once)) continue;
+          valueReported.add(once);
+          const definition = this.schema.field(check.type, check.value.only);
+          const list = !!definition && isListType(getNullableType(definition.type));
+          const reader = describe(keyed.reader);
+          const message = `"${check.value.only}" in the optimistic value of ${check.where} would be written whole, and ${reader.text} reads ${keyed.type} under it ` +
+            `(${[check.value.only, keyed.path].filter(Boolean).join('.')}), which has key fields: a value written whole replaces what each query shows there, and ` +
+            `cannot hold objects found by their key fields. Leave "${check.value.only}" out: it shows what the mutation returns` +
+            (list ? ' (lists of objects with key fields change with insert and remove).' : '.');
+          const { start, end } = check.value.check;
+          const diagnostic = list
+            ? analysis.diagnostic('error', codes.optimisticList, start, end, message, { recipe: 'field' })
+            : analysis.diagnostic('error', codes.optimisticArguments, start, end, message, { recipe: 'arguments' });
+          diagnostic.related = [this.locate(reader.file, reader.start, reader.end, `${keyed.type} is read here`)];
+          diagnostics.push(diagnostic);
+          continue;
+        }
       } else if (check.feed) {
         const feeds = this.feedsOf(check.feed());
         for (const file of feeds.files) readers.add(file);
@@ -1310,6 +1332,39 @@ export class Compiler implements AnalysisHost {
       for (const value of check.values) fill(value, sources, '', undefined, check.value?.only);
     }
     return { diagnostics, readers: [...readers] };
+  }
+
+  /**
+   * The first object with key fields the project's reads of `field` on `type` reach below it
+   * (`edges.node`, a Todo): its path under the field, its type and a reader. Undefined when
+   * every object read below it has none: the value can be written whole.
+   */
+  private keyedBelow(
+    itemFields: (sources: readonly Source[], type: string) => ReadonlyMap<string, { name: string; nested: Source[]; readers: Source[] }>,
+    sources: readonly Source[],
+    type: string,
+    field: string,
+  ): { path: string; type: string; reader: Source } | undefined {
+    const seen = new Set<string>();
+    const walk = (at: readonly Source[], owner: string, only: string | undefined, path: string): { path: string; type: string; reader: Source } | undefined => {
+      for (const read of itemFields(at, owner).values()) {
+        if (only !== undefined && read.name !== only) continue;
+        const definition = this.schema.field(owner, read.name);
+        const named = definition && getNamedType(definition.type);
+        if (!named || !isCompositeType(named)) continue;
+        const here = only === undefined ? `${path}${read.name}` : path;
+        for (const member of this.schema.possibleTypes(named.name)) {
+          if (this.identityOf(member).length) return { path: here, type: member, reader: read.readers[0]! };
+          const id = `${member}:${here}`;
+          if (seen.has(id) || !read.nested.length) continue;
+          seen.add(id);
+          const found = walk(read.nested, member, undefined, here ? `${here}.` : '');
+          if (found) return found;
+        }
+      }
+      return undefined;
+    };
+    return walk(sources, type, field, '');
   }
 
   /**

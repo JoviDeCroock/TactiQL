@@ -174,14 +174,14 @@ export function Page({ id }: { id: string }) {
     expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also }) })).diagnostics)).toEqual([]);
   }, compileLimit(8));
 
-  it('does not write a connection whole: its nodes have key fields (NOGQL1073)', async () => {
+  it('does not write a connection whole where a query reads its nodes, which have key fields (NOGQL1073), and does where none does', async () => {
     const timeline = `import { startMutation, type Issue } from './graphql';
 export function Timeline({ issue }: { issue: Issue }) {
   const mutation = startMutation();
   const clear = () => mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } }, {
     optimistic: { subject: { __typename: 'Issue', id: issue.id, timeline: { totalCount: 0, nodes: [] } } },
   });
-  return <p onClick={clear}>{issue.timeline({ first: 5 }).totalCount}</p>;
+  return <p onClick={clear}>{issue.timeline({ first: 5 }).totalCount} {issue.timeline({ first: 5 }).nodes.map((comment) => comment.body).join(', ')}</p>;
 }
 `;
     const both = `import { startQuery } from './graphql';
@@ -192,7 +192,11 @@ export function Page({ id }: { id: string }) {
 }
 `;
     const { diagnostics } = await check(backend, { 'Page.tsx': both, 'Timeline.tsx': timeline });
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`), show(diagnostics).join('\n')).toContain('NOGQL1073[arguments]');
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`), show(diagnostics).join('\n')).toEqual(['NOGQL1073[arguments]']);
+    expect(diagnostics[0]!.message).toMatch(/reads IssueComment under it \(timeline\.nodes\)/);
+    // Where only its count is read, it is written whole.
+    const counted = timeline.replace(" {issue.timeline({ first: 5 }).nodes.map((comment) => comment.body).join(', ')}", '');
+    expect(show((await check(backend, { 'Page.tsx': both, 'Timeline.tsx': counted })).diagnostics)).toEqual([]);
   }, compileLimit(4));
 
   it('takes subject.__typename, and reports a __typename typed string', async () => {
