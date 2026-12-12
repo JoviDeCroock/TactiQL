@@ -261,6 +261,34 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     });
   };
 
+  const refetchAfterFailedPart = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
+    it("a part that failed, then the app's refetch() brings it: the part shows, the fallback goes", async () => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = (request) => request === 0;
+      const client = clientOf(server);
+      const log = requestLog(client as Parameters<typeof requestLog>[0]);
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      await shown.refetch!();
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+      expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch)']);
+      log.stop();
+    });
+
+    it('a part that failed, then a refetch() whose part fails again: the fallback stays', async () => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = () => true;
+      view.render(page(clientOf(server)));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      await shown.refetch!().catch(() => {});
+      expect(server.requests).toHaveLength(2);
+      await task();
+      expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed');
+    });
+  };
+
   const failedRefresh = (clientOf: (server: ReturnType<typeof createDeferServer>) => unknown) => {
     it('a refetch whose part fails rejects and keeps the comments on screen, never the fallback; the next refetch shows', async () => {
       reset();
@@ -540,6 +568,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
 
     describe('after the first load', () => {
       failedRefresh(clientOf);
+      refetchAfterFailedPart(clientOf);
       cutBetweenParts(clientOf);
 
       it('a poll shows what it brings once complete: the comments on screen stay, no pending', async () => {
@@ -980,6 +1009,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
     const clientOf = (server: ReturnType<typeof createDeferServer>) => server.client(composeExchanges([graphcache(), afterCacheExchange()]));
 
     failedRefresh(clientOf);
+    refetchAfterFailedPart(clientOf);
     cutBetweenParts(clientOf);
 
     it.each(['nothing', 'a row\'s part failed', 'the stream was cut before the parts'] as const)('another query writes the list in another order: the page follows each write (%s; QA11 #6)', async (what) => {
@@ -1194,10 +1224,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
 
     it('a part that failed, then the page left and mounted again: nothing sent; refetch() sends one request and settles', remounted);
 
-    // Found with the test above, and so before the ledger's rule for a held key (see `ensure`): the
-    // refetch's complete answer reaches the client and the <Later>'s record of the response, but the
-    // page does not render it, and the fallback stays. Fails until fixed.
-    it.fails('a part that failed, then the page left and mounted again: refetch() shows the part it brings', async () => {
+    it('a part that failed, then the page left and mounted again: refetch() shows the part it brings', async () => {
       await remounted();
       await until(() => expect(view.text()).toBe('first;viewer me;hello'));
     });
