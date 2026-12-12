@@ -23,6 +23,12 @@
  * (`first: $size`), the mutation cannot repeat the read, so the query is asked again once and
  * shows the written value until that answers (with `refetch: false`, it keeps it).
  *
+ * GitHub's shapes around a comment (`shapesSdl`): a comment reached through a union's member (the
+ * issue's timeline) shows the toggle at once, then the server's. Two toggles of one group that
+ * overlap with `refetch: false` (add, then remove before the add answers) show the last call's
+ * value throughout, whichever answer comes first. Each bar records what it renders (`seen`), so a
+ * value that shows for one render between two others fails too.
+ *
  * A connection read with arguments (`labels(first: 2)`), an object without key fields, is patched
  * under the response key the page reads it with: its count changes at once, its nodes (which have
  * key fields) stay as the page shows them, and the server's count shows once the mutation returns.
@@ -65,10 +71,24 @@ const sdl = /* GraphQL */ `
   type Mutation { addReaction(input: ReactionInput!): AddReactionPayload removeReaction(input: ReactionInput!): RemoveReactionPayload addLabel(issueId: ID!, name: String!): AddLabelPayload }
 `;
 
+/**
+ * GitHub's shapes around a comment: the issue's comments in pages (`commentPages`, later pages by
+ * `node(id:)`), and its timeline, a union of comments and label events.
+ */
+const shapesSdl = sdl
+  .replace('comments: [IssueComment!]!', 'comments: [IssueComment!]! commentPages(first: Int, after: String): IssueCommentConnection! timeline: [IssueTimelineItem!]!')
+  .replace('type Query { issue(id: ID!): Issue }', `type Query { issue(id: ID!): Issue node(id: ID!): Node }
+  type PageInfo { endCursor: String hasNextPage: Boolean! }
+  type IssueCommentConnection { nodes: [IssueComment!]! pageInfo: PageInfo! }
+  type LabeledEvent implements Node { id: ID! label: Label! }
+  union IssueTimelineItem = IssueComment | LabeledEvent`);
+
 /** The bar: what each subject shows, and its toggle (in `handles`, by the subject's id). */
 const bar = (reactors: string, extra = '', options = '') => `import { startMutation, type Reactable, type ReactionContent } from './graphql';
 
 export const handles: Record<string, (content: ReactionContent) => Promise<unknown>> = {};
+/** What each bar rendered, in order: a value that flashes between two shows here. */
+export const seen: string[] = [];
 export const calls: unknown[] = [];
 
 export function ReactionBar({ subject${extra ? ', size' : ''} }: { subject: Reactable${extra ? '; size: number' : ''} }) {
@@ -108,6 +128,7 @@ export function ReactionBar({ subject${extra ? ', size' : ''} }: { subject: Reac
     });
   };
   const shown = (['THUMBS_UP', 'HEART'] as const).map((content) => \`\${content}=\${count(content)}\${reacted(content) ? '*' : ''}\`).join(' ');
+  seen.push(\`\${subject.id}: \${shown}\`);
   return <p>{subject.id}: {shown}{${extra || "''"}};</p>;
 }
 `;
@@ -115,7 +136,7 @@ export function ReactionBar({ subject${extra ? ', size' : ''} }: { subject: Reac
 const page = (props = '') => `import { refetch, startQuery } from './graphql';
 import { ReactionBar } from './ReactionBar';
 export { graphcache } from './graphql.cache';
-export { handles, calls } from './ReactionBar';
+export { handles, calls, seen } from './ReactionBar';
 
 /** Asks the page again, as a Refresh button would. */
 export const refreshes: (() => Promise<unknown>)[] = [];
@@ -144,6 +165,19 @@ const variable = (options = '') => bar(
   "' / ' + groups.map((g) => g.reactors({ first: size }).totalCount).join('+')",
   options,
 );
+
+/** The timeline: a comment reached through the union's member, beside a label event. */
+const timelinePage = `import { startQuery } from './graphql';
+import { ReactionBar } from './ReactionBar';
+export { graphcache } from './graphql.cache';
+export { handles, seen } from './ReactionBar';
+
+export function IssuePage({ id }: { id: string }) {
+  const issue = startQuery().issue({ id });
+  if (!issue) return null;
+  return <div>{issue.timeline.map((item) => item.__typename === 'IssueComment' ? <ReactionBar key={item.id} subject={item} /> : <p key={item.id}>labeled {item.label.name};</p>)}</div>;
+}
+`;
 
 /** The issue's labels: the first two and the count; `add` writes one more to the count. */
 const labels = `import { startMutation, type Issue } from './graphql';
@@ -174,11 +208,12 @@ export function IssuePage({ id }: { id: string }) {
  * optimistic value writes: what shows tells them apart. Every request by operation; while `hold`
  * names an operation, its requests wait until `release()` lets the oldest go.
  */
-function createServer() {
-  const schema = buildSchema(sdl);
+function createServer(schemaSdl = sdl) {
+  const schema = buildSchema(schemaSdl);
   const groups: Record<string, { content: string; count: number; viewer: boolean }[]> = {
     i1: [{ content: 'THUMBS_UP', count: 2, viewer: false }],
     c1: [],
+    c2: [],
   };
   const reactable = (id: string, typename: string) => ({
     __typename: typename,
@@ -187,7 +222,16 @@ function createServer() {
   });
   const names = ['bug', 'docs'];
   const labelsOf = ({ first }: { first?: number }) => ({ totalCount: names.length, nodes: names.slice(0, first ?? names.length).map((name) => ({ id: `l-${name}`, name })) });
-  const issue = () => ({ ...reactable('i1', 'Issue'), title: 'Reactions', comments: [{ ...reactable('c1', 'IssueComment'), body: 'First' }], labels: labelsOf });
+  const comment = (id: string) => ({ ...reactable(id, 'IssueComment'), body: id === 'c1' ? 'First' : 'Second' });
+  // Pages of the comments by an offset cursor (shapesSdl).
+  const commentPages = ({ first, after }: { first?: number; after?: string | null }) => {
+    const all = ['c1', 'c2'];
+    const start = after ? Number(after) : 0;
+    const nodes = all.slice(start, start + (first ?? all.length)).map(comment);
+    return { nodes, pageInfo: { endCursor: String(start + nodes.length), hasNextPage: start + nodes.length < all.length } };
+  };
+  const timeline = () => [comment('c1'), { __typename: 'LabeledEvent', id: 'e1', label: { id: 'l-bug', name: 'bug' } }];
+  const issue = () => ({ ...reactable('i1', 'Issue'), title: 'Reactions', comments: [comment('c1')], labels: labelsOf, commentPages, timeline });
   // Each label the viewer adds comes with another user's (`crowd`).
   const addLabel = ({ name }: { name: string }) => {
     names.push(name);
@@ -202,7 +246,8 @@ function createServer() {
     group.viewer = add;
     return { reaction: { id: `r-${input.subjectId}-${input.content}`, content: input.content }, subject: reactable(input.subjectId, input.subjectId === 'i1' ? 'Issue' : 'IssueComment') };
   };
-  const rootValue = { issue, addReaction: react(true), removeReaction: react(false), addLabel };
+  const node = ({ id }: { id: string }) => (id === 'i1' ? issue() : id in groups ? comment(id) : null);
+  const rootValue = { issue, node, addReaction: react(true), removeReaction: react(false), addLabel };
   const waiting: (() => void)[] = [];
   const server = {
     /** Another user reacts, with no request from this page. */
@@ -217,12 +262,19 @@ function createServer() {
     /** Other users' reactions that come with each the viewer adds. */
     crowd: 0,
     release: () => waiting.shift()?.(),
+    /** Lets the newest held request go first. */
+    releaseNewest: () => waiting.pop()?.(),
+    /** Run each request when it arrives and hold only its answer: the server's order is the order of the calls. */
+    runFirst: false,
     waiting: () => waiting.length,
     fetch: async (_url: unknown, init?: { body?: unknown }): Promise<Response> => {
       const body = JSON.parse(String(init?.body)) as { query: string; operationName: string; variables?: Record<string, unknown> };
       server.requests.push(body.operationName);
-      if (server.hold.some((end) => body.operationName.endsWith(end))) await new Promise<void>((resume) => waiting.push(resume));
-      const result = await execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables });
+      const held = server.hold.some((end) => body.operationName.endsWith(end));
+      const run = () => execute({ schema, document: parse(body.query), rootValue, variableValues: body.variables });
+      const ran = server.runFirst ? await run() : undefined;
+      if (held) await new Promise<void>((resume) => waiting.push(resume));
+      const result = ran ?? await run();
       if (result.errors?.length) throw new Error(result.errors.map((error) => error.message).join('\n'));
       return Response.json(JSON.parse(JSON.stringify(result)));
     },
@@ -234,10 +286,10 @@ const caches = ['document cache', 'Graphcache'] as const;
 
 /** Each project compiled as print sees it on each cache, once for the file. */
 const printed = new Map<string, ReturnType<typeof checked>>();
-const printOf = (name: string, files: Record<string, string>, cache: (typeof caches)[number]) => {
+const printOf = (name: string, files: Record<string, string>, cache: (typeof caches)[number], schemaSdl = sdl) => {
   const key = `${name}-${cache === 'Graphcache' ? 'graphcache' : 'document'}`;
   let project = printed.get(key);
-  if (!project) printed.set(key, (project = checked(`reactions-print-${key}`, 'react', sdl, files, { graphcache: cache === 'Graphcache', keys: { ReactionGroup: null } })));
+  if (!project) printed.set(key, (project = checked(`reactions-print-${key}`, 'react', schemaSdl, files, { graphcache: cache === 'Graphcache', keys: { ReactionGroup: null } })));
   return project;
 };
 
@@ -249,8 +301,8 @@ const printOf = (name: string, files: Record<string, string>, cache: (typeof cac
  * print-against-log-scenarios.test.ts. The document cache's rule names a query it leaves alone in
  * the call's `skipped`.
  */
-async function printDisagrees(name: string, files: Record<string, string>, cache: (typeof caches)[number], log: readonly RequestEntry[]) {
-  const { operations, queries, rules } = await printOf(name, files, cache);
+async function printDisagrees(name: string, files: Record<string, string>, cache: (typeof caches)[number], log: readonly RequestEntry[], schemaSdl = sdl) {
+  const { operations, queries, rules } = await printOf(name, files, cache, schemaSdl);
   const disagreements: string[] = [];
   const compared: string[] = [];
   const base = (words: string) => words.replace(/ \(.*\)$/, '').replace(/\(.*$/, '');
@@ -260,7 +312,7 @@ async function printDisagrees(name: string, files: Record<string, string>, cache
       disagreements.push(`${call.operation}: no such mutation in the project`);
       continue;
     }
-    const asked = log.filter((entry) => entry.kind === 'query' && entry.reason === 'mutation' && entry.outcome === 'network' && entry.after === call.id);
+    const asked = log.filter((entry) => (entry.kind === 'query' || entry.kind === 'page') && entry.reason === 'mutation' && entry.outcome === 'network' && entry.after === call.id);
     const skipped = (call.skipped ?? []).map((skip) => skip.operation);
     for (const verdict of mutationAsks(operation, queries, [], rules.get(operation.name))) {
       const ran = asked.filter((entry) => entry.operation === verdict.query).map((entry) => entry.cause?.rule ?? '-');
@@ -274,8 +326,8 @@ async function printDisagrees(name: string, files: Record<string, string>, cache
   return { disagreements, compared };
 }
 
-async function mount(framework: Framework, exports: Record<string, any>, cache: (typeof caches)[number], props: Record<string, unknown> = {}) {
-  const server = createServer();
+async function mount(framework: Framework, exports: Record<string, any>, cache: (typeof caches)[number], props: Record<string, unknown> = {}, schemaSdl = sdl) {
+  const server = createServer(schemaSdl);
   const exchange = cache === 'Graphcache' ? graphcache({ ...exports.graphcache, logger: () => {} }) : documentCache;
   const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges: [exchange, afterCacheExchange(), fetchExchange], fetch: server.fetch as never, preferGetMethod: false });
   const log = requestLog(client);
@@ -305,10 +357,10 @@ async function mount(framework: Framework, exports: Record<string, any>, cache: 
 
 describe.each(['react', 'preact'] as const)('%s', (framework) => {
   const projects = new Map<string, Promise<Awaited<ReturnType<typeof build>>>>();
-  const project = (name: string, files: Record<string, string>) => {
+  const project = (name: string, files: Record<string, string>, schemaSdl = sdl) => {
     let built = projects.get(name);
     // With refetch: false, the read with a variable argument keeps the written value: TACTIQL1371 says so.
-    if (!built) projects.set(name, (built = build(`reactions-${name}`, framework, sdl, files, 'IssuePage.tsx', { graphcache: true, keys: { ReactionGroup: null } }, ['TACTIQL1371'])));
+    if (!built) projects.set(name, (built = build(`reactions-${name}`, framework, schemaSdl, files, 'IssuePage.tsx', { graphcache: true, keys: { ReactionGroup: null } }, ['TACTIQL1371'])));
     return built;
   };
 
@@ -526,6 +578,70 @@ describe.each(['react', 'preact'] as const)('%s', (framework) => {
         const print = await printDisagrees('labels', files, cache, log);
         expect(print.disagreements, print.compared.join('\n')).toEqual([]);
         expect(print.compared.length, JSON.stringify(log, null, 1)).toBeGreaterThan(0);
+      } finally {
+        stop();
+      }
+    }, compileLimit(3));
+
+    /** What one bar rendered since `from`, each change once: a value that flashes shows here. */
+    const rendered = (seen: readonly string[], id: string, from = 0) => seen.slice(from).filter((each) => each.startsWith(`${id}: `)).filter((each, index, all) => each !== all[index - 1]);
+
+    it('a reaction on a comment reached through a union\'s member (the timeline) shows at once, then the server\'s', async () => {
+      const files = { 'ReactionBar.tsx': one, 'IssuePage.tsx': timelinePage };
+      const { exports } = await project('timeline', files, shapesSdl);
+      const { server, log, view, settled, asked, stop } = await mount(framework, exports, cache, {}, shapesSdl);
+      try {
+        await until(() => expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=0;labeled bug;'));
+        await settled();
+        const from = exports.seen.length;
+        server.hold = ['Mutation'];
+        server.crowd = 1;
+        const heart = exports.handles.c1('HEART');
+        await until(() => expect(server.waiting()).toBe(1));
+        expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=1*;labeled bug;');
+        server.release();
+        await heart;
+        await settled();
+        expect(view.text()).toBe('c1: THUMBS_UP=0 HEART=2*;labeled bug;');
+        expect(rendered(exports.seen, 'c1', from), JSON.stringify(log, null, 1)).toEqual(['c1: THUMBS_UP=0 HEART=1*', 'c1: THUMBS_UP=0 HEART=2*']);
+        // The document cache asks the page again, as for a comment in a plain list: the page holds a list of comments.
+        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', ...(cache === 'document cache' ? ['IssuePageQuery'] : [])]);
+        expect(asked(), JSON.stringify(log, null, 1)).toEqual(cache === 'document cache' ? ['list of IssueComment'] : []);
+        const print = await printDisagrees('timeline', files, cache, log, shapesSdl);
+        expect(print.disagreements, print.compared.join('\n')).toEqual([]);
+      } finally {
+        stop();
+      }
+    }, compileLimit(3));
+
+    it.each([
+      ['in order', 'release'],
+      ['the newest first', 'releaseNewest'],
+    ] as const)('with refetch: false, two overlapping toggles of one group answered %s: the last call\'s value shows throughout and stays', async (_order, release) => {
+      const files = { 'ReactionBar.tsx': kept, 'IssuePage.tsx': page() };
+      const { exports } = await project('kept', files);
+      const { server, log, view, settled, stop } = await mount(framework, exports, cache);
+      try {
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;'));
+        await settled();
+        const from = exports.seen.length;
+        // The server runs each call when it comes (add, then remove) and holds its answer.
+        server.runFirst = true;
+        server.hold = ['Mutation'];
+        const add = exports.handles.i1('THUMBS_UP');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=3* HEART=0;c1: THUMBS_UP=0 HEART=0;'));
+        const remove = exports.handles.i1('THUMBS_UP');
+        await until(() => expect(view.text()).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;'));
+        await until(() => expect(server.waiting()).toBe(2));
+        server[release]();
+        await settled();
+        expect(view.text(), JSON.stringify(log, null, 1)).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;');
+        server[release]();
+        await Promise.all([add, remove]);
+        await settled();
+        expect(view.text(), JSON.stringify(log, null, 1)).toBe('i1: THUMBS_UP=2 HEART=0;c1: THUMBS_UP=0 HEART=0;');
+        expect(rendered(exports.seen, 'i1', from), JSON.stringify(log, null, 1)).toEqual(['i1: THUMBS_UP=3* HEART=0', 'i1: THUMBS_UP=2 HEART=0']);
+        expect(server.requests, JSON.stringify(log, null, 1)).toEqual(['IssuePageQuery', 'ReactionBar_addReactionMutation', 'ReactionBar_removeReactionMutation']);
       } finally {
         stop();
       }
