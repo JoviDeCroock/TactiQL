@@ -3156,9 +3156,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // read any field. Columns of another module are followed (TableImported selects done); TACTIQL1055 there is
     // `registryHandedOut`'s, for the functions an item of another module's list may hold.
     expect(errors('libraryKeysErrors.ts')).toEqual(
-      ['11:24 TACTIQL1013', '16:9 TACTIQL1352', '21:17 TACTIQL1352', '27:11 TACTIQL1352', '34:51 TACTIQL1013', '42:60 TACTIQL1055', '50:9 TACTIQL1352',
-        // Columns some code adds to are read by type (TACTIQL1013), and TACTIQL1001 says the list is filled where it is handed on.
-        '62:60 TACTIQL1013', '62:60 TACTIQL1001']);
+      // Columns handed in, and columns some code adds to, are read by type: their accessorKey and the functions TanStack
+      // calls with the rows (cell, ...) are not seen, said in one TACTIQL1352 (was TACTIQL1013, for the keys alone); TACTIQL1001
+      // says the list is filled where it is handed on.
+      ['11:24 TACTIQL1013', '16:9 TACTIQL1352', '21:17 TACTIQL1352', '27:11 TACTIQL1352', '34:51 TACTIQL1352', '42:60 TACTIQL1055', '50:9 TACTIQL1352',
+        '62:60 TACTIQL1352', '62:60 TACTIQL1001']);
     expect(exported('libraryKeysErrors.ts')).toHaveLength(9);
     expect(compile('libraryKeysErrors.ts').operations.find((operation) => operation.name === 'libraryKeysErrors_TableImportedQuery')!.document)
       .toMatch(/\bdone\b/);
@@ -3272,6 +3274,39 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was: the check of what a library enumerates asked the checker for the type arguments of `T[] & { total: number }`,
     // which is no type reference, and the checker process panicked: the compile stopped with a Go stack.
     expect(documents('intersectedList.tsx').intersectedList_TotalledTodosQuery).toMatch(/\btext\b/);
+  });
+
+  it('a grid or chart of a package given rows whole selects the fields its columns name written out, or says it cannot (antd, MUI X, recharts)', () => {
+    // Was TACTIQL1055 at every such element on main; then, once a const declared without a value counted as the component
+    // its type names (recharts 3's), MuiDynamic, ChartsMapped and ChartsAlone selected nothing and said nothing.
+    const name = 'libraryGrids.tsx';
+    const found = errors(name);
+    expect(found.filter((each) => /^(4[2-9]|5\d|6\d):/.test(each))).toEqual(['45:79 TACTIQL1352', '49:98 TACTIQL1013', '58:26 TACTIQL1352', '63:26 TACTIQL1352']);
+    const docs = reportedDocuments(name);
+    expect(['AntdInline', 'MuiInline', 'MuiMixed'].filter((fn) => !/\btext\b/.test(docs[`libraryGrids_${fn}Query`] ?? ''))).toEqual([]);
+    // A header that happens to name a field (`headerName: 'done'`) selects it: fetched and not read, at worst.
+    expect(docs.libraryGrids_MuiHeaderQuery).toMatch(/\bdone\b/);
+    // Columns written empty read nothing, and say nothing.
+    expect(docs.libraryGrids_AntdEmptyQuery).not.toMatch(/\btext\b/);
+    expect(found.filter((each) => each.startsWith('32:'))).toEqual([]);
+  });
+
+  it('a const of columns the walk does not open, or one a call makes, is said where it is handed (TACTIQL1352, its functions and strings in one)', () => {
+    // A const of this module the grid may write (see the host's listWriter) or of another module, and a call's result:
+    // their strings and functions are not seen. Opening a package component's const (as written) turns AntdConst into a
+    // selection of text, MuiConst too.
+    expect(errors('libraryGrids.tsx').filter((each) => /^(1\d|2\d|41):/.test(each))).toEqual(['16:72 TACTIQL1352', '24:72 TACTIQL1352', '24:72 TACTIQL1001', '28:72 TACTIQL1352', '28:72 TACTIQL1001', '41:69 TACTIQL1352']);
+    // The functions antd calls with the rows (render) and the strings that name fields (dataIndex), said once.
+    const message = compile('libraryGrids.tsx').diagnostics.find((diagnostic) => diagnostic.line === 16)!.message;
+    expect(message).toMatch(/\brender\b/);
+    expect(message).toMatch(/\bdataIndex\b/);
+  });
+
+  it('a table drawn by a call follows a column function written in the call, and says columns another call makes (TACTIQL1352)', () => {
+    // Was: `renderTable({ rows, columns: columnsOf<Todo>() })` selected nothing and said nothing: a function typed in place
+    // (`cell?: (row: T) => unknown`) was not seen to take the rows.
+    expect(errors('libraryCall.ts')).toEqual(['11:73 TACTIQL1352']);
+    expect(reportedDocuments('libraryCall.ts').libraryCall_CallInlineQuery).toMatch(/\btext\b/);
   });
 
   it('selects a key a library names through a type parameter constrained to an item of the data (ramda pluck, library sweep R3)', () => {

@@ -288,6 +288,39 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(2.5);
   });
 
+  it('asks the checker no more for columns of a library type four times as wide, which the walk cannot open', async () => {
+    // A grid's column type (antd's ColumnType<T>) has dozens of members, many typed by shared objects that do not mention the
+    // row type (`style: CSSProperties`). Walking each member again on every path, to depth 6, asked the checker 7 million
+    // times for one module of antd columns.
+    const grid = (members: number) => {
+      const shared = Array.from({ length: members }, (_, i) => `    style${i}?: Style;`).join('\n');
+      const fns = Array.from({ length: members }, (_, i) => `    on${i}?: (record: T, style: Style) => Style;`).join('\n');
+      return `declare module 'wide-grid' {\n  interface Style { color?: string; width?: number; inner?: Style; next?: Style }\n` +
+        `  export interface Column<T> {\n    title?: string;\n${shared}\n${fns}\n    children?: Column<T>[];\n    group?: Column<T>;\n  }\n` +
+        `  export function grid<T>(options: { rows: readonly T[]; columns: readonly Column<T>[] }): string;\n` +
+        `  export function makeColumns<T>(): Column<T>[];\n}\n`;
+    };
+    const page = `import { grid, makeColumns } from 'wide-grid';\nimport { startQuery, type Todo } from './graphql';\n` +
+      `export function page() { return grid({ rows: startQuery().todos({ limit: 2 }), columns: makeColumns<Todo>() }); }\n`;
+    const counted = async (members: number) => {
+      const { root, compiler } = await compilerFor({ 'Owner.ts': HOOK, 'grid.d.ts': grid(members), 'Page.ts': page });
+      try {
+        const counter = countRequests(compiler);
+        const result = compiler.transform(join(root, 'src', 'Page.ts'))!;
+        // Its functions are called with the rows and not seen: said, at the columns.
+        expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain('TACTIQL1352');
+        return counter.requests;
+      } finally {
+        compiler.close();
+      }
+    };
+    // The members of each type are asked for together: as many round trips for 48 members as for 12 (71 on either backend).
+    const small = await counted(12);
+    const wide = await counted(48);
+    expect(wide, `${small} round trips with 12 members, ${wide} with 48`).toBeLessThanOrEqual(small + 5);
+    expect(wide).toBeLessThan(150);
+  }, compileLimit(2));
+
   it('asks the checker about a module in a few round trips, not one per call', async () => {
     // Every request is a synchronous round trip to the checker process: on plain code,
     // one per call or argument used to be most of the time a check took.

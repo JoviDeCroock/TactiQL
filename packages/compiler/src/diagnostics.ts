@@ -4005,6 +4005,27 @@ const entries = {
           'declare const Series: <T = any>(props: { dataKey?: Key<T> }) => JSX.Element;\nexport function Page() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
+      {
+        id: 'plain-rows-for-the-library',
+        when: 'A component of a package is given the data whole and nothing beside it names a field where the compiler can see it (`field: name`)',
+        title: 'Hand it plain rows of the fields it shows',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Grid rows={todos} columns={[{ field: name }]} />;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Grid rows={todos.map((todo) => ({ id: todo.id, text: todo.text }))} columns={[{ field: name }]} />;",
+        setup: 'declare const Grid: <T>(props: { rows: readonly T[]; columns: readonly { field: string; render?: (row: T) => unknown }[] }) => JSX.Element;\n' +
+          'export function Page({ name }: { name: string }) {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'functions-in-sight',
+        when: "A value the compiler cannot open (a call's result, a prop) may hold functions a library calls with the data (antd's column `render`)",
+        title: 'Write the functions where the compiler can follow them',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Grid rows={todos} columns={makeColumns()} />;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Grid rows={todos} columns={[{ render: (todo) => todo.text }]} />;",
+        setup: 'interface Column<T> { title?: string; render?: (row: T) => unknown }\n' +
+          'declare const Grid: <T>(props: { rows: readonly T[]; columns: readonly Column<T>[] }) => JSX.Element;\n' +
+          'declare function makeColumns<T>(): Column<T>[];\nexport function Page() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
     ],
   },
   TACTIQL1370: {
