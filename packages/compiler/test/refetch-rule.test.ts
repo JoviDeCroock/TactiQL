@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { afterMutationGraphcache, insertedAt, laterMountLine, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
+import { afterMutationGraphcache, wholeLists, insertedAt, laterMountLine, insertReasons, insertTargets, mutationAsks, mutationResultTypes, namedResultTypes, patchAsks, refetchLines } from '../src/refetch-rule.ts';
 import {
   afterMutation,
   afterMutationLines,
@@ -454,18 +454,68 @@ describe('what is asked again after a mutation with Graphcache', () => {
 // arguments), its title. A list or an object without keys the result carries whole is carried;
 // a field with arguments never is.
 describe('what Graphcache keeps of a returned object a query reads', () => {
-  const rows = (fields: readonly string[]) => afterMutationGraphcache(
+  const rows = (fields: readonly string[], lists: readonly string[] = []) => afterMutationGraphcache(
     { Issue: { keys: ['id'], fields: ['id', ...fields] } }, ['AddReactionPayload', 'Issue'], [{ name: 'IssuePageQuery', typenames: ['Issue', 'Label'] }],
-    ['Issue'], [], () => ['labels(first:)', 'reactionGroups[]', 'subject{}', 'title'],
+    ['Issue'], [], () => ['labels(first:)', 'reactionGroups[]', 'subject{}', 'title'], { lists },
   ).map((row) => `${row.query}: ${row.outcome}${row.why.length ? ` ${row.why.map((each) => each.rule).join(', ')}` : ''}`);
 
   it('asks the query that reads a field the result does not carry: its key alone carries nothing', () => {
     expect(rows([])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:), reads Issue.reactionGroups[], reads Issue.subject{}, reads Issue.title']);
   });
 
-  it('counts a list or an object the result carries whole as carried, a field with arguments never', () => {
-    expect(rows(['reactionGroups', 'subject', 'title', 'labels'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:)']);
-    expect(rows(['reactionGroups', 'subject', 'title'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:)']);
+  it('counts a list the result carries whole as carried; an object without keys and a field with arguments never', () => {
+    expect(rows(['reactionGroups', 'subject', 'title', 'labels'], ['Issue.reactionGroups'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:), reads Issue.subject{}']);
+    // In `fields` without being a list the result writes whole (its items have keys, or it is not one): asked, as the run time asks.
+    expect(rows(['reactionGroups', 'title'])).toEqual(['IssuePageQuery: asked reads Issue.labels(first:), reads Issue.reactionGroups[], reads Issue.subject{}']);
+  });
+});
+
+// GitHub's reaction groups have no key fields. A mutation whose result carries them whole under
+// the issue (its `fields` list `reactionGroups`, as the compiler lists a list whose items every
+// query reads no more of than the result selects) writes them in place of a query's: on either
+// cache a query that reads only them is updated from the result.
+describe('a list without keys the result carries whole', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'gh-shapes');
+  let compiler: Compiler;
+  let operations: readonly LinkedOperation[];
+  let schema: SchemaModel;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: false }));
+    operations = compiler.check().operations;
+    schema = SchemaModel.fromFiles([join(root, 'schema.graphql')]);
+  });
+  afterAll(() => compiler.close());
+
+  const words = (rows: readonly { query: string; outcome: string; why: readonly { rule: string }[] }[]) =>
+    rows.map((row) => `${row.query}: ${row.outcome}${row.why.length ? ` ${row.why.map((each) => each.rule).join(', ')}` : ''}`);
+  const rows = (listed: boolean) => {
+    const mutation = operations.find((operation) => operation.name === 'calls_reactShown_addReactionMutation')!;
+    // `subject` is a Reactable: what it selects applies to an issue and to a comment alike.
+    const list = (type: string) => ({ ...mutation.entities![type]!, fields: [...mutation.entities![type]!.fields, 'reactionGroups'].sort() });
+    const entities = listed ? { ...mutation.entities, Issue: list('Issue'), IssueComment: list('IssueComment') } : mutation.entities;
+    const queries = operations.filter((operation) => operation.name === 'ReactionBarQuery');
+    const whole = wholeLists(schema, mutation.document, entities);
+    return {
+      whole,
+      document: words(afterMutation(entities, mutation.typenames, queries, mutation.directResultTypes, mutation.namedResultTypes, mutation.abstractResultTypes, compiler.itemFields(queries), whole)),
+      graphcache: words(afterMutationGraphcache(entities, mutation.typenames, queries, mutation.directResultTypes ?? [], mutation.abstractResultTypes ?? [], () => ['reactionGroups[]'], whole)),
+    };
+  };
+
+  it('asks a query of the groups while the result does not list them as carried', () => {
+    expect(rows(false)).toEqual({
+      whole: { lists: [], only: [] },
+      document: ['ReactionBarQuery: asked ReactionGroup has no key fields, ReactorConnection has no key fields, reads Issue.reactionGroups[]'],
+      graphcache: ['ReactionBarQuery: asked reads Issue.reactionGroups[]'],
+    });
+  }, compileLimit(5));
+
+  it('updates it from the result on both caches once they are: the groups and what is below them are written with the list', () => {
+    expect(rows(true)).toEqual({
+      whole: { lists: ['Issue.reactionGroups', 'IssueComment.reactionGroups'], only: ['ReactionGroup', 'ReactorConnection'] },
+      document: ['ReactionBarQuery: patched'],
+      graphcache: ['ReactionBarQuery: patched'],
+    });
   });
 });
 

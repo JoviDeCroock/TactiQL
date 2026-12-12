@@ -42,9 +42,17 @@ const sdl = readFileSync(join(fixture, 'schema.graphql'), 'utf8');
 
 type Cache = 'document' | 'Graphcache';
 
+/**
+ * What the compiler writes once it lists a list without keys as carried (every query reads no
+ * more of its items than the result selects): `reactionGroups` in the fields of the reacting
+ * call's issue and comment (its `subject` is a Reactable).
+ */
+const listed = (code: string) => code.replace(/(const \$nogql_calls_reactShown_addReactionMutation = .*?"entities":\{)(.*?\}\})/, (_match, head: string, entities: string) =>
+  head + entities.replace(/"(Issue|IssueComment)":\{"keys":\["id"\],"fields":\[\]\}/g, '"$1":{"keys":["id"],"fields":["reactionGroups"]}'));
+
 /** The fixture compiled as a project on the cache is, its modules written as an app's build would. */
-async function compile(cache: Cache) {
-  const root = join(scratch, cache);
+async function compile(cache: Cache, carried = false) {
+  const root = join(scratch, `${cache}${carried ? '-carried' : ''}`);
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
   const files = readdirSync(join(fixture, 'src'));
@@ -62,14 +70,17 @@ async function compile(cache: Cache) {
     mkdirSync(out, { recursive: true });
     for (const file of ['graphql.ts', ...files.filter((file) => file.endsWith('.tsx'))]) {
       const path = join(root, 'src', file);
-      const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
+      const compiled = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
+      const code = carried && file === 'calls.tsx' ? listed(compiled) : compiled;
+      if (carried && file === 'calls.tsx' && code === compiled) throw new Error('the reacting call\'s entities are not where the test looks for them');
       const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
     }
     const load = async <T,>(file: string) => (await import(pathToFileURL(join(out, file)).href)) as T;
     const { IssuePage } = await load<{ IssuePage: (props: { id: string }) => string }>('IssuePage.ts');
     const { Calls } = await load<{ Calls: (props: { id: string }) => Record<string, () => Promise<unknown>> }>('calls.ts');
-    return { diagnostics: result.diagnostics, IssuePage, Calls };
+    const { ReactionBar } = await load<{ ReactionBar: (props: { id: string }) => string }>('ReactionBar.ts');
+    return { diagnostics: result.diagnostics, IssuePage, Calls, ReactionBar };
   } finally {
     compiler.close();
   }
@@ -133,51 +144,77 @@ const scenarios: { call: string; shows: string; asked: number }[] = [
   { call: 'react', shows: 'Crash on start | THUMBS_UP:1:-,HEART:3:mine | triage | comment first', asked: 1 },
   { call: 'label', shows: 'Crash on start | THUMBS_UP:1:-,HEART:2:- | triage,bug | comment first,labeled bug', asked: 1 },
   { call: 'comment', shows: 'Crash on start | THUMBS_UP:1:-,HEART:2:- | triage | comment first,comment second', asked: 1 },
+  // The result carries the groups under the issue, not its title, labels or timeline: asked.
+  { call: 'reactShown', shows: 'Crash on start | THUMBS_UP:1:-,HEART:3:mine | triage | comment first', asked: 1 },
   // The app said `refetch: false`: the page keeps what it shows.
   { call: 'reactQuietly', shows: BEFORE, asked: 0 },
 ];
 
 const apps = { document: await compile('document'), Graphcache: await compile('Graphcache') };
+const carriedApps = { document: await compile('document', true), Graphcache: await compile('Graphcache', true) };
 
 describe("GitHub's shapes after a mutation that carries only the issue's key", () => {
   it('compile on both caches', () => {
     expect(apps.document.diagnostics).toEqual([]);
     expect(apps.Graphcache.diagnostics).toEqual([]);
+    expect(carriedApps.document.diagnostics).toEqual([]);
+    expect(carriedApps.Graphcache.diagnostics).toEqual([]);
   });
 
   for (const cache of ['document', 'Graphcache'] as const) {
     for (const scenario of scenarios) {
       it(`[${cache}] ${scenario.call}: the page shows the issue as the mutation left it, asked ${scenario.asked === 1 ? 'once' : 'not at all'}`, async () => {
         const { IssuePage, Calls } = apps[cache];
-        const { fetch, requests } = server();
-        const exchanges: Exchange[] = [cache === 'Graphcache' ? withGraphcache() : cacheExchange, afterCacheExchange(), fetchExchange];
-        const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges, fetch: fetch as never, preferGetMethod: false });
-        const held: { calls?: Record<string, () => Promise<unknown>> } = {};
-        function Page() {
-          return h('p', null, IssuePage({ id: 'I1' }));
-        }
-        function Host() {
-          held.calls = Calls({ id: 'I1' });
-          return null;
-        }
-        const container = window.document.createElement('div') as unknown as HTMLElement;
-        const root = createRoot(container);
-        try {
-          root.render(h(Provider, { value: client } as never, h(Suspense, { fallback: h('p', null, 'Loading') }, h(Page), h(Host))));
-          await until(() => expect(container.textContent).toBe(BEFORE));
-          const log = requestLog(client);
-          const sent = requests.length;
-          await held.calls![scenario.call]!();
-          await until(() => expect(container.textContent).toBe(scenario.shows));
-          // Anything more the mutation would ask has had its time.
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          expect(container.textContent).toBe(scenario.shows);
-          expect(requests.slice(sent).filter((name) => name === 'IssuePageQuery'), log.lines.join('\n')).toHaveLength(scenario.asked);
-          log.stop();
-        } finally {
-          root.unmount();
-        }
+        const asked = await run(cache, () => IssuePage({ id: 'I1' }), Calls, BEFORE, scenario.call, scenario.shows, 'IssuePageQuery');
+        expect(asked.count, asked.log).toBe(scenario.asked);
+      });
+    }
+  }
+
+  // A reaction bar with a query of its own reads the groups alone, which the reacting call's
+  // result carries: asked once while the compiler does not list them as carried (the patch then
+  // writes nothing of objects without keys), not at all once it does (written whole).
+  for (const cache of ['document', 'Graphcache'] as const) {
+    for (const carried of [false, true]) {
+      it(`[${cache}] reactShown: the reaction bar shows the groups the server returned, asked ${carried ? 'not at all where the result lists them as carried' : 'once otherwise'}`, async () => {
+        const { ReactionBar, Calls } = (carried ? carriedApps : apps)[cache];
+        const asked = await run(cache, () => ReactionBar({ id: 'I1' }), Calls, 'THUMBS_UP:1:-,HEART:2:-', 'reactShown', 'THUMBS_UP:1:-,HEART:3:mine', 'ReactionBarQuery');
+        expect(asked.count, asked.log).toBe(carried ? 0 : 1);
       });
     }
   }
 }, compileLimit(5));
+
+/** Renders `show` with the calls on the cache, makes `call`, and counts the requests of `query` after it once the screen shows `after`. */
+async function run(cache: Cache, show: () => string, Calls: (props: { id: string }) => Record<string, () => Promise<unknown>>, before: string, call: string, after: string, query: string) {
+  const { fetch, requests } = server();
+  const exchanges: Exchange[] = [cache === 'Graphcache' ? withGraphcache() : cacheExchange, afterCacheExchange(), fetchExchange];
+  const client = new Client({ url: 'http://127.0.0.1:9/graphql', exchanges, fetch: fetch as never, preferGetMethod: false });
+  const held: { calls?: Record<string, () => Promise<unknown>> } = {};
+  function Page() {
+    return h('p', null, show());
+  }
+  function Host() {
+    held.calls = Calls({ id: 'I1' });
+    return null;
+  }
+  const container = window.document.createElement('div') as unknown as HTMLElement;
+  const root = createRoot(container);
+  try {
+    root.render(h(Provider, { value: client } as never, h(Suspense, { fallback: h('p', null, 'Loading') }, h(Page), h(Host))));
+    await until(() => expect(container.textContent).toBe(before));
+    const log = requestLog(client);
+    const sent = requests.length;
+    await held.calls![call]!();
+    await until(() => expect(container.textContent).toBe(after));
+    // Anything more the mutation would ask has had its time.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(container.textContent).toBe(after);
+    const count = requests.slice(sent).filter((name) => name === query).length;
+    const lines = log.lines.join('\n');
+    log.stop();
+    return { count, log: lines };
+  } finally {
+    root.unmount();
+  }
+}
