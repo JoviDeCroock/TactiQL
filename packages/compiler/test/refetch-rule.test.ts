@@ -645,7 +645,7 @@ describe('a null link or an empty list, with Graphcache', () => {
 /** Places as `queryPlaces` gives them, from plain lists. */
 function queryPlacesOf(lists: { open: Record<string, { list: boolean; lists: string[]; from: string[]; filtered: string[] }>; links: Record<string, Record<string, string[]>> }) {
   return {
-    open: new Map(Object.entries(lists.open).map(([type, place]) => [type, { list: place.list, lists: new Set(place.lists), from: new Set(place.from), filtered: new Set(place.filtered) }])),
+    open: new Map(Object.entries(lists.open).map(([type, place]) => [type, { list: place.list, lists: new Set(place.lists), held: new Set<string>(), from: new Set(place.from), filtered: new Set(place.filtered) }])),
     reads: new Map<string, Set<string>>(),
     links: new Map(Object.entries(lists.links).map(([type, fields]) => [type, new Map(Object.entries(fields))])),
   };
