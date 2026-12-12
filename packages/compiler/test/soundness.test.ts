@@ -3204,6 +3204,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       .toContain('"todo.author?.todos" holds data of the items of "todos" that "useGrid" calls "(todo) => todo.author?.todos" with');
   });
 
+  it('takes no helper of a library that code may hand rows to for one that holds none: what is read of the rows it keeps is selected or said (sealedHelper)', () => {
+    // Exported, a `let`, handed whole to the project, kept in an object or returned, given rows by a method (also by a
+    // spread or a function naming rows outside it, also on what one of its methods returns), made by a project function
+    // or with rows: each export selects what it reads, or its read is an error's location or one of its related ones.
+    const name = 'sealedHelperKept.tsx';
+    const lines = readFileSync(file(name), 'utf8').split('\n');
+    const { operations, diagnostics } = compile(name);
+    const said = failures(diagnostics).flatMap((diagnostic) => [diagnostic.line, ...(diagnostic.related ?? []).map((location) => location.line)]);
+    const unsaid = exported(name).filter((fn) => {
+      const start = lines.findIndex((line) => line.startsWith(`export function ${fn}(`)) + 1;
+      const end = lines.indexOf('}', start) + 1;
+      const document = operations.find((operation) => operation.name === `sealedHelperKept_${fn}Query`)?.document ?? '';
+      return !/\b(?:text|done)\b/.test(document) && !said.some((line) => line > start && line <= end);
+    });
+    expect(unsaid).toEqual([]);
+    expect(exported(name)).toHaveLength(25);
+  });
+
   it('takes a getter of the project to run on any read of its property: by a key, a spread, a pattern (QA13 #1–#4)', () => {
     // Was (88e34511): BracketGetter, ConstantKeyGetter, ObjectSpreadGetter, DestructureGetter, RestGetter,
     // AssignedPatternGetter and ShadowedUndefined compiled, `1n / divisor` hoisted past the getter (or the `valueOf` that
