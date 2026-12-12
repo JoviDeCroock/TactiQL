@@ -138,11 +138,15 @@ own operation is not a new request of its own), `patched`, `left-alone` (a query
   named in the first line), or `--base`. A base without a snapshot: it says so and how to get
   one, exit code 0. `--markdown`: a line per operation with the details folded; `--json`:
   `{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, renamed?: {
-  from, because? }, id?: { before, after }, changes: [{ kind, field?, path?, perItemOf?,
-  provenance?, everyItem?, because?, before?, after?, query? }] }], counts }`; `status` is
-  `added`, `removed`, `changed` or `renamed`: an operation whose module's name took a directory
-  because a module of its file name came (`renamed: was PageQuery; its module's name took a
-  directory, since src/admin/Page.tsx has the same file name`, and its new persisted id). Exit
+  from, because?, parts?, through? }, id?: { before, after }, changes: [{ kind, field?, path?,
+  perItemOf?, provenance?, everyItem?, because?, before?, after?, query? }] }], counts }`;
+  `status` is `added`, `removed`, `changed` or `renamed`: an operation whose module's name took
+  a directory because a module of its file name came (`renamed: was PageQuery; its module's
+  name took a directory, since src/admin/Page.tsx has the same file name`, and its new
+  persisted id), one whose `<Later>` parts were renamed with the module of their component
+  (`parts`: each label and retry operation, before and after), or one that kept its name and
+  got another persisted id because a fragment it spreads was renamed (`through`: the files of
+  those modules). Exit
   code 0, unless `--fail-on <kinds>` names a kind the diff has (1).
 
 ### In every pull request

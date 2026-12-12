@@ -232,6 +232,9 @@ export default function tactiqlLoader(this: LoaderContext, code: string): void {
         return callback(new Error(result.errors.map((error) => session.message(error, this.resourcePath, code).text).join('\n\n')));
       }
       if (result.operations.length) writeManifest(running);
+      // `next build`: operations renamed since the committed snapshot, said once, as `tactiql codegen --check` says it.
+      const renamed = production && result.operations.length ? session.renameNote() : undefined;
+      if (renamed) this.emitWarning(new Error(renamed));
       // `next dev`: the operations snapshot kept current once compiles settle, as webpack's
       // watch mode and the other dev plugins keep it; `next build` writes none.
       if (!production) session.scheduleSnapshot(undefined, (wrote) => traceLine({ pid: process.pid, snapshot: wrote }));

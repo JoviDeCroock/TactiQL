@@ -19,8 +19,12 @@ then follows every read:
    same file name, it starts with the directories that tell them apart
    (`src/users/List.tsx` and `src/orders/List.tsx` are `users_List` and `orders_List`; one
    nearer the root than the others keeps `List`, and a test elsewhere never renames a module).
-   A module that gets a directory changes its operations' names and persisted ids:
-   `tactiql diff` says `renamed:` and names the file that came. Passing data to that function, as a call or JSX,
+   A module that gets a directory (or gives it back) changes the names and persisted ids of
+   its operations and of its `<Later>` parts' retry operations, and the persisted ids of the
+   queries that spread its fragments: `tactiql diff` says `renamed:` for each and names the file
+   that came. `tactiql codegen --check`, `tactiql check` and a build with a bundler plugin say it
+   once when the committed operations snapshot still has the old names; without a committed
+   snapshot there is nothing to compare, and nothing is said. Passing data to that function, as a call or JSX,
    spreads the fragment where the data came from (one that selects nothing, like a helper
    that hands its parameters back in an object, is left out). Queries are linked across modules.
    `Todo | undefined` is a fragment too. A parameter typed structurally
