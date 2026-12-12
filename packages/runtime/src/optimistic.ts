@@ -555,7 +555,8 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
   if (!allow) return;
   // A normalized cache (Graphcache) keeps the old value of what the result does not carry: a
   // query that holds an object of the result and reads such a field of it is asked, where the
-  // cache did not ask it already (urql's document cache asks each, see `decide`).
+  // cache did not ask it already (urql's document cache asks each, see `decide`); so is one
+  // whose root field the object may stop matching.
   if (rule.result) {
     // A key the call removes an object from or inserts into is asked for that once it settles
     // (see `reexecute`): its words come first (`Ticket removed`), as print names them.
@@ -568,7 +569,10 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
       const stale: number[] = [];
       for (const [key, data] of shown) {
         if (asking.has(key) || buffered.has(key) || store.dropped.has(key) || rule.verdicts.get(key)?.ask === false) continue;
-        const found = heldStale(rule.result, data);
+        // A root field that takes the key and other arguments (`openTicket(id:, status:)`) can stop
+        // matching the object: Graphcache keeps the link, the server may answer null now.
+        const verdict = rule.verdicts.get(key);
+        const found = (verdict?.ask && verdict.rule.endsWith(' may stop matching') ? verdict.rule : undefined) ?? heldStale(rule.result, data);
         if (found) (words ??= (own?.held.has(key) ? overlayRule(store, own, data) : undefined) ?? found, stale.push(key));
       }
       if (!words) continue;

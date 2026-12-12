@@ -545,6 +545,18 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     expect(mutationOf(log).skipped).toBeUndefined();
   });
 
+  it('asks again with Graphcache a query whose root field takes the key and another argument: the cache keeps the link', async () => {
+    const server = helpdeskServer();
+    const log = start(server.client(graphcache()), h(Open, { key: 'a' }));
+    await shown('open: t1 OPEN;');
+    log.clear();
+    await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(text()).toBe('open: not found;'));
+    await settle();
+    expect(sent(log)).toEqual(['mutation setStatus (call)', `query OpenTicketQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
+    expect(log.find((entry) => entry.operation === 'OpenTicketQuery' && entry.outcome === 'network')!.cause?.rule).toBe('openTicket(run:status:) may stop matching');
+  });
+
   it('asks again where the result moves a link to an object whose own link it carries by key only, where the query had none', async () => {
     const server = helpdeskServer();
     const log = start(server.client(), h(Managed, { key: 'a' }));

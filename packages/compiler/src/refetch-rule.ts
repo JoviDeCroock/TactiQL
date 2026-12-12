@@ -593,7 +593,7 @@ export function afterMutation(
 export function afterMutationGraphcache(
   entities: ResultEntities | undefined,
   typenames: readonly string[],
-  queries: readonly { readonly name: string; readonly typenames: readonly string[] }[],
+  queries: readonly { readonly name: string; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined }[],
   directResultTypes: readonly string[],
   abstractTypes: readonly string[],
   selections: (query: string, type: string) => readonly string[] | undefined,
@@ -607,6 +607,8 @@ export function afterMutationGraphcache(
     if (!held.length) continue;
     const why: { rule: string; when: string; type: string }[] = [];
     for (const [type, entity] of held) {
+      // A root field that takes the key and other arguments can stop matching the object: the cache keeps the link.
+      for (const field of sorted(query.places?.open.get(type)?.filtered ?? [])) why.push({ rule: `${field} may stop matching`, when: `when it holds ${theObject(type)}`, type });
       // A nested key-only link identifies its target: the cache writes nothing of it.
       if (onlyLinked(type, entity)) continue;
       for (const entry of selections(query.name, type) ?? []) {
