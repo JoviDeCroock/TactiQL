@@ -1582,6 +1582,82 @@ export default function LaterCached() {
   return <main><Suspense fallback={<p id="hole">Loading</p>}><Dynamic /></Suspense></main>;
 }
 `,
+  // <Later> under a shared 'use cache' that fills at the build (a prerender): no GraphQL server
+  // listens then, so the api answers in the process, in parts as the example's server does. A
+  // build with NOGQL_E2E_LATER_PART_FAILS=1 has the comments fail (the part's field errors).
+  'later-built/page.cc.tsx': `import { cacheLife } from 'next/cache';
+import { connect, Later } from '../../../graphql';
+import { execute, respond } from '../../../server/todos';
+import { Comments } from '../later/Comments';
+import { laterTodo } from '../later/queries';
+
+const builtApi = connect({
+  url: 'http://in-process.invalid/graphql',
+  preferGetMethod: false,
+  fetch: async (_url, init) =>
+    respond(await execute(JSON.parse(String(init?.body)), process.env.NOGQL_E2E_LATER_PART_FAILS === '1' ? 'Bearer comments-down' : \`Bearer \${process.env.API_TOKEN ?? 'server-token'}\`)),
+  shared: true,
+});
+
+async function Cached({ id }: { id: string }) {
+  'use cache';
+  cacheLife('hours');
+  const todo = await builtApi.fetch(laterTodo, id);
+  if (!todo) return null;
+  return (
+    <>
+      <h1 id="title">{todo.text}</h1>
+      <Later pending={<p id="pending">Loading comments…</p>} fallback={<p id="failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="comments" />
+      </Later>
+    </>
+  );
+}
+
+export default function LaterBuilt() {
+  return <main><Cached id="t4" /></main>;
+}
+`,
+  // The same at a request (after connection()), on the example's server, whose comments a test
+  // fails (PATCH /graphql?fail); an error boundary of the app's own.
+  'later-cached-fails/page.cc.tsx': `import { Suspense } from 'react';
+import { cacheLife } from 'next/cache';
+import { connection } from 'next/server';
+import { getApi } from '../../../api';
+import { Later } from '../../../graphql';
+import { Comments } from '../later/Comments';
+import { laterTodo } from '../later/queries';
+
+async function Cached({ id }: { id: string }) {
+  'use cache';
+  cacheLife('hours');
+  const todo = await getApi().fetch(laterTodo, id);
+  if (!todo) return null;
+  return (
+    <>
+      <h1 id="title">{todo.text}</h1>
+      <Later pending={<p id="pending">Loading comments…</p>} fallback={<p id="failed">Could not load the comments.</p>}>
+        <Comments todo={todo} name="comments" />
+      </Later>
+    </>
+  );
+}
+
+async function Dynamic() {
+  await connection();
+  return <Cached id="t3" />;
+}
+
+export default function LaterCachedFails() {
+  return <main><Suspense fallback={<p id="hole">Loading</p>}><Dynamic /></Suspense></main>;
+}
+`,
+  'later-cached-fails/error.cc.tsx': `'use client';
+
+export default function LaterCachedFailsError({ reset }: { error: Error; reset: () => void }) {
+  return <p id="cached-error">Something went wrong. <button id="cached-retry" onClick={reset}>Try again</button></p>;
+}
+`,
   'later-private/page.cc.tsx': `import { Suspense } from 'react';
 import { cacheLife } from 'next/cache';
 import { getApi } from '../../../api';
@@ -1754,13 +1830,13 @@ function env(distDir: string, { plain = false, env: extra = {} }: { plain?: bool
 }
 
 /** Runs `next build`, returning its output; rejects with the output when it fails. */
-function build(bundler: Bundler, distDir: string): Promise<string> {
+function build(bundler: Bundler, distDir: string, extra: Record<string, string> = {}): Promise<string> {
   const started = Date.now();
   // Next keeps `unstable_cache` and fetch entries in the build directory across builds: an
   // entry an earlier run stored would answer this one (a year's revalidate by default).
   rmSync(join(root, distDir, 'cache', 'fetch-cache'), { recursive: true, force: true });
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [nextBin, 'build', ...(bundler === 'webpack' ? ['--webpack'] : [])], { cwd: root, env: env(distDir) });
+    const child = spawn(process.execPath, [nextBin, 'build', ...(bundler === 'webpack' ? ['--webpack'] : [])], { cwd: root, env: env(distDir, { env: extra }) });
     let output = '';
     child.stdout.on('data', (chunk) => (output += chunk));
     child.stderr.on('data', (chunk) => (output += chunk));
@@ -2559,6 +2635,58 @@ async function prefetchesLater(server: Server): Promise<void> {
  * entry, part and all, asking nothing. A runtime prefetch (`next-router-prefetch: 2`) of a
  * `'use cache: private'` waits for the part and holds it.
  */
+/** The ids of a `<Later>` page under 'use cache' that a response's HTML has, outside React's hidden streamed content. */
+const CACHED_IDS = ['hole', 'title', 'pending', 'comments', 'failed', 'cached-error'];
+function cachedIdsIn(html: string): string {
+  const shown = html.replace(/<div hidden[^>]*>[\s\S]*?<\/div>/g, '');
+  return CACHED_IDS.filter((id) => shown.includes(`id="${id}"`)).join(',') || 'none';
+}
+
+/** What `next build` printed about a route: its row in the route table, or what a failed build said of it and of the part. */
+function buildSays(output: string, route: string): string {
+  const lines = output.split('\n').map((line) => line.trim());
+  const row = lines.find((line) => new RegExp(`\\s${route.replaceAll('/', '\\/')}(\\s|$)`).test(line));
+  if (row) return row.replace(/^[├└┌│]\s*/, '').replace(/\s+/g, ' ');
+  const named = [...new Set(lines.filter((line) => line.includes(route)))];
+  // The part's error, once (each prerender worker that tried says it).
+  const error = lines.find((line) => /comments service is down/.test(line));
+  return [...named, ...(error ? [error] : [])].join(' | ');
+}
+
+/**
+ * `<Later>` under a shared 'use cache' at a request (`/e2e/later-cached-fails`, todo t3): the
+ * part's field errors (PATCH /graphql?fail) at the first visit, then the comments come back.
+ * At each step what the HTML has, what the browser shows once hydrated, and what the example
+ * server answered.
+ */
+async function cachedLaterFails(server: Server, browser: Browser): Promise<Record<string, string>> {
+  const seen: Record<string, string> = {};
+  const visit = async (step: string) => {
+    await clear(server);
+    browserRequests.length = 0;
+    const response = await fetch(`${server.url}/e2e/later-cached-fails`);
+    const html = await response.text();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const server_ = names(await log(server)).join(' ') || 'nothing';
+    const { page } = await load(server, browser, '/e2e/later-cached-fails', (page) => $(page, '#title') !== null || $(page, '#cached-error') !== null || $(page, '#failed') !== null);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    const shown = shows(page, CACHED_IDS);
+    await page.close();
+    await clear(server);
+    seen[step] = `${response.status}, the HTML has ${cachedIdsIn(html)}, asked ${server_}; the browser shows ${shown}, asked ${browserRequests.join(' ') || 'nothing'}`;
+  };
+  await failParts(server);
+  try {
+    await visit('failing');
+  } finally {
+    await releaseParts(server);
+  }
+  await visit('then not failing');
+  await visit('again');
+  seen.open = String((await stateOf(server)).open);
+  return seen;
+}
+
 async function cachesLater(server: Server): Promise<void> {
   const html = (path: string, member: string) => fetch(server.url + path, { headers: { cookie: `member=${member}` } }).then((response) => response.text());
   // The shared cache: filled while the part is held, then a request it answers.
@@ -3438,7 +3566,9 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
       'e2e_later_loading_page_LaterLoadingPage_Comments_retry',
       'e2e_later_server_page_LaterServerPage_Comments_retry',
       'e2e_later_throws_page_LaterThrowsPage_Comments_retry',
+      'e2e_laterbuilt_page_Cached_Comments_retry',
       'e2e_latercached_page_Cached_Comments_retry',
+      'e2e_latercachedfails_page_Cached_Comments_retry',
       'e2e_laterprivate_page_Private_Comments_retry',
       'e2e_nested_page_Later_toggleTodoMutation',
       'keyed_queries_keyedLeadQuery',
@@ -4027,6 +4157,68 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
       await cachesLater(server);
       expect(server.output()).not.toMatch(/nogql:/);
     } finally {
+      await server.stop();
+    }
+  });
+
+  it("<Later> under a shared 'use cache' when the part's field errors and when it does not, at the build: what next build says and what the page shows", async () => {
+    const output = await cacheComponentsBuild(bundler);
+    const seen: Record<string, string> = { 'not failing, build': buildSays(output, '/e2e/later-built') };
+    const server = await serve('start', bundler, distDir);
+    try {
+      await clear(server);
+      const html = await (await fetch(`${server.url}/e2e/later-built`)).text();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      seen['not failing, page'] = `the HTML has ${cachedIdsIn(html)}, comments ${/<ul id="comments">(.*?)<\/ul>/.exec(html)?.[1]}, asked ${names(await log(server)).join(' ') || 'nothing'}`;
+    } finally {
+      await server.stop();
+    }
+    // The comments fail at the build: a build of its own.
+    const failing = `.next-e2e-cc-fails-${bundler}`;
+    let built: string | undefined;
+    try {
+      built = await build(bundler, failing, { NOGQL_E2E_LATER_PART_FAILS: '1' });
+      seen['failing, build'] = `built: ${buildSays(built, '/e2e/later-built')}`;
+    } catch (error) {
+      seen['failing, build'] = `failed: ${buildSays((error as Error).message, '/e2e/later-built')}`;
+    }
+    if (built !== undefined) {
+      const server = await serve('start', bundler, failing, { env: { NOGQL_E2E_LATER_PART_FAILS: '1' } });
+      try {
+        await clear(server);
+        const response = await fetch(`${server.url}/e2e/later-built`);
+        const html = await response.text();
+        seen['failing, page'] = `${response.status}, the HTML has ${cachedIdsIn(html)}, asked ${names(await log(server)).join(' ') || 'nothing'}`;
+      } finally {
+        await server.stop();
+      }
+    }
+    // A part that fails in a prerender fails the query (docs/guide/later.md), and so the build:
+    // nothing of the page is kept, its <Later>'s fallback neither.
+    expect(seen).toEqual({
+      'not failing, build': '○ /e2e/later-built 1h 1d',
+      'not failing, page': 'the HTML has title,comments, comments <li>Looks good</li><li>Ship it</li>, asked nothing',
+      'failing, build':
+        'failed: Error occurred prerendering page "/e2e/later-built". Read more: https://nextjs.org/docs/messages/prerender-error | Export encountered an error on /e2e/later-built/page: /e2e/later-built, exiting the build. | ⨯ Error [CombinedError]: [GraphQL] The comments service is down',
+    });
+  });
+
+  it("<Later> under a shared 'use cache' at a request: the part's field errors at the first visit, then it does not", async () => {
+    await cacheComponentsBuild(bundler);
+    const server = await serve('start', bundler, distDir);
+    const browser = newBrowser();
+    try {
+      const QUERY = 'later_queries_laterTodoQuery';
+      // The query fails in a 'use cache' scope (docs/guide/later.md): the route's error boundary, not
+      // the <Later>'s fallback; nothing cached, so the next visit asks again and the one after it does not.
+      expect(await cachedLaterFails(server, browser)).toEqual({
+        failing: `200, the HTML has hole, asked ${QUERY}; the browser shows cached-error, asked nothing`,
+        'then not failing': `200, the HTML has hole, asked ${QUERY}; the browser shows title,comments, asked nothing`,
+        again: '200, the HTML has hole, asked nothing; the browser shows title,comments, asked nothing',
+        open: '0',
+      });
+    } finally {
+      await browser.close();
       await server.stop();
     }
   });
