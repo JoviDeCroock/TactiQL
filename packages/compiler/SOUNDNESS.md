@@ -44,6 +44,7 @@ The **Takes** column says which of three things a place uses:
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
 | `isExternalCallLike` | 1 | outside | Inside: followed where it is called. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
+| `packageCode` | 1 | outside | Whether a call runs a package's code: its declaration has no code and is not the language's, the runtime's, the generated module's or a `useAction()` run; then a spread handed to it is walked as its props or arguments, or said (`unreadArguments`, `spreadPassThrough`). A value of several functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/gridSpreadsErrors.tsx` |
 | `isExternalCall` | 1 | outside | Inside, as above. | `soundness/src/soundness/castIntoLibrary.ts` |
 | `libraryCallbackOf` | 1 | outside | Grouping and wording only (`groupKept`): whether a function handed to a call is handed to code out of sight. What it reads is reported whatever this says. A value of project functions is inside. | `soundness/src/soundness/tableColumns.tsx` |
 | `libraryArgument` | 1 | outside | Whether a cast `as any` is an argument of a library call, for TACTIQL1160's wording. A value of project functions is inside. | `soundness/src/soundness/castIntoLibrary.ts` |
@@ -98,7 +99,7 @@ The **Takes** column says which of three things a place uses:
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
 | `liveHandoff` | 2 | code | Whether a live query is handed to a project function: the same answer for each project function. A value of a project and a library function is not probed: open. | `live/src/liveErrors.tsx` |
 | `valueBodies` | 1 | code | A parameter of a callback whose callee is a project function with code is `unknown`: the same answer for each. A value that may also be a library function is not probed: open. | `soundness/src/soundness/qa9Refused.ts` |
-| `unreadUse` | 1 | code | The props of the component a tag names. A tag that is a value of several takes the checker's one. Not probed: open. A tag with no function (a class) or one without a body, declared in a package, takes no write of its props: a const handed there is opened (`classGrid.tsx` `Held`). | `app/src/flows/columns.tsx` |
+| `tagComponent` | 1 | code | The props of the component a tag names, for `unreadUse`. A tag that is a value of several takes the checker's one. Not probed: open. A tag with no function (a class) or one without a body, declared in a package, takes no write of its props: a const handed there, or spread there (`gridSpreads.tsx` `Held`), is opened (`classGrid.tsx` `Held`). | `app/src/flows/columns.tsx` |
 
 Paths are under `test/fixtures/`. The fixture is the one whose test reaches the site. A fixture
 that pins how a value is handled is named in the value column when it is another one.
@@ -227,8 +228,26 @@ selects; what it reads that is not followed (a row handed on, a parameter typed 
 TACTIQL1055 at the name that hands the list here, unless `registryHandedOut`'s stands there already:
 a report at the function's own nodes would be placed in this module's text. A type the library
 wraps in `NoInfer` (react-data-grid's `columns: readonly Column<NoInfer<R>>[]`, which gives a
-function written in the element `NoInfer<Todo>` rows) is the type it wraps. Fixtures:
-`soundness/src/soundness/classGrid.tsx`, `classGridErrors.tsx`, `dataGrid.tsx`, `dataGridErrors.tsx`.
+function written in the element `NoInfer<Todo>` rows) is the type it wraps, and so is a mapped type
+whose keys are every field of the row and whose values are those fields (`Readonly<R>`,
+`Partial<R>`, `{ [K in keyof R]: R[K] }` of a `Simplify<R>`); one that keeps some (`Pick`),
+renames them (`as`), or maps them to other values (`{ [K in keyof R]?: boolean }`,
+`Record<string, R>`) is not. Where such a type is made (`pick(todo, ...)` of lodash, typed
+`Partial<T>` when `todo` may be null) it is still a part of the schema type. Fixtures:
+`soundness/src/soundness/classGrid.tsx`, `classGridErrors.tsx`, `dataGrid.tsx`, `dataGridErrors.tsx`,
+`libraryMarkers.tsx`.
+
+Props a library's element gets in a spread are walked as if written as props, where the spread's
+object is written in this module (in place, or a const no code writes, nested spreads followed):
+a later prop or spread takes the place of an earlier one, and rows it replaces select nothing of
+the columns. A spread the compiler cannot read is read by its type against the props' type, and
+what of the schema data it holds is not seen is TACTIQL1007 at it (a parameter of the whole props)
+or TACTIQL1055 at the columns (a parameter of them); the rows of a component's rest parameter
+(`{ title, ...rest }`) are its callers', and are walked where the columns are. A library call's
+arguments spread from a list written in this module are walked at their places; a spread of one
+that is not (a parameter, `sortBy(...args)`) holding schema data is TACTIQL1007 at it, with the
+arguments one by one. A function the language declares (`list.push(...todos)`) is followed where
+the list is. Fixtures: `soundness/src/soundness/gridSpreads.tsx`, `gridSpreadsErrors.tsx`.
 
 A key position is also found by the declaration's shape where the type parameter does not reach
 it: a parameter whose type is a union of `string`, `number` and `symbol` (lodash's `PropertyName`,
@@ -479,6 +498,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `isLocalBinding` | 2 | own |  |
 | `declarationOf` | 3 | nodes | the gateway: the declaration of a name, in whichever file it is; each caller says what it reads of it |
 | `isExternalCallLike` | 1 | path |  |
+| `packageCode` | 2 | mixed | whether the callee's file is a package's and not the language's library, the runtime or the generated module (path); whether its declaration is a `useAction()` run (nodes) |
 | `castTypesOfParameter` | 1 | nodes | the body of a function handed schema data, in whichever file it is, for the casts of its parameter typed unknown |
 | `followThroughGeneric` | 1 | type | the declared signature of the project callee a call resolves to |
 | `enumeratesArgument` | 2 | mixed | whether the callee a library call resolves to is declared outside the project (path), and its declaration, for its generic signature (type) |
@@ -651,7 +671,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `boundValues` | 1 | identity |  |
 | `findVariableNames` | 2 | identity |  |
 | `dynamicLoadOf` | 1 | path |  |
-| `unreadUse` | 3 | mixed | the props parameter of a component another file declares; the declaration a tag names when it has no function, for whether it is a class or a function without a body (nodes) declared in a package (path) |
+| `unreadUse` | 1 | nodes | the declaration a callee names, for a parameter of a function (`visit(column)`) whose callers' functions are followed |
+| `tagComponent` | 2 | mixed | the props parameter of a component another file declares; the declaration a tag names when it has no function, for whether it is a class or a function without a body (nodes) declared in a package (path) |
 | `returnsItem` | 1 | own |  |
 | `parameterTag` | 1 | own |  |
 | `isLaterTag` | 1 | path |  |
@@ -699,6 +720,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `feedAlong` | 1 | nodes | a const's initializer (an object literal) |
 | `contextFeeds` | 2 | nodes | a const's initializer (a hook call) |
 | `spreadPassThrough` | 1 | own |  |
+| `spreadObject` | 1 | own |  |
+| `spreadItems` | 1 | own |  |
 | `expectedAt` | 1 | nodes | a signature's declaration and the type syntax around it |
 | `unseen` | 2 | nodes | a run's declaration (`isActionRun`); through `builtPackage`, a `.d.ts` callee's parameter type syntax (a message only) |
 | `builtPackage` | 1 | nodes | the parameter type syntax of a callee declared in a `.d.ts` (a message only). A workspace package's `dist/` resolves to a project file, in the import closure |

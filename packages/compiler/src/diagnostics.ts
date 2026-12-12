@@ -726,6 +726,16 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'arguments-one-by-one',
+        when: 'A list the compiler cannot see into is spread as the arguments of a function of a package (sortBy(...args))',
+        title: 'Pass the arguments one by one',
+        before: 'return sortBy(...args);',
+        after: 'return sortBy(args[0], args[1]);',
+        setup: "import { sortBy } from 'lodash';\nfunction sorted(args: [readonly Todo[], 'text']) {\n  {{recipe}}\n}\n" +
+          "export function List() {\n  return sorted([startQuery().todos({ limit: 3 }), 'text']).map((todo) => <li key={todo.id}>{todo.id}</li>);\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'keep-the-id',
         when: 'Data is assigned to a property of an object kept elsewhere',
         title: 'Keep the id, and look the object up in the current data',

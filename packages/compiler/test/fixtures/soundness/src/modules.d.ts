@@ -267,3 +267,13 @@ declare module 'data-grid' {
   }
   export function DataGrid<R>(props: DataGridProps<R>): JSX.Element;
 }
+// The types a library can wrap its row in (libraryMarkers.tsx): each is the row's data, as `NoInfer<R>` is (data-grid).
+declare module 'marker-grids' {
+  type Simplify<T> = { [K in keyof T]: T[K] } & {};
+  export function ReadonlyGrid<R>(props: { rows: readonly R[]; cell: (row: Readonly<R>) => unknown }): JSX.Element;
+  export function PartialGrid<R>(props: { rows: readonly R[]; cell: (row: Partial<R>) => unknown }): JSX.Element;
+  export function EmptyGrid<R>(props: { rows: readonly R[]; cell: (row: R & {}) => unknown }): JSX.Element;
+  export function SimplifyGrid<R>(props: { rows: readonly R[]; cell: (row: Simplify<R>) => unknown }): JSX.Element;
+  export function PickGrid<R>(props: { rows: readonly R[]; cell: (row: Pick<R, Extract<'text', keyof R>>) => unknown }): JSX.Element;
+  export function MaskGrid<R>(props: { rows: readonly R[]; cell: (row: R, shown: { [K in keyof R]?: boolean }) => unknown }): JSX.Element;
+}

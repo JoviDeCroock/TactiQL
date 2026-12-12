@@ -3220,6 +3220,40 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('dataGridErrors.tsx').diagnostics[0]!.recipe).toBe('plain-rows');
   });
 
+  it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
+    // Was: nothing selected and nothing said for each, the function component's and the class component's alike.
+    const fields = (file: string, operation: string) => [...new Set(documents(file)[operation]!
+      .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+|fragment \w+ on \w+|\.\.\.\s*\w+/g, '').match(/\b[a-z]\w*\b/g) ?? [])]
+      .filter((field) => field !== 'on').sort();
+    expect(errors('gridSpreads.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('gridSpreads.tsx').map((name) => [name, fields('gridSpreads.tsx', `gridSpreads_${name}Query`)]))).toEqual({
+      Held: ['text'], HeldFn: ['text'], Literal: ['done'], LiteralFn: ['done'], Columns: ['text'], ColumnsFn: ['text'],
+      LaterProp: ['text'], LaterPropFn: ['text'], LaterSpread: ['done'], LaterSpreadFn: ['done'],
+      RestUser: ['text'], RestFnUser: ['text'], Options: ['text'], OptionsUser: ['text'], Args: ['done'],
+    });
+    // The rows a later prop or spread takes the place of select nothing of the columns.
+    for (const name of ['LaterProp', 'LaterPropFn', 'LaterSpread', 'LaterSpreadFn']) expect(fields('gridSpreads.tsx', `gridSpreads_${name}Query2`), name).toEqual([]);
+    // A parameter of the whole props: TACTIQL1007 at the spread. Columns from a parameter: TACTIQL1055 at them, the rows in
+    // the rest followed. A parameter spread as a library's arguments: TACTIQL1007 at it, with the arguments one by one.
+    expect(errors('gridSpreadsErrors.tsx')).toEqual(['8:26 TACTIQL1007', '15:34 TACTIQL1007', '24:34 TACTIQL1055', '31:42 TACTIQL1055', '40:20 TACTIQL1007']);
+    // Said once for the spread, by the name of the rows, not of the first member that holds data.
+    expect(compile('gridSpreadsErrors.tsx').diagnostics[0]!.message).toContain('Cannot see what "props" passes as "rowData" here');
+    const args = compile('gridSpreadsErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === 40)!;
+    expect(args.recipe).toBe('arguments-one-by-one');
+    expect(args.message).toContain('Cannot see which arguments "args" hands to "sortBy": it holds Todo data');
+    expect(args.message).toContain('Pass the arguments one by one (sortBy(args[0], args[1])).');
+  });
+
+  it('selects what a cell function reads of a row the library types with a type over it (Readonly, Partial, R & {}, Simplify)', () => {
+    // Was: nothing, and nothing said, for each mapped one: a mapped type over the row was not taken for the row.
+    const docs = documents('libraryMarkers.tsx');
+    const fields = (name: string) => docs[`libraryMarkers_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    expect(errors('libraryMarkers.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('libraryMarkers.tsx').map((name) => [name, fields(name)]))).toEqual({
+      Readonly: '{ { text } }', Partial: '{ { done } }', Empty: '{ { text } }', Simplify: '{ { done } }', Picked: '{ { text } }', Masked: '{ { text } }',
+    });
+  });
+
   it('selects what lodash names of schema data on its published types, by the shape of its declarations, and a record of it is not data (Vendure trial, Dec 12)', () => {
     // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
     // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,
