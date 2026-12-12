@@ -1028,7 +1028,8 @@ export function eventLines(field: string, call: { readonly insertsInto?: readonl
   for (const target of call.removesFromLists ?? []) lines.push(`# each ${field} event removes the ${target.type.replace(/ \| /g, ' or ')} it names from ${target.list}: asked again: nothing`);
   if (call.unbrought?.length) {
     // An event asks nothing again: a read it cannot carry shows the former value until something asks.
-    const types = [...new Set(call.unbrought.map((each) => /^[_A-Za-z]\w*(?=\.)/.exec(each)?.[0] ?? /members of (\w+)/.exec(each)?.[1]).filter((type): type is string => !!type))];
+    // The object types `refetch` takes: the owner of a field, or the members of an interface or union.
+    const types = [...new Set(call.unbrought.flatMap((each) => /members of \w+ \(([^)]+)\)/.exec(each)?.[1]?.split(', ') ?? [/^[_A-Za-z]\w*(?=\.)/.exec(each)?.[0] ?? []].flat()))];
     lines.push(`# a ${field} event cannot bring what queries read of: ${call.unbrought.join(', ')}; a screen that shows it keeps the former value ` +
       `where an event changes it (development warns where an event moves a link): refetch: [${types.map((type) => `'${type}'`).join(', ')}] asks the queries that hold one`);
   }

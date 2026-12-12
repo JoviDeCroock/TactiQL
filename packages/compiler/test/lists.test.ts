@@ -108,6 +108,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
           author {  # for other queries
             __typename
             id
+            name  # for other queries
           }
           done  # for other queries
           id
@@ -409,8 +410,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
     expect(added.annotated).toContain('name  # selected for query.todos({ limit: 1361 })');
     expect(linked('Events_todoSavedSubscription').annotated).toMatch(/todoSaved \{\n\s+__typename\n\s+todo \{  # selected for query\.todos\(\{ limit: 1361 \}\)/);
     expect(added.insertsInto).toEqual([{ list: 'Query.todos', type: 'Todo', key: 'todos_dee03ee7', quiet: "an event's row: it is at the end until the list is next asked" }]);
+    // Nothing is asked: what an event cannot bring of what other queries read stays as it was, and print says what and how to ask.
+    // Of this fixture: comments(first:) and note({ locale }) with a variable, links (objects with keys), avatar(size:), owner.size and owner.email on Named's members.
     expect(eventLines('todoAdded', added)).toEqual([
       "# each todoAdded event inserts into Query.todos at its end: asked again: nothing (an event's row: it is at the end until the list is next asked)",
+      '# a todoAdded event cannot bring what queries read of: Todo.comments, Todo.links, Todo.note, User.avatar, what queries read on the members of Named (Team, User); ' +
+        "a screen that shows it keeps the former value where an event changes it (development warns where an event moves a link): refetch: ['Todo', 'User', 'Team'] asks the queries that hold one",
     ]);
     expect(eventLines('todoDeleted', linked('Events_todoDeletedSubscription'))).toEqual([
       '# each todoDeleted event removes the Todo it names from every list on screen: asked again: nothing',

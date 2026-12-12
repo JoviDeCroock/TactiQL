@@ -1654,6 +1654,8 @@ class OperationLink {
     // object it moves a link to. Below the links it adds, it carries what queries read there
     // too, at every level, and a list of objects without keys whole (see `optimisticValues`).
     const event = this.operation.operation === 'subscription';
+    const varies = (value: ArgValue): boolean =>
+      value.kind === 'variable' || (value.kind === 'list' && value.items.some(varies)) || (value.kind === 'object' && value.fields.some((field) => varies(field.value)));
     const keylessList = (type: GraphQLOutputType) => {
       const named = getNamedType(type);
       return isListType(getNullableType(type)) && isCompositeType(named) && !keyedTypes(named.name).length;
@@ -1666,17 +1668,32 @@ class OperationLink {
         // At an interface or union, only the types the code narrowed to: the document does not
         // depend on what every screen reads of every type a `Node` can be.
         if (!isObjectType(type) || (parents.has(set) && !narrowed.has(set))) {
-          if (event && added.has(set) && !isObjectType(type)) this.unbrought.add(`what queries read on the members of ${set.type}`);
+          // A link to an interface or union an event moves: what queries read only on its members
+          // (`owner.__typename === 'Team' ? owner.size : …`) it cannot narrow to.
+          if (event && added.has(set) && type && isAbstractType(type)) {
+            const shared = isInterfaceType(type) ? type.getFields() : {};
+            const members = schema.getPossibleTypes(type).map((each) => each.name)
+              .filter((member) => [...readsOf(member), ...(this.host.readsOn?.(member) ?? [])].some((entry) => !Object.hasOwn(shared, entry.replace(/\(.*$/, ''))));
+            if (members.length) this.unbrought.add(`what queries read on the members of ${set.type} (${members.sort().join(', ')})`);
+          }
           continue;
         }
         const fields = type.getFields();
         const names = new Set(readsOf(set.type));
         // What queries select on an interface the object implements is selected on it too.
         if (isObjectType(type)) for (const parent of type.getInterfaces()) for (const name of readsOf(parent.name)) names.add(name);
-        // A read with arguments (`avatar(size: 32)`), which these names leave out: no event can carry it for every query.
+        // A read with arguments (`avatar(size: 32)`), which these names leave out: no event can carry
+        // it for every query, unless it selects the read itself with the same literal arguments.
         if (event) {
           for (const owner of [set.type, ...type.getInterfaces().map((each) => each.name)]) {
-            for (const entry of this.host.readsOn?.(owner) ?? []) if (entry.includes('(')) this.unbrought.add(`${set.type}.${entry.slice(0, entry.indexOf('('))}`);
+            for (const entry of this.host.readsOn?.(owner) ?? []) {
+              if (!entry.includes('(')) continue;
+              const field = entry.slice(0, entry.indexOf('('));
+              const args = this.host.argumentsRead?.(owner, entry);
+              const printed = args && !args.some((arg) => varies(arg.value)) ? printArguments(args) : undefined;
+              if (printed !== undefined && [...set.fields.values()].some((node) => node.name === field && printArguments(node.args) === printed)) continue;
+              this.unbrought.add(`${set.type}.${field}`);
+            }
           }
         }
         for (const name of [...names].sort()) {
@@ -1688,6 +1705,8 @@ class OperationLink {
           }
           // The key fields of a type an interface can be: printed where the interface's are not.
           if (parents.has(set) && keysOf(set.type).includes(name)) continue;
+          // A link an event added: its key fields are selected as its key, not for other queries.
+          if (added.has(set) && keysOf(set.type).includes(name)) continue;
           const named = getNamedType(definition.type);
           if (!isCompositeType(named)) candidates.push({ set, name, child: undefined });
           else if (!isListType(getNullableType(definition.type)) && keyed(named.name)) candidates.push({ set, name, child: named.name });
