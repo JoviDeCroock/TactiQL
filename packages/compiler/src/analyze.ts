@@ -5236,7 +5236,21 @@ export class ModuleAnalysis {
     }
     // The only root field, so it needs no alias: the runtime returns `data[field]`.
     operation.set.fields.set(field.name, { key: field.name, name: field.name, args, set: executor.target, cond: null });
-    if (kind === 'subscription' && !spread) this.findReducer(call, executor);
+    if (kind === 'subscription' && !spread) {
+      this.findReducer(call, executor);
+      // `insert` and `remove`: each event's object goes into a list, or out of the lists, asking nothing.
+      const options = call.arguments[(field.args.length ? 1 : 0) + (executor.reducer ? 1 : 0)];
+      const host = this.optimisticHost();
+      const read = options ? readOptions(host, options, `${field.name}()`) : {};
+      if (read.insert || read.remove) {
+        const entities: NonNullable<OperationIR['entities']> = {};
+        const { removed, fromFeed, feeds } = listOptions(this.listOptionsHost(host, operation), field, { insert: read.insert, remove: read.remove }, entities, true);
+        if (removed.length) operation.removeCall = removed;
+        if (fromFeed.length) operation.removeFromFeed = fromFeed;
+        if (feeds.length) operation.removeFeeds = feeds;
+        if (Object.keys(entities).length) operation.entities = entities;
+      }
+    }
     if (kind === 'mutation' && !spread && this.mutationCallShape(call, field)) {
       const host = this.optimisticHost();
       const options = call.arguments[field.args.length ? 1 : 0];
@@ -5457,6 +5471,7 @@ export class ModuleAnalysis {
       kind: this.kind,
       schema: this.schema,
       keyFieldsOf: (type) => this.host.identityOf(type),
+      keyless: (type) => this.host.keyless(type),
       sync: this.host.backend.sync,
       checker: this.checker,
       batch: (requests) => this.host.batch(requests),
