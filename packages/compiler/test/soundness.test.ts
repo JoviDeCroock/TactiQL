@@ -3205,6 +3205,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('byReferenceMade.ts')).toEqual(['6:17 TACTIQL1055', '10:30 TACTIQL1055']);
   });
 
+  it('says a library function that lists every key of schema data reads it whole, by its declaration (library sweep B8)', () => {
+    // Was: ramda's keys, values and toPairs, lodash's mapValues and forOwn selected nothing and said nothing.
+    const name = 'libraryEnumerators.ts';
+    expect(errors(name)).toEqual(['7:15 TACTIQL1351', '11:17 TACTIQL1351', '15:18 TACTIQL1351', '19:34 TACTIQL1351', '24:12 TACTIQL1351']);
+    const docs = documents(name);
+    expect(['Clone', 'Pick'].filter((fn) => !/\btext\b/.test(docs[`libraryEnumerators_${fn}Query`] ?? ''))).toEqual([]);
+    expect(docs.libraryEnumerators_GetQuery).toMatch(/author \{[^}]*\bname\b/);
+  });
+
   it('says a function of the project handed by name where rows go cannot be followed when its parameter is typed any', () => {
     // Was: silent at every place but a call written out (`(t) => key(t)`), where it was TACTIQL1160.
     const name = 'byReferenceAny.tsx';

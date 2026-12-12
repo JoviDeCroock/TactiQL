@@ -27295,6 +27295,12 @@ export class ModuleAnalysis {
           if (!fresh) [reader, handed] = ['Object.assign()', call.arguments.slice(1)];
         }
       }
+      // A library function whose declaration derives its result from every key of what it is handed (`keys<T>(x: T):
+      // Array<keyof T>`, `values`, `toPairs`, `mapValues<T, K extends keyof T, V>(object: T, ...): Record<K, V>`).
+      if (!reader && this.isExternalCall(call)) {
+        const at = call.arguments.findIndex((_, index) => this.enumeratesArgument(call, index));
+        if (at >= 0) [reader, lists, handed] = [`${this.calleeText(call)}()`, true, [call.arguments[at]!]];
+      }
       if (!reader) continue;
       // (Said already of the call or a value around it: `JSON.parse(JSON.stringify(todo)) as Todo` is TACTIQL1001.)
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= call.getStart(this.sourceFile) && diagnostic.end >= call.end)) continue;
@@ -27314,6 +27320,66 @@ export class ModuleAnalysis {
       node.forEachChild(visit);
     };
     this.sourceFile.forEachChild(visit);
+  }
+
+  /**
+   * For `checkWholeReads`: whether a library call's declaration derives its result from every key of the argument at
+   * `index`, by its shape (`keys`, `values`, `toPairs`, `entries`, `mapValues`): the argument fills a type parameter `T`
+   * that no other parameter names, and only functions are handed beside it (a key, a path or a list of keys binds which
+   * are read: `pick(todo, ['text'])`, `get(todo, 'a.b')`); a function handed beside it is called with each key or value
+   * (`forOwn`, `findKey`), or the declared result is built from `T` (`Array<keyof T>`,
+   * `ValueOfUnion<T>[]`, a type mapped over `keyof T`) but is not `T` or a list of it; and the result the call gets holds
+   * none of the argument's own types (`clone(todo)`, `merge(todo, extra)`, `groupBy`'s record of rows are copies,
+   * followed where they are read; a function returned is called later).
+   */
+  private enumeratesArgument(call: Ast.CallExpression, index: number): boolean {
+    const argument = call.arguments[index];
+    if (!argument || argument.kind === this.kind.SpreadElement) return false;
+    // (A function another call returns, `prop('text')(todo)`: what it reads is in the call that made it.)
+    if (this.skipOuter(call.expression).kind === this.kind.CallExpression) return false;
+    const signature = this.signatureOf(call);
+    if (this.checker.isUnknownSignature(signature)) return false;
+    const declaration = signature.declaration;
+    if (!declaration || !isExternalPath(declaration.path)) return false;
+    const resolved = declaration.resolve();
+    if (!resolved) return false;
+    const declared = this.facts.declaredSignature(resolved);
+    const parameters = declared.typeParameters ?? [];
+    if (!parameters.length || index >= declared.parameters.length) return false;
+    const filled = parameters.filter((parameter) => this.typeMentions(this.facts.parameterType(declared, index), parameter, 0));
+    if (!filled.length) return false;
+    // `keyof T`, `T[keyof T]`: one key of the argument, or the value at one.
+    const keyed = (type: Sync.Type) => this.unionMembers([type]).some((member) => filled.some((parameter) =>
+      (member.isIndexType() && this.typeMentions(member.getTarget(), parameter, 0)) ||
+      (member.isIndexedAccessType() && this.typeMentions(member.getObjectType(), parameter, 0) && member.getIndexType().isIndexType())));
+    let iterated = false;
+    for (let other = 0; other < declared.parameters.length; other++) {
+      if (other === index) continue;
+      const type = this.withoutNullish(this.facts.parameterType(declared, other));
+      const callable = this.facts.callSignaturesOf(type);
+      if (callable.length) {
+        // A function called with each key or value (`forOwn(todo, iteratee)`, `findKey(todo, predicate)`).
+        iterated ||= !!call.arguments[other] && callable.some((each) =>
+          each.parameters.some((_, at) => keyed(this.withoutNullish(this.facts.parameterType(each, at)))));
+        continue;
+      }
+      // A value handed beside it may name what is read, typed by `T` or not (`get(todo, 'author.name')`).
+      if (call.arguments[other]) return false;
+      // (Through a type parameter's constraint too: `prop<K extends keyof U, U>(key: K, obj: U)`.)
+      if (filled.some((parameter) => this.typeMentions(type, parameter, 0))) return false;
+    }
+    if (iterated) return true;
+    const result = this.checker.getReturnTypeOfSignature(declared);
+    if (this.facts.callSignaturesOf(this.withoutNullish(result)).length) return false;
+    if (!filled.some((parameter) => this.typeMentions(result, parameter, 0))) return false;
+    // Built from `T` itself, not its keys (`T`, `T[]`, `T | undefined`): the data, followed where it is read.
+    if (this.unionMembers([this.withoutNullish(result)]).some((member) => filled.includes(member.id) ||
+      (this.facts.isList(member) && this.facts.typeArguments(member).some((item) => filled.includes(item.id))))) return false;
+    // The rows themselves, or a copy of them (`groupBy`'s record, `merge(todo, extra)`): followed where they are read. Data
+    // the argument holds in its fields is not a copy of it (`values(todo)` lists its author with its text).
+    const own = this.facts.carried(this.withoutNullish(this.checker.getTypeAtLocation(argument)));
+    const got = this.withoutNullish(this.checker.getReturnTypeOfSignature(signature));
+    return ![...this.heldTypenames(got), ...this.facts.carried(got)].some((name) => own.includes(name));
   }
 
   /**
@@ -28255,6 +28321,9 @@ export class ModuleAnalysis {
     if (type.isIndexedAccessType()) return next(type.getObjectType());
     if (type.isTypeParameter()) return next(type.getConstraint());
     if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
+    // `T extends unknown ? keyof T : never`, `{ [K in keyof T]: [K, T[K]] }`.
+    if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);
+    if (type.isMappedType()) return next(type.getConstraintType()) || next(type.getTemplateType());
     return false;
   }
 

@@ -194,4 +194,10 @@ declare module 'ramda' {
   export function sortBy<T>(fn: (a: T) => Ord, list: readonly T[]): T[];
   export function indexBy<T, K extends string | number = string>(fn: (a: T) => K, list: readonly T[]): { [key in K]: T };
   export function prop<K extends PropertyKey>(prop: K): <U extends { [P in K]?: unknown }>(obj: U) => U[K];
+  type ValueOfUnion<T> = T extends infer U ? U[keyof U] : never;
+  export function keys<T extends object>(x: T): Array<keyof T>;
+  export function values<T extends object>(obj: T): ValueOfUnion<T>[];
+  export function toPairs<O extends object>(obj: O): Array<{ [key in keyof O]: [key, O[key]] }[keyof O]>;
+  export function clone<T>(value: T): T;
+  export function pick<U, Keys extends keyof U>(names: readonly Keys[], obj: U): Pick<U, Keys>;
 }
