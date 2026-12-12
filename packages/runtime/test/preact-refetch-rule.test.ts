@@ -9,6 +9,7 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Ev
 
 const { Component, h, render } = await import('preact');
 const { Suspense, StrictMode } = await import('preact/compat');
+const { useEffect, useLayoutEffect } = await import('preact/hooks');
 const bindings = await import('../src/preact.ts');
 
 class Boundary extends Component<{ children?: unknown }, { error: Error | undefined }> {
@@ -30,6 +31,7 @@ describe('what is asked again after a mutation (Preact)', () => {
       Suspense,
       StrictMode,
       Boundary,
+      effects: { useLayoutEffect: useLayoutEffect as never, useEffect: useEffect as never },
       render(tree) {
         container ??= window.document.createElement('div') as unknown as Element;
         render(tree as never, container);

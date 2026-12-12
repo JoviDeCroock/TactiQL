@@ -5,11 +5,11 @@
  * React and Preact (`react-refetch-rule.test.ts`, `preact-refetch-rule.test.ts`).
  */
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
-import type { Client } from '@urql/core';
+import { cacheExchange, type Client, type Exchange } from '@urql/core';
 import { effect } from '@preact/signals-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { painted } from './preact-frames.ts';
-import { temporaryId, type OperationArtifact } from '../src/index.ts';
+import { afterCacheExchange, temporaryId, type OperationArtifact } from '../src/index.ts';
 import { lineOf, requestLog, type RequestLog } from '../src/testing.ts';
 import {
   addComment,
@@ -689,6 +689,160 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     const rules = Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [`${entry.operation} ${(entry.variables as { id?: string }).id ?? ''}`, entry.cause?.rule]));
     expect(rules).toEqual({ 'TicketQuery t1': 'Ticket removed', 'TicketsQuery ': 'Ticket removed' });
     expect(mutationOf(log).skipped).toEqual([{ operation: 'TicketQuery', variables: { id: 't2', run }, rule: 'holds none of its objects' }]);
+  });
+
+  /**
+   * Lets a mutation's held result go as the screen commits (`window`): in a layout effect, after
+   * the render committed and before the hooks' effects ran (urql's hook subscribes in one), so
+   * the result lands in between. Otherwise in a passive effect, once they ran. `order` says which.
+   */
+  function Gate({ window, release, order }: { window: boolean; release: () => void; order: string[] }) {
+    view.effects!.useLayoutEffect(() => {
+      order.push('commit');
+      if (window) release();
+    }, []);
+    view.effects!.useEffect(() => {
+      order.push('effects');
+      if (!window) release();
+    }, []);
+    return null;
+  }
+  /** Ticket t1, committing with the gate. */
+  function Committing({ artifact, gate: opens }: { artifact: OperationArtifact; gate: { window: boolean; release: () => void; order: string[] } }) {
+    const query = startQuery(artifact, { id: 't1', run });
+    return h('p', null, `ticket: ${describeTicket(query.ticket as Shown)};`, h(Gate, opens));
+  }
+  interface Committed {
+    /** The screen's result lands as it commits, before urql's hook subscribes; else after. */
+    window: boolean;
+    /** The screen's query loads while the mutation runs (`network`), or mounts from the cache, the mutation running. */
+    from: 'network' | 'cache';
+    options?: object;
+    /** Changes the server once the mutation is sent. */
+    change?: (server: ReturnType<typeof helpdeskServer>) => void;
+  }
+  /**
+   * A screen (ticket t1, under a boundary of its own) whose query commits while a mutation's
+   * result is on its way, next to ticket t2, shown before the mutation. What is asked again,
+   * what the mutation's entry says it left alone and what shows must not depend on whether the
+   * result lands as the screen commits or once urql's hook subscribed.
+   */
+  const committing = async (exchanges: readonly Exchange[], artifact: OperationArtifact, operation: string, how: Committed) => {
+    const server = helpdeskServer();
+    const client = server.client(exchanges);
+    const order: string[] = [];
+    const result = gate();
+    const first = gate();
+    const other = h(Ticket, { key: 'b', artifact: ticketQuery, id: 't2', label: 'other' });
+    const screen = h(Suspense, { key: 'a', fallback: h('p', null, 'Loading') }, h(Committing, { artifact, gate: { window: how.window, release: result.release, order } }));
+    const mutator = h(Mutator, { key: 'mutator' });
+    const log = start(client, other);
+    await shown('other: t2 Login OPEN Grace;');
+    if (how.from === 'cache') {
+      // The screen's query answered and was let go of (another page): the cache holds its result.
+      view.render(app(client, [other, h(Ticket, { key: 'c', artifact, id: 't1', label: 'ticket' }), mutator]));
+      await until(() => expect(text()).toMatch(/;ticket: t1 /));
+      await painted();
+      view.render(app(client, [other, mutator]));
+      await painted();
+    }
+    let held = false;
+    server.hold = (request) =>
+      request.operation === 'SetStatus' ? result.promise : how.from === 'network' && !held && request.operation === operation && request.variables.id === 't1' ? ((held = true), first.promise) : undefined;
+    const before = server.requests.length;
+    if (how.from === 'network') {
+      view.render(app(client, [other, screen, mutator]));
+      await until(() => expect(held).toBe(true));
+    }
+    log.clear();
+    const done = seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' }, how.options).then(() => void order.push('answered'));
+    await until(() => expect(server.requests.at(-1)?.operation).toBe('SetStatus'));
+    // The server answers 5 ms after a request arrives at the earliest: past that, a held answer goes as the gate lets it.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const sentAt = server.requests.length;
+    how.change?.(server);
+    if (how.from === 'network') first.release();
+    else view.render(app(client, [other, screen, mutator]));
+    await done;
+    await until(() => expect(order).toContain('effects'));
+    await painted();
+    await settle();
+    const outcome = {
+      order,
+      text: text(),
+      asked: [...server.requests.slice(before, sentAt - 1), ...server.requests.slice(sentAt)].filter((request) => request.variables.id === 't1').length - (how.from === 'network' ? 1 : 0),
+      sent: sent(log).map((line) => line.replace(/ after \d+$/, '')),
+      skipped: mutationOf(log).skipped?.map((skip) => `${skip.operation} ${(skip.variables as { id: string }).id}: ${skip.rule}`),
+    };
+    view.unmount();
+    return outcome;
+  };
+  /** The same screen with the result landing as it commits and after urql's hook subscribed: the outcome, the same both ways. */
+  const bothWays = async (exchanges: () => readonly Exchange[], artifact: OperationArtifact, operation: string, how: Omit<Committed, 'window'>) => {
+    const early = await committing(exchanges(), artifact, operation, { ...how, window: true });
+    const late = await committing(exchanges(), artifact, operation, { ...how, window: false });
+    expect(early.order).toEqual(['commit', 'answered', 'effects']);
+    expect(late.order).toEqual(['commit', 'effects', 'answered']);
+    const { order: _early, ...inWindow } = early;
+    const { order: _late, ...after } = late;
+    expect(inWindow).toEqual(after);
+    return after;
+  };
+  const documentCache = () => [cacheExchange, afterCacheExchange()];
+  const closedBy = (server: ReturnType<typeof helpdeskServer>) => void (server.tickets[0]!.internalNote = 'closed by Ada');
+
+  it('decides a query that commits while the result is on its way as a mounted one: refetch: false asks nothing, before urql subscribes or after', async () => {
+    for (const from of ['cache', 'network'] as const) {
+      expect(await bothWays(documentCache, ticketQuery, 'TicketQuery', { from, options: { refetch: false } }), from).toEqual({
+        text: 'other: t2 Login OPEN Grace;ticket: t1 Printer CLOSED Ada;',
+        asked: 0,
+        sent: ['mutation setStatus (call)'],
+        skipped: ['TicketQuery t2: refetch: false', 'TicketQuery t1: refetch: false'],
+      });
+    }
+  });
+
+  it('decides a query that commits while the result is on its way as a mounted one: one the result patched is left alone, before urql subscribes or after', async () => {
+    for (const from of ['cache', 'network'] as const) {
+      expect(await bothWays(documentCache, ticketQuery, 'TicketQuery', { from }), from).toEqual({
+        text: 'other: t2 Login OPEN Grace;ticket: t1 Printer CLOSED Ada;',
+        asked: 0,
+        sent: ['mutation setStatus (call)'],
+        skipped: ['TicketQuery t2: holds none of its objects', 'TicketQuery t1: patched'],
+      });
+    }
+  });
+
+  it('decides a query that commits while the result is on its way as a mounted one: one it asks is asked once, for the mutation, before urql subscribes or after', async () => {
+    for (const from of ['cache', 'network'] as const) {
+      expect(await bothWays(documentCache, noteQuery, 'NoteQuery', { from, change: closedBy }), from).toEqual({
+        text: 'other: t2 Login OPEN Grace;ticket: t1 CLOSED note closed by Ada;',
+        asked: 1,
+        sent: ['mutation setStatus (call)', 'query NoteQuery (mutation: setStatus)'],
+        skipped: ['TicketQuery t2: holds none of its objects'],
+      });
+    }
+  });
+
+  it('decides a query that commits while the result is on its way the same with Graphcache, before urql subscribes or after', async () => {
+    const withGraphcache = () => [graphcache(), afterCacheExchange()];
+    for (const from of ['cache', 'network'] as const) {
+      for (const options of [{ refetch: false }, undefined]) {
+        expect(await bothWays(withGraphcache, ticketQuery, 'TicketQuery', { from, options }), `${from} ${JSON.stringify(options)}`).toEqual({
+          text: 'other: t2 Login OPEN Grace;ticket: t1 Printer CLOSED Ada;',
+          asked: 0,
+          sent: ['mutation setStatus (call)'],
+          skipped: undefined,
+        });
+      }
+      // The note is a field the result does not carry, of a ticket it returns: asked once, for the mutation.
+      expect(await bothWays(withGraphcache, noteQuery, 'NoteQuery', { from, change: closedBy }), from).toEqual({
+        text: 'other: t2 Login OPEN Grace;ticket: t1 CLOSED note closed by Ada;',
+        asked: 1,
+        sent: ['mutation setStatus (call)', 'query NoteQuery (mutation: setStatus)'],
+        skipped: undefined,
+      });
+    }
   });
 
   it('changes nothing with Graphcache for a mutation that inserts or removes', async () => {

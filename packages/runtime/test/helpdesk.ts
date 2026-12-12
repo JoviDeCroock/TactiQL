@@ -106,8 +106,9 @@ export function helpdeskServer() {
     hold: (_request: Request): Promise<void> | undefined => undefined,
     /** Answers a request with an error and no data. */
     fail: (_request: Request): boolean => false,
-    client(exchange: Exchange = cacheExchange): Client {
-      return new Client({ url: 'http://localhost/graphql', exchanges: [exchange, fetchExchange], fetch, preferGetMethod: false });
+    /** A client of the server: the cache given (urql's document cache), or the exchanges before `fetchExchange`. */
+    client(exchange: Exchange | readonly Exchange[] = cacheExchange): Client {
+      return new Client({ url: 'http://localhost/graphql', exchanges: [...(Array.isArray(exchange) ? exchange : [exchange]), fetchExchange], fetch, preferGetMethod: false });
     },
     /** Requests of an operation that arrived after `answered` mutations had answered. */
     after(operation: string, answered = 1) {
