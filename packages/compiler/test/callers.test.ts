@@ -144,7 +144,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
   });
 
   const create = async (files = FILES, options: Record<string, unknown> = {}) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-callers-')));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-callers-')));
     roots.push(root);
     copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     const tsconfig = JSON.parse(readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));

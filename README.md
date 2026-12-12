@@ -1,4 +1,4 @@
-# NoGQL
+# TactiQL
 
 A GraphQL client that doesn't feel like GraphQL. You read data like plain objects; a
 compiler built on the TypeScript 7 type checker (`typescript` or `tsrs`) follows what
@@ -54,23 +54,23 @@ Try the Todos example from a checkout:
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-pnpm --filter nogql-example-todos dev
+pnpm --filter tactiql-example-todos dev
 ```
 
 In an existing React and Vite app using npm, run these commands from the app directory
 with Node.js 22.18+ and your `schema.graphql` in place:
 
 ```sh
-git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
-node ../NoGQL/scripts/install.mjs
-npx --no -- nogql init
+git clone https://github.com/JoviDeCroock/NoGQL.git ../TactiQL   # or use an existing checkout
+node ../TactiQL/scripts/install.mjs
+npx --no -- tactiql init
 ```
 
-The installer builds NoGQL from source and installs the packages your app needs.
-Commit `vendor/nogql/` with your npm lockfile so CI can install without the checkout.
-Use `node ../NoGQL/scripts/install.mjs --dry-run` to see the package list first.
+The installer builds TactiQL from source and installs the packages your app needs.
+Commit `vendor/tactiql/` with your npm lockfile so CI can install without the checkout.
+Use `node ../TactiQL/scripts/install.mjs --dry-run` to see the package list first.
 
-`nogql init` writes `nogql.config.ts`, generates `src/graphql.ts`, adds `nogql()` to the
+`tactiql init` writes `tactiql.config.ts`, generates `src/graphql.ts`, adds `tactiql()` to the
 plugins of `vite.config.ts` (or says what to add when it cannot find the one `plugins` array)
 and prints the first component to write (`--dry-run` writes nothing). The
 [setup guide](docs/guide/setup.md) covers the config, Preact, Next.js, other bundlers and
@@ -80,7 +80,7 @@ build caches.
 
 | Guide | Read it for |
 | --- | --- |
-| [Setup and build](docs/guide/setup.md) | Install, `nogql.config.ts`, Vite, other bundlers, Next.js, persisted operations |
+| [Setup and build](docs/guide/setup.md) | Install, `tactiql.config.ts`, Vite, other bundlers, Next.js, persisted operations |
 | [Reading data](docs/guide/queries.md) | The rules the compiler follows, query arguments, patterns, fragment arguments, query options, refetching, errors |
 | [Mutations, subscriptions and the cache](docs/guide/mutations.md) | `startMutation`, `useAction`, optimistic updates, `patch`/`insert`/`remove`, Graphcache, client state |
 | [Lists and pagination](docs/guide/pagination.md) | Feeds with `startPages()`, lists that belong to an object |
@@ -88,21 +88,21 @@ build caches.
 | [Parts that come later](docs/guide/later.md) | `<Later>` (`@defer`), a part of a page with its own query |
 | [Server rendering](docs/guide/server.md) | React server components, `<Hydrate>`, server actions, signed-in apps |
 | [Testing and debugging](docs/guide/testing.md) | The fixture client, `requestLog`, components given data, why a query fetched |
-| [Costs and data flow](docs/guide/costs.md) | The operations snapshot, `nogql diff` in pull requests, what the compiler can follow |
-| [Adopting NoGQL](docs/guide/adopting.md) | Moving an urql, Graphcache, Apollo Client or Relay app over one screen at a time |
-| [The CLI and coding agents](docs/guide/cli.md) | Every `nogql` command, and the loop an agent runs with them |
-| [Errors and how to fix them](docs/guide/errors.md) | Every `NOGQL` code with its fix |
+| [Costs and data flow](docs/guide/costs.md) | The operations snapshot, `tactiql diff` in pull requests, what the compiler can follow |
+| [Adopting TactiQL](docs/guide/adopting.md) | Moving an urql, Graphcache, Apollo Client or Relay app over one screen at a time |
+| [The CLI and coding agents](docs/guide/cli.md) | Every `tactiql` command, and the loop an agent runs with them |
+| [Errors and how to fix them](docs/guide/errors.md) | Every `TACTIQL` code with its fix |
 | [Examples](docs/guide/examples.md) | Nine runnable apps in reading order, and where each feature is shown |
 
 The [guide's index](docs/guide/README.md) lists the same files in reading order. Each example
 has a ten-minute guided README. The docs site (source in [`docs/src`](docs/src/), run it with
-`pnpm docs:dev`) is a shorter tour for deciding whether NoGQL fits.
+`pnpm docs:dev`) is a shorter tour for deciding whether TactiQL fits.
 
 ### For coding agents
 
-Building an app with NoGQL: install the [skills](skills/) with
-`npx skills add JoviDeCroock/NoGQL`, and run `nogql agents` for the guide that matches the
-installed version (`nogql agents <topic>` for one topic). Working on this repository: read
+Building an app with TactiQL: install the [skills](skills/) with
+`npx skills add JoviDeCroock/TactiQL`, and run `tactiql agents` for the guide that matches the
+installed version (`tactiql agents <topic>` for one topic). Working on this repository: read
 [AGENTS.md](AGENTS.md).
 
 ## Not built yet
@@ -118,12 +118,12 @@ installed version (`nogql agents <topic>` for one topic). Working on this reposi
 
 | Package | |
 | --- | --- |
-| `@nogql/compiler` | Schema codegen, analysis, linking and code transform |
-| `@nogql/cli` | `nogql init`, `codegen`, `check`, `print`, `why`, `diff`, `persist`, `transform`, `explain`, `agents` ([every command](docs/guide/cli.md)) |
-| `@nogql/vite-plugin` | Compiles modules in dev (with HMR across fragments and the argument check) and build |
-| `@nogql/unplugin` | The same for esbuild, Rollup, Rolldown, webpack and Rspack |
-| `@nogql/next` | `withNogql()`: the compiler in Next.js, with Turbopack and webpack |
-| `@nogql/runtime` | Runs compiled operations on urql: `@nogql/runtime/react` for React, `@nogql/runtime/preact` for Preact, `@nogql/runtime` without hooks (definitions and `connect`) |
+| `@tactiql/compiler` | Schema codegen, analysis, linking and code transform |
+| `@tactiql/cli` | `tactiql init`, `codegen`, `check`, `print`, `why`, `diff`, `persist`, `transform`, `explain`, `agents` ([every command](docs/guide/cli.md)) |
+| `@tactiql/vite-plugin` | Compiles modules in dev (with HMR across fragments and the argument check) and build |
+| `@tactiql/unplugin` | The same for esbuild, Rollup, Rolldown, webpack and Rspack |
+| `@tactiql/next` | `withTactiql()`: the compiler in Next.js, with Turbopack and webpack |
+| `@tactiql/runtime` | Runs compiled operations on urql: `@tactiql/runtime/react` for React, `@tactiql/runtime/preact` for Preact, `@tactiql/runtime` without hooks (definitions and `connect`) |
 
 
 ## Contributing

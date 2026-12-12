@@ -218,7 +218,7 @@ export function patchScenarios(view: Omit<View, 'reset'>, bindings: Bindings): v
       await until(() => expect(server.after('OpenCountQuery')).toHaveLength(1));
       await settle();
       expect(asked(log)).toEqual(
-        // Graphcache: the list a removal hides the row from is asked by nogql itself, as it is without a patch.
+        // Graphcache: the list a removal hides the row from is asked by tactiql itself, as it is without a patch.
         cache === 'document' ? ['OpenCountQuery: patch writes Query.openCount', 'TicketsQuery: Ticket removed'] : ['OpenCountQuery: patch writes Query.openCount', 'TicketsQuery: Ticket removed'],
       );
       expect(text()).toBe('list: t2 Login OPEN;open: 1;');

@@ -1,5 +1,5 @@
 /**
- * A small project compiled by the nogql compiler and imported from its output, as
+ * A small project compiled by the tactiql compiler and imported from its output, as
  * later-compiled.test.ts does: the artifacts and `$parts` are the compiler's own.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,7 +34,7 @@ export async function build(name: string, framework: Framework, sdl: string, fil
   writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(join(root, 'tsconfig.json'), tsconfig);
   for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
-  const resolved = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@nogql/runtime/${framework}`, ...config });
+  const resolved = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@tactiql/runtime/${framework}`, ...config });
   const compiler = await Compiler.create(resolved);
   try {
     const out = join(root, 'out');
@@ -48,12 +48,12 @@ export async function build(name: string, framework: Framework, sdl: string, fil
       const path = join(root, 'src', file);
       const result = file === 'graphql.ts' || companions.includes(file) ? undefined : compiler.transform(path, undefined, { verify: true });
       const said = result?.diagnostics.map((diagnostic) => `${file}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`) ?? [];
-      const errors = said.filter((line) => !/NOGQL1349/.test(line) && !allowed.some((code) => line.includes(` ${code} `)));
+      const errors = said.filter((line) => !/TACTIQL1349/.test(line) && !allowed.some((code) => line.includes(` ${code} `)));
       notes.push(...said);
       if (errors.length) throw new Error(errors.join('\n'));
       const code = result?.code ?? readFileSync(path, 'utf8');
       if (result) compiled[file] = code;
-      const pointed = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
+      const pointed = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, 'src', file), pointed);
     }
     const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;

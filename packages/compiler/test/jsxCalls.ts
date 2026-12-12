@@ -25,7 +25,7 @@ export const closeJsxParser = (): void => {
 /** Parses `source` as TSX and hands the tree to `use`. */
 export const withTsx = <T>(source: string, use: (file: SourceFile) => T): T => {
   api ??= new API({ cwd: process.cwd() });
-  const retained = api.createSourceFile(`/nogql-jsx/${++files}.tsx`, source);
+  const retained = api.createSourceFile(`/tactiql-jsx/${++files}.tsx`, source);
   try {
     return use(retained.sourceFile);
   } finally {

@@ -230,7 +230,7 @@ describe.each<Framework>(['react', 'preact'])('a mutation while a response in pa
         view.render(view.h('p', null, 'away'));
         await until(() => expect(view.text()).toBe('away'));
         const reading = (await import('../src/reasons.ts')).readingNow;
-        const key = (await import('@urql/core')).createRequest((await import('../src/index.ts')).toDocument(JSON.parse(/const \$nogql_App_(?:TodoPage|PlainPage)Query = (\{.*?\});const/.exec(built!.compiled['App.tsx']!)![1]!)), { id: 't1' }).key;
+        const key = (await import('@urql/core')).createRequest((await import('../src/index.ts')).toDocument(JSON.parse(/const \$tactiql_App_(?:TodoPage|PlainPage)Query = (\{.*?\});const/.exec(built!.compiled['App.tsx']!)![1]!)), { id: 't1' }).key;
         let refetchSettled = false;
         void refetched.then(() => (refetchSettled = true));
         await tasks(2);

@@ -2,8 +2,8 @@
  * What a framework tells `<Hydrate>` about the render it is in, for the visitor's options
  * (`clientComponentsAsVisitor`, see `hydration.ts`) and for an api made once for every
  * request. Without a framework nothing is known: `<Hydrate>` files the visitor's options,
- * entries expire by age, and nothing tells two requests apart. `@nogql/next` puts its own
- * module in place of this one (an alias `withNogql()` adds), from Next.js's request store
+ * entries expire by age, and nothing tells two requests apart. `@tactiql/next` puts its own
+ * module in place of this one (an alias `withTactiql()` adds), from Next.js's request store
  * and `after()`.
  */
 

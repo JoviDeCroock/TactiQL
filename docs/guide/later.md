@@ -56,15 +56,15 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   with the first part.
 - Read the slow fields in a component inside `<Later>`: a read written inside it in the parent's
   own code (`{todo.comments().length}`, or a prop, `count={todo.comments().length}`) runs before
-  the part arrives (NOGQL1344). A field also read outside `<Later>` comes with the first part, key
+  the part arrives (TACTIQL1344). A field also read outside `<Later>` comes with the first part, key
   fields always (of each member, for a union's object), and so does the key a `startQuery(todo)`
-  inside asks by, whatever `keyFields` says: it starts its own request with it; `nogql print` says so on the field
-  (`# with the first part: also read at ...`) and `nogql why` on a read inside a part names the
+  inside asks by, whatever `keyFields` says: it starts its own request with it; `tactiql print` says so on the field
+  (`# with the first part: also read at ...`) and `tactiql why` on a read inside a part names the
   part. A read outside under another condition does not count: in `open ? <Later><Title
   todo={todo} /></Later> : <Title todo={todo} />` the part has `text` whenever `open`. A component
   inside `<Later>` whose fields all come with the first part is spread without `@defer` (a part of
   its own would be a payload for nothing); a `<Later>` all of whose components are so defers
-  nothing, NOGQL1345: the warning names the fields and where they are read outside it, or says
+  nothing, TACTIQL1345: the warning names the fields and where they are read outside it, or says
   they are key fields or the key a `startQuery(todo)` asks by; a `<Later>` with no component given query data inside it says that instead.
 - `<Later>` shows its children when every field the part brings is on its object. A part with a
   field it may not bring (`{open && todo.done}` in the component, a field whose arguments are the
@@ -72,7 +72,7 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   response is complete.
 - The server must answer `@defer` (graphql-js 17 with `experimentalExecuteIncrementally`, GraphQL
   Yoga, Apollo Server do): the compiler reads it from the schema. Without the directive in the SDL,
-  `<Later>` is NOGQL1347; `later: 'defer'` in the config says the server answers it anyway.
+  `<Later>` is TACTIQL1347; `later: 'defer'` in the config says the server answers it anyway.
   [What the server sends](#what-the-server-sends) has the response format, and a `fetch` that
   answers in parts in-process.
 - In a feed's rows (`startPages`), `<Later>` around a row's slow part is one part per row of
@@ -81,7 +81,7 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
   `<Later>` around a component given `api.live()` data defers it in the live query; what a
   `computed` or an `effect` reads comes with the first part like any read outside `<Later>`. The
   runtime shows these parts as below.
-- A part inside a mutation's or a subscription's result is an error (NOGQL1346). A mutation's
+- A part inside a mutation's or a subscription's result is an error (TACTIQL1346). A mutation's
   result is awaited whole: `await mutate()` resolves with it, its optimistic value gives way to it
   and the cache writes it once, so nothing shows its first payload early. Each event of a
   subscription is already whole. `lazy()` never makes a part; around a lazy component, `<Later>`
@@ -151,7 +151,7 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   type) and is in no list: one request, `<label>_retry`, by the object's key (`part` in the
   request log), whose answer the query keeps, in its cache too. Otherwise (a part in each item
   of a list, an object without a key, a client without a cache or the app's own urql client) it
-  asks the query again (`refetch: retry`) and shows its answer once complete; `nogql print` says
+  asks the query again (`refetch: retry`) and shows its answer once complete; `tactiql print` says
   which for each part (`# <Later> TodoPage_Comments: a retry asks the part alone, by
   todo(id:)`). Two parts retried at once are two requests; one retried while the query's
   response is still open is given to it once that ended, and one that fails again shows its
@@ -181,7 +181,7 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   `<Later>`'s fallback while `error` stays `undefined` and the rest stays, and `retry` sends one
   request: the part alone or the query (`query ... (refetch: retry)`), as above.
 - **On the server** (`api.fetch`, `api.preload`, the HTML pass, `<Hydrate>`) a result is sent
-  only when complete, unless the server's api streams (below; under `@nogql/next` it does):
+  only when complete, unless the server's api streams (below; under `@tactiql/next` it does):
   the HTML has every part, and the browser hydrates it without a request. That is what a
   renderer that cannot wait for a suspended boundary needs (`renderToString`). A part that
   failed renders its `<Later>`'s fallback in React's HTML, beside the rest of the page, and the
@@ -211,14 +211,14 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   copy. In a server component `<Later>` waits for its part, so the payload streams the same way
   (a navigation too), and `<Hydrate>` sends the first part with a promise of the rest, which
   the client components under it read when it came; a client component that preloads the query
-  a server component fetched shares its one request. Next.js renders so: under `@nogql/next` a
+  a server component fetched shares its one request. Next.js renders so: under `@tactiql/next` a
   server api streams unless it says `stream: false`. What holds the render (and the request)
   open is the response: it is read until its last part came, a part failed, the stream was
   cut, or the call's `signal` aborted. A page's response that ends before the part (the
   visitor left, the server's timeout, a redirect or a not-found page answered first) ends the
   request to the GraphQL server too when the api knows the response's signal:
   `connect({ url, stream: true, signal })`, or `signal: () => …` returning the current
-  request's when the api is made once for every request. Under `@nogql/next` an api knows it
+  request's when the api is made once for every request. Under `@tactiql/next` an api knows it
   without the option: Next.js's response, none in `after()`, which runs once the response
   ended. The queries and subscriptions still open under it are torn down, as when their
   reader leaves; a mutation runs to its end. Without a signal the request runs to its end,
@@ -238,12 +238,12 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   `path` and `label`, `legacyExecuteIncrementally`), over `multipart/mixed` and over
   `text/event-stream` (GraphQL over SSE: an `event: next` per payload, `event: complete` at the
   end). A part that fails as a whole in graphql-js 17 arrives as
-  `completed[].errors`, which urql (6.0.4) drops; nogql keeps them.
+  `completed[].errors`, which urql (6.0.4) drops; tactiql keeps them.
 - **Graphcache** (9.0.3): as above. Graphcache hands out a read of its cache that lacks a
   deferred part as still coming, also once nothing of it is on its way, and urql (6.0.4) then
-  forwards no other request of that query. nogql knows when the response ended: after a part that
+  forwards no other request of that query. tactiql knows when the response ended: after a part that
   failed or a connection cut, `<Later>` shows its fallback, and `retry` sends one request
-  (nogql lets urql go of the query first). Mounting a query whose cached data lacks a part (the page
+  (tactiql lets urql go of the query first). Mounting a query whose cached data lacks a part (the page
   was left midway, or other queries wrote the rest) asks once (`stale`, cause `parts`). Memoized
   components beside a part render again when it arrives: Graphcache builds each result anew.
 - **Why did it fetch?** Each entry of a response in parts lists its parts (`entry.parts`:
@@ -334,8 +334,8 @@ function Comments({ id }: { id: string }) {
 }
 
 // src/TodoPage.test.tsx
-import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { lineOf, requestLog } from '@tactiql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';

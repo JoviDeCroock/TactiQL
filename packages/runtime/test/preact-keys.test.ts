@@ -72,7 +72,7 @@ export const props = (user: User) => ({ user, size: 3 }) satisfies Props;
 `,
   // A test renders the component alone, without a site's keys.
   'faces.test.tsx': `import { renderToString } from 'preact-render-to-string';
-import { mock } from '@nogql/runtime/testing';
+import { mock } from '@tactiql/runtime/testing';
 import type { User } from './graphql';
 import { Face } from './faces';
 
@@ -100,14 +100,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
   it('compiles without a diagnostic, the later sites under keys of their own', () => {
     expect(compiled.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
     const code = compiled.compiler.transform(`${compiled.root}/src/faces.tsx`, undefined, { verify: false })!.code!;
-    expect(code.match(/\$nogql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\}/g)).toHaveLength(3);
+    expect(code.match(/\$tactiql=\{\{"avatar_8958ccf1":"avatar_[0-9a-f]{8}"\}\}/g)).toHaveLength(3);
   });
 
-  it('leaves $nogql out of the types: props, satisfies, declarations; a test renders the component alone, the dev check on', async () => {
+  it('leaves $tactiql out of the types: props, satisfies, declarations; a test renders the component alone, the dev check on', async () => {
     const dist = join(import.meta.dirname, '..', 'dist');
     writeFileSync(join(compiled.root, 'tsconfig.check.json'), JSON.stringify({
       extends: './tsconfig.json',
-      compilerOptions: { paths: { '@nogql/runtime': [join(dist, 'index.d.ts')], '@nogql/runtime/*': [join(dist, '*.d.ts')] } },
+      compilerOptions: { paths: { '@tactiql/runtime': [join(dist, 'index.d.ts')], '@tactiql/runtime/*': [join(dist, '*.d.ts')] } },
     }));
     const tsc = join(import.meta.dirname, '..', '..', '..', 'node_modules', '.bin', 'tsc');
     const checked = spawnSync(tsc, ['--noEmit', '-p', join(compiled.root, 'tsconfig.check.json')], { encoding: 'utf8' });
@@ -118,7 +118,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
     expect(emitted.stdout + emitted.stderr).toBe('');
     const faces = readFileSync(join(declarations, 'faces.d.ts'), 'utf8');
     expect(faces).toContain('export declare function Face({ user, size }: {');
-    expect(faces).not.toContain('nogql');
+    expect(faces).not.toContain('tactiql');
     // A field function gets the arguments from the development check, which a production build leaves out.
     const development = await compiled.build({ verify: true }).load<{ run(): string; plain(): string }>('faces.test.tsx');
     expect(development.run()).toBe('<i>5:own-5</i>');

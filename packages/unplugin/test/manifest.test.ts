@@ -1,5 +1,5 @@
 /**
- * One manifest: `nogql persist`, a Rollup build, an esbuild build and webpack's hooks write
+ * One manifest: `tactiql persist`, a Rollup build, an esbuild build and webpack's hooks write
  * the same bytes for the same sources: every operation of the project (those of modules the
  * bundle does not import included), ordered by name. (Vite: the Vite plugin's
  * `manifest.test.ts`; both `next build` bundlers: `examples/next`'s end-to-end test.)
@@ -12,16 +12,16 @@ import * as esbuild from 'esbuild';
 import { rollup } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogqlEsbuild from '../src/esbuild.ts';
-import { nogql } from '../src/index.ts';
-import nogqlRollup from '../src/rollup.ts';
+import tactiqlEsbuild from '../src/esbuild.ts';
+import { tactiql } from '../src/index.ts';
+import tactiqlRollup from '../src/rollup.ts';
 import { makeProject, scratch, sources, write } from '../../vite-plugin/test/served.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const cli = join(here, '..', '..', 'cli', 'bin', 'nogql.js');
+const cli = join(here, '..', '..', 'cli', 'bin', 'tactiql.js');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** What `nogql persist` writes. */
+/** What `tactiql persist` writes. */
 function persisted(root: string): string {
   const out = join(root, 'persist', 'operations.json');
   const result = spawnSync(process.execPath, [cli, 'persist', out], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
@@ -33,7 +33,7 @@ const manifest = (root: string) => readFileSync(join(root, 'persisted-operations
 const external = (id: string) => !id.startsWith('.') && !id.startsWith('/') && !id.startsWith('\0');
 
 describe('the persisted manifest', () => {
-  it('is the same file from nogql persist, Rollup, esbuild and webpack', { timeout: compileLimit(2) }, async () => {
+  it('is the same file from tactiql persist, Rollup, esbuild and webpack', { timeout: compileLimit(2) }, async () => {
     const root = makeProject('manifest', 'typescript');
     // A module no bundle imports: its operation is the project's too.
     write(root, 'src/Unused.tsx', "import { startQuery } from './graphql';\n\nexport function Unused() {\n  return <p>{startQuery().viewer.bio}</p>;\n}\n");
@@ -48,7 +48,7 @@ describe('the persisted manifest', () => {
     const bundle = await rollup({
       input: join(root, 'src', 'main.tsx'),
       external,
-      plugins: [nogqlRollup({ root }), {
+      plugins: [tactiqlRollup({ root }), {
         name: 'typescript',
         async resolveId(source, importer) {
           if (!importer || !source.startsWith('.')) return null;
@@ -82,13 +82,13 @@ describe('the persisted manifest', () => {
       jsx: 'automatic',
       packages: 'external',
       logLevel: 'silent',
-      plugins: [nogqlEsbuild()],
+      plugins: [tactiqlEsbuild()],
     });
     expect(manifest(root)).toBe(expected);
 
     // webpack: its loader compiles two modules, then the build emits.
     rmSync(join(root, 'persisted-operations.json'), { force: true });
-    const plugin = nogql.raw({ root }, { framework: 'webpack' }) as unknown as {
+    const plugin = tactiql.raw({ root }, { framework: 'webpack' }) as unknown as {
       buildStart(this: object): Promise<void>;
       transform: { handler(this: object, code: string, id: string): unknown };
       webpack(compiler: object): void;

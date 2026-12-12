@@ -94,6 +94,6 @@ export function VariableDefault(p: { n?: number | null }) {
 }
 
 // A parameter named like the check.
-export function Shadowed(n: number, $nogqlVerify: () => string, $nogqlReceiver: number) {
-  return startQuery().todo({ id: '1' })!.comments({ first: n }).length + $nogqlReceiver + $nogqlVerify().length;
+export function Shadowed(n: number, $tactiqlVerify: () => string, $tactiqlReceiver: number) {
+  return startQuery().todo({ id: '1' })!.comments({ first: n }).length + $tactiqlReceiver + $tactiqlVerify().length;
 }

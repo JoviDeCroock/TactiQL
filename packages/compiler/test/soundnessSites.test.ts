@@ -46,7 +46,7 @@ function rows(): Row[] {
     const cells = line.split(' | ');
     const method = /^\| `(\w+)`$/.exec(cells[0] ?? '')?.[1];
     if (!method) continue;
-    const pinned = /^`([^`]+)`( \(nogql why\))? \|$/.exec(cells.at(-1)!);
+    const pinned = /^`([^`]+)`( \(tactiql why\))? \|$/.exec(cells.at(-1)!);
     if (!pinned) throw new Error(`SOUNDNESS.md: the row of ${method} names no fixture: ${line}`);
     out.push({ method, sites: Number(cells[1]), fixture: pinned[1]!, why: !!pinned[2] });
   }
@@ -102,13 +102,13 @@ describe('SOUNDNESS.md', () => {
     const out: string[] = [];
     lines.forEach((text, index) => {
       const indent = /^\s*/.exec(text)![0];
-      for (const method of before.get(index) ?? []) out.push(`${indent}(globalThis as any).__nogqlSite?.(${JSON.stringify(method)}, this.file);`);
+      for (const method of before.get(index) ?? []) out.push(`${indent}(globalThis as any).__tactiqlSite?.(${JSON.stringify(method)}, this.file);`);
       out.push(text);
     });
     writeFileSync(join(copy, 'analyze.ts'), out.join('\n'));
 
     const reached = new Set<string>();
-    (globalThis as { __nogqlSite?: (method: string, file: string) => void }).__nogqlSite = (method, file) => reached.add(`${method} ${file}`);
+    (globalThis as { __tactiqlSite?: (method: string, file: string) => void }).__tactiqlSite = (method, file) => reached.add(`${method} ${file}`);
     try {
       const { Compiler, resolveConfig, whyFile } = await import(pathToFileURL(join(copy, 'index.ts')).href) as typeof import('../src/index.ts');
       const projects = [...new Set(table.map((row) => row.fixture.split('/')[0]!))];
@@ -126,7 +126,7 @@ describe('SOUNDNESS.md', () => {
         }
       }
     } finally {
-      delete (globalThis as { __nogqlSite?: unknown }).__nogqlSite;
+      delete (globalThis as { __tactiqlSite?: unknown }).__tactiqlSite;
     }
     const missed = table.filter((row) => !reached.has(`${row.method} ${join(fixtures, row.fixture)}`)).map((row) => `${row.method}: ${row.fixture}`);
     expect(missed).toEqual([]);

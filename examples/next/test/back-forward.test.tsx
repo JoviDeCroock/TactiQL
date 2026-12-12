@@ -7,8 +7,8 @@
  * One process plays server and browser: the page is rendered for Alice first (no DOM yet,
  * so <Hydrate> takes what her api fetched, as on a server), then the browser shows it.
  */
-import { Provider } from '@nogql/runtime/react';
-import { Hydrate } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import TodoPage from '../src/app/todos/[id]/page';

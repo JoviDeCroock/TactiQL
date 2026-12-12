@@ -1,12 +1,12 @@
-# nogql agents testing: tests of screens and components
+# tactiql agents testing: tests of screens and components
 
 Never write response JSON by hand: a document's aliases (`todo_ddac779b`) change with its arguments. Answer
-by field names instead, with the generated `graphql.testing.ts` (`nogql codegen` writes it) and
-`@nogql/runtime/testing`. Tests need a development build (documents kept): Vitest with `@nogql/vite-plugin`.
+by field names instead, with the generated `graphql.testing.ts` (`tactiql codegen` writes it) and
+`@tactiql/runtime/testing`. Tests need a development build (documents kept): Vitest with `@tactiql/vite-plugin`.
 
 ## A screen: `mockClient()` and `print --fixture`
 
-A screen is a component that starts queries (there or below it). `nogql print --fixture TodoScreen` prints the
+A screen is a component that starts queries (there or below it). `tactiql print --fixture TodoScreen` prints the
 smallest fixture for every operation it and its children start, the mutations their handlers send included.
 A field with arguments is a value (answers every argument) or a function of the arguments the request sends:
 that is how a second page and a mutation are answered. A field function that throws is a GraphQL error at that
@@ -29,8 +29,8 @@ export function TodoScreen() {
 }
 
 // src/TodoScreen.test.tsx
-import { Provider } from '@nogql/runtime/react';
-import { requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { requestLog } from '@tactiql/runtime/testing';
 import { prerender } from 'react-dom/static';
 import { expect, it } from 'vitest';
 import { connect, type Status } from './graphql';
@@ -90,14 +90,14 @@ line. `log.sent`: the lines of what went to the network; `log.lines`: every entr
 | `page`, `consistency` | `loadMore()` or `loadPrevious()` (`cause.direction` `'previous'`); a feed keeping its pages one list |
 | `refetch`, `stale`, `client`, `subscription`, `cache` | `refetch()`/poll; older data; a `connect(signal)` switch; an event's `refetch`; urql's cache |
 
-`nogql print <mutation>` says before running anything which mounted queries a mutation patches and which it
-asks again (`nogql agents mutations`).
+`tactiql print <mutation>` says before running anything which mounted queries a mutation patches and which it
+asks again (`tactiql agents mutations`).
 
 ## A component given data: `mock<T>()`
 
-`mock<Todo>({ ... })` from `@nogql/runtime/testing` takes any part of a schema type; a field with arguments is a
-value or a function of them. `nogql print --fixture TodoCard` prints it. A list prop is `[mock<Todo>({ ... })]`
-or `mock<Todo[]>([...])`. A plain object for a component that reads a field with arguments is NOGQL1110.
+`mock<Todo>({ ... })` from `@tactiql/runtime/testing` takes any part of a schema type; a field with arguments is a
+value or a function of them. `tactiql print --fixture TodoCard` prints it. A list prop is `[mock<Todo>({ ... })]`
+or `mock<Todo[]>([...])`. A plain object for a component that reads a field with arguments is TACTIQL1110.
 
 ```tsx
 // src/TodoCard.tsx
@@ -108,7 +108,7 @@ export function TodoCard({ todo }: { todo: Todo }) {
 }
 
 // src/TodoCard.test.tsx
-import { mock } from '@nogql/runtime/testing';
+import { mock } from '@tactiql/runtime/testing';
 import { renderToString } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { Todo } from './graphql';
@@ -165,15 +165,15 @@ it('toggles on the server', async () => {
 
 ```ts
 // vitest.config.ts
-import nogql from '@nogql/vite-plugin';
+import tactiql from '@tactiql/vite-plugin';
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
+export default defineConfig({ plugins: [tactiql()], test: { environment: 'happy-dom' } });
 ```
 
 Tests are compiled like the app: data in them is a `mock()` fixture or comes from a `mockClient()` query, never
 a plain object cast to a schema type. A test adds nothing to what the app fetches: in a module of the config's
-`tests` (`*.test.*`, `test/`, `*.stories.*`, ...), reading a field the app's document lacks is NOGQL1320. Read
+`tests` (`*.test.*`, `test/`, `*.stories.*`, ...), reading a field the app's document lacks is TACTIQL1320. Read
 it in the app, or start the test's own query (`api.query((query) => ...)`, left out of the manifest).
 
 ## What these tools cannot test

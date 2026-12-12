@@ -1,5 +1,5 @@
 /**
- * The fixture client's answers: begun as `nogql print --fixture App`, trimmed by hand.
+ * The fixture client's answers: begun as `tactiql print --fixture App`, trimmed by hand.
  * `characters` is a function of its arguments (`page`, `filter`), as the API's field is:
  * 25 characters, 20 a page, every other one dead.
  */

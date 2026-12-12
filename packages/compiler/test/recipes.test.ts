@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSchema, parse, TypeInfo, visit, visitWithTypeInfo } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Compiler, findTopic, registry, resolveConfig, TOPIC_NAMES, TOPICS, type BackendName, type NogqlConfig as Config, type Diagnostic, type Recipe } from '../src/index.ts';
+import { Compiler, findTopic, registry, resolveConfig, TOPIC_NAMES, TOPICS, type BackendName, type TactiqlConfig as Config, type Diagnostic, type Recipe } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const path = join(root, 'src', 'recipes', 'recipe.tsx');
@@ -17,77 +17,77 @@ const schema = buildSchema(readFileSync(join(root, 'schema.graphql'), 'utf8'));
  * test named in the reason covers the code instead.
  */
 export const notCompiled: Record<string, string> = {
-  'NOGQL1271/stale-30': "a dev server's note on a 'use cache: private' of a Next.js project (next/cache, next.config's profiles): test/private-cache.test.ts reports it and not the after",
-  'NOGQL1276/provide': 'a feed read from a context nothing provides, across modules: test/feeds.test.ts (AddUnprovided) reports it, and a provided one (AddContext) is checked',
-  'NOGQL1276/hand-down': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one handed down (AddProp) is checked',
-  'NOGQL1276/start-in-hook': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one started in a hook (AddHook) is checked',
-  'NOGQL2005/render-by-name': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
-  'NOGQL2005/destructure-props': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
-  'NOGQL2005/read-in-component': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
-  'NOGQL2005/one-page-size': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
-  'NOGQL2005/one-list-arguments': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
-  'NOGQL2005/read-on-each-prop': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
-  'NOGQL2005/one-reader': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
-  'NOGQL2005/element-each': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
-  'NOGQL1270/per-request': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
-  'NOGQL1270/drop-flag': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
-  'NOGQL1001/pass-by-itself': 'a guard of main (c0b595c): the compiler following a value to data of a type it cannot be with no cast, check or declared type saying so; no program is known to reach it',
-  'NOGQL1007/consume-as-source': 'a package.json change, in a monorepo: test/monorepo.test.ts reports a component of a built package and compiles it consumed as source',
-  'NOGQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',
-  'NOGQL2004/report-bug': 'a compiler bug: no program is known to trigger it',
-  'NOGQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
-  'NOGQL1033/report-it': 'a compiler bug, not a program: rewrites are made inside out (2769a0f), so no program overlaps two; compiler.test.ts "reports rewrites that would overlap instead of throwing" injects one',
-  'NOGQL1094/run-existing': 'reported by check(), which links every module: compiler.test.ts "takes two definitions of node(id) whose readers read different things, or of different types, as two queries (NOGQL1094)"',
-  'NOGQL1165/config-refetch': 'a nogql.config.ts change: compiler.test.ts "reports what a nested feed cannot compile", and the config is checked by NOGQL1171',
-  'NOGQL1135/export': 'needs the query to start in another module than the value: compiler.test.ts, and its fix in fixes.test.ts',
-  'NOGQL1145/module-level-const': 'a live query: needs signals: true and the live fixture (live.test.ts)',
-  'NOGQL1146/pass-signal': 'a live query: needs signals: true and the live fixture (live.test.ts)',
-  'NOGQL1146/computed-argument': 'a live query: needs signals: true and the live fixture (live.test.ts)',
-  'NOGQL1147/turn-option': 'a nogql.config.ts change (signals: true): live.test.ts, and its fix in fixes.test.ts',
-  'NOGQL1148/read-where-followed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
-  'NOGQL1148/hand-on-needed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
-  'NOGQL1149/second-definition': 'a live query: needs signals: true and the live fixture (live.test.ts)',
-  'NOGQL1320/query-in-test': 'a test module and an app module: test/test-modules.test.ts applies it to a test that reads what the app does not fetch',
-  'NOGQL1320/read-in-app': 'a test module and an app module: test/test-modules.test.ts applies it to the app module of a test that reads what the app does not fetch',
-  'NOGQL1171/name-key-field': 'a nogql.config.ts error, thrown when the compiler starts: compiler.test.ts',
-  'NOGQL1185/await-in-server': 'a server component: needs the rsc fixture (server.test.ts)',
-  'NOGQL1185/use-client': 'a server component: needs the rsc fixture (server.test.ts)',
-  'NOGQL1186/cache-per-request': 'a server module: needs the rsc fixture (server.test.ts), and its fix in fixes.test.ts',
-  'NOGQL2001/rename': 'two modules or functions of one name: compiler.test.ts "reports colliding fragment names and response keys, unknown keys and guards it cannot hoist"',
-  'NOGQL1040/pass-from-start': 'needs a component passing 33 props on: compiler.test.ts "links props passed on through many levels in polynomial time"; the after runs in soundness.test.ts (adviceRecipes.ts)',
-  'NOGQL1015/child-with-value': 'needs a required argument of a custom scalar: every other input type has a placeholder to send while the guard does not hold',
-  'NOGQL2003/read-in-own-query': 'needs a schema where two union members return one field with different types: diagnostics.test.ts "an invalid document"',
-  'NOGQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
-  'NOGQL2007/narrow-to-types': 'needs a schema where a type lacks a field of an interface it implements: schema.test.ts reports it and compiles the after',
-  'NOGQL2006/download-again': 'a nogql.config.ts change; the schema error is thrown when the compiler starts: schema.test.ts',
-  'NOGQL2006/add-definition': 'a schema file change; the schema error is thrown when the compiler starts: schema.test.ts',
-  'NOGQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',
-  'NOGQL1250/stop-generating': 'a nogql.config.ts change',
-  'NOGQL1353/install-runtime': 'a package to install: test/unresolved-runtime.test.ts reports a generated module whose runtime does not resolve, and not one whose does',
-  'NOGQL1353/import-generated': 'an import that does not resolve breaks the program the recipes compile in: soundness.test.ts reports it (unresolvedGenerated.ts)',
-  'NOGQL1260/file-name-case': 'a file on disk in another case than the import: imports.test.ts "reports an import that names a file in other case, with the spelling on disk (NOGQL1260)"',
-  'NOGQL1261/persisted-exchange': 'a nogql.config.ts change (documents stripped) and a client module using Graphcache: imports.test.ts "reports Graphcache in a project that strips documents (NOGQL1261)"',
-  'NOGQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',
-  'NOGQL1340/turn-off': 'a nogql.config.ts change',
-  'NOGQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',
-  'NOGQL1341/turn-off': 'a nogql.config.ts change',
-  'NOGQL1347/config-later': "a nogql.config.ts change (later: 'defer'): later.test.ts compiles a schema without @defer with it and without it",
-  'NOGQL1348/config-refetch': 'a nogql.config.ts change: again.test.ts compiles startQuery(board) without the refetch line (NOGQL1348) and with it',
-  'NOGQL1348/read-with-parent': 'needs a type with no key (Stats in fixtures/again): again.test.ts reports the before (Count); the after reads the object as any component does',
-  'NOGQL1348/given-object': 'a call the compiler cannot follow: again.test.ts reports the before (Picked); the after is startQuery(todo) as again.test.ts compiles it',
-  'NOGQL1349/on-demand': 'a note made where operations are linked, on a row of a list: again.test.ts notes the before (List) and not a row behind a guard (DoneOnly)',
-  'NOGQL1349/with-the-list': 'a note made where operations are linked, on a row of a list: again.test.ts notes the before (List); the after reads the object as any component does',
-  'NOGQL1349/fetch-anyway': 'a note made where operations are linked, on a row of a list: again.test.ts checks the comment silences it (Ignored)',
-  'NOGQL1129/edge': "needs a connection whose edges have a field of their own (GitHub's StargazerEdge.starredAt, fixtures/connections): relay-connections.test.ts reports the before (Stargazers) and compiles the after (StargazersEdge)",
-  'NOGQL1363/leave-refetch': "needs a connection with a count (GitHub's LabelConnection.totalCount, fixtures/connections): relay-connections.test.ts warns on the before (LabelsCounted) and not without refetch: false",
-  'NOGQL1364/refetch-each-event': "needs a subscription into a connection with a count (fixtures/connections): relay-connections.test.ts warns on the before (LabelsLiveCounted) and not with refetch: ['Label'] (LabelsLiveRefetched)",
-  'NOGQL1364/count-elsewhere': 'reads the count on a field no list the events change shows (the app has none): relay-connections.test.ts warns where the count is read beside the rows (LabelsLiveCounted)',
+  'TACTIQL1271/stale-30': "a dev server's note on a 'use cache: private' of a Next.js project (next/cache, next.config's profiles): test/private-cache.test.ts reports it and not the after",
+  'TACTIQL1276/provide': 'a feed read from a context nothing provides, across modules: test/feeds.test.ts (AddUnprovided) reports it, and a provided one (AddContext) is checked',
+  'TACTIQL1276/hand-down': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one handed down (AddProp) is checked',
+  'TACTIQL1276/start-in-hook': 'a feed handed to a component nothing renders, across modules: test/feeds.test.ts (AddLoose) reports it, and one started in a hook (AddHook) is checked',
+  'TACTIQL2005/render-by-name': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
+  'TACTIQL2005/destructure-props': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
+  'TACTIQL2005/read-in-component': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
+  'TACTIQL2005/one-page-size': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
+  'TACTIQL2005/one-list-arguments': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
+  'TACTIQL2005/read-on-each-prop': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
+  'TACTIQL2005/one-reader': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
+  'TACTIQL2005/element-each': 'a world of its own (Chip, Feed, Tasks): test/argumentRecipes.test.ts compiles both sides, and the help of each cause shows it',
+  'TACTIQL1270/per-request': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
+  'TACTIQL1270/drop-flag': 'a server project with next/headers (fixtures/rsc, app/visitor): test/server.test.ts reports it',
+  'TACTIQL1001/pass-by-itself': 'a guard of main (c0b595c): the compiler following a value to data of a type it cannot be with no cast, check or declared type saying so; no program is known to reach it',
+  'TACTIQL1007/consume-as-source': 'a package.json change, in a monorepo: test/monorepo.test.ts reports a component of a built package and compiles it consumed as source',
+  'TACTIQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',
+  'TACTIQL2004/report-bug': 'a compiler bug: no program is known to trigger it',
+  'TACTIQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
+  'TACTIQL1033/report-it': 'a compiler bug, not a program: rewrites are made inside out (2769a0f), so no program overlaps two; compiler.test.ts "reports rewrites that would overlap instead of throwing" injects one',
+  'TACTIQL1094/run-existing': 'reported by check(), which links every module: compiler.test.ts "takes two definitions of node(id) whose readers read different things, or of different types, as two queries (TACTIQL1094)"',
+  'TACTIQL1165/config-refetch': 'a tactiql.config.ts change: compiler.test.ts "reports what a nested feed cannot compile", and the config is checked by TACTIQL1171',
+  'TACTIQL1135/export': 'needs the query to start in another module than the value: compiler.test.ts, and its fix in fixes.test.ts',
+  'TACTIQL1145/module-level-const': 'a live query: needs signals: true and the live fixture (live.test.ts)',
+  'TACTIQL1146/pass-signal': 'a live query: needs signals: true and the live fixture (live.test.ts)',
+  'TACTIQL1146/computed-argument': 'a live query: needs signals: true and the live fixture (live.test.ts)',
+  'TACTIQL1147/turn-option': 'a tactiql.config.ts change (signals: true): live.test.ts, and its fix in fixes.test.ts',
+  'TACTIQL1148/read-where-followed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
+  'TACTIQL1148/hand-on-needed': 'a live query: needs signals: true and the live fixture (live.test.ts)',
+  'TACTIQL1149/second-definition': 'a live query: needs signals: true and the live fixture (live.test.ts)',
+  'TACTIQL1320/query-in-test': 'a test module and an app module: test/test-modules.test.ts applies it to a test that reads what the app does not fetch',
+  'TACTIQL1320/read-in-app': 'a test module and an app module: test/test-modules.test.ts applies it to the app module of a test that reads what the app does not fetch',
+  'TACTIQL1171/name-key-field': 'a tactiql.config.ts error, thrown when the compiler starts: compiler.test.ts',
+  'TACTIQL1185/await-in-server': 'a server component: needs the rsc fixture (server.test.ts)',
+  'TACTIQL1185/use-client': 'a server component: needs the rsc fixture (server.test.ts)',
+  'TACTIQL1186/cache-per-request': 'a server module: needs the rsc fixture (server.test.ts), and its fix in fixes.test.ts',
+  'TACTIQL2001/rename': 'two modules or functions of one name: compiler.test.ts "reports colliding fragment names and response keys, unknown keys and guards it cannot hoist"',
+  'TACTIQL1040/pass-from-start': 'needs a component passing 33 props on: compiler.test.ts "links props passed on through many levels in polynomial time"; the after runs in soundness.test.ts (adviceRecipes.ts)',
+  'TACTIQL1015/child-with-value': 'needs a required argument of a custom scalar: every other input type has a placeholder to send while the guard does not hold',
+  'TACTIQL2003/read-in-own-query': 'needs a schema where two union members return one field with different types: diagnostics.test.ts "an invalid document"',
+  'TACTIQL2003/report-bug': 'a compiler bug: no program is known to trigger it',
+  'TACTIQL2007/narrow-to-types': 'needs a schema where a type lacks a field of an interface it implements: schema.test.ts reports it and compiles the after',
+  'TACTIQL2006/download-again': 'a tactiql.config.ts change; the schema error is thrown when the compiler starts: schema.test.ts',
+  'TACTIQL2006/add-definition': 'a schema file change; the schema error is thrown when the compiler starts: schema.test.ts',
+  'TACTIQL1250/update-graphcache': 'a package.json change: compiler.test.ts and cli.test.ts check an old Graphcache installed',
+  'TACTIQL1250/stop-generating': 'a tactiql.config.ts change',
+  'TACTIQL1353/install-runtime': 'a package to install: test/unresolved-runtime.test.ts reports a generated module whose runtime does not resolve, and not one whose does',
+  'TACTIQL1353/import-generated': 'an import that does not resolve breaks the program the recipes compile in: soundness.test.ts reports it (unresolvedGenerated.ts)',
+  'TACTIQL1260/file-name-case': 'a file on disk in another case than the import: imports.test.ts "reports an import that names a file in other case, with the spelling on disk (TACTIQL1260)"',
+  'TACTIQL1261/persisted-exchange': 'a tactiql.config.ts change (documents stripped) and a client module using Graphcache: imports.test.ts "reports Graphcache in a project that strips documents (TACTIQL1261)"',
+  'TACTIQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',
+  'TACTIQL1340/turn-off': 'a tactiql.config.ts change',
+  'TACTIQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',
+  'TACTIQL1341/turn-off': 'a tactiql.config.ts change',
+  'TACTIQL1347/config-later': "a tactiql.config.ts change (later: 'defer'): later.test.ts compiles a schema without @defer with it and without it",
+  'TACTIQL1348/config-refetch': 'a tactiql.config.ts change: again.test.ts compiles startQuery(board) without the refetch line (TACTIQL1348) and with it',
+  'TACTIQL1348/read-with-parent': 'needs a type with no key (Stats in fixtures/again): again.test.ts reports the before (Count); the after reads the object as any component does',
+  'TACTIQL1348/given-object': 'a call the compiler cannot follow: again.test.ts reports the before (Picked); the after is startQuery(todo) as again.test.ts compiles it',
+  'TACTIQL1349/on-demand': 'a note made where operations are linked, on a row of a list: again.test.ts notes the before (List) and not a row behind a guard (DoneOnly)',
+  'TACTIQL1349/with-the-list': 'a note made where operations are linked, on a row of a list: again.test.ts notes the before (List); the after reads the object as any component does',
+  'TACTIQL1349/fetch-anyway': 'a note made where operations are linked, on a row of a list: again.test.ts checks the comment silences it (Ignored)',
+  'TACTIQL1129/edge': "needs a connection whose edges have a field of their own (GitHub's StargazerEdge.starredAt, fixtures/connections): relay-connections.test.ts reports the before (Stargazers) and compiles the after (StargazersEdge)",
+  'TACTIQL1363/leave-refetch': "needs a connection with a count (GitHub's LabelConnection.totalCount, fixtures/connections): relay-connections.test.ts warns on the before (LabelsCounted) and not without refetch: false",
+  'TACTIQL1364/refetch-each-event': "needs a subscription into a connection with a count (fixtures/connections): relay-connections.test.ts warns on the before (LabelsLiveCounted) and not with refetch: ['Label'] (LabelsLiveRefetched)",
+  'TACTIQL1364/count-elsewhere': 'reads the count on a field no list the events change shows (the app has none): relay-connections.test.ts warns where the count is read beside the rows (LabelsLiveCounted)',
 };
 
 /** The codes whose recipes are compiled in the world below rather than in the fixture app. */
 const WORLD_CODES = new Set([
-  'NOGQL1032', 'NOGQL1070', 'NOGQL1071', 'NOGQL1072', 'NOGQL1073', 'NOGQL1074', 'NOGQL1075',
-  'NOGQL1125', 'NOGQL1126', 'NOGQL1127', 'NOGQL1128', 'NOGQL1129', 'NOGQL1370', 'NOGQL1371',
+  'TACTIQL1032', 'TACTIQL1070', 'TACTIQL1071', 'TACTIQL1072', 'TACTIQL1073', 'TACTIQL1074', 'TACTIQL1075',
+  'TACTIQL1125', 'TACTIQL1126', 'TACTIQL1127', 'TACTIQL1128', 'TACTIQL1129', 'TACTIQL1370', 'TACTIQL1371',
 ]);
 
 const SDL = `
@@ -188,28 +188,28 @@ ${snippet.split('\n').map((line) => `    ${line};`).join('\n')}
  * the same mistake, from another point of view.
  */
 const alsoReported: Record<string, string[]> = {
-  // A key that can name the author: String() of the author reads none of its fields (NOGQL1096).
-  'NOGQL1343/narrow-key': ['NOGQL1096'],
-  // A function without a body is given the data (NOGQL1007) and returns data (NOGQL1001).
-  'NOGQL1001/use-followed-code': ['NOGQL1007'],
-  // Props spread from a function whose code is out of sight: the prop (NOGQL1007) and the call's result (NOGQL1001).
-  'NOGQL1007/pass-explicitly': ['NOGQL1001'],
-  // A higher-order component: what is passed to the wrapper (NOGQL1018) and what is rendered (NOGQL1007).
-  'NOGQL1007/render-wrapped': ['NOGQL1018'],
-  // A parameter that cannot become a fragment (NOGQL1008): the reads of it are then from nowhere (NOGQL1001).
-  'NOGQL1008/split-parameter': ['NOGQL1001'],
-  // A definition the compiler cannot build (NOGQL1090) is then run as something it cannot tell (NOGQL1095).
-  'NOGQL1090/write-inline': ['NOGQL1095'],
-  // A function given to api.query() by name (NOGQL1097) also reads a value that is not its parameter (NOGQL1005).
-  'NOGQL1097/write-inline': ['NOGQL1005'],
-  // Data typed any (NOGQL1160) is mapped: the callback's parameter then comes from nowhere (NOGQL1001).
-  'NOGQL1160/remove-any': ['NOGQL1001'],
-  // A higher-order component: what is passed to the wrapper (NOGQL1018) and what is rendered (NOGQL1007).
-  'NOGQL1018/render-wrapped': ['NOGQL1007'],
-  // A list passed with the callback to code out of sight: the callback (NOGQL1018) and the list (NOGQL1007).
-  'NOGQL1018/make-callee-generic': ['NOGQL1007'],
-  // A function pushed into a list: its parameter (NOGQL1001) and the call of what the list holds (NOGQL1055).
-  'NOGQL1001/write-in-the-list': ['NOGQL1055'],
+  // A key that can name the author: String() of the author reads none of its fields (TACTIQL1096).
+  'TACTIQL1343/narrow-key': ['TACTIQL1096'],
+  // A function without a body is given the data (TACTIQL1007) and returns data (TACTIQL1001).
+  'TACTIQL1001/use-followed-code': ['TACTIQL1007'],
+  // Props spread from a function whose code is out of sight: the prop (TACTIQL1007) and the call's result (TACTIQL1001).
+  'TACTIQL1007/pass-explicitly': ['TACTIQL1001'],
+  // A higher-order component: what is passed to the wrapper (TACTIQL1018) and what is rendered (TACTIQL1007).
+  'TACTIQL1007/render-wrapped': ['TACTIQL1018'],
+  // A parameter that cannot become a fragment (TACTIQL1008): the reads of it are then from nowhere (TACTIQL1001).
+  'TACTIQL1008/split-parameter': ['TACTIQL1001'],
+  // A definition the compiler cannot build (TACTIQL1090) is then run as something it cannot tell (TACTIQL1095).
+  'TACTIQL1090/write-inline': ['TACTIQL1095'],
+  // A function given to api.query() by name (TACTIQL1097) also reads a value that is not its parameter (TACTIQL1005).
+  'TACTIQL1097/write-inline': ['TACTIQL1005'],
+  // Data typed any (TACTIQL1160) is mapped: the callback's parameter then comes from nowhere (TACTIQL1001).
+  'TACTIQL1160/remove-any': ['TACTIQL1001'],
+  // A higher-order component: what is passed to the wrapper (TACTIQL1018) and what is rendered (TACTIQL1007).
+  'TACTIQL1018/render-wrapped': ['TACTIQL1007'],
+  // A list passed with the callback to code out of sight: the callback (TACTIQL1018) and the list (TACTIQL1007).
+  'TACTIQL1018/make-callee-generic': ['TACTIQL1007'],
+  // A function pushed into a list: its parameter (TACTIQL1001) and the call of what the list holds (TACTIQL1055).
+  'TACTIQL1001/write-in-the-list': ['TACTIQL1055'],
 };
 
 /**
@@ -219,27 +219,27 @@ const alsoReported: Record<string, string[]> = {
  * reported with the first.
  */
 const alternativeTo: Record<string, string> = {
-  'NOGQL1161/return-object': 'call-on-const',
-  'NOGQL1175/remove-call': 'read-fields',
-  'NOGQL1165/refetch-from': 'config-refetch',
-  'NOGQL1096/pass-typed': 'send-fields',
-  'NOGQL1100/handle-in-boundary': 'start-partial',
-  'NOGQL1056/read-in-callback': 'return-from-parameters',
-  'NOGQL1011/literal-default': 'pass-prop',
-  'NOGQL1137/pass-as-prop': 'provide-above',
-  'NOGQL2005/own-query': 'read-in-parent',
+  'TACTIQL1161/return-object': 'call-on-const',
+  'TACTIQL1175/remove-call': 'read-fields',
+  'TACTIQL1165/refetch-from': 'config-refetch',
+  'TACTIQL1096/pass-typed': 'send-fields',
+  'TACTIQL1100/handle-in-boundary': 'start-partial',
+  'TACTIQL1056/read-in-callback': 'return-from-parameters',
+  'TACTIQL1011/literal-default': 'pass-prop',
+  'TACTIQL1137/pass-as-prop': 'provide-above',
+  'TACTIQL2005/own-query': 'read-in-parent',
   // Whether showing a part at once is worth its fetch is the author's call: the note names its own query first.
-  'NOGQL1342/fetch-anyway': 'own-query',
+  'TACTIQL1342/fetch-anyway': 'own-query',
   // The second way of the note when the type cannot be asked again by its key: the note names startQuery(todo) or the config line.
-  'NOGQL1342/query-by-id': 'own-query',
+  'TACTIQL1342/query-by-id': 'own-query',
   // A subscription's insert that cannot ask for a row's field: reading it with a constant keeps the insert, refetch drops it.
-  'NOGQL1361/refetch': 'constant',
+  'TACTIQL1361/refetch': 'constant',
 };
 
 /** Config a recipe's program needs, by `CODE/id`. */
 const configs: Record<string, Partial<Config>> = {
-  'NOGQL1245/pass-signal': { signals: true },
-  'NOGQL1362/event-key': { keys: { Todo: null } },
+  'TACTIQL1245/pass-signal': { signals: true },
+  'TACTIQL1362/event-key': { keys: { Todo: null } },
 };
 
 const all = Object.entries(registry).flatMap(([code, info]) => info.recipes.map((recipe) => ({ code, recipe, key: `${code}/${recipe.id}` })));
@@ -284,7 +284,7 @@ const show = (diagnostics: readonly Diagnostic[]) =>
   diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe ?? '-'}] ${diagnostic.message}`);
 
 describe('the recipe list', () => {
-  it('names only topics of the agents guide (`nogql agents <topic>`), and each topic is found by its name and its other names', () => {
+  it('names only topics of the agents guide (`tactiql agents <topic>`), and each topic is found by its name and its other names', () => {
     for (const [code, info] of Object.entries(registry)) {
       for (const topic of [info.topic, ...info.recipes.map((recipe) => recipe.topic)]) if (topic) expect(TOPIC_NAMES, code).toContain(topic);
     }
@@ -328,7 +328,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes on %s', (backend) =>
     exported ??= exportsOf(readFileSync(join(root, 'src', 'graphql.ts'), 'utf8'));
     const source = programOf(recipe, text, exported);
     const result = compiler.transform(path, source, { verify: true })!;
-    // With the notes of its operations (NOGQL1342), made only when asked: `nogql check` and a dev server ask.
+    // With the notes of its operations (TACTIQL1342), made only when asked: `tactiql check` and a dev server ask.
     return { source, result: { ...result, diagnostics: [...result.diagnostics, ...compiler.notes(result.operations)] } };
   };
 
@@ -367,7 +367,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('recipes in the world of muta
   const results = new Map<string, Diagnostic[]>();
   const fileOf = (key: string, side: string) => `${key.replace('/', '_')}_${side}`;
   beforeAll(async () => {
-    world = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-recipes-')));
+    world = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-recipes-')));
     mkdirSync(join(world, 'src'));
     writeFileSync(join(world, 'schema.graphql'), SDL);
     writeFileSync(join(world, 'tsconfig.json'), JSON.stringify({

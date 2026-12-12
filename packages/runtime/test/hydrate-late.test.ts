@@ -77,7 +77,7 @@ const account = async (name: string, cache: Cache, requests: string[], session?:
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const pushScript = (entry: { sentAt: number; request: Request; results: Record<string, SentResult>; session?: string }) =>
-  ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('nogql.streamed')] ??= []).push({ tab: tabId(config), arrived: Date.now(), ...entry });
+  ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('tactiql.streamed')] ??= []).push({ tab: tabId(config), arrived: Date.now(), ...entry });
 
 const modes = [['', false], [', StrictMode', true]] as const;
 /** Every root a test mounted: unmounted after it, also when it failed (a mounted boundary of another client makes the next one a successor). */
@@ -85,7 +85,7 @@ const roots: import('react-dom/client').Root[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount());
   // What a test's scripts left for the tab (each test's HTML pass is another page).
-  ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('nogql.streamed')] ??= []).length = 0;
+  ((globalThis as Record<symbol, unknown[] | undefined>)[Symbol.for('tactiql.streamed')] ??= []).length = 0;
 });
 
 describe.each(caches)('what arrives after the switch: %s', (name, cache) => {

@@ -1,5 +1,5 @@
 /**
- * `nogql check --watch` without `--poll`, as an app runs it: recursive `fs.watch`, the
+ * `tactiql check --watch` without `--poll`, as an app runs it: recursive `fs.watch`, the
  * operating system's file events. One edit, and a check of it follows. The other watch tests
  * of the repository poll (see the Vite plugin's `watching.ts`, and `--poll` in
  * `watch.test.ts`). This one depends on fseventsd, which other processes on the machine can
@@ -16,18 +16,18 @@ import { afterAll, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'nogql.js');
+const bin = join(here, '..', 'bin', 'tactiql.js');
 const fixture = join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture');
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-os-events-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-os-events-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-it('nogql check --watch with the OS file events checks an edit', { timeout: compileLimit(30) }, async () => {
+it('tactiql check --watch with the OS file events checks an edit', { timeout: compileLimit(30) }, async () => {
   const root = join(scratch, 'edit');
   cpSync(fixture, root, { recursive: true });
-  writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@nogql/runtime', backend: 'typescript' }));
-  rmSync(join(root, 'nogql.config.ts'));
+  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }));
+  rmSync(join(root, 'tactiql.config.ts'));
   const child = spawn(process.execPath, [bin, 'check', '--watch', '--json'], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });
   let stdout = '';
   let stderr = '';

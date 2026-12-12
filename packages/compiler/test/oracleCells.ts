@@ -205,7 +205,7 @@ export function cells(only?: readonly string[]): Cell[] {
  * What may throw × where it runs (QA12 #2, #3): code of each kind runs before a value that may throw (`1n / divisor`),
  * in the cell, in a function the cell calls, in the default of a parameter of one, in a ring of two. The query computes
  * the value where it starts, ahead of the code: where the code may throw (`throwing`), its error would be replaced by the
- * value's, so the compiler must refuse the cell (NOGQL1015); where it cannot (`quiet`, the same kinds on what they cannot
+ * value's, so the compiler must refuse the cell (TACTIQL1015); where it cannot (`quiet`, the same kinds on what they cannot
  * throw on), it must compile. A throwing cell that compiles is a kind of code the throw rule does not know.
  */
 export interface ThrowKind {
@@ -383,7 +383,7 @@ export function componentCells(): Cell[] {
  * A mutation's promise (QA12 #4, #5): how it is held (`holders`: the call itself, a const, a function returning it, either
  * side of a conditional, a type assertion, `Promise.all([...])`) × how its result is read (`promiseReads`). Awaited, in
  * `.then` or `['then']`, the result's `author { name }` is selected; read off the promise itself it is undefined at run
- * time, so NOGQL1350 refuses it. No cell may compile with neither.
+ * time, so TACTIQL1350 refuses it. No cell may compile with neither.
  */
 export const promised: Kind = { name: 'promise', a: '', b: '', fn: '', use: (v) => v, expect: [/\bauthor\b[^}]*\bname\b/] };
 

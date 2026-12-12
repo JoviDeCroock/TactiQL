@@ -21,22 +21,22 @@ import { resetHydration } from '../src/testing.ts';
 afterEach(resetHydration);
 
 /** The framework's way to insert HTML: one per request, in a context, as Next.js gives it. */
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@nogql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
 
-/** The framework's render store and `after()`, as `@nogql/next` gives them: set by each test's "request". */
+/** The framework's render store and `after()`, as `@tactiql/next` gives them: set by each test's "request". */
 const framework = vi.hoisted(() => ({
   scope: undefined as { kind: 'request' | 'prerender' } | undefined,
   /** What `after()` was given: run when the test ends the response. */
   released: [] as (() => void)[],
   hasAfter: true,
 }));
-vi.mock('@nogql/runtime/request', () => ({
+vi.mock('@tactiql/runtime/request', () => ({
   currentRender: () => framework.scope,
   requestSignal: () => undefined,
   afterResponse: (release: () => void) => {
@@ -136,7 +136,7 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = fetchBefore;
   framework.scope = undefined;
-  (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for('nogql.visitors')]?.clear();
+  (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for('tactiql.visitors')]?.clear();
   vi.restoreAllMocks();
 });
 

@@ -29,7 +29,7 @@ function holderText(holder: Holder<Todo>) {
   return holder.value.text;
 }
 
-/** What a holder holds is the data it was made with: the holder's fragment is spread on it (was NOGQL1007). */
+/** What a holder holds is the data it was made with: the holder's fragment is spread on it (was TACTIQL1007). */
 export function Held() {
   const todo = startQuery().todo({ id: '2' })!;
   return holderText({ value: todo });

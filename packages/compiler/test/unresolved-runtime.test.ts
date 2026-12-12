@@ -1,8 +1,8 @@
 /**
  * The generated schema module types what startQuery() and the other entries return with
- * types it imports from @nogql/runtime. Where those imports do not resolve (the package is
+ * types it imports from @tactiql/runtime. Where those imports do not resolve (the package is
  * not installed where the module can find it), what the entries return is any and the compiler cannot follow the reads of it: a feed's
- * items, say, would be missing from the query. That is an error (NOGQL1353), in each module
+ * items, say, would be missing from the query. That is an error (TACTIQL1353), in each module
  * that imports an entry, and nothing where the runtime resolves.
  */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -46,7 +46,7 @@ export function Row({ user }: { user: User }) {
 `,
 };
 
-/** How the project finds @nogql/runtime: mapped to its sources, or not at all. */
+/** How the project finds @tactiql/runtime: mapped to its sources, or not at all. */
 type Runtime = 'mapped' | 'missing';
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose runtime does not resolve, on %s', (backend) => {
@@ -55,11 +55,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose run
   const results = new Map<Runtime, { diagnostics: Diagnostic[]; operations: readonly LinkedOperation[] }>();
   beforeAll(async () => {
     for (const kind of ['mapped', 'missing'] as const) {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), `nogql-unresolved-${kind}-`)));
+      const root = realpathSync(mkdtempSync(join(tmpdir(), `tactiql-unresolved-${kind}-`)));
       roots.push(root);
       mkdirSync(join(root, 'src'));
       writeFileSync(join(root, 'schema.graphql'), SDL);
-      const paths = kind === 'mapped' ? { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')] } : undefined;
+      const paths = kind === 'mapped' ? { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] } : undefined;
       writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
         compilerOptions: { target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [], ...(paths ? { paths } : {}) },
         include: ['src'],
@@ -77,7 +77,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose run
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  const errors = (kind: Runtime) => results.get(kind)!.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1353')
+  const errors = (kind: Runtime) => results.get(kind)!.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1353')
     .map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`);
 
   it('says nothing where the runtime resolves, and the feed selects what its items read', () => {
@@ -87,7 +87,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose run
 
   it('names the runtime import that does not resolve, at each import of an entry', () => {
     expect(errors('missing')).toEqual([
-      expect.stringMatching(/^Members\.tsx:1:40 startQuery\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@nogql\/runtime\/react", and that does not resolve from there: .* Install @nogql\/runtime where the generated module can resolve it/),
+      expect.stringMatching(/^Members\.tsx:1:40 startQuery\(\) comes from "\.\/graphql", the generated schema module, which imports its types from "@tactiql\/runtime\/react", and that does not resolve from there: .* Install @tactiql\/runtime where the generated module can resolve it/),
     ]);
   });
 });

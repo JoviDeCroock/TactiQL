@@ -2,7 +2,7 @@ import { startQuery } from '../graphql';
 
 // Members the project adds to library types. Their code is a patched prototype (`Array.prototype.eachTodo = ...`) the
 // compiler does not see: what it reads of the data, gives back, or calls a function with, is not followed. Each is
-// NOGQL1007 at the access, never a read left out of the query.
+// TACTIQL1007 at the access, never a read left out of the query.
 declare global {
   interface ReadonlyArray<T> {
     eachItem(visit: (item: T) => unknown): void;

@@ -50,7 +50,7 @@ const page = (first: number, after: string | null) => {
 };
 const at = new Date('2026-01-01T00:00:00Z');
 const project = (id: string) => ({
-  id, name: 'nogql', description: 'A client',
+  id, name: 'tactiql', description: 'A client',
   drafts: ({ first, after }: { first: number; after: string | null }) => page(first, after),
   events: [{ __typename: 'Opened', id: 'e1', at, title: 'It broke' }, { __typename: 'Closed', id: 'e2', at, reason: 'fixed' }],
   actors: [{ __typename: 'User', id: 'u2', name: 'Ada', email: 'ada@example.com' }, { __typename: 'Bot', id: 'b1', model: 'x' }],
@@ -78,7 +78,7 @@ describe('mockClient', () => {
       viewer: {
         __typename: 'User', id: 'u1',
         project_a1: {
-          __typename: 'Project', id: 'p1', name: 'nogql',
+          __typename: 'Project', id: 'p1', name: 'tactiql',
           drafts_b2: {
             __typename: 'DraftConnection',
             edges: [{ __typename: 'DraftEdge', node: { __typename: 'Draft', id: 'd1', reply: 'reply d1' } }, { __typename: 'DraftEdge', node: { __typename: 'Draft', id: 'd2', reply: 'reply d2' } }],
@@ -140,8 +140,8 @@ describe('mockClient', () => {
     expect(data).toBeNull();
     const message =
       // By field names, as the code reads them: not the response keys of the compiled document.
-      'nogql: the fixture for ProjectScreenQuery has no `viewer.project.drafts` (Project.drafts), which the operation selects. ' +
-      'Add drafts to the Project at viewer.project, or run `nogql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.';
+      'tactiql: the fixture for ProjectScreenQuery has no `viewer.project.drafts` (Project.drafts), which the operation selects. ' +
+      'Add drafts to the Project at viewer.project, or run `tactiql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.';
     expect(error!.graphQLErrors[0]!.message).toBe(message);
     // Said once, as the request was answered (by default thrown: the test run fails, naming it).
     expect(said).toEqual([message]);
@@ -158,9 +158,9 @@ describe('mockClient', () => {
     const { unsubscribe } = pipe(client.query(later, { id: 'p1' }), subscribe((result: OperationResult) => void results.push(result)));
     try {
       await until(() => expect(said).toHaveLength(1));
-      expect(said[0]).toMatch(/^nogql: the fixture for LaterActorsQuery has no `viewer\.project\.actors\[0\]\.name` \(User\.name\)/);
+      expect(said[0]).toMatch(/^tactiql: the fixture for LaterActorsQuery has no `viewer\.project\.actors\[0\]\.name` \(User\.name\)/);
       // The first part came, with the name of the project; the error is said all the same.
-      expect(results[0]?.data?.viewer.project.name).toBe('nogql');
+      expect(results[0]?.data?.viewer.project.name).toBe('tactiql');
     } finally {
       unsubscribe();
     }
@@ -172,7 +172,7 @@ describe('mockClient', () => {
     const client = mockClientOf(table, { query: { node: { id: 'e1', at, title: 't' } } }, said);
     const query = gql`query EventQuery { node(id: "e1") { __typename id ... on Opened { title } } }`;
     const { error } = await run(client, query, {});
-    expect(error!.graphQLErrors[0]!.message).toBe("nogql: the fixture's object at node in EventQuery is a Event, which can be Closed or Opened: give it __typename ('Closed', say).");
+    expect(error!.graphQLErrors[0]!.message).toBe("tactiql: the fixture's object at node in EventQuery is a Event, which can be Closed or Opened: give it __typename ('Closed', say).");
     const typed = mockClientOf(table, { query: { node: { __typename: 'Opened', id: 'e1', title: 't' } } });
     expect((await run(typed, query, {})).data).toEqual({ node: { __typename: 'Opened', id: 'e1', title: 't' } });
     const wrong = mockClientOf(table, { query: { node: { __typename: 'User', id: 'e1' } } }, said);
@@ -186,7 +186,7 @@ describe('mockClient', () => {
     // `description: String`: null where it is, the rest stays.
     const nullable = await run(failing('description'), screen, { id: 'p1', details: true });
     expect(nullable.data.viewer.project_a1.description).toBeNull();
-    expect(nullable.data.viewer.project_a1.name).toBe('nogql');
+    expect(nullable.data.viewer.project_a1.name).toBe('tactiql');
     expect(nullable.error!.graphQLErrors.map((error) => [error.path, error.message])).toEqual([[['viewer', 'project_a1', 'description'], 'description is down']]);
     // `name: String!` nulls the project (`project: Project`, nullable).
     const nonNull = await run(failing('name'), screen, { id: 'p1', details: false });
@@ -270,7 +270,7 @@ describe('mockClient', () => {
     ]);
   });
 
-  it('answers an event that is a function of the subscription\'s arguments, as `nogql print --fixture` prints one (testing.md)', async () => {
+  it('answers an event that is a function of the subscription\'s arguments, as `tactiql print --fixture` prints one (testing.md)', async () => {
     const client = mockClientOf(table, {
       subscription: {
         draftChanged: async function* () {
@@ -369,7 +369,7 @@ describe('mockClient', () => {
     const options = (await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(code)).toString('base64')}`)).graphcache;
     const client = mockClientOf(table, fixture, { exchanges: [graphcacheExchange(options)] });
     const first = await run(client, screen, { id: 'p1', details: false });
-    expect(first.data.viewer.project_a1.name).toBe('nogql');
+    expect(first.data.viewer.project_a1.name).toBe('tactiql');
     const approved = await client.mutation<any>(approve, { draftId: 'd1' }).toPromise();
     expect(approved.data.approveDraft.status).toBe('POSTED');
     // The mutation's result went through Graphcache: the draft is POSTED wherever it is read.

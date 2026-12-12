@@ -225,7 +225,7 @@ export class CallerIndex {
    * The relative imports of a project file that resolve to no file, each with the paths a file created
    * at would make it resolve (`./prio`: prio.ts, prio.tsx, prio.d.ts, prio/index.ts, ...; `./prio.js`:
    * prio.ts too). What a module compiles to can change when one appears: an import typed any until then
-   * (NOGQL1160), a component or hook it could not follow. Not a package's (where it would be installed
+   * (TACTIQL1160), a component or hook it could not follow. Not a package's (where it would be installed
    * is not a path of the project), nor an import of another kind of file (`./app.css`).
    */
   unresolvedImportsOf(file: string): readonly { specifier: string; candidates: readonly string[] }[] {

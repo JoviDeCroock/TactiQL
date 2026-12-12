@@ -5,8 +5,8 @@
  * second route importing a page does not make the page anything else, and neither do the type
  * files Next.js writes into its build directory, which import every page.
  *
- * `withNogql()` hands the compiler what of the Next.js config decides them (`distDir`,
- * `pageExtensions`); `nogql check` reads `next.config.*` for the same values. Both go through
+ * `withTactiql()` hands the compiler what of the Next.js config decides them (`distDir`,
+ * `pageExtensions`); `tactiql check` reads `next.config.*` for the same values. Both go through
  * `nextRoutes`, so the bundler and the CLI agree.
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -19,7 +19,7 @@ export interface NextOptions {
   distDir?: string | undefined;
   /** The extensions of route files, `['tsx', 'ts', 'jsx', 'js']` by default. */
   pageExtensions?: readonly string[] | undefined;
-  /** The `stale` (seconds) of each `cacheLife` profile the config sets one for (NOGQL1271). */
+  /** The `stale` (seconds) of each `cacheLife` profile the config sets one for (TACTIQL1271). */
   cacheLife?: Readonly<Record<string, number>> | undefined;
   /** `experimental.staleTimes.static` (seconds): the `stale` of the `default` profile when the config gives it none. */
   staticStale?: number | undefined;
@@ -34,7 +34,7 @@ export interface NextRoutes {
   pageExtensions: readonly string[];
   /** The build directory: nothing in it is a module of the app. */
   distDir: string;
-  /** The `stale` (seconds) of each `cacheLife` profile: Next.js's own, and the config's (NOGQL1271). */
+  /** The `stale` (seconds) of each `cacheLife` profile: Next.js's own, and the config's (TACTIQL1271). */
   staleOf: Readonly<Record<string, number>>;
 }
 
@@ -112,15 +112,15 @@ export async function loadNextOptions(root: string): Promise<NextOptions | undef
   if (!file) return undefined;
   const module = await import(pathToFileURL(file).href) as { default?: unknown };
   let config: unknown = module.default ?? module;
-  // `module.exports = (phase, { defaultConfig }) => config`: the phase of a production build, which `nogql check` stands for.
+  // `module.exports = (phase, { defaultConfig }) => config`: the phase of a production build, which `tactiql check` stands for.
   if (typeof config === 'function') config = await (config as (phase: string, context: { defaultConfig: object }) => unknown)('phase-production-build', { defaultConfig: {} });
   return nextOptionsOf((config ?? {}) as Record<string, unknown>);
 }
 
-/** What of a Next.js config decides where its routes are: `withNogql()` and `loadNextOptions` both take them with this. */
+/** What of a Next.js config decides where its routes are: `withTactiql()` and `loadNextOptions` both take them with this. */
 export function nextOptionsOf(config: Readonly<Record<string, unknown>>): NextOptions {
   const { distDir, pageExtensions } = config;
-  // The profiles of cacheLife that set a stale, and staleTimes.static: what a private cache's entry is prefetched by (NOGQL1271).
+  // The profiles of cacheLife that set a stale, and staleTimes.static: what a private cache's entry is prefetched by (TACTIQL1271).
   const cacheLife: Record<string, number> = {};
   if (config['cacheLife'] && typeof config['cacheLife'] === 'object') {
     for (const [name, profile] of Object.entries(config['cacheLife'] as Record<string, unknown>)) {

@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { createElement, Suspense } from 'react';
 import { renderToReadableStream } from 'react-dom/server';
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { it } from 'vitest';
 import { viewerBadge } from './badge';
 import { viewerContact } from './contact';

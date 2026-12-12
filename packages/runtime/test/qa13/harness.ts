@@ -4,7 +4,7 @@
  * ahead of each flush), then hydrated in a DOM (happy-dom) from those flushes, as
  * `later-server.test.ts` does, in one test: each test makes the server's output it hydrates.
  *
- * A test file that imports this mocks `@nogql/runtime/insert-html` first (see `insertMock`).
+ * A test file that imports this mocks `@tactiql/runtime/insert-html` first (see `insertMock`).
  */
 import { PassThrough } from 'node:stream';
 import { cacheExchange, fetchExchange, type Client, type Exchange } from '@urql/core';
@@ -18,7 +18,7 @@ import { Later, Provider, startMutation, startQuery } from '../../src/react.ts';
 import { todoPage } from '../later.ts';
 
 // @ts-expect-error: only the test file's mock has it.
-const { Inserting } = (await import('@nogql/runtime/insert-html')) as { Inserting: Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: Context<((render: () => unknown) => void) | undefined> };
 
 /** `defineQuery((query, id: string) => query.todo({ id }))` over an operation, for `api.fetch` and `api.preload`. */
 export const definitionOf = (artifact: OperationArtifact): CompiledDefinition => ({
@@ -177,7 +177,7 @@ export async function installDOM(): Promise<void> {
   Object.defineProperty(document, 'readyState', { configurable: true, get: () => pageState.ready });
 }
 
-/** Runs `run` as a server does: without `window` and `document` (nogql's `onServer()`), then puts the DOM back. */
+/** Runs `run` as a server does: without `window` and `document` (tactiql's `onServer()`), then puts the DOM back. */
 export async function asServer<T>(run: () => Promise<T>): Promise<T> {
   if (!dom) return run();
   for (const key of DOM_KEYS) delete (globalThis as Record<string, unknown>)[key];
@@ -230,12 +230,12 @@ export const runScripts = (flush: Flush) => {
 
 /** Forgets what earlier tests' scripts left in the page's list. */
 export const newPage = () => {
-  delete (globalThis as Record<symbol, unknown>)[Symbol.for('nogql.streamed')];
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for('tactiql.streamed')];
   seen.texts = [];
   seen.renders = 0;
   seen.data = undefined;
   seen.retry = undefined;
 };
 
-/** The `nogql:` lines a spy on `console.error` or `console.warn` heard. */
-export const nogqlLines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('nogql:'));
+/** The `tactiql:` lines a spy on `console.error` or `console.warn` heard. */
+export const tactiqlLines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('tactiql:'));

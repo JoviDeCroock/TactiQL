@@ -1,4 +1,4 @@
-// A write in a ring of methods, and one in a parameter's default in a ring: each NOGQL1004 (QA12, which passed).
+// A write in a ring of methods, and one in a parameter's default in a ring: each TACTIQL1004 (QA12, which passed).
 import { startQuery } from '../graphql';
 
 type Box = { n: number };

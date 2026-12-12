@@ -75,13 +75,13 @@ describe.each([
   let built: Awaited<ReturnType<typeof build>> | undefined;
   const project = async () => {
     if (built) return built;
-    const before = process.env.NOGQL_PRINT_REPEATS;
-    if (repeats) process.env.NOGQL_PRINT_REPEATS = '1';
+    const before = process.env.TACTIQL_PRINT_REPEATS;
+    if (repeats) process.env.TACTIQL_PRINT_REPEATS = '1';
     try {
       return (built = await build(`fold-keys-${repeats ? 'repeats' : 'folded'}`, 'react', sdl, { 'App.tsx': app }, 'App.tsx', { graphcache: true }));
     } finally {
-      if (before === undefined) delete process.env.NOGQL_PRINT_REPEATS;
-      else process.env.NOGQL_PRINT_REPEATS = before;
+      if (before === undefined) delete process.env.TACTIQL_PRINT_REPEATS;
+      else process.env.TACTIQL_PRINT_REPEATS = before;
     }
   };
 

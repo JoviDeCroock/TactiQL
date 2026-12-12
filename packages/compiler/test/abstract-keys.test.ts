@@ -63,7 +63,7 @@ const COLD_START = compileLimit(6);
 
 const scratch: string[] = [];
 function project(): string {
-  const root = mkdtempSync(join(tmpdir(), 'nogql-abstract-keys-'));
+  const root = mkdtempSync(join(tmpdir(), 'tactiql-abstract-keys-'));
   scratch.push(root);
   mkdirSync(join(root, 'src'));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
@@ -209,10 +209,10 @@ describe("the config's keys", () => {
     }
   }, COLD_START);
 
-  it('startQuery(object) of a type without a key is NOGQL1348', () => {
+  it('startQuery(object) of a type without a key is TACTIQL1348', () => {
     const result = compiler.transform(join(root, 'src', 'BotCard.tsx'))!;
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.message}`)).toEqual([
-      'NOGQL1348 startQuery(bot) reads Bot again by its key, and the config says Bot has none (keys: { Bot: null }), so nothing says which ' +
+      'TACTIQL1348 startQuery(bot) reads Bot again by its key, and the config says Bot has none (keys: { Bot: null }), so nothing says which ' +
         'Bot to ask for. Read what BotCard shows from "bot" itself: it comes with the query of the component that renders BotCard, in the same request.',
     ]);
   });
@@ -254,12 +254,12 @@ describe("the config's keys must fit the schema", () => {
 
   it('names object types, and scalar fields of them without arguments', () => {
     expect(problem({ Repository: ['owner', 'name'] })).toBe(
-      "nogql: the config's keys do not fit the schema. keys: { Repository: [...] }: Repository.owner is Actor!, an object; a key field holds a " +
+      "tactiql: the config's keys do not fit the schema. keys: { Repository: [...] }: Repository.owner is Actor!, an object; a key field holds a " +
         'value (a scalar or an enum) of Repository itself.');
     expect(problem({ Actor: ['login'] })).toBe(
-      "nogql: the config's keys do not fit the schema. keys: { Actor: ... }: Actor is not an object type; keys are an object type's. Name each " +
+      "tactiql: the config's keys do not fit the schema. keys: { Actor: ... }: Actor is not an object type; keys are an object type's. Name each " +
         'type it can be (Bot, Mannequin, Organization, ...).');
-    expect(problem({ Repo: null })).toBe("nogql: the config's keys do not fit the schema. keys: { Repo: ... }: there is no type Repo in the schema.");
+    expect(problem({ Repo: null })).toBe("tactiql: the config's keys do not fit the schema. keys: { Repo: ... }: there is no type Repo in the schema.");
     expect(problem({ Repository: ['issue'] })).toContain('Repository.issue takes arguments; a key field takes none.');
     expect(problem({ Team: ['handle'] })).toContain('Team has no field "handle".');
     expect(problem({ Team: ['slug'], Mannequin: null })).toBeUndefined();
@@ -267,7 +267,7 @@ describe("the config's keys must fit the schema", () => {
 
   it('each a list of field names, or null', () => {
     expect(() => resolveConfig({ root, schema: 'schema.graphql', keys: { Team: [] } })).toThrow(
-      'nogql: "keys" gives Team []. Give a type its key fields, keys: { Team: [\'id\'] }, or null when it has none: keys: { Team: null }.');
-    expect(() => resolveConfig({ root, schema: 'schema.graphql', keys: ['Team'] as never })).toThrow('nogql: "keys" is ["Team"].');
+      'tactiql: "keys" gives Team []. Give a type its key fields, keys: { Team: [\'id\'] }, or null when it has none: keys: { Team: null }.');
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', keys: ['Team'] as never })).toThrow('tactiql: "keys" is ["Team"].');
   });
 });

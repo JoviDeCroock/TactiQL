@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 
 // A callback that writes its own parameter, run by a project function with an object the
-// caller passed it: the write lands on that object. Each is NOGQL1004 at the read.
+// caller passed it: the write lands on that object. Each is TACTIQL1004 at the read.
 
 type Box = { n: number; child: Box; items: Box[] };
 

@@ -51,10 +51,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     expect(mutationAsks(remove, queries).find((ask) => ask.query === 'LabelsByNodesQuery')).toEqual({ query: 'LabelsByNodesQuery', asked: 'yes', why: ['link to Issue from Repository'] });
   });
 
-  it('asks the list a page reads the count of beside its rows whatever refetch says (NOGQL1363), and prints why', () => {
+  it('asks the list a page reads the count of beside its rows whatever refetch says (TACTIQL1363), and prints why', () => {
     const { diagnostics, operations } = transform('LabelsCounted');
     expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
-      'NOGQL1363[leave-refetch] 21', 'NOGQL1363[leave-refetch] 28',
+      'TACTIQL1363[leave-refetch] 21', 'TACTIQL1363[leave-refetch] 28',
     ]);
     expect(diagnostics[1]!.message).toBe(
       'addLabelsToLabelable() inserts into issue.labels({ first: 5 })?.edges with refetch: false, but LabelsCountedQuery (LabelsCounted.tsx:16) reads ' +
@@ -70,7 +70,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     expect(insert.insertsInto).toEqual([{ list: 'Issue.labels', type: 'Label', asks: why }]);
     expect(refetchLines('addLabelsToLabelable', insert, [], [])).toEqual([
       '# after addLabelsToLabelable: refetch: false, so no query is asked again but where the list the call inserts into is asked:',
-      `#   Issue.labels: asked again: ${why} (NOGQL1363)`,
+      `#   Issue.labels: asked again: ${why} (TACTIQL1363)`,
     ]);
     // The insert's list is a connection with arguments (labels(first: 5)), held through its edges: print names the query that holds it.
     expect(mutationAsks(insert, operations.filter((operation) => operation.kind === 'query'))).toEqual([{
@@ -83,11 +83,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     }]);
     expect(refetchLines('removeLabelsFromLabelable', remove, [], [])).toEqual([
       '# after removeLabelsFromLabelable: refetch: false, so no query is asked again but where the list the call removes from is asked:',
-      `#   Issue.labels: asked again: ${why.replace('inserted', 'removed')} (NOGQL1363)`,
+      `#   Issue.labels: asked again: ${why.replace('inserted', 'removed')} (TACTIQL1363)`,
     ]);
   });
 
-  it('takes query data as the value for the server\'s object: refetch: false holds whatever the mutation returns (no NOGQL1360)', () => {
+  it('takes query data as the value for the server\'s object: refetch: false holds whatever the mutation returns (no TACTIQL1360)', () => {
     const { diagnostics, code, operations } = transform('LabelsQuiet');
     expect(diagnostics).toEqual([]);
     expect(code).toContain('value: label, existing: true }, refetch: false');
@@ -110,21 +110,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
   it('refuses a let, a parameter, a read on no name and arguments that are not literals, naming the declaration', () => {
     const { diagnostics } = transform('LabelsLocalErrors');
     expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}: ${diagnostic.message}`)).toEqual([
-      'NOGQL1127[derived] 17: "list" is not a list the compiler can follow, so addLabelsToLabelable() cannot insert into it: "list" is a parameter ' +
+      'TACTIQL1127[derived] 17: "list" is not a list the compiler can follow, so addLabelsToLabelable() cannot insert into it: "list" is a parameter ' +
         '(line 16, "list: readonly (Label | null)[]"): which list it is depends on each caller. Write the list\'s read at the option itself, in the ' +
         'function that reads it (like into: issue.labels({ first: 10 })?.nodes).',
-      'NOGQL1127[derived] 23: "shown" is not a list the compiler can follow, so addLabelsToLabelable() cannot insert into it: "shown" is declared with ' +
+      'TACTIQL1127[derived] 23: "shown" is not a list the compiler can follow, so addLabelsToLabelable() cannot insert into it: "shown" is declared with ' +
         'let or var (line 12, "let shown = issue.labels({ first: 10 })?.nodes ?? []"), and assigned again at line 13: it can hold another list by the ' +
         'time the call runs. Write the read at the option itself (into: issue.labels({ first: 10 })?.nodes), or declare "shown" with const, assigned the list\'s read once.',
-      'NOGQL1127[derived] 24: "deep" holds repository?.issue({ number: 1 })?.labels({ first: 10 })?.nodes (line 14, "const deep = repository?.issue({ ' +
+      'TACTIQL1127[derived] 24: "deep" holds repository?.issue({ number: 1 })?.labels({ first: 10 })?.nodes (line 14, "const deep = repository?.issue({ ' +
         'number: 1 })?.labels({ f..."), but "repository?.issue({ number: 1 })", the object "labels" is read on there, is no name the call can use again, ' +
         'so addLabelsToLabelable() cannot insert into it. Write the read at the option itself (into: repository?.issue({ number: 1 })?.labels({ first: 10 })?.nodes).',
-      'NOGQL1127[derived] 25: "sized" holds issue.labels({ first })?.nodes (line 15, "const sized = issue.labels({ first })?.nodes ?? []"), but the ' +
+      'TACTIQL1127[derived] 25: "sized" holds issue.labels({ first })?.nodes (line 15, "const sized = issue.labels({ first })?.nodes ?? []"), but the ' +
         'arguments of "labels" there are not literals or constants, so addLabelsToLabelable() cannot insert into it. Write the read at the option itself (into: issue.labels({ first })?.nodes).',
     ]);
   });
 
-  it('puts each event into the list, takes each out of that list alone, and warns where a page reads the count beside the rows (NOGQL1364)', () => {
+  it('puts each event into the list, takes each out of that list alone, and warns where a page reads the count beside the rows (TACTIQL1364)', () => {
     const live = transform('LabelsLive');
     expect(live.diagnostics).toEqual([]);
     const list = '{ parent: issue, key: "labels_d9e13e3d", type: "Label", edge: "LabelEdge" }';
@@ -133,7 +133,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     const removes = live.operations.find((operation) => operation.name === 'LabelsLive_IssueLabelsLive_labelRemovedSubscription') as LinkedOperation;
     expect(removes.removesFromLists).toEqual([{ list: 'Issue.labels', type: 'Label' }]);
     // The count stays the one from before the events: named, with the two ways out; refetch: ['Label'] asks it on each event.
-    expect(found('LabelsLiveCounted')).toEqual(['NOGQL1364[refetch-each-event] warning 14', 'NOGQL1364[refetch-each-event] warning 15']);
+    expect(found('LabelsLiveCounted')).toEqual(['TACTIQL1364[refetch-each-event] warning 14', 'TACTIQL1364[refetch-each-event] warning 15']);
     expect(transform('LabelsLiveCounted').diagnostics[0]!.message).toBe(
       "labelAdded() puts each event's object into issue.labels({ first: 20 })?.nodes, but LabelsLiveCounted_CountedLabels_issue (LabelsLiveCounted.tsx:19) " +
         'reads LabelConnection.totalCount beside its rows, which each event changes and the client cannot write: an event asks nothing again, so the page ' +
@@ -143,7 +143,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
   });
 
   it('refuses an insert into the edges of a connection whose edges have a field of their own, and says what works', () => {
-    expect(found('Stargazers')).toEqual(['NOGQL1129[edge] error 14']);
+    expect(found('Stargazers')).toEqual(['TACTIQL1129[edge] error 14']);
     expect(transform('Stargazers').diagnostics[0]!.message).toBe(
       'StargazersQuery (Stargazers.tsx:13) reads "starredAt" on each edge of repository.stargazers({ first: 5 }).edges, which the insert of addStar() has no value for: ' +
         "it writes the edge's node, and the rest of an edge (StargazerEdge.starredAt) is not in the value. The row cannot show until the server answers. " +
@@ -159,7 +159,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     // By line: the edge left without a field is found once the project is linked, after the others.
     const errors = [...transform('StargazersEdgeErrors').diagnostics].sort((a, b) => a.line - b.line);
     expect(errors.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
-      'NOGQL1129[edge] 13', 'NOGQL1129[edge] 14', 'NOGQL1129[literal] 15',
+      'TACTIQL1129[edge] 13', 'TACTIQL1129[edge] 14', 'TACTIQL1129[literal] 15',
     ]);
     expect(errors[0]!.message).toBe(
       'StargazersQuery (Stargazers.tsx:13) reads "starredAt" on each edge of repository.stargazers({ first: 5 }).edges, which insert.edge of addStar() ({}) ' +
@@ -171,8 +171,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     );
   });
 
-  it('refuses a connection of an object with no key, naming that object (NOGQL1127)', () => {
-    expect(found('Reactors')).toEqual(['NOGQL1127[keyless] error 15']);
+  it('refuses a connection of an object with no key, naming that object (TACTIQL1127)', () => {
+    expect(found('Reactors')).toEqual(['TACTIQL1127[keyless] error 15']);
     expect(transform('Reactors').diagnostics[0]!.message).toBe(
       'The list "group.reactors({ first: 5 }).nodes" belongs to a ReactionGroup, and ReactionGroup has no key fields (the keyFields config, `id` by default): ' +
         'the lists of "reactors" on screen cannot be told apart from those of other ReactionGroup objects, so addReaction() cannot insert into it. ' +
@@ -180,8 +180,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     );
   });
 
-  it('checks query data as the value against what the list\'s rows read (NOGQL1129)', () => {
-    expect(found('LabelsData')).toEqual(['NOGQL1129[data] error 17']);
+  it('checks query data as the value against what the list\'s rows read (TACTIQL1129)', () => {
+    expect(found('LabelsData')).toEqual(['TACTIQL1129[data] error 17']);
     expect(transform('LabelsData').diagnostics[0]!.message).toContain(
       'label, the value addLabelsToLabelable() inserts into issue.labels({ first: 10 })?.nodes, is query data without "color", which LabelsByConnectionQuery ' +
         '(LabelsByConnection.tsx:19) reads on each item of that list',
@@ -194,7 +194,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     try {
       const { diagnostics } = transform('LabelsByNodes', keyless);
       expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}] ${diagnostic.line}`)).toEqual([
-        'NOGQL1127[keyless] 14', 'NOGQL1126[keyless] 21', 'NOGQL1127[keyless] 28',
+        'TACTIQL1127[keyless] 14', 'TACTIQL1126[keyless] 21', 'TACTIQL1127[keyless] 28',
       ]);
       expect(diagnostics[0]!.message).toContain('belongs to an Issue, and the config says Issue has none (keys: { Issue: null })');
       expect(diagnostics[1]!.message).toContain('so removeLabelsFromLabelable() cannot remove from it. Hide the object from every list instead (remove: value)');

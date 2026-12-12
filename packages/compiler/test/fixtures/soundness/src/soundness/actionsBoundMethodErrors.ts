@@ -1,7 +1,7 @@
 import { startQuery, useAction, type Todo } from '../graphql';
 
 // A binding that changes what the function is called with: arguments bound too, or a method bound
-// to another object. Each is NOGQL1007 naming the binding, with a function written out as the fix
+// to another object. Each is TACTIQL1007 naming the binding, with a function written out as the fix
 // (actionsBoundMethodAdvice.ts).
 class Actions {
   readonly prefix: string;

@@ -3,7 +3,7 @@
  * failed field is null, and `errorsOf(query)` names it by its path. On the fixture client a field
  * function that throws is an error at its path, as the server's presence service is for Grace.
  */
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';

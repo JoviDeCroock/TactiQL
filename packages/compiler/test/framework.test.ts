@@ -1,8 +1,8 @@
 /**
  * A module of definitions is plain data plus `connect`, the framework-free core's: run under
  * plain node (a worker, a server, a test) it must not load the view library the project's hooks
- * are bound to. The project here has `@nogql/runtime` (its built `dist`), `@urql/core` and `wonka`
- * installed, and no `react`, so importing `@nogql/runtime/react` fails.
+ * are bound to. The project here has `@tactiql/runtime` (its built `dist`), `@urql/core` and `wonka`
+ * installed, and no `react`, so importing `@tactiql/runtime/react` fails.
  */
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -58,18 +58,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiled definitions on %s',
   });
 
   it.each([
-    ['@nogql/runtime/react', false],
-    ['@nogql/runtime/preact', false],
-    ['@nogql/runtime/react', true],
-    ['@nogql/runtime/preact', true],
+    ['@tactiql/runtime/react', false],
+    ['@tactiql/runtime/preact', false],
+    ['@tactiql/runtime/react', true],
+    ['@tactiql/runtime/preact', true],
   ] as const)('load under plain node without the view library (%s, development check %s)', async (bound, verify) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-framework-')));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-framework-')));
     roots.push(root);
     const modules = join(root, 'node_modules');
-    mkdirSync(join(modules, '@nogql', 'runtime'), { recursive: true });
+    mkdirSync(join(modules, '@tactiql', 'runtime'), { recursive: true });
     mkdirSync(join(modules, '@urql'));
-    copyFileSync(join(runtime, 'package.json'), join(modules, '@nogql', 'runtime', 'package.json'));
-    cpSync(join(runtime, 'dist'), join(modules, '@nogql', 'runtime', 'dist'), { recursive: true });
+    copyFileSync(join(runtime, 'package.json'), join(modules, '@tactiql', 'runtime', 'package.json'));
+    cpSync(join(runtime, 'dist'), join(modules, '@tactiql', 'runtime', 'dist'), { recursive: true });
     symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
     // The stream library urql's exchanges are made of (hydration's exchange is one).
     symlinkSync(realpathSync(join(runtime, 'node_modules', 'wonka')), join(modules, 'wonka'));
@@ -118,14 +118,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('live queries on %s', (backen
   });
 
   it('a module of live queries loads signals and the core, without the view library', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-live-')));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-live-')));
     roots.push(root);
     const modules = join(root, 'node_modules');
-    mkdirSync(join(modules, '@nogql', 'runtime'), { recursive: true });
+    mkdirSync(join(modules, '@tactiql', 'runtime'), { recursive: true });
     mkdirSync(join(modules, '@urql'));
     mkdirSync(join(modules, '@preact'));
-    copyFileSync(join(runtime, 'package.json'), join(modules, '@nogql', 'runtime', 'package.json'));
-    cpSync(join(runtime, 'dist'), join(modules, '@nogql', 'runtime', 'dist'), { recursive: true });
+    copyFileSync(join(runtime, 'package.json'), join(modules, '@tactiql', 'runtime', 'package.json'));
+    cpSync(join(runtime, 'dist'), join(modules, '@tactiql', 'runtime', 'dist'), { recursive: true });
     symlinkSync(realpathSync(join(runtime, 'node_modules', '@urql', 'core')), join(modules, '@urql', 'core'));
     // The stream library urql's exchanges are made of (hydration's exchange is one).
     symlinkSync(realpathSync(join(runtime, 'node_modules', 'wonka')), join(modules, 'wonka'));
@@ -144,7 +144,7 @@ export const name = () => viewer.data.peek()?.name;
     };
     for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
 
-    const config = resolveConfig({ root, schema: 'schema.graphql', runtime: '@nogql/runtime/preact', signals: true, backend });
+    const config = resolveConfig({ root, schema: 'schema.graphql', runtime: '@tactiql/runtime/preact', signals: true, backend });
     const compiler = await Compiler.create(config);
     try {
       compiler.update({ created: [config.output] });
@@ -152,13 +152,13 @@ export const name = () => viewer.data.peek()?.name;
         const path = join(root, 'src', file);
         const result = compiler.transform(path)!;
         expect(result.diagnostics).toEqual([]);
-        expect(result.code).toContain('"@nogql/runtime/signals"');
+        expect(result.code).toContain('"@tactiql/runtime/signals"');
         writeFileSync(path, result.code!);
       }
     } finally {
       compiler.close();
     }
-    expect(node(root, `await import('@nogql/runtime/preact').then(() => console.log('loaded'), (error) => console.log(error.code));`)).toBe('ERR_MODULE_NOT_FOUND');
+    expect(node(root, `await import('@tactiql/runtime/preact').then(() => console.log('loaded'), (error) => console.log(error.code));`)).toBe('ERR_MODULE_NOT_FOUND');
     const imported = node(
       root,
       `const { viewer, name } = await import(${JSON.stringify(pathToFileURL(join(root, 'src', 'live.ts')).href)});

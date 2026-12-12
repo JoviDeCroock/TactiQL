@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogql from '../src/index.ts';
+import tactiql from '../src/index.ts';
 import { depsProject, scratch } from './deps.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -27,7 +27,7 @@ describe('the dev server with the OS file events', () => {
       configFile: false,
       logLevel: 'silent',
       appType: 'custom',
-      plugins: [nogql()],
+      plugins: [tactiql()],
       server: { middlewareMode: true, ws: false },
       optimizeDeps: { noDiscovery: true, include: [] },
     });

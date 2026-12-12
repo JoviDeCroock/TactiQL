@@ -5,7 +5,7 @@ import { passDeclared } from './declaredModule';
 // checker merges them, and the implementation is what runs.
 export function DeclaredGlobal() {
   const t = startQuery().todo({ id: '1' })!;
-  return nogqlPassGlobal(t).text;
+  return tactiqlPassGlobal(t).text;
 }
 
 // Declared by a module's `.d.ts`: whatever implements it is out of sight.

@@ -36,7 +36,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) 
       const related = () => session.transform(errors, readFileSync(errors, 'utf8'))!.diagnostics
         .flatMap((diagnostic) => (diagnostic.related ?? []).filter((at) => at.file === props).map((at) => `${diagnostic.code} ${at.line}:${at.column}`));
       for (const file of session.compiler!.sourceFiles()) session.transform(file, readFileSync(file, 'utf8'));
-      // NOGQL1011: the prop that `ArgProps` declares, where it declares it.
+      // TACTIQL1011: the prop that `ArgProps` declares, where it declares it.
       const before = related();
       expect(before).toHaveLength(1);
       const [code, line] = before[0]!.split(/[ :]/);

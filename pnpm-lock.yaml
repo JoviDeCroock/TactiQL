@@ -250,7 +250,7 @@ importers:
 
   examples/adopt-urql:
     dependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@urql/core':
@@ -272,13 +272,13 @@ importers:
         specifier: ^5.0.5
         version: 5.0.5(@urql/core@6.0.4(graphql@17.1.0))(react@19.3.1)
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@nogql/vite-plugin':
+      '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
       '@types/react':
@@ -305,7 +305,7 @@ importers:
 
   examples/countries:
     dependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@urql/core':
@@ -324,13 +324,13 @@ importers:
         specifier: ^5.0.5
         version: 5.0.5(@urql/core@6.0.4(graphql@17.1.0))(react@19.3.1)
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@nogql/vite-plugin':
+      '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
       '@types/node':
@@ -360,10 +360,10 @@ importers:
 
   examples/next:
     dependencies:
-      '@nogql/next':
+      '@tactiql/next':
         specifier: workspace:*
         version: link:../../packages/next
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@preact/signals-core':
@@ -388,13 +388,13 @@ importers:
         specifier: ^5.0.5
         version: 5.0.5(@urql/core@6.0.4(graphql@17.1.0))(react@19.3.1)
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@nogql/vite-plugin':
+      '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
       '@types/node':
@@ -418,7 +418,7 @@ importers:
 
   examples/pokedex:
     dependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@urql/core':
@@ -440,13 +440,13 @@ importers:
         specifier: ^5.0.5
         version: 5.0.5(@urql/core@6.0.4(graphql@17.1.0))(react@19.3.1)
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@nogql/vite-plugin':
+      '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
       '@types/node':
@@ -476,7 +476,7 @@ importers:
 
   examples/preact:
     dependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@urql/core':
@@ -492,13 +492,13 @@ importers:
         specifier: ^11.3.0
         version: 11.3.0(preact-render-to-string@6.8.3)
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@nogql/vite-plugin':
+      '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
       '@preact/preset-vite':
@@ -516,7 +516,7 @@ importers:
 
   examples/rick-and-morty:
     dependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@preact/signals':
@@ -535,13 +535,13 @@ importers:
         specifier: ^11.3.0
         version: 11.3.0(preact-render-to-string@6.8.3)
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@nogql/vite-plugin':
+      '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
       '@preact/preset-vite':
@@ -562,7 +562,7 @@ importers:
 
   examples/session:
     dependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@preact/signals':
@@ -581,13 +581,13 @@ importers:
         specifier: ^11.3.0
         version: 11.3.0(preact-render-to-string@6.8.3)
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@nogql/vite-plugin':
+      '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
       '@preact/preset-vite':
@@ -608,7 +608,7 @@ importers:
 
   examples/todos:
     dependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@urql/core':
@@ -627,13 +627,13 @@ importers:
         specifier: ^5.0.5
         version: 5.0.5(@urql/core@6.0.4(graphql@17.1.0))(react@19.3.1)
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
-      '@nogql/vite-plugin':
+      '@tactiql/vite-plugin':
         specifier: workspace:*
         version: link:../../packages/vite-plugin
       '@types/react':
@@ -660,7 +660,7 @@ importers:
 
   examples/worker:
     dependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       '@urql/core':
@@ -670,10 +670,10 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
     devDependencies:
-      '@nogql/cli':
+      '@tactiql/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../../packages/compiler
       '@types/node':
@@ -685,7 +685,7 @@ importers:
 
   packages/cli:
     dependencies:
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../compiler
 
@@ -713,10 +713,10 @@ importers:
 
   packages/next:
     dependencies:
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../compiler
-      '@nogql/unplugin':
+      '@tactiql/unplugin':
         specifier: workspace:*
         version: link:../unplugin
       next:
@@ -793,7 +793,7 @@ importers:
 
   packages/unplugin:
     dependencies:
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../compiler
       unplugin:
@@ -818,11 +818,11 @@ importers:
 
   packages/vite-plugin:
     dependencies:
-      '@nogql/compiler':
+      '@tactiql/compiler':
         specifier: workspace:*
         version: link:../compiler
     devDependencies:
-      '@nogql/runtime':
+      '@tactiql/runtime':
         specifier: workspace:*
         version: link:../runtime
       '@urql/core':

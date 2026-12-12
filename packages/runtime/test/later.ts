@@ -444,7 +444,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
         view.render(h(bindings.Provider, { value: clientOf(server) }, h(bindings.QueryBoundary, { pending: h('p', null, 'loading page'), fallback: (error: Error) => `page failed: ${error.message}` }, h(Peek, { id: 't1' }))));
         await until(() => expect(view.text()).toContain('page failed'));
         expect(view.text()).toBe(
-          'page failed: nogql: "comments" was read from the data of TodoPageQuery at todo before it came: it arrives with the part TodoPage_Comments, ' +
+          'page failed: tactiql: "comments" was read from the data of TodoPageQuery at todo before it came: it arrives with the part TodoPage_Comments, ' +
             'which has not come yet. Read it in a component rendered inside <Later>, which renders it once the part is in.',
         );
         comments.release();
@@ -970,7 +970,7 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
    * Graphcache (9.0.3, with afterCacheExchange() after it, as the guide builds it) hands a read of
    * its cache that lacks a deferred part out as still coming (`hasNext`), also once nothing of it
    * is on its way, and urql's client (6.0.4) then holds the key: it forwards no other ask of it,
-   * Graphcache's own included. nogql knows when the response ended: the boundary shows its
+   * Graphcache's own included. tactiql knows when the response ended: the boundary shows its
    * fallback, its retry lets urql go of the key first (see `letGo` in ledger.ts), and a reader
    * that mounts what the cache lacks a part of, with no response of it ended, asks once (`stale`,
    * `parts`). Each case below waits for events only: another reader's read of the cache is the

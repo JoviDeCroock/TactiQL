@@ -2,7 +2,7 @@
  * Graphcache's dropped re-ask (reasons.ts `dropped`), with `afterCacheExchange()` right after
  * the cache, as an app's own client takes it. K reads `viewer { id name }`, Q reads
  * `viewer { id }`; Q's answer moves `viewer` to a user whose name the cache lacks, so
- * Graphcache asks K again inside its loop guard and sends nothing: nogql asks K once.
+ * Graphcache asks K again inside its loop guard and sends nothing: tactiql asks K once.
  */
 import { Client, fetchExchange, gql, makeOperation, mapExchange, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
@@ -223,7 +223,7 @@ describe("a client of the app's without afterCacheExchange()", () => {
       await until(() => expect(states.at(-1)?.loading).toBe(false));
       await move(client, server, 2);
       await until(() => expect(warn).toHaveBeenCalledOnce());
-      expect(String(warn.mock.calls[0]![0])).toContain('add afterCacheExchange() from \'@nogql/runtime\' right after the cache');
+      expect(String(warn.mock.calls[0]![0])).toContain('add afterCacheExchange() from \'@tactiql/runtime\' right after the cache');
       expect(server.sent).toEqual(['K', 'Q']);
       expect(states.at(-1)).toMatchObject({ loading: true, data: { id: '1' } });
       // Said once per client.

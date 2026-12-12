@@ -109,14 +109,14 @@ export interface Edit {
  * variable that holds the receiver of a checked read (see `verifyEdit`), and the copy of
  * `this` an ad-hoc query's read is handed (see `copiedThis`).
  */
-const VERIFY_BINDING = '$nogqlVerify';
+const VERIFY_BINDING = '$tactiqlVerify';
 /** What compiled development code calls the runtime's `verifyHeld` with (see `heldEdits`). */
-const HELD_BINDING = '$nogqlHeld';
+const HELD_BINDING = '$tactiqlHeld';
 /** The binding a component takes the hidden prop with the keys of its site in (see `keyParameter`). */
-const KEYS_BINDING = '$nogqlKeys';
+const KEYS_BINDING = '$tactiqlKeys';
 /** The runtime's `again` and `isTemporaryKey`, which `startQuery(todo)` compiles to (see `buildKeyedPath`). */
-const AGAIN_BINDING = '$nogqlAgain';
-const IS_TEMPORARY_BINDING = '$nogqlIsTemporaryKey';
+const AGAIN_BINDING = '$tactiqlAgain';
+const IS_TEMPORARY_BINDING = '$tactiqlIsTemporaryKey';
 
 /** The keys a site passes for a component's reads (see `KeyPlan` in link.ts): constants of JSX elements, and the functions that take them. */
 export interface KeySites {
@@ -135,8 +135,8 @@ const NO_KEYS: KeyRewrites = { edits: [], lookups: new Map() };
 
 /** The key of a read, renamed when the keys its site passes say so. */
 const lookupText = (binding: string, key: string): string => `${binding}?.${key} ?? ${JSON.stringify(key)}`;
-const RECEIVER_BINDING = '$nogqlReceiver';
-const THIS_BINDING = '$nogqlThis';
+const RECEIVER_BINDING = '$tactiqlReceiver';
+const THIS_BINDING = '$tactiqlThis';
 
 /**
  * A field read with arguments whose values are hoisted into variables. In development
@@ -239,7 +239,7 @@ export interface AnalysisHost {
   contextFunctionsOf(declaration: Ast.VariableDeclaration, path: readonly string[]): Passed;
   /** The `signals` config: `api.live()` is available. */
   readonly signals: boolean;
-  /** The edit of the config file that turns `signals` on (NOGQL1147), when there is a config file. */
+  /** The edit of the config file that turns `signals` on (TACTIQL1147), when there is a config file. */
   signalsFix?(): Fix | undefined;
   /** The live query a module-level `const` of any module holds (see `ModuleAnalysis.liveOf`). */
   liveOf(declaration: Ast.VariableDeclaration): LiveQuery | undefined;
@@ -404,7 +404,7 @@ export type Returned =
 /**
  * Where tracing schema data stops: the expression whose value the compiler can no
  * longer follow although what is inside it is traced (`page.slice(0, 3)` in a hook,
- * `sortBy(todos)`), and why, for NOGQL1001 to point at it.
+ * `sortBy(todos)`), and why, for TACTIQL1001 to point at it.
  */
 export interface Lost {
   readonly file: string;
@@ -431,7 +431,7 @@ export const ANY_MEMBER = '\0any';
 /** How many calls deep `callbacksIn` follows what a call returns (`make()` returning `inner()` returning a function). */
 const CALLS_DEEP = 8;
 /**
- * The most fields a key typed as a union of them may name before it is said (NOGQL1343): a union written by
+ * The most fields a key typed as a union of them may name before it is said (TACTIQL1343): a union written by
  * hand names the two or three fields a column or a sort reads; past five it is most often `keyof` the type.
  */
 const WIDE_KEY = 5;
@@ -673,7 +673,7 @@ const OPAQUE_DEPTH = 12;
 /** Which question a write is asked about a hoisted value (see `writtenAfter`). */
 type WriteRule = 'argument' | 'guard';
 
-/** Members a promise has, its own and every object's: reading one off a mutation's promise is no mistake (NOGQL1350). */
+/** Members a promise has, its own and every object's: reading one off a mutation's promise is no mistake (TACTIQL1350). */
 const PROMISE_OWN_MEMBERS = new Set(['then', 'catch', 'finally', 'constructor', 'toString', 'toLocaleString', 'valueOf', 'hasOwnProperty',
   'isPrototypeOf', 'propertyIsEnumerable', '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__']);
 
@@ -757,7 +757,7 @@ const ITEM_RESULTS = new Set(['find', 'findLast', 'filter', 'values', 'entries',
  * nothing while a component renders (see `ModuleAnalysis.handsHidden`).
  */
 /**
- * NOGQL1346's text: a part of a mutation's or a subscription's result. Its result comes whole, so
+ * TACTIQL1346's text: a part of a mutation's or a subscription's result. Its result comes whole, so
  * `<Later>` would wait for all of it: there is nothing to show earlier.
  */
 export function laterRefusal(operation: 'mutation' | 'subscription', name: string, by?: string): string {
@@ -797,7 +797,7 @@ interface HoistedGuard {
 }
 
 /**
- * What `nogql print --fields` and `why` say of a read or a spread's place: the function it is
+ * What `tactiql print --fields` and `why` say of a read or a spread's place: the function it is
  * in, and the guards around it the query may not keep (see `ModuleAnalysis.readContext`).
  */
 export interface GuardContext {
@@ -969,7 +969,7 @@ interface Guard {
   ambient?: { read: AmbientValueRead; node: Ast.Node; positive: boolean } | undefined;
 }
 
-/** Why an expression reads a context the compiler cannot name (NOGQL1136). */
+/** Why an expression reads a context the compiler cannot name (TACTIQL1136). */
 interface AmbientFail {
   node: Ast.Node;
   message: string;
@@ -997,7 +997,7 @@ function joinParts(parts: readonly (string | number)[]): (string | number)[] {
   return out;
 }
 
-/** Where the fields of one read ended up, or which hop could not be followed: for `nogql why`. */
+/** Where the fields of one read ended up, or which hop could not be followed: for `tactiql why`. */
 /**
  * Data made in the code (a test fixture) passed where a fragment is expected: it selects
  * nothing. A plain object cannot answer the compiled read of a field with arguments
@@ -1039,7 +1039,7 @@ export interface FixtureSite {
   mock: boolean;
 }
 
-/** What an argument expression becomes (`nogql why` on it): a variable of an operation, or a literal. */
+/** What an argument expression becomes (`tactiql why` on it): a variable of an operation, or a literal. */
 export interface ArgumentSite {
   start: number;
   end: number;
@@ -1144,17 +1144,17 @@ const SIGNAL_MODULE = /^@preact\/signals(?:-core|-react)?$/;
 const SIGNAL_PATH = /\/@preact\/signals(?:-core|-react)?\//;
 
 /** Where `mock()` for tests comes from (see `isMock`). */
-const MOCK_MODULE = /^@nogql\/runtime\/testing$/;
+const MOCK_MODULE = /^@tactiql\/runtime\/testing$/;
 /** The entries of the generated module that start or define operations: a module that imports one is compiled by them. */
 const OPERATION_ENTRIES: ReadonlySet<string> = new Set([START_QUERY, START_PAGES, START_MUTATION, START_SUBSCRIPTION, DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
-const MOCK_PATH = /\/(?:@nogql\/runtime|packages\/runtime)\/(?:dist|src)\/testing\.(?:d\.)?ts$/;
+const MOCK_PATH = /\/(?:@tactiql\/runtime|packages\/runtime)\/(?:dist|src)\/testing\.(?:d\.)?ts$/;
 
 /** `why` of a value whose error was reported where it comes from; reads stay quiet. */
 const REPORTED = 'reported';
 /** Argument names that cannot name a variable. */
 const RESERVED = new Set(['break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield', 'let', 'static', 'await']);
 /** The page parameter in the function compiled code passes to compute a page's variables. */
-const PAGE_PARAM = '$nogql_param';
+const PAGE_PARAM = '$tactiql_param';
 
 /** What a value that is still being resolved contributes to itself: nothing. */
 const CYCLE: Value = Object.freeze({ targets: EMPTY.targets });
@@ -1212,7 +1212,7 @@ const fileIdOfNode = (node: Ast.Node): number => {
   return id;
 };
 /** Where the runtime's declarations are: its package, or its sources in this repository. */
-const RUNTIME_PATH = /[\\/](@nogql[\\/]runtime|packages[\\/]runtime)[\\/]/;
+const RUNTIME_PATH = /[\\/](@tactiql[\\/]runtime|packages[\\/]runtime)[\\/]/;
 /** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */
 const PRESENCE = '\u0001';
 const COMPUTED_KEY = '\u0000';
@@ -1330,7 +1330,7 @@ function outermost(edits: readonly Edit[]): Edit[] {
   return edits.filter((edit) => !edits.some((outer) => inside(edit, outer)));
 }
 
-/** A call on a line that is not a read of schema data, for `nogql why` (see `callsIn`). */
+/** A call on a line that is not a read of schema data, for `tactiql why` (see `callsIn`). */
 export interface LineCall {
   start: number;
   end: number;
@@ -1347,7 +1347,7 @@ export interface LineCall {
   note: string;
 }
 
-/** Why data is lost at an expression (see `Lost`), for NOGQL1001. */
+/** Why data is lost at an expression (see `Lost`), for TACTIQL1001. */
 const LOSS_CAUSES: Record<Lost['cause'], (lost: Lost) => string> = {
   library: (lost) => `"${lost.callee}" is code the compiler does not see into, so it cannot tell what it returns`,
   array: (lost) => `".${lost.callee}()" is not an array method the compiler follows`,
@@ -1364,7 +1364,7 @@ const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
     'or transform the list with array methods the compiler follows: map, filter, flat, flatMap, slice, at, find, concat, a spread.',
   array: () => 'Use one the compiler follows (map, filter, flat, flatMap, slice, at, find, concat, reduce, a spread), or copy first: [...list].sort(...).',
   function: (lost) =>
-    `Fix the error inside "${lost.callee}" (\`nogql check\` lists it), or have it return the data it is given or reads from its own query unchanged.`,
+    `Fix the error inside "${lost.callee}" (\`tactiql check\` lists it), or have it return the data it is given or reads from its own query unchanged.`,
   cast: () => 'Remove the cast and type the value with the generated types (Todo, Query[\'todos\']).',
   key: () => 'Read the property by name, or type the key as the names it can be.',
   value: () => 'Pass the data in as a parameter, or read it from startQuery() where it is used.',
@@ -1395,8 +1395,8 @@ interface KeptHolder {
 /** The codes a state or a store's handoff, reads and actions are reported with (see `groupKept`). */
 const KEPT_CODES = new Set<string>([codes.untraceable, codes.slotNotTraceable, codes.structuralArguments, codes.callbackData, codes.callbackUnbound]);
 
-/** The recipe for each, under NOGQL1001. */
-const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'NOGQL1001'>> = {
+/** The recipe for each, under TACTIQL1001. */
+const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'TACTIQL1001'>> = {
   library: 'use-followed-code',
   array: 'use-followed-code',
   function: 'return-what-it-is-given',
@@ -1405,8 +1405,8 @@ const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'NOGQL1001'>> = {
   value: 'pass-as-parameter',
 };
 
-/** The recipe for a reason NOGQL1001 gives (see `Value.why`): the phrases are this module's own. */
-const WHY_RECIPE: [RegExp, RecipeId<'NOGQL1001'>][] = [
+/** The recipe for a reason TACTIQL1001 gives (see `Value.why`): the phrases are this module's own. */
+const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/keeps its value across renders/, 'keep-the-id'],
   [/passes through unknown|a cast hides/, 'drop-the-cast'],
   [/is filled |Fill it |is handed on at line/, 'fill-where-read'],
@@ -1443,14 +1443,14 @@ const QUIET_ANY_CALLEES = new Set([
   'Object.isExtensible', 'Object.getPrototypeOf', 'String', 'Number', 'Boolean', 'isNaN', 'isFinite', 'alert', 'confirm',
   'queueMicrotask', 'register', 'unregister',
 ]);
-/** What NOGQL1351 says of instead (see `checkWholeReads`). */
+/** What TACTIQL1351 says of instead (see `checkWholeReads`). */
 const WHOLE_READERS = new Set([
   'JSON.stringify', 'Response.json', 'Reflect.ownKeys', 'Object.keys', 'Object.values', 'Object.entries', 'Object.getOwnPropertyNames',
   'Object.getOwnPropertyDescriptors', 'Object.assign',
 ]);
 const QUIET_ITERABLES = new Set(['Set', 'ReadonlySet', 'Map', 'ReadonlyMap', 'SetIterator', 'MapIterator', 'ArrayIterator', 'StringIterator', 'NodeList', 'NodeListOf', 'HTMLCollection', 'HTMLCollectionOf', 'URLSearchParams', 'Headers', 'FormData', 'DOMTokenList', 'FileList']);
 
-const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
+const whyRecipe = (why: string | undefined): RecipeId<'TACTIQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
 
 /** The files Next.js's app router gives a meaning by their name: every route has its own `page.tsx`. */
@@ -1640,7 +1640,7 @@ export class ModuleAnalysis {
   private entries = new Map<string, Entry | null>();
   private operationsByCall = new Map<string, OperationIR | null>();
   private definitionUses = new Map<string, DefinitionUse | null>();
-  /** Declarations holding a method taken off `connect(client)`, reported as NOGQL1120. */
+  /** Declarations holding a method taken off `connect(client)`, reported as TACTIQL1120. */
   private takenMethods = new Set<string>();
   /** What each ad-hoc query's callback captures (see `adhocCaptures`). */
   private captures = new Map<string, Capture[]>();
@@ -1662,11 +1662,11 @@ export class ModuleAnalysis {
   private aliasEdits = new Map<string, Edit>();
   private checkedReads = new Map<string, CheckedRead>();
   /**
-   * Reads of fields whose arguments were rejected (NOGQL1002, NOGQL1003): the field is
-   * not selected, and what is read from it would only repeat that error as NOGQL1001.
+   * Reads of fields whose arguments were rejected (TACTIQL1002, TACTIQL1003): the field is
+   * not selected, and what is read from it would only repeat that error as TACTIQL1001.
    */
   private rejectedFields = new Set<string>();
-  /** Functions of `startPages()` rejected for their shape (NOGQL1063), by node key. */
+  /** Functions of `startPages()` rejected for their shape (TACTIQL1063), by node key. */
   private rejectedPages = new Set<string>();
   /** Names the transform introduces, made unique in this module (see `binding`). */
   private bindings = new Map<string, string>();
@@ -1718,7 +1718,7 @@ export class ModuleAnalysis {
   private throwingWaiting = new Map<string, number>();
   /** The guards each condition `conditionOf` builds tests, in the order they hold. */
   private conjuncts = new Map<string, readonly string[]>();
-  /** NOGQL1001 diagnostics by the origin of the data they lost (see `groupUntraced`). */
+  /** TACTIQL1001 diagnostics by the origin of the data they lost (see `groupUntraced`). */
   private untracedOrigins = new Map<Diagnostic, string>();
   /** The variable name of a guard (`!!(shown.value)` → `shown`), by its text. */
   private guardNames = new Map<string, string>();
@@ -1764,13 +1764,13 @@ export class ModuleAnalysis {
   readonly laterSites: LaterSite[] = [];
   /** The `<Later>` elements of the module, by the start of their opening tag. */
   private laterElements = new Map<number, Ast.JsxElement>();
-  /** What sites inside `<Later>` that are refused (NOGQL1346) are given: no read of a part either. */
+  /** What sites inside `<Later>` that are refused (TACTIQL1346) are given: no read of a part either. */
   private laterWays: { start: number; end: number; later: number }[] = [];
-  /** JSX tags given schema data whose component the compiler could not tell (NOGQL1055), by start: said by NOGQL1345 inside `<Later>`. */
+  /** JSX tags given schema data whose component the compiler could not tell (TACTIQL1055), by start: said by TACTIQL1345 inside `<Later>`. */
   private unknownTags = new Map<number, string>();
   /** Labels of the sites inside `<Later>`, by element start and fragment (see `laterLabel`). */
   private laterLabels = new Map<string, string>();
-  /** Argument expressions of the module and what each becomes, for `nogql why`. */
+  /** Argument expressions of the module and what each becomes, for `tactiql why`. */
   readonly argumentSites: ArgumentSite[] = [];
   /** Names this module assigns to anywhere; bindings with other names are never written. */
   private writtenNames: Set<string> | undefined;
@@ -3451,7 +3451,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * What `nogql print --fields` says of the read at an offset: the function it is written
+   * What `tactiql print --fields` says of the read at an offset: the function it is written
    * in, and a guard around it that its query cannot compute where it starts, so the field
    * is fetched whatever the guard says (`conditionOf` drops it for an operation, `guardOf`
    * for a fragment), with why. Asks only; records nothing.
@@ -4046,7 +4046,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1350: a member read off the promise a mutation's call returns (`mutation.addTodo(...).author`,
+   * TACTIQL1350: a member read off the promise a mutation's call returns (`mutation.addTodo(...).author`,
    * `const { author } = mutation.addTodo(...)`): undefined whatever is selected, so nothing to select. The promise
    * is followed where it goes in the module (QA12 #4): a `const` holding it, a function returning it and its calls,
    * either side of `?:`, `??`, `||`, `&&`, `Promise.all([...])` and its kin, which are promises too. `await` and
@@ -4423,7 +4423,7 @@ export class ModuleAnalysis {
   /**
    * The second argument of `startPages()` and `definePages()`: the function itself, or an object
    * `{ next }` or `{ previous }` holding it (a list read from its end). Undefined once reported:
-   * both together (NOGQL1295), a feed pages one way for now.
+   * both together (TACTIQL1295), a feed pages one way for now.
    */
   private pagingOf(then: Ast.Node | undefined, entry: string): { fn: Ast.Node | undefined; previous: boolean } | undefined {
     const k = this.kind;
@@ -4611,7 +4611,7 @@ export class ModuleAnalysis {
     }
     // (In parentheses unless a name or a member: `(primary ?? secondary).id`, not `primary ?? secondary.id`.)
     // Anything but a plain name is evaluated once, as the source does: the key variables read the object's binding (see `queryEdit`).
-    if (this.skipOuter(source).kind !== this.kind.Identifier) keyed.once ??= this.binding('$nogql_object');
+    if (this.skipOuter(source).kind !== this.kind.Identifier) keyed.once ??= this.binding('$tactiql_object');
     const sourceText = keyed.once ?? this.memberBase(source, this.hoistText(source));
     // `members`: a union's (or an interface's without the key), each of which node(id:) can ask: the keys are selected on each.
     const byKey = (name: string, via: string, members?: readonly string[]): NestedPath | undefined => {
@@ -4696,7 +4696,7 @@ export class ModuleAnalysis {
     const line = 'config' in way ? way.config : `refetch: { ${type}: '${graphqlName(type[0]!.toLowerCase() + type.slice(1))}' }`;
     this.report('error', codes.keyedNotHere, call,
       `${START_QUERY}(${text}) reads ${type} again by its key, and the compiler finds no way to: ${type} does not implement Node with a ` +
-      `node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, ${line} ` +
+      `node(id:) query field, and the config names no field for it. Add one to tactiql.config.ts, ${line} ` +
       `(a Query field that returns ${type} and takes its key fields as arguments).`, { recipe: 'config-refetch' });
     return undefined;
   }
@@ -4786,7 +4786,7 @@ export class ModuleAnalysis {
     }
     // No lookup by key: later pages read the entity again by the path each parent's query
     // took to it, replayed with the values that request was sent with (see `derivedRoutes`
-    // in link.ts, which reports NOGQL1165 for a path it cannot replay). The entity's key
+    // in link.ts, which reports TACTIQL1165 for a path it cannot replay). The entity's key
     // fields are selected on both sides: the runtime checks later pages against page one.
     const candidate = Object.values(this.schema.schema.getQueryType()!.getFields()).find((field) =>
       this.schema.possibleTypes(getNamedType(field.type).name).includes(type));
@@ -4797,7 +4797,7 @@ export class ModuleAnalysis {
     selectKeys(keys, entity);
     operation.derived = {
       entity,
-      advice: `${type} does not implement Node with a node(id:) query field, and the config names no field for it. Add one to nogql.config.ts, ` +
+      advice: `${type} does not implement Node with a node(id:) query field, and the config names no field for it. Add one to tactiql.config.ts, ` +
         `refetch: { ${type}: '${name}' } (a Query field that returns ${type} and takes its key fields as arguments), or give the call one, ` +
         `{ refetchFrom: (query) => query.${name}(${args}) }.`,
     };
@@ -5183,7 +5183,7 @@ export class ModuleAnalysis {
 
   /**
    * A feed definition run for one result (`startQuery`, `api.fetch`, `api.watch`), or a
-   * definition of one result read page by page (`startPages`, `api.pages`): reported (NOGQL1150).
+   * definition of one result read page by page (`startPages`, `api.pages`): reported (TACTIQL1150).
    */
   private mismatchedUse(use: DefinitionUse): boolean {
     if (use.kind === 'preload' || use.kind === 'live') return false;
@@ -5801,8 +5801,8 @@ export class ModuleAnalysis {
       // Exactly the field's arguments, each read once: no extra keys reach the server,
       // and getters do not run again when urql hashes and serializes the variables.
       const chain = field.args.every(isOptionalArgument) ? '?.' : '.';
-      const picks = [...passthrough].map(([variable, arg]) => `${variable.name}: $nogql${chain}${arg}`);
-      const picked = `(($nogql) => ({ ${picks.join(', ')} }))(${source(args)})`;
+      const picks = [...passthrough].map(([variable, arg]) => `${variable.name}: $tactiql${chain}${arg}`);
+      const picked = `(($tactiql) => ({ ${picks.join(', ')} }))(${source(args)})`;
       variables = entries.length ? `{ ...${picked}, ${entries.join(', ')} }` : picked;
     }
 
@@ -6069,7 +6069,7 @@ export class ModuleAnalysis {
   /** The operation meta whose `pages` is this. */
   private metaOfPages(pages: PagesMeta): OperationMeta {
     for (const meta of this.operationMeta.values()) if (meta.pages === pages) return meta;
-    throw new Error('nogql: no operation for these pages');
+    throw new Error('tactiql: no operation for these pages');
   }
 
   /**
@@ -6153,7 +6153,7 @@ export class ModuleAnalysis {
 
   /**
    * What a name bound by a page parameter is called in the function computing a page's
-   * variables (see `queryEdit`): it takes the parameter as `$nogql_param`, so that
+   * variables (see `queryEdit`): it takes the parameter as `$tactiql_param`, so that
    * a value of the component with the same name is not shadowed there. The second
    * function's parameter is the same value. Undefined for any other name.
    */
@@ -6169,7 +6169,7 @@ export class ModuleAnalysis {
     if (!own || !same(own, parameter)) return undefined;
     if (own.name.kind === k.Identifier) return this.binding(PAGE_PARAM);
     if (pages.role === 1) this.nextBound.add(pages.meta);
-    return this.binding(`${pages.role === 0 ? '$nogql_p_' : '$nogql_n_'}${(identifier as Ast.Identifier).text}`);
+    return this.binding(`${pages.role === 0 ? '$tactiql_p_' : '$tactiql_n_'}${(identifier as Ast.Identifier).text}`);
   }
 
   /** Edits that rename the names a page parameter binds within a range (see `pageParamText`). */
@@ -6197,7 +6197,7 @@ export class ModuleAnalysis {
         }
         const start = node.getStart(this.sourceFile);
         const text = (node as Ast.Identifier).text;
-        // `{ offset }` keeps its key: `{ offset: $nogql_param }`.
+        // `{ offset }` keeps its key: `{ offset: $tactiql_param }`.
         const shorthand = parent && !same(node, root) && (parent.kind === k.ShorthandPropertyAssignment ||
           (parent.kind === k.BindingElement && !(parent as Ast.BindingElement).propertyName &&
             !(parent as Ast.BindingElement).dotDotDotToken && parent.parent?.kind === k.ObjectBindingPattern));
@@ -6287,7 +6287,7 @@ export class ModuleAnalysis {
 
   /**
    * Where the guards an `@include` variable of one of this module's operations, or a guard
-   * argument of one of its fragments, tests are written, for `nogql why`. None for a
+   * argument of one of its fragments, tests are written, for `tactiql why`. None for a
    * variable that is not a guard of the operation itself (one a fragment's guard becomes, linked).
    */
   guardSourcesOf(root: string, variable: string): readonly { start: number; end: number; text: string }[] {
@@ -6395,7 +6395,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1101's advice for a guard at a range of an operation's function: undefined unless it
+   * TACTIQL1101's advice for a guard at a range of an operation's function: undefined unless it
    * is a call that could move before the query starts; else how to write it (see `checkRootGuard`).
    */
   movableGuardFix(operation: OperationIR, start: number, end: number): string | undefined {
@@ -12406,7 +12406,7 @@ export class ModuleAnalysis {
       const owner = (fn && this.functionName(fn)) ?? 'this function';
       const reference = this.skipOuter(expression);
       const around = this.nestedPageAround(expression);
-      // Schema data from outside the page function is NOGQL1170, reported once by checkNested.
+      // Schema data from outside the page function is TACTIQL1170, reported once by checkNested.
       if (around && this.foreignDataIn(expression, around).length) return undefined;
       if (around) {
         this.report('error', codes.nestedCapture, expression,
@@ -12627,7 +12627,7 @@ export class ModuleAnalysis {
     this.argumentSites.push(site);
   }
 
-  /** `nogql why` on an ambient value: the fragment's variable, and where every operation computes it. */
+  /** `tactiql why` on an ambient value: the fragment's variable, and where every operation computes it. */
   private recordAmbientArgument(expression: Ast.Node, root: FragmentIR, path: readonly string[], name: string): void {
     const node = this.skipOuter(expression);
     const start = node.getStart(this.sourceFile), end = node.end;
@@ -12655,7 +12655,7 @@ export class ModuleAnalysis {
     return undefined;
   }
 
-  /** NOGQL1092: a definition reads `expression`, which is neither its argument nor a module constant. */
+  /** TACTIQL1092: a definition reads `expression`, which is neither its argument nor a module constant. */
   /**
    * A member of a module-level `const` of the project (`page.limit`, `SIZES['large']`), not
    * a signal's value: the same object wherever it is read, like the const itself.
@@ -12760,7 +12760,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1004 at a write, in the function reading a fragment's data, that runs while it
+   * TACTIQL1004 at a write, in the function reading a fragment's data, that runs while it
    * renders and before an ambient value of it is read (`CFG.size = 64; user.avatar({ size:
    * CFG.size })`): every query including the fragment computes the value where it
    * starts, before this function runs, so it would send the value from before the write.
@@ -12909,8 +12909,8 @@ export class ModuleAnalysis {
    * the ambient values a fragment spread there reads: the context providers it renders
    * inside (see `providersAround`), the writes `root`'s function does after the start
    * and before it (see `writesBefore`), and the writes of the functions it is rendered
-   * through, which run before it renders (see `renderWrites`). One walk for NOGQL1137
-   * and NOGQL1004 (see `checkProviders` and `checkWrites` in link.ts).
+   * through, which run before it renders (see `renderWrites`). One walk for TACTIQL1137
+   * and TACTIQL1004 (see `checkProviders` and `checkWrites` in link.ts).
    */
   private renderedAround(site: Ast.Node, root: RootIR): { providers: ProviderSite[]; writes: AmbientWrite[] } {
     const through: FnNode[] = [];
@@ -13048,7 +13048,7 @@ export class ModuleAnalysis {
       .filter((use): use is Ast.Node => !!use && !same(use, name));
   }
 
-  /** NOGQL1138 at analysis: a read of a definition's data whose argument reads a context, which a definition cannot. */
+  /** TACTIQL1138 at analysis: a read of a definition's data whose argument reads a context, which a definition cannot. */
   private ambientContextOutside(expression: Ast.Node, read: AmbientValueRead, definition: string): void {
     this.report('error', codes.ambientContextOutsideRender, expression,
       `"${this.text(expression)}" reads ${read.contexts.join(', ')}, and the definition "${definition}" starts its query outside components, ` +
@@ -13067,7 +13067,7 @@ export class ModuleAnalysis {
    * `currency.peek()`), a context read (`useContext(Ctx)`, `use(Ctx)`, with `Ctx` a
    * module-level `const`), member reads of those, `const` locals holding them, and
    * operators over them and literals, without other calls. Undefined when it is anything
-   * else; `fail` when it reads a context the compiler cannot name (NOGQL1136).
+   * else; `fail` when it reads a context the compiler cannot name (TACTIQL1136).
    */
   ambientOf(expression: Ast.Node): AmbientRead | undefined {
     const key = keyOf(expression);
@@ -13993,7 +13993,7 @@ export class ModuleAnalysis {
     if (!this.host.signals) {
       const fix = this.host.signalsFix?.();
       this.report('error', codes.liveOption, call.expression,
-        'api.live() needs signals: true in nogql.config.ts: the generated module then takes connect from @nogql/runtime/signals, whose ' +
+        'api.live() needs signals: true in tactiql.config.ts: the generated module then takes connect from @tactiql/runtime/signals, whose ' +
         'api has live(). It builds on @preact/signals-core, which @preact/signals and @preact/signals-react install.', fix ? { fix } : undefined);
       return;
     }
@@ -14043,7 +14043,7 @@ export class ModuleAnalysis {
 
   /**
    * `connect(session.value)` where the module loads: the api would hold the client of that
-   * moment for good. `connect(session)` follows it (NOGQL1245). In a function (a component
+   * moment for good. `connect(session)` follows it (TACTIQL1245). In a function (a component
    * that renders again when the signal changes) the value is read each time: not reported.
    */
   private checkConnect(call: Ast.CallExpression): void {
@@ -14096,7 +14096,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1148 at a reference to a live query handed somewhere the compiler cannot follow
+   * TACTIQL1148 at a reference to a live query handed somewhere the compiler cannot follow
    * what is read from it: what is read there would not be fetched.
    */
   /** Every access of a member the project adds to a library type on schema data (see `reportAddedMember`). */
@@ -14125,7 +14125,7 @@ export class ModuleAnalysis {
   /**
    * A member the project adds to a library type with an interface (`declare global { interface Array<T> { mine(): T } }`),
    * read or called on schema data: its code is a patched prototype the compiler does not see (SOUNDNESS.md), so what
-   * that code reads of the data, gives back, or calls a function with, is not followed. NOGQL1007, once, at the access.
+   * that code reads of the data, gives back, or calls a function with, is not followed. TACTIQL1007, once, at the access.
    * True when the access is one (reported here or before), so a read of what it gives says nothing more.
    */
   private reportAddedMember(access: Ast.PropertyAccessExpression): boolean {
@@ -14242,7 +14242,7 @@ export class ModuleAnalysis {
         if (same(call.expression, node)) return { node, what: `"${text}" is called,` };
         const entry = this.generatedEntry(call);
         if (kind === 'live' && (entry === REFETCH || entry === ERRORS_OF || entry === IS_STALE)) return undefined;
-        // `mockLive(current, fixture)` of @nogql/runtime/testing reads nothing of it.
+        // `mockLive(current, fixture)` of @tactiql/runtime/testing reads nothing of it.
         if (kind === 'live' && same(call.arguments[0], node) && this.isMock(call, 'mockLive')) return undefined;
         const fn = this.calleeFunction(call);
         if (fn && !isExternalPath(fn.getSourceFile().fileName)) return undefined;
@@ -14991,7 +14991,7 @@ export class ModuleAnalysis {
   /**
    * A `<Ctx.Consumer>` whose child names a function with fragments of its own: they are
    * spread on what the context holds, so its readers' fields reach every provider. A
-   * child that cannot be followed to a function is NOGQL1139: what it reads would be in
+   * child that cannot be followed to a function is TACTIQL1139: what it reads would be in
    * no query.
    */
   private spreadConsumerChild(opening: Ast.JsxOpeningElement | Ast.JsxSelfClosingElement, context: DataContext): void {
@@ -15019,7 +15019,7 @@ export class ModuleAnalysis {
     }
   }
 
-  /** NOGQL1139 at a provider whose value the compiler cannot follow. */
+  /** TACTIQL1139 at a provider whose value the compiler cannot follow. */
   private untracedProvider(node: Ast.Node, context: DataContext, why: string | undefined): void {
     if (why === REPORTED) return;
     this.report('error', codes.contextData, node,
@@ -15096,7 +15096,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1139 for the data contexts of this module: a default value holding schema data,
+   * TACTIQL1139 for the data contexts of this module: a default value holding schema data,
    * and a context used other than read with a hook or `<Ctx.Consumer>` or provided in JSX,
    * which may provide it out of sight.
    */
@@ -15160,7 +15160,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1139 for a data context reached through a namespace import (`<Ctx.Viewer.Provider>`,
+   * TACTIQL1139 for a data context reached through a namespace import (`<Ctx.Viewer.Provider>`,
    * `Ctx.Viewer` as a value): providers and readers are found by the context's name, so one
    * written this way would give its readers data no query selected for them.
    */
@@ -15233,7 +15233,7 @@ export class ModuleAnalysis {
     }
   }
 
-  /** NOGQL1139 at a default value that holds schema data: no query selects anything for it. */
+  /** TACTIQL1139 at a default value that holds schema data: no query selects anything for it. */
   private checkContextDefault(context: DataContext): void {
     const call = this.skipOuter(context.declaration.initializer!) as Ast.CallExpression;
     const value = call.arguments[0];
@@ -16065,7 +16065,7 @@ export class ModuleAnalysis {
   /**
    * Whether a value provably did not come from a query: an object or array literal
    * whose parts that are typed as schema data are such values too, a `const` holding
-   * one, or what `mock()` of `@nogql/runtime/testing` returns. Passed where a fragment
+   * one, or what `mock()` of `@tactiql/runtime/testing` returns. Passed where a fragment
    * is expected, it selects nothing.
    */
   private madeHere(expression: Ast.Node, depth = 0): boolean {
@@ -16173,7 +16173,7 @@ export class ModuleAnalysis {
     return !!variable.initializer && this.isConstName(variable.name) && this.isMockValue(variable.initializer, depth + 1);
   }
 
-  /** A call of `mock()` from `@nogql/runtime/testing`, recognised by the module that declares it. */
+  /** A call of `mock()` from `@tactiql/runtime/testing`, recognised by the module that declares it. */
   private isMock(call: Ast.CallExpression, name = 'mock'): boolean {
     const target = this.calleeTarget(call.expression);
     if (!target?.symbol || target.symbol.name !== name) return false;
@@ -16611,7 +16611,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * What gives a value a schema type its data cannot be, for NOGQL1085: a cast or an
+   * What gives a value a schema type its data cannot be, for TACTIQL1085: a cast or an
    * assertion on the way to it, a check that narrows it, or the declared return type
    * of the function it comes from. Undefined when nothing in the code does.
    */
@@ -16689,11 +16689,11 @@ export class ModuleAnalysis {
     return { targets: EMPTY.targets, param: next };
   }
 
-  /** `read` and `field` record the read it loses for `nogql why`. */
+  /** `read` and `field` record the read it loses for `tactiql why`. */
   private untraceable(node: Ast.Node, why?: string, read?: Ast.Node, field?: string, lost?: Lost): void {
     const at = lost ?? this.lossIn(node);
     if (read && field !== undefined) this.recordUntraced(read, field, node, at);
-    // Read through a class field that holds a live query: NOGQL1148 at the field says why, once.
+    // Read through a class field that holds a live query: TACTIQL1148 at the field says why, once.
     if (why === REPORTED || this.throughLiveField(node)) return;
     const count = this.diagnostics.length;
     if (!this.castBack(node)) this.reportUntraceable(node, why, at);
@@ -16707,7 +16707,7 @@ export class ModuleAnalysis {
 
   /**
    * Whether a read starts at `this.field` (`this.todo.data.value`) where the class field holds
-   * a live query or one of its signals (`todo = current`): NOGQL1148 is reported at the field.
+   * a live query or one of its signals (`todo = current`): TACTIQL1148 is reported at the field.
    */
   private throughLiveField(node: Ast.Node): boolean {
     const k = this.kind;
@@ -16738,8 +16738,8 @@ export class ModuleAnalysis {
 
   /**
    * Schema data typed `unknown` (or `object`) cast back (`(todo as Todo).text`) or
-   * narrowed back by a type predicate (NOGQL1215): the cast tells the type checker what it
-   * is, but no query selects what is read after it. Reported instead of the bare NOGQL1001.
+   * narrowed back by a type predicate (TACTIQL1215): the cast tells the type checker what it
+   * is, but no query selects what is read after it. Reported instead of the bare TACTIQL1001.
    */
   private castBack(node: Ast.Node): boolean {
     const k = this.kind;
@@ -16855,7 +16855,7 @@ export class ModuleAnalysis {
   /**
    * Why data read from a parameter of a function put in a list or a Map after it is made (`renders.push((todo) => ...)`,
    * `byKind.set('done', (todo) => ...)`) is lost: a call of what the list or Map holds is followed to what is written
-   * where it is declared, and not when something changes it (NOGQL1055 there names the change). Written there, it is.
+   * where it is declared, and not when something changes it (TACTIQL1055 there names the change). Written there, it is.
    */
   private keptFunctionWhy(node: Ast.Node): string | undefined {
     const k = this.kind;
@@ -16974,7 +16974,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1001 once per origin (see `originOf`): the first read in the module says why, and
+   * TACTIQL1001 once per origin (see `originOf`): the first read in the module says why, and
    * the others are listed with it, so one lost value is one diagnostic however often it
    * is read.
    */
@@ -17050,7 +17050,7 @@ export class ModuleAnalysis {
       const count = related.filter((location) => location.message.startsWith('also ')).length;
       let message = this.keptMessage(holder, types[0] ?? 'schema');
       if (count) message += ` It is ${holder.kind === 'store' ? 'used' : holder.kind === 'class' || holder.kind === 'callback' ? 'read' : 'read or set'} in ${count} other place${count > 1 ? 's' : ''} (listed as related), which this fixes too.`;
-      const recipe: RecipeId<'NOGQL1001'> = holder.kind === 'callback' ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
+      const recipe: RecipeId<'TACTIQL1001'> = holder.kind === 'callback' ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
       const folded = this.diagnostic('error', codes.untraceable, start, at.end, message, { recipe, related: related.length ? related : undefined });
       replaced.set(members[0]!, folded);
       for (const member of members.slice(1)) replaced.set(member, undefined);
@@ -17289,7 +17289,7 @@ export class ModuleAnalysis {
    */
   private libraryCallbackReading(node: Ast.Node): KeptHolder | undefined {
     const k = this.kind;
-    // The parameter (NOGQL1018), or a read of it (`todo.author.name`).
+    // The parameter (TACTIQL1018), or a read of it (`todo.author.name`).
     if (node.kind === k.Parameter) return this.libraryCallbackOf(node.parent);
     const root = this.keptRoot(node);
     const parameter = root && this.declarationOf(root);
@@ -17325,7 +17325,7 @@ export class ModuleAnalysis {
     const target = declaration && !external ? declaration.resolve() : undefined;
     if (target && this.isFnNode(target) && target.body) return undefined;
     // One the project declares itself, outside a `declare module '...'`, is not a library's: its
-    // NOGQL1018 says how to let the compiler see it.
+    // TACTIQL1018 says how to let the compiler see it.
     if (declaration && !external && !this.inAmbientModule(target)) return undefined;
     const parameter = fn.parameters[0];
     if (!parameter || parameter.name.kind !== k.Identifier || !this.carriedAt(parameter.name).length) return undefined;
@@ -17613,7 +17613,7 @@ export class ModuleAnalysis {
     return out;
   }
 
-  /** Whether a NOGQL1092 already covers `node` (an argument it is part of). */
+  /** Whether a TACTIQL1092 already covers `node` (an argument it is part of). */
   private definitionReadReported(node: Ast.Node): boolean {
     const start = node.getStart(this.sourceFile);
     return this.diagnostics.some((diagnostic) => diagnostic.code === codes.definitionReads && diagnostic.start <= start && diagnostic.end >= node.end);
@@ -17633,11 +17633,11 @@ export class ModuleAnalysis {
     const query = meta.page.parameters[0];
     const root = query?.name.kind === k.Identifier ? query : undefined;
     const owner = meta.kind === 'pages' ? `a function of ${START_PAGES}()` : meta.kind === 'definition' ? `the definition "${meta.name ?? DEFINE_QUERY}"` : 'the function of api.query()';
-    // The query root handed on (NOGQL1062) is why the page reads nothing: one error, not two.
+    // The query root handed on (TACTIQL1062) is why the page reads nothing: one error, not two.
     let escaped = false;
     const visit = (node: Ast.Node) => {
       // Signals are state, known in a component when its query starts; a definition runs
-      // outside components (NOGQL1092), also where the signal decides what is read.
+      // outside components (TACTIQL1092), also where the signal decides what is read.
       const signal = meta.kind === 'definition' && this.signalRead(node);
       if (signal && !this.readsArgument(signal, meta) && !this.definitionReadReported(node)) {
         this.definitionReads(node, meta);
@@ -17933,7 +17933,7 @@ export class ModuleAnalysis {
     // `startQuery(issue, n)`, `await api.fetch(issue, n)`: what the definition's callback
     // returns, read through consumer fragments its operation spreads.
     const use = this.definitionUse(call);
-    // `fetch(def)` after `const { fetch } = api`: reported where the method was taken (NOGQL1120).
+    // `fetch(def)` after `const { fetch } = api`: reported where the method was taken (TACTIQL1120).
     if (!use && this.takenMethods.size && this.isTakenMethod(call.expression)) return { targets: EMPTY.targets, why: REPORTED };
     if (use) {
       if (use.kind === 'preload' || use.kind === 'watch') return EMPTY;
@@ -19385,7 +19385,7 @@ export class ModuleAnalysis {
   /**
    * The first part of a fragment's argument that is neither a constant nor a value every
    * query can compute (see `ambientOf`): a call, or a name, `prop` when it is a parameter
-   * of the fragment's function. For NOGQL1005.
+   * of the fragment's function. For TACTIQL1005.
    */
   /**
    * Schema data an argument is computed from (`query.viewer` in `const n = query.viewer?.name.length`):
@@ -19477,7 +19477,7 @@ export class ModuleAnalysis {
     return undefined;
   }
 
-  /** NOGQL1004 for an argument that calls a function: compute it first, then pass the result. */
+  /** TACTIQL1004 for an argument that calls a function: compute it first, then pass the result. */
   private callNotHoisted(expression: Ast.Node, call: Ast.Node, hint: string, kind: 'pages' | 'adhoc' | undefined): void {
     const text = this.text(expression);
     const callee = this.text((call as Ast.CallExpression).expression ?? (call as Ast.TaggedTemplateExpression).tag);
@@ -20547,7 +20547,7 @@ export class ModuleAnalysis {
   private resolveParameter(parameter: Ast.ParameterDeclaration): Value {
     const fn = parameter.parent as FnNode;
     if (!this.isFnNode(fn)) return EMPTY;
-    // A function of `startPages()` whose shape is wrong (NOGQL1063): that error is why its reads have no query.
+    // A function of `startPages()` whose shape is wrong (TACTIQL1063): that error is why its reads have no query.
     if (this.rejectedPages.has(keyOf(fn))) return { targets: EMPTY.targets, why: REPORTED };
 
     // `setSelected((previous) => ...)`: the state as it was.
@@ -20601,7 +20601,7 @@ export class ModuleAnalysis {
         const source = this.resolve(nested.source);
         const path = this.nestedPath(pages.operation, pages.meta);
         const entity = path && path.entity !== pages.operation.set ? [{ set: path.entity, root: pages.operation }] : [];
-        // A source the compiler cannot read page one from is NOGQL1169 (see `buildNestedPath`): reads stay quiet.
+        // A source the compiler cannot read page one from is TACTIQL1169 (see `buildNestedPath`): reads stay quiet.
         if (!source.targets.length && !path) return { targets: EMPTY.targets, why: REPORTED };
         if (path?.via === 'root') return { targets: [...source.targets, { set: pages.operation.set, root: pages.operation }] };
         return { targets: [...source.targets, ...entity], why: source.why };
@@ -22444,7 +22444,7 @@ export class ModuleAnalysis {
    */
   private addSpread(targets: readonly Target[], slot: Slot, entry: Entry, site: Ast.Node, call: CallLike | undefined, merge = false, component?: string): void {
     const possible = this.schema.possibleTypes(slot.on);
-    // (A component loaded lazily: the call it is loaded through, for `nogql why`.)
+    // (A component loaded lazily: the call it is loaded through, for `tactiql why`.)
     const through = call && !this.isCallLike(call) ? this.lazyThrough(call.tagName, entry) : undefined;
     for (const target of this.compatible(targets, possible)) {
       // A callback runs whenever it is called, not where it is passed: fetched regardless.
@@ -22534,7 +22534,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1346: a part in a mutation's or a subscription's result, said at the element. Its result
+   * TACTIQL1346: a part in a mutation's or a subscription's result, said at the element. Its result
    * comes whole (a mutation's is awaited once, each event of a subscription is one), so nothing could
    * show a part of it earlier. The spread is fetched with the rest.
    */
@@ -22546,9 +22546,9 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The checks of `<Later>` once every spread is known: the schema has `@defer` (NOGQL1347); no read
-   * of schema data runs inside it in the parent's render (NOGQL1344); it defers something (NOGQL1345);
-   * what each site is given can be handed to it (NOGQL1346).
+   * The checks of `<Later>` once every spread is known: the schema has `@defer` (TACTIQL1347); no read
+   * of schema data runs inside it in the parent's render (TACTIQL1344); it defers something (TACTIQL1345);
+   * what each site is given can be handed to it (TACTIQL1346).
    */
   private checkLater(calls: readonly CallLike[]): void {
     const k = this.kind;
@@ -22588,7 +22588,7 @@ export class ModuleAnalysis {
           `(<CommentCount todo={todo} /> reading ${text.replace(/^[\w$]+/, 'todo')}), or read it outside <${LATER}>.`, { recipe: 'component-inside' });
       }
       if (!sites.length && !reads.length && !this.laterWays.some((way) => way.later === start)) {
-        // A tag given data whose component the compiler could not tell (NOGQL1007, NOGQL1055 at it): said so, not "no component".
+        // A tag given data whose component the compiler could not tell (TACTIQL1007, TACTIQL1055 at it): said so, not "no component".
         const unknown = [...this.unknownTags].find(([at]) => at >= element.end && at < later.closingElement.pos)?.[1];
         if (unknown) {
           this.report('warning', codes.laterDefersNothing, element.tagName,
@@ -22673,7 +22673,7 @@ export class ModuleAnalysis {
     const fn = this.laterFunction(later);
     // The function, after its module as a fragment's name has it (`Row` in Row.tsx, `list_Row` in
     // list.tsx): a document's parts are told apart by their labels, and module names are as unique as
-    // fragment names are (NOGQL2001). The compiled `$parts` of this module holds the label, so it cannot
+    // fragment names are (TACTIQL2001). The compiled `$parts` of this module holds the label, so it cannot
     // depend on which other modules an operation spreads beside it.
     const owner = this.qualifiedName((fn && this.functionName(fn)) ?? undefined);
     const component = (tag: Ast.Node) => graphqlName(this.text(tag).split('.').at(-1)!);
@@ -22951,7 +22951,7 @@ export class ModuleAnalysis {
   /**
    * A tagged template (`tag\`${todo}\``) is a call of its tag with the strings, then each substitution: what each
    * function the tag may be reads of the parameter a substitution lands on is spread on it, as for a call (see
-   * `spreadCallees`, `spreadEach`). A tag the compiler cannot follow, handed schema data, is NOGQL1055; one of a
+   * `spreadCallees`, `spreadEach`). A tag the compiler cannot follow, handed schema data, is TACTIQL1055; one of a
    * library or a value of a function type, what its type says the parameter is (see `sinkInput`).
    */
   private spreadsForTag(node: Ast.TaggedTemplateExpression): void {
@@ -23006,10 +23006,10 @@ export class ModuleAnalysis {
         }
         if (value.targets.length) this.addSpread(value.targets, slot, entry!, node, undefined, true);
       }
-      // A parameter typed by what it reads selects that; one typed any is NOGQL1160 (see `spreadEach`).
+      // A parameter typed by what it reads selects that; one typed any is TACTIQL1160 (see `spreadEach`).
       for (const { index, expression } of handed) {
         const parameter = fn.parameters[index];
-        // (A rest parameter: NOGQL1001 where the function reads its items, see `sinkInput`.)
+        // (A rest parameter: TACTIQL1001 where the function reads its items, see `sinkInput`.)
         if (!parameter || parameter.dotDotDotToken || entry?.slots.some((slot) => slot.index === index)) continue;
         const declared = this.constraintOf(this.typeAt(parameter));
         if (declared.flags & this.host.backend.sync.TypeFlags.Any && fn.body) {
@@ -23023,7 +23023,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1055 for `fn.bind(thisArg, todo)`: schema data bound to a function's parameters,
+   * TACTIQL1055 for `fn.bind(thisArg, todo)`: schema data bound to a function's parameters,
    * which a call of what `bind` returns passes on where the compiler does not follow it.
    * Written in a function that calls `fn`, the call is followed.
    */
@@ -23109,7 +23109,7 @@ export class ModuleAnalysis {
    * returned. The runtime knows an object it handed out by its identity, which a string, a
    * number or `null` does not have. So a helper given the name a `const` declares with the
    * call is compiled against the call itself: the declaration declares a handle first
-   * (`const $nogqlQuery_name = {}, name = startQuery(definition, arg, options, $nogqlQuery_name)`),
+   * (`const $tactiqlQuery_name = {}, name = startQuery(definition, arg, options, $tactiqlQuery_name)`),
    * fresh each render like the data, which the runtime keeps the request and its state on,
    * and the helper takes the handle. A value that travelled (a prop, a hook's return value)
    * keeps its identity, which only works for an object: a result that may be anything else
@@ -23151,7 +23151,7 @@ export class ModuleAnalysis {
     const id = keyOf(variable);
     let handle = this.definitionHandles.get(id);
     if (handle) return handle;
-    handle = this.binding(`$nogqlQuery_${(variable.name as Ast.Identifier).text}`);
+    handle = this.binding(`$tactiqlQuery_${(variable.name as Ast.Identifier).text}`);
     this.definitionHandles.set(id, handle);
     const at = variable.getStart(this.sourceFile);
     this.edits.push({ start: at, end: at, text: `${handle} = {}, ` });
@@ -23414,7 +23414,7 @@ export class ModuleAnalysis {
    * For `spreadsByReference`: a function handed to a library call that is no name, picked or made
    * where it is passed (`todos.map(cells[key])`, `list.sort(flag ? byText : byId)`, `list.sort(byKey('text'))`):
    * the fragments of each function it may be are spread on the data handed alongside, which is what the
-   * library calls it with. One the compiler cannot follow is NOGQL1055, with a function written there.
+   * library calls it with. One the compiler cannot follow is TACTIQL1055, with a function written there.
    */
   private spreadPicked(node: CallLike, input: Input, expression: Ast.Node, inputs: readonly Input[], receiver: Ast.Node | undefined): void {
     if (this.carriedAt(expression).length) return;
@@ -24027,7 +24027,7 @@ export class ModuleAnalysis {
    * A function of the project run through `.call()`, `.apply()` or `Reflect.apply()` with a list written out, or `.bind()`
    * (`f.bind(self, a)()`, `const g = f.bind(self); g(todo)`): what each function `f` may be reads of what it is passed
    * is spread on it, as for a direct call, a parameter getting the argument the built-in hands it. Schema data handed as
-   * `this` is NOGQL1055: what a function reads of `this` is not followed. Undefined for any other call, or where `f` is not
+   * `this` is TACTIQL1055: what a function reads of `this` is not followed. Undefined for any other call, or where `f` is not
    * followed (`spreadCallees` and `bindsData` say so); otherwise the call's arguments it took.
    */
   private spreadInvoked(call: Ast.CallExpression): { fixed: readonly number[] } | undefined {
@@ -24214,7 +24214,7 @@ export class ModuleAnalysis {
    * A JSX element is a call of what its tag may be (`functionsRun`): `<Widget todo={todo} />`
    * with `const Widget = widgets[kind]`, a conditional, a `let`, a pick: what each component it
    * may render reads is spread on what the element passes it, or the tag the compiler cannot
-   * follow is NOGQL1055. Undefined for a tag that names one component (or an element).
+   * follow is TACTIQL1055. Undefined for a tag that names one component (or an element).
    */
   private spreadTagged(node: Ast.JsxSelfClosingElement | Ast.JsxOpeningElement): { fixed: readonly number[]; tagged: true } | undefined {
     const k = this.kind;
@@ -24401,7 +24401,7 @@ export class ModuleAnalysis {
         if (!parameter || (index >= fn.parameters.length && !parameter.dotDotDotToken)) continue;
         let declared = this.constraintOf(this.typeAt(parameter));
         if (parameter.dotDotDotToken) declared = this.facts.isList(declared) ? this.facts.typeArguments(declared)[0] ?? declared : declared;
-        // A parameter typed `any` of one of them (`flag ? show : showAny`): NOGQL1160, as where it is called by name (see `sinkInput`).
+        // A parameter typed `any` of one of them (`flag ? show : showAny`): TACTIQL1160, as where it is called by name (see `sinkInput`).
         if (declared.flags & this.host.backend.sync.TypeFlags.Any && fn.body) {
           for (const arg of argumentsFor(fn, index)) {
             if (arg.kind !== k.SpreadElement && this.carriedAt(arg).length) this.anyParameter({ node: call, fn, entry }, index, arg);
@@ -24418,7 +24418,7 @@ export class ModuleAnalysis {
     }
   }
 
-  /** NOGQL1055 for a call with schema data of a callee that may be a function the compiler does not find. */
+  /** TACTIQL1055 for a call with schema data of a callee that may be a function the compiler does not find. */
   private reportUnresolved(call: Ast.CallExpression | Ast.TaggedTemplateExpression, unknown: Ast.Node): void {
     const calleeNode = call.kind === this.kind.TaggedTemplateExpression ? (call as Ast.TaggedTemplateExpression).tag : (call as Ast.CallExpression).expression;
     const callee = this.text(calleeNode);
@@ -25765,7 +25765,7 @@ export class ModuleAnalysis {
 
   /**
    * The `lazy()` / `dynamic()` call a JSX tag renders the function of `entry` through (`const Details = lazy(() => import('./Details'))`,
-   * `memo(lazy(...))`), as written, for `nogql why`; undefined when it renders it some other way.
+   * `memo(lazy(...))`), as written, for `tactiql why`; undefined when it renders it some other way.
    */
   private lazyThrough(tag: Ast.Node, entry: Entry): string | undefined {
     const k = this.kind;
@@ -26636,7 +26636,7 @@ export class ModuleAnalysis {
   /**
    * A component or function of a package built to `dist/`: its declaration is in a `.d.ts` and its parameters
    * name a schema type, which a library's cannot (lodash's take a `T`), so it is the project's own package,
-   * consumed built. Its code is not in the program; what to do instead, for NOGQL1007.
+   * consumed built. Its code is not in the program; what to do instead, for TACTIQL1007.
    */
   private builtPackage(callee: string, declaration: NonNullable<Sync.Signature['declaration']>): string | undefined {
     if (!/\.d\.[cm]?ts$/.test(declaration.path)) return undefined;
@@ -26741,8 +26741,8 @@ export class ModuleAnalysis {
     return held && this.skipOuter(held).kind === k.Identifier ? this.text(held) : undefined;
   }
 
-  /** The recipe of NOGQL1007 for a reason `unseen` gives. */
-  private unseenRecipe(reason: string): RecipeId<'NOGQL1007'> {
+  /** The recipe of TACTIQL1007 for a reason `unseen` gives. */
+  private unseenRecipe(reason: string): RecipeId<'TACTIQL1007'> {
     if (/as it was in an earlier render/.test(reason)) return 'call-where-passed';
     if (/higher-order component/.test(reason)) return 'render-wrapped';
     if (/is a type guard/.test(reason)) return 'narrow-with-typeof';
@@ -26755,7 +26755,7 @@ export class ModuleAnalysis {
   /**
    * The type of a callee that says nothing of the function that runs: `Function` (also `unknown` narrowed to it by
    * `typeof value === 'function'`), or every call signature `(...args: any[]) => any`. Undefined for any other: one
-   * typed any is NOGQL1160's (see `anyCallee`).
+   * typed any is TACTIQL1160's (see `anyCallee`).
    */
   private blindCallee(callee: Ast.Node): string | undefined {
     const k = this.kind;
@@ -26775,7 +26775,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1007 for schema data handed to a callee whose type says nothing of the function that runs (see `blindCallee`):
+   * TACTIQL1007 for schema data handed to a callee whose type says nothing of the function that runs (see `blindCallee`):
    * what it reads cannot be added to the query, whatever else the program reads of the data. Whether it was reported.
    */
   private reportBlind(callee: Ast.Node, expression: Ast.Node, carried: readonly string[]): boolean {
@@ -26790,7 +26790,7 @@ export class ModuleAnalysis {
     return true;
   }
 
-  /** Follow parentheses and non-null assertions, stopping at casts (`todo as any` is NOGQL1160's). */
+  /** Follow parentheses and non-null assertions, stopping at casts (`todo as any` is TACTIQL1160's). */
   private copySource(node: Ast.Node): Ast.Node {
     const k = this.kind;
     while (node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression) node = (node as Ast.ParenthesizedExpression).expression;
@@ -26840,7 +26840,7 @@ export class ModuleAnalysis {
    * For `checkWholeReads`: a library's result typed as some fields of a schema type (`pick(todo, ['done'])`, typed
    * `Pick<Todo, 'done'>`; `omit(todo, ['text'])`, `Omit<Todo, 'text'>`), read whole. Its type lists what it holds: when each
    * is a field with no arguments and no selection of its own, those are read (selected here) and nothing is said
-   * (`[]`); otherwise its schema types, read whole (NOGQL1351), as `PartialObject<T>` is, which `pick` and `omit` of data
+   * (`[]`); otherwise its schema types, read whole (TACTIQL1351), as `PartialObject<T>` is, which `pick` and `omit` of data
    * that may be null both return. Undefined for any other value.
    */
   private wholePart(value: Ast.Node): string[] | undefined {
@@ -26864,8 +26864,8 @@ export class ModuleAnalysis {
    * `Response.json`, `Object.keys`, `values`, `entries`, `getOwnPropertyNames`, `Reflect.ownKeys`, a `for...in`,
    * `Object.assign` into an object that is not a literal made there. Not `structuredClone` or `Object.assign({}, todo)`:
    * copies the compiler follows to where they are read (`copyOf`). A selection cannot answer "every field" (fields with arguments, objects that refer back): it gets what other
-   * code reads, and NOGQL1351 says to name the fields. Whatever else the module reads of the data. (`console.log` prints
-   * what the query fetched: NOGQL1096's, a warning when nothing is read.) The globals as the module sees them (`isGlobalObject`).
+   * code reads, and TACTIQL1351 says to name the fields. Whatever else the module reads of the data. (`console.log` prints
+   * what the query fetched: TACTIQL1096's, a warning when nothing is read.) The globals as the module sees them (`isGlobalObject`).
    */
   private checkWholeReads(calls: readonly CallLike[]): void {
     const k = this.kind;
@@ -26956,7 +26956,7 @@ export class ModuleAnalysis {
         }
       }
       if (!reader) continue;
-      // (Said already of the call or a value around it: `JSON.parse(JSON.stringify(todo)) as Todo` is NOGQL1001.)
+      // (Said already of the call or a value around it: `JSON.parse(JSON.stringify(todo)) as Todo` is TACTIQL1001.)
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= call.getStart(this.sourceFile) && diagnostic.end >= call.end)) continue;
       for (const argument of handed) {
         const typenames = data(argument, lists || reader === 'Object.assign()');
@@ -26978,8 +26978,8 @@ export class ModuleAnalysis {
 
   /**
    * Schema data handed through `f.call(self, todo)`, `f.apply(self, [todo])` or `Reflect.apply(f, self, [todo])` to an
-   * `f` the compiler cannot see into (QA13 #9): typed `Function` or `(...args: any[]) => any` is NOGQL1007 (`reportBlind`),
-   * typed any NOGQL1160, as the direct call is. (A function of the project is followed, or NOGQL1055: see `spreadCallees`.)
+   * `f` the compiler cannot see into (QA13 #9): typed `Function` or `(...args: any[]) => any` is TACTIQL1007 (`reportBlind`),
+   * typed any TACTIQL1160, as the direct call is. (A function of the project is followed, or TACTIQL1055: see `spreadCallees`.)
    */
   private checkIndirectCalls(calls: readonly CallLike[]): void {
     const k = this.kind;
@@ -27040,7 +27040,7 @@ export class ModuleAnalysis {
     // `setSelected(todo)` of a state the compiler follows: what is read through the state is selected where it is read.
     if (context.node.kind === this.kind.CallExpression && this.followedSetter((context.node as Ast.CallExpression).expression)) return;
     // Landing in a rest parameter of the project's: what the function reads of its items is one
-    // NOGQL1001 there, saying how to pass the list (see `restParameterWhy`).
+    // TACTIQL1001 there, saying how to pass the list (see `restParameterWhy`).
     const rest = context.fn?.parameters.findIndex((parameter) => !!parameter.dotDotDotToken) ?? -1;
     if (rest >= 0 && input.index >= rest && !isExternalPath(context.fn!.getSourceFile().fileName)) return;
     // A property the callee's type only has through an index signature (`Record<string, X>`)
@@ -27090,7 +27090,7 @@ export class ModuleAnalysis {
    * a string at a key position of `T` names a field (a dotted one a path), selected on the data: `T` or a type parameter
    * tied to it through a type alias (`TPath` of `GetFieldType<TObject, TPath>`), `keyof T`, an alias applied to `T`
    * (`ListIteratee<T>`, `DeepKeys<TData>`), a list of those; an object literal whose type maps over `T` names its keys.
-   * A string there whose value is not known until the program runs is NOGQL1013. True when the input is at such a
+   * A string there whose value is not known until the program runs is TACTIQL1013. True when the input is at such a
    * position (then nothing else selects on it here); false when it is not, for `sink`.
    */
   private libraryKeys(input: Input, context: SinkContext): boolean {
@@ -27257,7 +27257,7 @@ export class ModuleAnalysis {
         return;
       }
       if (value.kind === k.CallExpression && this.libraryColumn(value as Ast.CallExpression, (argument) => walk(argument, [], true, false, path, depth + 1))) return;
-      // A string at a name position known only when the program runs (`map(todos, column)`, `column: string`): NOGQL1013,
+      // A string at a name position known only when the program runs (`map(todos, column)`, `column: string`): TACTIQL1013,
       // as at a key position; a union of string literals names each that is a field.
       if (named && !key) {
         const members = this.unionMembers([this.typeAt(value)]);
@@ -27278,7 +27278,7 @@ export class ModuleAnalysis {
      * A function at a position the declared type has it called with the data's items (`accessorFn: (row: TData) => ...`
      * of a column in `useReactTable({ data, columns })`), the call that has the data: what it reads of the parameter is
      * the data's, a path of fields each (`row.author?.name`). Any other use of the parameter (handed on whole, a key
-     * computed) is not followed from here: NOGQL1001, with plain rows.
+     * computed) is not followed from here: TACTIQL1001, with plain rows.
      */
     const untied = (fn: FnNode, declaredTypes: readonly Sync.Type[]): void => {
       const takesData = declaredTypes.some((declaredType) => this.facts.callSignaturesOf(this.withoutNullish(declaredType)).some((signature) =>
@@ -27422,24 +27422,24 @@ export class ModuleAnalysis {
    * Schema data handed to code outside the project (a declaration without code: a package's, the language's, a
    * `declare`) at a position typed so that it can read any field: `any`, `unknown`, `object`, `{}`, an index signature,
    * a list of those (`<BarChart data={todos}>` with `data?: any[]`). No type says which fields it reads, so none is
-   * selected for it: NOGQL1352, with the fields handed as a plain object. Quiet where the library only compares or
+   * selected for it: TACTIQL1352, with the fields handed as a plain object. Quiet where the library only compares or
    * keeps the reference, or prints it (`QUIET_ANY_CALLEES`, React's and Preact's hooks: their dependency lists), and
-   * where another code says it (NOGQL1351's serializers and key listers). True when it reported.
+   * where another code says it (TACTIQL1351's serializers and key listers). True when it reported.
    */
   private libraryReadsAnything(input: Input, context: SinkContext, expected: Sync.Type): boolean {
     const k = this.kind;
     const node = context.node;
     if (input.spread || !this.readsAnything(expected, 0)) return false;
     const carried = this.heldData(this.typeAt(input.expression), 0);
-    // A live query's signal handed on is NOGQL1148's (`checkSignalSites`).
+    // A live query's signal handed on is TACTIQL1148's (`checkSignalSites`).
     if (!carried.length || this.isSignalType(this.typeAt(input.expression))) return false;
     const signature = this.signatureOf(node);
     if (this.checker.isUnknownSignature(signature) || !signature.declaration) return false;
     const path = signature.declaration.path;
-    if (path === this.host.generatedPath || /[\\/]@nogql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(path)) return false;
+    if (path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(path)) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration || (declaration as { body?: Ast.Node }).body) return false;
-    // A type guard or assertion (`isComment(value: unknown): value is Comment`) tells what the value is, as NOGQL1096
+    // A type guard or assertion (`isComment(value: unknown): value is Comment`) tells what the value is, as TACTIQL1096
     // takes it (`checkSerialized`); a read it guards is selected on the type it narrows to.
     if ((declaration as { type?: Ast.Node }).type?.kind === k.TypePredicate) return false;
     const call = this.isCallLike(node);
@@ -27452,7 +27452,7 @@ export class ModuleAnalysis {
     const library = /[\\/]lib\.[\w.]+\.d\.ts$/.test(path);
     if (library && qualified !== undefined && (QUIET_ANY_CALLEES.has(qualified) || (ownerName === 'console') || WHOLE_READERS.has(qualified))) return false;
     // `.call()`, `.apply()`, `.bind()` and `Reflect.apply()` hand the data to the function they run, which is followed
-    // or refused as that function (NOGQL1007, NOGQL1160), not to themselves.
+    // or refused as that function (TACTIQL1007, TACTIQL1160), not to themselves.
     if (library && (qualified === 'Reflect.apply' || qualified === 'Reflect.construct' || (owner && (member === 'call' || member === 'apply' || member === 'bind')))) return false;
     // React's and Preact's hooks keep their dependencies to compare them: imported, or declared without code by name.
     if (call && node.kind === k.CallExpression && (this.libraryHook(node as Ast.CallExpression) || (member !== undefined && !owner && HOOKS_THAT_DO_NOT_THROW.has(member)))) return false;
@@ -27538,7 +27538,7 @@ export class ModuleAnalysis {
   /**
    * For `libraryKeys`: select a path of field names a library reads by key on data of `typenames`. A name that is no
    * field of the type is none of the data's (lodash's `sortBy(todos, 'missing')` reads undefined): left out. A field that
-   * takes arguments cannot be read by key: NOGQL1007.
+   * takes arguments cannot be read by key: TACTIQL1007.
    */
   private selectPath(targets: readonly Target[], typenames: readonly string[], path: readonly string[], site: Ast.Node, callee: string): void {
     let current = targets;
@@ -27644,7 +27644,7 @@ export class ModuleAnalysis {
    * literals, lists and objects of them, functions, a `const` of one in this module that no code adds to, `useMemo` of
    * one, and what a call of code out of sight makes of them (a column helper's `accessor('title')`, `display({ id })`):
    * code out of sight cannot make up schema data (unless it is handed a function). Not another module's `const`: what its functions read is not followed
-   * from here, and `registryHandedOut` says so (NOGQL1055).
+   * from here, and `registryHandedOut` says so (TACTIQL1055).
    */
   private madeColumns(expression: Ast.Node, depth: number): boolean {
     const k = this.kind;
@@ -27804,7 +27804,7 @@ export class ModuleAnalysis {
     if (!targets.length) return false;
     const typenames = this.facts.direct(this.typeAt(input.expression));
     const names = new Set<string>();
-    // A key that can name many fields (NOGQL1343): said at the call, beside what is selected, which does not change.
+    // A key that can name many fields (TACTIQL1343): said at the call, beside what is selected, which does not change.
     let wide: { key: Ast.Node; fields: readonly string[] } | undefined;
     for (const access of accesses) {
       if (!access) {
@@ -27872,7 +27872,7 @@ export class ModuleAnalysis {
   private sink(expression: Ast.Node, expected: Sync.Type, unseen: string | undefined): void {
     // The list `insert.into` names is rewritten to where the runtime finds it: not handed on.
     if (this.notReads.has(keyOf(this.skipOuter(expression)))) return;
-    // `mockLive(feed, pages)` of @nogql/runtime/testing reads nothing of the live query or live feed it sets.
+    // `mockLive(feed, pages)` of @tactiql/runtime/testing reads nothing of the live query or live feed it sets.
     const call = expression.parent;
     if (call?.kind === this.kind.CallExpression && same((call as Ast.CallExpression).arguments[0], expression) && this.isMock(call as Ast.CallExpression, 'mockLive')) return;
     if (this.isLoose(expected)) {
@@ -27939,8 +27939,8 @@ export class ModuleAnalysis {
       // An error already says this data is lost there (a cast of what comes back).
       const start = (call ?? expression).getStart(this.sourceFile);
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start <= start && diagnostic.end >= (call ?? expression).end)) continue;
-      // Or one about the value itself (a page's query root handed on, NOGQL1062), or about a value holding it, handed whole
-      // to a function that reads every field (`Response.json({ todo })`, NOGQL1351).
+      // Or one about the value itself (a page's query root handed on, TACTIQL1062), or about a value holding it, handed whole
+      // to a function that reads every field (`Response.json({ todo })`, TACTIQL1351).
       const own = expression.getStart(this.sourceFile);
       if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
         ((diagnostic.start >= own && diagnostic.end <= expression.end) || (diagnostic.code === codes.wholeRead && diagnostic.start <= own && diagnostic.end >= expression.end)))) continue;
@@ -28462,7 +28462,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * Schema data given the type `any` (NOGQL1160): an annotation on the `const` it is
+   * Schema data given the type `any` (TACTIQL1160): an annotation on the `const` it is
    * declared with, a cast, or a parameter of a callback that gets it. Reads of an `any` are
    * not reads of the schema type, so nothing after it is followed and only key fields are
    * fetched. A cast on the way to another type (`x as any as Todo`) is not one.
@@ -28542,8 +28542,8 @@ export class ModuleAnalysis {
    * A call of a callee typed any (an import that does not resolve, a name its module does not export, a module declared
    * without types, a value typed any) handed schema data, as an argument or as what a function it is given returns, where
    * what it returns is used, or where it is given a function literal with a parameter typed any it may call with the data
-   * (NOGQL1160): typed any, that data cannot be followed back to the query, and the fields read from it are not fetched.
-   * (Otherwise what the callee may read of the data is NOGQL1096's.)
+   * (TACTIQL1160): typed any, that data cannot be followed back to the query, and the fields read from it are not fetched.
+   * (Otherwise what the callee may read of the data is TACTIQL1096's.)
    */
   private checkUntypedCalls(calls: readonly CallLike[], tags: readonly Ast.TaggedTemplateExpression[] = []): void {
     const k = this.kind;
@@ -28626,7 +28626,7 @@ export class ModuleAnalysis {
 
   /**
    * A parameter of a function of the project, with a body, typed `any` where schema data
-   * is passed to it (NOGQL1160): reported at the annotation in this module, else at what is passed.
+   * is passed to it (TACTIQL1160): reported at the annotation in this module, else at what is passed.
    */
   private anyParameter(context: SinkContext, index: number, expression: Ast.Node): boolean {
     const k = this.kind;
@@ -28932,7 +28932,7 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1175: a component's `startQuery()` that nothing is read from, nor handed to
+   * TACTIQL1175: a component's `startQuery()` that nothing is read from, nor handed to
    * anything the compiler follows (a component, a hook's callers, a context's readers
    * spread into it), would ask for `{ __typename }`. Not when a read in its function is
    * already an error: that is what lost the reads.
@@ -29001,7 +29001,7 @@ export class ModuleAnalysis {
   /**
    * In a development build, a check of each state the compiler follows (see `heldState`) that
    * holds data of a query its component starts: after the state and the query's data are both
-   * declared, `$nogqlHeld(selected, [todos], "selected", "Selected")` hands the runtime the state
+   * declared, `$tactiqlHeld(selected, [todos], "selected", "Selected")` hands the runtime the state
    * and the names the component declares from the query, so it can say (once per component and
    * state) when the state holds an object of an earlier result than the one shown now.
    */
@@ -29044,7 +29044,7 @@ export class ModuleAnalysis {
   /** The bindings reads look their keys up in, for the `rewrites()` under way (see `keyRewrites`). */
   private lookups: ReadonlyMap<string, string> = new Map();
 
-  /** A read of a key the site may rename: `user[$nogqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]`. */
+  /** A read of a key the site may rename: `user[$tactiqlKeys?.avatar_8958ccf1 ?? "avatar_8958ccf1"]`. */
   private lookupEdit(read: CheckedRead, alias: Edit, binding: string): Edit {
     const k = this.kind;
     const { access, key } = read;
@@ -29062,8 +29062,8 @@ export class ModuleAnalysis {
   /**
    * How a function owning a fragment takes the hidden prop a site passes its response keys
    * in (see `KeyPlan` in link.ts): a destructured props parameter gets one more binding
-   * (`{ user, size, $nogql: $nogqlKeys }`, also before a rest element, which then leaves it
-   * out), a props parameter used only for its properties is read as `props.$nogql`. Anything
+   * (`{ user, size, $tactiql: $tactiqlKeys }`, also before a rest element, which then leaves it
+   * out), a props parameter used only for its properties is read as `props.$tactiql`. Anything
    * else would lose the prop or hand it on to what does not expect it: why, then.
    */
   keyParameter(fragment: FragmentIR): { read: string; edits: Edit[] } | { reason: string; cause: KeyRefusalCause } {
@@ -29246,11 +29246,11 @@ export class ModuleAnalysis {
   }
 
   /**
-   * A name compiled code introduces (`$nogqlVerify`, an artifact, a page parameter),
+   * A name compiled code introduces (`$tactiqlVerify`, an artifact, a page parameter),
    * unique in this module: the name itself, or with a `$1`, `$2` suffix when the source
    * uses it (as a parameter, a declaration, anywhere), so it is never shadowed and never
-   * declared twice. Names are compared as they are decoded: `$nogql\u0056erify` is
-   * `$nogqlVerify`. Escapes are decoded everywhere, strings and comments included, which
+   * declared twice. Names are compared as they are decoded: `$tactiql\u0056erify` is
+   * `$tactiqlVerify`. Escapes are decoded everywhere, strings and comments included, which
    * at worst picks a suffix that was not needed.
    */
   binding(base: string): string {
@@ -29298,13 +29298,13 @@ export class ModuleAnalysis {
 
   /**
    * The development check of a read whose arguments hoist values: `q.todos({ limit: p.n })`
-   * compiles to `q[$nogqlVerify(q, "todos_ab12cd34", roots, paths, { limit: p.n })]`
+   * compiles to `q[$tactiqlVerify(q, "todos_ab12cd34", roots, paths, { limit: p.n })]`
    * instead of `q.todos_ab12cd34`. The argument object is evaluated where the source
    * evaluates it, after the receiver and only when an optional chain gets that far, and
    * the runtime compares its values with the variables the operation was started with,
    * on the receiver itself: the check belongs to this read and no other. A receiver that
-   * is not a plain name is evaluated once, into `$nogqlReceiver`:
-   * `($nogqlReceiver = q.todo({ id }))[$nogqlVerify($nogqlReceiver, ...)]`. Parentheses
+   * is not a plain name is evaluated once, into `$tactiqlReceiver`:
+   * `($tactiqlReceiver = q.todo({ id }))[$tactiqlVerify($tactiqlReceiver, ...)]`. Parentheses
    * and type assertions around the callee (`(q.todos as T)(...)`) only go away.
    */
   private verifyEdit(read: CheckedRead, inner: readonly Edit[]): Edit {
@@ -29376,7 +29376,7 @@ export class ModuleAnalysis {
       // `startQuery(holder.todo, options)`: the object and the options are evaluated once, in their order, as written,
       // and handed to a function that reads the keys off the object's binding: `((o, ...rest) => $again(..., { id: o.id }, ..., o, ...rest))(holder.todo, options)`.
       const once = meta.keyed.once;
-      const rest = once && this.binding('$nogql_rest');
+      const rest = once && this.binding('$tactiql_rest');
       return [{
         start: meta.call.getStart(this.sourceFile),
         end: meta.keyed.source.getStart(this.sourceFile),
@@ -29387,7 +29387,7 @@ export class ModuleAnalysis {
     // A page is requested later (loadMore): ambient values (a context, a signal) are read as
     // the component renders, and each page gets what the first one was requested with.
     const captured = meta.pages?.kind === 'pages' ? variables.filter((variable) => variable.ambient) : [];
-    const capturedName = (variable: VariableDef) => this.binding(`$nogql_ambient_${variable.name}`);
+    const capturedName = (variable: VariableDef) => this.binding(`$tactiql_ambient_${variable.name}`);
     const object = variables.length
       ? `{ ${variables.map((variable) => `${variable.name}: ${captured.includes(variable) ? capturedName(variable) : variable.expr}`).join(', ')} }`
       : undefined;
@@ -29395,7 +29395,7 @@ export class ModuleAnalysis {
     if (!next) return [{ start: operation.argsStart, end: operation.end, text: `(${binding}${object ? `, ${object}` : ''})` }];
     let text = object ?? 'undefined';
     if (meta.pages) {
-      // The page parameter is `$nogql_param` here (or a fresh name, see `binding`), and the names it binds are renamed
+      // The page parameter is `$tactiql_param` here (or a fresh name, see `binding`), and the names it binds are renamed
       // (see `pageParamText`), so the values the component captures keep their names.
       const param = meta.pages.param;
       const entries = object ?? '{}';
@@ -29487,8 +29487,8 @@ export class ModuleAnalysis {
     const known = this.ambientImported.get(key);
     // `this.binding` reserves a name per base: two bindings named alike get their own.
     if (known) return known.name;
-    let base = `$nogql_${graphqlName(binding.local)}`;
-    for (let suffix = 2; this.bindings.has(base); suffix++) base = `$nogql_${graphqlName(binding.local)}_${suffix}`;
+    let base = `$tactiql_${graphqlName(binding.local)}`;
+    for (let suffix = 2; this.bindings.has(base); suffix++) base = `$tactiql_${graphqlName(binding.local)}_${suffix}`;
     const name = this.binding(base);
     const from = binding.module ?? this.relativeSpecifier(binding.file!);
     this.ambientImported.set(key, { name, from, specifier: `${binding.export} as ${name}` });
@@ -29519,10 +29519,10 @@ export class ModuleAnalysis {
   }
 
   /**
-   * NOGQL1353: the entries this module imports (`startQuery`, `startPages`, ...) are the
+   * TACTIQL1353: the entries this module imports (`startQuery`, `startPages`, ...) are the
    * generated module's only if their import resolves to it, and they are typed only if its
-   * own type imports from `@nogql/runtime` resolve (the checker's TS2307 in the generated
-   * module, which `nogql check` does not show). Otherwise a call of one compiles no
+   * own type imports from `@tactiql/runtime` resolve (the checker's TS2307 in the generated
+   * module, which `tactiql check` does not show). Otherwise a call of one compiles no
    * query, or what it returns is typed any and the reads of it are not followed: either way
    * fields the code reads would be missing at run time, with nothing said.
    */
@@ -29543,8 +29543,8 @@ export class ModuleAnalysis {
       if (!module) {
         const generated = this.relativeSpecifier(this.host.generatedFile);
         this.report('error', codes.unresolvedRuntime, specifier,
-          `"${specifier.text}" does not resolve, so the compiler cannot tell that ${entry}() is the one nogql generates, and compiles no ` +
-          `query from this module. Import it from the generated schema module, "${generated}" from here (run nogql codegen if it is not ` +
+          `"${specifier.text}" does not resolve, so the compiler cannot tell that ${entry}() is the one tactiql generates, and compiles no ` +
+          `query from this module. Import it from the generated schema module, "${generated}" from here (run tactiql codegen if it is not ` +
           `written yet), or map "${specifier.text}" to it in tsconfig.json's paths.`, { recipe: 'import-generated' });
         continue;
       }
@@ -29554,8 +29554,8 @@ export class ModuleAnalysis {
       this.report('error', codes.unresolvedRuntime, specifier,
         `${entry}() comes from "${specifier.text}", the generated schema module, which imports its types from "${runtime}", and that ` +
         `does not resolve from there: what ${entry}() returns is then typed any, so the compiler cannot follow what this module reads ` +
-        'of it, and those fields would be missing from its queries at run time. Install @nogql/runtime where the generated module can ' +
-        `resolve it (the version of nogql), or map "${runtime}" to it in tsconfig.json's paths.`, { recipe: 'install-runtime' });
+        'of it, and those fields would be missing from its queries at run time. Install @tactiql/runtime where the generated module can ' +
+        `resolve it (the version of tactiql), or map "${runtime}" to it in tsconfig.json's paths.`, { recipe: 'install-runtime' });
     }
   }
 
@@ -29657,7 +29657,7 @@ export class ModuleAnalysis {
     for (const statement of this.sourceFile.statements) if (!same(statement, declaration)) visit(statement);
     this.prefetchSymbols(uses);
     const edits: Edit[] = [];
-    const connect = core && this.binding('$nogqlConnect');
+    const connect = core && this.binding('$tactiqlConnect');
     let connected = false;
     for (const use of uses) {
       const own = this.symbolAt(use);
@@ -30048,7 +30048,7 @@ export class ModuleAnalysis {
     const nullable = getNullableType(type) as GraphQLInputType;
     const depth = seen.length;
     if (isListType(nullable)) {
-      const item = `$nogql_item${depth}`;
+      const item = `$tactiql_item${depth}`;
       const inner = this.inputCopy(item, nullable.ofType as GraphQLInputType, seen);
       const atomic = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
       return inner === item ? `(Array.isArray(${atomic}) ? [...${atomic}] : ${atomic})`
@@ -30057,21 +30057,21 @@ export class ModuleAnalysis {
     if (!isInputObjectType(nullable)) return expression;
     // A type that holds itself (`input Filter { and: [Filter!] }`): copied by a function that calls itself, as deep as
     // the value goes. An object met again inside itself (which JSON cannot send) is kept as it is.
-    const copier = (name: string) => `$nogql_copy_${name}`;
-    if (seen.includes(nullable.name)) return `${copier(nullable.name)}(${expression}, $nogql_in_${nullable.name})`;
+    const copier = (name: string) => `$tactiql_copy_${name}`;
+    if (seen.includes(nullable.name)) return `${copier(nullable.name)}(${expression}, $tactiql_in_${nullable.name})`;
     const atomic = /^[\w$.]+$/.test(expression) ? expression : `(${expression})`;
     if (!this.inputRecurs(nullable)) {
       const fields = Object.values(nullable.getFields()).map((field) =>
         `${field.name}: ${this.inputCopy(`${atomic}.${field.name}`, field.type, [...seen, nullable.name])}`);
       return `(${atomic} == null ? ${atomic} : { ${fields.join(', ')} })`;
     }
-    const value = `$nogql_value${depth}`;
-    const within = `$nogql_in_${nullable.name}`;
+    const value = `$tactiql_value${depth}`;
+    const within = `$tactiql_in_${nullable.name}`;
     const fields = Object.values(nullable.getFields()).map((field) =>
       `${field.name}: ${this.inputCopy(`${value}.${field.name}`, field.type, [...seen, nullable.name])}`);
     // `within`: the objects the copy is inside of, the outermost first; each call of the function names its own.
-    return `(function ${copier(nullable.name)}(${value}, $nogql_outer) { if (${value} == null || $nogql_outer.includes(${value})) return ${value}; ` +
-      `const ${within} = [...$nogql_outer, ${value}]; return { ${fields.join(', ')} }; })(${expression}, [])`;
+    return `(function ${copier(nullable.name)}(${value}, $tactiql_outer) { if (${value} == null || $tactiql_outer.includes(${value})) return ${value}; ` +
+      `const ${within} = [...$tactiql_outer, ${value}]; return { ${fields.join(', ')} }; })(${expression}, [])`;
   }
 
   /** Whether an input object type holds itself, through its fields and lists (`input Filter { and: [Filter!] }`). */
@@ -30166,10 +30166,10 @@ export class ModuleAnalysis {
     const first = callback.parameters[0];
     if (!captured.length || !first) return [];
     const object = `{ ${captured.map(({ name }) => name).join(', ')} }`;
-    // `this.limit` reads the copy: `$nogqlThis.limit`.
+    // `this.limit` reads the copy: `$tactiqlThis.limit`.
     const copied = this.thisReads.get(keyOf(callback));
     const renamed: Edit[] = (copied?.nodes ?? []).map((node) => ({ start: node.getStart(this.sourceFile), end: node.end, text: copied!.name }));
-    // A private name of the copy is a key of it: `this.#offset` reads `$nogqlThis["#offset"]`, `#offset in this` is `"#offset" in $nogqlThis`.
+    // A private name of the copy is a key of it: `this.#offset` reads `$tactiqlThis["#offset"]`, `#offset in this` is `"#offset" in $tactiqlThis`.
     const k = this.kind;
     for (const node of copied?.nodes ?? []) {
       let at = node;
@@ -30193,7 +30193,7 @@ export class ModuleAnalysis {
   }
 
   // ---------------------------------------------------------------------------
-  // Provenance, for `nogql why`
+  // Provenance, for `tactiql why`
   // ---------------------------------------------------------------------------
 
   private provenanceOf(read: Ast.Node): ReadProvenance {
@@ -30253,7 +30253,7 @@ export class ModuleAnalysis {
   /**
    * The state of a `useState` that a read at this span is made through, when the compiler
    * follows it (`selected.author.name`, an update's `previous.id`; see `heldState`): its name
-   * and where it is declared. For `nogql why` and the snapshot's `#@` lines.
+   * and where it is declared. For `tactiql why` and the snapshot's `#@` lines.
    */
   stateOf(start: number, end: number): { name: string; start: number } | undefined {
     const k = this.kind;

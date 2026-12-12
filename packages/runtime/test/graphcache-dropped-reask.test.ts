@@ -1,5 +1,5 @@
 /**
- * Upstream reproduction, urql only (no NoGQL): @urql/core 6.0.4 with
+ * Upstream reproduction, urql only (no TactiQL): @urql/core 6.0.4 with
  * @urql/exchange-graphcache 9.0.3. Lift it as is into an issue.
  *
  * K reads `viewer { id name }` and is answered (user 1). Q reads `viewer { id }` and its
@@ -9,7 +9,7 @@
  * handed K's last result out again as `stale: true` when that ask passed, so K's reader
  * waits for good: no request is sent, and nothing else comes.
  *
- * This test pins that behaviour: when it fails, upstream changed it (NoGQL asks K itself
+ * This test pins that behaviour: when it fails, upstream changed it (TactiQL asks K itself
  * meanwhile, see reasons.ts `dropped`).
  */
 import { Client, fetchExchange, gql, type OperationResult } from '@urql/core';

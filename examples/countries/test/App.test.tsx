@@ -1,12 +1,12 @@
 /**
  * The screen on the fixture client, no network: the fixture began as what
- * `nogql print --fixture App` prints and was trimmed by hand (two continents, three
+ * `tactiql print --fixture App` prints and was trimmed by hand (two continents, three
  * countries, `countries` a function of its filter as the API's is). requestLog(client) says
  * what choosing a continent and typing a search send, and why; with no country picked, the
  * details pane sends nothing.
  */
-import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { lineOf, requestLog } from '@tactiql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';

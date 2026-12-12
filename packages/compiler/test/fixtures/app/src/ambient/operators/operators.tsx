@@ -3,7 +3,7 @@ import { startQuery, type User } from '../../graphql';
 export const CFG = { size: 32, big: 64 };
 const KEY = 'size' as const;
 
-// Over a prop and a module-level value (NOGQL1005 names both; props alone are fine, see computed/).
+// Over a prop and a module-level value (TACTIQL1005 names both; props alone are fine, see computed/).
 function Added({ user, n }: { user: User; n: number }) {
   return <i>{user.avatar({ size: n + CFG.size })}</i>;
 }

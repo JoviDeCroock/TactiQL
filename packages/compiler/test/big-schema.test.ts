@@ -43,8 +43,8 @@ export function timelineActors(number: number) {
 let root: string;
 let config: ResolvedConfig;
 beforeAll(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-big-schema-')));
-  // Where a start keeps its record of what it generated (node_modules/.cache/nogql).
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-big-schema-')));
+  // Where a start keeps its record of what it generated (node_modules/.cache/tactiql).
   mkdirSync(join(root, 'node_modules'));
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'schema.graphql'), schema.sdl);
@@ -82,7 +82,7 @@ describe('a schema of GitHub’s size', () => {
     expect([again.schemaBuilds, again.generations]).toEqual([1, 0]);
     again.result.close();
 
-    // A module edited by hand is generated again at the next start, and `nogql codegen --check` always compares in full.
+    // A module edited by hand is generated again at the next start, and `tactiql codegen --check` always compares in full.
     const written = readFileSync(config.output, 'utf8');
     appendFileSync(config.output, '\nexport const edited = 1;\n');
     expect(staleGeneratedFiles(config)).toEqual([config.output]);
@@ -92,7 +92,7 @@ describe('a schema of GitHub’s size', () => {
     edited.result.close();
 
     // Another schema is another module. Writing its record drops the record of a module that is gone.
-    const records = join(root, 'node_modules', '.cache', 'nogql');
+    const records = join(root, 'node_modules', '.cache', 'tactiql');
     writeFileSync(join(records, 'gone.json'), JSON.stringify({ inputs: 'x', files: { [join(root, 'gone', 'graphql.ts')]: 'x' } }));
     appendFileSync(join(root, 'schema.graphql'), '\ntype Extra {\n  name: String\n}\n');
     const changed = await counted(() => Compiler.create(config));
@@ -110,9 +110,9 @@ describe('a schema of GitHub’s size', () => {
       const code = compiler.transform(join(root, 'src', 'shapes.ts'))!.code ?? '';
       const declared = declarationsIn(code);
       // The artifact: its declaration, compact or not; the document: in its first object.
-      const artifacts = Object.fromEntries([...declared].filter(([name]) => name.startsWith('$nogql_')).map(([name, text]) => {
+      const artifacts = Object.fromEntries([...declared].filter(([name]) => name.startsWith('$tactiql_')).map(([name, text]) => {
         const object = text.slice(text.indexOf('{'));
-        return [name.slice('$nogql_'.length), { artifact: text.length, document: (JSON.parse(object.slice(0, closing(object) + 1)) as { document: string }).document.length }];
+        return [name.slice('$tactiql_'.length), { artifact: text.length, document: (JSON.parse(object.slice(0, closing(object) + 1)) as { document: string }).document.length }];
       }));
       expect(Object.keys(artifacts).sort()).toEqual([`shapes_act_${schema.mutation}Mutation`, 'shapes_nodeTitleQuery', 'shapes_timelineActorsQuery', 'shapes_timelineQuery'].sort());
       // Bytes today, a ceiling: they may only go down.
@@ -120,7 +120,7 @@ describe('a schema of GitHub’s size', () => {
         const measured = artifacts[name === 'mutation' ? `shapes_act_${schema.mutation}Mutation` : `shapes_${name}Query`]!;
         return (['artifact', 'document'] as const).filter((part) => measured[part] > budget[part]).map((part) => `${name} ${part}: ${measured[part]} B, budget ${budget[part]} B`);
       });
-      const lists = declared.get('$nogqlTypes')?.length ?? 0;
+      const lists = declared.get('$tactiqlTypes')?.length ?? 0;
       if (lists > LISTS_BUDGET) over.push(`lists: ${lists} B, budget ${LISTS_BUDGET} B`);
       expect(over).toEqual([]);
     } finally {
@@ -147,7 +147,7 @@ function closing(text: string): number {
 
 /** Each declaration compiled code adds (artifacts, compact or not, and the module's lists of types), by name, as its text. */
 function declarationsIn(code: string): Map<string, string> {
-  return new Map([...code.matchAll(/const (\$nogql\w*) = /g)].map((match) => {
+  return new Map([...code.matchAll(/const (\$tactiql\w*) = /g)].map((match) => {
     const start = match.index + match[0].length;
     const value = code.slice(start);
     // A compact artifact is a call: its value ends where the call's parentheses close.
@@ -159,7 +159,7 @@ function declarationsIn(code: string): Map<string, string> {
 /**
  * Bytes as compiled today, as ceilings. The Node position read by `__typename` selects
  * `__typename id` once for every Node type (its document wrote them again for each of the 300
- * types: 19,618 B, 154 B now; the artifact 21,127 B, 443 B). The union selects
+ * types: 19,618 B, 154 B now; the artifact 21,127 B, 449 B). The union selects
  * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
  * artifacts are compact: each entry once for the types that share it, the names of the types in
  * the module's lists, and in `nullable` each shape of an interface's members once for the members
@@ -169,11 +169,11 @@ function declarationsIn(code: string): Map<string, string> {
  * `actor { login }` included.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> = {
-  nodeTitle: { artifact: 443, document: 154 },
-  timeline: { artifact: 756, document: 299 },
-  timelineActors: { artifact: 11549, document: 9582 },
+  nodeTitle: { artifact: 449, document: 154 },
+  timeline: { artifact: 762, document: 299 },
+  timelineActors: { artifact: 11555, document: 9582 },
   mutation: { artifact: 1602, document: 1019 },
 };
 
-/** The module's lists of types (`$nogqlTypes`), which its compact artifacts point at. */
-const LISTS_BUDGET = 8445;
+/** The module's lists of types (`$tactiqlTypes`), which its compact artifacts point at. */
+const LISTS_BUDGET = 8447;

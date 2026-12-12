@@ -1,6 +1,6 @@
 import { startMutation, startQuery } from './graphql';
 
-// The screen that moved to NoGQL: no document, no result type, no loading or error branch
+// The screen that moved to TactiQL: no document, no result type, no loading or error branch
 // (QueryRoot has them). The compiler writes the query from what it reads.
 export function BookDetails({ id }: { id: string }) {
   const query = startQuery();

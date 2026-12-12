@@ -1,4 +1,4 @@
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { slowOpenTodos } from '../../../queries';
 import { OpenList } from './OpenList';

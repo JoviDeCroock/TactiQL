@@ -20,16 +20,16 @@ describe('the development guard', () => {
     const data = guardData(response(), artifact) as any;
     expect(data.todos[0].text).toBe('Write');
     expect(() => data.todos[0].done).toThrow(
-      'nogql: "done" was read from the data of TodoListQuery at todos.0, but the response has no "done"',
+      'tactiql: "done" was read from the data of TodoListQuery at todos.0, but the response has no "done"',
     );
     expect(() => data.todos[0].author.avatar).toThrow('at todos.0.author');
-    expect(() => data.todos[0].done).toThrow('nogql why <file>:<line>:<column>');
+    expect(() => data.todos[0].done).toThrow('tactiql why <file>:<line>:<column>');
     // The other cause: code compiled before the read was written, kept by a cache.
     expect(() => data.todos[0].done).toThrow(
       'Or the running code was compiled before this read was written (a stale build or test cache): restart the dev server, ' +
         'or clear the test cache (vitest --clearCache)',
     );
-    // Under a test runner, most likely a test's read: what NOGQL1320 says at compile time.
+    // Under a test runner, most likely a test's read: what TACTIQL1320 says at compile time.
     expect(() => data.todos[0].done).toThrow(
       'If this read is in a test: a test cannot add to what the app fetches (its modules are the config\'s "tests"). ' +
         "Read it in the app where TodoListQuery's data is shown, or start a query in the test, whose document is the test's own.",
@@ -146,7 +146,7 @@ describe('the development check of hoisted arguments', () => {
   it('compares input objects and lists by their entries, leaving out undefined ones', () => {
     expect(read({ filter: { done: true, ids: ['1', '2'], text: undefined } })).toHaveLength(1);
     expect(() => read({ filter: { done: true, ids: ['1'] } })).toThrow(
-      'nogql: "todos" is read from the data of FilteredQuery with filter = {"done":true,"ids":["1"]}, but FilteredQuery was started with $filter = {"done":true,"ids":["1","2"]} for it',
+      'tactiql: "todos" is read from the data of FilteredQuery with filter = {"done":true,"ids":["1"]}, but FilteredQuery was started with $filter = {"done":true,"ids":["1","2"]} for it',
     );
     expect(() => read({ filter: null })).toThrow(/with filter = null, but/);
   });

@@ -2,12 +2,12 @@
  * Values written whole in an optimistic value (GitHub's reactions): a list of objects without
  * key fields under an object with them (`reactionGroups`), and a field with arguments
  * (`reactors(first: 0)`). Checked against what the project's queries read there, per type the
- * holder can be (NOGQL1370): a missing field, one value for a field read with several sets of
+ * holder can be (TACTIQL1370): a missing field, one value for a field read with several sets of
  * arguments (the message names each read). Query data that does not select a field is the
  * 'data' recipe's, in recipes.test.ts. An object read with arguments (a connection) is patched
  * per set of them instead: what it does not write stays. With
- * `refetch: false`, a read with a variable argument keeps the written value (NOGQL1371). A
- * component serving two types writes `__typename: subject.__typename`; a `string` is NOGQL1072.
+ * `refetch: false`, a read with a variable argument keeps the written value (TACTIQL1371). A
+ * component serving two types writes `__typename: subject.__typename`; a `string` is TACTIQL1072.
  * Each case sets the project's files (one compiler per backend, checked again incrementally): a
  * read anywhere in it changes what a value needs.
  */
@@ -85,14 +85,14 @@ afterAll(() => {
  * each case sets: `check` writes the files a case has, removes the others, and checks again incrementally.
  */
 async function open(backend: BackendName) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-optimistic-reactions-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-optimistic-reactions-')));
   roots.push(root);
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
       target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      paths: { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')] },
+      paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
     },
     include: ['src'],
   }));
@@ -147,7 +147,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('values written whole in an o
   it('names a field a query reads that an object of the value lacks, and the component that reads it', async () => {
     const groups = "groups.map((g) => ({ content: g.content, reactors: { totalCount: 1 } }))";
     const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups }) });
-    const found = diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1370');
+    const found = diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1370');
     expect(found.map((diagnostic) => diagnostic.recipe)).toContain('fill');
     expect(show(found).join('\n')).toMatch(/viewerHasReacted/);
     expect(show(found).join('\n')).toMatch(/Bar/);
@@ -185,7 +185,7 @@ export function Page({ id }: { id: string }) {
 
   it('asks for a function of the arguments once the project reads the field with two sets, naming each read', async () => {
     const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups: complete, also: "' / ' + g.reactors({ first: 10 }).totalCount" }) });
-    const found = diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1370' && diagnostic.recipe === 'function');
+    const found = diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1370' && diagnostic.recipe === 'function');
     expect(found.length, show(diagnostics).join('\n')).toBe(1);
     expect(found[0]!.message).toMatch(/2 sets of arguments: \(first: 0\) in .*; \(first: 10\) in /);
     expect(found[0]!.related?.map((related) => related.message)).toEqual(['reactors(first: 0) is read here', 'reactors(first: 10) is read here']);
@@ -200,12 +200,12 @@ export function Page({ id }: { id: string }) {
     const same = "groups.map((g) => ({ content: g.content, viewerHasReacted: true, reactors: () => ({ totalCount: 1 }) }))";
     const also = "' / ' + g.reactors({ first: size }).totalCount";
     const kept = await check(backend, { 'Bar.tsx': bar({ groups: same, also, options: ', refetch: false' }) });
-    expect(kept.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity}`)).toEqual(['NOGQL1371 warning']);
+    expect(kept.diagnostics.map((diagnostic) => `${diagnostic.code} ${diagnostic.severity}`)).toEqual(['TACTIQL1371 warning']);
     expect(kept.diagnostics[0]!.message).toMatch(/reads reactors\(first: size\)/);
     expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also }) })).diagnostics)).toEqual([]);
   });
 
-  it('patches a connection read with arguments once per set where a query reads its nodes, and refuses its nodes written (NOGQL1074)', async () => {
+  it('patches a connection read with arguments once per set where a query reads its nodes, and refuses its nodes written (TACTIQL1074)', async () => {
     const timeline = (written: string) => `import { startMutation, type Issue } from './graphql';
 export function Timeline({ issue }: { issue: Issue }) {
   const mutation = startMutation();
@@ -229,13 +229,13 @@ export function Page({ id }: { id: string }) {
     expect(mutation).toMatch(/timeline_[0-9a-f]{8}: timeline\(first: 5\) \{\s+__typename\s+totalCount\s+\}/);
     expect(mutation).not.toMatch(/nodes/);
     const { diagnostics } = await check(backend, { 'Page.tsx': both, 'Timeline.tsx': timeline('{ totalCount: 0, nodes: [] }') });
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`), show(diagnostics).join('\n')).toEqual(['NOGQL1074[field]']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`), show(diagnostics).join('\n')).toEqual(['TACTIQL1074[field]']);
     expect(diagnostics[0]!.message).toMatch(/"nodes" of TimelineConnection .* returns IssueComment, which has key fields/);
   });
 
   it('takes subject.__typename, and reports a __typename typed string', async () => {
     const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups: complete, typename: 'String(subject.__typename)' }) });
-    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`)).toEqual(['NOGQL1072[literal]']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`)).toEqual(['TACTIQL1072[literal]']);
     expect(diagnostics[0]!.message).toMatch(/subject\.__typename/);
   });
 });

@@ -1,6 +1,6 @@
 /**
- * What `nogql print <mutation>` says is asked again after a mutation call (`mutationAsks`, as
- * `nogql print --json` gives it) against what the request log says was asked, for the calls of
+ * What `tactiql print <mutation>` says is asked again after a mutation call (`mutationAsks`, as
+ * `tactiql print --json` gives it) against what the request log says was asked, for the calls of
  * the optimistic and list scenarios: an optimistic value, an insert into a list and into a
  * feed, a remove from a list and from a feed, the rule alone, a list result, a result that
  * moves a link, `refetch: false` and `refetch: ['Todo']`, an insert with `refetch: false` (into a
@@ -77,7 +77,7 @@ async function compile(backend: Backend, out?: string, graphcache = false) {
       for (const file of ['graphql.ts', ...files]) {
         const path = join(root, 'src', file);
         const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-        const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+        const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
         writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
       }
     }
@@ -92,7 +92,7 @@ async function compile(backend: Backend, out?: string, graphcache = false) {
 const queriesOf = (linked: readonly LinkedOperation[]) => linked.filter((operation) => operation.kind === 'query');
 
 /**
- * Print's verdict per query (`asks` of `nogql print --json`), by the project's rule (`rule`). With
+ * Print's verdict per query (`asks` of `tactiql print --json`), by the project's rule (`rule`). With
  * Graphcache, beside its rule and the call's own asks (its `refetch`, `remove`, `insert`),
  * Graphcache's own: it asks every query that can hold a type again itself when the result has an
  * object of it the cache has not seen (9.0.3: `addTodo`'s new todo, `assign`'s new author),
@@ -154,10 +154,10 @@ async function app(compiled: Awaited<ReturnType<typeof compile>>, out: string) {
   let made = 0;
   async function liveFor(client: unknown) {
     const name = `live-${++made}.ts`;
-    (globalThis as { nogqlClient?: unknown }).nogqlClient = client;
+    (globalThis as { tactiqlClient?: unknown }).tactiqlClient = client;
     const code = readFileSync(join(out, 'live.ts'), 'utf8');
     expect(code).toContain("import { client } from './client';");
-    writeFileSync(join(out, name), code.replace("import { client } from './client';", 'const client = (globalThis as { nogqlClient?: never }).nogqlClient!;'));
+    writeFileSync(join(out, name), code.replace("import { client } from './client';", 'const client = (globalThis as { tactiqlClient?: never }).tactiqlClient!;'));
     const module = await load<{ current: { dispose(): void }; shown: () => string }>(name);
     return { dispose: () => module.current.dispose(), text: module.shown };
   }
@@ -170,15 +170,15 @@ const onGraphcache = await compile('tsrs', join(scratch, 'app-graphcache'), true
 const apps = { document: await app(tsrs, join(scratch, 'app')), Graphcache: await app(onGraphcache, join(scratch, 'app-graphcache')) };
 const operations = tsrs.operations;
 
-/** With `NOGQL_PRINT_TABLE=<file>`, the tables and the compile times go to that file. */
+/** With `TACTIQL_PRINT_TABLE=<file>`, the tables and the compile times go to that file. */
 const report = (text: string) => {
-  const file = process.env.NOGQL_PRINT_TABLE;
+  const file = process.env.TACTIQL_PRINT_TABLE;
   if (file) appendFileSync(file, `${text}\n\n`);
 };
 
 const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
-describe('nogql print <mutation> against the request log: optimistic values, inserts, removes, feeds, api.live', () => {
+describe('tactiql print <mutation> against the request log: optimistic values, inserts, removes, feeds, api.live', () => {
   it('compiles the fixture against the schema of the server it runs on, the same by either backend', () => {
     expect(tsrs.diagnostics).toEqual([]);
     expect(typescript.diagnostics).toEqual([]);

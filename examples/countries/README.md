@@ -1,6 +1,6 @@
 # Countries
 
-The smallest nogql example, against the public
+The smallest tactiql example, against the public
 [Countries API](https://countries.trevorblades.com/graphql) (no key): pick a continent, search
 its countries by name, click one for its details. One screen, one hook, one test of each kind.
 
@@ -16,7 +16,7 @@ its countries by name, click one for its details. One screen, one hook, one test
 
 That is the query the compiler wrote from those three files:
 
-<!-- $ nogql print src/useCountries.ts -->
+<!-- $ tactiql print src/useCountries.ts -->
 ```graphql
 # useCountriesQuery (query) in src/useCountries.ts
 # id: f045ae5dbad5908a2d2f157d73c0b0af78dc66b7738d371306cc83893f5cec7e
@@ -40,12 +40,12 @@ fragment CountryRow_country on Country {
   emoji
   name
 }
-# why each field: nogql print useCountriesQuery --json --fields
+# why each field: tactiql print useCountriesQuery --json --fields
 ```
 
-`code` is read in a click handler, two components away from the hook; `nogql why` follows it:
+`code` is read in a click handler, two components away from the hook; `tactiql why` follows it:
 
-<!-- $ nogql why src/CountryRow.tsx:7 -->
+<!-- $ tactiql why src/CountryRow.tsx:7 -->
 ```text
 src/CountryRow.tsx:7:47: country.code
   selects Country.code in fragment CountryRow_country (src/CountryRow.tsx) at code
@@ -55,20 +55,20 @@ src/CountryRow.tsx:7:47: country.code
 Then [`src/CountryDetails.tsx`](src/CountryDetails.tsx): a second query by `code`, so the list
 does not fetch details for every row. The pane is on screen before a row is clicked, and its
 query is [not sent](src/CountryDetails.tsx#L9-L11) until then: its only root field is under
-`code ? ... : null` (`# not sent when !code` in `nogql print`), so nothing suspends and it says
+`code ? ... : null` (`# not sent when !code` in `tactiql print`), so nothing suspends and it says
 "Pick a country."; picking one is the query's first load ([`test/App.test.tsx`](test/App.test.tsx)).
 
 ## Run it, and its tests
 
 ```sh
 pnpm install
-pnpm --filter nogql-example-countries dev        # http://localhost:5173
-pnpm --filter nogql-example-countries check      # nogql check
-pnpm --filter nogql-example-countries test       # the screen on the fixture client
+pnpm --filter tactiql-example-countries dev        # http://localhost:5173
+pnpm --filter tactiql-example-countries check      # tactiql check
+pnpm --filter tactiql-example-countries test       # the screen on the fixture client
 ```
 
 - [`test/App.test.tsx`](test/App.test.tsx): the screen on `mockClient()`, no network. The
-  fixture began as `nogql print --fixture App` and was trimmed by hand; `requestLog(client)`
+  fixture began as `tactiql print --fixture App` and was trimmed by hand; `requestLog(client)`
   says that choosing a continent asks for the list again, naming `continent` as what changed.
 - [`test/e2e.test.ts`](test/e2e.test.ts): the app built by the Vite plugin, in happy-dom,
   against responses recorded from the live API ([`test/recordings.json`](test/recordings.json);

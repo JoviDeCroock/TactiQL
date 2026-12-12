@@ -1,20 +1,20 @@
 {
-  "name": "nogql-example-next",
+  "name": "tactiql-example-next",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "codegen": "nogql codegen",
-    "check": "nogql check",
+    "codegen": "tactiql codegen",
+    "check": "tactiql check",
     "typecheck": "tsc --noEmit",
     "test:e2e": "vitest run --config vitest.config.ts",
     "test": "vitest run --config vitest.unit.config.ts"
   },
   "dependencies": {
-    "@nogql/next": "workspace:*",
-    "@nogql/runtime": "workspace:*",
+    "@tactiql/next": "workspace:*",
+    "@tactiql/runtime": "workspace:*",
     "@preact/signals-core": "^1.14.5",
     "@urql/core": "^6.0.4",
     "graphql": "^17.1.0",
@@ -24,9 +24,9 @@
     "urql": "^5.0.5"
   },
   "devDependencies": {
-    "@nogql/cli": "workspace:*",
-    "@nogql/compiler": "workspace:*",
-    "@nogql/vite-plugin": "workspace:*",
+    "@tactiql/cli": "workspace:*",
+    "@tactiql/compiler": "workspace:*",
+    "@tactiql/vite-plugin": "workspace:*",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

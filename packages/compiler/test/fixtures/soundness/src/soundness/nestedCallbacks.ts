@@ -1,7 +1,7 @@
 import { startQuery, type Todo } from '../graphql';
 
 // A function of the project handed to code out of sight inside a list or object written in
-// the call: called with data from anywhere (NOGQL1018), unless the callee is generic in it,
+// the call: called with data from anywhere (TACTIQL1018), unless the callee is generic in it,
 // when it reads the items passed alongside.
 declare function schedule(tasks: { run: (todo: Todo) => void }[]): void;
 declare function scheduleEach<T>(items: readonly T[], tasks: { run: (item: T) => unknown }[]): void;

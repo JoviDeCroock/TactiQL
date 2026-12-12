@@ -1,6 +1,6 @@
 /**
  * A `{ previous }` feed on a server that streams (`connect({ stream: true })`), compiled by the
- * nogql compiler: one definition whose rows read a part (`<Later>` in its rows) and one whose
+ * tactiql compiler: one definition whose rows read a part (`<Later>` in its rows) and one whose
  * rows do not. What the first answer of page one holds, and what is sent when an earlier page is
  * asked between page one's first part and the rest; and what the HTML pass of a component that
  * starts such a feed flushes. Runs without a DOM, as a server does.
@@ -25,13 +25,13 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 afterEach(resetHydration);
 
 /** The framework's way to insert HTML: one per request, in a context, as Next.js gives it (`ServerInsertedHTMLContext`). */
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@nogql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
 const config: BrowserClientConfig = { url: '/graphql', serverUrl: 'http://localhost/graphql', preferGetMethod: false };
 
 const feeds = `import { definePages, Later, startPages, type Todo } from './graphql';
@@ -107,7 +107,7 @@ const commentsOf = (node: Page['edges'][number]['node']) => {
 
 describe('a { previous } feed on a server that streams', () => {
   it('what the compiler hands the runtime: the part in the pages operation of the definition whose rows read it, none in the other', () => {
-    const parts = (name: string) => JSON.parse(new RegExp(`const \\$nogql_${name} = (\\{.*?\\});(?:const|\\s*import)`).exec(built.compiled['feeds.tsx']!)?.[1] ?? '{}').parts;
+    const parts = (name: string) => JSON.parse(new RegExp(`const \\$tactiql_${name} = (\\{.*?\\});(?:const|\\s*import)`).exec(built.compiled['feeds.tsx']!)?.[1] ?? '{}').parts;
     expect(parts('feeds_historyLaterPagesQuery')).toEqual([expect.objectContaining({ label: expect.any(String), path: [expect.stringMatching(/^todoHistory_/), 'edges', '*', 'node'] })]);
     expect(parts('feeds_historyPagesQuery')).toBeUndefined();
   });

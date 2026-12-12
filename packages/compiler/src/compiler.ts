@@ -115,7 +115,7 @@ export interface LinkedOperation {
   refetch?: RefetchOption | undefined;
   /** A mutation call that inserts into a list: its list is asked again whatever `refetch` says. */
   inserts?: boolean | undefined;
-  /** The lists a mutation call inserts into (see `InsertTarget`): for `nogql print`, the queries that hold one are asked again. */
+  /** The lists a mutation call inserts into (see `InsertTarget`): for `tactiql print`, the queries that hold one are asked again. */
   insertsInto?: readonly InsertTarget[] | undefined;
   /** Where its result holds the object each insert's type is confirmed by (see `insertedAt`): the artifact's `inserted`. */
   inserted?: Readonly<Record<string, { readonly paths: readonly (readonly string[])[]; readonly when?: string }>> | undefined;
@@ -129,7 +129,7 @@ export interface LinkedOperation {
   removesFromLists?: readonly InsertTarget[] | undefined;
   /**
    * Its insert's list, or its remove's, is asked again whatever `refetch` says: a page reads the
-   * connection's count or its edges' cursors beside the rows (NOGQL1363). The artifact's `counted`.
+   * connection's count or its edges' cursors beside the rows (TACTIQL1363). The artifact's `counted`.
    */
   counted?: { readonly insert?: true; readonly remove?: true } | undefined;
   /**
@@ -152,7 +152,7 @@ export interface LinkedOperation {
    * typename: their key fields, and the fields it writes on the same objects on screen.
    */
   entities?: Readonly<Record<string, { keys: readonly string[]; fields: readonly string[] }>> | undefined;
-  /** `document` with comments on the fields selected for the cache or for other queries, for `nogql print`. */
+  /** `document` with comments on the fields selected for the cache or for other queries, for `tactiql print`. */
   annotated?: string | undefined;
   /**
    * The pages operation of a list whose first page comes with its parent
@@ -168,7 +168,7 @@ export interface LinkedOperation {
   derived?: true | undefined;
   /** The routes of the nested feeds without a key lookup whose page one this query selects. */
   routes?: readonly LinkedRoute[] | undefined;
-  /** A feed's pages operation: the arguments down to its list (see `pagedArguments`); `nogql print` names the feeds by it. */
+  /** A feed's pages operation: the arguments down to its list (see `pagedArguments`); `tactiql print` names the feeds by it. */
   pagedBy?: readonly string[] | undefined;
   /**
    * A feed read from its end (`{ previous }`): its pages operation asks page one (the newest
@@ -177,7 +177,7 @@ export interface LinkedOperation {
   direction?: 'previous' | undefined;
   /**
    * A feed's pages operation: its `startPages(..., { stableUnder })` as written, `none` without
-   * it; unset where the compiler cannot read it. `nogql print` asks a feed without it as any list.
+   * it; unset where the compiler cannot read it. `tactiql print` asks a feed without it as any list.
    */
   stableUnder?: readonly string[] | 'none' | undefined;
   /**
@@ -187,7 +187,7 @@ export interface LinkedOperation {
   test?: true | undefined;
   /**
    * Fragments of test modules that read this app operation's data: what they read is
-   * checked against the document (NOGQL1320) and adds nothing to it.
+   * checked against the document (TACTIQL1320) and adds nothing to it.
    */
   leftOut?: readonly { name: string; file: string }[] | undefined;
   diagnostics: readonly Diagnostic[];
@@ -359,7 +359,7 @@ export function manifestText(operations: Iterable<LinkedOperation>, root?: strin
     if (other && other.id !== operation.id) {
       // Named in the order of their files, whatever order the operations came in.
       const [first, second] = [name(other.file), name(operation.file)].sort();
-      throw new Error(`nogql: two operations are named "${operation.name}" (${first} and ${second}). Rename one of the functions or modules.`);
+      throw new Error(`tactiql: two operations are named "${operation.name}" (${first} and ${second}). Rename one of the functions or modules.`);
     }
     named.set(operation.name, operation);
   }
@@ -480,7 +480,7 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 /**
  * What codegen is given for a config: the path and options of each file it writes. The schema
  * module; `graphql.cache.ts` (Graphcache's options) when the project uses Graphcache; and
- * `mockClient()` bound to the schema, for tests (it imports `@nogql/runtime/testing`).
+ * `mockClient()` bound to the schema, for tests (it imports `@tactiql/runtime/testing`).
  */
 function codegenPlan(config: ResolvedConfig) {
   const core = config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`);
@@ -502,7 +502,7 @@ function filesOf(plan: ReturnType<typeof codegenPlan>, schema: SchemaModel): { p
   return files;
 }
 
-/** The files `nogql codegen` writes for a config (see `codegenPlan`). */
+/** The files `tactiql codegen` writes for a config (see `codegenPlan`). */
 export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later)): { path: string; code: string }[] {
   checkKeys(config, schema);
   return filesOf(codegenPlan(config), schema);
@@ -511,10 +511,10 @@ export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.from
 /** The config's `keys` must fit the schema: said when the config is first used, as for `refetch`. */
 function checkKeys(config: ResolvedConfig, schema: SchemaModel): void {
   const problems = keysProblems(schema, config.keys);
-  if (problems.length) throw new Error(`nogql: the config's keys do not fit the schema. ${problems.join(' ')}`);
+  if (problems.length) throw new Error(`tactiql: the config's keys do not fit the schema. ${problems.join(' ')}`);
 }
 
-/** The generated files whose contents on disk differ from what codegen writes (`nogql codegen --check`): always generated and compared. */
+/** The generated files whose contents on disk differ from what codegen writes (`tactiql codegen --check`): always generated and compared. */
 export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files = generatedFiles(config, schema)): string[] {
   return files
     .filter(({ path, code }) => !existsSync(path) || readFileSync(path, 'utf8') !== code)
@@ -525,7 +525,7 @@ export function staleGeneratedFiles(config: ResolvedConfig, schema = SchemaModel
  * Generates the schema module (and its companions) for a config; returns whether a file changed.
  * A start whose schema, options and codegen are those of the last one, with the files on disk as
  * it wrote them (see `generatedUpToDate`), generates nothing. `files`: already generated for this
- * config and schema (`nogql codegen`), written as they are.
+ * config and schema (`tactiql codegen`), written as they are.
  */
 export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.fromFiles(config.schema, config.later), files?: readonly { path: string; code: string }[]): boolean {
   checkKeys(config, schema);
@@ -545,12 +545,12 @@ export function writeSchemaModule(config: ResolvedConfig, schema = SchemaModel.f
 }
 
 /**
- * The framework-free core of a runtime of the `@nogql/runtime` family (`/react`,
+ * The framework-free core of a runtime of the `@tactiql/runtime` family (`/react`,
  * `/preact`): what `connect` is imported from in compiled code. Undefined for a runtime
  * of another package, whose exports the compiler cannot vouch for.
  */
 /** What compiled development code calls the runtime's `guardSnapshot` (see `ServerGraph.snapshotEdits`). */
-const SNAPSHOT_BINDING = '$nogqlSnapshot';
+const SNAPSHOT_BINDING = '$tactiqlSnapshot';
 
 function coreRuntimeOf(runtime: string): string | undefined {
   return runtime === CORE_RUNTIME || runtime.startsWith(`${CORE_RUNTIME}/`) ? CORE_RUNTIME : undefined;
@@ -585,7 +585,7 @@ interface Source {
 /**
  * What the readers of a connection an insert or remove names read besides its rows: `counted`,
  * what the row changes that the client cannot write (`LabelConnection.totalCount`, an edge's
- * `cursor`): the list is asked again whatever `refetch` says (NOGQL1363); `edge`, a field of an
+ * `cursor`): the list is asked again whatever `refetch` says (TACTIQL1363); `edge`, a field of an
  * edge insert has no value for (`ReactorEdge.reactedAt`): the insert is refused.
  */
 interface ConnectionReads {
@@ -656,8 +656,8 @@ export class Compiler implements AnalysisHost {
   private readonly strangerNames = new Map<string, string>();
   /** Directories asked whether they hold a package.json (see `isPackage`), of the program. */
   private readonly packageDirs = new Map<string, boolean>();
-  /** Directories asked whether they are in one of NoGQL's own packages (see `inNogqlPackage`). */
-  private readonly nogqlDirs = new Map<string, boolean>();
+  /** Directories asked whether they are in one of TactiQL's own packages (see `inTactiqlPackage`). */
+  private readonly tactiqlDirs = new Map<string, boolean>();
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   private readonly writeCycles = new FieldWriteCycles();
@@ -745,7 +745,7 @@ export class Compiler implements AnalysisHost {
       return problem ? [`refetch: { ${type}: '${field}' }: ${problem}`] : [];
     });
     if (problems.length) {
-      throw new Error(`nogql: ${codes.refetchConfig} the config's refetch does not fit the schema. ${problems.join(' ')} Each entry names a ` +
+      throw new Error(`tactiql: ${codes.refetchConfig} the config's refetch does not fit the schema. ${problems.join(' ')} Each entry names a ` +
         'Query field that returns the type and takes its key fields as arguments.');
     }
   }
@@ -763,13 +763,13 @@ export class Compiler implements AnalysisHost {
   /**
    * One note per entry of the config's `keys` whose every key field is an enum or a Boolean: how
    * many objects of the type such a key can tell apart (see `finiteKeysNotes`). With any cache:
-   * nogql's own matching of results and optimistic values goes by the same keys.
+   * tactiql's own matching of results and optimistic values goes by the same keys.
    */
   finiteKeysNotes(): string[] {
     return finiteKeysNotes(this.schema, this.config.keys);
   }
 
-  /** NOGQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
+  /** TACTIQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
   graphcacheDiagnostic(): Diagnostic | undefined {
     if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
     return graphcacheVersionDiagnostic(this.config.root);
@@ -798,7 +798,7 @@ export class Compiler implements AnalysisHost {
       // Imports, and re-exports (`export { QueryBoundary } from ...`).
       if (statement.kind !== k.ImportDeclaration && !(statement.kind === k.ExportDeclaration && (statement as Ast.ExportDeclaration).moduleSpecifier)) continue;
       const declaration = statement as Ast.ImportDeclaration | Ast.ExportDeclaration;
-      // One that is not installed (yet) is NOGQL1353, in each module that imports an entry.
+      // One that is not installed (yet) is TACTIQL1353, in each module that imports an entry.
       const module = this.checker.getSymbolAtLocation(declaration.moduleSpecifier!);
       if (!module) continue;
       const exported = new Set(this.checker.getExportsOfModule(module).map((symbol) => symbol.name));
@@ -812,11 +812,11 @@ export class Compiler implements AnalysisHost {
       }
     }
     if (missing.size) {
-      throw new Error(`nogql: the runtime "${this.config.runtime}" does not export ${[...missing].join(', ')}, which the generated module imports. ${runtimeHelp()}`);
+      throw new Error(`tactiql: the runtime "${this.config.runtime}" does not export ${[...missing].join(', ')}, which the generated module imports. ${runtimeHelp()}`);
     }
   }
 
-  /** `schema`: already built from this config's schema files (`nogql codegen` builds it once). */
+  /** `schema`: already built from this config's schema files (`tactiql codegen` builds it once). */
   static async create(config: ResolvedConfig, schema?: SchemaModel): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
     return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later));
@@ -829,7 +829,7 @@ export class Compiler implements AnalysisHost {
    */
   restart(config: ResolvedConfig): Compiler {
     if (config.backend !== undefined && config.backend !== this.backend.name) {
-      throw new Error(`nogql: the config's backend changed to "${config.backend}": restart to use it.`);
+      throw new Error(`tactiql: the config's backend changed to "${config.backend}": restart to use it.`);
     }
     try {
       return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later));
@@ -848,7 +848,7 @@ export class Compiler implements AnalysisHost {
   private bind(): void {
     const { config } = this;
     const project = this.snapshot.getConfiguredProject(config.tsconfig) ?? this.snapshot.getProjects()[0];
-    if (!project) throw new Error(`nogql: could not load the TypeScript project at ${config.tsconfig}.`);
+    if (!project) throw new Error(`tactiql: could not load the TypeScript project at ${config.tsconfig}.`);
     this.program = project.program;
     // What a walk up from a fragment found (scope.ts) is of the program before.
     forgetWalks(this);
@@ -858,12 +858,12 @@ export class Compiler implements AnalysisHost {
     this.baseNameKeys.clear();
     this.strangerNames.clear();
     this.packageDirs.clear();
-    this.nogqlDirs.clear();
+    this.tactiqlDirs.clear();
     this.checker = project.checker;
     this.languageService = project.languageService;
     const generated = this.program.getSourceFile(config.output);
     if (!generated) {
-      throw new Error(`nogql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
+      throw new Error(`tactiql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
     }
     this.generatedPath = generated.path;
     this.facts = new TypeFacts(this.backend, this.api, this.checker, this.schema, this.generatedPath);
@@ -1038,7 +1038,7 @@ export class Compiler implements AnalysisHost {
   /**
    * What each of these queries does after the mutation, by the rule of the project's cache:
    * urql's document cache (`afterMutation`) or Graphcache (`afterMutationGraphcache`). What
-   * `nogql print`, the snapshot and the request log's checks say.
+   * `tactiql print`, the snapshot and the request log's checks say.
    */
   afterMutation(operation: LinkedOperation, queries: readonly LinkedOperation[]): { readonly cache: MutationCache; readonly rows: AfterMutation[] } {
     if (this.graphcache()) {
@@ -1197,7 +1197,7 @@ export class Compiler implements AnalysisHost {
    * An insert shows its value in the list `insert.into` names at once, so the value has to have
    * every field that list's items read (in any query or fragment of the project that selects
    * the list, under the same response key, or in the feed's pages operation): each field left
-   * out is NOGQL1129 at the object that lacks it, naming the reader. A list the compiler finds
+   * out is TACTIQL1129 at the object that lacks it, naming the reader. A list the compiler finds
    * no read of is not checked (the runtime says in development that no list showed it).
    * Returns the diagnostics and the modules of the readers, which the mutation's module now
    * depends on.
@@ -1330,7 +1330,7 @@ export class Compiler implements AnalysisHost {
    * A subscription whose events go into a list (`insert`): what the list's items read, merged
    * into what it selects of each event's object, so the row shows as the list's others do. A
    * field the items read with a value of their own query (a variable, a prop) the subscription
-   * cannot ask with: NOGQL1361 at the insert, and left out. The operation with the merged
+   * cannot ask with: TACTIQL1361 at the insert, and left out. The operation with the merged
    * selection, or the operation itself where nothing is merged.
    */
   private eventSelection(operation: OperationIR, analysis: ModuleAnalysis): { operation: OperationIR; diagnostics: Diagnostic[] } {
@@ -1787,9 +1787,9 @@ export class Compiler implements AnalysisHost {
   /**
    * The fields with arguments an optimistic value writes as one value (`reactors: { totalCount }`),
    * against the sets of arguments the project reads each with on the types it writes them for:
-   * more than one (a variable is a set of its own) is NOGQL1370, listing each with where it is
+   * more than one (a variable is a set of its own) is TACTIQL1370, listing each with where it is
    * read, which asks for a function of the arguments. With `refetch: false`, a read with a
-   * variable argument below the value is NOGQL1371: the mutation cannot repeat it, and nothing
+   * variable argument below the value is TACTIQL1371: the mutation cannot repeat it, and nothing
    * asks that query again.
    */
   private valueArguments(operation: OperationIR, check: ValueCheck, analysis: ModuleAnalysis, readers: Set<string>, describe: (source: Source) => { text: string }): Diagnostic[] {
@@ -1970,7 +1970,7 @@ export class Compiler implements AnalysisHost {
    */
   /**
    * The pages operations a feed comes from, where the compiler follows it to its every
-   * `startPages()` (nothing it cannot follow past): `nogql print` asks those feeds alone.
+   * `startPages()` (nothing it cannot follow past): `tactiql print` asks those feeds alone.
    * `files`: the modules followed, which the answer depends on.
    */
   private feedNames(origin: () => FeedOrigin): { names: string[] | undefined; files: readonly string[] } {
@@ -1998,10 +1998,10 @@ export class Compiler implements AnalysisHost {
     const verdicts = new Set<boolean>();
     for (const at of feeds.pages) {
       const pages = this.analyze(at.file)?.operations.find((candidate) => candidate.start === at.start);
-      const paged = pages?.variables.filter((variable) => /\$nogql_(param\b|p_)/.test(variable.expr)) ?? [];
+      const paged = pages?.variables.filter((variable) => /\$tactiql_(param\b|p_)/.test(variable.expr)) ?? [];
       if (!paged.length) return undefined;
-      // The parameter itself (`offset`, `before ?? null`), not a field of it (`$nogql_p_offset`).
-      const whole = paged.filter((variable) => /\$nogql_param\b(?!\s*[.?[])/.test(variable.expr));
+      // The parameter itself (`offset`, `before ?? null`), not a field of it (`$tactiql_p_offset`).
+      const whole = paged.filter((variable) => /\$tactiql_param\b(?!\s*[.?[])/.test(variable.expr));
       verdicts.add(!whole.length || whole.every((variable) => !['Int', 'Float'].includes(variable.type.replace(/!/g, ''))));
     }
     return verdicts.size === 1 ? [...verdicts][0] : undefined;
@@ -2228,7 +2228,7 @@ export class Compiler implements AnalysisHost {
     // A path spelled otherwise than the program's (an importer's spelling, on a file system that ignores case) is that file.
     const spelled = names.has(file) ? file : naming.spelled.get(file.toLowerCase());
     if (spelled !== undefined) return names.get(spelled) ?? moduleNameOf(file);
-    // A file that is not one of the modules naming each other (one of NoGQL's own packages, or not
+    // A file that is not one of the modules naming each other (one of TactiQL's own packages, or not
     // in the program yet) is named among them, but never changes their names: those are cached.
     let name = this.strangerNames.get(file);
     if (name === undefined) {
@@ -2263,17 +2263,17 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The modules whose paths name each other (`moduleNameFor`): the program's sources but,
-   * outside the project's root, NoGQL's own packages', which a project may compile from source
+   * outside the project's root, TactiQL's own packages', which a project may compile from source
    * (`paths` to the runtime's `src`) and which are never the app's modules.
    */
   private namingFiles(): string[] {
     const root = this.config.root;
-    return this.sourceFiles().filter((file) => !relative(root, file).startsWith('..') || !this.inNogqlPackage(dirname(file)));
+    return this.sourceFiles().filter((file) => !relative(root, file).startsWith('..') || !this.inTactiqlPackage(dirname(file)));
   }
 
-  /** Whether a directory is inside a package named `@nogql/...`, by its nearest package.json, asked once per directory. */
-  private inNogqlPackage(dir: string): boolean {
-    let found = this.nogqlDirs.get(dir);
+  /** Whether a directory is inside a package named `@tactiql/...`, by its nearest package.json, asked once per directory. */
+  private inTactiqlPackage(dir: string): boolean {
+    let found = this.tactiqlDirs.get(dir);
     if (found !== undefined) return found;
     let manifest: string | undefined;
     try {
@@ -2283,12 +2283,12 @@ export class Compiler implements AnalysisHost {
     }
     if (manifest !== undefined) {
       try {
-        found = /^@nogql\//.test(String((JSON.parse(manifest) as { name?: unknown }).name ?? ''));
+        found = /^@tactiql\//.test(String((JSON.parse(manifest) as { name?: unknown }).name ?? ''));
       } catch {
         found = false;
       }
-    } else found = dirname(dir) === dir ? false : this.inNogqlPackage(dirname(dir));
-    this.nogqlDirs.set(dir, found);
+    } else found = dirname(dir) === dir ? false : this.inTactiqlPackage(dirname(dir));
+    this.tactiqlDirs.set(dir, found);
     return found;
   }
 
@@ -3279,7 +3279,7 @@ export class Compiler implements AnalysisHost {
   /**
    * What the compiled output of a module depends on, besides its own text. This is the
    * rule every build tool integration follows (watch files, cache keys, hot updates,
-   * `nogql transform --json`, `nogql check --watch`), so it lives here alone.
+   * `tactiql transform --json`, `tactiql check --watch`), so it lives here alone.
    *
    * It is recorded, not listed: everything a module's analysis learns of other modules
    * comes through its `AnalysisHost` (`hostFor`), and everything the linking of its
@@ -3304,11 +3304,11 @@ export class Compiler implements AnalysisHost {
    * module whose analysis it used, the global files, the schema, the generated module, the
    * config and the tsconfig with what it extends. With `serverComponents`, a module that
    * calls a hook also depends on the modules importing it: whether one of them is a server
-   * module decides whether the call is an error (NOGQL1185).
+   * module decides whether the call is an error (TACTIQL1185).
    *
    * With `serverComponents`, a module that calls a hook also depends on the modules that
    * reach it through imports: whether one of them is a server module with no `'use
-   * client'` module on the way decides whether the call is an error (NOGQL1185), and so
+   * client'` module on the way decides whether the call is an error (TACTIQL1185), and so
    * do the modules such a server module imports, which it can hand the module's functions
    * to (a component as a prop, a function to call). A module that starts importing it is
    * not among them yet (`importersOf`), nor one the server starts running through a value:
@@ -3565,7 +3565,7 @@ export class Compiler implements AnalysisHost {
   /**
    * The modules of the project whose output a change of these files can change (see
    * `dependencyOf`), these files aside. Every module is compiled to know: for tools that
-   * ask once (`nogql transform --json`); a build session keeps what it handed out instead.
+   * ask once (`tactiql transform --json`); a build session keeps what it handed out instead.
    */
   affectedBy(files: readonly string[]): string[] {
     const changed = new Set(files.map((file) => this.analysisOf(file)?.file ?? file));
@@ -3679,7 +3679,7 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * An invalid document (NOGQL2003) at the code its invalid part comes from: the reads of
+   * An invalid document (TACTIQL2003) at the code its invalid part comes from: the reads of
    * the fields the error names, or the arguments sent as the variable it names. Undefined
    * when none is found, and the error stays at the operation as unexplained.
    */
@@ -3727,8 +3727,8 @@ export class Compiler implements AnalysisHost {
         help: conflict
           ? 'The field has a different type on the types this object can be, and one query cannot select it under one name with both: ' +
             'the compiler does not give each type its own alias yet. Read it where the object is narrowed to one type, in a component ' +
-            `that starts a query of its own. \`nogql print ${name}\` shows the document.`
-          : `Read this differently, so that the query no longer needs what GraphQL rejects. \`nogql print ${name}\` shows the document.`,
+            `that starts a query of its own. \`tactiql print ${name}\` shows the document.`
+          : `Read this differently, so that the query no longer needs what GraphQL rejects. \`tactiql print ${name}\` shows the document.`,
       },
     );
     if (others.length) diagnostic.related = others.map((site) => this.locate(site.file, site.start, site.end, `also part of it: "${site.text}"`));
@@ -4102,7 +4102,7 @@ export class Compiler implements AnalysisHost {
       }
     }
     // A subscription's events change a list whose count or cursors a page reads beside the rows: an event asks nothing, so
-    // the page shows the count from before them, unless its refetch asks the page's query on each event (NOGQL1364).
+    // the page shows the count from before them, unless its refetch asks the page's query on each event (TACTIQL1364).
     if (operation.operation === 'subscription' && inserted?.counted.size && !result.problems.length) {
       const refetch = operation.eventRefetch;
       const analysis = this.analysisOf(operation.file);
@@ -4191,11 +4191,11 @@ export class Compiler implements AnalysisHost {
       ...(insertedPlaces && Object.keys(insertedPlaces).length ? { inserted: insertedPlaces } : {}),
       ...(operation.removeCall ? { removes: operation.removeCall } : {}),
       ...(operation.removeFromFeed ? { removesFromFeed: operation.removeFromFeed } : {}),
-      // Each feed it removes from, followed to its startPages(): `nogql print` asks those alone.
+      // Each feed it removes from, followed to its startPages(): `tactiql print` asks those alone.
       ...(removedFrom?.length && removedFrom.every((each) => each.names) ? { removesFromFeeds: [...new Set(removedFrom.flatMap((each) => each.names!))].sort() } : {}),
-      // Each list read from query data it removes from (`remove: { from: issue.labels({ first: 10 }) }`): `nogql print` asks the queries that hold it.
+      // Each list read from query data it removes from (`remove: { from: issue.labels({ first: 10 }) }`): `tactiql print` asks the queries that hold it.
       ...(operation.removeLists?.length ? { removesFromLists: removeTargets(operation.removeLists, this.schema.queryType ?? 'Query', counted) } : {}),
-      // The lists asked again whatever refetch says: a page reads their count or cursors (NOGQL1363).
+      // The lists asked again whatever refetch says: a page reads their count or cursors (TACTIQL1363).
       ...(() => {
         const asks = { ...(operation.inserts?.some((check) => counted(check)) ? { insert: true as const } : {}), ...(operation.removeLists?.some((check) => counted(check)) ? { remove: true as const } : {}) };
         return Object.keys(asks).length ? { counted: asks } : {};
@@ -4222,7 +4222,7 @@ export class Compiler implements AnalysisHost {
       for (const route of linked.routes) diagnostics.push(...route.pages.diagnostics);
     }
     this.linkBindings.set(linked, { bindings: result.bindings, specialized: result.specialized });
-    // What a guard the query cannot keep covers (NOGQL1342) is made when asked (`notes`), from the linked document.
+    // What a guard the query cannot keep covers (TACTIQL1342) is made when asked (`notes`), from the linked document.
     if (!rejected && !result.problems.length) this.noted.set(linked, operation);
     return linked;
   }
@@ -4371,13 +4371,13 @@ export class Compiler implements AnalysisHost {
       if (compact) {
         compacted = true;
         const rest = Object.fromEntries(Object.entries(artifact).filter(([name]) => !Object.hasOwn(compact, name)));
-        declarations += `const ${analysis.artifactBinding(operation)} = ${analysis.binding('$nogqlArtifact')}(${JSON.stringify(rest)}, ${JSON.stringify(compact)}, ${analysis.binding('$nogqlTypes')});`;
+        declarations += `const ${analysis.artifactBinding(operation)} = ${analysis.binding('$tactiqlArtifact')}(${JSON.stringify(rest)}, ${JSON.stringify(compact)}, ${analysis.binding('$tactiqlTypes')});`;
       } else {
         declarations += `const ${analysis.artifactBinding(operation)} = ${JSON.stringify(artifact)};`;
       }
     }
     if (compacted) {
-      declarations = `import { compactArtifact as ${analysis.binding('$nogqlArtifact')} } from ${JSON.stringify(core)};const ${analysis.binding('$nogqlTypes')} = ${JSON.stringify(lists.lists)};` + declarations;
+      declarations = `import { compactArtifact as ${analysis.binding('$tactiqlArtifact')} } from ${JSON.stringify(core)};const ${analysis.binding('$tactiqlTypes')} = ${JSON.stringify(lists.lists)};` + declarations;
     }
     // Ambient values are computed here with this module's names for what they read.
     const edits = analysis.rewrites((operation) => analysis.ambientVariables(linkedOf.get(operation)!.variables), verify, analysis.keyRewrites(keySites));
@@ -4410,7 +4410,7 @@ export class Compiler implements AnalysisHost {
     }
     if (failed) {
       diagnostics.push(analysis.diagnostic('error', codes.overlappingRewrite, failed.start, failed.end,
-        'nogql cannot rewrite this expression together with the call around it. Move the inner call into its own ' +
+        'tactiql cannot rewrite this expression together with the call around it. Move the inner call into its own ' +
         'variable (const result = ...;) and use the variable instead.'));
       return done({ code: undefined, map: undefined, operations: sentOperations(operations), diagnostics });
     }
@@ -4425,8 +4425,8 @@ export class Compiler implements AnalysisHost {
       // on the way there (the one of a definition whose reader changed) gets no call. Its
       // `hot.data` is kept for every run: each run disposes the live queries of the one before.
       const stop = '?.forEach((live) => live.dispose())';
-      output.append(`\nif (import.meta.hot) { import.meta.hot.data.nogqlLive${stop}; import.meta.hot.data.nogqlLive = [${lives.join(', ')}]; ` +
-        `import.meta.hot.prune((data) => data.nogqlLive${stop}); }\n`);
+      output.append(`\nif (import.meta.hot) { import.meta.hot.data.tactiqlLive${stop}; import.meta.hot.data.tactiqlLive = [${lives.join(', ')}]; ` +
+        `import.meta.hot.prune((data) => data.tactiqlLive${stop}); }\n`);
     }
 
     // A client component's fragment checked again names it after this module.
@@ -4458,7 +4458,7 @@ export class Compiler implements AnalysisHost {
     return `${relative(this.config.root, at.file)}:${line}:${column}`;
   }
 
-  /** What runs code on the server, for NOGQL1185: `the route handler GET of src/app/api/route.ts`. */
+  /** What runs code on the server, for TACTIQL1185: `the route handler GET of src/app/api/route.ts`. */
   private describeOrigin(origin: ServerOrigin): string {
     const file = relative(this.config.root, origin.file);
     const name = origin.name;
@@ -4487,7 +4487,7 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * NOGQL1271, a note of a dev server: a function whose body starts with 'use cache: private'
+   * TACTIQL1271, a note of a dev server: a function whose body starts with 'use cache: private'
    * runs a definition (api.fetch, api.preload) and keeps its entry for a `stale` under 30 s,
    * which Next.js leaves out of every prefetch. The `stale` is what its `cacheLife()` call
    * says where the compiler can read it (a number written in the call, a profile of Next.js
@@ -4575,14 +4575,14 @@ export class Compiler implements AnalysisHost {
           `${MIN_PREFETCHABLE_STALE} s out of every prefetch: a <Link prefetch> to the route (a runtime prefetch) holds no data of ` +
           `${sourceFile.text.slice(run.expression.getStart(sourceFile), run.expression.end)}(...) at line ${line + 1}, which the visitor's navigation then waits for. ` +
           `Give it ${MIN_PREFETCHABLE_STALE} s or more (cacheLife({ stale: ${MIN_PREFETCHABLE_STALE} })) to have it prefetched; or keep it fresher on purpose with ` +
-          `// nogql-ignore ${codes.privateCacheNotPrefetched} on the line before.`));
+          `// tactiql-ignore ${codes.privateCacheNotPrefetched} on the line before.`));
       }
     };
     visit(sourceFile);
     return this.shown(out);
   }
 
-  /** With `serverComponents`: hooks in a server module (NOGQL1185), a client made at its top level (NOGQL1186). */
+  /** With `serverComponents`: hooks in a server module (TACTIQL1185), a client made at its top level (TACTIQL1186). */
   private serverDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
     if (!this.config.serverComponents) return [];
     const out: Diagnostic[] = [];
@@ -4708,7 +4708,7 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The files a module's imports have named in other case since this compiler started
-   * (NOGQL1260), spelled as the imports spell them: the checker may know them by that name.
+   * (TACTIQL1260), spelled as the imports spell them: the checker may know them by that name.
    */
   miscasedImports(file: string): readonly string[] {
     return this.miscased.get(this.analysisOf(file)?.file ?? file) ?? [];
@@ -4723,7 +4723,7 @@ export class Compiler implements AnalysisHost {
       if (!read) continue;
       out.push(analysis.diagnostic('error', codes.fixtureNeedsMock, site.start, site.end,
         `This object is passed to ${site.callee} as ${site.on} data, and ${read.where} reads "${read.field}" with arguments: compiled, it ` +
-        `reads "${read.key}", which a plain object does not have. Wrap it in mock<${site.on}>(...) from @nogql/runtime/testing, ` +
+        `reads "${read.key}", which a plain object does not have. Wrap it in mock<${site.on}>(...) from @tactiql/runtime/testing, ` +
         `which answers that read from "${read.field}" (or a function of its arguments).`));
     }
     return out;
@@ -4756,7 +4756,7 @@ export class Compiler implements AnalysisHost {
    */
   /**
    * The topics of the agents' guide the given modules use (all source files without them),
-   * from their syntax: what `nogql check` points at. No type is asked for.
+   * from their syntax: what `tactiql check` points at. No type is asked for.
    */
   topics(files?: readonly string[]): Topic[] {
     return topicsIn({
@@ -4821,7 +4821,7 @@ export class Compiler implements AnalysisHost {
         // A feed read again by each parent's path is never sent: its routes' pages operations are (`unsent`).
         if (linked.derived) stubs.push(linked);
         else operations.push(linked);
-        // A route's pages operation, by its own name (\`nogql print\`), once however many parents share it.
+        // A route's pages operation, by its own name (\`tactiql print\`), once however many parents share it.
         for (const route of linked.routes ?? []) if (!operations.includes(route.pages)) operations.push(route.pages);
         if (files) queue.push(...linked.dependencies);
       }
@@ -4846,10 +4846,10 @@ export class Compiler implements AnalysisHost {
   private notesOf = new WeakMap<LinkedOperation, Diagnostic[]>();
 
   /**
-   * The notes of operations (NOGQL1342: what a guard the query cannot keep covers is fetched
+   * The notes of operations (TACTIQL1342: what a guard the query cannot keep covers is fetched
    * whatever it says), as the project shows them. Not in `transform` or `check`'s diagnostics:
    * the code is right as it is, and they cost a walk of every spread, so they are made only for
-   * who asks (`nogql check`, a dev server's save).
+   * who asks (`tactiql check`, a dev server's save).
    */
   notes(operations: readonly LinkedOperation[]): Diagnostic[] {
     const out: Diagnostic[] = [];
@@ -4866,7 +4866,7 @@ export class Compiler implements AnalysisHost {
   /**
    * The notes of what `check(files)` checked: those of its operations, and those of the operations elsewhere
    * that these modules' reads are part of (`fed`) where they land in these modules. A definition's
-   * (`defineQuery`) list rendered here as rows that each read their object again is NOGQL1349 here,
+   * (`defineQuery`) list rendered here as rows that each read their object again is TACTIQL1349 here,
    * where the definition's own module may not be checked.
    */
   checkedNotes(checked: CheckResult, files?: readonly string[]): Diagnostic[] {
@@ -4880,7 +4880,7 @@ export class Compiler implements AnalysisHost {
 
   /**
    * The diagnostics the project shows: without the notes and warnings its config turns off
-   * (`diagnostics: { NOGQL1342: 'off' }`), and those under a `nogql-ignore <code>` comment on
+   * (`diagnostics: { TACTIQL1342: 'off' }`), and those under a `tactiql-ignore <code>` comment on
    * the line before (or at the end of their line). Errors are always shown.
    */
   shown(diagnostics: readonly Diagnostic[]): Diagnostic[] {
@@ -4889,9 +4889,9 @@ export class Compiler implements AnalysisHost {
       if (diagnostic.severity === 'error') return true;
       if (off.has(diagnostic.code)) return false;
       const text = this.analysisOf(diagnostic.file)?.sourceText;
-      if (!text || !text.includes('nogql-ignore')) return true;
+      if (!text || !text.includes('tactiql-ignore')) return true;
       const lines = text.split('\n');
-      const ignores = (line: string | undefined) => !!line && new RegExp(`nogql-ignore\\b[^\\n]*\\b${diagnostic.code}\\b`).test(line);
+      const ignores = (line: string | undefined) => !!line && new RegExp(`tactiql-ignore\\b[^\\n]*\\b${diagnostic.code}\\b`).test(line);
       return !ignores(lines[diagnostic.line - 2]) && !ignores(lines[diagnostic.line - 1]);
     });
   }
@@ -5058,7 +5058,7 @@ function casedSpecifier(specifier: string, written: string, real: string): strin
 }
 
 /**
- * NOGQL1345: a `<Later>` whose every site the first part already has. Says why: the reads outside
+ * TACTIQL1345: a `<Later>` whose every site the first part already has. Says why: the reads outside
  * `<Later>` of its fields (and where), or, when it selects nothing else, the key fields the compiler adds.
  */
 function laterDefersNothing(operation: string, fragment: string, part: EmptyPart): string {

@@ -1,9 +1,9 @@
 /**
- * What `nogql print --fixture AllTodos` prints, pasted unchanged between the two markers
+ * What `tactiql print --fixture AllTodos` prints, pasted unchanged between the two markers
  * (packages/cli's examples test checks it is what the command prints now), rendered as its
  * first line says: the screen shows the fixture's rows, and "Load more" loads the page after them, which ends the feed.
  */
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';
@@ -17,7 +17,7 @@ async function until(done: () => boolean) {
   expect(done()).toBe(true);
 }
 
-// $ nogql print --fixture AllTodos
+// $ tactiql print --fixture AllTodos
 // AllTodos in src/AllTodos.tsx starts AllTodos_deleteTodoMutation, AllTodos_onSubmit_addTodoMutation, TodoItem_toggleTodoMutation, feeds_allTodosPagesQuery, useViewerQuery: <Provider value={mockClient(fixture)}><AllTodos /></Provider>, or connect(mockClient(fixture)) where it gets its api
 // import { mockClient, type ClientFixture } from './graphql.testing';
 const fixture = {
