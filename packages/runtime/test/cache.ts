@@ -585,9 +585,9 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
     const atStart = seen.mutate(addTodo, 'addTodo', { text: 'a' }, { insert: { into: feed, value: { __typename: 'Todo', id: first, done: false } } });
     const atEnd = seen.mutate(addTodo, 'addTodo', { text: 'b' }, { insert: { into: feed, value: { __typename: 'Todo', id: last, done: false }, at: 'end' } });
     await until(() => expect(text()).toBe(`feed ${first}:o t1:o t2:o`));
-    // The edge has what the feed's edges select, with a cursor of its own.
+    // The edge has what the feed's edges select, with the cursor of the edge that was first: a page asked from it asks what it did.
     const edge = seen.feed!.pages[0]!.edges[0]!;
-    expect(edge.cursor).toMatch(/^nogql:cursor:/);
+    expect(edge.cursor).toBe(seen.feed!.pages[0]!.edges[1]!.cursor);
     expect(seen.feed!.hasMore).toBe(true);
     held.release();
     await Promise.all([atStart, atEnd]);
@@ -1589,7 +1589,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       expect(server.requests.filter(({ operation }) => operation === 'FirstQuery').map(({ after }) => after)).toEqual([0, 1]);
     });
 
-    it(`gives an end insert into a fully loaded feed a stable cursor, and takes it back in place (${label})`, async () => {
+    it(`gives an end insert into a fully loaded feed the last edge's cursor, stable, and takes it back in place (${label})`, async () => {
       const server = createServer();
       const hold = gate();
       server.arrive = ({ operation }) => (operation === 'AddMutation' ? hold.promise : undefined);
@@ -1607,7 +1607,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       try {
         await until(() => expect(text()).toBe(`feed ${ALL} ${id}:o`));
         const edge = seen.feed!.pages.at(-1)!.edges.at(-1)!;
-        expect(edge.cursor).toMatch(/^nogql:cursor:/);
+        expect(edge.cursor).toBe(original.at(-1)!.edges.at(-1)!.cursor);
         expect(seen.feed!.pages[0]).toBe(original[0]);
         view.render(app(client, [h(Feed, { key: 'feed' }), h(Mutator, { key: 'mutator' })]));
         await sleep(30);

@@ -440,12 +440,14 @@ export function TodoLines({ limit }: { limit: number }) {
   of it change it. Once the insert's mutation returns, what they do to the inserted object
   they do to the object the server returned in its place, for as long as they apply: the
   row stays hidden, or patched, under its new id.
-- `remove: { from: feed, value }` (`value` an object or an array of them, as above) hides
-  them from that feed only, what `startPages()` returned, root or nested (page one in its
-  parent's object, where the parent's query shows it): another list that shows them (a
-  query, another feed) keeps them. Pending and taken back like `remove`; the feed is the
-  list it showed when the mutation was called, as for `insert: { into: feed }`. A `from`
-  that is not a feed is NOGQL1126.
+- `remove: { from, value }` (`value` an object or an array of them, as above) hides them
+  from one list only: a list read from query data, named as `insert.into` names one
+  (`issue.labels({ first: 10 })?.nodes`, below), or a feed, what `startPages()` returned,
+  root or nested (page one in its parent's object, where the parent's query shows it).
+  Another list that shows them (a query, another feed, the same field of another object)
+  keeps them. Pending and taken back like `remove`; the feed is the list it showed when the
+  mutation was called, as for `insert: { into: feed }`. A `from` the compiler cannot find,
+  or a list of an object with no key fields, is NOGQL1126.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
   (`at: 'start'`, the default) or end. `into` is the list where the code reads it: a
   field of the query root (`query.todos({ limit })`), of an object with key fields
@@ -481,7 +483,9 @@ export function TodoLines({ limit }: { limit: number }) {
   literals, or `files.map((file) => ({ id: temporaryId(), name: file.name }))` (`flatMap`
   too), each item checked like the value; a nested object is a literal (the compiler writes
   its `__typename`) or query data, like the viewer, whose own query has to select what the
-  list reads of it (the error names the read to add). A field with arguments
+  list reads of it (the error names the read to add). The value itself can be query data of
+  the row's type: an object the server has, added to one more list (`value: label`, a label
+  of the repository put on an issue, below), checked the same way. A field with arguments
   (`avatar(size)`, `comments(first)`) is written once: the new object's value whatever the
   arguments. Other lists of the same type (other arguments, another field) show it where it
   has every field their items read; in development, one it is missing a field for says which.
@@ -525,12 +529,68 @@ $ nogql print TodoLines_add_addTodoMutation
 #   Query.todos: not asked again: you said refetch: false; the row is at the start until the list is next asked
 ```
 
-- A connection (`edges { cursor node }`) gets an edge with a cursor of its own
-  (`nogql:cursor:...`, never sent). A feed inserts at the start of its first page, and at
-  the end of its last page only once every page of the list is loaded: while `hasMore` is
-  true, `at: 'end'` shows nothing, and the item appears when its page loads. That is
-  judged on the feed the mutation named, or once it shows another list, on a mounted feed
-  that still shows that one.
+- A connection is named as the page reads it: the connection itself, its `nodes` or its
+  `edges`, nullable as the schema declares them (GitHub's field, its lists and their items
+  all are). The list is found by the object that holds the connection, by its key, and the
+  field's arguments: the connection and edge types need no key (an object that holds one
+  without key fields is NOGQL1127, which names it). The row goes into whichever of `nodes`
+  and `edges` the page's queries read: the object into `nodes`, an edge with it as its
+  `node` into `edges`.
+
+```tsx
+// src/IssueLabels.tsx
+import { startMutation, startQuery } from './graphql';
+
+export function IssueLabels({ number }: { number: number }) {
+  const query = startQuery();
+  const mutation = startMutation();
+  const repository = query.repository({ owner: 'octo', name: 'hello' });
+  const issue = repository?.issue({ number });
+  const all = repository?.labels({ first: 50 })?.nodes ?? [];
+  if (!issue) return null;
+  const labels = issue.labels({ first: 10 });
+  return (
+    <div>
+      <p>{labels?.totalCount ?? 0} labels</p>
+      <ul>
+        {(labels?.nodes ?? []).map((label) => label && (
+          <li key={label.id}>
+            {label.name}{' '}
+            <button onClick={() => mutation.removeLabelsFromLabelable(
+              { input: { labelableId: issue.id, labelIds: [label.id] } },
+              { remove: { from: issue.labels({ first: 10 })?.nodes, value: label } },
+            )}>Remove</button>
+          </li>
+        ))}
+      </ul>
+      {all.map((label) => label && (
+        <button key={label.id} style={{ color: `#${label.color}` }} onClick={() => mutation.addLabelsToLabelable(
+          { input: { labelableId: issue.id, labelIds: [label.id] } },
+          { insert: { into: issue.labels({ first: 10 })?.nodes, value: label } },
+        )}>{label.name}</button>
+      ))}
+    </div>
+  );
+}
+```
+
+- A label of the repository shows on the issue at once, and a remove takes it off the
+  issue's list alone: the repository's list keeps it. What the row changes that the client
+  cannot write stays the server's until it answers: the count (`totalCount`, any field of
+  the connection's own) shows the number without the row, so the page above shows one
+  label more than it counts while the mutation runs; `pageInfo` stays as the server gave
+  it. An edge inserted gets the cursor of its neighbour (the edge that was last for
+  `at: 'end'`, first for `'start'`), so a page asked from it asks what it asked without the
+  row; with no edge beside it, `pageInfo.endCursor` (`startCursor`) where the query selects
+  it and it is set, else the empty string. Where a page reads the count or the cursors
+  beside the rows, the list is asked again once the mutation succeeds, whatever `refetch`
+  says (with `refetch: false`, NOGQL1363 says so). An edge field other than `node` and
+  `cursor` (GitHub's `StargazerEdge.starredAt`) has no value in an insert: it is refused
+  (NOGQL1129); leave `insert` out and the list is asked again.
+- A feed inserts at the start of its first page, and at the end of its last page only once
+  every page of the list is loaded: while `hasMore` is true, `at: 'end'` shows nothing, and
+  the item appears when its page loads. That is judged on the feed the mutation named, or
+  once it shows another list, on a mounted feed that still shows that one.
 - Reordering is not a list operation: order the list by a field and patch that field.
   For drag-to-reorder, give each item a `position` and write the new one:
 
