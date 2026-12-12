@@ -209,18 +209,23 @@ interface Inserted {
   missing?: string;
 }
 
-/** An object `remove: { from: feed }` hides from that feed while its overlay applies. */
+/**
+ * An object `remove: { from }` hides from one list while its overlay applies: a feed's
+ * (`feed`), or a list read from query data (`list`: a connection's edges and nodes both).
+ */
 interface Scoped {
   readonly seq: number;
   readonly entity: string;
   readonly typename: string;
   readonly keys: Record<string, unknown>;
   /** What `startPages()` handed out. */
-  readonly feed: unknown;
-  readonly client: Client;
+  readonly feed?: unknown;
+  readonly client?: Client | undefined;
   /** The list the feed showed when the mutation was called, and its page keys then: where the object is hidden whatever the call site shows later. */
-  readonly origin: FeedOrigin;
-  readonly pages: readonly number[];
+  readonly origin?: FeedOrigin | undefined;
+  readonly pages?: readonly number[] | undefined;
+  /** A list read from query data, found as an insert's is (see `ListAt`), and the typename and key fields of the object it is a field of. */
+  readonly list?: (ListAt & { readonly parentType: Inserted['parentType'] }) | undefined;
   /** The key fields of the type a nested feed belongs to (its page one is its parent's). */
   readonly owner?: { readonly typename: string; readonly keys: readonly string[] } | undefined;
 }
@@ -1005,6 +1010,8 @@ function rebuildTypenames(store: Store): void {
       store.typenames.set(scoped.typename, Object.keys(scoped.keys));
       const owner = scoped.owner;
       if (owner && !store.typenames.has(owner.typename)) store.typenames.set(owner.typename, owner.keys);
+      const parent = scoped.list?.parentType;
+      if (parent) store.typenames.set(parent.typename, parent.keys);
     }
     for (const inserted of overlay.inserts) {
       if (inserted.parentType) store.typenames.set(inserted.parentType.typename, inserted.parentType.keys);
@@ -1202,14 +1209,22 @@ function apply(
   /** Where each `remove: { from: feed }` hides its object: every page of the feed, looked up once per pass. */
   const scopedTargets = new Map<Scoped, FeedTarget[]>();
 
-  /** The lists of this object that are a feed's a `remove: { from }` hides its object from. */
+  /** The lists of this object a `remove: { from }` hides its object from: a feed's, or the list read from query data it names. */
   const removeFrom = (object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined): Record<string, unknown> => {
     let out = object;
     for (const scoped of merged.scoped) {
-      let found = scopedTargets.get(scoped);
-      if (!found) scopedTargets.set(scoped, (found = scopedTargetsOf(scoped.client, scoped)));
-      for (const target of found) {
-        const name = listIn(target, out, own, path, trail);
+      let names: (string | undefined)[];
+      const read = scoped.list;
+      if (read) {
+        // A list read from query data: found as an insert's is, by its parent (or its place) and the read's arguments.
+        if (read.place) names = key === read.place.key && trail && sameTrail(trail, read.place.path) ? [read.key] : [];
+        else names = (read.parent === null ? !path : own !== undefined && own === read.parent) && sameVariables(read, variables) ? [read.key] : [];
+      } else {
+        let found = scopedTargets.get(scoped);
+        if (!found) scopedTargets.set(scoped, (found = scopedTargetsOf(scoped.client!, scoped)));
+        names = found.map((target) => listIn(target, out, own, path, trail));
+      }
+      for (const name of names) {
         if (name === undefined) continue;
         const list = out[name];
         const other = (item: unknown) => {
@@ -1265,7 +1280,7 @@ function apply(
         // A connection: its edges and its nodes, whichever the query reads, each gain the object.
         let connection = list;
         if (Array.isArray(list.edges)) {
-          const edges = add(list.edges, at(where, 'edges'), inserted, true);
+          const edges = add(list.edges, at(where, 'edges'), inserted, true, list);
           if (edges !== list.edges) connection = { ...connection, edges };
         }
         if (Array.isArray(list.nodes)) {
@@ -1282,7 +1297,7 @@ function apply(
   };
 
   /** The list with the inserted object at its start or end: unless it has it, or the value lacks a field its items select. */
-  const add = (list: readonly unknown[], path: string, inserted: Inserted, edges: boolean): readonly unknown[] => {
+  const add = (list: readonly unknown[], path: string, inserted: Inserted, edges: boolean, connection?: Record<string, unknown>): readonly unknown[] => {
     const typename = typeof inserted.value.__typename === 'string' ? inserted.value.__typename : inserted.type;
     const itemOf = (item: unknown) => (edges && isObject(item) ? item.node : item);
     // Removed by a call made after the one that inserts it.
@@ -1408,7 +1423,7 @@ function apply(
       const edge: Record<string, unknown> = {};
       for (const name of Object.keys(form)) {
         if (name === '__typename') edge[name] = inserted.edge;
-        else if (name === 'cursor') edge[name] = `nogql:cursor:${inserted.entity}`;
+        else if (name === 'cursor') edge[name] = cursorBeside(list, inserted.at, connection);
         else if (name === 'node') edge[name] = item;
         else {
           missing ??= name;
@@ -1427,6 +1442,20 @@ function apply(
     // What other mutations write of the object (a patch of the row the insert shows) applies to it too.
     item = visit(item, path) as Record<string, unknown>;
     return inserted.at === 'end' ? [...list, item] : [item, ...list];
+  };
+
+  /**
+   * The cursor of an edge inserted at `at`: its neighbour's (the edge that was last, or first),
+   * so a page asked from it asks what it would have asked without the row; with no neighbour,
+   * the connection's `pageInfo.endCursor` (`startCursor`) where the query selects it and it is
+   * set; else the empty string. The server's answer gives the row its own.
+   */
+  const cursorBeside = (list: readonly unknown[], at: 'start' | 'end', connection: Record<string, unknown> | undefined): string => {
+    const neighbour = at === 'end' ? list[list.length - 1] : list[0];
+    if (isObject(neighbour) && typeof neighbour.cursor === 'string') return neighbour.cursor;
+    const info = connection?.pageInfo;
+    const cursor = isObject(info) ? info[at === 'end' ? 'endCursor' : 'startCursor'] : undefined;
+    return typeof cursor === 'string' ? cursor : '';
   };
 
   /** Without the overlays' typenames: by `id`, for nested query data the overlays do not name. */
@@ -1612,9 +1641,10 @@ function feedTargetOf(inserted: Inserted, page: number | undefined): FeedTarget 
  * still shows that list), page one of a nested feed in its parent's object.
  */
 function scopedTargetsOf(client: Client, scoped: Scoped): FeedTarget[] {
-  const feed = destinationOf(client, scoped.feed, scoped.origin);
-  const pages = feed ? feed.keys : scoped.pages;
   const { origin } = scoped;
+  if (!origin) return [];
+  const feed = destinationOf(client, scoped.feed, origin);
+  const pages = feed ? feed.keys : scoped.pages ?? [];
   return pages.map((page) => (origin.given && page === origin.first ? origin.given : { page, within: origin.within, list: origin.list }));
 }
 
@@ -1627,7 +1657,7 @@ function refetchedPageOf(inserted: Inserted): number | undefined {
 }
 
 /** Whether a query's variables are those the insert's list was read with (by name, or where a fragment reads it, by the field's arguments). */
-function sameVariables(inserted: Inserted, asked: Asked | undefined): boolean {
+function sameVariables(inserted: ListAt, asked: Asked | undefined): boolean {
   const variables = asked?.variables;
   if (inserted.argumentValues) {
     const fields = asked?.document && fieldsNamed(asked.document).get(inserted.key!);
@@ -2714,6 +2744,25 @@ const sameTrail = (trail: readonly (string | number)[], path: readonly (string |
  * query (a list read with other values is another list). Undefined when nothing shows it:
  * a fallback the code made (`?? []`), or a view that is gone.
  */
+/**
+ * The list `remove.from` names, as the compiler wrote it (see `insert.into`): where it shows,
+ * found as an insert's is. Undefined where its parent has no key on screen or it shows nowhere.
+ */
+function readListOf(store: Store, from: Record<string, unknown>, entities: OperationArtifact['entities']): Scoped['list'] {
+  const listed = 'list' in from ? listPlaceOf(store, from.list) : undefined;
+  const parent = listed ? (listed.place.path.length ? keyOf(listed.parent, entities) : null) : from.parent === null ? null : keyOf(from.parent, entities);
+  const place = listed && parent === undefined ? listed.place : undefined;
+  if (parent === undefined && !place) return undefined;
+  return {
+    parent: parent === null ? null : parent?.key,
+    parentType: parent ? { typename: parent.typename, keys: Object.keys(parent.keys) } : undefined,
+    place,
+    key: listed ? listed.key : typeof from.key === 'string' ? from.key : undefined,
+    variables: listed ? listed.variables : variablesOf(from),
+    argumentValues: argumentValuesOf(from),
+  };
+}
+
 function listPlaceOf(store: Store, list: unknown): { parent: unknown; key: string; place: Place; variables: Record<string, string> | undefined } | undefined {
   const target = unguarded(list);
   if (typeof target !== 'object' || target === null) return undefined;
@@ -2849,15 +2898,22 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
   const removed = new Map<string, Entity>();
   const scoped: Scoped[] = [];
   const remove = request.remove;
-  // `remove: { from: feed, value }`: the compiler wrote the feed as `{ feed, type, edge }`.
-  const from = isObject(remove) && 'from' in remove && 'value' in remove && !('__typename' in remove) && isObject(remove.from) ? remove.from : undefined;
-  if (from) {
+  // `remove: { from, value }`: the compiler wrote a feed as `{ feed, type, edge }`, a list read from query data as an
+  // insert's (`{ parent, key, type, edge }`, `{ list, type, edge }`). Null where the page read none: nothing to hide.
+  const from = isObject(remove) && 'from' in remove && 'value' in remove && !('__typename' in remove) ? remove.from : undefined;
+  if (isObject(from) && !('feed' in from)) {
+    const read = readListOf(store, from, artifact.entities);
+    for (const item of read ? asArray((remove as Record<string, unknown>).value) : []) {
+      const found = keyOf(item, artifact.entities);
+      if (found) scoped.push({ seq, entity: found.key, typename: found.typename, keys: found.keys, list: read });
+    }
+  } else if (isObject(from)) {
     const shows = 'feed' in from ? feedOf(from.feed) : undefined;
     for (const item of shows?.keys.length ? asArray((remove as Record<string, unknown>).value) : []) {
       const found = keyOf(item, artifact.entities);
       if (found) scoped.push({ seq, entity: found.key, typename: found.typename, keys: found.keys, feed: from.feed, client: store.client, origin: originOf(shows!), pages: shows!.keys, owner: shows!.given?.owner });
     }
-  } else {
+  } else if (from === undefined) {
     for (const item of asArray(remove)) {
       const found = keyOf(item, artifact.entities);
       if (found) removed.set(found.key, { typename: found.typename, keys: found.keys, fields: new Map() });
@@ -2900,7 +2956,8 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
         value,
         entity: found.key,
         at,
-        quiet: (at === 'end' && !!shows?.appends) || (request.refetch === false && full === undefined),
+        // Not where a page reads what the row changes and the client cannot write (the connection's count, its cursors).
+        quiet: (at === 'end' && !!shows?.appends) || (request.refetch === false && full === undefined && !artifact.counted?.insert),
         appended: at === 'end' && !!shows?.appends,
         promised: request.refetch === false,
         full,
@@ -2933,6 +2990,8 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
     asks: (key) => {
       if (overlay.skips?.has(key) || appendedTo(overlay, key)) return false;
       if (refetch === undefined || overlay.inserts.some((inserted) => !inserted.quiet)) return true;
+      // A list a remove takes the row out of, whose count a page reads: asked whatever refetch says.
+      if (artifact.counted?.remove && overlay.scoped.some((each) => each.list)) return true;
       if (!refetch) return false;
       for (const view of store.views) {
         if (view.typenames?.some((typename) => refetch.includes(typename)) && [...view.shown()].some(([shown]) => shown === key)) return true;
@@ -3546,7 +3605,7 @@ function aliased(overlay: Overlay, from: string, alias: Alias): void {
     overlay.removed.set(alias.key, { typename: alias.typename, keys: alias.keys, fields: new Map() });
   }
   for (const each of overlay.scoped) {
-    if (each.entity === from && !overlay.scoped.some((other) => other.entity === alias.key && other.feed === each.feed)) {
+    if (each.entity === from && !overlay.scoped.some((other) => other.entity === alias.key && other.feed === each.feed && other.list === each.list)) {
       overlay.scoped = [...overlay.scoped, { ...each, entity: alias.key, typename: alias.typename, keys: alias.keys }];
     }
   }
