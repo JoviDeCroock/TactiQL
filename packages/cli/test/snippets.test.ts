@@ -164,6 +164,9 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
   // Next.js is not installed next to the example: the types of what the samples import from it.
   mkdirSync(join(dir, 'root'), { recursive: true });
   writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);
+  // Nor are zustand and TanStack Table: the part of their types the samples use.
+  writeFileSync(join(dir, 'root', 'zustand.d.ts'), ZUSTAND_TYPES);
+  writeFileSync(join(dir, 'root', 'tanstack-table.d.ts'), TANSTACK_TABLE_TYPES);
   if (signals) {
     mkdirSync(join(dir, 'node_modules', '@preact'), { recursive: true });
     symlinkSync(realpathSync(join(repo, 'packages', 'runtime', 'node_modules', '@preact', 'signals-core')), join(dir, 'node_modules', '@preact', 'signals-core'));
@@ -213,6 +216,39 @@ const NEXT_TYPES = `declare module 'next/cache' {
 declare module 'next/headers' {
   export function cookies(): Promise<{ get(name: string): { value: string } | undefined }>;
   export function headers(): Promise<Headers>;
+}
+`;
+
+/** What the samples use of zustand 5, without its middleware types. */
+const ZUSTAND_TYPES = `declare module 'zustand' {
+  type SetState<T> = (partial: T | Partial<T> | ((state: T) => T | Partial<T>), replace?: false) => void;
+  export interface StoreApi<T> {
+    setState: SetState<T>;
+    getState: () => T;
+    subscribe: (listener: (state: T, previousState: T) => void) => () => void;
+  }
+  export type StateCreator<T> = (set: SetState<T>, get: () => T, api: StoreApi<T>) => T;
+  type ExtractState<S> = S extends { getState: () => infer T } ? T : never;
+  export type UseBoundStore<S extends StoreApi<unknown>> = { (): ExtractState<S>; <U>(selector: (state: ExtractState<S>) => U): U } & S;
+  export function create<T>(): (initializer: StateCreator<T>) => UseBoundStore<StoreApi<T>>;
+  export function create<T>(initializer: StateCreator<T>): UseBoundStore<StoreApi<T>>;
+}
+`;
+
+/** What the table sample uses of TanStack Table 8. */
+const TANSTACK_TABLE_TYPES = `declare module '@tanstack/react-table' {
+  export interface ColumnDef<T> { id?: string; header?: string; cell?: unknown; accessorFn?: (row: T) => unknown }
+  export interface ColumnHelper<T> {
+    accessor<K extends keyof T>(key: K, column?: { header?: string }): ColumnDef<T>;
+    accessor<V>(read: (row: T) => V, column: { id: string; header?: string }): ColumnDef<T>;
+  }
+  export function createColumnHelper<T>(): ColumnHelper<T>;
+  export interface Cell<T> { id: string; column: { columnDef: ColumnDef<T> }; getContext(): unknown }
+  export interface Row<T> { id: string; original: T; getVisibleCells(): Cell<T>[] }
+  export interface Table<T> { getRowModel(): { rows: Row<T>[] } }
+  export function getCoreRowModel<T>(): (table: Table<T>) => unknown;
+  export function useReactTable<T>(options: { data: readonly T[]; columns: ColumnDef<T>[]; getCoreRowModel: (table: Table<T>) => unknown; getRowId?: (row: T) => string }): Table<T>;
+  export function flexRender(render: unknown, context: unknown): string;
 }
 `;
 

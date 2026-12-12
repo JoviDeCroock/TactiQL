@@ -172,18 +172,18 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
 
   it('names a guard written in a nested function, where the read is followed: a handler, around one, a computed, a helper', () => {
     // The guard runs in the handler, after the query started: `name` is fetched whatever `enabled` is.
-    expect(ignored('nested_InHandlerQuery')).toEqual({ count: 1, rows: { 'viewer.name': ['enabled @34: in onClick'] } });
+    expect(ignored('fields_nested_InHandlerQuery')).toEqual({ count: 1, rows: { 'viewer.name': ['enabled @34: in onClick'] } });
     expect(ignored('conditions_DeferredQuery').rows).toEqual({ 'viewer.name': ['props.enabled @21: in onClick()'] });
     // The guard is around the handler: when the query starts, the read is not under it.
-    expect(ignored('nested_AroundHandlerQuery')).toEqual({ count: 1, rows: { 'todos_63f06fd0.done': ['enabled @40: the read is in onClick'] } });
-    expect(ignored('computed_InComputedQuery')).toEqual({ count: 1, rows: { 'todo_ddac779b.text': ['Date.now() > 0 @7: in the function passed to useComputed()'] } });
+    expect(ignored('fields_nested_AroundHandlerQuery')).toEqual({ count: 1, rows: { 'todos_63f06fd0.done': ['enabled @40: the read is in onClick'] } });
+    expect(ignored('fields_computed_InComputedQuery')).toEqual({ count: 1, rows: { 'todo_ddac779b.text': ['Date.now() > 0 @7: in the function passed to useComputed()'] } });
     // In a helper, at the helper's line: a call no query can make, and a parameter that is a fragment argument (kept).
-    expect(ignored('nested_InHelperCallQuery')).toEqual({ count: 1, rows: { 'todo_6eb47651.tags': ['new Date().getDay() === 0 @24: a call'] } });
-    expect(ignored('nested_InHelperKeptQuery')).toEqual({ count: 0, rows: {} });
-    expect(fields('nested_InHelperKeptQuery').rows.find((row) => row.field === 'note')!.when).toBe('$full');
+    expect(ignored('fields_nested_InHelperCallQuery')).toEqual({ count: 1, rows: { 'todo_6eb47651.tags': ['new Date().getDay() === 0 @24: a call'] } });
+    expect(ignored('fields_nested_InHelperKeptQuery')).toEqual({ count: 0, rows: {} });
+    expect(fields('fields_nested_InHelperKeptQuery').rows.find((row) => row.field === 'note')!.when).toBe('$full');
     // An array callback runs while rendering: its guard on state becomes @include.
-    expect(ignored('nested_InCallbackQuery')).toEqual({ count: 0, rows: {} });
-    expect(fields('nested_InCallbackQuery').rows.find((row) => row.field === 'text')!.when).toBe('$show');
+    expect(ignored('fields_nested_InCallbackQuery')).toEqual({ count: 0, rows: {} });
+    expect(fields('fields_nested_InCallbackQuery').rows.find((row) => row.field === 'text')!.when).toBe('$show');
   });
 
   it('never says a guard was ignored where the document keeps it: root fields under if, ?:, an early return, a rendered child', () => {
@@ -204,7 +204,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
 
   it("never reports a feed's own next function as an ignored guard", () => {
     // `(page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null)`: the feed's bookkeeping.
-    for (const name of ['Feed_feedPagesQuery', 'Feed_Board_donePagesQuery', 'nested_UserTodos_feedPagesQuery', 'nested_ProfileQuery']) {
+    for (const name of ['Feed_feedPagesQuery', 'Feed_Board_donePagesQuery', 'pages_nested_UserTodos_feedPagesQuery', 'pages_nested_ProfileQuery']) {
       expect(ignored(name), name).toEqual({ count: 0, rows: {} });
     }
     const cursor = fields('Feed_feedPagesQuery').rows.find((row) => row.field === 'endCursor')!;

@@ -120,8 +120,8 @@ describe('one mistake, one diagnostic', () => {
     const diagnostics = compiler.transform(file('cascade/context.tsx'))!.diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['15:12 NOGQL1001']);
     const [diagnostic] = diagnostics;
-    expect(diagnostic!.message).toContain('"useState" keeps its value across renders');
-    expect(diagnostic!.message).toContain('The same data is read in 5 other places (listed as related), which this fixes too.');
+    expect(diagnostic!.message).toContain('"todo" keeps a Todo across renders (useState)');
+    expect(diagnostic!.message).toContain('It is read or set in 5 other places (listed as related), which this fixes too.');
     expect(diagnostic!.related!.map((related) => `${related.line}:${related.column} ${related.message}`)).toEqual([
       '16:39 also read here, from the same data: "todo"',
       '17:14 also read here, from the same data: "todo"',
