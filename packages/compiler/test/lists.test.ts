@@ -435,7 +435,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('cache updates on %s', (backe
   });
 
   // The config's keys: an inserted row (an event's, a mutation's) is told from the list's rows by the key it sets.
-  const withKeys = async (keys: Record<string, readonly string[] | null>, names: readonly string[]) => {
+  const withKeys = async (keys: Record<string, string[] | null>, names: readonly string[]) => {
     const keyed = await Compiler.create(resolveConfig({ root: small, schema: 'schema.graphql', backend, keys }));
     try {
       return names.map((name) => keyed.transform(join(small, 'src', name))!);

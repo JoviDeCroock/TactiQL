@@ -64,7 +64,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session on %s', (backend) 
     const session = new BuildSession({ config: { schema: 'schema.graphql', backend } });
     await session.start(root, { serve: true, production: false });
     try {
-      const fragments = () => session.transform(parent, readFileSync(parent, 'utf8'))!.code.match(/fragment \w+/g);
+      const fragments = () => session.transform(parent, readFileSync(parent, 'utf8'))!.code!.match(/fragment \w+/g);
       for (const file of session.compiler!.sourceFiles()) session.transform(file, readFileSync(file, 'utf8'));
       expect(fragments()).toEqual(['fragment List_todo']);
 

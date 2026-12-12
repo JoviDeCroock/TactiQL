@@ -1476,7 +1476,7 @@ describe('tactiql check: the topics of the agents guide', () => {
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain(`<!-- tactiql:start ${version} -->`);
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     // Another version's, and one written before markers had a version: once, naming the command.
-    for (const [marker, said] of [['<!-- tactiql:start 0.0.0-older -->', 'version 0.0.0-older'], ['<!-- tactiql:start -->', 'an earlier version']]) {
+    for (const [marker, said] of [['<!-- tactiql:start 0.0.0-older -->', 'version 0.0.0-older'], ['<!-- tactiql:start -->', 'an earlier version']] as const) {
       writeFileSync(join(dir, 'AGENTS.md'), readFileSync(join(dir, 'AGENTS.md'), 'utf8').replace(/<!-- tactiql:start[^>]*-->/, marker));
       const { text, json, status } = await notes();
       expect(status).toBe(0);

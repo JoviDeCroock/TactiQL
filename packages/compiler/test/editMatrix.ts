@@ -25,7 +25,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
-import { buildSchema, getNamedType, isEnumType, isListType, isNonNullType, isObjectType, isScalarType, type GraphQLObjectType } from 'graphql';
+import { buildSchema, getNamedType, isEnumType, isListType, isNonNullType, isObjectType, isScalarType, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
 import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast';
 import { BuildSession, type BackendName } from '../src/index.ts';
 import { closeJsxParser, withTsx } from './jsxCalls.ts';
@@ -383,7 +383,7 @@ export const EDIT_KINDS: Record<string, EditMaker> = {
 };
 
 /** The edits of a module, kind by kind. */
-export function editsOf(module: string, files: ReadonlySet<string>, schema: ReturnType<typeof buildSchema>, kinds = Object.keys(EDIT_KINDS)): MatrixEdit[] {
+export function editsOf(module: string, files: ReadonlySet<string>, schema: ReturnType<typeof buildSchema>, kinds: readonly string[] = Object.keys(EDIT_KINDS)): MatrixEdit[] {
   const text = readFileSync(module, 'utf8');
   const out: MatrixEdit[] = [];
   withTsx(text, (file) => {
@@ -525,7 +525,7 @@ export const schemaOf = (fixture: string) => buildSchema(readFileSync(join(fixtu
 export function anchorModule(schema: ReturnType<typeof buildSchema>, fieldsOf: (type: string) => readonly string[]): string | undefined {
   const query = schema.getQueryType();
   if (!query) return undefined;
-  const literal = (named: ReturnType<typeof getNamedType>): string | undefined => {
+  const literal = (named: GraphQLNamedType): string | undefined => {
     if (isEnumType(named)) return `'${named.getValues()[0]!.name}'`;
     if (named.name === 'Int' || named.name === 'Float') return '1';
     if (named.name === 'Boolean') return 'true';

@@ -253,7 +253,10 @@ describe('tactiql init --schema <url>', () => {
   const TOKEN = 'secret-token-1234';
   beforeAll(async () => {
     // graphql is the compiler's dependency; a server that answers introspection with it.
-    const graphql = createRequire(join(here, '..', '..', 'compiler', 'package.json'))('graphql') as typeof import('graphql');
+    const graphql = createRequire(join(here, '..', '..', 'compiler', 'package.json'))('graphql') as {
+      buildSchema(source: string): unknown;
+      graphql(args: { schema: unknown; source: string }): Promise<unknown>;
+    };
     const schema = graphql.buildSchema(SCHEMA);
     server = createServer(async (req, res) => {
       // A throw here answers with its message: a response never ended leaves init waiting for good.
