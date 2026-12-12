@@ -41,7 +41,7 @@ import { forgetWalks } from './scope.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
-import { abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
+import { abstractResultTypes, afterMutation, afterMutationGraphcache, carriedFields, compactPlaces, selectedOn, selectionsOn, type AfterMutation, type MutationCache, insertedAt, insertTargets, mutationResultTypes, namedResultTypes, pagedArguments, queryPlaces, wholeLists, type InsertTarget, type QueryPlaces } from './refetch-rule.ts';
 import { guardVariables, skipInfo, type SkipInfo } from './skip.ts';
 import {
   createSelectionSet,
@@ -929,7 +929,8 @@ export class Compiler implements AnalysisHost {
     const all = this.projectQueries();
     const itemFields = this.itemFields(all);
     const rows = afterMutation(entities, first.typenames, all, mutationResultTypes(this.schema, first.document, entities),
-      namedResultTypes(this.schema, first.document, entities), abstractResultTypes(this.schema, first.document, entities), itemFields);
+      namedResultTypes(this.schema, first.document, entities), abstractResultTypes(this.schema, first.document, entities), itemFields,
+      wholeLists(this.schema, first.document, entities));
     return new Map([...carriedFields(rows, itemFields)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([type, names]) => [type, [...names].sort()]));
   }
 
@@ -950,11 +951,16 @@ export class Compiler implements AnalysisHost {
         const query = byName.get(name);
         return query ? selectionsOn(this.schema, query.document, type, (each) => this.identityOf(each)) : undefined;
       };
-      return { cache: 'graphcache', rows: afterMutationGraphcache(operation.entities, operation.typenames, queries, operation.directResultTypes ?? [], operation.abstractResultTypes ?? [], selections) };
+      return {
+        cache: 'graphcache',
+        rows: afterMutationGraphcache(operation.entities, operation.typenames, queries, operation.directResultTypes ?? [], operation.abstractResultTypes ?? [], selections,
+          wholeLists(this.schema, operation.document, operation.entities)),
+      };
     }
     return {
       cache: 'document',
-      rows: afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes, operation.abstractResultTypes, this.itemFields(queries)),
+      rows: afterMutation(operation.entities, operation.typenames, queries, operation.directResultTypes, operation.namedResultTypes, operation.abstractResultTypes, this.itemFields(queries),
+        wholeLists(this.schema, operation.document, operation.entities)),
     };
   }
 

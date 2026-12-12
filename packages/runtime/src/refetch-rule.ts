@@ -238,7 +238,9 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
   for (const entry of reads) {
     const name = fieldOf(entry);
     // The entry as the compiler wrote it (`timeline(first:)`, `address{}`): `nogql print`'s words.
-    if (unpatched(entry) || !object.fields.has(name)) return `reads ${type}.${entry}`;
+    // A list the result carries whole (`reactionGroups[]`, see `wholeList` in optimistic.ts) the patch writes as it is.
+    const whole = entry === `${name}[]` && Array.isArray(object.fields.get(name));
+    if ((unpatched(entry) && !whole) || !object.fields.has(name)) return `reads ${type}.${entry}`;
     const written = object.fields.get(name);
     const now = shown[name];
     const ref = result.refOf(written);

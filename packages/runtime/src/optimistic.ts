@@ -1029,9 +1029,49 @@ function collectResult(data: unknown, fields: EntityFields, out: Map<string, Ent
     if (child !== undefined) entity.fields.set(name, new Ref(child));
     else if (value === null || !(isObject(value) || (Array.isArray(value) && value.some((item) => isObject(item) || Array.isArray(item))))) {
       entity.fields.set(name, value);
+    } else if (wholeList(value, fields)) {
+      // A list of objects without keys the compiler lists as carried (every query reads no
+      // more of its items than the result has): written whole, in place of the query's.
+      entity.fields.set(name, value);
     }
   }
   return key;
+}
+
+/**
+ * A list a field the result's object carries holds, written whole (see `collectResult`): no
+ * object in it, at any depth, is one with key fields, which the patch writes by key instead.
+ */
+function wholeList(value: unknown, fields: EntityFields): boolean {
+  if (!Array.isArray(value)) return false;
+  const plain = (each: unknown, depth: number): boolean => {
+    if (depth > 64) return false;
+    if (Array.isArray(each)) return each.every((item) => plain(item, depth + 1));
+    if (!isObject(each)) return true;
+    if (typeof each.__typename === 'string' && fields[each.__typename]?.keys.length) return false;
+    return Object.values(each).every((field) => plain(field, depth + 1));
+  };
+  return plain(value, 0);
+}
+
+/**
+ * The typenames in a mutation's result that the patch does not write by key and does not write
+ * whole: those below a list it writes whole (see `wholeList`) are written with it.
+ */
+function unkeyedIn(data: unknown, fields: EntityFields, out = new Set<string>()): Set<string> {
+  if (Array.isArray(data)) for (const item of data) unkeyedIn(item, fields, out);
+  else if (isObject(data)) {
+    const typename = typeof data.__typename === 'string' ? data.__typename : undefined;
+    const type = typename === undefined ? undefined : fields[typename];
+    if (typename !== undefined && !type?.keys.length) out.add(typename);
+    const keyed = !!type?.keys.length && type.keys.every((name) => data[name] !== undefined && data[name] !== null);
+    for (const [name, value] of Object.entries(data)) {
+      if (name === '__typename') continue;
+      if (keyed && type!.fields.includes(name) && wholeList(value, fields)) continue;
+      unkeyedIn(value, fields, out);
+    }
+  }
+  return out;
 }
 
 /** The key of an object `remove` names or `insert` shows, by the key fields the compiler listed for its type. */
@@ -2981,7 +3021,7 @@ function resultOf(artifact: OperationArtifact, data: unknown): Result | undefine
   const direct = new Set<string>();
   for (const value of Object.values(data)) collectResult(value, fields, objects, direct);
   const keyNames = new Map(Object.entries(fields).filter(([, type]) => type.keys.length).map(([typename, type]) => [typename, type.keys] as const));
-  const unkeyed = new Set([...typenamesIn(data)].filter((typename) => !keyNames.has(typename)));
+  const unkeyed = unkeyedIn(data, fields);
   const result: Result = {
     objects,
     direct,

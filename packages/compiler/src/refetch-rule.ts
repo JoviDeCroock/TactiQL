@@ -95,11 +95,63 @@ function isList(type: GraphQLOutputType): boolean {
 export const unpatched = (entry: string): boolean => /[)\]}]$/.test(entry);
 
 /**
- * Whether the result carries what an entry of `reads` reads of its object, for Graphcache to
- * write: the field is in the result's `fields` (a list or an object without keys there is
- * written whole, with what every query reads below it), and it takes no arguments.
+ * Whether the result carries what an entry of `reads` reads of its object: a field in the
+ * result's `fields` that the patch writes (no arguments, not a list of objects nor an object
+ * without keys), or a list it writes whole (`whole`, see `wholeLists`). An object without keys
+ * (`address{}`) is not: the result may carry less of it than a query reads.
  */
-const carriedWhole = (entity: ResultEntities[string], entry: string): boolean => !entry.includes('(') && entity.fields.includes(fieldOfEntry(entry));
+const carriedWhole = (entity: ResultEntities[string], type: string, entry: string, whole: ReadonlySet<string>): boolean => {
+  const field = fieldOfEntry(entry);
+  if (!entity.fields.includes(field)) return false;
+  return !unpatched(entry) || (entry === `${field}[]` && whole.has(`${type}.${field}`));
+};
+
+/**
+ * The lists a mutation's result carries whole, as `Type.field` (`Issue.reactionGroups`): a field
+ * of a keyed object in its `fields` (the compiler lists one there only when every query reads no
+ * more of its items than the result selects) whose items, at any depth, have no key fields. The
+ * patch writes it as it is, in place of a query's (the run time's `wholeList`). `only`: the types
+ * without keys the result has only inside such lists, which it writes with them.
+ */
+export function wholeLists(schema: SchemaModel, document: string, entities: ResultEntities | undefined): { lists: string[]; only: string[] } {
+  const { operation, collect } = selectionsOf(schema, document);
+  if (!entities || operation?.operation !== 'mutation' || !schema.mutationType) return { lists: [], only: [] };
+  const lists = new Set<string>();
+  const inside = new Set<string>();
+  const outside = new Set<string>();
+  // Whether a keyed type is selected anywhere below (the patch then writes the list by key, not whole).
+  const keyedBelow = (owner: string, sets: readonly (SelectionSetNode | undefined)[], seen: Set<string>): boolean => {
+    for (const nodes of collect(sets, owner).values()) {
+      const field = schema.field(owner, nodes[0]!.name.value);
+      if (!field) continue;
+      for (const type of schema.possibleTypes(getNamedType(field.type).name)) {
+        if (entities[type]?.keys.length) return true;
+        if (seen.has(type)) continue;
+        if (keyedBelow(type, nodes.map((node) => node.selectionSet), new Set([...seen, type]))) return true;
+      }
+    }
+    return false;
+  };
+  const visit = (owner: string, sets: readonly (SelectionSetNode | undefined)[], whole: boolean, depth: number) => {
+    if (depth > 32) return;
+    for (const nodes of collect(sets, owner).values()) {
+      const node = nodes[0]!;
+      const field = schema.field(owner, node.name.value);
+      if (!field) continue;
+      const children = nodes.map((each) => each.selectionSet);
+      const named = getNamedType(field.type).name;
+      const list = !whole && !node.alias && !node.arguments?.length && !!entities[owner]?.keys.length && entities[owner]!.fields.includes(node.name.value) &&
+        isList(field.type) && schema.isComposite(named) && !keyedBelow(owner, [{ kind: Kind.SELECTION_SET, selections: nodes }], new Set());
+      if (list) lists.add(`${owner}.${node.name.value}`);
+      for (const type of schema.possibleTypes(named)) {
+        if (!entities[type]?.keys.length) (whole || list ? inside : outside).add(type);
+        visit(type, children, whole || list, depth + 1);
+      }
+    }
+  };
+  visit(schema.mutationType, [operation.selectionSet], false, 0);
+  return { lists: sorted(lists), only: sorted([...inside].filter((type) => !outside.has(type))) };
+}
 
 /** The field an entry of `reads` names. */
 export const fieldOfEntry = (entry: string): string => /^[_A-Za-z][_0-9A-Za-z]*/.exec(entry)![0];
@@ -511,16 +563,18 @@ export function afterMutation(
   namedTypes: readonly string[] = [],
   abstractTypes: readonly string[] = [],
   itemFields: (query: string, type: string) => readonly string[] | undefined = () => undefined,
+  whole: { readonly lists: readonly string[]; readonly only: readonly string[] } = { lists: [], only: [] },
 ): AfterMutation[] {
   const onlyLinked = (type: string, entity: ResultEntities[string]): boolean =>
     !directResultTypes.includes(type) && entity.fields.every((name) => entity.keys.includes(name));
+  const wholeSet = new Set(whole.lists);
   // The result's own types: the call's options add theirs to `entities` (an insert's parent
   // object), which the result does not return, and the run time goes by the result's data.
   const returned = Object.entries(entities ?? {}).filter(([type, entity]) => typenames.includes(type) && entity.keys.length && countsAsReturned(type, entity));
   // Without a keyed object the rule does not apply: every query of its types is asked again, as before.
   if (!returned.length) return [];
-  // The patch writes nothing of an object without key fields: a query that can hold its type is asked again.
-  const unkeyed = typenames.filter((type) => !entities?.[type]?.keys.length);
+  // The patch writes nothing of an object without key fields (but inside a list it writes whole): a query that can hold its type is asked again.
+  const unkeyed = typenames.filter((type) => !entities?.[type]?.keys.length && !whole.only.includes(type));
   const out: AfterMutation[] = [];
   for (const query of queries) {
     if (![...returned.map(([type]) => type), ...unkeyed].some((type) => query.typenames.includes(type))) continue;
@@ -553,7 +607,7 @@ export function afterMutation(
       if (!read || onlyLinked(type, entity)) continue;
       const when = `when it holds ${theObject(type)}`;
       for (const entry of sorted(read)) {
-        if (unpatched(entry) || !entity.fields.includes(fieldOfEntry(entry))) why.push({ rule: `reads ${type}.${entry}`, when, type });
+        if (!carriedWhole(entity, type, entry, wholeSet)) why.push({ rule: `reads ${type}.${entry}`, when, type });
       }
     }
     if (!why.length) {
@@ -561,7 +615,7 @@ export function afterMutation(
       const moved = places ? returned.flatMap(([type, entity]) => onlyLinked(type, entity) ? [] : [...(places.links.get(type) ?? [])]
         .filter(([field, targets]) => entity.fields.includes(field) && targets.some((target) => {
           const read = places.reads.get(target);
-          return !!read?.size && (!entities?.[target] || [...read].some((entry) => unpatched(entry) || !entities[target]!.fields.includes(fieldOfEntry(entry))));
+          return !!read?.size && (!entities?.[target] || [...read].some((entry) => !carriedWhole(entities[target]!, target, entry, wholeSet)));
         }))
         .map(([field]) => `${type}.${field}`)) : [];
       out.push({ query: query.name, outcome: 'patched', why, ...(moved.length ? { unlessMoved: sorted(new Set(moved)) } : {}) });
@@ -597,9 +651,11 @@ export function afterMutationGraphcache(
   directResultTypes: readonly string[],
   abstractTypes: readonly string[],
   selections: (query: string, type: string) => readonly string[] | undefined,
+  whole: { readonly lists: readonly string[] } = { lists: [] },
 ): AfterMutation[] {
   const onlyLinked = (type: string, entity: ResultEntities[string]): boolean =>
     !directResultTypes.includes(type) && entity.fields.every((name) => entity.keys.includes(name));
+  const wholeSet = new Set(whole.lists);
   const returned = Object.entries(entities ?? {}).filter(([type, entity]) => typenames.includes(type) && entity.keys.length && countsAsReturned(type, entity));
   const out: AfterMutation[] = [];
   for (const query of queries) {
@@ -612,7 +668,7 @@ export function afterMutationGraphcache(
       // A nested key-only link identifies its target: the cache writes nothing of it.
       if (onlyLinked(type, entity)) continue;
       for (const entry of selections(query.name, type) ?? []) {
-        if (!carriedWhole(entity, entry)) why.push({ rule: `reads ${type}.${entry}`, when: `when it holds ${theObject(type)}`, type });
+        if (!carriedWhole(entity, type, entry, wholeSet)) why.push({ rule: `reads ${type}.${entry}`, when: `when it holds ${theObject(type)}`, type });
       }
     }
     if (!why.length) {
