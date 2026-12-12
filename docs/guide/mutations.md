@@ -202,6 +202,7 @@ What a value may be, in one place (`optimistic`, `insert.value` and everything i
 | `null` | a nested object; an arm | clears the object, or shows nothing for the whole value |
 | a list: `[]`, `[{ ... }, { ... }]`, `xs.map((x) => ({ ... }))` (`flatMap`, after `filter`) | a scalar result's typed patch; a list field of an inserted value | each item like an object literal; an empty list is nothing |
 | a list of objects written from the list itself, `todo.labels.filter((label) => label.id !== id)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)` | a list field of a patched object | references to objects already in the list: each query shows it from its own objects, found by their key fields (one that lacks one of them shows its list until the mutation returns); a `null` item keeps its place; items without key fields cannot be found, so such a list is an error (NOGQL1074) |
+| a list of objects without key fields, `[...todo.reactions.map((r) => ({ ... })), ...(c ? [] : [{ ... }])]` | a list field of an object with key fields | written whole: each object has every field the project's queries read in it, and replaces the list each of them shows ([below](#lists-without-key-fields-and-fields-with-arguments)) |
 | query data, `author: query.viewer` | a nested object of an inserted value | its own query selects what the list's items read of it, not under a condition (`show && viewer.name` selects it only when `show` is); data a component receives is checked against the component's own reads of it, which every query that renders it selects |
 
 Not taken: a variable, a spread, a function that builds the object (`xs.map(toPatch)`), a list
@@ -319,15 +320,79 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   computed name typed as exactly one name, `const key = 'remove'`, is that name). The
   generated module types it
   per mutation (key fields required, the rest optional), so most mistakes are type
-  errors first; NOGQL1070 to NOGQL1075 and NOGQL1125 to NOGQL1129 explain the rest. An
-  interface or union result needs `__typename: 'Todo'`, a string literal.
-- Fields with arguments cannot be set. A list of scalars (`tags: ['urgent']`) is a value
-  like any other and is replaced whole; lists of objects change with `remove` and
-  `insert`, below.
+  errors first; NOGQL1070 to NOGQL1075, NOGQL1125 to NOGQL1129 and NOGQL1370 explain the rest. An
+  interface or union result needs its `__typename`: a string literal, `'Todo'`, or the
+  `__typename` of query data, `subject.__typename`, in a component that serves several types
+  (the compiler checks the value for each type it can be; one typed `string` is NOGQL1072).
+- A list of scalars (`tags: ['urgent']`) is a value like any other and is replaced whole;
+  lists of objects with key fields change with `remove` and `insert`, below; lists of
+  objects without them and fields with arguments are written whole, next.
 - Nothing to install: no exchange, any urql cache (Graphcache's own `optimistic` config
   keeps working). Without a running optimistic mutation, queries hand out urql's data
   as it is. In development, a value that matched nothing on screen logs a warning,
   usually a wrong `id` or a typo in a field.
+
+#### Lists without key fields, and fields with arguments
+
+A list of objects without key fields under an object with them (a todo's `reactions`) cannot
+be changed item by item: nothing tells its items apart. It is a value of the object that holds
+it, written whole:
+
+```tsx
+// src/Reactions.tsx
+import { startMutation, type Todo } from './graphql';
+
+export function Reactions({ todo }: { todo: Todo }) {
+  const mutation = startMutation();
+  const toggle = (emoji: string) => {
+    const mine = todo.reactions.some((r) => r.emoji === emoji && r.viewerHasReacted);
+    return mutation.react({ todoId: todo.id, emoji }, {
+      optimistic: {
+        id: todo.id,
+        reactions: [
+          ...todo.reactions.map((r) => r.emoji === emoji
+            ? { emoji: r.emoji, count: r.count + (mine ? -1 : 1), viewerHasReacted: !mine }
+            : { emoji: r.emoji, count: r.count, viewerHasReacted: r.viewerHasReacted }),
+          // The first reaction of its kind adds an item.
+          ...(todo.reactions.some((r) => r.emoji === emoji) ? [] : [{ emoji, count: 1, viewerHasReacted: true }]),
+        ],
+      },
+    });
+  };
+  return (
+    <span>
+      {todo.reactions.map((r) => (
+        <button key={r.emoji} onClick={() => toggle(r.emoji)}>{r.emoji} {r.count}{r.viewerHasReacted ? ' (you)' : ''}</button>
+      ))}
+    </span>
+  );
+}
+```
+
+- Write the list as a list literal (spread lists into it; `...(c ? [] : [{ ... }])` adds an
+  item only when `c` holds) or `xs.map((x) => ({ ... }))`, also after `filter`, `slice` or
+  `toSorted`. Each object has every field any query of the project reads in the list, on
+  each type the holding object can be (a type no query reads the list on needs nothing);
+  NOGQL1370 names a missing one and the component that reads it. The list replaces the one
+  every query shows under that object, built to what each reads.
+- The mutation selects the list as the project's queries read it, so its result carries
+  what each of them shows, and the server's list replaces the written one when it returns.
+- An object without key fields (not a list) under one with them is patched instead: the
+  fields written change, the rest stay.
+- A field with arguments that returns a scalar or objects without key fields
+  (`avatar(size: 32)`) is written the same way. One value, `avatar: url`, shows under every
+  set of arguments, which is right while the project reads the field with one set. Once it
+  reads it with more (`avatar({ size: 32 })` in one component, `avatar({ size: 64 })` in
+  another), the call needs a function of the arguments, `avatar: (args) => urlFor(args.size)`,
+  which the runtime calls for each set a query reads (`() => url` for the same value under
+  each). Adding a read with other arguments anywhere in the project makes NOGQL1370 ask for
+  the function at the call, naming the new read. A field with arguments that returns objects
+  with key fields cannot be written, nor can any in a `patch` (NOGQL1073).
+- A read with a variable argument (`avatar({ size })`) cannot be repeated in the mutation:
+  its result does not carry what that query shows. The query shows the written value, never
+  the one from before, and is asked again once after the mutation succeeds, whatever
+  `refetch` says. With `refetch: false` nothing asks it: it keeps the written value until
+  its next answer, and the compiler warns (NOGQL1371).
 
 #### Objects the result does not return: `patch`
 

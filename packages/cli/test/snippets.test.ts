@@ -35,6 +35,7 @@ afterAll(() => {
  * guide subscribes to the todos of one list, the optimistic samples call a mutation
  * that returns a payload wrapper and one that returns a scalar, and the patch samples write
  * counts no mutation returns (a user's `todoCount`; the root's `openCount` is the example's),
+ * the reactions sample writes a todo's reactions, a list without key fields, whole,
  * and the pagination samples read the list of a board, which has no id, and a chat's
  * messages, read from their end (`last`, `before`, `hasPreviousPage`, `startCursor`).
  */
@@ -44,10 +45,11 @@ function snippetSchema(): string {
     .replace('  todoAdded: Todo!', '  todoAdded(listId: ID): Todo!')
     .replace(
       '  deleteTodo(id: ID!): Boolean!\n',
-      '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n',
+      '  deleteTodo(id: ID!): Boolean!\n  renameTodo(id: ID!, text: String!): RenamePayload!\n  archiveTodo(id: ID!): Boolean!\n  react(todoId: ID!, emoji: String!): Todo!\n',
     )
+    .replace('  comments(first: Int): [Comment!]!\n}', '  comments(first: Int): [Comment!]!\n  reactions: [Reaction!]!\n}')
     .replace('  avatar(size: Int!): String!\n', '  avatar(size: Int!): String!\n  todoCount: Int!\n');
-  if (!extended.includes('todoAdded(listId') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount')) {
+  if (!extended.includes('todoAdded(listId') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount') || !extended.includes('reactions:')) {
     throw new Error('The example schema changed: update snippetSchema()');
   }
   // A type without an id or a Query field that takes its key: a list of it reads later pages by its parent's path.
@@ -60,6 +62,7 @@ function snippetSchema(): string {
     .replace('  hasNextPage: Boolean!\n  endCursor: String\n', '  hasNextPage: Boolean!\n  endCursor: String\n  hasPreviousPage: Boolean!\n  startCursor: String\n');
   if (!chat.includes('messages(channel') || !chat.includes('sendMessage') || !chat.includes('startCursor')) throw new Error('The example schema changed: update snippetSchema()');
   return `${chat}\ntype RenamePayload {\n  todo: Todo\n  userErrors: [String!]!\n}\n` +
+    'type Reaction {\n  emoji: String!\n  count: Int!\n  viewerHasReacted: Boolean!\n}\n' +
     'type Board {\n  name: String!\n  todoPages(first: Int!, after: String): TodoConnection!\n}\n' +
     'type Message {\n  id: ID!\n  text: String!\n}\ntype MessageEdge {\n  cursor: String!\n  node: Message!\n}\n' +
     'type MessageConnection {\n  edges: [MessageEdge!]!\n  pageInfo: PageInfo!\n}\n';
