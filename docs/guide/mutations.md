@@ -392,6 +392,11 @@ export function Reactions({ todo }: { todo: Todo }) {
   each). Adding a read with other arguments anywhere in the project makes NOGQL1370 ask for
   the function at the call, naming the new read. A field with arguments that returns objects
   with key fields cannot be written, nor can any in a `patch` (NOGQL1073).
+- Nor can a list or a field whose readers read an object with key fields under it, like the
+  nodes of a connection (`todoPages({ first: 10 }).edges[0].node.text`): those objects are
+  found by their key fields, and a value written whole would replace them. NOGQL1073 or
+  NOGQL1074 names the reader; where every query reads only values under it (a count), it is
+  written whole.
 - A read with a variable argument (`avatar({ size })`) cannot be repeated in the mutation:
   its result does not carry what that query shows. The query shows the written value, never
   the one from before, and is asked again once after the mutation succeeds, whatever

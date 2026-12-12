@@ -199,8 +199,8 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
     ['03', 'NOGQL1071', '{ done: true }'], // no key fields
     ['04', 'NOGQL1070', 'object }'], // an object in a variable under a payload without keys
     ['05', 'NOGQL1072', '{ id, done: true }'], // an interface without __typename
-    ['06', 'NOGQL1072', 'typename,'], // __typename not a literal
-    ['07', 'NOGQL1073', "note: 'x'"], // a field with arguments
+    ['06', 'NOGQL1072', 'String(typename),'], // __typename typed string (a union of literals, `subject.__typename`, is taken)
+    ['07', 'NOGQL1073', 'comments: []'], // a field with arguments that returns objects with key fields
     ['08', 'NOGQL1075', "bogus: 'x'"], // a field the type does not have
     ['09', 'NOGQL1074', '{ id, done: true }'], // a list result
     ['10', 'NOGQL1125', '{ id }'], // a scalar result without the type
