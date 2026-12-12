@@ -27919,24 +27919,29 @@ export class ModuleAnalysis {
     const casts = carried.length && input.name === undefined && context.fn && this.isLoose(expected) ? this.castTypesOfParameter(context.fn, input.index) : [];
     for (const cast of casts) this.sink(input.expression, cast, undefined);
     if (casts.length) return;
-    // A prop of a component that spreads its props whole (`<DataGrid {...props} />`): where it spreads them, what it hands
-    // on is followed or said (`spreadPassThrough`), so one cause is said once.
+    // A prop of a component of this module that spreads its props whole into a package's element (`<DataGrid {...props} />`):
+    // there what it hands on is said (`spreadPassThrough`), so one cause is said once. Not into a component the code is given
+    // (`<Inner {...props} />` of a higher-order component), where nothing says it.
     if (input.name !== undefined && context.fn && !this.isCallLike(context.node) && this.spreadsParameter(context.fn, input.index)) return;
     this.sink(input.expression, expected, this.unseen(context));
   }
 
-  /** Whether a function spreads a parameter whole (`{...props}`) in its own code, by its name. */
+  /**
+   * Whether a function of this module spreads a parameter whole (`{...props}`), by its name, as the attributes of a
+   * package's element (`tagComponent`), where `spreadPassThrough` says what it cannot see of it.
+   */
   private spreadsParameter(fn: FnNode, index: number): boolean {
     const k = this.kind;
     const name = fn.parameters[index]?.name;
-    if (!fn.body || name?.kind !== k.Identifier) return false;
+    if (!fn.body || name?.kind !== k.Identifier || fn.getSourceFile().fileName !== this.file) return false;
     const text = (name as Ast.Identifier).text;
     let found = false;
     const visit = (node: Ast.Node): void => {
       if (found) return;
-      if ((node.kind === k.JsxSpreadAttribute || node.kind === k.SpreadAssignment) &&
+      if (node.kind === k.JsxSpreadAttribute &&
         this.skipOuter((node as Ast.JsxSpreadAttribute).expression).kind === k.Identifier &&
-        (this.skipOuter((node as Ast.JsxSpreadAttribute).expression) as Ast.Identifier).text === text) {
+        (this.skipOuter((node as Ast.JsxSpreadAttribute).expression) as Ast.Identifier).text === text &&
+        this.packageCode(node.parent.parent as CallLike)) {
         found = true;
         return;
       }
