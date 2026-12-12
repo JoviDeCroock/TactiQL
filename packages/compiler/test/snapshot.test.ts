@@ -930,6 +930,39 @@ describe("every example's committed snapshot", () => {
   }, compileLimit(4));
 });
 
+// A query's `open` names each link by the type it is on and its response key (the run time looks
+// for it null there): not in the snapshot, which has what `tactiql print` says of it. With Graphcache
+// its words name the place (`when it shows no Order at Customer.activeOrder`, where the compiler
+// before said `when it holds no Order`): the file changes once, the same at every compile after,
+// and `tactiql diff` has no change to tell, every query being asked again before and after.
+describe('the words of a null link on Graphcache', () => {
+  const roots: string[] = [];
+  afterAll(() => roots.forEach((each) => rmSync(each, { recursive: true, force: true })));
+  const compiled = async () => {
+    mkdirSync(scratch, { recursive: true });
+    const root = realpathSync(mkdtempSync(join(scratch, 'null-links-')));
+    roots.push(root);
+    cpSync(join(here, 'fixtures', 'null-links'), root, { recursive: true });
+    const config = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true });
+    writeSchemaModule(config);
+    const compiler = await Compiler.create(config);
+    try {
+      return renderSnapshot(snapshotOf(compiler, compiler.check().operations));
+    } finally {
+      compiler.close();
+    }
+  };
+
+  it('change the file once and cost nothing tactiql diff tells', async () => {
+    const text = await compiled();
+    expect(await compiled()).toBe(text);
+    const previous = text.replace(/when it shows no (\w+) (?:at|in) [^:]+:/g, 'when it holds no $1:');
+    expect(text.split('\n').filter((line, at) => line !== previous.split('\n')[at])).toHaveLength(8);
+    expect(diffSnapshots(parseSnapshot(previous), parseSnapshot(text)).operations).toEqual([]);
+    expect(diffSnapshots(parseSnapshot(text), parseSnapshot(text)).operations).toEqual([]);
+  }, compileLimit(5));
+});
+
 // A call that removes an object (`remove`): the object belongs in no list or link, so an empty one
 // is not asked for it (the run time's rule, and print, leave it out). The snapshot says the same.
 describe('a call that removes an object, on Graphcache', () => {

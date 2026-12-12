@@ -391,7 +391,7 @@ describe('tactiql CLI', () => {
       outcome: 'asked',
       why: [{ rule: 'list of Todo', type: 'Todo' }, { rule: 'link to User from Todo', type: 'User', when: 'when the result names a User' }],
     });
-    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo'] });
+    expect(named('TodoListQuery')).toMatchObject({ open: ['[Todo]', 'User from Todo.author'] });
   });
 
   it('print <mutation>: the fields its patch writes, and the queries that read each', async () => {
