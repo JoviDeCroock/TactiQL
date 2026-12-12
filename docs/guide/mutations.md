@@ -800,12 +800,31 @@ export function Stargazers() {
 - Reordering is not a list operation: order the list by a field and patch that field.
   For drag-to-reorder, give each item a `position` and write the new one:
 
-```tsx fragment
-const move = (todo: Todo, before: Todo, after: Todo) =>
-  mutation.moveTodo({ id: todo.id, position: (before.position + after.position) / 2 }, {
-    optimistic: { id: todo.id, position: (before.position + after.position) / 2 },
-  });
-// The list sorts what it shows: todos.toSorted((a, b) => a.position - b.position)
+```tsx
+// src/SortedTodos.tsx
+import { startMutation, startQuery, type Todo } from './graphql';
+
+export function SortedTodos() {
+  const todos = startQuery().todos({ limit: 50 });
+  const mutation = startMutation();
+  // Between two items, or above the first one.
+  const move = (todo: Todo, before: Todo | undefined, after: Todo) => {
+    const position = before ? (before.position + after.position) / 2 : after.position - 1;
+    mutation.moveTodo({ id: todo.id, position }, { optimistic: { id: todo.id, position } });
+  };
+  // The list sorts what it shows.
+  const sorted = todos.toSorted((a, b) => a.position - b.position);
+  return (
+    <ul>
+      {sorted.map((todo, index) => (
+        <li key={todo.id}>
+          {todo.text}
+          <button disabled={index === 0} onClick={() => move(todo, sorted[index - 2], sorted[index - 1]!)}>Up</button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 ```
 
 #### A subscription's events in a list: `insert` and `remove`

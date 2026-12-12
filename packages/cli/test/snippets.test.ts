@@ -29,8 +29,12 @@ function snippetSchema(): string {
         '  retitleTodo(id: ID!, text: String!): RetitleResult!\n  pin(id: ID!): Node\n',
     )
     .replace('  comments(first: Int): [Comment!]!\n}', '  comments(first: Int): [Comment!]!\n  reactions: [Reaction!]!\n}')
-    .replace('  avatar(size: Int!): String!\n', '  avatar(size: Int!): String!\n  todoCount: Int!\n');
-  if (!extended.includes('todoAdded(listId') || !extended.includes('commentAdded') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount') || !extended.includes('reactions:')) {
+    .replace('  avatar(size: Int!): String!\n', '  avatar(size: Int!): String!\n  todoCount: Int!\n')
+    // Drag-to-reorder: an order field the list sorts by, and the mutation that writes it.
+    .replace('  comments(first: Int): [Comment!]!\n  reactions', '  comments(first: Int): [Comment!]!\n  position: Float!\n  reactions')
+    .replace('  deleteTodo(id: ID!): Boolean!\n', '  deleteTodo(id: ID!): Boolean!\n  moveTodo(id: ID!, position: Float!): Todo!\n');
+  if (!extended.includes('todoAdded(listId') || !extended.includes('commentAdded') || !extended.includes('renameTodo') || !extended.includes('openCount') || !extended.includes('todoCount') || !extended.includes('reactions:') ||
+    !extended.includes('position: Float!') || !extended.includes('moveTodo')) {
     throw new Error('The example schema changed: update snippetSchema()');
   }
   // A type without an id or a Query field that takes its key: a list of it reads later pages by its parent's path.
