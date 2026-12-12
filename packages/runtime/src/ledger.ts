@@ -89,6 +89,8 @@ interface Ledger {
    * asked (see `ensure`).
    */
   readonly restComing: (operation: Operation) => boolean;
+  /** Whether urql holds the ask's key though its response ended (see `heldWhen`), and the ask is the app's refetch (`refetch()`, a poll, a `retry`). */
+  readonly holds: (operation: Operation) => boolean;
 }
 
 const ledgers = new WeakMap<Client, Ledger>();
@@ -144,17 +146,19 @@ export interface LedgerOptions {
    * is the app's own (see `restComing` in reasons.ts; a cache's own ask of the part waits for it).
    */
   readonly restComing?: (operation: Operation) => boolean;
+  /** Whether an ask is the app's refetch (`refetch()`, a poll, a `<Later>`'s `retry`), not a read or a cache's own ask. */
+  readonly refetches?: (operation: Operation) => boolean;
 }
 
 /** Keeps the client's ledger (see the module comment). Once per client, before any other wrapper. */
-export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restComing = () => false }: LedgerOptions = {}): LedgerOf {
+export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restComing = () => false, refetches = () => false }: LedgerOptions = {}): LedgerOf {
   const view: LedgerOf = { onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key) };
   if (ledgers.has(client)) return view;
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const ledger: Ledger = {
     tick: 0, sent: new WeakMap(), wrote: 0, latest: new Map(), onItsWay: new Map(), streaming: new Map(), reread: new Map(), asked: new Map(), waiting: new Map(), passed: new Map(),
-    reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restComing,
+    reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restComing, holds: (operation) => held(client, operation.key) && refetches(operation),
     forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false,
   };
   ledgers.set(client, ledger);
@@ -269,7 +273,14 @@ function ensure(ledger: Ledger, operation: Operation): void {
   if (latest && latest !== operation) return;
   ledger.asked.delete(operation.key);
   // The rest of a first part a server sent answers a request read before this ask: as one from before a write.
-  if (ledger.sent.has(idOf(operation)) || !(fromBefore(ledger, operation.key) || ledger.restComing(operation))) return;
+  // urql holds a key whose response ended (`heldWhen`): a page that hydrated a response a server sent
+  // whose part failed or was cut reads Graphcache again as it commits, and the read lacks the part and
+  // says more comes. Nothing of the key is on its way, yet urql drops every ask of it: the app's
+  // refetch (`refetch()`, a poll, a `retry`) would wait for good. It is forwarded. Any other ask stays
+  // dropped: Graphcache's own of the part it lacks would be a request the page did not make (the part's
+  // `<Later>` shows its fallback). The QA13 tests of a streamed page whose part did not come, hydrated on
+  // Graphcache, hold both: refetch() sends one request and settles, and hydration sends none.
+  if (ledger.sent.has(idOf(operation)) || !(fromBefore(ledger, operation.key) || ledger.restComing(operation) || ledger.holds(operation))) return;
   force(ledger, operation);
 }
 

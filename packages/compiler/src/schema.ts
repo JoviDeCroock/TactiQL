@@ -213,9 +213,9 @@ export class SchemaModel {
  * can be (see `withKeyFragments` in print.ts), sorted by type: none for an object type, and
  * none for a type whose own key fields cover every type it can be (`Node { id }`). Types with
  * the same key fields share a fragment on an interface that declares them, when each type of
- * the selection that has that interface has those key fields (`... on Node { id }` for the
- * `Actor`s that are a `Bot`, an `Organization`, ...): one fragment where a union of forty types
- * would print forty. The others get one each (`... on Repository { nameWithOwner }`).
+ * the selection that has that interface has those key fields or none (`... on Node { id }` for
+ * the `Actor`s that are a `Bot`, an `Organization`, ...): one fragment where a union of forty
+ * types would print forty. The others get one each (`... on Repository { nameWithOwner }`).
  */
 export function keyFragmentsOf(model: SchemaModel, keysOf: (type: string) => readonly string[], type: string): { on: string; keys: readonly string[]; types: readonly string[] }[] {
   if (!model.isAbstract(type)) return [];
@@ -241,7 +241,10 @@ export function keyFragmentsOf(model: SchemaModel, keysOf: (type: string) => rea
       for (const candidate of interfaces) {
         if (!keys.every((key) => model.field(candidate.name, key)?.args.length === 0)) continue;
         const shared = model.possibleTypes(candidate.name).filter((one) => possible.includes(one));
-        if (!shared.every((one) => same(keysOf(one), keys))) continue;
+        // A type without keys (`keys: { Bot: null }`) may share it: there the fragment's fields are extra
+        // fields, never its key (entities, `places` and Graphcache's `keys` take a type's keys from `keysOf`;
+        // packages/runtime/test/keyless-member.test.ts shows both caches keep such a Bot embedded).
+        if (!shared.every((one) => same(keysOf(one), keys) || !keysOf(one).length)) continue;
         const covered = shared.filter((one) => left.has(one));
         if (covered.length > (best?.types.length ?? 1) || (best && covered.length === best.types.length && candidate.name < best.on)) best = { on: candidate.name, types: covered };
       }

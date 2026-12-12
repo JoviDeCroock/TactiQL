@@ -1058,6 +1058,39 @@ export function laterScenarios(view: View, bindings: any, memo: (component: any)
       expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch: retry)']);
       log.stop();
     });
+
+    // Graphcache reads a response whose part failed as still coming (`hasNext`) once the reader
+    // mounts again: its own ask of the part it lacks is dropped (the fallback shows, nothing sent),
+    // and the app's refetch() is one request that settles.
+    const remounted = async () => {
+      reset();
+      const server = createDeferServer();
+      server.failComments = (request) => request === 0;
+      const client = clientOf(server);
+      const log = requestLog(client);
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      view.render(h('p', null, 'away'));
+      await until(() => expect(view.text()).toBe('away'));
+      view.render(page(client));
+      await until(() => expect(view.text()).toBe('first;viewer me;failed: TodoPageQuery failed at todo.comments: the comments of t1 failed'));
+      expect(server.requests).toHaveLength(1);
+      let settled = 'waiting';
+      void shown.refetch!().then(() => (settled = 'resolved'), (error: Error) => (settled = `rejected: ${error.message}`));
+      await until(() => expect({ settled, requests: server.requests.length }).toEqual({ settled: 'resolved', requests: 2 }));
+      expect(log.sent).toEqual(['query TodoPageQuery (mount)', 'query TodoPageQuery (refetch)']);
+      log.stop();
+    };
+
+    it('a part that failed, then the page left and mounted again: nothing sent; refetch() sends one request and settles', remounted);
+
+    // Found with the test above, and so before the ledger's rule for a held key (see `ensure`): the
+    // refetch's complete answer reaches the client and the <Later>'s record of the response, but the
+    // page does not render it, and the fallback stays. Fails until fixed.
+    it.fails('a part that failed, then the page left and mounted again: refetch() shows the part it brings', async () => {
+      await remounted();
+      await until(() => expect(view.text()).toBe('first;viewer me;hello'));
+    });
   });
 
   describe('the fixture client (mockClient)', () => {
