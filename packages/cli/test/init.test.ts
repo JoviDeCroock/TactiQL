@@ -1,5 +1,5 @@
 /**
- * `nogql init` in an existing app that uses urql: what it finds, what it writes, what it
+ * `tactiql init` in an existing app that uses urql: what it finds, what it writes, what it
  * leaves to the app, and that running it again or with --dry-run writes nothing.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'nogql.js');
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-init-')));
+const bin = join(here, '..', 'bin', 'tactiql.js');
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-init-')));
 
 const SCHEMA = `type Query {
   books: [Book!]!
@@ -39,8 +39,8 @@ function urqlApp(name: string, files: Record<string, string> = {}): string {
       name,
       private: true,
       type: 'module',
-      dependencies: { '@urql/core': '^6.0.4', urql: '^5.0.5', react: '^19.0.0', 'react-dom': '^19.0.0', '@nogql/runtime': '*' },
-      devDependencies: { '@nogql/cli': '*', '@nogql/compiler': '*', '@nogql/vite-plugin': '*', typescript: '~5.9.3', vite: '^8.0.0' },
+      dependencies: { '@urql/core': '^6.0.4', urql: '^5.0.5', react: '^19.0.0', 'react-dom': '^19.0.0', '@tactiql/runtime': '*' },
+      devDependencies: { '@tactiql/cli': '*', '@tactiql/compiler': '*', '@tactiql/vite-plugin': '*', typescript: '~5.9.3', vite: '^8.0.0' },
     }, null, 2),
     'schema.graphql': SCHEMA,
     'tsconfig.json': '{\n  "files": [],\n  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]\n}\n',
@@ -71,7 +71,7 @@ function urqlApp(name: string, files: Record<string, string> = {}): string {
     writeFileSync(join(dir, path), text);
   }
   // The repository's packages, as the app's node_modules would have them.
-  const modules = join(dir, 'node_modules', '@nogql');
+  const modules = join(dir, 'node_modules', '@tactiql');
   mkdirSync(modules, { recursive: true });
   for (const pkg of ['runtime', 'compiler']) {
     spawnSync('ln', ['-s', join(here, '..', '..', pkg), join(modules, pkg)]);
@@ -99,7 +99,7 @@ function snapshot(dir: string): Record<string, string> {
   return out;
 }
 
-describe('nogql init in an app that uses urql', () => {
+describe('tactiql init in an app that uses urql', () => {
   it('finds the schema, the tsconfig, the Vite config and the Provider; writes what is missing; prints the first component', async () => {
     const dir = urqlApp('app');
     const { status, stdout, stderr } = init(dir);
@@ -107,18 +107,18 @@ describe('nogql init in an app that uses urql', () => {
     expect(status).toBe(0);
     expect(stdout).toContain('- Schema: schema.graphql (found in the project).');
     expect(stdout).toContain('- tsconfig: tsconfig.app.json (tsconfig.json only references it; it includes src/graphql.ts).');
-    expect(stdout).toContain("- urql: the app renders urql's Provider in src/main.tsx with the client of src/client.ts. NoGQL screens run under it as it is");
+    expect(stdout).toContain("- urql: the app renders urql's Provider in src/main.tsx with the client of src/client.ts. TactiQL screens run under it as it is");
     expect(stdout).toContain('no second client is added.');
-    expect(stdout).toContain('- Vite: added nogql() first in the plugins of vite.config.ts, and its import.');
-    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("  tsconfig: 'tsconfig.app.json',\n");
+    expect(stdout).toContain('- Vite: added tactiql() first in the plugins of vite.config.ts, and its import.');
+    expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("  tsconfig: 'tsconfig.app.json',\n");
     expect(readFileSync(join(dir, 'vite.config.ts'), 'utf8')).toBe(
-      "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\nimport nogql from '@nogql/vite-plugin';\n\n" +
-        'export default defineConfig({\n  plugins: [nogql(), react()],\n});\n',
+      "import react from '@vitejs/plugin-react';\nimport { defineConfig } from 'vite';\nimport tactiql from '@tactiql/vite-plugin';\n\n" +
+        'export default defineConfig({\n  plugins: [tactiql(), react()],\n});\n',
     );
     // The app's own files are left as they are; no second client.
     expect(readFileSync(join(dir, 'src/client.ts'), 'utf8')).toContain('new Client(');
     expect(readFileSync(join(dir, 'tsconfig.json'), 'utf8')).toContain('"files": []');
-    expect(stdout).toContain('Wrote nogql.config.ts\nWrote src/graphql.ts\nWrote src/graphql.testing.ts\nWrote src/QueryRoot.tsx\nEdited vite.config.ts\n');
+    expect(stdout).toContain('Wrote tactiql.config.ts\nWrote src/graphql.ts\nWrote src/graphql.testing.ts\nWrote src/QueryRoot.tsx\nEdited vite.config.ts\n');
 
     // The first component, on the schema's first query field: it compiles as it is.
     expect(stdout).toContain('Write a component, src/Books.tsx, and render it under your urql Provider, inside <QueryRoot>:');
@@ -164,8 +164,8 @@ describe('nogql init in an app that uses urql', () => {
     const before = snapshot(dir);
     const again = init(dir);
     expect(again.status).toBe(0);
-    expect(again.stdout).toContain('- Config: nogql.config.ts exists; using it as it is.');
-    expect(again.stdout).toContain('- Vite: vite.config.ts already has @nogql/vite-plugin.');
+    expect(again.stdout).toContain('- Config: tactiql.config.ts exists; using it as it is.');
+    expect(again.stdout).toContain('- Vite: vite.config.ts already has @tactiql/vite-plugin.');
     expect(again.stdout).toContain('- QueryRoot: src/QueryRoot.tsx exists; left as it is.');
     expect(again.stdout).toContain('Nothing to write: the project already has everything init writes.');
     expect(snapshot(dir)).toEqual(before);
@@ -197,11 +197,11 @@ describe('nogql init in an app that uses urql', () => {
     };
     const src = app('base-url-src', 'src');
     const said = init(src, '--dry-run').stdout;
-    expect(said).toContain('- tsconfig: tsconfig.app.json sets "baseUrl", which TypeScript 7 dropped: nogql does not follow an import through it');
-    expect(said).toContain('"paths": { "*": ["./src/*"] } in its place (TypeScript 6\'s replacement), which nogql follows. With "baseUrl", or that "paths" entry, src/graphql.ts takes the place of the graphql package');
+    expect(said).toContain('- tsconfig: tsconfig.app.json sets "baseUrl", which TypeScript 7 dropped: tactiql does not follow an import through it');
+    expect(said).toContain('"paths": { "*": ["./src/*"] } in its place (TypeScript 6\'s replacement), which tactiql follows. With "baseUrl", or that "paths" entry, src/graphql.ts takes the place of the graphql package');
     const root = app('base-url-root', '.');
     const rootSaid = init(root, '--dry-run').stdout;
-    expect(rootSaid).toContain('"paths": { "*": ["./*"] } in its place (TypeScript 6\'s replacement), which nogql follows.\n');
+    expect(rootSaid).toContain('"paths": { "*": ["./*"] } in its place (TypeScript 6\'s replacement), which tactiql follows.\n');
     expect(init(urqlApp('base-url-none'), '--dry-run').stdout).not.toContain('baseUrl');
   });
 
@@ -211,7 +211,7 @@ describe('nogql init in an app that uses urql', () => {
     const dry = init(dir, '--dry-run');
     expect(dry.status).toBe(0);
     expect(dry.stdout).toMatch(/^Dry run: nothing is written\.\n/);
-    expect(dry.stdout).toContain('- Config: would write nogql.config.ts (schema, output src/graphql.ts, tsconfig tsconfig.app.json).');
+    expect(dry.stdout).toContain('- Config: would write tactiql.config.ts (schema, output src/graphql.ts, tsconfig tsconfig.app.json).');
     expect(dry.stdout).toContain('Would write src/graphql.ts\n');
     expect(dry.stdout).toContain('Would edit vite.config.ts\n');
     expect(snapshot(dir)).toEqual(before);
@@ -228,7 +228,7 @@ describe('nogql init in an app that uses urql', () => {
     const { status, stdout } = init(dir);
     expect(status).toBe(0);
     expect(stdout).toContain(
-      "- Vite: vite.config.ts not edited (it has no plugins: [...] array). Add these two lines yourself:\n      import nogql from '@nogql/vite-plugin';\n      plugins: [nogql(), react()]  // nogql() first",
+      "- Vite: vite.config.ts not edited (it has no plugins: [...] array). Add these two lines yourself:\n      import tactiql from '@tactiql/vite-plugin';\n      plugins: [tactiql(), react()]  // tactiql() first",
     );
     expect(readFileSync(join(dir, 'vite.config.ts'), 'utf8')).toBe(config);
     const two = "import react from '@vitejs/plugin-react';\nexport default { plugins: [react()], worker: { plugins: [] } };\n";
@@ -242,12 +242,12 @@ describe('nogql init in an app that uses urql', () => {
     spawnSync('rm', [join(dir, 'schema.graphql')]);
     const { status, stderr } = init(dir);
     expect(status).toBe(2);
-    expect(stderr).toContain('nogql init --schema https://your.api/graphql');
+    expect(stderr).toContain('tactiql init --schema https://your.api/graphql');
     expect(stderr).toContain('--header "Authorization: Bearer $TOKEN"');
   });
 });
 
-describe('nogql init --schema <url>', () => {
+describe('tactiql init --schema <url>', () => {
   let server: Server;
   let url: string;
   const TOKEN = 'secret-token-1234';
@@ -293,7 +293,7 @@ describe('nogql init --schema <url>', () => {
     spawnSync('rm', [join(dir, 'schema.graphql')]);
     const refused = await initAsync(dir, '--schema', url);
     expect(refused.status).toBe(2);
-    expect(refused.stderr).toContain(`nogql: introspecting ${url} failed: Unauthorized. If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN"`);
+    expect(refused.stderr).toContain(`tactiql: introspecting ${url} failed: Unauthorized. If the endpoint needs a header, pass it: --header "Authorization: Bearer $TOKEN"`);
 
     const { status, stdout, stderr } = await initAsync(dir, '--schema', url, '--header', `Authorization: Bearer ${TOKEN}`);
     expect(stderr).toBe('');
@@ -301,7 +301,7 @@ describe('nogql init --schema <url>', () => {
     expect(stdout).toContain(`- Schema: introspected ${url} with 1 header(s) from the command line, written nowhere; wrote its SDL to schema.graphql.`);
     const sdl = readFileSync(join(dir, 'schema.graphql'), 'utf8');
     expect(sdl).toContain('type Book {\n  id: ID!\n  title: String!\n  year: Int\n}');
-    expect(readFileSync(join(dir, 'nogql.config.ts'), 'utf8')).toContain("schema: 'schema.graphql'");
+    expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("schema: 'schema.graphql'");
     expect(readFileSync(join(dir, 'src/graphql.ts'), 'utf8')).toContain('export interface Book');
     for (const [file, text] of Object.entries(snapshot(dir))) expect(text, file).not.toContain(TOKEN);
 

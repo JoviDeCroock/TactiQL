@@ -84,7 +84,7 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     start(h(Changing, { settings: { limit: 2 }, change: (settings: { limit: number }) => void settings.limit++ }));
     await until(() =>
       expect(view.text()).toMatch(
-        /^error: nogql: "todos" is read from the data of TodosQuery with limit = \d+, but TodosQuery was started with \$limit = \d+ for it: the value changed after that/,
+        /^error: tactiql: "todos" is read from the data of TodosQuery with limit = \d+, but TodosQuery was started with \$limit = \d+ for it: the value changed after that/,
       ),
     );
   });
@@ -150,7 +150,7 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     }
     start(h(Guarded, { show: false }));
     await until(() =>
-      expect(view.text()).toMatch(/^error: nogql: "todos_75e19de9" was read from the data of GuardedQuery.*only under a condition, and GuardedQuery was started with \$show = false/),
+      expect(view.text()).toMatch(/^error: tactiql: "todos_75e19de9" was read from the data of GuardedQuery.*only under a condition, and GuardedQuery was started with \$show = false/),
     );
   });
 
@@ -201,7 +201,7 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     await until(() => expect(view.text()).toBe('shared and shared'));
     // Arguments that are those of neither place still throw.
     view.render(app(client, h(Shared, { a: 1, b: 2, read: [3, 2] })));
-    await until(() => expect(view.text()).toMatch(/^error: nogql: "text" is read from the data of SharedQuery at left\.0 with size = 3/));
+    await until(() => expect(view.text()).toMatch(/^error: tactiql: "text" is read from the data of SharedQuery at left\.0 with size = 3/));
   });
 
   it('compares a file sent in a multipart request with the file at the read', async () => {
@@ -233,7 +233,7 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     expect(sent[0]).toBe('first');
     view.unmount();
     view.render(app(client, h(Upload, { file: first, read: new File(['second'], 'second.txt', { type: 'text/plain', lastModified: 2 }) })));
-    await until(() => expect(view.text()).toMatch(/^error: nogql: "todos_1" is read from the data of UploadQuery with file = "\[file second\.txt \(6 bytes, text\/plain/));
+    await until(() => expect(view.text()).toMatch(/^error: tactiql: "todos_1" is read from the data of UploadQuery with file = "\[file second\.txt \(6 bytes, text\/plain/));
   });
 
   it('compares a page with the variables it was sent with when an object argument changes in place while it loads', async () => {
@@ -279,7 +279,7 @@ export function verifyScenarios(view: View, bindings: Bindings & { verifyArgumen
     release!();
     expect(await Promise.race([more.then(() => 'settled'), new Promise((resolve) => setTimeout(resolve, 500, 'pending'))])).toBe('settled');
     await until(() =>
-      expect(view.text()).toMatch(/^error: nogql: "todos_1" is read from the data of FilteredQuery with filter = \{"done":true\}, but FilteredQuery was started with \$filter = \{"done":false\}/),
+      expect(view.text()).toMatch(/^error: tactiql: "todos_1" is read from the data of FilteredQuery with filter = \{"done":true\}, but FilteredQuery was started with \$filter = \{"done":false\}/),
     );
   });
 }

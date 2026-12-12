@@ -8,8 +8,8 @@
  * One process plays server and browser: the pages are rendered first (no DOM yet, so
  * <Hydrate> takes what the api fetched, as on a server), then the browser shows them.
  */
-import { Provider } from '@nogql/runtime/react';
-import { Hydrate } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import TodoPage from '../src/app/todos/[id]/page';

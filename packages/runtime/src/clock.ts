@@ -1,5 +1,5 @@
 /**
- * The time nogql keeps (when a result was fetched, sent, restored), in milliseconds since
+ * The time tactiql keeps (when a result was fetched, sent, restored), in milliseconds since
  * the epoch. On a server it is read through `performance`: Next.js's Cache Components stop
  * a prerender (at build time, a static shell) that reads `Date.now()` or `Math.random()`
  * outside a request or a cache scope, and a server's times are only compared with each

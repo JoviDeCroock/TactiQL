@@ -318,9 +318,9 @@ describe('startMutation (React)', () => {
       executor = startMutation() as never;
       subscriptionExecutor = startSubscription() as never;
     }, {});
-    expect(() => executor.addTodo).toThrow('nogql: startMutation() reached the runtime without being compiled.');
-    expect(() => executor()).toThrow('nogql: startMutation() reached the runtime without being compiled.');
-    expect(() => subscriptionExecutor.todoAdded).toThrow('nogql: startSubscription() reached the runtime without being compiled.');
+    expect(() => executor.addTodo).toThrow('tactiql: startMutation() reached the runtime without being compiled.');
+    expect(() => executor()).toThrow('tactiql: startMutation() reached the runtime without being compiled.');
+    expect(() => subscriptionExecutor.todoAdded).toThrow('tactiql: startSubscription() reached the runtime without being compiled.');
     // Tools that probe values (promises, serializers) are left alone.
     expect(executor.then).toBeUndefined();
   });
@@ -367,6 +367,6 @@ describe('startQuery (React)', () => {
     }
     cleanup = () => root.unmount();
     expect(read).toEqual(['t1', 't1']); // React renders once more before giving up
-    expect(String(caught[0])).toContain('nogql: "text" was read from the data of List_Query at todos.0');
+    expect(String(caught[0])).toContain('tactiql: "text" was read from the data of List_Query at todos.0');
   });
 });

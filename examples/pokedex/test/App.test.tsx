@@ -1,12 +1,12 @@
 /**
  * The screen on the fixture client, no network, with urql's document cache and with
- * Graphcache (`src/graphql.cache.ts`): the fixture began as what `nogql print --fixture App`
+ * Graphcache (`src/graphql.cache.ts`): the fixture began as what `tactiql print --fixture App`
  * prints and was trimmed by hand; `pokemon` is a function of its arguments (`limit`,
  * `offset`, `where`), as Hasura's field is. requestLog(client) says what scrolling to the end
  * and picking a type send, and why; the team is kept as ids in state and found by its own query.
  */
-import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { lineOf, requestLog } from '@tactiql/runtime/testing';
 import { cacheExchange } from '@urql/exchange-graphcache';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';

@@ -1,6 +1,6 @@
 import { defineQuery, startQuery } from '../graphql';
 
-/** Two definitions of node(id) whose readers read different things: two queries, not one written twice (NOGQL1094). */
+/** Two definitions of node(id) whose readers read different things: two queries, not one written twice (TACTIQL1094). */
 export const todoNode = defineQuery((query, id: string) => query.node({ id }));
 export const userNode = defineQuery((query, id: string) => query.node({ id }));
 

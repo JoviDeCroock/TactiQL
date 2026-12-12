@@ -1,6 +1,6 @@
 import { startQuery, type Todo } from '../graphql';
 
-// A read under a type predicate's check (SOUNDNESS.md, guardContext): `nogql why` takes the predicate as the
+// A read under a type predicate's check (SOUNDNESS.md, guardContext): `tactiql why` takes the predicate as the
 // document's own condition, as it does `todo.__typename === 'Todo'`, and lists no guard dropped there.
 
 function isDone(todo: Todo): todo is Todo & { done: true } {

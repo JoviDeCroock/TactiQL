@@ -1,7 +1,7 @@
 import { startMutation, startQuery } from './graphql';
 
 // A label the repository has, put on the issue with refetch: false: the value is query data, the server's object
-// already, so nothing in the result has to take its place, and no query is asked again (no NOGQL1360).
+// already, so nothing in the result has to take its place, and no query is asked again (no TACTIQL1360).
 export function LabelsQuiet() {
   const query = startQuery();
   const mutation = startMutation();

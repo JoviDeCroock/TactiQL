@@ -17,23 +17,23 @@ import { createDeferServer, gate, type Format } from '../incremental.ts';
 import { todoPage, todosPage, twoParts } from '../later.ts';
 import { until } from '../scenarios.ts';
 
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
-/** The render the framework says this is (`@nogql/next` reads Next.js's): a visitor's request unless a test says otherwise. */
+/** The render the framework says this is (`@tactiql/next` reads Next.js's): a visitor's request unless a test says otherwise. */
 const framework = vi.hoisted(() => ({
   scope: undefined as { kind: 'request' | 'private' | 'prerender' | 'cache'; name?: string } | undefined,
-  /** The signal of the visitor's response, as `@nogql/next` gives Next.js's. */
+  /** The signal of the visitor's response, as `@tactiql/next` gives Next.js's. */
   signal: undefined as AbortSignal | undefined,
 }));
-vi.mock('@nogql/runtime/request', async (importOriginal) => ({
+vi.mock('@tactiql/runtime/request', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   currentRender: () => framework.scope,
   requestSignal: () => framework.signal,
 }));
-const { COMMENTS, TodoPage, apiOf, asServer, config, installDOM, newPage, nogqlLines, pageState, reveal, runScripts, streamRequest, under } = await import('./harness.ts');
+const { COMMENTS, TodoPage, apiOf, asServer, config, installDOM, newPage, tactiqlLines, pageState, reveal, runScripts, streamRequest, under } = await import('./harness.ts');
 type Flush = import('./harness.ts').Flush;
 type ConnectOptions = import('../../src/hydration.ts').ConnectOptions;
 type Todo = { id: string; text: string; comments: { body: string }[]; note?: string | null };
@@ -109,7 +109,7 @@ describe('a server that streams', () => {
     pageState.ready = 'complete';
     await React.act(async () => void window.dispatchEvent(new Event('load')));
     await quiet();
-    const lines = nogqlLines(said);
+    const lines = tactiqlLines(said);
     said.mockRestore();
     leave = async () => void (await React.act(async () => root.unmount()));
     return { text: container.textContent, requests: server.requests.map((request) => request.operation), errors: errors.map(String), said: lines };

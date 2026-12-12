@@ -78,7 +78,7 @@ async function compile(out: string) {
     for (const file of ['graphql.ts', 'Feed.tsx', 'History.tsx']) {
       const path = join(root, 'src', file);
       const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-      const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+      const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
     }
     return diagnostics;

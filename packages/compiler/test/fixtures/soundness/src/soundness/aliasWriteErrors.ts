@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 
 // Every way to reach p.o (or an element of list) through another name, times every way
-// to change it after the query starts: each hoisted read is NOGQL1004. Table: <alias><write>.
+// to change it after the query starts: each hoisted read is TACTIQL1004. Table: <alias><write>.
 type P = { o: { n: number } };
 type N = { n: number };
 

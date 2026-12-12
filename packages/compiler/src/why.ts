@@ -1,5 +1,5 @@
 /**
- * `nogql why file:line[:col]`: where the read at a position ends up. The analysis records
+ * `tactiql why file:line[:col]`: where the read at a position ends up. The analysis records
  * every read it attributes (`ModuleAnalysis.readAt`); this follows the selection set it
  * landed in back to its root, and the root, when it is a fragment, up through the
  * spreads of every operation that includes it.
@@ -88,7 +88,7 @@ export interface WhyInclusion {
    * When a JSX site on the way reads under response keys of its own (see `KeyPlan` in
    * link.ts): the key the field is under there (the last of `path`), where the site is,
    * and why it has keys of its own. The compiler passes the component the key in the
-   * hidden prop `$nogql`.
+   * hidden prop `$tactiql`.
    */
   key?: { key: string; site: string; why: string };
   /** The fragments of `via` spread through a component loaded lazily, with the call (`lazy(() => import('./Details'))`). */
@@ -101,7 +101,7 @@ export interface WhyInclusion {
   /**
    * A read in a test module (the config's `tests`) of an app operation's data: it adds
    * nothing to the document, and is checked against it. `fetched`: whether the app's
-   * modules select the field there (otherwise it is NOGQL1320 at the read).
+   * modules select the field there (otherwise it is TACTIQL1320 at the read).
    */
   test?: { fetched: boolean };
   /** Guards around the read, or around the places on the way that spread its fragment, that the document does not keep. */
@@ -288,7 +288,7 @@ export interface WhyResult {
   /**
    * The hop the compiler could not follow, when the read is untraceable, and `lost`: the
    * expression inside or before it where the data was lost (a library call, an array
-   * method, a function), as NOGQL1001 names it.
+   * method, a function), as TACTIQL1001 names it.
    */
   untraced: { text: string; line: number; column: number; lost?: { file: string; text: string; line: number; column: number } } | undefined;
   /** For a structural read: the call sites that select it. */
@@ -463,7 +463,7 @@ function fieldNames(compiler: Compiler, set: SelectionSet, seen: Set<string>): s
 /**
  * The guards an operation drops around something that costs: a fragment spread (a component,
  * a hook or function given the data), a list, a field with arguments. Not one on whether an
- * object is there, and not one around a scalar read alone. For the note NOGQL1342.
+ * object is there, and not one around a scalar read alone. For the note TACTIQL1342.
  */
 /**
  * A place an operation hands an object to a component that reads it again by its key

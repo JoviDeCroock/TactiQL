@@ -2,9 +2,9 @@
  * `startQuery(todo)`: the same object again, by its key (fixtures/again). The component's own
  * operation asks the object by its key, `node(id:)` or the config's `refetch` field, under
  * `@include(if: $keyed)` (false while the key is `temporaryId()`'s); the parent's fragment
- * selects the key only. What cannot be asked again is NOGQL1348; a component that asks in every
- * row of a list with no guard is noted (NOGQL1349), and the operations snapshot and `nogql diff`
- * say how often it is asked. NOGQL1342's note names it as the way to fetch a part only where it
+ * selects the key only. What cannot be asked again is TACTIQL1348; a component that asks in every
+ * row of a list with no guard is noted (TACTIQL1349), and the operations snapshot and `tactiql diff`
+ * say how often it is asked. TACTIQL1342's note names it as the way to fetch a part only where it
  * is shown.
  */
 import { join } from 'node:path';
@@ -28,7 +28,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
 
   const transform = (name: string) => compiler.transform(module(name))!;
   const documents = (name: string) => Object.fromEntries(transform(name).operations.map((operation) => [operation.name, flat(operation.document)]));
-  /** With the notes of its operations, as `nogql check` and a dev server have them. */
+  /** With the notes of its operations, as `tactiql check` and a dev server have them. */
   const noted = (name: string) => {
     const result = transform(name);
     return [...result.diagnostics, ...compiler.notes(result.operations)];
@@ -44,27 +44,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
       details_PageQuery: 'query details_PageQuery($id: ID!) { todo_ddac779b: todo(id: $id) { __typename id ...details_Details_todo } } fragment details_Details_todo on Todo { __typename id text }',
     });
     // The call: the runtime's again, the object and the options where they are written.
-    expect(result.code).toContain('import { again as $nogqlAgain, isTemporaryKey as $nogqlIsTemporaryKey } from "@nogql/runtime/react";');
-    expect(result.code).toContain('const more = $nogqlAgain(startQuery, $nogql_details_DetailsQuery, { id: todo.id, keyed: !$nogqlIsTemporaryKey(todo.id) }, ["node_ddac779b"], ["id"], todo);');
+    expect(result.code).toContain('import { again as $tactiqlAgain, isTemporaryKey as $tactiqlIsTemporaryKey } from "@tactiql/runtime/react";');
+    expect(result.code).toContain('const more = $tactiqlAgain(startQuery, $tactiql_details_DetailsQuery, { id: todo.id, keyed: !$tactiqlIsTemporaryKey(todo.id) }, ["node_ddac779b"], ["id"], todo);');
     expect(result.code).toContain(', ["node_ddac779b"], ["id"], todo, { requestPolicy: \'network-only\' });');
     // Nothing is sent while the key is a temporary one: the root field is the only one, under @include.
     expect(result.code).toContain('"skip":{"root":"Query","unless":[["keyed"]]}');
   });
 
-  it('a union with a member node(id:) cannot ask stays NOGQL1348, naming that member (QA12: the union question)', () => {
+  it('a union with a member node(id:) cannot ask stays TACTIQL1348, naming that member (QA12: the union question)', () => {
     const result = transform('pinned');
-    expect(show(result.diagnostics)).toEqual(['NOGQL1348 5:16']);
+    expect(show(result.diagnostics)).toEqual(['TACTIQL1348 5:16']);
     expect(result.diagnostics[0]!.recipe).toBe('read-with-parent');
     expect(result.diagnostics[0]!.message).toBe('startQuery(pin) reads Pinned again by its key, through node(id:) as each of its members, and Board, one of them, ' +
       'cannot be asked so: Board does not implement Node. Make Board implement Node with an id, or read what PinnedTitle shows from "pin" itself: ' +
       'it comes with the query of the component that renders PinnedTitle, in the same request.');
   });
 
-  it('refuses what it cannot ask again, saying what works (NOGQL1348); reads the result\'s own object again', () => {
+  it('refuses what it cannot ask again, saying what works (TACTIQL1348); reads the result\'s own object again', () => {
     const result = transform('refused');
-    expect(show(result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1348'))).toEqual(['NOGQL1348 5:16', 'NOGQL1348 11:16', 'NOGQL1348 18:18', 'NOGQL1348 40:27']);
-    const messages = result.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1348').map((diagnostic) => [diagnostic.recipe, diagnostic.message]);
-    expect(messages[0]).toEqual(['config-refetch', expect.stringContaining("Add one to nogql.config.ts, refetch: { Board: 'board' }")]);
+    expect(show(result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1348'))).toEqual(['TACTIQL1348 5:16', 'TACTIQL1348 11:16', 'TACTIQL1348 18:18', 'TACTIQL1348 40:27']);
+    const messages = result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1348').map((diagnostic) => [diagnostic.recipe, diagnostic.message]);
+    expect(messages[0]).toEqual(['config-refetch', expect.stringContaining("Add one to tactiql.config.ts, refetch: { Board: 'board' }")]);
     expect(messages[1]).toEqual(['read-with-parent', expect.stringContaining('Stats has none: no id, and no Query field takes fields of it as arguments')]);
     expect(messages[2]).toEqual(['row-component', expect.stringContaining('Render each item with a component of its own and call startQuery(todo) in it')]);
     expect(messages[3]).toEqual(['given-object', expect.stringContaining('Pass schema data Picked was given')]);
@@ -81,30 +81,30 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     });
   });
 
-  it('notes a request per row of a list with no guard (NOGQL1349), not behind a guard or outside a list', () => {
-    const notes = noted('feed').filter((diagnostic) => diagnostic.code === 'NOGQL1349');
-    expect(show(notes)).toEqual(['NOGQL1349 14:109', 'NOGQL1349 20:64']);
+  it('notes a request per row of a list with no guard (TACTIQL1349), not behind a guard or outside a list', () => {
+    const notes = noted('feed').filter((diagnostic) => diagnostic.code === 'TACTIQL1349');
+    expect(show(notes)).toEqual(['TACTIQL1349 14:109', 'TACTIQL1349 20:64']);
     expect(notes[0]!.message).toBe(
       '<Author todo={edge.node} /> renders Author for every item of todoPages.edges, and Author reads todo again with startQuery(todo): a request per ' +
       'item (feed_AuthorQuery), each sent as its row mounts. Behind a guard ({open && <Author todo={edge.node} />}) a row asks only when it shows it; ' +
-      'Author reading todo itself asks it with the list, in one request. Or keep it with // nogql-ignore NOGQL1349 on the line before.');
+      'Author reading todo itself asks it with the list, in one request. Or keep it with // tactiql-ignore TACTIQL1349 on the line before.');
     expect(notes[1]!.recipe).toBe('on-demand');
-    // Ignored: a nogql-ignore comment on the line before keeps it (fetch-anyway); DoneOnly is behind a guard, One not in a list.
-    // A guard on query data around a component that reads its object again saves the request: no NOGQL1342 either.
-    expect(show(noted('feed').filter((diagnostic) => diagnostic.code === 'NOGQL1342'))).toEqual([]);
+    // Ignored: a tactiql-ignore comment on the line before keeps it (fetch-anyway); DoneOnly is behind a guard, One not in a list.
+    // A guard on query data around a component that reads its object again saves the request: no TACTIQL1342 either.
+    expect(show(noted('feed').filter((diagnostic) => diagnostic.code === 'TACTIQL1342'))).toEqual([]);
   });
 
-  it('NOGQL1342 names startQuery(todo) as the way to fetch a part only where it shows, or the config line its type needs', () => {
-    const notes = noted('notes').filter((diagnostic) => diagnostic.code === 'NOGQL1342');
+  it('TACTIQL1342 names startQuery(todo) as the way to fetch a part only where it shows, or the config line its type needs', () => {
+    const notes = noted('notes').filter((diagnostic) => diagnostic.code === 'TACTIQL1342');
     expect(notes.map((diagnostic) => diagnostic.message.slice(diagnostic.message.indexOf('whatever it says. ') + 'whatever it says. '.length))).toEqual([
       'Have Comments read todo again by its key, const more = startQuery(todo) in it, and read from more: a request of its own, sent only where it is shown, ' +
-      'or keep it with // nogql-ignore NOGQL1342 on the line before.',
+      'or keep it with // tactiql-ignore TACTIQL1342 on the line before.',
       'Have Title read board again by its key (const more = startQuery(board) in it, a request of its own sent only where it is shown) once the config ' +
-      "says how: refetch: { Board: 'board' }, or keep it with // nogql-ignore NOGQL1342 on the line before.",
+      "says how: refetch: { Board: 'board' }, or keep it with // tactiql-ignore TACTIQL1342 on the line before.",
     ]);
   });
 
-  it('the operations snapshot says how often it is asked, and nogql diff when that changes', () => {
+  it('the operations snapshot says how often it is asked, and tactiql diff when that changes', () => {
     const snapshot = snapshotOf(compiler, compiler.check().operations);
     const author = snapshot.operations.find((operation) => operation.name === 'feed_AuthorQuery')!;
     expect(author.asked).toEqual([
@@ -133,12 +133,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     const result = transform('either');
     expect(result.diagnostics).toEqual([]);
     // An expression is evaluated once, as written (QA12 #9): its keys are read off the binding it is handed in.
-    expect(result.code).toContain('const more = (($nogql_object, ...$nogql_rest) => $nogqlAgain(startQuery, $nogql_either_CoalescedQuery, ' +
-      '{ id: $nogql_object.id, keyed: !$nogqlIsTemporaryKey($nogql_object.id) }, ["node_ddac779b"], ["id"], $nogql_object, ...$nogql_rest))(primary ?? secondary);');
-    expect(result.code).toContain('{ id: $nogql_object.id, keyed: !$nogqlIsTemporaryKey($nogql_object.id) }, ["node_ddac779b"], ["id"], $nogql_object, ...$nogql_rest))(open ? a : b);');
-    expect(result.code).toContain('{ id: (todo!).id, keyed: !$nogqlIsTemporaryKey((todo!).id) }');
-    expect(result.code).toContain('{ id: (todo).id, keyed: !$nogqlIsTemporaryKey((todo).id) }');
-    expect(result.code).toContain('[{ id: (owner ?? fallback).id, after: $nogql_param }, $nogql_param]');
+    expect(result.code).toContain('const more = (($tactiql_object, ...$tactiql_rest) => $tactiqlAgain(startQuery, $tactiql_either_CoalescedQuery, ' +
+      '{ id: $tactiql_object.id, keyed: !$tactiqlIsTemporaryKey($tactiql_object.id) }, ["node_ddac779b"], ["id"], $tactiql_object, ...$tactiql_rest))(primary ?? secondary);');
+    expect(result.code).toContain('{ id: $tactiql_object.id, keyed: !$tactiqlIsTemporaryKey($tactiql_object.id) }, ["node_ddac779b"], ["id"], $tactiql_object, ...$tactiql_rest))(open ? a : b);');
+    expect(result.code).toContain('{ id: (todo!).id, keyed: !$tactiqlIsTemporaryKey((todo!).id) }');
+    expect(result.code).toContain('{ id: (todo).id, keyed: !$tactiqlIsTemporaryKey((todo).id) }');
+    expect(result.code).toContain('[{ id: (owner ?? fallback).id, after: $tactiql_param }, $tactiql_param]');
     // Both objects the expression may give select their key.
     const parent = documents('either').either_EitherTodoQuery!;
     expect(parent).toContain('...either_Coalesced_primary } todo_6eb47651: todo(id: "2") {');
@@ -146,34 +146,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(parent).toContain('fragment either_Coalesced_primary on Todo { __typename id } fragment either_Coalesced_secondary on Todo { __typename id }');
   });
 
-  it('NOGQL1349 is on the element that renders the component, also when a hook of it calls startQuery(todo) (QA10 #4)', () => {
-    const notes = noted('hook').filter((diagnostic) => diagnostic.code === 'NOGQL1349');
-    expect(show(notes)).toEqual(['NOGQL1349 16:36', 'NOGQL1349 20:14']);
+  it('TACTIQL1349 is on the element that renders the component, also when a hook of it calls startQuery(todo) (QA10 #4)', () => {
+    const notes = noted('hook').filter((diagnostic) => diagnostic.code === 'TACTIQL1349');
+    expect(show(notes)).toEqual(['TACTIQL1349 16:36', 'TACTIQL1349 20:14']);
     expect(notes[0]!.message).toBe(
       '<Author key={todo.id} todo={todo} /> renders Author for every item of todos, and Author reads todo again, with startQuery(todo) in useMore: ' +
       'a request per item (hook_useMoreQuery), each sent as its row mounts. Behind a guard ({open && <Author key={todo.id} todo={todo} />}) a row ' +
-      'asks only when it shows it; Author reading todo itself asks it with the list, in one request. Or keep it with // nogql-ignore NOGQL1349 on the line before.');
+      'asks only when it shows it; Author reading todo itself asks it with the list, in one request. Or keep it with // tactiql-ignore TACTIQL1349 on the line before.');
     // Through Row: the element that renders Author, in Row.
     expect(notes[1]!.message).toContain('<Author todo={todo} /> renders Author for every item of todos');
     const snapshot = snapshotOf(compiler, compiler.check().operations);
     expect(snapshot.operations.find((operation) => operation.name === 'hook_useMoreQuery')!.asked).toEqual(['asked once per item of todos that renders Author']);
   });
 
-  it('NOGQL1349 for rows of a definition\'s list (api.fetch(defineQuery(...))), where the list is fetched, also when only the rows\' module is checked; not behind a guard there (AL)', () => {
+  it('TACTIQL1349 for rows of a definition\'s list (api.fetch(defineQuery(...))), where the list is fetched, also when only the rows\' module is checked; not behind a guard there (AL)', () => {
     const rows = module('definedRows');
-    // Only the module of the rows is checked (`nogql check definedRows.tsx`): the definition's notes that land in it are its own.
+    // Only the module of the rows is checked (`tactiql check definedRows.tsx`): the definition's notes that land in it are its own.
     const checked = compiler.check([rows]);
     expect(checked.operations.map((operation) => operation.name)).toEqual(['definedRows_DefinedRowQuery']);
     expect(checked.fed.map((operation) => operation.name)).toEqual(['defined_someTodosQuery']);
-    const notes = compiler.checkedNotes(checked, [rows]).filter((diagnostic) => diagnostic.code === 'NOGQL1349');
+    const notes = compiler.checkedNotes(checked, [rows]).filter((diagnostic) => diagnostic.code === 'TACTIQL1349');
     // DefinedPage's rows, not GuardedPage's (`open && <DefinedRow ... />`: a row asks only when it shows it).
-    expect(show(notes)).toEqual(['NOGQL1349 13:35']);
+    expect(show(notes)).toEqual(['TACTIQL1349 13:35']);
     expect(notes[0]!.message).toBe(
       '<DefinedRow key={todo.id} todo={todo} /> renders DefinedRow for every item of todos, and DefinedRow reads todo again with startQuery(todo): ' +
       'a request per item (definedRows_DefinedRowQuery), each sent as its row mounts. Behind a guard ({open && <DefinedRow key={todo.id} todo={todo} />}) ' +
-      'a row asks only when it shows it; DefinedRow reading todo itself asks it with the list, in one request. Or keep it with // nogql-ignore NOGQL1349 on the line before.');
+      'a row asks only when it shows it; DefinedRow reading todo itself asks it with the list, in one request. Or keep it with // tactiql-ignore TACTIQL1349 on the line before.');
     // The definition's own module checked: the same note.
-    expect(show(compiler.notes(compiler.check([module('defined').replace(/\.tsx$/, '.ts')]).operations).filter((diagnostic) => diagnostic.code === 'NOGQL1349'))).toEqual(['NOGQL1349 13:35']);
+    expect(show(compiler.notes(compiler.check([module('defined').replace(/\.tsx$/, '.ts')]).operations).filter((diagnostic) => diagnostic.code === 'TACTIQL1349'))).toEqual(['TACTIQL1349 13:35']);
     // The operations snapshot says it too.
     const snapshot = snapshotOf(compiler, compiler.check().operations);
     expect(snapshot.operations.find((operation) => operation.name === 'definedRows_DefinedRowQuery')!.asked).toEqual([
@@ -183,7 +183,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
   });
 
   it('the snapshot counts the objects a row hands over: one twice is once, two are two (QA10 #10)', () => {
-    expect(show(noted('mounts').filter((diagnostic) => diagnostic.code === 'NOGQL1349'))).toEqual(['NOGQL1349 11:59', 'NOGQL1349 11:82', 'NOGQL1349 17:59', 'NOGQL1349 17:82']);
+    expect(show(noted('mounts').filter((diagnostic) => diagnostic.code === 'TACTIQL1349'))).toEqual(['TACTIQL1349 11:59', 'TACTIQL1349 11:82', 'TACTIQL1349 17:59', 'TACTIQL1349 17:82']);
     const snapshot = snapshotOf(compiler, compiler.check().operations);
     const details = snapshot.operations.find((operation) => operation.name === 'mounts_DetailsQuery')!;
     expect(details.asked).toEqual([
@@ -195,9 +195,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(todo) on %s', (ba
     expect(parseSnapshot(text).operations.find((operation) => operation.name === 'mounts_DetailsQuery')!.asked).toEqual(details.asked);
   });
 
-  it('refetch(more) takes what startQuery(todo) returned; data read from it stays NOGQL1066 (QA10 #8)', () => {
+  it('refetch(more) takes what startQuery(todo) returned; data read from it stays TACTIQL1066 (QA10 #8)', () => {
     const result = transform('refresh');
-    expect(show(result.diagnostics)).toEqual(['NOGQL1066 13:41']);
+    expect(show(result.diagnostics)).toEqual(['TACTIQL1066 13:41']);
     expect(result.diagnostics[0]!.message).toContain('"author" is something else');
   });
 });
@@ -210,7 +210,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(board) with the c
   afterAll(() => compiler.close());
 
   it('asks the board by the field the config names', () => {
-    expect(show(compiler.transform(module('refused'))!.diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1348'))).toEqual(['NOGQL1348 11:16', 'NOGQL1348 18:18', 'NOGQL1348 40:27']);
+    expect(show(compiler.transform(module('refused'))!.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1348'))).toEqual(['TACTIQL1348 11:16', 'TACTIQL1348 18:18', 'TACTIQL1348 40:27']);
     const result = compiler.transform(module('board'))!;
     expect(result.diagnostics).toEqual([]);
     const operations = Object.fromEntries(result.operations.map((operation) => [operation.name, flat(operation.document)]));
@@ -219,13 +219,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('startQuery(board) with the c
       board_BoardPageQuery: 'query board_BoardPageQuery($id: ID!) { todo_ddac779b: todo(id: $id) { __typename board { __typename ...board_BoardTitle_board } id } } ' +
         'fragment board_BoardTitle_board on Board { __typename name }',
     });
-    expect(result.code).toContain('{ name: board.name, keyed: !$nogqlIsTemporaryKey(board.name) }, ["board_023fdf6d"], ["name"], board);');
+    expect(result.code).toContain('{ name: board.name, keyed: !$tactiqlIsTemporaryKey(board.name) }, ["board_023fdf6d"], ["name"], board);');
   });
 
-  it('NOGQL1342 says nothing for a component given only the key its type is asked by; one that reads the object too reads it from more (QA10 #9)', () => {
+  it('TACTIQL1342 says nothing for a component given only the key its type is asked by; one that reads the object too reads it from more (QA10 #9)', () => {
     const result = compiler.transform(module('boards'))!;
-    const notes = [...result.diagnostics, ...compiler.notes(result.operations)].filter((diagnostic) => diagnostic.code === 'NOGQL1342');
-    expect(show(notes)).toEqual(['NOGQL1342 22:36']);
+    const notes = [...result.diagnostics, ...compiler.notes(result.operations)].filter((diagnostic) => diagnostic.code === 'TACTIQL1342');
+    expect(show(notes)).toEqual(['TACTIQL1342 22:36']);
     expect(notes[0]!.message).toContain('what <BoardBoth key={todo.id} board={todo.board} /> reads (title, name) is fetched for every item of todos whatever it says. ' +
       'Have BoardBoth read those from what startQuery(board) in it returns instead of from board: that is a request of its own, sent only where it is shown');
   });

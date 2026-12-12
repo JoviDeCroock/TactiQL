@@ -54,7 +54,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
         continue;
       }
       if (cell.kind === throwing) {
-        if (!codes.includes('NOGQL1015')) failures.push(`${cell.name}: expected NOGQL1015, got ${codes}`);
+        if (!codes.includes('TACTIQL1015')) failures.push(`${cell.name}: expected TACTIQL1015, got ${codes}`);
         continue;
       }
       if (cell.kind === quiet) {
@@ -64,15 +64,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
       if (group === 'through') {
         const form = cell.name.split('_')[1]!;
         const reason = { anyTyped: 'is a value of type any', unresolved: 'does not resolve', noExport: 'has no export', untypedPackage: 'declared without types', untypedNamespace: 'declared without types' }[form];
-        const untyped = errors.filter((error) => error.code === 'NOGQL1160');
+        const untyped = errors.filter((error) => error.code === 'TACTIQL1160');
         if (reason && untyped.length) {
           if (untyped.every((error) => error.message.includes(reason))) named++;
           else failures.push(`${cell.name}: missing reason '${reason}'`);
         }
       }
       const isAwaited = awaited.get(cell.name);
-      if (isAwaited !== undefined && (isAwaited ? errors.length > 0 : !codes.includes('NOGQL1350'))) {
-        failures.push(`${cell.name}: ${errors.map((error) => `${error.code} ${error.message}`).join(' ') || 'no NOGQL1350'}`);
+      if (isAwaited !== undefined && (isAwaited ? errors.length > 0 : !codes.includes('TACTIQL1350'))) {
+        failures.push(`${cell.name}: ${errors.map((error) => `${error.code} ${error.message}`).join(' ') || 'no TACTIQL1350'}`);
       }
       if (errors.length) continue;
       const document = result.operations.map((operation) => operation.document).join('\n');

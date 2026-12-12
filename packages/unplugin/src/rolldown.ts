@@ -1,4 +1,4 @@
-import { nogql } from './index.ts';
+import { tactiql } from './index.ts';
 
-/** The nogql compiler as a Rolldown plugin: `plugins: [nogql()]`. */
-export default nogql.rolldown;
+/** The tactiql compiler as a Rolldown plugin: `plugins: [tactiql()]`. */
+export default tactiql.rolldown;

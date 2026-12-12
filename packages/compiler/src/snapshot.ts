@@ -2,8 +2,8 @@
  * The operations snapshot: every request the app can send, field by field, with what a
  * reviewer needs beside each field and the document alone does not say (where it is read,
  * how many times it is fetched, why a mutation's response carries it). A `.graphql` file
- * the compiler keeps current (`nogql codegen`, the dev plugins) and `nogql check` compares,
- * so that a pull request's own diff shows what a change costs. `nogql diff` reads two of
+ * the compiler keeps current (`tactiql codegen`, the dev plugins) and `tactiql check` compares,
+ * so that a pull request's own diff shows what a change costs. `tactiql diff` reads two of
  * them (the base's with `git show`) and says the change in words (see `diffSnapshots`).
  *
  * The format, which `parseSnapshot` reads back:
@@ -27,7 +27,7 @@
  * Places are a module and the named functions around the code, outermost first
  * (`src/TodoItem.tsx › TodoItem › onToggle`), never line numbers: a line added above a
  * read changes no byte of the file, and the file changes when a read moves to another
- * function. Reads of a field in one place are one entry. `nogql diff` compiles the working
+ * function. Reads of a field in one place are one entry. `tactiql diff` compiles the working
  * tree and shows the lines there (`lines`, `line`: never written to the file).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -72,12 +72,12 @@ export const LIST_ITEM_COST =
 const PICKED = /\.(find|findLast|at)\(|\w\s*\[[^\]]+\]\s*$/;
 
 export const SNAPSHOT_HEADER = [
-  '# nogql operations: every request this app sends, field by field. Generated: do not edit.',
-  '# `nogql codegen` and the dev plugins keep it current, `nogql check` fails when it is not.',
-  '# A merge conflict here: run `nogql codegen`. What a change costs, in words: `nogql diff`.',
+  '# tactiql operations: every request this app sends, field by field. Generated: do not edit.',
+  '# `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.',
+  '# A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.',
   '# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,',
   '# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a',
-  '# guard it is fetched whatever it says (NOGQL1342). No line numbers: a line added above',
+  '# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above',
   '# a read changes nothing here. `__typename` is left out.',
 ];
 
@@ -91,7 +91,7 @@ export interface SnapshotField {
   notes: string[];
   /** The `#@` line: where it is read, from where, for whom, by place (`src/TodoItem.tsx › TodoItem`). */
   provenance?: string;
-  /** The same with `file:line` for each place, from the compiled working tree: what `nogql diff` shows. Not in the file. */
+  /** The same with `file:line` for each place, from the compiled working tree: what `tactiql diff` shows. Not in the file. */
   lines?: string;
 }
 
@@ -107,7 +107,7 @@ export interface SnapshotOperation {
   /** `query TodoListQuery($limit: Int)` */
   signature: string;
   fields: SnapshotField[];
-  /** A mutation: what each query that can hold its types does after it (`nogql print <mutation>`), and the queries a call's `patch` makes asked again. */
+  /** A mutation: what each query that can hold its types does after it (`tactiql print <mutation>`), and the queries a call's `patch` makes asked again. */
   after: string[];
   /** `startQuery(todo)`: how often it is asked, from where its object is handed (`asked once per item of todos that renders Details`). */
   asked?: string[];
@@ -126,7 +126,7 @@ export function snapshotFile(config: Pick<ResolvedConfig, 'snapshot'>): string |
   return snapshot.explicit || existsSync(snapshot.file) ? snapshot.file : undefined;
 }
 
-/** The snapshot as `nogql codegen` writes it, and what the file holds (undefined: no file). */
+/** The snapshot as `tactiql codegen` writes it, and what the file holds (undefined: no file). */
 export interface SnapshotState {
   file: string;
   text: string;
@@ -150,8 +150,8 @@ export function writeSnapshot(state: SnapshotState): boolean {
 }
 
 /**
- * NOGQL1340 for a snapshot file that is not what the operations are, at the first line that
- * differs, with the whole file as its fix; NOGQL1341 at the config for one it asks for that is
+ * TACTIQL1340 for a snapshot file that is not what the operations are, at the first line that
+ * differs, with the whole file as its fix; TACTIQL1341 at the config for one it asks for that is
  * not there.
  */
 export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState, display: (file: string) => string = (file) => file): Diagnostic | undefined {
@@ -162,7 +162,7 @@ export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState,
       severity: 'error',
       code: codes.snapshotMissing,
       recipe: 'run-codegen',
-      message: `The config asks for the operations snapshot ${display(state.file)}, which is not there. Run "nogql codegen" and commit it.`,
+      message: `The config asks for the operations snapshot ${display(state.file)}, which is not there. Run "tactiql codegen" and commit it.`,
       file,
       start: 0,
       end: 0,
@@ -180,7 +180,7 @@ export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState,
     code: codes.snapshotStale,
     recipe: 'run-codegen',
     message: `${display(state.file)} is not what the operations are (from line ${line + 1}): the pull request's diff would not show what the app sends. ` +
-      'Run "nogql codegen" and commit it ("nogql diff" says what changed).' + (renamedNote(state) ? ` ${renamedNote(state)}` : ''),
+      'Run "tactiql codegen" and commit it ("tactiql diff" says what changed).' + (renamedNote(state) ? ` ${renamedNote(state)}` : ''),
     file: state.file,
     start: Math.min(start, state.current.length),
     end: Math.min(start + (was[line]?.length ?? 0), state.current.length),
@@ -193,7 +193,7 @@ export function snapshotDiagnostic(config: ResolvedConfig, state: SnapshotState,
 /**
  * `Renamed, because ...: A is now B, ...`: operations of the file whose module's name took a
  * directory, since another module of its file name came; empty when none is (or the file does
- * not read as a snapshot). What NOGQL1340 and `nogql codegen` say of a stale snapshot.
+ * not read as a snapshot). What TACTIQL1340 and `tactiql codegen` say of a stale snapshot.
  */
 export function renamedNote(state: SnapshotState): string {
   let renamed: OperationDiff[];
@@ -241,7 +241,7 @@ interface Part {
   reads: ReadIndex;
   rows: FieldRow[];
   sites: Map<FieldRow, Site[]>;
-  /** The guards each field is fetched whatever they say (`ignoredGuard`), in the NOGQL1342 note's words. */
+  /** The guards each field is fetched whatever they say (`ignoredGuard`), in the TACTIQL1342 note's words. */
   guards: Map<FieldRow, Site[]>;
   spreads: Map<string, Site & { path: string }>;
   at: string;
@@ -365,7 +365,7 @@ function grouped(reasons: readonly string[]): string[] {
 
 /**
  * A mutation's `# after this mutation:` lines: what each query that can hold its types does
- * after it (`afterMutation`, as `nogql print` has it), and the queries a call's `patch` makes
+ * after it (`afterMutation`, as `tactiql print` has it), and the queries a call's `patch` makes
  * asked again (`patchReaches`): those that read a field it writes, `patch writes Todo.done` as
  * the request log names it.
  */
@@ -563,7 +563,7 @@ export class SnapshotTracker {
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** A place in the code, as the file names it (`src/TodoItem.tsx › TodoItem`), and as `nogql diff` shows it (`src/TodoItem.tsx:28`). */
+/** A place in the code, as the file names it (`src/TodoItem.tsx › TodoItem`), and as `tactiql diff` shows it (`src/TodoItem.tsx:28`). */
 interface Site {
   place: string;
   line: string;
@@ -643,7 +643,7 @@ function listed(sites: readonly Site[], max: number): { place: string; line: str
 /**
  * The guards a field is fetched whatever they say: those of its reads the query cannot keep as
  * conditions, when every read has one (`ignoredGuard`, as `print --fields` has it). In the
- * NOGQL1342 note's words, by place (no line number) and by line (where the guard is decided).
+ * TACTIQL1342 note's words, by place (no line number) and by line (where the guard is decided).
  */
 function guardSites(row: FieldRow, places: Places): Site[] {
   const out = new Map<string, Site>();
@@ -848,7 +848,7 @@ function fieldsOf(
         }
         if (best) parts.push({ place: `from ${best.place}`, line: `from ${best.line}` });
       }
-      // A guard the query cannot keep: why every row pays for it (the NOGQL1342 note, in its words).
+      // A guard the query cannot keep: why every row pays for it (the TACTIQL1342 note, in its words).
       if (row) for (const guard of context.guards(row)) parts.push({ place: guard.place, line: guard.line });
       if (row?.because.some((entry) => entry.kind === 'otherQueries')) {
         const shared = context.shared(node.on, node.name);
@@ -900,7 +900,7 @@ export function renderSnapshot(snapshot: Snapshot): string {
   return `${lines.join('\n')}\n`;
 }
 
-/** Reads a snapshot file back (the base's, for `nogql diff`). */
+/** Reads a snapshot file back (the base's, for `tactiql diff`). */
 export function parseSnapshot(text: string): Snapshot {
   const operations: SnapshotOperation[] = [];
   let current: SnapshotOperation | undefined;
@@ -1439,7 +1439,7 @@ export function formatDiff(diff: SnapshotDiff, base: DiffBase): string {
 
 function summaryLine(diff: SnapshotDiff, base: DiffBase): string {
   const against = `${base.ref}${base.mergeBase ? ` (merge base ${base.commit.slice(0, 9)})` : ` (${base.commit.slice(0, 9)})`}`;
-  if (!diff.operations.length) return `nogql diff against ${against}: no operation changes.`;
+  if (!diff.operations.length) return `tactiql diff against ${against}: no operation changes.`;
   const added = diff.operations.filter((operation) => operation.status === 'added').length;
   const removed = diff.operations.filter((operation) => operation.status === 'removed').length;
   const renamed = diff.operations.filter((operation) => operation.status === 'renamed').length;
@@ -1450,7 +1450,7 @@ function summaryLine(diff: SnapshotDiff, base: DiffBase): string {
     removed && plural(removed, 'request') + ' removed',
     renamed && plural(renamed, 'operation') + ' renamed',
   ].filter(Boolean);
-  return `nogql diff against ${against}: ${parts.join(', ')}.`;
+  return `tactiql diff against ${against}: ${parts.join(', ')}.`;
 }
 
 function operationLines(operation: OperationDiff): string[] {
@@ -1492,7 +1492,7 @@ export function formatDiffMarkdown(diff: SnapshotDiff, base: DiffBase): string {
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /**
- * The diff as `nogql diff --json` prints it (inside the CLI's envelope): stable, documented in
+ * The diff as `tactiql diff --json` prints it (inside the CLI's envelope): stable, documented in
  * the guide. `counts`: changes by kind, every kind present.
  */
 export function diffJson(diff: SnapshotDiff, base: DiffBase): { base: DiffBase; operations: OperationDiff[]; counts: Record<ChangeKind, number> } {

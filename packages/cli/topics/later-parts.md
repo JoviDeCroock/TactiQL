@@ -1,10 +1,10 @@
-# nogql agents later-parts: a part of a page that may come later
+# tactiql agents later-parts: a part of a page that may come later
 
 One request, its answer in parts: what the components inside `<Later>` read comes after the rest
 (`@defer`), when the server answers `@defer` (its schema declares the directive, or the config says
 `later: 'defer'`). Without that, the part that may come later is a component with its own query, both
-preloaded together; a list that arrives in pieces is a feed (`startPages()`, `nogql agents pagination`).
-`startQuery(todo)` in a component reads its object again by its key, its own request: `nogql agents again`.
+preloaded together; a list that arrives in pieces is a feed (`startPages()`, `tactiql agents pagination`).
+`startQuery(todo)` in a component reads its object again by its key, its own request: `tactiql agents again`.
 
 ## One request, the slow part later: `<Later>`
 
@@ -42,12 +42,12 @@ fragment TodoPage_Comments_todo on Todo { comments_eff763b6: comments(first: 20)
 ```
 
 - Read the slow fields in a component inside `<Later>`, given the object: a read written inside it in the
-  parent (`{todo.comments().length}`) runs before the part arrives (NOGQL1344).
+  parent (`{todo.comments().length}`) runs before the part arrives (TACTIQL1344).
 - A field also read outside `<Later>` comes with the first part, as do key fields and what `startQuery(todo)` asks by.
-  A component all of whose fields do is spread without `@defer` (`nogql print`, `nogql why`); if none is left, NOGQL1345.
+  A component all of whose fields do is spread without `@defer` (`tactiql print`, `tactiql why`); if none is left, TACTIQL1345.
 - `<Later>` works in a feed's rows (each page's request has the part) and around `api.live()` data; around a mutation's
-  or subscription's result it is NOGQL1346. A tag picked at run time (`open ? A : B`) is a part per component it may be.
-- A schema without `directive @defer` makes `<Later>` NOGQL1347: say `later: 'defer'` in the config if the
+  or subscription's result it is TACTIQL1346. A tag picked at run time (`open ? A : B`) is a part per component it may be.
+- A schema without `directive @defer` makes `<Later>` TACTIQL1347: say `later: 'defer'` in the config if the
   server answers it anyway, or use the recipe below.
 
 ## A header at once, a slow panel later
@@ -103,8 +103,8 @@ function Comments({ id }: { id: string }) {
 }
 
 // src/TodoPage.test.tsx
-import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { lineOf, requestLog } from '@tactiql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';
@@ -155,5 +155,5 @@ it('sends both requests together and shows the header before the slow part', asy
 - The two queries are separate requests: a slow field slows only its own part. Put what may come later in
   its own definition, read by the component that shows it, and keep the fast part's definition free of it.
 - In server components the same split is two `api.fetch` (or `api.preload`) calls, the slow one awaited in a
-  server component inside `<Suspense>`, which streams in later (`nogql agents server-components`).
+  server component inside `<Suspense>`, which streams in later (`tactiql agents server-components`).
 - Not built: `@stream` (a list whose items arrive one by one): a feed's pages are the way today.

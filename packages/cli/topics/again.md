@@ -1,9 +1,9 @@
-# nogql agents again: the same object again, by its key
+# tactiql agents again: the same object again, by its key
 
 `startQuery(todo)` in a component given an object reads that object again in a request of its own,
 sent when the component mounts: the parent's query selects only its key, what is read from the
 result is asked by that key. It is the way to fetch a part only where it is shown, and what
-NOGQL1342 (a guard the query cannot keep) and NOGQL1349 (a request per row) point to.
+TACTIQL1342 (a guard the query cannot keep) and TACTIQL1349 (a request per row) point to.
 
 ## Read it again where it is shown
 
@@ -40,15 +40,15 @@ fragment Details_todo on Todo { id text }
   Details' own query.
 - The object is asked by `node(id:)` when its type implements `Node`, else by the Query field the
   config's `refetch` names (`refetch: { Board: 'board' }`). A type with neither, or with no key, is
-  NOGQL1348, with the config line when a Query field fits. A union is asked by `node(id:)`, a fragment
-  per member, when every member implements `Node`; NOGQL1348 names a member that does not.
-- It is a hook: in a callback of a list it is NOGQL1348. Render each item with a component of its
+  TACTIQL1348, with the config line when a Query field fits. A union is asked by `node(id:)`, a fragment
+  per member, when every member implements `Node`; TACTIQL1348 names a member that does not.
+- It is a hook: in a callback of a list it is TACTIQL1348. Render each item with a component of its
   own. A hook of the project may call it (`function useMore(todo: Todo) { return startQuery(todo); }`).
 
 ## Only where it is shown: a part behind a guard
 
 A guard the query cannot compute (query data, state of the row) leaves what it covers in the
-list's query, fetched for every row (NOGQL1342). With `startQuery(todo)` in the part, the list
+list's query, fetched for every row (TACTIQL1342). With `startQuery(todo)` in the part, the list
 fetches the key, and a row asks only when it shows the part.
 
 ```tsx
@@ -77,11 +77,11 @@ function Details({ todo }: { todo: Todo }) {
 }
 ```
 
-- Without a guard, in every row, it is one request per row, each as its row mounts: `nogql check`
-  and a dev server (Vite, Next.js, the unplugin's watch modes) note it (NOGQL1349), once, on the
+- Without a guard, in every row, it is one request per row, each as its row mounts: `tactiql check`
+  and a dev server (Vite, Next.js, the unplugin's watch modes) note it (TACTIQL1349), once, on the
   compile that brings it, a definition's list too (`api.fetch(definition)` in a server component).
   Reading `todo` itself in the part instead asks it with the list.
-- The operations snapshot and `nogql diff` say it on the operation: `# asked once per item of todos
+- The operations snapshot and `tactiql diff` say it on the operation: `# asked once per item of todos
   that renders Details`; a parent that hands two different objects per row to it says `asked 2
   times (todo, todo.parent) per item of todos`. A change to that line is a change of cost.
 - The note is on the element that renders the component (`<Details todo={todo} />`), in the row's
@@ -98,7 +98,7 @@ query holding it.
 ## What it is not
 
 - Not a second copy of the parent's query: only what is read from `more` is asked, by the key.
-- Not a way to delay a part of one response: that is `<Later>` (`nogql agents later-parts`), one
+- Not a way to delay a part of one response: that is `<Later>` (`tactiql agents later-parts`), one
   request in parts when the server answers `@defer`.
 - A component given only the object's key fields (`{ todo.id }` read, nothing else) fetches
-  nothing a guard would save: no NOGQL1342 note for it.
+  nothing a guard would save: no TACTIQL1342 note for it.

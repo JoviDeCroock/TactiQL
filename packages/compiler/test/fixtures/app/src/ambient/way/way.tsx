@@ -4,7 +4,7 @@ import { CFG, shown } from '../writes/settings';
 import { Shell } from './shell';
 
 // Writes on the way from where the query starts to the read, wherever the read is merged
-// from: each is NOGQL1004 at the write.
+// from: each is TACTIQL1004 at the write.
 
 // A hook's caller, between the call and the read: a guard and an argument.
 function useTodos() {

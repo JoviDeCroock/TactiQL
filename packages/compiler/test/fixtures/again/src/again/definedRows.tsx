@@ -7,7 +7,7 @@ export function DefinedRow({ todo }: { todo: Todo }) {
   return <li>{todo.text} by {more.author.name}</li>;
 }
 
-/** The list comes from a definition: a request per row all the same (NOGQL1349). */
+/** The list comes from a definition: a request per row all the same (TACTIQL1349). */
 export async function DefinedPage({ client }: { client: Client }) {
   const todos = await connect(client).fetch(someTodos);
   return <ul>{todos.map((todo) => <DefinedRow key={todo.id} todo={todo} />)}</ul>;

@@ -3,7 +3,7 @@
  * server's api (getApi()), and a mockClient() Provider above the page is the browser's client,
  * which takes what <Hydrate> sent without asking its fixture again.
  */
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { prerender } from 'react-dom/static';
 import { beforeEach, expect, it, vi } from 'vitest';
 import InboxPage from '../src/app/inbox/page';

@@ -13,7 +13,7 @@
  * Reading a field the fixture does not have throws, naming it, like the development
  * guard does for query data: a test never passes because a field was silently undefined.
  * A custom scalar's value is not schema data: the fields named in `scalars` (as
- * `nogql print --fixture` lists them) are returned as they are given.
+ * `tactiql print --fixture` lists them) are returned as they are given.
  */
 import type { Client, Operation, OperationResult } from '@urql/core';
 import { subscribe } from 'wonka';
@@ -48,7 +48,7 @@ export interface MockOptions {
    * The fields whose values are custom scalars, as paths of field names from the
    * fixture (lists left out): `['price', 'comments.postedAt']`. Their values are returned
    * as they are, so reading a member a scalar object lacks is `undefined`, as it is in
-   * query data, and not an error. `nogql print --fixture` lists the ones it prints.
+   * query data, and not an error. `tactiql print --fixture` lists the ones it prints.
    */
   scalars?: readonly string[];
 }
@@ -68,7 +68,7 @@ const proxies = new WeakMap<object, object>();
 /**
  * Data for a component that receives schema data, in a test: `mock<Todo>({ id: '1', text: 'x' })`.
  * A field with arguments may be a function of them: `{ avatar: ({ size }) => `/a/${size}.png` }`.
- * Reading a field the fixture lacks throws; `nogql print --fixture <Component>` prints
+ * Reading a field the fixture lacks throws; `tactiql print --fixture <Component>` prints
  * every field a component reads, as a `mock()` call to start from.
  */
 export function mock<T>(data: Fixture<T>, options: MockOptions = {}): T {
@@ -96,8 +96,8 @@ function wrap(value: unknown, path: readonly string[], fields: readonly string[]
       const where = state.path.length ? ` at ${state.path.join('.')}` : '';
       const name = field === undefined ? `"${key}"` : `"${field}" (read with arguments, as ${key})`;
       throw new Error(
-        `nogql: the component reads ${name}${where}, but the fixture passed to mock() has no "${field ?? key}". ` +
-          'Add it to the fixture: `nogql print --fixture <Component>` prints every field the component reads.',
+        `tactiql: the component reads ${name}${where}, but the fixture passed to mock() has no "${field ?? key}". ` +
+          'Add it to the fixture: `tactiql print --fixture <Component>` prints every field the component reads.',
       );
     },
   });
@@ -180,13 +180,13 @@ if (!onTestFinished && typeof globalAfterEach === 'function') {
  * undone. Undone by the function it returns, by `restoreLive()`, and when the test that
  * called it finishes: in Vitest, with its hooks imported or globals; in another runner with a
  * global `afterEach` (Jest), after each test.
- * `nogql print --fixture <Component>` prints the call for each live query a component reads.
+ * `tactiql print --fixture <Component>` prints the call for each live query a component reads.
  */
 export function mockLive<T>(feed: LiveFeedLike<T>, pages: readonly T[] | undefined, state?: MockLiveState): () => void;
 export function mockLive<T>(live: LiveLike<T>, data: T | undefined, state?: MockLiveState): () => void;
 export function mockLive<T>(live: LiveLike<T> | LiveFeedLike<T>, data: unknown, state: MockLiveState = {}): () => void {
   const set = liveMocks.get(live);
-  if (!set) throw new Error('nogql: mockLive() takes what api.live() returns.');
+  if (!set) throw new Error('tactiql: mockLive() takes what api.live() returns.');
   set({ data, loading: state.loading ?? false, error: state.error });
   mockedLives.add(live);
   const undo = () => {
@@ -251,7 +251,7 @@ export interface MockClient<F> {
  */
 export function bindMockClient<F extends MockFixture<unknown, unknown, unknown>>(table: SchemaTable): MockClient<F> {
   const bound = (fixture: F | string, options?: MockClientOptions) => {
-    if (typeof fixture !== 'object' || fixture === null) throw new TypeError('nogql: mockClient() takes a fixture: mockClient({ query: { ... } }), or a const written as const fixture = { ... } satisfies ClientFixture.');
+    if (typeof fixture !== 'object' || fixture === null) throw new TypeError('tactiql: mockClient() takes a fixture: mockClient({ query: { ... } }), or a const written as const fixture = { ... } satisfies ClientFixture.');
     newPage();
     return $mockClient(table, fixture, options);
   };
@@ -268,7 +268,7 @@ export function mockClientOf(...args: Parameters<typeof $mockClient>): Client {
 // ---------------------------------------------------------------------------
 
 /**
- * An operation nogql started on the client (see `RequestReason`). That is not an HTTP
+ * An operation tactiql started on the client (see `RequestReason`). That is not an HTTP
  * request: a cache may answer it. `outcome` says which, once the answer arrived: count
  * requests by filtering on `network`.
  */
@@ -288,7 +288,7 @@ export interface RequestEntry {
    * `failed`, once its first answer arrived; `cancelled` when urql let go of it, or of its key,
    * before any answer (a render that suspended and started over, an unmount): a request it sent
    * was aborted (an answer that comes all the same makes it `network`, `detail` says so);
-   * or when the cache asked by itself and then sent nothing (Graphcache's loop guard): nogql
+   * or when the cache asked by itself and then sent nothing (Graphcache's loop guard): tactiql
    * asked instead, in an entry of its own (`stale`, cause `dropped`, `after` this one);
    * `superseded` when it went to the network and its answer came after the answer to a request
    * of the same query and variables sent later: dropped, it showed nowhere (see ledger.ts).
@@ -389,7 +389,7 @@ export function lineOf(entry: RequestEntry): string {
 }
 
 /**
- * Every operation nogql starts on the client from now on, why (`reason`, `cause`), and
+ * Every operation tactiql starts on the client from now on, why (`reason`, `cause`), and
  * what answered it (`outcome`): hooks, feeds, live queries, `api.*`, and what urql's
  * cache asks again by itself. Given `print` (`console.log`), it prints one line per entry
  * instead of keeping them, once its reason can no longer change (a microtask after the
@@ -398,7 +398,7 @@ export function lineOf(entry: RequestEntry): string {
  */
 export function requestLog(client: Client, print?: (line: string) => void): RequestLog {
   const log = [] as unknown as RequestLog;
-  /** Entries by `context.nogql.id`. */
+  /** Entries by `context.tactiql.id`. */
   const byId = new Map<number, RequestEntry>();
   /** Tags whose entries `clear()` removed: their operations are not logged again, nor linked to. */
   const cleared = new Set<number>();
@@ -541,13 +541,13 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           entry.outcome = outcome;
           (entry as { detail?: string }).detail = `${entry.detail ? `${entry.detail}, ` : ''}sent by the server's render`;
         } else {
-          // Where nogql sees what the cache forwards, an operation it never saw go out was answered by the cache.
+          // Where tactiql sees what the cache forwards, an operation it never saw go out was answered by the cache.
           entry.outcome = outcome === 'network' && key !== undefined && seesForwards(client) && !wentOut.has(entry) ? 'cache' : outcome;
         }
         if (print) settle(entry);
       }
     },
-    // Seen as the ask passes, before the log heard of it (nogql looks first): its entry is there a microtask later.
+    // Seen as the ask passes, before the log heard of it (tactiql looks first): its entry is there a microtask later.
     loop(tag) {
       queueMicrotask(() => {
         const entry = byId.get(tag.id) as { outcome?: RequestEntry['outcome']; detail?: string } | undefined;
@@ -677,7 +677,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     byId.set(tag.id, entry);
     if (operation.kind === 'query') keyOf.set(entry, operation.key);
     if (tag.reasked) reasked.add(entry);
-    // nogql asks for what the cache dropped (see reasons.ts, `dropped`): that ask of the cache sent nothing.
+    // tactiql asks for what the cache dropped (see reasons.ts, `dropped`): that ask of the cache sent nothing.
     const dropped = tag.cause?.name === 'dropped' && tag.after !== undefined ? byId.get(tag.after) : undefined;
     if (dropped && !dropped.outcome) {
       const writable = dropped as { outcome?: RequestEntry['outcome']; detail?: string };
@@ -716,7 +716,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       for (const each of unprinted) each.ready = true;
       if (print) printReady();
     } },
-    // Where nogql sees what the cache forwards, an entry without an outcome went to the network only when it saw it go.
+    // Where tactiql sees what the cache forwards, an entry without an outcome went to the network only when it saw it go.
     // A subscription goes to the server once sent (no cache answers one), with or without an event yet.
     sent: { get: () => log.filter((entry) => entry.kind === 'subscription' ? entry.outcome !== 'cache'
       : entry.outcome !== 'cache' && entry.outcome !== 'cancelled' && (entry.outcome !== undefined || wentOut.has(entry) || !seesForwards(client))).map(lineOf) },

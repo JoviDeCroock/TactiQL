@@ -1,6 +1,6 @@
 /**
  * Printed screen fixtures of the compiler's test app render the screens they are printed
- * for: what `nogql print --fixture <Screen>` prints (`screenFixtureOf`) is evaluated as it
+ * for: what `tactiql print --fixture <Screen>` prints (`screenFixtureOf`) is evaluated as it
  * is, with the mock client of the app's schema, and the compiled screen is rendered on it
  * with React on the server (`prerender` waits for every query), the development guard and
  * the argument check on. No screen may throw, and none may be left pending.

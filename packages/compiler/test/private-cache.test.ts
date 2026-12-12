@@ -1,5 +1,5 @@
 /**
- * NOGQL1271, a dev server's note: a 'use cache: private' function that runs a definition and
+ * TACTIQL1271, a dev server's note: a 'use cache: private' function that runs a definition and
  * keeps its entry for a stale under 30 s, which Next.js leaves out of every prefetch (a runtime
  * prefetch of <Link prefetch> included: MIN_PREFETCHABLE_STALE). The stale is read where it is
  * written (a number in cacheLife(), a profile of Next.js or of next.config, the default profile
@@ -36,7 +36,7 @@ const files: Record<string, string> = {
   // No cacheLife(): the default profile, experimental.staleTimes.static (300 s).
   'default.tsx': fetches(''),
   'aliased.tsx': fetches('  life({ stale: 0 });', "import { unstable_cacheLife as life } from 'next/cache';"),
-  'ignored.tsx': fetches('  // nogql-ignore NOGQL1271\n  cacheLife({ stale: 10 });'),
+  'ignored.tsx': fetches('  // tactiql-ignore TACTIQL1271\n  cacheLife({ stale: 10 });'),
   // A value the compiler cannot read: nothing said.
   'unread.tsx': fetches('  cacheLife({ stale: Number(process.env.STALE) });'),
   'preload.tsx': `import { cacheLife } from 'next/cache';
@@ -50,7 +50,7 @@ export async function Preloaded({ id }: { id: string }) {
   return null;
 }
 `,
-  // No definition run in it: not nogql's to say.
+  // No definition run in it: not tactiql's to say.
   'nothing.tsx': `import { cacheLife } from 'next/cache';
 
 export async function Clock() {
@@ -114,7 +114,7 @@ describe('nextOptionsOf reads the stale of cacheLife profiles and staleTimes.sta
   });
 });
 
-describe.each<BackendName>(['typescript', 'tsrs'])('NOGQL1271 on %s', (backend) => {
+describe.each<BackendName>(['typescript', 'tsrs'])('TACTIQL1271 on %s', (backend) => {
   const root = join(here, '.scratch', `private-cache-${backend}-${process.pid}`);
   let compiler: Compiler;
   const notes = (name: string): Diagnostic[] => compiler.cacheLifeNotes(join(root, 'src', 'app', 'qa', name));
@@ -135,12 +135,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('NOGQL1271 on %s', (backend) 
   it('notes a stale under 30 s, with the number, the fetch and the fix, at the cacheLife() call', () => {
     const [note, ...rest] = notes('short.tsx');
     expect(rest).toEqual([]);
-    expect(note).toMatchObject({ code: 'NOGQL1271', severity: 'note', line: 7 });
+    expect(note).toMatchObject({ code: 'TACTIQL1271', severity: 'note', line: 7 });
     expect(note!.message).toContain('stale after 10 s (cacheLife({ stale: 10 }))');
     expect(note!.message).toContain('getApi().fetch(...) at line 8');
     expect(note!.message).toContain('cacheLife({ stale: 30 })');
-    expect(notes('aliased.tsx').map((each) => each.code)).toEqual(['NOGQL1271']);
-    expect(notes('preload.tsx').map((each) => each.code)).toEqual(['NOGQL1271']);
+    expect(notes('aliased.tsx').map((each) => each.code)).toEqual(['TACTIQL1271']);
+    expect(notes('preload.tsx').map((each) => each.code)).toEqual(['TACTIQL1271']);
   });
 
   it("reads a profile by its name: Next.js's (seconds is 30 s) and next.config's", () => {
@@ -166,7 +166,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('NOGQL1271 on %s', (backend) 
     const build = new BuildSession({ config });
     await build.start(root, { serve: false, production: true });
     try {
-      expect(serve.transform(file, code)!.notes.map((each) => each.code)).toEqual(['NOGQL1271']);
+      expect(serve.transform(file, code)!.notes.map((each) => each.code)).toEqual(['TACTIQL1271']);
       expect(serve.transform(file, code)!.notes).toEqual([]);
       expect(build.transform(file, code)!.notes).toEqual([]);
     } finally {

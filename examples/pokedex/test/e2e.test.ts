@@ -2,13 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import nogql from '@nogql/vite-plugin';
+import tactiql from '@tactiql/vite-plugin';
 import react from '@vitejs/plugin-react';
 import { build } from 'vite';
 import { afterAll, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const outDir = join(root, 'node_modules', '.nogql-e2e');
+const outDir = join(root, 'node_modules', '.tactiql-e2e');
 
 afterAll(() => rmSync(outDir, { recursive: true, force: true }));
 
@@ -25,7 +25,7 @@ async function interact(cache: 'document' | 'graphcache'): Promise<Record<string
     mode: 'development',
     configFile: false,
     logLevel: 'silent',
-    plugins: [nogql({ verify: true }), react()],
+    plugins: [tactiql({ verify: true }), react()],
     build: { ssr: true, outDir, emptyOutDir: true, rollupOptions: { input: { interact: join(root, 'test/interact.tsx') } } },
   }).finally(() => {
     process.env.NODE_ENV = previous;

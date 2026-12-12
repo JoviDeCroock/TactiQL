@@ -1,12 +1,12 @@
 /**
  * The examples' READMEs stay true to their code:
- * - a fenced block right after `<!-- $ nogql print src/App.tsx -->` is what that command
+ * - a fenced block right after `<!-- $ tactiql print src/App.tsx -->` is what that command
  *   prints in the example's directory today (a change to the code or the compiler shows here
  *   as the new text to paste);
  * - every link to a file of the example (`[App](src/App.tsx#L10-L20)`) names a file that
  *   exists, and lines it has;
  * - so does every link of the guide's examples index (docs/guide/examples.md), its feature index included;
- * - what a test pastes between `// $ nogql print --fixture <Screen>` and
+ * - what a test pastes between `// $ tactiql print --fixture <Screen>` and
  *   `// (end of what it prints)` is what that command prints today, unchanged.
  */
 import { spawnSync } from 'node:child_process';
@@ -16,19 +16,19 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'nogql.js');
+const bin = join(here, '..', 'bin', 'tactiql.js');
 const repo = join(here, '..', '..', '..');
 const examples = join(repo, 'examples');
 const names = readdirSync(examples).filter((name) => existsSync(join(examples, name, 'README.md')));
 
 /** The commands a README pastes the output of, with that output. */
 function pasted(readme: string): { args: string[]; text: string }[] {
-  return [...readme.matchAll(/<!-- \$ nogql ([^\n]*?) -->\n```\w*\n([\s\S]*?)```/g)].map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
+  return [...readme.matchAll(/<!-- \$ tactiql ([^\n]*?) -->\n```\w*\n([\s\S]*?)```/g)].map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
 }
 
 /** The `print --fixture` outputs a test module pastes, with the command's arguments. */
 function pastedFixtures(source: string): { args: string[]; text: string }[] {
-  return [...source.matchAll(/^\/\/ \$ nogql (print --fixture [^\n]+)\n([\s\S]*?)\n\/\/ \(end of what it prints\)$/gm)]
+  return [...source.matchAll(/^\/\/ \$ tactiql (print --fixture [^\n]+)\n([\s\S]*?)\n\/\/ \(end of what it prints\)$/gm)]
     .map((match) => ({ args: match[1]!.split(' '), text: match[2]! }));
 }
 
@@ -62,13 +62,13 @@ describe.each(names)('examples/%s/README.md', (name) => {
     ? readdirSync(testDir).filter((file) => /\.tsx?$/.test(file)).flatMap((file) =>
       pastedFixtures(readFileSync(join(testDir, file), 'utf8')).map((paste) => [`${paste.args.join(' ')} (test/${file})`, paste] as const))
     : [];
-  if (pastes.length) it.each(pastes)('a test pastes what nogql %s prints', (_command, paste) => {
+  if (pastes.length) it.each(pastes)('a test pastes what tactiql %s prints', (_command, paste) => {
     const result = spawnSync(process.execPath, [bin, ...paste.args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
     expect(result.stderr).toBe('');
     expect(result.stdout.trimEnd()).toBe(paste.text.trimEnd());
   });
 
-  it.each(pasted(readme).map((block) => [block.args.join(' '), block] as const))('pastes what nogql %s prints', (_command, block) => {
+  it.each(pasted(readme).map((block) => [block.args.join(' '), block] as const))('pastes what tactiql %s prints', (_command, block) => {
     const result = spawnSync(process.execPath, [bin, ...block.args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
     expect(result.stderr).toBe('');
     expect(result.stdout.trimEnd()).toBe(block.text.trimEnd());

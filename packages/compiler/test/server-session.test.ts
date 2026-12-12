@@ -45,7 +45,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       // The only module importing it is no client module any more: a route of its own, on the server.
       edit(island, (text) => text.replace("'use client';\n", ''));
       expect(affected()).toContain(inner);
-      expect(errorsOf(inner)).toEqual(['NOGQL1185']);
+      expect(errorsOf(inner)).toEqual(['TACTIQL1185']);
 
       edit(island, (text) => `'use client';\n${text}`);
       expect(affected()).toContain(inner);
@@ -55,7 +55,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       const extra = "import { Inner } from '../island/Inner';\nexport function Extra() { return <Inner id=\"1\" />; }\n";
       edit(page, (text) => `${text}${extra}`);
       expect(affected()).toContain(inner);
-      expect(errorsOf(inner)).toEqual(['NOGQL1185']);
+      expect(errorsOf(inner)).toEqual(['TACTIQL1185']);
 
       edit(page, (text) => text.replace(extra, ''));
       expect(affected()).toContain(inner);
@@ -96,20 +96,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       expect(write('app/_drafts/page.tsx', renders)).not.toContain(inner);
       expect(errorsOf()).toEqual([]);
       expect(write('app/placed/page.tsx', renders)).toContain(inner);
-      expect(errorsOf()).toEqual(['NOGQL1185']);
+      expect(errorsOf()).toEqual(['TACTIQL1185']);
       expect(remove('app/placed/page.tsx')).toContain(inner);
       expect(errorsOf()).toEqual([]);
 
       // A route re-exports it.
       expect(write('app/reexport/page.tsx', "export { Inner as default } from '../island/Inner';\n")).toContain(inner);
-      expect(errorsOf()).toEqual(['NOGQL1185']);
+      expect(errorsOf()).toEqual(['TACTIQL1185']);
       expect(remove('app/reexport/page.tsx')).toContain(inner);
       expect(errorsOf()).toEqual([]);
 
       // A server action calls it, whoever imports the action; without 'use server' nothing runs the module.
       const action = "import { Inner } from './Inner';\nexport async function act() { return String(Inner({ id: '1' })); }\n";
       expect(write('app/island/actions.ts', `'use server';\n${action}`)).toContain(inner);
-      expect(errorsOf()).toEqual(['NOGQL1185']);
+      expect(errorsOf()).toEqual(['TACTIQL1185']);
       expect(write('app/island/actions.ts', action)).toContain(inner);
       expect(errorsOf()).toEqual([]);
       remove('app/island/actions.ts');
@@ -117,7 +117,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       // A page loads it lazily and renders it; then only loads it.
       const lazy = (body: string) => `export default async function Page() {\n  const { Inner } = await import('../island/Inner');\n  return ${body};\n}\n`;
       expect(write('app/lazy/page.tsx', lazy('<Inner id="1" />'))).toContain(inner);
-      expect(errorsOf()).toEqual(['NOGQL1185']);
+      expect(errorsOf()).toEqual(['TACTIQL1185']);
       expect(write('app/lazy/page.tsx', lazy('<p>{typeof Inner}</p>'))).toContain(inner);
       expect(errorsOf()).toEqual([]);
       remove('app/lazy/page.tsx');
@@ -128,7 +128,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a session with server compon
       write('app/values/page.tsx', "import { Inner } from '../island/Inner';\nimport { Shell } from './Shell';\nexport default function Page() { return <Shell Body={Inner} />; }\n");
       expect(errorsOf()).toEqual([]);
       expect(write('app/values/Shell.tsx', shell('<Body id="1" />'))).toContain(inner);
-      expect(errorsOf()).toEqual(['NOGQL1185']);
+      expect(errorsOf()).toEqual(['TACTIQL1185']);
       expect(write('app/values/Shell.tsx', shell(''))).toContain(inner);
       expect(errorsOf()).toEqual([]);
     } finally {

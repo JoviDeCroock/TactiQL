@@ -3,11 +3,11 @@
  * `timeline = startQuery(timelineQuery, id)` (the definition reads it with `?.` and falls
  * back with `?? []`), a member of what a definition returns (`data.inbox`), a list behind
  * `!` whose object has no key fields, and the live form (`into: conversation.data.value!`).
- * Compiled by the nogql compiler on both backends and run on React and Preact against an
+ * Compiled by the tactiql compiler on both backends and run on React and Preact against an
  * in-process GraphQL server, with urql's document cache and with Graphcache: the new object
  * shows while the mutation runs, the server's answer after it, and nothing of it when the
  * server refuses. The compiler checks the value against what the list's readers read
- * (NOGQL1129) and says why a list made in the code is refused (NOGQL1127).
+ * (TACTIQL1129) and says why a list made in the code is refused (TACTIQL1127).
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -44,12 +44,12 @@ const schema = buildSchema(SDL);
 
 /** The client of the live form: urql over the server the test installs, with the cache exchange it sets. */
 const CLIENT = `import { Client, cacheExchange, fetchExchange, type Exchange } from '@urql/core';
-const g = globalThis as unknown as { __nogqlExchange?: Exchange; __nogqlFetch: typeof fetch };
+const g = globalThis as unknown as { __tactiqlExchange?: Exchange; __tactiqlFetch: typeof fetch };
 export const client = new Client({
   url: 'http://localhost/graphql',
-  exchanges: [g.__nogqlExchange ?? cacheExchange, fetchExchange],
+  exchanges: [g.__tactiqlExchange ?? cacheExchange, fetchExchange],
   preferGetMethod: false,
-  fetch: (...args) => g.__nogqlFetch(...args),
+  fetch: (...args) => g.__tactiqlFetch(...args),
 });
 `;
 
@@ -143,7 +143,7 @@ async function compile(backend: BackendName) {
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('react'));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/react', signals: true });
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/react', signals: true });
   const compiler = await Compiler.create(config);
   const diagnostics: Diagnostic[] = compiler.check().diagnostics;
   const code = new Map<string, string>();
@@ -158,7 +158,7 @@ async function compile(backend: BackendName) {
     const out = join(root, `${view}-${++copies}`);
     mkdirSync(out, { recursive: true });
     for (const [file, text] of code) {
-      const resolved = text.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
+      const resolved = text.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) =>
         `${quote}${join(sources, `${entry === 'react' ? view : (entry ?? 'index')}.ts`)}${quote}`);
       writeFileSync(join(out, file), (file.endsWith('.tsx') ? `/** @jsxImportSource ${view} */\n` : '') + resolved);
     }
@@ -197,9 +197,9 @@ async function server(cache: 'document cache' | 'Graphcache') {
   };
   const exchange = cache === 'Graphcache' ? graphcache({ keys: { Board: () => null } }) : cacheExchange;
   const client = new Client({ url: 'http://localhost/graphql', exchanges: [exchange, fetchExchange], preferGetMethod: false, fetch: fetch as never });
-  const g = globalThis as unknown as { __nogqlExchange?: unknown; __nogqlFetch: unknown };
-  g.__nogqlExchange = cache === 'Graphcache' ? graphcache({ keys: { Board: () => null } }) : undefined;
-  g.__nogqlFetch = fetch;
+  const g = globalThis as unknown as { __tactiqlExchange?: unknown; __tactiqlFetch: unknown };
+  g.__tactiqlExchange = cache === 'Graphcache' ? graphcache({ keys: { Board: () => null } }) : undefined;
+  g.__tactiqlFetch = fetch;
   /** Holds the mutation until `release()`. */
   const hold = () => {
     let release!: () => void;
@@ -262,7 +262,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('inserting into a list a defi
 
   it('checks the value against what the list\'s readers read, and says why a copy made in the code is refused', () => {
     const errors = built.diagnostics.filter((diagnostic) => diagnostic.file.endsWith('/Errors.tsx')).sort((a, b) => a.line - b.line);
-    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['7 NOGQL1129', '8 NOGQL1127']);
+    expect(errors.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['7 TACTIQL1129', '8 TACTIQL1127']);
     // Read by a reader of the definition's list (here the copy's filter): checked against every one.
     expect(errors[0]!.message).toContain('The value reply() inserts into timeline has no "author", which Errors_timelineQuery (Errors.tsx:8) reads on each Message of that list');
     expect(errors[1]!.message).toContain('no definition returns it as it is (a list made in the code, like feed.pages.flatMap(...), a filtered or sorted copy');

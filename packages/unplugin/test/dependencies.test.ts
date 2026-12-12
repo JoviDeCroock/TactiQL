@@ -6,10 +6,10 @@ import { watch as rolldownWatch } from 'rolldown';
 import type { Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import type { BackendName } from '@nogql/compiler';
-import nogqlEsbuild from '../src/esbuild.ts';
-import nogqlRolldown from '../src/rolldown.ts';
-import nogqlRollup from '../src/rollup.ts';
+import type { BackendName } from '@tactiql/compiler';
+import tactiqlEsbuild from '../src/esbuild.ts';
+import tactiqlRolldown from '../src/rolldown.ts';
+import tactiqlRollup from '../src/rollup.ts';
 import { depsProject, describeFailure, documentsIn, eventually, holds, membershipSteps, scratch, typeSteps } from '../../vite-plugin/test/deps.ts';
 import { rolldownWatch as rolldownPolling, rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
@@ -198,7 +198,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     const watcher = rollupWatch({
       input: input(root),
       external,
-      plugins: [nogqlRollup({ root, config }), typescript, capture(state)],
+      plugins: [tactiqlRollup({ root, config }), typescript, capture(state)],
       output: { dir: join(root, 'dist'), format: 'esm' },
       // Polling (see watching.ts): on FSEvents, with other processes writing many files, each
       // step waited seconds for its edit to be reported (95 s in all).
@@ -220,7 +220,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       input: input(root),
       external,
       transform: { jsx: 'react-jsx' },
-      plugins: [nogqlRolldown({ root, config }), capture(state)],
+      plugins: [tactiqlRolldown({ root, config }), capture(state)],
       output: { dir: join(root, 'dist'), format: 'esm' },
       // Polling: on FSEvents an edit went unseen for 20 s.
       watch: rolldownPolling,
@@ -244,7 +244,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       outdir: 'dist',
       write: false,
       packages: 'external',
-      plugins: [nogqlEsbuild({ config })],
+      plugins: [tactiqlEsbuild({ config })],
       logLevel: 'silent',
     });
     try {
@@ -289,7 +289,7 @@ export async function read(client: Client) { return (await connect(client).fetch
     const context = await esbuild.context({
       absWorkingDir: root, entryPoints: ['src/queries.ts'], bundle: true, format: 'esm',
       write: false, packages: 'external', logLevel: 'silent',
-      plugins: [nogqlEsbuild({ config }), {
+      plugins: [tactiqlEsbuild({ config }), {
         name: 'capture',
         setup(build) {
           build.onEnd((result) => {
@@ -330,7 +330,7 @@ it('Rollup picks up an unreported reader on the next edit in one build', { timeo
   const watcher = rollupWatch({
     input: Object.fromEntries(entries.map((name) => [name, join(src, files[name]!)])),
     external,
-    plugins: [nogqlRollup({ root, config: { schema: 'schema.graphql', backend: 'typescript' } }), typescript, capture(state)],
+    plugins: [tactiqlRollup({ root, config: { schema: 'schema.graphql', backend: 'typescript' } }), typescript, capture(state)],
     output: { dir: join(root, 'dist'), format: 'esm' },
     watch: { chokidar: { ...rollupPolling.chokidar, ignored: file } },
   }) as unknown as Watcher;

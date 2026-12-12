@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BuildSession, manifestText, renderSnapshot, SNAPSHOT_FILE, snapshotFile, snapshotOf, type BackendName, type BuildMode, type LinkedOperation } from '@nogql/compiler';
+import { BuildSession, manifestText, renderSnapshot, SNAPSHOT_FILE, snapshotFile, snapshotOf, type BackendName, type BuildMode, type LinkedOperation } from '@tactiql/compiler';
 import { touch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -157,7 +157,7 @@ export function generate(root: string, backend: BackendName, lists: number, widg
   const files: Record<string, string> = {};
   const add = (file: string, text: string) => (files[file] = text);
   add('schema.graphql', SCHEMA);
-  add('nogql.config.ts', `import { defineConfig } from '@nogql/compiler';
+  add('tactiql.config.ts', `import { defineConfig } from '@tactiql/compiler';
 
 export default defineConfig({
   schema: 'schema.graphql',
@@ -357,7 +357,7 @@ export function List${k}() {
 // The cold build
 // ---------------------------------------------------------------------------
 
-/** What a module was compiled to: its text (the source for one nogql leaves alone), or `ERROR <codes>`. */
+/** What a module was compiled to: its text (the source for one tactiql leaves alone), or `ERROR <codes>`. */
 export type Served = ReadonlyMap<string, string>;
 
 export interface Cold {
@@ -372,7 +372,7 @@ const errorOf = (codes: readonly string[]) => `ERROR ${[...new Set(codes)].sort(
 
 /** The diagnostic codes in a build tool's error, as a served module (see `Served`). */
 export function errorText(error: unknown): string {
-  const codes = String((error as Error)?.message ?? error).match(/NOGQL\d{4}/g) ?? [];
+  const codes = String((error as Error)?.message ?? error).match(/TACTIQL\d{4}/g) ?? [];
   return codes.length ? errorOf(codes) : `THROWS ${String((error as Error)?.message ?? error).split('\n')[0]}`;
 }
 
@@ -419,7 +419,7 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
       modules.set(file, result.errors.length ? errorOf(result.errors.map((error) => error.code)) : named(result.code ?? text));
       operations.push(...result.operations);
     }
-    // The snapshot `nogql codegen` would write now (none while the project has errors).
+    // The snapshot `tactiql codegen` would write now (none while the project has errors).
     const compiler = session.compiler;
     if (compiler && snapshotFile(compiler.config)) {
       const checked = compiler.check();
@@ -959,7 +959,7 @@ export const scenarios: Scenario[] = [
   },
   {
     // A function kept in another module's singleton, which a third module fills in. (A Map exported and read
-    // in another module is not followed: NOGQL1007 at the call, in every build.)
+    // in another module is not followed: TACTIQL1007 at the call, in every build.)
     name: 'a module the caller does not import starts filling in the singleton it calls through',
     steps: [
       ['a singleton holding a renderer, a row calling it, a module reading it', (root) => {
@@ -1065,9 +1065,9 @@ export const scenarios: Scenario[] = [
   {
     name: 'the config changes while it runs',
     steps: [
-      ['keyFields: false', (root) => replace(root, 'nogql.config.ts', "  backend:", "  keyFields: false,\n  backend:")],
-      ["mutationResults: 'own'", (root) => replace(root, 'nogql.config.ts', '  keyFields: false,\n', "  mutationResults: 'own',\n")],
-      ['back as it was', (root) => replace(root, 'nogql.config.ts', "  mutationResults: 'own',\n", '')],
+      ['keyFields: false', (root) => replace(root, 'tactiql.config.ts', "  backend:", "  keyFields: false,\n  backend:")],
+      ["mutationResults: 'own'", (root) => replace(root, 'tactiql.config.ts', '  keyFields: false,\n', "  mutationResults: 'own',\n")],
+      ['back as it was', (root) => replace(root, 'tactiql.config.ts', "  mutationResults: 'own',\n", '')],
     ],
   },
   {
@@ -1075,8 +1075,8 @@ export const scenarios: Scenario[] = [
     steps: [
       ['the config takes keyFields from config/keys.ts', (root) => {
         write(root, 'config/keys.ts', "export const keyFields: string[] | false = ['id'];\n");
-        replace(root, 'nogql.config.ts', "import { defineConfig } from '@nogql/compiler';", "import { defineConfig } from '@nogql/compiler';\nimport { keyFields } from './config/keys.ts';");
-        replace(root, 'nogql.config.ts', '  backend:', '  keyFields,\n  backend:');
+        replace(root, 'tactiql.config.ts', "import { defineConfig } from '@tactiql/compiler';", "import { defineConfig } from '@tactiql/compiler';\nimport { keyFields } from './config/keys.ts';");
+        replace(root, 'tactiql.config.ts', '  backend:', '  keyFields,\n  backend:');
       }, { same: true }],
       ['config/keys.ts: keyFields false', (root) => write(root, 'config/keys.ts', 'export const keyFields: string[] | false = false;\n')],
     ],
@@ -1084,9 +1084,9 @@ export const scenarios: Scenario[] = [
   {
     name: 'a config that does not load, then does',
     steps: [
-      ['keyFields: false', (root) => replace(root, 'nogql.config.ts', '  backend:', '  keyFields: false,\n  backend:')],
-      ['a syntax error in the config: the last one stays', (root) => replace(root, 'nogql.config.ts', 'keyFields: false,', 'keyFields: false,,,'), { keepsLast: true }],
-      ['fixed, with keyFields back', (root) => replace(root, 'nogql.config.ts', '  keyFields: false,,,\n', '')],
+      ['keyFields: false', (root) => replace(root, 'tactiql.config.ts', '  backend:', '  keyFields: false,\n  backend:')],
+      ['a syntax error in the config: the last one stays', (root) => replace(root, 'tactiql.config.ts', 'keyFields: false,', 'keyFields: false,,,'), { keepsLast: true }],
+      ['fixed, with keyFields back', (root) => replace(root, 'tactiql.config.ts', '  keyFields: false,,,\n', '')],
     ],
   },
   // V-5: the tsconfig it extends.
@@ -1140,7 +1140,7 @@ export const scenarios: Scenario[] = [
       }],
     ],
   },
-  // V-4: an import in other case (on a case-insensitive volume) is NOGQL1260 in the module
+  // V-4: an import in other case (on a case-insensitive volume) is TACTIQL1260 in the module
   // that writes it. Elsewhere a cold build names TodoRow's fragment after the spelling the
   // program met first (todorow_TodoRow_todo), so only DetailPage is compared until it is fixed.
   {

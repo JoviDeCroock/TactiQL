@@ -5,7 +5,7 @@
  * mutation runs. (That the page's server component sends page one to the browser's client:
  * hydrate.test.tsx, where the test runs as a server.)
  */
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';

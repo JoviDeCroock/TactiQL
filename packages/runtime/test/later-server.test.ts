@@ -36,13 +36,13 @@ import { until } from './scenarios.ts';
 afterEach(resetHydration);
 
 /** The framework's way to insert HTML: one per request, in a context, as Next.js gives it (`ServerInsertedHTMLContext`). */
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@nogql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
 
 /** `defineQuery((query, id: string) => query.todo({ id }))` over the page's operation, for `api.fetch` and `api.preload`. */
 const page: CompiledDefinition = {
@@ -780,7 +780,7 @@ describe('in the browser, from a server that streams', () => {
       expect(server.requests).toEqual([]);
       expect(errors).toEqual([]);
       // (React's own warning that a server renderer rendered the same context providers is no concern here.)
-      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('nogql:'))).toEqual([]);
+      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('tactiql:'))).toEqual([]);
       await unmount();
     } finally {
       state = 'complete';
@@ -823,7 +823,7 @@ describe('in the browser, from a server that streams', () => {
       expect(container.textContent).toBe(FRAMED);
       expect(server.requests).toEqual([]);
       expect(errors).toEqual([]);
-      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('nogql:'))).toEqual([]);
+      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('tactiql:'))).toEqual([]);
       await unmount();
     } finally {
       state = 'complete';
@@ -843,7 +843,7 @@ describe('in the browser, from a server that streams', () => {
 
   it('a reader of the query above the <Hydrate> renders before it gave the tab its results: it asks, once, streamed or not (put the <Hydrate> above it)', async () => {
     for (const flushes of [[framedPage.aboveComplete!], framedPage.above!]) {
-      delete (globalThis as Record<symbol, unknown>)[Symbol.for('nogql.streamed')];
+      delete (globalThis as Record<symbol, unknown>)[Symbol.for('tactiql.streamed')];
       for (const flush of flushes) for (const script of flush.scripts) new Function(script)();
       const { server, container, errors, unmount } = await hydrate(flushes.map((flush) => flush.html).join(''), {}, 'above');
       await until(() => expect(container.textContent).toBe(FRAMED));
@@ -894,7 +894,7 @@ describe('in the browser, from a server that streams', () => {
       const { server, container, unmount } = await hydrate(unstreamed.html!, unstreamed.results);
       await until(() => expect(container.textContent).toBe('first;viewer me;hello'));
       expect(server.requests.map((request) => request.operation)).toEqual(['TodoPageQuery']);
-      expect(said.mock.calls.map((call) => String(call[0])).filter((message) => message.startsWith('nogql:'))).toEqual([
+      expect(said.mock.calls.map((call) => String(call[0])).filter((message) => message.startsWith('tactiql:'))).toEqual([
         expect.stringContaining('renderToString'),
       ]);
       await unmount();
@@ -955,7 +955,7 @@ describe('in the browser, from a server that streams', () => {
       expect(server.requests).toEqual([]);
       expect(errors).toEqual([]);
       expect(caught).toEqual([]);
-      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('nogql:'))).toEqual([]);
+      expect(said.mock.calls.filter((call) => String(call[0]).startsWith('tactiql:'))).toEqual([]);
       await unmount();
     } finally {
       state = 'complete';
@@ -1259,7 +1259,7 @@ describe('in the browser, between the first part and the rest of a server that s
     state = 'loading';
     seen.texts = [];
     // What earlier tests' scripts left in the page's list.
-    delete (globalThis as Record<symbol, unknown>)[Symbol.for('nogql.streamed')];
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for('tactiql.streamed')];
     const payload = via === 'payload' ? await navigationPayload() : undefined;
     if (!payload) for (const script of shell!.scripts) new Function(script)();
     const server = createDeferServer();

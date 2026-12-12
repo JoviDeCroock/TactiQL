@@ -7,7 +7,7 @@
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Compiler, resolveConfig, writeSchemaModule, type BackendName } from '@nogql/compiler';
+import { Compiler, resolveConfig, writeSchemaModule, type BackendName } from '@tactiql/compiler';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'flows');
@@ -16,18 +16,18 @@ const cases = readdirSync(join(root, 'src', 'c')).sort();
 /** The forms not followed, by the code of their errors: each hands its container to code that may put other data in, or keeps it out of a function. */
 const REJECTED: Record<string, string[]> = {
   // A context provider's value filled and handed on.
-  fill2_E: ['NOGQL1139'],
+  fill2_E: ['TACTIQL1139'],
   // A list exported from another module, kept across renders.
-  fill3a: ['NOGQL1001'],
+  fill3a: ['TACTIQL1001'],
   // A field of a class instance.
-  fill3d: ['NOGQL1001', 'NOGQL1001'],
+  fill3d: ['TACTIQL1001', 'TACTIQL1001'],
   // Handed to a project component, into another list or kept, after or before it is filled (a function of the module
   // that reads it, or puts in only what it is given, is followed: fill_E, fill_F, fill_H).
-  fill4_A: ['NOGQL1001'],
-  fill_K: ['NOGQL1001'],
-  fill_Q: ['NOGQL1001'],
-  fill_R: ['NOGQL1001'],
-  fill_T: ['NOGQL1001', 'NOGQL1001'],
+  fill4_A: ['TACTIQL1001'],
+  fill_K: ['TACTIQL1001'],
+  fill_Q: ['TACTIQL1001'],
+  fill_R: ['TACTIQL1001'],
+  fill_T: ['TACTIQL1001', 'TACTIQL1001'],
 };
 
 /** A reason that says only that the value is lost, not where or what to write instead. */

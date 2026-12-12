@@ -1747,13 +1747,13 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
       const log = requestLog(client);
       await seen.mutate(addTodo, 'addTodo', { text: 'new' }, { insert: { into: { feed: seen.feed, type: 'Todo', edge: 'TodoEdge' }, value: { __typename: 'Todo', id: temporaryId(), done: false } } });
       // A `{ previous }` feed: the insert goes at the end of its list (where the forward feed's
-      // start is), and nogql asks nothing of it (see `Inserted.quiet`). Graphcache asks again
+      // start is), and tactiql asks nothing of it (see `Inserted.quiet`). Graphcache asks again
       // all the same: it lets go of the lists of a type a mutation returns a new object of.
       const appended = mirrored && exchange === 'document cache';
       await until(() => expect(text()).toBe(appended ? 'feed t6:o t1:o t2:odetail t5:o' : 'feed t6:o t1:odetail t5:o'));
       await sleep(80);
       // The feed: the server decides where the todo goes. The detail holds none of the result's
-      // objects; with Graphcache nogql asks it after an insert, as before.
+      // objects; with Graphcache tactiql asks it after an insert, as before.
       expect(after(server, 'Feed_feedPagesQuery', 1)).toHaveLength(appended ? 0 : 1);
       expect(after(server, 'TodoQuery', 1)).toHaveLength(exchange === 'Graphcache' ? 1 : 0);
       const mutation = log.find((entry) => entry.kind === 'mutation')!;

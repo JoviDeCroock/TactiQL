@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
 import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
-import { wroteAfterScheduling, type Traced, type TracedCall } from '@nogql/next/loader';
+import { wroteAfterScheduling, type Traced, type TracedCall } from '@tactiql/next/loader';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared';
 
@@ -24,10 +24,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
  * The server's credentials in this test (the example's api sends them in `fetchOptions.headers`):
  * a token searched for in every page the servers answer, which must never contain it.
  */
-const MARKER = `nogql-marker-${process.pid}-${Date.now()}`;
+const MARKER = `tactiql-marker-${process.pid}-${Date.now()}`;
 process.env.API_TOKEN = MARKER;
 const nextBin = join(root, 'node_modules', 'next', 'dist', 'bin', 'next');
-const nogqlBin = join(root, 'node_modules', '@nogql', 'cli', 'bin', 'nogql.js');
+const tactiqlBin = join(root, 'node_modules', '@tactiql', 'cli', 'bin', 'tactiql.js');
 /**
  * How long builds, servers and steps took, printed after the run and written as they come to
  * `.next-e2e-journal/timings.txt` (a test that times out keeps the steps it finished).
@@ -149,7 +149,7 @@ function heal(): void {
 heal();
 
 /** What `git status` says of the files a run touches, before it touches them: the same after it. */
-const TOUCHED = ['src', 'tsconfig.json', 'nogql.operations.graphql'];
+const TOUCHED = ['src', 'tsconfig.json', 'tactiql.operations.graphql'];
 const status = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', ...TOUCHED], { cwd: root, encoding: 'utf8' });
 const statusBefore = status();
 
@@ -160,7 +160,7 @@ const restoreTsconfig = () => writeFileSync(join(root, 'tsconfig.json'), tsconfi
 /**
  * Next.js adds its build directory's types to tsconfig.json when `next dev` starts, and
  * webpack's `next dev` can miss a route directory created while it does (404 until a restart,
- * with or without nogql: see the Next.js section of docs/guide/setup.md). Written before it starts, there is
+ * with or without tactiql: see the Next.js section of docs/guide/setup.md). Written before it starts, there is
  * nothing to add.
  */
 function includeTypesOf(distDir: string): void {
@@ -214,7 +214,7 @@ export function Refresh({ next }: { next: string }) {
 `,
   // A boundary that streams later fetches the same definition and argument again, after it changed.
   'nested/page.tsx': `import { Suspense } from 'react';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { todoById } from '../../../queries';
 import { LiveTodo } from '../Live';
@@ -241,7 +241,7 @@ export default async function NestedPage() {
 }
 `,
   // router.refresh() and a navigation render the server components again.
-  'refresh/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'refresh/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { todoById } from '../../../queries';
 import { LiveTodo, Refresh } from '../Live';
@@ -262,7 +262,7 @@ export default async function RefreshPage({ searchParams }: { searchParams: Prom
 `,
   // An api whose client asks the network first: what <Hydrate> sends is still what renders first.
   'policy/page.tsx': `import { cache } from 'react';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { connect, QueryBoundary } from '../../../graphql';
 import { todoById } from '../../../queries';
 import { LiveCount, LiveTodo } from '../Live';
@@ -293,7 +293,7 @@ export default async function PolicyPage({ searchParams }: { searchParams: Promi
 }
 `,
   // A query only a client component runs: the server's HTML pass fetches it, the browser does not again.
-  'client-only/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'client-only/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { QueryBoundary } from '../../../graphql';
 import { LiveTodo } from '../Live';
@@ -323,7 +323,7 @@ export function Me() {
 `,
   'private/page.tsx': `import { cache } from 'react';
 import { headers } from 'next/headers';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { connect } from '../../../graphql';
 import { Me } from './Me';
 import { me } from './viewer';
@@ -384,7 +384,7 @@ function MemberName() {
   return <p id="member-browser">{startQuery(me).name}</p>;
 }
 `,
-  'member/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'member/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { QueryBoundary } from '../../../graphql';
 import { Account } from './Account';
 import { getMemberApi } from './api';
@@ -430,7 +430,7 @@ export function Account() {
   );
 }
 `,
-  'member/anonymous/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'member/anonymous/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { QueryBoundary } from '../../../../graphql';
 import { getMemberApi } from '../api';
 import { Member } from '../Member';
@@ -445,7 +445,7 @@ export default async function AnonymousPage() {
 `,
   // A route Next prerenders (on its first request, then served from its cache to everyone)
   // under an api with the server's own token, wrongly flagged as the visitor's: refused.
-  'member-static/[id]/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'member-static/[id]/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { connect, QueryBoundary } from '../../../../graphql';
 import { todoById } from '../../../../queries';
 import { Member, MemberInBrowser } from '../../member/Member';
@@ -472,7 +472,7 @@ export default async function MemberStaticPage({ params }: { params: Promise<{ i
 }
 `,
   // Prerendered by next build, when no GraphQL server listens: the schema answers in this process.
-  // One api for the build, made once on purpose (shared: true, no NOGQL1186).
+  // One api for the build, made once on purpose (shared: true, no TACTIQL1186).
   'built/page.tsx': `import { connect } from '../../../graphql';
 import { todoById } from '../../../queries';
 import { execute } from '../../../server/todos';
@@ -495,7 +495,7 @@ export default async function BuiltPage() {
   // connect(signal) while the page is open (a Provider above <Hydrate>, in a client layout).
   'combo/session.ts': `'use client';
 import { computed, signal } from '@preact/signals-core';
-import { connect } from '@nogql/runtime/signals';
+import { connect } from '@tactiql/runtime/signals';
 
 const fromCookie = () => (typeof document === 'undefined' ? null : /(?:^|;\\s*)member=(\\w+)/.exec(document.cookie)?.[1] ?? null);
 
@@ -513,7 +513,7 @@ export const api = connect(session);
 `,
   'combo/SessionProvider.tsx': `'use client';
 import { useSyncExternalStore, type ReactNode } from 'react';
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { session, signedOut } from './session';
 import { SignIn } from './Switch';
 
@@ -554,7 +554,7 @@ export function SignIn() {
   return <button id="sign-in" onClick={() => { document.cookie = 'member=bob; path=/'; member.value = 'bob'; signedOut.value = false; }}>Sign in as bob</button>;
 }
 `,
-  'combo/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'combo/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { QueryBoundary } from '../../../graphql';
 import { getMemberApi } from '../member/api';
 import { Member } from '../member/Member';
@@ -592,7 +592,7 @@ export default async function ExpiredPage() {
 }
 `,
   // A server action as the member, then revalidatePath: the page's client components show what it added.
-  'member-todos/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'member-todos/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { allTodos } from '../../../queries';
 import { getMemberApi } from '../member/api';
 import { Todos } from './Todos';
@@ -659,7 +659,7 @@ export default function MemberMeta() {
   // With Cache Components (the build directories named .next-e2e-cc-*, see \`env\`, where only
   // \`*.cc.tsx\` files are routes): the visitor's api in a dynamic hole of a prerendered shell.
   'member-hole/page.cc.tsx': `import { Suspense } from 'react';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { QueryBoundary } from '../../../graphql';
 import { getMemberApi } from '../member/api';
 import { Member } from '../member/Member';
@@ -680,7 +680,7 @@ export default function MemberHole() {
   // api renders there as the visitor.
   'member-private/page.cc.tsx': `import { Suspense } from 'react';
 import { cacheLife } from 'next/cache';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { QueryBoundary } from '../../../graphql';
 import { getMemberApi } from '../member/api';
 import { Member } from '../member/Member';
@@ -733,7 +733,7 @@ export default function MemberCached() {
   'member-prefetched/page.cc.tsx': `import { Suspense } from 'react';
 import { cookies } from 'next/headers';
 import { cacheLife } from 'next/cache';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { QueryBoundary } from '../../../graphql';
 import { kind } from '../kinds/kind';
 import { getMemberApi } from '../member/api';
@@ -770,7 +770,7 @@ export default function MemberPrefetched() {
   // preloads it, in 'use cache: private', and <Hydrate> sends its result with the payload.
   'member-client-prefetched/page.cc.tsx': `import { Suspense } from 'react';
 import { cacheLife } from 'next/cache';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { QueryBoundary } from '../../../graphql';
 import { getMemberApi } from '../member/api';
 import { Member } from '../member/Member';
@@ -797,7 +797,7 @@ export default function MemberClientPrefetched() {
   // The same without the preload: the client component asks in the browser.
   'member-client-unloaded/page.cc.tsx': `import { Suspense } from 'react';
 import { cacheLife } from 'next/cache';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { QueryBoundary } from '../../../graphql';
 import { getMemberApi } from '../member/api';
 import { Member } from '../member/Member';
@@ -830,8 +830,8 @@ export default function MemberClientStart() {
   );
 }
 `,
-  // Which render nogql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
-  'kinds/kind.ts': `import { currentRender } from '@nogql/runtime/request';
+  // Which render tactiql sees (what <Hydrate> refuses a visitor's api in, or files it for), on the installed Next.js.
+  'kinds/kind.ts': `import { currentRender } from '@tactiql/runtime/request';
 
 export const kind = (): string => currentRender()?.kind ?? 'none';
 `,
@@ -854,7 +854,7 @@ export default async function ParamsKind({ params }: { params: Promise<{ kind: s
 import { unstable_cache } from 'next/cache';
 import { kind } from '../kind';
 
-const cachedKind = unstable_cache(async () => kind(), ['nogql-kind']);
+const cachedKind = unstable_cache(async () => kind(), ['tactiql-kind']);
 
 export default async function CachedKind() {
   await cookies();
@@ -907,12 +907,12 @@ export default function ActionKind() {
   'visitors/route.ts': `export const dynamic = 'force-dynamic';
 
 export function GET() {
-  const registry = (globalThis as { [key: symbol]: Map<string, unknown> | undefined })[Symbol.for('nogql.visitors')];
+  const registry = (globalThis as { [key: symbol]: Map<string, unknown> | undefined })[Symbol.for('tactiql.visitors')];
   return Response.json(registry?.size ?? 0);
 }
 `,
   // Rendered on its first request, then served from Next's cache to everyone, again after a second.
-  'static/[id]/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'static/[id]/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../../api';
 import { todoById } from '../../../../queries';
 import { LiveTodo } from '../../Live';
@@ -928,7 +928,7 @@ export default async function StaticPage({ params }: { params: Promise<{ id: str
 }
 `,
   // Preloaded and not awaited: <Hydrate> waits for it, the client component reads it.
-  'preload/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'preload/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { todoById } from '../../../queries';
 import { LiveTodo } from '../Live';
@@ -988,7 +988,7 @@ export async function GET(request: Request) {
 }
 `,
   // The edge runtime.
-  'edge/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'edge/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { todoById } from '../../../queries';
 import { LiveTodo } from '../Live';
@@ -1076,7 +1076,7 @@ export default function StreamedPage() {
   return <Suspense fallback={<p>Loading</p>}><StreamedReader todo={todo} /></Suspense>;
 }
 `,
-  // One module (no 'use client') with a helper the server calls and a component only a client component renders: no NOGQL1185.
+  // One module (no 'use client') with a helper the server calls and a component only a client component renders: no TACTIQL1185.
   'mixed/Shared.tsx': `import { startQuery } from '../../../graphql';
 import { allTodos } from '../../../queries';
 
@@ -1093,7 +1093,7 @@ export function Island() {
   return <ClientPanel />;
 }
 `,
-  'mixed/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'mixed/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { Island } from './Island';
 import { label } from './Shared';
@@ -1119,7 +1119,7 @@ export function Row({ todo }: { todo: Todo }) {
   return <li id={\`row-\${todo.id}\`}>{todo.text} by {more.author.name}: {more.comments({ first: 1 }).map((comment) => comment.body).join()}</li>;
 }
 `,
-  'again/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'again/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../api';
 import { Row } from './Row';
 import { againTodos } from './queries';
@@ -1228,7 +1228,7 @@ export function Live({ id, name }: { id: string; name: string }) {
 `,
   // The server preloads the client component's query: <Hydrate> sends its result, in the HTML and in a navigation's payload.
   'later/client/page.tsx': `import { Suspense } from 'react';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../../api';
 import { Live } from '../Live';
 import { laterLive } from '../queries';
@@ -1250,7 +1250,7 @@ export default function LaterClientPage() {
 `,
   // Without a preload: the HTML pass asks for the client component, and the browser on a navigation.
   'later/browser/page.tsx': `import { Suspense } from 'react';
-import { Hydrate } from '@nogql/runtime/react';
+import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../../api';
 import { Live } from '../Live';
 
@@ -1303,7 +1303,7 @@ export function Window() {
   );
 }
 `,
-  'later/window-client/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'later/window-client/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../../api';
 import { Window } from '../Window';
 import { laterLive } from '../queries';
@@ -1316,7 +1316,7 @@ export default function LaterWindowClientPage() {
   return <main><p id="shell">Shell</p><Hydrate api={api} url="/graphql"><Window /></Hydrate></main>;
 }
 `,
-  'later/window-browser/page.tsx': `import { Hydrate } from '@nogql/runtime/react';
+  'later/window-browser/page.tsx': `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../../../api';
 import { Window } from '../Window';
 
@@ -1602,7 +1602,7 @@ export default function LaterCached() {
 `,
   // <Later> under a shared 'use cache' that fills at the build (a prerender): no GraphQL server
   // listens then, so the api answers in the process, in parts as the example's server does. A
-  // build with NOGQL_E2E_LATER_PART_FAILS=1 has the comments fail (the part's field errors).
+  // build with TACTIQL_E2E_LATER_PART_FAILS=1 has the comments fail (the part's field errors).
   'later-built/page.cc.tsx': `import { cacheLife } from 'next/cache';
 import { connect, Later } from '../../../graphql';
 import { execute, respond } from '../../../server/todos';
@@ -1613,7 +1613,7 @@ const builtApi = connect({
   url: 'http://in-process.invalid/graphql',
   preferGetMethod: false,
   fetch: async (_url, init) =>
-    respond(await execute(JSON.parse(String(init?.body)), process.env.NOGQL_E2E_LATER_PART_FAILS === '1' ? 'Bearer comments-down' : \`Bearer \${process.env.API_TOKEN ?? 'server-token'}\`)),
+    respond(await execute(JSON.parse(String(init?.body)), process.env.TACTIQL_E2E_LATER_PART_FAILS === '1' ? 'Bearer comments-down' : \`Bearer \${process.env.API_TOKEN ?? 'server-token'}\`)),
   shared: true,
 });
 
@@ -1834,16 +1834,16 @@ async function freePort(): Promise<number> {
 
 /** A build directory named .next-e2e-cc-* is one of Cache Components, whose routes are the `*.cc.tsx` files (`next.config.ts`). */
 /**
- * `NOGQL_E2E`: the example's next.config.ts keeps the operations snapshot as it is (the
+ * `TACTIQL_E2E`: the example's next.config.ts keeps the operations snapshot as it is (the
  * fixtures' operations must not reach it); `plain`, a server of the example as a developer runs it.
  */
 function env(distDir: string, { plain = false, env: extra = {} }: { plain?: boolean; env?: Record<string, string> } = {}): NodeJS.ProcessEnv {
-  const { NODE_ENV: _, NOGQL_E2E: __, NOGQL_NEXT_LOADER_TRACE: ___, ...rest } = process.env;
-  const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { NOGQL_E2E_CACHE_COMPONENTS: '1' } : {};
-  // NOGQL_E2E makes next dev's compiles poll (next.config.ts); WATCHPACK_POLLING its route
+  const { NODE_ENV: _, TACTIQL_E2E: __, TACTIQL_NEXT_LOADER_TRACE: ___, ...rest } = process.env;
+  const cacheComponents = distDir.startsWith('.next-e2e-cc-') ? { TACTIQL_E2E_CACHE_COMPONENTS: '1' } : {};
+  // TACTIQL_E2E makes next dev's compiles poll (next.config.ts); WATCHPACK_POLLING its route
   // watcher, which takes no options from the config: on macOS's file events a route added while
   // it ran answered 404 for 30 s with other processes writing many files.
-  const polling = plain ? {} : { NOGQL_E2E: '1', WATCHPACK_POLLING: '500' };
+  const polling = plain ? {} : { TACTIQL_E2E: '1', WATCHPACK_POLLING: '500' };
   return { ...rest, ...cacheComponents, ...polling, ...extra, NEXT_DIST_DIR: distDir, NEXT_TELEMETRY_DISABLED: '1' } as unknown as NodeJS.ProcessEnv;
 }
 
@@ -1906,16 +1906,16 @@ async function toggleBack(server: Server, before: ServerState): Promise<void> {
 /**
  * Starts `next start` or `next dev` on a free port; stops only that process. Webpack's `next
  * dev` can miss a route directory created in the first seconds after it says it is ready (404
- * until a restart, with or without nogql; more often on a loaded machine, and while Next.js
+ * until a restart, with or without tactiql; more often on a loaded machine, and while Next.js
  * rewrites tsconfig.json, see `includeTypesOf`): a test writes the routes it requests first
  * before it starts the server, and changes them after.
  */
 /**
  * A dev server's persistent cache (Turbopack's `<distDir>/dev/cache`), dropped when next.config.ts
- * or the built @nogql/next changed since it was made, so that each test starts from what it
+ * or the built @tactiql/next changed since it was made, so that each test starts from what it
  * means to test. Turbopack runs cached loader tasks again with the options they were cached with
  * (e2e/upstream/turbopack-stale-loader-options); the loader no longer runs with those (see
- * `optionsVariable` in @nogql/next), which the test of a change of withNogql's options checks
+ * `optionsVariable` in @tactiql/next), which the test of a change of withTactiql's options checks
  * over one cache (`keepCache`).
  */
 function freshCacheOf(distDir: string): void {
@@ -1924,7 +1924,7 @@ function freshCacheOf(distDir: string): void {
   const stamp = hash.digest('hex');
   // In the cache directory: next dev empties the rest of <distDir>/dev as it starts.
   const cache = join(root, distDir, 'dev', 'cache');
-  const file = join(cache, 'nogql-e2e-stamp');
+  const file = join(cache, 'tactiql-e2e-stamp');
   if (existsSync(file) && readFileSync(file, 'utf8') === stamp) return;
   rmSync(cache, { recursive: true, force: true });
   mkdirSync(dirname(file), { recursive: true });
@@ -2021,7 +2021,7 @@ async function untilProgress(check: () => Promise<boolean> | boolean, output: ()
   }
 }
 
-/** The lines of a `NOGQL_NEXT_LOADER_TRACE` file (see @nogql/next's loader). */
+/** The lines of a `TACTIQL_NEXT_LOADER_TRACE` file (see @tactiql/next's loader). */
 function traced(file: string): Traced[] {
   return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Traced) : [];
 }
@@ -2152,7 +2152,7 @@ export function Island() {
   );
   writeFileSync(join(dir, 'Client.tsx'), `'use client';\nimport { Island } from './Island';\n\nexport function Client() {\n  return <Island />;\n}\n`);
   const page = (direct: boolean) =>
-    `import { Hydrate } from '@nogql/runtime/react';
+    `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../api';
 import { QueryBoundary } from '../../graphql';
 ${direct ? "import { Island } from './Island';" : "import { Client } from './Client';"}
@@ -2197,7 +2197,7 @@ export function Shell({ Body }: { Body: ComponentType }) {
   writeFileSync(join(dir, 'Shell.tsx'), shell(false));
   writeFileSync(
     join(dir, 'page.tsx'),
-    `import { Hydrate } from '@nogql/runtime/react';
+    `import { Hydrate } from '@tactiql/runtime/react';
 import { getApi } from '../../api';
 import { Island } from './Island';
 import { Shell } from './Shell';
@@ -2229,7 +2229,7 @@ function addUnchecked(): { remove(): void } {
   // shape, and the JavaScript reads a field the document lacks, which only the guard can catch.
   writeFileSync(join(dir, 'secret.js'), 'export const secret = (value) => value.secret;\n');
   writeFileSync(join(dir, 'secret.d.ts'), 'export declare function secret(value: { text: string }): string;\n');
-  // A parameter typed object says it may read anything: refused when it compiles (NOGQL1352).
+  // A parameter typed object says it may read anything: refused when it compiles (TACTIQL1352).
   writeFileSync(join(dir, 'opaque.js'), 'export const opaque = (value) => value.secret;\n');
   writeFileSync(join(dir, 'opaque.d.ts'), 'export declare function opaque(value: object): string;\n');
   writeFileSync(
@@ -3500,20 +3500,20 @@ afterAll(async () => {
 });
 
 describe('the operations snapshot the example commits', () => {
-  it('is current (nogql check), and next dev of the plain example leaves it as it is, with Turbopack and with webpack', async () => {
-    const file = 'nogql.operations.graphql';
+  it('is current (tactiql check), and next dev of the plain example leaves it as it is, with Turbopack and with webpack', async () => {
+    const file = 'tactiql.operations.graphql';
     const committed = readFileSync(join(root, file), 'utf8');
     journal(file);
     // The example as a developer has it: none of the run's routes.
     for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
     try {
-      const check = spawnSync(process.execPath, [join(root, '..', '..', 'packages', 'cli', 'bin', 'nogql.js'), 'check'], { cwd: root, encoding: 'utf8' });
+      const check = spawnSync(process.execPath, [join(root, '..', '..', 'packages', 'cli', 'bin', 'tactiql.js'), 'check'], { cwd: root, encoding: 'utf8' });
       expect(check.status, check.stdout + check.stderr).toBe(0);
-      expect(check.stdout + check.stderr).not.toMatch(/NOGQL134\d/);
+      expect(check.stdout + check.stderr).not.toMatch(/TACTIQL134\d/);
       for (const bundler of ['turbopack', 'webpack'] as const) {
         const trace = join(JOURNAL, `snapshot-trace-${bundler}.jsonl`);
         rmSync(trace, { force: true });
-        const server = await step(`${bundler} next dev ready`, () => serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true, env: { NOGQL_NEXT_LOADER_TRACE: trace } }));
+        const server = await step(`${bundler} next dev ready`, () => serve('dev', bundler, `.next-e2e-plain-${bundler}`, { plain: true, env: { TACTIQL_NEXT_LOADER_TRACE: trace } }));
         try {
           for (const path of ['/', '/todos/t1']) {
             await step(`${bundler} ${path} answered`, async () => expect((await fetch(server.url + path)).status, `${bundler} ${path}`).toBe(200));
@@ -3535,20 +3535,20 @@ describe('the operations snapshot the example commits', () => {
     }
   });
 
-  it.each(['turbopack', 'webpack'] as const)("next dev after withNogql's options changed, over the same persistent cache (%s): the build runs with the new ones", async (bundler) => {
+  it.each(['turbopack', 'webpack'] as const)("next dev after withTactiql's options changed, over the same persistent cache (%s): the build runs with the new ones", async (bundler) => {
     // Turbopack runs cached loader tasks again with the options of the config they were cached
     // under (e2e/upstream/turbopack-stale-loader-options): without the loader's own way to the
     // current options, the second run below kept the snapshot current as the first one did.
     // Webpack runs its loader in the process, with the plugin of the current config, and keeps
-    // only outputs in its cache (keyed by withNogql's stamp too).
-    const file = 'nogql.operations.graphql';
+    // only outputs in its cache (keyed by withTactiql's stamp too).
+    const file = 'tactiql.operations.graphql';
     const committed = readFileSync(join(root, file), 'utf8');
     const snapshot = () => readFileSync(join(root, file), 'utf8');
     const distDir = `.next-e2e-options-${bundler}`;
     rmSync(join(root, distDir), { recursive: true, force: true });
     // Turbopack: each loader call of a run, with the options it carried and those it ran with
-    // (NOGQL_NEXT_LOADER_TRACE in @nogql/next). It makes a stale call only now and then; the trace
-    // shows what every call ran with. Webpack runs @nogql/unplugin's plugin, made in the process
+    // (TACTIQL_NEXT_LOADER_TRACE in @tactiql/next). It makes a stale call only now and then; the trace
+    // shows what every call ran with. Webpack runs @tactiql/unplugin's plugin, made in the process
     // with the current options (no loader, no trace), which writes the snapshot as it emits: before
     // the page answers.
     const turbopack = bundler === 'turbopack';
@@ -3557,7 +3557,7 @@ describe('the operations snapshot the example commits', () => {
     const ranQueries = (run: string) => calls(run).some((call) => call.file === join(root, QUERIES));
     const runs = async (run: string, options: { plain?: boolean }) => {
       rmSync(traceOf(run), { force: true });
-      const server = await step(`${run} next dev ready`, () => serve('dev', bundler, distDir, { ...options, keepCache: true, env: { NOGQL_NEXT_LOADER_TRACE: traceOf(run) } }));
+      const server = await step(`${run} next dev ready`, () => serve('dev', bundler, distDir, { ...options, keepCache: true, env: { TACTIQL_NEXT_LOADER_TRACE: traceOf(run) } }));
       try {
         // `/` imports src/queries.ts (its definitions), the module the second run finds changed.
         await step(`${run} next dev compiled /`, () => compiled(server, '/'));
@@ -3597,10 +3597,10 @@ describe('the operations snapshot the example commits', () => {
 
 describe('notes on the fixtures', () => {
   // A server component's list always comes from a definition (api.fetch(definition)): the request
-  // per row in /e2e/again is noted there too, by nogql check of the page and its row alone.
-  it('NOGQL1349 on a server component\'s list whose rows (client components) call startQuery(todo): a request per row', () => {
-    const check = spawnSync(process.execPath, [nogqlBin, 'check', `${FIXTURES_DIR}/again/page.tsx`, `${FIXTURES_DIR}/again/Row.tsx`], { cwd: root, encoding: 'utf8' });
-    expect(check.stdout + check.stderr).toContain('NOGQL1349');
+  // per row in /e2e/again is noted there too, by tactiql check of the page and its row alone.
+  it('TACTIQL1349 on a server component\'s list whose rows (client components) call startQuery(todo): a request per row', () => {
+    const check = spawnSync(process.execPath, [tactiqlBin, 'check', `${FIXTURES_DIR}/again/page.tsx`, `${FIXTURES_DIR}/again/Row.tsx`], { cwd: root, encoding: 'utf8' });
+    expect(check.stdout + check.stderr).toContain('TACTIQL1349');
   });
 });
 
@@ -3615,11 +3615,11 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
   it('builds, with the operations of server and client components in the manifest', async () => {
     await build(bundler, distDir);
     const written = readFileSync(join(root, 'persisted-operations.json'), 'utf8');
-    // The same file as nogql persist writes, byte for byte, and the build's own copy (process.env.NOGQL_MANIFEST).
-    const persist = spawnSync(process.execPath, [nogqlBin, 'persist', join(root, distDir, 'persist.json')], { cwd: root, encoding: 'utf8' });
+    // The same file as tactiql persist writes, byte for byte, and the build's own copy (process.env.TACTIQL_MANIFEST).
+    const persist = spawnSync(process.execPath, [tactiqlBin, 'persist', join(root, distDir, 'persist.json')], { cwd: root, encoding: 'utf8' });
     expect(persist.status, persist.stderr).toBe(0);
     expect(written).toBe(readFileSync(join(root, distDir, 'persist.json'), 'utf8'));
-    expect(readFileSync(join(root, distDir, 'nogql', 'persisted-operations.json'), 'utf8')).toBe(written);
+    expect(readFileSync(join(root, distDir, 'tactiql', 'persisted-operations.json'), 'utf8')).toBe(written);
     const manifest: Record<string, string> = JSON.parse(written);
     const operations = Object.values(manifest).map((document) => /^(?:query|mutation) (\w+)/.exec(document)?.[1]);
     expect(operations.sort()).toEqual([
@@ -4012,7 +4012,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build and next start (%s)
     // The comments asked again by the tab's client: each site keeps its own size.
     expect(avatars()).toEqual(sizes);
     // The mutation from the tab, then the queries its result cannot patch in full, asked again by the tab's client: a list
-    // of todos, and the comments (a list the result lacks). The todo itself is patched: `nogql print LiveStatus_toggleTodoMutation`.
+    // of todos, and the comments (a list the result lacks). The todo itself is patched: `tactiql print LiveStatus_toggleTodoMutation`.
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(names(await log(server)).sort()).toEqual(['LiveStatus_toggleTodoMutation', 'queries_commentsOfQuery', 'queries_slowOpenTodosQuery']);
 
@@ -4178,7 +4178,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
       // Nothing of a visitor in what the server keeps for everyone.
       const kept = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)) : []);
       for (const file of kept(join(root, distDir, 'cache'))) expect(readFileSync(file, 'latin1'), file).not.toMatch(/"name":"(alice|bob)"/);
-      expect(server.output()).not.toMatch(/nogql:/);
+      expect(server.output()).not.toMatch(/tactiql:/);
     } finally {
       await server.stop();
     }
@@ -4226,7 +4226,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
           await page.close();
         }
       }
-      expect(server.output()).not.toMatch(/nogql:/);
+      expect(server.output()).not.toMatch(/tactiql:/);
     } finally {
       await browser.close();
       await server.stop();
@@ -4238,7 +4238,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
     const server = await serve('start', bundler, distDir);
     try {
       await cachesLater(server);
-      expect(server.output()).not.toMatch(/nogql:/);
+      expect(server.output()).not.toMatch(/tactiql:/);
     } finally {
       await server.stop();
     }
@@ -4260,13 +4260,13 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
     const failing = `.next-e2e-cc-fails-${bundler}`;
     let built: string | undefined;
     try {
-      built = await build(bundler, failing, { NOGQL_E2E_LATER_PART_FAILS: '1' });
+      built = await build(bundler, failing, { TACTIQL_E2E_LATER_PART_FAILS: '1' });
       seen['failing, build'] = `built: ${buildSays(built, '/e2e/later-built')}`;
     } catch (error) {
       seen['failing, build'] = `failed: ${buildSays((error as Error).message, '/e2e/later-built')}`;
     }
     if (built !== undefined) {
-      const server = await serve('start', bundler, failing, { env: { NOGQL_E2E_LATER_PART_FAILS: '1' } });
+      const server = await serve('start', bundler, failing, { env: { TACTIQL_E2E_LATER_PART_FAILS: '1' } });
       try {
         await clear(server);
         const response = await fetch(`${server.url}/e2e/later-built`);
@@ -4320,7 +4320,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
       }
-      expect(server.output()).not.toMatch(/nogql:/);
+      expect(server.output()).not.toMatch(/tactiql:/);
 
       await clear(server);
       const cached = await fetch(`${server.url}/e2e/member-cached`, { headers: { cookie: 'member=alice' } });
@@ -4336,7 +4336,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
     const output = await cacheComponentsBuild(bundler);
     // Prerendered with a hole (partial prerendering), and nothing refused while it was.
     expect(output).toMatch(/[◐].*\/e2e\/member-hole/);
-    expect(output).not.toMatch(/nogql:/);
+    expect(output).not.toMatch(/tactiql:/);
     const server = await serve('start', bundler, distDir);
     try {
       for (const member of ['alice', 'bob', 'alice']) {
@@ -4347,7 +4347,7 @@ describe.each(['turbopack', 'webpack'] as const)('next build with Cache Componen
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
       }
-      expect(server.output()).not.toMatch(/in two requests|nogql:/);
+      expect(server.output()).not.toMatch(/in two requests|tactiql:/);
     } finally {
       await server.stop();
     }
@@ -4398,7 +4398,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         await new Promise((resolve) => setTimeout(resolve, 2_000));
         expect((await log(server)).map((entry) => [entry.operation, entry.member]), member).toEqual([['viewer_meQuery', member]]);
       }
-      expect(server.output()).not.toMatch(/in two requests|nogql:/);
+      expect(server.output()).not.toMatch(/in two requests|tactiql:/);
     } finally {
       await server.stop();
     }
@@ -4497,7 +4497,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
       const server = await shared();
       const from = server.output().length;
       await signedIn(server);
-      expect(server.output().slice(from)).toContain("nogql: viewer_meQuery was sent by the server's HTML pass");
+      expect(server.output().slice(from)).toContain("tactiql: viewer_meQuery was sent by the server's HTML pass");
       expect(server.output().slice(from)).toContain('add clientComponentsAsVisitor: true');
     });
 
@@ -4546,14 +4546,14 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         const change = edit(AUTHOR, ...BIGGER);
         try {
           await untilProgress(async () => (await page()).includes('<img id="big" src="https://i.pravatar.cc/64?u=ada"'), () => server.output(), COMPILING);
-          // The dev server's manifest, which the route handler reads (process.env.NOGQL_MANIFEST), has the new document.
-          await untilProgress(() => !!read(join(root, distDir, 'nogql', 'persisted-operations.json'))?.includes('avatar(size: 64)'), () => server.output(), COMPILING);
+          // The dev server's manifest, which the route handler reads (process.env.TACTIQL_MANIFEST), has the new document.
+          await untilProgress(() => !!read(join(root, distDir, 'tactiql', 'persisted-operations.json'))?.includes('avatar(size: 64)'), () => server.output(), COMPILING);
           expect(read(production)).toBe(before);
         } finally {
           change.restore();
         }
         await untilProgress(async () => !(await page()).includes('id="big"'), () => server.output(), COMPILING);
-        expect(server.output()).not.toMatch(/NOGQL\d+/);
+        expect(server.output()).not.toMatch(/TACTIQL\d+/);
       } finally {
         await server.stop();
       }
@@ -4582,7 +4582,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         const before = server.output().length;
         const refused = await fetch(`${server.url}/unchecked/refused`);
         await refused.text();
-        await untilProgress(() => server.output().slice(before).includes('NOGQL1352'), () => server.output(), COMPILING);
+        await untilProgress(() => server.output().slice(before).includes('TACTIQL1352'), () => server.output(), COMPILING);
         expect(refused.status).toBe(500);
       } finally {
         routes.remove();
@@ -4593,7 +4593,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
 
   describe(COLD_DEV, () => {
     const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`, addIsland);
-    it('reports NOGQL1185 without a restart when a module with a hook becomes a server module through a new import', async () => {
+    it('reports TACTIQL1185 without a restart when a module with a hook becomes a server module through a new import', async () => {
       // Written before the server started (coldDev): webpack's next dev can miss a route directory
       // created while it is starting (see `serve`). The change the test is about comes after.
       const island = dev.prepared();
@@ -4603,11 +4603,11 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         let html = '';
         await untilProgress(async () => (html = await (await fetch(`${server!.url}/island`)).text()).includes('<p id="island">'), () => server!.output(), COMPILING);
         expect(html).toContain('<p id="island">5</p>');
-        expect(server.output()).not.toContain('NOGQL1185');
+        expect(server.output()).not.toContain('TACTIQL1185');
         island.serverImports();
         await untilProgress(async () => {
           await fetch(`${server!.url}/island`);
-          return server!.output().includes('NOGQL1185');
+          return server!.output().includes('TACTIQL1185');
         }, () => server!.output(), COMPILING);
       } finally {
         island.remove();
@@ -4618,7 +4618,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
 
   describe(COLD_DEV, () => {
     const dev = coldDev(bundler, `.next-e2e-dev-${bundler}`, addShelled);
-    it('reports NOGQL1185 without a restart when what the server runs reaches a hook another way: a shell renders the component a page hands it, a route re-exports it', async () => {
+    it('reports TACTIQL1185 without a restart when what the server runs reaches a hook another way: a shell renders the component a page hands it, a route re-exports it', async () => {
       const shelled = dev.prepared();
       let server: Server | undefined;
       try {
@@ -4627,16 +4627,16 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         let html = '';
         await untilProgress(async () => (html = await (await fetch(`${server!.url}/shelled`)).text()).includes('<div id="shell">'), () => server!.output(), COMPILING);
         expect(html).toContain('<div id="shell">empty</div>');
-        expect(server!.output()).not.toContain('NOGQL1185');
+        expect(server!.output()).not.toContain('TACTIQL1185');
         // The shell does not import the module with the hook: what it renders changes what the server runs there.
         shelled.render(true);
-        await untilProgress(async () => (await status('/shelled')) === 500 && server!.output().includes('NOGQL1185'), () => server!.output(), COMPILING);
+        await untilProgress(async () => (await status('/shelled')) === 500 && server!.output().includes('TACTIQL1185'), () => server!.output(), COMPILING);
         expect(server!.output()).toMatch(/Island runs on the server: it is rendered at src\/app\/shelled\/Shell\.tsx:\d+:\d+, in Shell, which runs for the page src\/app\/shelled\/page\.tsx/);
         shelled.render(false);
         await untilProgress(async () => (await status('/shelled')) === 200, () => server!.output(), COMPILING);
         const before = server!.output().length;
         shelled.reexport();
-        await untilProgress(async () => (await status('/shelled/again')) === 500 && server!.output().slice(before).includes('NOGQL1185'), () => server!.output().slice(before), COMPILING);
+        await untilProgress(async () => (await status('/shelled/again')) === 500 && server!.output().slice(before).includes('TACTIQL1185'), () => server!.output().slice(before), COMPILING);
         expect(server!.output().slice(before)).toContain('Island runs on the server: it is the page src/app/shelled/again/page.tsx, a server component.');
       } finally {
         shelled.remove();
@@ -4665,7 +4665,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         expect((await visit(server, '/todos/t1')).document).toContain(AVATAR_48);
         route.remove();
         await untilProgress(async () => !(await visit(server, '/todos/t1')).document?.includes(AVATAR_48), () => server.output(), COMPILING);
-        expect(server.output()).not.toMatch(/NOGQL\d+/);
+        expect(server.output()).not.toMatch(/TACTIQL\d+/);
       } finally {
         route.remove();
         await server.stop();
@@ -4673,7 +4673,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
     });
   });
 
-  // A cold build reports NOGQL1002 in keyed/field.ts once a page hands it 'avatar'. The running server must too: a route
+  // A cold build reports TACTIQL1002 in keyed/field.ts once a page hands it 'avatar'. The running server must too: a route
   // no existing file imports changes none of the helper's files, so the helper compiles again only because a module a
   // file it was not told of can change compiles again at every change (before that, Turbopack kept the helper's old
   // output: no error, and the page failed at run time on the read its document left out).
@@ -4703,12 +4703,12 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
         const response = await fetch(server.url + path);
         return { status: response.status, html: await response.text() };
       };
-      const ERROR = /field\.ts[^]{0,200}NOGQL1002|NOGQL1002[^]{0,200}"avatar" takes arguments/;
+      const ERROR = /field\.ts[^]{0,200}TACTIQL1002|TACTIQL1002[^]{0,200}"avatar" takes arguments/;
       try {
         await step('the helper\'s page before', async () => {
           const before = await page('/e2e/keyed');
           expect(before.html).toContain('<p id="keyed">Ada</p>');
-          expect(server.output()).not.toMatch(/NOGQL1002/);
+          expect(server.output()).not.toMatch(/TACTIQL1002/);
         });
         const from = server.output().length;
         addKeyed();
@@ -4727,7 +4727,7 @@ describe.each(['turbopack', 'webpack'] as const)('next dev (%s)', (bundler) => {
           untilProgress(async () => (await page('/e2e/keyed')).html.includes('<p id="keyed">Ada</p>'), server.output, { quiet: 60_000, cap: 180_000 }));
         const after = server.output().length;
         await page('/e2e/keyed');
-        expect(server.output().slice(after)).not.toMatch(/NOGQL1002/);
+        expect(server.output().slice(after)).not.toMatch(/TACTIQL1002/);
       } finally {
         rmSync(added, { recursive: true, force: true });
         await server.stop();

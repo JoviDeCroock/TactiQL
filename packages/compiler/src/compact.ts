@@ -4,7 +4,7 @@
  * 300 types on a schema of GitHub's size, each with the same entry. A compact artifact writes each
  * entry once for the types that share it, and each set of types once per module (a list the
  * module's artifacts point at by index). The runtime expands a field the first time it is read
- * (`compactArtifact` in `@nogql/runtime`).
+ * (`compactArtifact` in `@tactiql/runtime`).
  *
  * The encoding knows where a field names its type (a key, a key's `|<type>` suffix, a string's
  * first word), never what an entry holds: types are grouped by the equality of their entries,
@@ -33,12 +33,12 @@ export type CompactField =
 /**
  * The bytes the compactable fields of an artifact must reach before it is written compact. Below
  * it an artifact stays as it is: readable in compiled code, and the import and the expansion
- * cost more than they save. `NOGQL_COMPACT_THRESHOLD` sets it (0: every field that expands back, shorter or not).
+ * cost more than they save. `TACTIQL_COMPACT_THRESHOLD` sets it (0: every field that expands back, shorter or not).
  */
 export const COMPACT_THRESHOLD = 2048;
 
 function threshold(): number {
-  const set = typeof process === 'object' ? process.env.NOGQL_COMPACT_THRESHOLD : undefined;
+  const set = typeof process === 'object' ? process.env.TACTIQL_COMPACT_THRESHOLD : undefined;
   return set !== undefined && set !== '' && Number.isFinite(Number(set)) ? Number(set) : COMPACT_THRESHOLD;
 }
 
@@ -48,7 +48,7 @@ const FIELDS = { typenames: 's', reads: 'r', entities: 'r', keys: 'r', nullable:
 /** A set of types smaller than this is written by its names, not as a list of the module. */
 const LISTED = 4;
 
-/** The lists of types of one module, each written once (`$nogqlTypes`). */
+/** The lists of types of one module, each written once (`$tactiqlTypes`). */
 export class TypeLists {
   readonly lists: string[][] = [];
   private readonly members: Set<string>[] = [];

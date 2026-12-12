@@ -2,7 +2,7 @@ import { startQuery } from '../graphql';
 
 // The unsound neighbours of throwingKinds.ts (QA12 #2, #3): code that may throw runs before a
 // value that may throw too, which the query would compute first, throwing its error in place of
-// the one the code throws. Each is NOGQL1015. A template converts an object (its toString runs),
+// the one the code throws. Each is TACTIQL1015. A template converts an object (its toString runs),
 // a pattern takes what `!` says is there, a spread and for...of run an iterator, and a parameter's
 // default is run as the function's code, in a ring or not.
 export function Template(value: { toString(): string }, divisor: bigint) {

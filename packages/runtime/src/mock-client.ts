@@ -121,7 +121,7 @@ export interface MockClientOptions {
   onFixtureError?: (error: Error) => void;
 }
 
-const NETWORK = Symbol.for('nogql.mockNetworkError');
+const NETWORK = Symbol.for('tactiql.mockNetworkError');
 
 /**
  * An error that fails the whole request as a network error does (`error.networkError`),
@@ -336,15 +336,15 @@ class Executor {
     const name = nodes[0]!.name!.value;
     if (name === '__typename') return typename;
     const type = this.table.types[typename]?.[name];
-    if (type === undefined) throw this.fail(`nogql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (nogql codegen).`);
+    if (type === undefined) throw this.fail(`tactiql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (tactiql codegen).`);
     const at = names.join('.');
     if (!(name in source)) {
       // Where, by field names and list positions: `thread.related[0].author`.
       const where = shownPath(path, names);
       throw this.fail(
-        `nogql: the fixture for ${run.name} has no \`${where}\` (${typename}.${name}), which the operation selects. ` +
+        `tactiql: the fixture for ${run.name} has no \`${where}\` (${typename}.${name}), which the operation selects. ` +
           `Add ${name} to the ${typename} at ${shownPath(path.slice(0, -1), names.slice(0, -1)) || 'the root'}, or run ` +
-          '`nogql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.',
+          '`tactiql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.',
       );
     }
     const args = this.argumentsOf(run, typename, nodes[0]!);
@@ -378,7 +378,7 @@ class Executor {
     if (value === null || value === undefined) return null;
     if (type.startsWith('[')) {
       if (!Array.isArray(value)) {
-        throw this.fail(`nogql: ${run.name} reads a list at ${at}, and the fixture has ${describe(value)} there: give it a list.`);
+        throw this.fail(`tactiql: ${run.name} reads a list at ${at}, and the fixture has ${describe(value)} there: give it a list.`);
       }
       const item = type.slice(1, -1);
       try {
@@ -394,7 +394,7 @@ class Executor {
     const composite = !!this.table.types[declared] || !!this.table.possibleTypes[declared];
     if (!composite) return value; // a scalar or an enum, custom scalars included: a leaf as it is given
     if (typeof value !== 'object' || Array.isArray(value)) {
-      throw this.fail(`nogql: ${run.name} reads a ${declared} at ${at}, and the fixture has ${describe(value)} there: give it an object.`);
+      throw this.fail(`tactiql: ${run.name} reads a ${declared} at ${at}, and the fixture has ${describe(value)} there: give it an object.`);
     }
     const typename = this.typenameOf(run, declared, value, at);
     const selections = nodes.flatMap((node) => node.selectionSet?.selections ?? []);
@@ -412,13 +412,13 @@ class Executor {
     const candidates = this.table.possibleTypes[declared] ?? [declared];
     if (typeof given === 'string') {
       if (!candidates.includes(given)) {
-        throw this.fail(`nogql: the fixture's object at ${at} in ${run.name} says __typename: '${given}', but a ${declared} is one of ${candidates.join(', ')}.`);
+        throw this.fail(`tactiql: the fixture's object at ${at} in ${run.name} says __typename: '${given}', but a ${declared} is one of ${candidates.join(', ')}.`);
       }
       return given;
     }
     if (candidates.length === 1) return candidates[0]!;
     throw this.fail(
-      `nogql: the fixture's object at ${at} in ${run.name} is a ${declared}, which can be ${listed(candidates)}: ` +
+      `tactiql: the fixture's object at ${at} in ${run.name} is a ${declared}, which can be ${listed(candidates)}: ` +
         `give it __typename ('${candidates[0]}', say).`,
     );
   }
@@ -446,7 +446,7 @@ function prepare(operation: Operation): { definition: Definition; run: Run } | E
   const definition = definitions.find((candidate) => candidate.kind === 'OperationDefinition');
   if (!definition) {
     return new Error(
-      'nogql: mockClient() answers an operation by reading its document, and this build stripped the documents ' +
+      'tactiql: mockClient() answers an operation by reading its document, and this build stripped the documents ' +
         '(persisted.stripDocuments): tests need a development build. Run them with NODE_ENV other than production, ' +
         "or set stripDocuments: 'production' (the default keeps them).",
     );
@@ -505,7 +505,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     if (prepared instanceof Error) return emit(makeErrorResult(operation, prepared));
     const { definition, run } = prepared;
     // A `<Later>`'s retry of one part (see parts.ts): answered from the fixture as its query would answer it there.
-    const asked = (operation.context as { nogqlPart?: PartAsked }).nogqlPart;
+    const asked = (operation.context as { tactiqlPart?: PartAsked }).tactiqlPart;
     if (asked && kind === 'query') return emit(await partAnswer(operation, asked, definition, run, root, rootType));
     /** The last result handed out: a subscription's end hands it out again, as urql's subscription exchange does. */
     let last: OperationResult | undefined;
@@ -570,7 +570,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     const field = definition.selectionSet.selections.find((selection) => selection.kind === 'Field' && selection.name!.value !== '__typename');
     const name = field?.name?.value;
     if (!field || !name || !(name in root)) {
-      return emit(makeResult(operation, { data: null, errors: [{ message: `nogql: ${run.name} subscribes to ${name}, and the mock client's fixture has no "${name}" under subscription.` }] }));
+      return emit(makeResult(operation, { data: null, errors: [{ message: `tactiql: ${run.name} subscribes to ${name}, and the mock client's fixture has no "${name}" under subscription.` }] }));
     }
     // A function that throws, or events that fail, are an error at the field, as a server's
     // subscribe resolver's are; `networkError()` fails the subscription.
@@ -664,7 +664,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
             await Promise.resolve();
             if (!open) return;
             if (!root || !rootType) {
-              observer.next(makeResult(operation, { data: null, errors: [{ message: `nogql: ${operation.kind} ${(prepare(operation) as { run?: Run }).run?.name ?? ''} reached the mock client, and its fixture has no ${operation.kind}: give mockClient({ ${operation.kind}: { … } }).` }] }));
+              observer.next(makeResult(operation, { data: null, errors: [{ message: `tactiql: ${operation.kind} ${(prepare(operation) as { run?: Run }).run?.name ?? ''} reached the mock client, and its fixture has no ${operation.kind}: give mockClient({ ${operation.kind}: { … } }).` }] }));
             } else {
               await answer(operation, root, kind, rootType, (result) => observer.next(result), live, (close) => (end = close));
             }
@@ -688,7 +688,7 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
   // Made as connect(options) makes its client, the fixture where the network would be: <Hydrate api>
   // sends what connect(mockClient()) fetched, and a mockClient() Provider restores what a server sent.
   return createClient({
-    url: 'http://nogql.mock/graphql',
+    url: 'http://tactiql.mock/graphql',
     exchanges: [...(options.exchanges ?? [cacheExchange]), exchange],
     ...(options.requestPolicy ? { requestPolicy: options.requestPolicy } : {}),
     ...(options.session !== undefined ? { session: options.session } : {}),

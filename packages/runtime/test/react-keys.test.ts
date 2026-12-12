@@ -4,7 +4,7 @@
  * at two sizes in one query, read by two sites of one component and by two components,
  * in a list, in a feed's items, through optimistic values, inserts, removals and typed
  * patches, on the document cache and on Graphcache with the generated options, on
- * fixtures `nogql print --fixture` prints and on fixtures written by hand. The development
+ * fixtures `tactiql print --fixture` prints and on fixtures written by hand. The development
  * guard and the argument check are on: a read under the wrong key throws.
  */
 import { readFileSync } from 'node:fs';
@@ -117,7 +117,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
     compiler = await fixtureCompiler(backend);
     const { out, errors } = compileFixtures(compiler, 'keys');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
-      'keys/sharedErrors.tsx:10 NOGQL2005',
+      'keys/sharedErrors.tsx:10 TACTIQL2005',
     ]);
     module = await import(/* @vite-ignore */ join(out, 'Faces.tsx'));
   }, compileLimit(10));
@@ -137,7 +137,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
     await until(() => expect(faces()).toEqual(['96:pic', '24:pic']));
   });
 
-  it('renders each screen on the fixture nogql print --fixture prints for it', async () => {
+  it('renders each screen on the fixture tactiql print --fixture prints for it', async () => {
     const shown: Record<string, string[]> = { Header: ['96:avatar', '24:avatar'], Mixed: ['24:avatar', '48:avatar'], Rows: ['16:avatar', '64:avatar'], Paged: ['8:avatar', '80:avatar'] };
     for (const [name, expected] of Object.entries(shown)) {
       const printed = screenFixtureOf(compiler, name, { files: [join(app, 'src/keys/Faces.tsx')] })!;

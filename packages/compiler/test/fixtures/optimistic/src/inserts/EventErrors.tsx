@@ -2,14 +2,14 @@ import { startQuery, startSubscription } from '../graphql';
 
 // Subscriptions whose events cannot go into the list, or out of the lists, as written.
 
-// A row read with a prop: the subscription cannot ask for it with that value (NOGQL1361).
+// A row read with a prop: the subscription cannot ask for it with that value (TACTIQL1361).
 export function Localized({ locale }: { locale: string }) {
   const query = startQuery();
   startSubscription().todoAdded({}, { insert: { into: query.todos({ limit: 1362 }), at: 'end' } });
   return <ul>{query.todos({ limit: 1362 }).map((todo) => <li key={todo.id}>{todo.text} {todo.note({ locale })}</li>)}</ul>;
 }
 
-// Events with no object for the list or the remove (NOGQL1362).
+// Events with no object for the list or the remove (TACTIQL1362).
 export function Ticks() {
   const query = startQuery();
   const subscription = startSubscription();

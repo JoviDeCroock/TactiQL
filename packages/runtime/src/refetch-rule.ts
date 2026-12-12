@@ -1,6 +1,6 @@
 /**
  * What is asked again after a mutation, with urql's document cache. The cache asks every
- * query of a type in the result again; nogql lets through only those the result cannot have
+ * query of a type in the result again; tactiql lets through only those the result cannot have
  * patched, decided from the result itself and two lists the compiler writes per query
  * (`open`, `reads`: see refetch-rule.ts in the compiler):
  *
@@ -79,7 +79,7 @@ export interface Result {
 /**
  * Whether a keyed object of a result counts as returned. In this version every one does,
  * nested ones too (`setStatus { assignee { id } }` returns a Member): the one predicate to
- * change if links stop counting (`nogql print <mutation>` notes the queries that would).
+ * change if links stop counting (`tactiql print <mutation>` notes the queries that would).
  */
 export const countsAsReturned = (_object: ResultObject): boolean => true;
 
@@ -195,7 +195,7 @@ export function decide(result: Result, given: Places, typenames: readonly string
  * carries of an object into every query that holds it, and keeps the old value of each field it
  * does not carry. A query that holds an object of the result (as `decide` counts one), wherever
  * (a list's item too), and shows a field of it the result does not carry, or one the patch never
- * writes, is asked again: the rule's words as `nogql print` has them (`reads Todo.text`,
+ * writes, is asked again: the rule's words as `tactiql print` has them (`reads Todo.text`,
  * `reads Todo.comments[]`, `reads Todo.assignee` for a link, `reads Todo.address{}` for an object
  * without keys, `reads Todo.timeline(…)`), or undefined. `data` is what the query
  * shows. A link the result moves the cache follows itself: it asks a query whose new object
@@ -245,7 +245,7 @@ function check(result: Result, object: ResultObject, shown: Record<string, unkno
   if (!reads) return `holds ${type}`;
   for (const entry of reads) {
     const name = fieldOf(entry);
-    // The entry as the compiler wrote it (`timeline(first:)`, `address{}`): `nogql print`'s words.
+    // The entry as the compiler wrote it (`timeline(first:)`, `address{}`): `tactiql print`'s words.
     // A list the result carries whole (`reactionGroups[]`, see `wholeList` in optimistic.ts) the patch writes as it is.
     const whole = entry === `${name}[]` && Array.isArray(object.fields.get(name));
     if ((unpatched(entry) && !whole) || !object.fields.has(name)) return `reads ${type}.${entry}`;

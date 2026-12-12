@@ -1,6 +1,6 @@
 import { startQuery, useAction, type Todo } from '../graphql';
 
-// What NOGQL1007 says to write for each binding in actionsBoundMethodErrors.ts.
+// What TACTIQL1007 says to write for each binding in actionsBoundMethodErrors.ts.
 class Actions {
   readonly prefix: string;
   constructor(prefix: string) {

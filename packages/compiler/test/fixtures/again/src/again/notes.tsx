@@ -8,7 +8,7 @@ export function Title({ board }: { board: Board }) {
   return <h2>{board.title}</h2>;
 }
 
-/** Guards on query data around components: NOGQL1342 names startQuery(todo), or the config line for Board. */
+/** Guards on query data around components: TACTIQL1342 names startQuery(todo), or the config line for Board. */
 export function Rows() {
   const todos = startQuery().todos;
   return <ul>{todos.map((todo) => <li key={todo.id}>

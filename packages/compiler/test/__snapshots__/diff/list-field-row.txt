@@ -1,4 +1,4 @@
-nogql diff against origin/main (merge base 012345678): 1 operation changed.
+tactiql diff against origin/main (merge base 012345678): 1 operation changed.
 
 ListQuery   src/List.tsx:9
   + done   per item of todos(limit: 50)

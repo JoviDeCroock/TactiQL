@@ -2,13 +2,13 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BuildSession, type BuildOptions } from '@nogql/compiler';
+import { BuildSession, type BuildOptions } from '@tactiql/compiler';
 import { build, type InlineConfig } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
-import nogql, { type NogqlPluginOptions } from '../src/index.ts';
+import tactiql, { type TactiqlPluginOptions } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-vite-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-vite-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A copy of the project the bundler plugins are tested with. */
@@ -18,19 +18,19 @@ function project(name: string): string {
   return root;
 }
 
-async function bundle(root: string, plugin: NogqlPluginOptions, options: { mode?: string; ssr?: boolean } = {}): Promise<string> {
+async function bundle(root: string, plugin: TactiqlPluginOptions, options: { mode?: string; ssr?: boolean } = {}): Promise<string> {
   const previous = process.env.NODE_ENV;
   const config: InlineConfig = {
     root,
     configFile: false,
     logLevel: 'silent',
     mode: options.mode ?? 'production',
-    plugins: [nogql(plugin)],
+    plugins: [tactiql(plugin)],
     build: {
       outDir: 'dist',
       emptyOutDir: true,
       ...(options.ssr ? { ssr: 'src/app.ts' } : { lib: { entry: 'src/app.ts', formats: ['es'], fileName: 'app' } }),
-      rollupOptions: { external: [/^@nogql\/runtime/] },
+      rollupOptions: { external: [/^@tactiql\/runtime/] },
     },
   };
   // Vite's production mode is NODE_ENV's, which vitest sets to "test".
@@ -86,14 +86,14 @@ describe('vite plugin', () => {
       root,
       configFile: false,
       logLevel: 'silent',
-      plugins: [nogql({ config: { schema: 'schema.graphql' } })],
-      build: { write: false, lib: { entry: 'src/broken.ts', formats: ['es'], fileName: 'broken' }, rollupOptions: { external: [/^@nogql\/runtime/] } },
+      plugins: [tactiql({ config: { schema: 'schema.graphql' } })],
+      build: { write: false, lib: { entry: 'src/broken.ts', formats: ['es'], fileName: 'broken' }, rollupOptions: { external: [/^@tactiql\/runtime/] } },
     };
     type Failure = Error & { frame?: string; loc?: object; errors?: Failure[] };
     // Rolldown-based Vite reports the errors of a build together.
     const failure = await build(config).then(() => undefined, (error: Failure) => error);
     const error = failure?.errors?.[0] ?? failure;
-    expect(error?.message).toContain('NOGQL1003: Arguments of "todos" must be an object literal');
+    expect(error?.message).toContain('TACTIQL1003: Arguments of "todos" must be an object literal');
     expect(error?.frame).toContain('5 |   return query.todos(args).map((todo) => todo.text);\n  |                      ^^^^\nhelp: Write the arguments');
     expect(error?.loc).toEqual({ file: join(root, 'src', 'broken.ts'), line: 5, column: 21 });
   });
@@ -114,8 +114,8 @@ describe('the cache key of a module', () => {
     try {
       const [app, code] = source(root, 'app.ts');
       const key = build.cacheKey(app, code);
-      expect(key).toMatch(/^nogql:verify::[0-9a-f]{64}$/);
-      // A module nogql leaves as it is adds nothing; one with an error is not cached.
+      expect(key).toMatch(/^tactiql:verify::[0-9a-f]{64}$/);
+      // A module tactiql leaves as it is adds nothing; one with an error is not cached.
       expect(build.cacheKey(...source(root, 'todo.ts'))).toBeUndefined();
       expect(build.cacheKey(join(root, 'src', 'graphql.ts'), readFileSync(join(root, 'src', 'graphql.ts'), 'utf8'))).toBeUndefined();
       expect(build.cacheKey(...source(root, 'broken.ts'))).toBe(false);
@@ -143,7 +143,7 @@ describe('the cache key of a module', () => {
       build.cacheKey(app, code);
       const result = build.transform(app, code);
       expect(compiled).toBe(1);
-      expect(result?.code).toContain('$nogql_app_todoLinesQuery');
+      expect(result?.code).toContain('$tactiql_app_todoLinesQuery');
       // The next load compiles again: something else may have changed since.
       build.transform(app, code);
       expect(compiled).toBe(2);
@@ -169,9 +169,9 @@ describe('the cache key of a module', () => {
       keys.push(build.cacheKey(app, code));
       build.close();
     }
-    expect(keys[0]).toMatch(/^nogql:verify::/);
-    expect(keys[1]).toMatch(/^nogql:::/);
-    expect(keys[2]).toMatch(/^nogql::strip:/);
+    expect(keys[0]).toMatch(/^tactiql:verify::/);
+    expect(keys[1]).toMatch(/^tactiql:::/);
+    expect(keys[2]).toMatch(/^tactiql::strip:/);
     expect(new Set(keys).size).toBe(3);
   });
 });

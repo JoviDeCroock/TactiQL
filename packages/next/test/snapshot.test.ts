@@ -1,8 +1,8 @@
 /**
  * The operations snapshot with Next.js, by the rule of the other plugins: a dev server keeps
  * it current, a one-off build writes none. Webpack's `next dev` is a watch build (see
- * `@nogql/unplugin`'s test); Turbopack's runs the loader below in development mode. And
- * `withNogql(config, { snapshot: false })` leaves the file alone in development too.
+ * `@tactiql/unplugin`'s test); Turbopack's runs the loader below in development mode. And
+ * `withTactiql(config, { snapshot: false })` leaves the file alone in development too.
  */
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,13 +10,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { BuildSession } from '@nogql/compiler';
-import nogqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import { BuildSession } from '@tactiql/compiler';
+import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-next-snapshot-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-next-snapshot-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-const SNAPSHOT = 'nogql.operations.graphql';
+const SNAPSHOT = 'tactiql.operations.graphql';
 const config = { schema: 'schema.graphql', snapshot: true };
 
 function project(name: string): string {
@@ -33,7 +33,7 @@ async function turbopack(root: string, mode: 'development' | 'production', optio
   for (const file of readdirSync(join(root, 'src')).filter((name) => name.endsWith('.ts') && !name.includes('.spec.'))) {
     const resourcePath = join(root, 'src', file);
     await new Promise<void>((resolve, reject) => {
-      nogqlLoader.call(
+      tactiqlLoader.call(
         {
           resourcePath,
           mode,
@@ -67,12 +67,12 @@ describe('the operations snapshot with Next.js', { timeout: compileLimit(4) }, (
     expect(snapshot(root)).toContain('# queries_viewerQuery · query');
   });
 
-  it('withNogql(config, { snapshot: false }): next dev leaves it alone, with Turbopack and with webpack', async () => {
+  it('withTactiql(config, { snapshot: false }): next dev leaves it alone, with Turbopack and with webpack', async () => {
     const root = project('off');
     await turbopack(root, 'development', { snapshot: false });
     await settle();
     expect(snapshot(root)).toBeUndefined();
-    // Webpack's compilers share one session made with withNogql's options.
+    // Webpack's compilers share one session made with withTactiql's options.
     const session = new BuildSession({ config, snapshot: false });
     await session.start(root, { serve: true, production: false });
     try {

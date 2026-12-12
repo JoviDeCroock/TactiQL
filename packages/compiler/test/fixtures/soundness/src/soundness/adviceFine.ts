@@ -11,7 +11,7 @@ function pick(fallback: Todo, choose: (todo: Todo) => Todo) {
   return choose(fallback);
 }
 
-// NOGQL1001, a list at module level, in another module or in a class field: "Make the list in the function that
+// TACTIQL1001, a list at module level, in another module or in a class field: "Make the list in the function that
 // reads it (const list: Todo[] = [], filled with list.push(todo))".
 export function LocalList() {
   const list: Todo[] = [];
@@ -19,7 +19,7 @@ export function LocalList() {
   return list.map((todo) => todo.text);
 }
 
-// NOGQL1001, a container handed on: "Fill it where it is read", in the form of its kind.
+// TACTIQL1001, a container handed on: "Fill it where it is read", in the form of its kind.
 export function FilledMap() {
   const m = new Map<string, Todo>();
   for (const todo of startQuery().todos({ limit: 2 })) m.set(todo.id, todo);
@@ -44,7 +44,7 @@ export function FilledRecordOfLists() {
   return Object.values(rec).map((list) => list.map((todo) => todo.text));
 }
 
-// NOGQL1001, a list filled in a step not followed: "or group with Map.groupBy(todos, (todo) => key)", "Object.groupBy(...)".
+// TACTIQL1001, a list filled in a step not followed: "or group with Map.groupBy(todos, (todo) => key)", "Object.groupBy(...)".
 export function GroupedMap() {
   const todos = startQuery().todos({ limit: 3 });
   return [...Map.groupBy(todos, (todo) => todo.done).values()].map((list) => list.map((todo) => todo.text));
@@ -55,7 +55,7 @@ export function GroupedRecord() {
   return Object.values(Object.groupBy(todos, (todo) => String(todo.done))).map((list) => list!.map((todo) => todo.text));
 }
 
-// NOGQL1003, arguments a call returns: "Keep the result in a const before startQuery() (const args = make(paging);) and
+// TACTIQL1003, arguments a call returns: "Keep the result in a const before startQuery() (const args = make(paging);) and
 // pass it: q.todos(args)", and under a condition "(const args = paging ? make(paging) : undefined;) ... args ? q.todos(args) : ...".
 export function ArgsInConst(paging: Paging) {
   const args = make(paging);
@@ -69,7 +69,7 @@ export function ArgsInConstGuarded(paging?: Paging) {
   return args ? q.todos(args).map((todo) => todo.text) : 'none';
 }
 
-// NOGQL1004, an argument that calls a function: "Compute the value before startQuery() (const limitValue =
+// TACTIQL1004, an argument that calls a function: "Compute the value before startQuery() (const limitValue =
 // make(paging).limit;) and pass limitValue instead".
 export function ValueInConst(paging: Paging) {
   const limitValue = make(paging).limit;
@@ -77,7 +77,7 @@ export function ValueInConst(paging: Paging) {
   return q.todos({ limit: limitValue }).map((todo) => todo.text);
 }
 
-// NOGQL1001, a function whose code is out of sight returns the data: "Pass a function written inline, or one declared in this module".
+// TACTIQL1001, a function whose code is out of sight returns the data: "Pass a function written inline, or one declared in this module".
 export function InlineFunction() {
   const q = startQuery();
   return pick(q.todo({ id: '1' })!, (todo) => todo).text;

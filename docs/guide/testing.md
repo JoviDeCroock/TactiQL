@@ -8,7 +8,7 @@ A screen, a component that starts queries there or in the components it renders,
 rendered on a mock client. `mockClient()` from the generated `graphql.testing.ts` is a urql
 client that answers each operation by reading its document over a fixture of the schema's
 roots, written by field names: `{ query: { ... }, mutation: { ... }, subscription: { ... } }`.
-`nogql print --fixture Header` prints the smallest fixture for every operation the screen
+`tactiql print --fixture Header` prints the smallest fixture for every operation the screen
 starts and every one started below it (the mutations its handlers send included), as a
 `const` to paste as it is:
 
@@ -24,7 +24,7 @@ export function Header() {
 
 ```tsx
 // src/Header.test.tsx
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { prerender } from 'react-dom/static';
 import { mockClient, type ClientFixture } from './graphql.testing';
 import { Header } from './Header';
@@ -79,7 +79,7 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   `errorsOf()`). One that returns a promise is a request in flight (Suspense) until it
   settles. `throw mockClient.networkError()` fails the whole request. A subscription field
   is an async iterable, one result per event: `todoAdded: async function* () { yield {...} }`.
-  An event may be a function of the subscription's arguments, as `nogql print --fixture` prints
+  An event may be a function of the subscription's arguments, as `tactiql print --fixture` prints
   it for a field that takes some: `yield ({ listId }) => ({ ... })`.
   One that throws, at once or between events, is an error at that field and ends it; when
   its events end, so does the subscription (`for await` finishes); when the subscription
@@ -188,7 +188,7 @@ it('renders the todo page', async () => {
 ```
 
 A component that starts a query, a feed or a mutation with no Provider above it throws
-`nogql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
+`tactiql: startPages() needs a urql client, ...`, naming the Provider and `mockClient`.
 `examples/next/test` has these tests: a server page, a page with `<Hydrate>`, a server action,
 a live client component with an optimistic mutation, a feed.
 
@@ -199,32 +199,32 @@ globs match (that only tests import) can render the app's components and call it
 definitions as any module can, but its reads of an operation the app starts are not part of
 that operation: the document the app sends, and the persisted manifest, are what the app's
 own modules read. Each read is checked against that document instead. One of a field the app
-does not fetch is NOGQL1320 at the read: read it in the app where the data is shown, or start
+does not fetch is TACTIQL1320 at the read: read it in the app where the data is shown, or start
 a query in the test, whose document is the test's own.
 
 ```ts fragment
 const todo = await api.fetch(todoById, '1');
-expect(todo?.done).toBe(true); // NOGQL1320 when no app module reads done
+expect(todo?.done).toBe(true); // TACTIQL1320 when no app module reads done
 
 const done = await api.query((query) => query.todo({ id: '1' })?.done); // the test's own query
 ```
 
 An operation only tests start compiles as any other, and is left out of the manifest
-(`nogql check`: `5 operation(s) OK (3 operations only tests use, not in the manifest)`;
-`test: true` in `--json`). `nogql print` lists a test's reads it leaves out
-(`# leaves out ... from test/App.test.tsx`), and `nogql why` at a test's read says whether
+(`tactiql check`: `5 operation(s) OK (3 operations only tests use, not in the manifest)`;
+`test: true` in `--json`). `tactiql print` lists a test's reads it leaves out
+(`# leaves out ... from test/App.test.tsx`), and `tactiql why` at a test's read says whether
 the app fetches it. A read the compiler could not see fails at run time in development, and
 under a test runner the error says the same.
 
 ### Components given data
 
 A component that receives data can be rendered with a fixture: `mock<T>()` from
-`@nogql/runtime/testing` takes any part of a schema type. Data made in the code selects
+`@tactiql/runtime/testing` takes any part of a schema type. Data made in the code selects
 nothing, so the compiler lets it reach the component. A field with arguments is written
 by its name, as a value or a function of the arguments the component passes (in
 development builds, where tests run); the compiled read of its response key
 (`comments_253c1bf9`) is answered from it. Reading a field the fixture lacks throws, naming
-it. `nogql print --fixture TodoCard` prints the smallest fixture the component and its
+it. `tactiql print --fixture TodoCard` prints the smallest fixture the component and its
 children read, to paste as the prop it is printed for: a placeholder of its type for each
 field, and a list of one for a list prop (`[mock<Todo>({ ... })]`, or `mock<Todo[]>([{ ... }])`:
 both compile in a test that is part of the TypeScript project). A fixture selects nothing
@@ -253,7 +253,7 @@ export function TodoCard({ todo }: { todo: Todo }) {
 
 ```tsx
 // src/TodoCard.test.tsx
-import { mock } from '@nogql/runtime/testing';
+import { mock } from '@tactiql/runtime/testing';
 import { renderToString } from 'react-dom/server';
 import type { Todo } from './graphql';
 import { TodoCard } from './TodoCard';
@@ -263,18 +263,18 @@ export const html = renderToString(<TodoCard todo={todo} />); // <article><h2>Wr
 ```
 
 A plain object passed to a component that reads a field with arguments cannot answer that
-read, and is an error (NOGQL1110); one that reads none may be a plain object.
+read, and is an error (TACTIQL1110); one that reads none may be a plain object.
 
 A component that takes the signal of a [live query](definitions.md#queries-as-signals)'s data as a prop
 (`<TodoView data={todo.data} />`, typed `ReadonlySignal<Todo | null | undefined>`) is
 rendered with a fixture in a signal: `<TodoView data={signal(mock<Todo>({ text: 'Write
-tests' }))} />` (`nogql print --fixture` prints it in a signal). For a component that reads
+tests' }))} />` (`tactiql print --fixture` prints it in a signal). For a component that reads
 the live query itself, `mockLive(current, mock<Todo>({ text: 'Write tests' }))` of
-`@nogql/runtime/testing` puts the fixture in its `data` (`loading` false; a third argument
+`@tactiql/runtime/testing` puts the fixture in its `data` (`loading` false; a third argument
 `{ loading, error }` sets those) without a client, and nothing is requested until it is
 undone: by the function it returns, `restoreLive()`, or when the test that called it
 finishes (in Vitest with its hooks imported or as globals; in Jest, after each test).
-Called outside a test (a `beforeAll`), it lasts until undone. `nogql print --fixture TodoTitle`
+Called outside a test (a `beforeAll`), it lasts until undone. `tactiql print --fixture TodoTitle`
 prints that call, with what the component and the children it hands the data to read, and
 what the components it renders read of the same live query themselves (the header names
 them). A definition that returns an object gets a mock of each member:
@@ -292,20 +292,20 @@ change alters.
 
 ```ts fragment
 // vitest.config.ts
-import nogql from '@nogql/vite-plugin';
+import tactiql from '@tactiql/vite-plugin';
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig({ plugins: [nogql()], test: { environment: 'happy-dom' } });
+export default defineConfig({ plugins: [tactiql()], test: { environment: 'happy-dom' } });
 ```
 
 ### Why did it fetch?
 
-Every operation nogql starts carries, in production builds too, why it was started:
-`operation.context.nogql` is `{ id, reason, cause?, after? }`, a small object without the
+Every operation tactiql starts carries, in production builds too, why it was started:
+`operation.context.tactiql` is `{ id, reason, cause?, after? }`, a small object without the
 variables. An exchange can read it, for example to send it as a header for the server's
 logs. `after` is the `id` of the operation whose answer caused this one.
 
-`requestLog(client)` from `@nogql/runtime/testing` collects them: every operation started
+`requestLog(client)` from `@tactiql/runtime/testing` collects them: every operation started
 on the client from then on, by hooks, feeds, live queries and `api.*`, and also what urql's
 cache asks again by itself. Each entry is `{ id, kind, operation, variables, reason, cause?,
 after?, outcome?, detail? }`, where:
@@ -318,9 +318,9 @@ after?, outcome?, detail? }`, where:
   that one came before the log started, or `clear()` removed it);
 - `detail` is free text that may change between versions.
 
-An entry means nogql started an operation, not that an HTTP request was sent. A cache may
+An entry means tactiql started an operation, not that an HTTP request was sent. A cache may
 answer it, and a component that suspends starts its operation again as the render starts
-over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, nogql's own
+over. `outcome` is `network`, `cache` (an answer the cache gave, at once too, tactiql's own
 read of the cache, and data a server's render sent: what `<Hydrate>` restores and what a streamed
 part's script brings, `detail` `sent by the server's render`, since this tab sent nothing for it) or `failed` (no data, with errors or without: the call failed) once its
 answer arrives, `cancelled` when urql let go of it, or of every request of its query and
@@ -358,12 +358,12 @@ expect(log.sent).toEqual([
 | `call` | The code called it: `api.fetch`, `api.query`, `api.preload`, a mutation or `api.subscription` | Call it less often, or read the data from a query that has it |
 | `refetch` | `refetch()`, a boundary's retry or `pollInterval` (`refetch`, `retry`, `poll`) | Remove the call, or use a longer `pollInterval` |
 | `part` | A `<Later>`'s retry asked the part that failed alone, by its object's key (the part's label; the operation is `<label>_retry`) | Find why the part fails: its fallback shows the error |
-| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why, in `nogql print`'s words: `list of Ticket`, `link to Ticket from Notification`, `reads Ticket.timeline(first:)`, `refetch: ['Ticket'] names Ticket`, `it can hold Ticket` where the cache asked by type alone). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`), those its `refetch` left alone (`refetch: false`), and those of a type the result can hold but this answer names none of (`the result names no Member`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
+| `mutation` | A mutation's answer: its `refetch` option, the lists it changed, or the cache asking for the types it returned (the mutation; `cause.types` when the cache asked, and `cause.rule` why, in `tactiql print`'s words: `list of Ticket`, `link to Ticket from Notification`, `reads Ticket.timeline(first:)`, `refetch: ['Ticket'] names Ticket`, `it can hold Ticket` where the cache asked by type alone). The mutation's entry lists in `skipped` the mounted queries the cache would have asked and its result patched in full (`rule: 'patched'`), those its `refetch` left alone (`refetch: false`), and those of a type the result can hold but this answer names none of (`the result names no Member`) | Narrow its `refetch` option, or return the changed fields so that the cache updates them |
 | `subscription` | A subscription event's `refetch` option (the subscription) | Narrow that option |
 | `page` | `loadMore()`, or `loadPrevious()` of a `{ previous }` feed (the feed; `cause.param` is the page parameter, `cause.direction` is `'previous'` for an earlier page, printed `page (page: previous)`) | Load fewer pages, or larger ones |
 | `consistency` | A feed asked for a page again so its pages stay one list (`cause.rule`: `page one changed`, `next parameter changed`, `order` or `overlap`) | Keep page one's items stable, for example with a mutation that updates fields instead of the list |
 | `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, a query Graphcache asked again and dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `dropped`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; for `dropped`, select in the other query what this one reads of the object; drop `staleWhileRevalidate` where the server's data is fresh enough |
-| `cache` | urql's cache asked again by itself, and nogql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
+| `cache` | urql's cache asked again by itself, and tactiql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
 
 ---
 

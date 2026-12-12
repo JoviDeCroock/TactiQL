@@ -1,22 +1,22 @@
 # Setup and build
 
-Install NoGQL in an app, configure it, and build with Vite, another bundler or Next.js.
+Install TactiQL in an app, configure it, and build with Vite, another bundler or Next.js.
 
 ## Setup
 
-To try the Todos example from a NoGQL checkout, run `pnpm install --frozen-lockfile`,
-`pnpm build`, then `pnpm --filter nogql-example-todos dev`.
+To try the Todos example from a TactiQL checkout, run `pnpm install --frozen-lockfile`,
+`pnpm build`, then `pnpm --filter tactiql-example-todos dev`.
 
 In an existing React and Vite app using npm, run these commands from the app directory
 with Node.js 22.18+ and your `schema.graphql` in place:
 
 ```sh
-git clone https://github.com/JoviDeCroock/NoGQL.git ../NoGQL   # or use an existing checkout
-node ../NoGQL/scripts/install.mjs
-npx --no -- nogql init
+git clone https://github.com/JoviDeCroock/NoGQL.git ../TactiQL   # or use an existing checkout
+node ../TactiQL/scripts/install.mjs
+npx --no -- tactiql init
 ```
 
-NoGQL ships from source. The installer uses `npx` to run the checkout's pinned pnpm,
+TactiQL ships from source. The installer uses `npx` to run the checkout's pinned pnpm,
 builds the packages and installs local tarballs with npm. It reads your `package.json`
 and looks for a Vite config to select the integrations for Next.js, Vite or
 [other bundlers](#without-vite). It adds
@@ -25,34 +25,34 @@ alone. Pass `--dry-run` to the installer to see the package list without writing
 If you already ran `pnpm install --frozen-lockfile` and `pnpm build` in the checkout,
 `--built` uses that build and your installed pnpm.
 
-Commit the tarballs in `vendor/nogql/` with your `package.json` and lockfile. A fresh
-`npm ci` then works without the NoGQL checkout. To update, pull changes in the checkout
+Commit the tarballs in `vendor/tactiql/` with your `package.json` and lockfile. A fresh
+`npm ci` then works without the TactiQL checkout. To update, pull changes in the checkout
 and rerun the installer. Changed tarballs get new names. Remove old ones once nothing
 in the app references them.
 
-`nogql init` finds the schema (or introspects an
-endpoint: `--schema <url>`), writes `nogql.config.ts`, generates `src/graphql.ts`, adds the
+`tactiql init` finds the schema (or introspects an
+endpoint: `--schema <url>`), writes `tactiql.config.ts`, generates `src/graphql.ts`, adds the
 Vite plugin and prints every decision it took and the first component to write; `--dry-run`
-writes nothing. In an app that already uses urql, see [Adopting NoGQL in an app that uses
-urql](adopting.md#adopting-nogql-in-an-app-that-uses-urql); in one on Apollo Client, see
+writes nothing. In an app that already uses urql, see [Adopting TactiQL in an app that uses
+urql](adopting.md#adopting-tactiql-in-an-app-that-uses-urql); in one on Apollo Client, see
 [Coming from Apollo Client](adopting.md#coming-from-apollo-client).
 
-Run `nogql` in the package that has the config and depends on `@nogql/cli`, with your package
-manager's runner in a form that never downloads a package: `npx --no -- nogql` (npm),
-`pnpm exec nogql`, `yarn nogql` or `bunx --no-install nogql`. Never plain `npx nogql`: the npm
-name `nogql` belongs to an unrelated package, and where `@nogql/cli` is not installed (another
+Run `tactiql` in the package that has the config and depends on `@tactiql/cli`, with your package
+manager's runner in a form that never downloads a package: `npx --no -- tactiql` (npm),
+`pnpm exec tactiql`, `yarn tactiql` or `bunx --no-install tactiql`. Never plain `npx tactiql`: the npm
+name `tactiql` belongs to an unrelated package, and where `@tactiql/cli` is not installed (another
 folder, before the install, a CI job that skipped it) plain `npx` downloads that package and runs
 it. Where the CLI is missing, the forms above stop instead: npm prints "npx canceled due to
-missing packages and no YES option", pnpm and yarn 'Command "nogql" not found', bun "Could not
-find an existing 'nogql' binary to run". `nogql init` prints its next steps in the form of the
+missing packages and no YES option", pnpm and yarn 'Command "tactiql" not found', bun "Could not
+find an existing 'tactiql' binary to run". `tactiql init` prints its next steps in the form of the
 package manager it finds. The same holds for TypeScript's compiler, also the name of an unrelated
-package: `npx --no -- tsc`, `pnpm exec tsc`. In a monorepo, run `nogql` in the app's package, not
-the workspace root, where `pnpm exec nogql` is "command not found" (or
-`pnpm --filter <app> exec nogql ...`).
+package: `npx --no -- tsc`, `pnpm exec tsc`. In a monorepo, run `tactiql` in the app's package, not
+the workspace root, where `pnpm exec tactiql` is "command not found" (or
+`pnpm --filter <app> exec tactiql ...`).
 
 ```ts
-// nogql.config.ts
-import { defineConfig } from '@nogql/compiler';
+// tactiql.config.ts
+import { defineConfig } from '@tactiql/compiler';
 
 export default defineConfig({
   schema: 'schema.graphql',
@@ -63,16 +63,16 @@ export default defineConfig({
 
 ```ts
 // vite.config.ts
-import nogql from '@nogql/vite-plugin';
+import tactiql from '@tactiql/vite-plugin';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-export default defineConfig({ plugins: [nogql(), react()] });
+export default defineConfig({ plugins: [tactiql(), react()] });
 ```
 
-Wrap the app in urql's `Provider` (re-exported from `@nogql/runtime/react`) and render
+Wrap the app in urql's `Provider` (re-exported from `@tactiql/runtime/react`) and render
 components that call `startQuery()` under a `QueryBoundary` from the generated module
-(`nogql init` writes `src/QueryRoot.tsx` with one): `Suspense` and an error boundary in one,
+(`tactiql init` writes `src/QueryRoot.tsx` with one): `Suspense` and an error boundary in one,
 which shows a first load that fails, with a retry ([Errors](queries.md#errors)). Subscriptions need
 urql's `subscriptionExchange` in the client. A component rendered under another client (a
 `Provider` with a new `value`: signing out and in as someone else) starts over there: nothing
@@ -80,11 +80,11 @@ it showed, held or polled on the previous client stays on screen or is sent to i
 load suspends and a failure goes to its boundary, also with `keepPrevious`. A `QueryBoundary`
 that shows the previous client's error starts its tree over too; an error of the client still
 above stays until its retry. For Preact, set
-`runtime: '@nogql/runtime/preact'`; it is built on `@urql/preact` and exports the same
+`runtime: '@tactiql/runtime/preact'`; it is built on `@urql/preact` and exports the same
 functions.
 
 The compiler runs on the TypeScript 7 type checker: the project's `typescript` when it is 7.1
-or newer, otherwise `tsrs`, which `@nogql/compiler` depends on. An app on TypeScript 5 keeps
+or newer, otherwise `tsrs`, which `@tactiql/compiler` depends on. An app on TypeScript 5 keeps
 its TypeScript, its `tsc` and its lint: the generated module and the compiled code
 type-check under 5.x. `backend` in the config picks one.
 
@@ -94,63 +94,63 @@ type-check under 5.x. `backend` in the config picks one.
 | `output` | `src/graphql.ts` | The generated module you import `startQuery` and types from |
 | `tsconfig` | `tsconfig.json` | |
 | `backend` | the project's `typescript` 7.1 or newer, else `tsrs` | Type checker to run on |
-| `runtime` | `@nogql/runtime/react` | `@nogql/runtime/preact`, or a module of your own that exports the same functions and types |
+| `runtime` | `@tactiql/runtime/react` | `@tactiql/runtime/preact`, or a module of your own that exports the same functions and types |
 | `scalars` | `{}` | TypeScript types for custom scalars: `{ DateTime: 'string' }`. The generated module exports each as a type of that name (`import type { DateTime } from './graphql'`) |
 | `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see [Fragment arguments](queries.md#fragment-arguments) |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `keys` | `{}` | A type's own key fields where `keyFields` does not fit it, `{ Repository: ['nameWithOwner'] }`, or `null` for a type without one, `{ ReactionGroup: null }` ([the cache](mutations.md#the-cache)) |
-| `signals` | `false` | `true`: the generated module's `connect` comes from `@nogql/runtime/signals` and has `live()`, see [Queries as signals](definitions.md#queries-as-signals) |
-| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (NOGQL1185), see [Server components](server.md#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
+| `signals` | `false` | `true`: the generated module's `connect` comes from `@tactiql/runtime/signals` and has `live()`, see [Queries as signals](definitions.md#queries-as-signals) |
+| `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (TACTIQL1185), see [Server components](server.md#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](pagination.md#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
 | `mutationResults` | `shared` | `own`: mutations and subscriptions select only what the code reads, not what other queries read of the objects they return ([the cache](mutations.md#the-cache)) |
-| `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `test/**`, `tests/**`, `e2e/**` (folders at the project's root: `src/app/e2e/` is a route), `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (NOGQL1320), see [What a test reads](testing.md#what-a-test-reads); `[]` turns that off |
-| `snapshot` | kept when `nogql.operations.graphql` is there | The operations snapshot ([What a change costs](costs.md#what-a-change-costs)): `true`, or a path, keeps it (`nogql check` fails when it is missing or stale); `false`: none |
+| `tests` | `**/*.{test,spec}.*`, `**/__tests__/**`, `**/__mocks__/**`, `test/**`, `tests/**`, `e2e/**` (folders at the project's root: `src/app/e2e/` is a route), `**/*.stories.*` | Globs of the test modules: what they read of the app's data is checked and never fetched for the app (TACTIQL1320), see [What a test reads](testing.md#what-a-test-reads); `[]` turns that off |
+| `snapshot` | kept when `tactiql.operations.graphql` is there | The operations snapshot ([What a change costs](costs.md#what-a-change-costs)): `true`, or a path, keeps it (`tactiql check` fails when it is missing or stale); `false`: none |
 | `later` | from the schema | `'defer'`: the server answers `@defer` although its SDL leaves the directive out, so [`<Later>`](later.md#a-slow-part-of-a-page) can ask for a part (the directive counts as declared) |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](mutations.md#the-cache)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
-pointed at it with `--config path/to/nogql.config.ts`.
+pointed at it with `--config path/to/tactiql.config.ts`.
 
 ### Manual installation
 
 To pack the packages yourself, run these commands from the app directory with the
-checkout at `../NoGQL` and pnpm 12.21.0 installed:
+checkout at `../TactiQL` and pnpm 12.21.0 installed:
 
 ```sh
-pnpm --dir ../NoGQL install --frozen-lockfile
-pnpm --dir ../NoGQL build
-mkdir -p vendor/nogql
-pnpm --dir ../NoGQL --filter '@nogql/*' pack --out "$PWD/vendor/nogql/%s.tgz"
+pnpm --dir ../TactiQL install --frozen-lockfile
+pnpm --dir ../TactiQL build
+mkdir -p vendor/tactiql
+pnpm --dir ../TactiQL --filter '@tactiql/*' pack --out "$PWD/vendor/tactiql/%s.tgz"
 ```
 
 Use your app's package manager to add the runtime and the development tools.
 For React and Vite with npm:
 
 ```sh
-npm install ./vendor/nogql/nogql-runtime.tgz urql@5 @urql/core@6
-npm install -D ./vendor/nogql/nogql-cli.tgz ./vendor/nogql/nogql-compiler.tgz ./vendor/nogql/nogql-vite-plugin.tgz
-npx --no -- nogql init
+npm install ./vendor/tactiql/tactiql-runtime.tgz urql@5 @urql/core@6
+npm install -D ./vendor/tactiql/tactiql-cli.tgz ./vendor/tactiql/tactiql-compiler.tgz ./vendor/tactiql/tactiql-vite-plugin.tgz
+npx --no -- tactiql init
 ```
 
-The CLI and plugins depend on `@nogql/compiler`. If your package manager tries to
+The CLI and plugins depend on `@tactiql/compiler`. If your package manager tries to
 download it, override that dependency with the local compiler tarball.
 
 ### Without Vite
 
-`@nogql/unplugin` is the same compiler for esbuild, Rollup, Rolldown, webpack and Rspack:
+`@tactiql/unplugin` is the same compiler for esbuild, Rollup, Rolldown, webpack and Rspack:
 it generates the schema module when the build starts, compiles the modules, fails the
 build on a diagnostic and writes the persisted manifest.
 
 ```ts fragment
 // build.mjs
-import nogql from '@nogql/unplugin/esbuild';
+import tactiql from '@tactiql/unplugin/esbuild';
 import { build } from 'esbuild';
 
-await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugins: [nogql()] });
+await build({ entryPoints: ['src/main.tsx'], bundle: true, outdir: 'dist', plugins: [tactiql()] });
 
-// rolldown.config.ts: import nogql from '@nogql/unplugin/rolldown'; plugins: [nogql()]
-// (also '@nogql/unplugin/rollup', '/webpack' and '/rspack')
+// rolldown.config.ts: import tactiql from '@tactiql/unplugin/rolldown'; plugins: [tactiql()]
+// (also '@tactiql/unplugin/rollup', '/webpack' and '/rspack')
 ```
 
 Options: `config` (the config file), `root` (where to look for it; the bundler's working
@@ -164,8 +164,8 @@ imports it.
 Without a bundler plugin API (`tsc`, a custom pipeline), compile the sources first:
 
 ```sh
-nogql transform --out-dir build/src           # every module of the project, with source maps
-nogql transform src/App.tsx --stdout          # one module
+tactiql transform --out-dir build/src           # every module of the project, with source maps
+tactiql transform src/App.tsx --stdout          # one module
 npx --no -- tsc -p tsconfig.json --noEmit && npx --no -- esbuild build/src/main.tsx --bundle --outdir dist
 ```
 
@@ -173,32 +173,32 @@ It writes every module of the project under the directory, keeping their paths r
 to the root (to the directory above the root and the project's other modules, when some are
 outside it: see [Monorepos](#monorepos)), and writes nothing when there is an error. A compiled TypeScript module
 starts with `// @ts-nocheck`: its reads use response keys the generated types do not
-name, so type-check the sources, not the output. `nogql persist` writes the manifest.
+name, so type-check the sources, not the output. `tactiql persist` writes the manifest.
 
 ### Next.js
 
 ```ts fragment
 // next.config.ts
-import { withNogql } from '@nogql/next';
+import { withTactiql } from '@tactiql/next';
 
-export default withNogql({ /* your Next.js config */ });
+export default withTactiql({ /* your Next.js config */ });
 ```
 
-`@nogql/next` compiles the project with Turbopack (`next dev`, `next build`) and with
+`@tactiql/next` compiles the project with Turbopack (`next dev`, `next build`) and with
 webpack (`--webpack`). Next.js builds server components and client components as two
 graphs; a definition a server component fetches holds what client components read of its
 data, so both must get the same documents. With webpack, every compiler Next.js makes
-shares one nogql compiler. Turbopack runs `@nogql/next/loader` in worker processes, each
+shares one tactiql compiler. Turbopack runs `@tactiql/next/loader` in worker processes, each
 with a compiler of the whole project. Both write the persisted manifest, with the
 operations of both graphs: `next build` to `persisted.manifest` and to
-`<distDir>/nogql/persisted-operations.json`, `next dev` to the second only (its path is
-`process.env.NOGQL_MANIFEST`, see [Persisted operations](#persisted-operations)).
+`<distDir>/tactiql/persisted-operations.json`, `next dev` to the second only (its path is
+`process.env.TACTIQL_MANIFEST`, see [Persisted operations](#persisted-operations)).
 Options: `config`, `root` (the directory `next` runs in), `verify` (on in `next dev`) and
 `buildManifest` (instead of that path). For the app router, set `serverComponents: true` in the config
 ([Server components](server.md#server-components)).
 
 A route directory created in the first seconds after a webpack `next dev` (`--webpack`)
-says it is ready can answer 404 until the server restarts, with or without nogql: more
+says it is ready can answer 404 until the server restarts, with or without tactiql: more
 often on a busy machine, and when Next.js adds the build directory's types to
 `tsconfig.json` as it starts (a new `distDir`). Restart `next dev`. It has not been seen
 with Turbopack.
@@ -228,7 +228,7 @@ of field names. So the output of a module depends on:
   the lists' readers read is compared with what it writes);
 - the schema, the generated module, the tsconfig with what it `extends` (packages in
   `node_modules` included) and the projects it `references` (which say what the
-  project's files are and how imports resolve), and `nogql.config.*` with the project
+  project's files are and how imports resolve), and `tactiql.config.*` with the project
   modules it imports;
 - what any import resolves to: a file created or deleted (an import saved before its
   file, an `index.ts` or a `.d.ts` that appears, a file earlier in the resolution order)
@@ -257,7 +257,7 @@ old document. The plugins take part in each cache, nothing to configure:
 | Tool | Cache | How it stays correct |
 | --- | --- | --- |
 | Vitest (Vite plugin) | `fsModuleCache` on disk; watch mode | The key includes a digest of the compiled output, a module with errors is not cached; in watch mode a change reruns the tests of the modules whose output it changes |
-| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. Files it does not watch (a tsconfig in `node_modules` the project extends, a package the project imports that is not installed yet) are polled. The dependency optimizer only bundles `node_modules`, which nogql does not compile |
+| Vite dev server | module graph; restarts | Modules whose output a change alters are updated with it, files created and deleted included; a restart compiles again. Files it does not watch (a tsconfig in `node_modules` the project extends, a package the project imports that is not installed yet) are polled. The dependency optimizer only bundles `node_modules`, which tactiql does not compile |
 | `vite build --watch`, Rolldown, Rollup watch, esbuild `context().watch()` and `context().rebuild()` | transformed modules between builds | The compiler watches the project's files and include directories. Adding, editing or removing a reader can change the operation even when the bundle never imports that reader. |
 | Rollup `cache` option | modules of an earlier build | Project modules are compiled again in a new build; `node_modules` stays cached |
 | webpack, Rspack (`cache: { type: 'filesystem' }`, persistent cache) | modules in memory and on disk | Each file an output depends on is a loader dependency; a module with operations is not cacheable (it can take reads from a module that only starts running it), and neither is a module whose output depends on what other modules do (the keys its callers pass, a member looked up by name), which a module it was never told of can change |
@@ -279,7 +279,7 @@ after every build, and the watcher takes a file it finds in a directory then as 
 was always there: a module created just as a build ends (a branch switch, a generator
 writing several files) is watched but not reported, and no build starts for it. Save it
 again, or any edit after it, and the build that starts has it: each build compares the
-project's files with those nogql knows, and compiles again a module whose output the new
+project's files with those tactiql knows, and compiles again a module whose output the new
 one changes, also when Rollup holds that module's text unchanged. This is Rollup's own,
 for any directory a plugin asks it to watch.
 
@@ -288,28 +288,28 @@ its file watcher reported (a formatter writing after the editor; with FSEvents o
 when polling at an `interval` of 50 or less): it serves the module and its documents as
 saved the first time until that file is saved again.
 
-A change of `nogql.config.*` (or of a module it imports) while a dev server, a watcher or
-`nogql check --watch` runs loads it again, writes the generated module and compiles every
+A change of `tactiql.config.*` (or of a module it imports) while a dev server, a watcher or
+`tactiql check --watch` runs loads it again, writes the generated module and compiles every
 module again; a config that does not load (a syntax error, a `refetch` that does not fit
 the schema) is reported and the last one that loaded stays in use. A different `backend`
-takes a restart. The tools that do not follow changes at all: `nogql check`, `print`,
+takes a restart. The tools that do not follow changes at all: `tactiql check`, `print`,
 `why`, `transform` and `persist` without `--watch`, and builds without watch mode, which
 read everything when they start.
 
 An import whose case differs from the file's name (`./todorow` for `TodoRow.tsx`) is
-NOGQL1260 rather than corrected: on a case-insensitive volume it works, but the module is
+TACTIQL1260 rather than corrected: on a case-insensitive volume it works, but the module is
 then known by two names, and on a case-sensitive one it does not resolve. The checker
 keeps the name it met first, which names the module's fragments, so a dev server or
 watcher starts it again when a module that had such an import changes.
 
-`nogql transform --json` lists each module's `dependencies` (the files above) and
-`dependents` for a pipeline that keeps outputs between runs (`nogql transform --help`). A cache outside these
+`tactiql transform --json` lists each module's `dependencies` (the files above) and
+`dependents` for a pipeline that keeps outputs between runs (`tactiql transform --help`). A cache outside these
 (a task runner caching a build, a custom transform cache) must key on every source of the
 TypeScript project and the schema, not on one module.
 
 ### Monorepos
 
-Share packages as source. Each app has its own `nogql.config.ts`, the generated module lives
+Share packages as source. Each app has its own `tactiql.config.ts`, the generated module lives
 in a shared package, and the app reaches the shared libraries through workspace links whose
 `exports` point at their `src/` (or through tsconfig `paths`). A component of a shared package
 is then part of the app's TypeScript program, and the compiler follows it as it follows the
@@ -320,8 +320,8 @@ acme/
   pnpm-workspace.yaml     (or "workspaces" in package.json)
   libs/graphql/           schema.graphql, src/graphql.ts (generated)
   libs/ui/                src/index.ts, src/TodoCard.tsx
-  apps/web/               nogql.config.ts, vite.config.ts, src/
-  apps/site/              nogql.config.ts, next.config.ts, src/
+  apps/web/               tactiql.config.ts, vite.config.ts, src/
+  apps/site/              tactiql.config.ts, next.config.ts, src/
 ```
 
 ```json
@@ -333,8 +333,8 @@ acme/
 ```
 
 ```ts fragment
-// apps/web/nogql.config.ts (apps/site's adds serverComponents: true)
-import { defineConfig } from '@nogql/compiler';
+// apps/web/tactiql.config.ts (apps/site's adds serverComponents: true)
+import { defineConfig } from '@tactiql/compiler';
 
 export default defineConfig({
   schema: '../../libs/graphql/schema.graphql',
@@ -348,20 +348,20 @@ imports `startQuery` from `@acme/graphql`, and `libs/ui` imports its types from 
 with nothing added: Vite serves the libraries because the workspace root is above them, and
 Next.js compiles a linked package's source as it compiles the app's, with no
 `transpilePackages`. In Vite's dev server, a change to a file of `libs/ui` changes the
-app's query. `nogql check` and `nogql print`, run in the app's directory, include the libraries'
-modules, and so does `nogql transform`, which writes them by their path from the directory
+app's query. `tactiql check` and `tactiql print`, run in the app's directory, include the libraries'
+modules, and so does `tactiql transform`, which writes them by their path from the directory
 above the app and the libraries (`build/apps/web/src/App.tsx`, `build/libs/ui/src/TodoCard.tsx`).
 
 Every app's config writes the same module: keep `schema`, `scalars`, `runtime` and `signals`
 the same in each, or give each app a generated module of its own.
 
 One config at the root for several apps works when the apps are of one kind: several Vite
-apps, each with `nogql({ config: '../../nogql.config.ts' })`, and a root tsconfig that
+apps, each with `tactiql({ config: '../../tactiql.config.ts' })`, and a root tsconfig that
 includes every app. A Next.js app with `serverComponents: true` cannot share a config with a
 Vite app: the Vite app's entry would count as a server route.
 
 A package built to `dist/` with `.d.ts` files gives the compiler its types, not its code, so
-schema data passed to one of its components is NOGQL1007: the compiler cannot see what the
+schema data passed to one of its components is TACTIQL1007: the compiler cannot see what the
 component reads. Either consume the package as source, as above, or have its props list what
 they read, `todo: Pick<Todo, 'id' | 'text'> & { author: Pick<User, 'name'> }`: the fields
 named there are the ones selected where the data is passed.
@@ -377,7 +377,7 @@ them, once.) The compiled module holds the text urql sends, byte for byte, and t
 manifest's text and the id are of those bytes: urql prints a document again before sending
 it, with one line break between definitions and none at the end, a line break before each
 string value, and a field's arguments on lines of their own past 80 characters, so the
-compiler emits that form (`nogql print` shows the readable one). A server that checks that a
+compiler emits that form (`tactiql print` shows the readable one). A server that checks that a
 text hashes to its id (automatic persisted queries) accepts it, by GET or POST, with the
 document cache or Graphcache. (This changed every id once.)
 
@@ -386,7 +386,7 @@ While the documents are kept, urql sends the text and no id: its fetch body carr
 document. To send ids in development, use `@urql/exchange-persisted` with
 `generateHash: persistedHash` (below), which sends the id and, when the server does not
 know it, the text. With
-`persisted` set, builds and `nogql persist` write the `{ id: document }` manifest for
+`persisted` set, builds and `tactiql persist` write the `{ id: document }` manifest for
 your server. `stripDocuments` removes the query text from the compiled modules, so
 clients send ids only, for queries, mutations and subscriptions alike (urql sends a
 `documentId` and no `query`):
@@ -399,26 +399,26 @@ clients send ids only, for queries, mutations and subscriptions alike (urql send
 
 A build is a production build when Vite's `isProduction` is true (`vite build`, which
 sets `NODE_ENV=production` unless it is set to something else; SSR builds included);
-with `@nogql/unplugin` when the `production` option, webpack's or Rspack's `mode`,
+with `@tactiql/unplugin` when the `production` option, webpack's or Rspack's `mode`,
 esbuild's `define` of `process.env.NODE_ENV` or else `NODE_ENV` says so; for
-`nogql transform` when `NODE_ENV` is `production`. A stripped operation only runs where
+`tactiql transform` when `NODE_ENV` is `production`. A stripped operation only runs where
 `NODE_ENV` is `production`: urql's development build checks each operation against its
 document, so the runtime throws there, naming `NODE_ENV` and the fix. Prefer
 `'production'`.
 
 The manifest is every operation of the project, `{ id: document }` ordered by operation
-name, the same file byte for byte whichever tool writes it: `nogql persist`, and each
+name, the same file byte for byte whichever tool writes it: `tactiql persist`, and each
 build (Vite, Rollup, Rolldown, esbuild, webpack, Rspack, both `next build` bundlers) when
 it ends without errors, operations of modules it does not bundle included (but for a
-module with an error, which `nogql persist` refuses). It goes to
+module with an error, which `tactiql persist` refuses). It goes to
 `persisted.manifest`. When that path is inside the build's output
 directory or inside Vite's `public/`, Vite, Rollup and Rolldown emit it into the output as
 an asset instead (at the same path relative to it, in SSR builds too); esbuild and webpack
 write it to the path. A dev server never writes it: Vite's writes no manifest (it keeps
 the documents), and `next dev` writes its own, which follows the code as you edit it, to
-`<distDir>/nogql/persisted-operations.json`; `next build` writes that file too. So a
+`<distDir>/tactiql/persisted-operations.json`; `next build` writes that file too. So a
 server reads the manifest of the build that is running from
-`process.env.NOGQL_MANIFEST`, which `withNogql` sets to that path (relative to the
+`process.env.TACTIQL_MANIFEST`, which `withTactiql` sets to that path (relative to the
 project directory, where `next dev` and `next start` run):
 
 ```ts fragment
@@ -428,7 +428,7 @@ import { readFileSync } from 'node:fs';
 export async function POST(request: Request) {
   const { documentId, query, variables } = await request.json();
   // Read per request: `next dev` rewrites it as you edit.
-  const manifest: Record<string, string> = JSON.parse(readFileSync(process.env.NOGQL_MANIFEST!, 'utf8'));
+  const manifest: Record<string, string> = JSON.parse(readFileSync(process.env.TACTIQL_MANIFEST!, 'utf8'));
   const document = query ?? manifest[documentId];
   if (!document) return Response.json({ errors: [{ message: 'PersistedQueryNotFound' }] });
   return Response.json(await execute(document, variables)); // your GraphQL server
@@ -457,7 +457,7 @@ import { PersistedPlugin } from '@grafserv/persisted';
 const preset: GraphileConfig.Preset = {
   plugins: [PersistedPlugin],
   grafserv: {
-    // `persisted.manifest` of nogql.config.ts, written by the client's build
+    // `persisted.manifest` of tactiql.config.ts, written by the client's build
     persistedOperations: JSON.parse(readFileSync('persisted-operations.json', 'utf8')),
     // Stripped documents send `documentId`; `@urql/exchange-persisted` sends the hash extension.
     hashFromPayload: (request) => request.documentId ?? request.extensions?.persistedQuery?.sha256Hash,

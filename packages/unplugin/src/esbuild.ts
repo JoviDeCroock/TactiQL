@@ -1,4 +1,4 @@
-import { nogql } from './index.ts';
+import { tactiql } from './index.ts';
 
-/** The nogql compiler as an esbuild plugin: `plugins: [nogql()]`. */
-export default nogql.esbuild;
+/** The tactiql compiler as an esbuild plugin: `plugins: [tactiql()]`. */
+export default tactiql.esbuild;

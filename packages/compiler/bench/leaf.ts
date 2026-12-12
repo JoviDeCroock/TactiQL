@@ -72,7 +72,7 @@ function recompile(compiler: Compiler, file: string, run: number): Row {
 for (const sites of values.sites.split(',').map(Number)) {
   let best: (typeof rows)[number] | undefined;
   for (let run = 0; run < runs; run++) {
-    const root = mkdtempSync(join(tmpdir(), 'nogql-leaf-'));
+    const root = mkdtempSync(join(tmpdir(), 'tactiql-leaf-'));
     try {
       writeScaledApp(root, features, { leafSites: sites });
       const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));

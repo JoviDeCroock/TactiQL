@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { registry, TOPIC_NAMES, TOPICS, type CodeInfo, type Topic } from '@nogql/compiler';
+import { registry, TOPIC_NAMES, TOPICS, type CodeInfo, type Topic } from '@tactiql/compiler';
 
 const TEMPLATE = new URL('../agents.md', import.meta.url);
 /** One file per topic, next to agents.md. */
@@ -9,23 +9,23 @@ const TOPIC_DIR = new URL('../topics/', import.meta.url);
 /** The version of the CLI: the guide it prints is this version's. */
 export const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
-export const END = '<!-- nogql:end -->';
+export const END = '<!-- tactiql:end -->';
 /** The start marker as written, with the version of the guide between the markers. */
-const startMarker = (version: string) => `<!-- nogql:start ${version} -->`;
+const startMarker = (version: string) => `<!-- tactiql:start ${version} -->`;
 /** A start marker of any version (none: written before markers carried one). */
-const START_PATTERN = /<!-- nogql:start(?: (\S+))? -->/;
+const START_PATTERN = /<!-- tactiql:start(?: (\S+))? -->/;
 
 /** A table cell: one line, no pipes. */
 const cell = (text: string) => text.replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim();
 
-/** One row per code: what it means and the rule whatever the cause; `nogql explain <code>` has a recipe per cause. */
+/** One row per code: what it means and the rule whatever the cause; `tactiql explain <code>` has a recipe per cause. */
 function row(code: string, info: CodeInfo): string {
   return `| ${code} | ${cell(info.title)} | ${cell(info.rule)} |`;
 }
 
 /** One line per topic: the task, what goes wrong without it, and the command that prints it. */
 export function topicList(): string {
-  return TOPIC_NAMES.map((topic) => `- ${TOPICS[topic].task} → \`nogql agents ${topic}\``).join('\n') + '\n';
+  return TOPIC_NAMES.map((topic) => `- ${TOPICS[topic].task} → \`tactiql agents ${topic}\``).join('\n') + '\n';
 }
 
 /** One topic's text. */
@@ -44,8 +44,8 @@ export function agentGuide(): string {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([code, info]) => row(code, info));
   return template
-    .replace('<!-- nogql:topics -->\n', topicList())
-    .replace('<!-- nogql:recipes -->', ['| Code | Meaning | Rule |', '| --- | --- | --- |', ...rows].join('\n'));
+    .replace('<!-- tactiql:topics -->\n', topicList())
+    .replace('<!-- tactiql:recipes -->', ['| Code | Meaning | Rule |', '| --- | --- | --- |', ...rows].join('\n'));
 }
 
 /** The guide and every topic, each once. */
@@ -75,9 +75,9 @@ export function writeAgentsFile(file: string): 'created' | 'updated' | 'appended
 const GUIDE_FILES = ['AGENTS.md', 'CLAUDE.md'];
 
 /**
- * The first AGENTS.md (or CLAUDE.md) from `from` up to the repository's root whose nogql
+ * The first AGENTS.md (or CLAUDE.md) from `from` up to the repository's root whose tactiql
  * section another version wrote (or one before sections carried their version), with that
- * version: what `nogql check` notes.
+ * version: what `tactiql check` notes.
  */
 export function staleGuide(from: string): { file: string; version: string | undefined } | undefined {
   for (let directory = from; ; directory = dirname(directory)) {

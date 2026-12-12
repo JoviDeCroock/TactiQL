@@ -1,5 +1,5 @@
 /**
- * The manifest a Vite build writes is the one `nogql persist` writes, byte for byte; and a
+ * The manifest a Vite build writes is the one `tactiql persist` writes, byte for byte; and a
  * dev server that compiles edited sources leaves it as the build wrote it.
  */
 import { spawnSync } from 'node:child_process';
@@ -9,16 +9,16 @@ import { fileURLToPath } from 'node:url';
 import { build, createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogql from '../src/index.ts';
+import tactiql from '../src/index.ts';
 import { AVATAR, makeProject, scratch, write } from './served.ts';
 import { viteWatch, watched } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const cli = join(here, '..', '..', 'cli', 'bin', 'nogql.js');
+const cli = join(here, '..', '..', 'cli', 'bin', 'tactiql.js');
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe('the persisted manifest of a Vite build', () => {
-  it('is what nogql persist writes, and a dev server never writes it', { timeout: compileLimit(2) }, async () => {
+  it('is what tactiql persist writes, and a dev server never writes it', { timeout: compileLimit(2) }, async () => {
     const root = makeProject('vite-manifest', 'typescript');
     const out = join(root, 'persist', 'operations.json');
     const persist = spawnSync(process.execPath, [cli, 'persist', out], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
@@ -28,8 +28,8 @@ describe('the persisted manifest of a Vite build', () => {
       root,
       configFile: false,
       logLevel: 'silent',
-      plugins: [nogql()],
-      build: { outDir: join(root, 'dist'), write: true, rollupOptions: { input: join(root, 'src', 'main.tsx'), external: [/^react/, /^@nogql\/runtime/, /^@urql/, /^graphql/] } },
+      plugins: [tactiql()],
+      build: { outDir: join(root, 'dist'), write: true, rollupOptions: { input: join(root, 'src', 'main.tsx'), external: [/^react/, /^@tactiql\/runtime/, /^@urql/, /^graphql/] } },
     });
     const manifest = join(root, 'persisted-operations.json');
     const built = readFileSync(manifest, 'utf8');
@@ -41,7 +41,7 @@ describe('the persisted manifest of a Vite build', () => {
       configFile: false,
       logLevel: 'silent',
       appType: 'custom',
-      plugins: [nogql()],
+      plugins: [tactiql()],
       server: { middlewareMode: true, ws: false, watch: viteWatch },
       optimizeDeps: { noDiscovery: true, include: [] },
     });
