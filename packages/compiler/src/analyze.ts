@@ -24223,6 +24223,11 @@ export class ModuleAnalysis {
       const declaration = this.declarationOf(tag);
       // A parameter too (`list.map((Read) => <Read todo={todo} />)`): any component its callers pass, not the one its type names.
       if (!declaration || (declaration.kind !== k.VariableDeclaration && declaration.kind !== k.BindingElement && declaration.kind !== k.Parameter)) return undefined;
+      // A `const` declared without a value (`declare const Bar: <T>(props: BarProps<T>) => JSX.Element`, as recharts 3 declares
+      // its components): only a declaration can be one, so it is the one component its type names, as a declared function is.
+      // (Typed any or unknown it may still be any component.)
+      if (declaration.kind === k.VariableDeclaration && !(declaration as Ast.VariableDeclaration).initializer &&
+        this.isConstName((declaration as Ast.VariableDeclaration).name) && this.facts.callSignaturesOf(this.typeAt(tag)).length > 0) return undefined;
     } else if (tag.kind !== k.PropertyAccessExpression) return undefined;
     if (this.facts.propertySymbol(this.withoutNullish(this.typeAt(tag)), 'Provider')) return undefined;
     if (!this.carriedAt(node).length && !node.attributes.properties.some((attribute) => {
@@ -27478,6 +27483,23 @@ export class ModuleAnalysis {
         namingArgument = initializer;
         if (name !== undefined && initializer) walk(initializer, position(0, name), false, false, [], 0);
       }
+      // Children that read the data by keys of their own (`<BarChart data={todos}><Bar dataKey="done" /></BarChart>`: recharts
+      // types each child with a type parameter of its own, which nothing ties to the chart's): see `childKeys`.
+      const children = this.childKeys(node as Ast.JsxOpeningLikeElement);
+      if (children.length) {
+        const keys = children.flatMap((child) => child.key !== undefined && typenames.some((typename) => this.schema.field(typename, child.key!.split('.')[0]!)) ? [child.key] : []);
+        const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : this.fieldsToShow(typenames);
+        const text = this.shortText(input.expression);
+        const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+        const tag = this.shortText((node as Ast.JsxOpeningLikeElement).tagName);
+        this.report('error', codes.libraryAny, input.expression,
+          `"${text}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, and its children read it by keys their own types ` +
+            `do not tie to it (${children.map((child) => child.text).join(', ')}), so the compiler cannot see which fields of the data they are: only the ` +
+            'fields the code names are fetched, and a field they read would be missing at run time. Hand it plain rows of the fields they read: ' +
+            `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+          { recipe: 'rows-for-the-children' });
+        return true;
+      }
     }
     const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
     for (const { value, where } of unknown) {
@@ -27492,6 +27514,61 @@ export class ModuleAnalysis {
     }
     for (const [name, at] of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at);
     return true;
+  }
+
+  /**
+   * The keys the children of a library element name by types of their own (`<XAxis dataKey="text" />` in a `<BarChart>`,
+   * `dataKey?: DataKey<DataPointType>` with `XAxis`'s own `DataPointType`): a string at a key position of the child's own
+   * type parameters, or a function taking one of them. What the element holds, they read, and nothing in the types says
+   * which of its fields. Children given data of their own tie their keys to it, and are left to their own walk.
+   */
+  private childKeys(element: Ast.JsxOpeningLikeElement): { text: string; key?: string }[] {
+    const k = this.kind;
+    if (element.kind !== k.JsxOpeningElement) return [];
+    const out: { text: string; key?: string }[] = [];
+    const visit = (node: Ast.Node, depth: number): void => {
+      if (depth > 12) return;
+      if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) {
+        const child = node as Ast.JsxOpeningLikeElement;
+        const signature = this.signatureOf(child);
+        const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+        const resolved = declaration && !(declaration.resolve() as { body?: Ast.Node } | undefined)?.body ? declaration.resolve() : undefined;
+        const declared = resolved && this.facts.declaredSignature(resolved);
+        const own = new Set<number>(declared?.typeParameters ?? []);
+        const props = declared && own.size ? this.facts.parameterType(declared, 0) : undefined;
+        // (Given data of its own at a position of its type parameter, `<Bar data={rows} dataKey="x" />`: its keys are that data's.)
+        const ownData = !!props && child.attributes.properties.some((attribute) => {
+          const name = attribute.kind === k.JsxAttribute ? this.nameOfProperty((attribute as Ast.JsxAttribute).name) : undefined;
+          const initializer = attribute.kind === k.JsxAttribute ? (attribute as Ast.JsxAttribute).initializer : undefined;
+          const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
+          if (name === undefined || !value) return false;
+          const literal = this.skipOuter(value);
+          if (literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral || this.isFunctionLiteral(literal)) return false;
+          return this.genericMember([props], name).some((type) => [...own].some((parameter) => this.typeMentions(type, parameter, 0)));
+        });
+        if (props && !ownData) {
+          for (const attribute of child.attributes.properties) {
+            if (attribute.kind !== k.JsxAttribute) continue;
+            const name = this.nameOfProperty((attribute as Ast.JsxAttribute).name);
+            const initializer = (attribute as Ast.JsxAttribute).initializer;
+            const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
+            if (name === undefined || !value) continue;
+            const at = this.genericMember([props], name);
+            const literal = this.skipOuter(value);
+            const quoted = literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral;
+            const text = `<${this.shortText(child.tagName)} ${name}=${quoted ? this.shortText(value) : `{${this.shortText(value)}}`}>`;
+            if ((literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral) && at.some((type) => this.keyPosition(type, own, 0))) {
+              out.push({ text, key: (literal as Ast.StringLiteral).text });
+            } else if (this.isFunctionLiteral(literal) && at.some((type) => [...own].some((parameter) => this.typeMentions(type, parameter, 0)))) {
+              out.push({ text });
+            }
+          }
+        }
+      }
+      node.forEachChild((each) => visit(each, depth + 1));
+    };
+    for (const child of (element.parent as Ast.JsxElement).children) visit(child, 0);
+    return out;
   }
 
   /**

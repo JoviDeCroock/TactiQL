@@ -3969,6 +3969,17 @@ const entries = {
         setup: 'declare function track(event: unknown): number;\nexport function handler() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
+      {
+        id: 'rows-for-the-children',
+        when: "A chart's children read its data by keys their own types do not tie to it (recharts' <Bar dataKey>)",
+        title: 'Hand the chart plain rows of the fields its children read',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Chart data={todos}><Series dataKey=\"text\" /></Chart>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Chart data={todos.map((todo) => ({ text: todo.text }))}><Series dataKey=\"text\" /></Chart>;",
+        setup: 'type Key<T> = keyof T | ((row: T) => unknown);\n' +
+          'declare const Chart: <T = any>(props: { data?: readonly T[]; children?: unknown }) => JSX.Element;\n' +
+          'declare const Series: <T = any>(props: { dataKey?: Key<T> }) => JSX.Element;\nexport function Page() {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
     ],
   },
   TACTIQL1370: {

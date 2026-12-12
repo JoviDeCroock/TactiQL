@@ -3173,6 +3173,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(fpMessages[1]).toContain("fp.sortBy('text', startQuery().todos({ limit: 2 })), or use lodash's own form, sortBy(startQuery().todos({ limit: 2 }), 'text')");
     expect(fpMessages[2]).toContain('"byDone" reads on "startQuery().todos({ limit: 2 })": it is a function made in "./lodashFpSorter"');
     expect(fpMessages[3]).toContain("fp.sortBy('done', startQuery().todos({ limit: 2 }))");
+    // recharts 3 (a copy of its declarations, held to the package by rechartsTypes.test.ts): an element's keys typed by
+    // its own `DataPointType` name fields of the data handed to it; children's keys are typed apart from the chart's
+    // data, so TACTIQL1352 names each (was TACTIQL1055, "Cannot see which components <BarChart> may render", naming none).
+    expect(errors('rechartsCharts.tsx')).toEqual([]);
+    expect(fields('rechartsCharts.tsx', 'rechartsCharts')).toEqual({ PieOfTodos: ['done', 'text'], BarOfTodos: ['tags'], Rows: ['done', 'text'] });
+    expect(errors('rechartsChartsErrors.tsx')).toEqual(['18:37 TACTIQL1001', '8:21 TACTIQL1352', '17:21 TACTIQL1352', '25:21 TACTIQL1352']);
+    const chartMessages = compile('rechartsChartsErrors.tsx').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1352').map((diagnostic) => diagnostic.message);
+    expect(chartMessages[0]).toContain('its children read it by keys their own types do not tie to it (<XAxis dataKey="text">, <Bar dataKey="done">)');
+    expect(chartMessages[0]).toContain('startQuery().todos({ limit: 5 }).map((todo) => ({ text: todo.text, done: todo.done }))');
+    expect(chartMessages[1]).toContain('(<Bar dataKey={(todo: Todo) => todo.tags.length}>)');
   });
 
   it('compiles a variable assigned a call of itself, and selects what the functions it may be read (AV, Dec 12)', () => {
