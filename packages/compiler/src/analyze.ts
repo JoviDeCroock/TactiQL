@@ -27358,6 +27358,13 @@ export class ModuleAnalysis {
           `only what other code happens to read. Name the fields: ${lists ? `read them by name (${fix})` : `${reader.replace(/\(\)$/, '')}(${before}${fix})`}.`,
         { recipe: lists ? 'read-fields-by-name' : 'name-the-fields' });
     };
+    // The arguments' types and their symbols in two round trips to the checker, not one per argument (`libraryCopy` asks
+    // whether each call is handed a schema object).
+    const handedValues = calls.flatMap((node) => node.kind === k.CallExpression
+      ? (node as Ast.CallExpression).arguments.filter((argument) => argument.kind !== k.SpreadElement && !this.isFunctionLiteral(this.skipOuter(argument)))
+      : []);
+    this.prefetchTypes(handedValues);
+    this.facts.prefetchInputs(handedValues.flatMap((argument) => this.unionMembers([this.typeAt(argument)])));
     for (const node of calls) {
       if (node.kind !== k.CallExpression) continue;
       const call = node as Ast.CallExpression;
@@ -27519,7 +27526,9 @@ export class ModuleAnalysis {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
     // (Asked of the arguments first: most calls are handed no schema object.)
-    const data = call.arguments.map((argument) => argument.kind === k.SpreadElement ? [] : this.facts.direct(this.withoutNullish(this.typeAt(argument))));
+    // (A function written in place is no schema object.)
+    const data = call.arguments.map((argument) => argument.kind === k.SpreadElement || this.isFunctionLiteral(this.skipOuter(argument)) ? []
+      : this.facts.direct(this.withoutNullish(this.typeAt(argument))));
     if (!data.some((typenames) => typenames.length) || !this.isExternalCall(call)) return undefined;
     const signature = this.signatureOf(call);
     if (this.checker.isUnknownSignature(signature)) return undefined;
