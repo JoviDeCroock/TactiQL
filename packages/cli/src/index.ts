@@ -55,10 +55,14 @@ import {
   noteProjectScope,
   operationsIncluding,
   operationsNamed,
+  modulesNamingOperations,
+  doingOf,
+  during,
   questionScope,
   resetQuestionScope,
   type Diagnostic,
   type LinkedOperation,
+  type UnsentOperation,
   type ScreenFixture,
   type ResolvedConfig,
   type WhyResult,
@@ -392,6 +396,32 @@ class Context {
     return errors === 0;
   }
 
+  variables(variables: LinkedOperation['variables']) {
+    return variables.map((variable) => ({
+      name: variable.name,
+      type: variable.type,
+      expression: variable.expr,
+      ...(variable.default !== undefined ? { default: variable.default } : {}),
+      // A value the operation computes for itself where the query starts, read in a fragment.
+      ...(variable.ambient ? { ambient: { readIn: this.display(variable.ambient.file), contexts: variable.ambient.contexts } } : {}),
+    }));
+  }
+
+  /** A feed read again by each parent's path: never sent itself, so no id or document; the pages operation of each route is. */
+  unsent(operation: UnsentOperation, compiler: Compiler) {
+    const { feed } = operation;
+    return {
+      name: operation.name,
+      kind: operation.kind,
+      file: this.display(operation.file),
+      sent: false,
+      variables: this.variables(operation.variables),
+      firstPageWith: feed.parent,
+      refetch: { type: feed.type, via: feed.via, ...(feed.path ? { path: feed.path } : {}) },
+      routes: routesOf(compiler, operation),
+    };
+  }
+
   operation(operation: LinkedOperation, compiler: Compiler) {
     return {
       name: operation.name,
@@ -404,16 +434,9 @@ class Context {
       ...(operation.leftOut?.length ? { leftOut: operation.leftOut.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file) })) } : {}),
       document: operation.document,
       ...(operation.persistedDocument !== operation.sent ? { persistedDocument: operation.persistedDocument } : {}),
-      variables: operation.variables.map((variable) => ({
-        name: variable.name,
-        type: variable.type,
-        expression: variable.expr,
-        ...(variable.default !== undefined ? { default: variable.default } : {}),
-        // A value the operation computes for itself where the query starts, read in a fragment.
-        ...(variable.ambient ? { ambient: { readIn: this.display(variable.ambient.file), contexts: variable.ambient.contexts } } : {}),
-      })),
+      variables: this.variables(operation.variables),
       // Where the data of each root field is: aliased when it has arguments.
-      rootFields: (operation.derived ? [] : rootFieldsOf(operation.document)).map((field) => ({ responseKey: field.key, field: field.field })),
+      rootFields: rootFieldsOf(operation.document).map((field) => ({ responseKey: field.key, field: field.field })),
       // The object types its response can contain: what mutations returning them refetch.
       typenames: operation.typenames,
       // A query whose every root field is conditional sends nothing when this holds.
@@ -422,8 +445,6 @@ class Context {
       ...(operation.direction ? { direction: operation.direction } : {}),
       // The pages operation of a list whose first page is selected in `parent` (a query or fragment).
       ...(operation.feed ? { firstPageWith: operation.feed.parent, refetch: { type: operation.feed.type, via: operation.feed.via, ...(operation.feed.path ? { path: operation.feed.path } : {}) } } : {}),
-      // A feed read again by each parent's path: never sent itself; the pages operation of each route is.
-      ...(operation.derived ? { sent: false, routes: routesOf(compiler, operation) } : {}),
       fragments: operation.fragments.map((fragment) => ({
         name: fragment.name,
         file: this.display(fragment.file),
@@ -504,27 +525,46 @@ export async function main(argv: string[]): Promise<void> {
     process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], failOn: values['fail-on'], dryRun: values['dry-run'] });
   } catch (error) {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
-    const message = (error as Error).message;
+    // What the compiler says to the user starts with `nogql:` (a config it cannot use); anything else is a bug in nogql.
+    const internal = !usage && !String((error as Error)?.message).startsWith('nogql:');
+    const said = internal ? internalMessage(context?.command ?? argv.find((arg) => !arg.startsWith('-')), error, context) : (error as Error).message;
     if (context?.json || argv.includes('--json')) {
       // The envelope of every other answer, so tools read one shape; `error` repeats the message.
-      const kind = error instanceof UsageError ? error.kind : usage ? 'usage' : 'internal';
+      const kind = error instanceof UsageError ? error.kind : usage ? 'usage' : internal ? 'internal' : 'config';
+      const file = error instanceof UsageError ? error.file : doingOf(error)?.file;
       const diagnostic = {
         code: kind,
         severity: 'error',
         title: kind === 'config' ? 'Config problem' : kind === 'usage' ? 'Usage problem' : 'nogql failed',
-        message,
+        message: said,
         help: kind === 'internal' ? 'This is a bug in nogql: report it with the command and the message.' : 'Run "nogql <command> --help" for the options.',
-        file: error instanceof UsageError && error.file ? context?.display(error.file) ?? error.file : null,
+        file: file ? context?.display(file) ?? file : null,
         range: null,
         related: [],
       };
       const durationMs = Math.round(performance.now() - (context?.started ?? started));
-      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: message, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
+      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
     }
-    console.error(usage ? message : (error as Error).stack ?? message);
+    // Where it was thrown only when asked: what it was doing is what a report needs.
+    console.error(process.env.NOGQL_DEBUG && process.env.NOGQL_DEBUG !== '0' ? `${said}\n${(error as Error)?.stack ?? ''}` : said);
     // Config problems surface as errors from loading the config or the project.
     process.exitCode = 2;
   }
+}
+
+/**
+ * A throw in nogql itself, as the command boundary says it: the command, what the compiler was
+ * doing (`during`: the operation and module), the message, and that it is a bug to report.
+ */
+function internalMessage(command: string | undefined, error: unknown, context: Context | undefined): string {
+  const doing = doingOf(error);
+  const file = doing?.file ? context?.display(doing.file) ?? doing.file : undefined;
+  const what = doing?.task || doing?.operation
+    ? ` while ${[doing.task, doing.operation].filter(Boolean).join(' ')}${file ? ` in ${file}` : ''}`
+    : file ? ` in ${file}` : '';
+  const message = error instanceof Error ? error.message : String(error);
+  return `nogql${command ? ` ${command}` : ''} stopped on an error in nogql itself${what}: ${message}\n` +
+    'This is a bug in nogql: report it with this message and the command. NOGQL_DEBUG=1 prints where it was thrown.';
 }
 
 const CONFIG_FILES = ['nogql.config.ts', 'nogql.config.mts', 'nogql.config.mjs', 'nogql.config.js', 'nogql.config.json'];
@@ -1105,7 +1145,7 @@ function constFixture(code: string): string {
 }
 
 /** The pages operations of a derived feed's routes (see `LinkedOperation.routes`), by name. */
-function routesOf(compiler: Compiler, feed: LinkedOperation): string[] {
+function routesOf(compiler: Compiler, feed: Pick<UnsentOperation, 'name' | 'file' | 'feed'>): string[] {
   const names = feedOperations(compiler, feed).flatMap((operation) =>
     (operation.routes ?? []).filter((route) => route.feed === feed.name).map((route) => route.pages.name));
   return [...new Set(names)].sort();
@@ -1133,7 +1173,7 @@ function feedLine(feed: NonNullable<LinkedOperation['feed']>, operations: () => 
  * operations that may include the fragments of the module the feed is read in (where the
  * parent is), in project order.
  */
-function feedOperations(compiler: Compiler, operation: LinkedOperation): readonly LinkedOperation[] {
+function feedOperations(compiler: Compiler, operation: { file: string; feed?: LinkedOperation['feed'] }): readonly LinkedOperation[] {
   const parent = operation.feed!.parent;
   const named = operationsNamed(compiler, [parent], true) ?? [];
   const fragments = [...(compiler.analyze(operation.file)?.fragments.values() ?? [])];
@@ -1147,13 +1187,16 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // Operations asked for by name are found in the modules whose text can make the name (see
   // scope.ts); only when none can is the whole project analysed for them.
   const named = names.length ? operationsNamed(compiler, names) : undefined;
-  if (names.length && !named) {
+  // A feed read again by each parent's path, asked for by name: never sent, so not among `named` (see `unsent`).
+  const unsentFiles = names.length ? modulesNamingOperations(compiler, names).filter((file) =>
+    compiler.analyze(file)?.operations.some((operation) => operation.derived && names.some((name) => operation.name.includes(name)))) : [];
+  if (names.length && !named && !unsentFiles.length) {
     const looked = `No module's text makes an operation name containing ${names.map((name) => `"${name}"`).join(', ')}: analysed the whole project to find one.`;
     noteProjectScope(compiler, looked);
     if (!context.json) context.log(looked);
   }
   // Only modules were asked for, or operations found by name: their analysis and what they spread is enough.
-  const result = compiler.check(!args.length || (names.length && !named) ? undefined : [...paths, ...new Set((named ?? []).map((operation) => operation.file))]);
+  const result = compiler.check(!args.length || (names.length && !named && !unsentFiles.length) ? undefined : [...paths, ...new Set([...(named ?? []).map((operation) => operation.file), ...unsentFiles])]);
   const ok = context.report(result.diagnostics);
   const canonical = new Set(paths.map((path) => compiler.analyze(path)!.file));
   const matching = result.operations.filter(
@@ -1162,6 +1205,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   );
   // In the order the whole project lists them, as when names were looked for in all of it.
   const selected = names.length ? inProjectOrder(compiler, matching) : matching;
+  const unsent = result.unsent.filter((operation) => !args.length || canonical.has(operation.file) || names.some((name) => operation.name.includes(name)));
   // What a module fetches without starting a query is its fragments.
   // Not those no operation can include: a callback's whose reads the compiler follows where
   // it is passed (`pages.flatMap((page) => page.list)`) are in the selection it is called with.
@@ -1249,7 +1293,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       ok: answered,
       ...(withFields ? { errors: errors.length } : {}),
       diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
-      operations: selected.map((operation) => {
+      operations: [...selected.map((operation) => during({ task: 'printing', operation: operation.name, file: operation.file }, () => {
         const after = afterOf(operation);
         return {
           ...context.operation(operation, compiler),
@@ -1275,7 +1319,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
               : { label: way.label, whole: way.whole })),
           } : {}),
         };
-      }),
+      })), ...unsent.map((operation) => context.unsent(operation, compiler))],
       fragments,
       // 'project' when a question needed the whole project analysed (see scope.ts).
       scope: questionScope(compiler),
@@ -1283,30 +1327,14 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     return answered ? 0 : 1;
   }
 
-  for (const operation of selected) {
-    const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`];
-    for (const variable of operation.variables) {
-      // An ambient value: computed where the query starts, read where the fragment is.
-      // Printed as the query computes it, by the names its modules export; the reader's own text, when it differs, too.
-      const computed = variable.ambient ? ambientText(variable.ambient) : variable.expr;
-      const as = computed !== variable.expr ? ` as \`${variable.expr}\`` : '';
-      const ambient = variable.ambient ? ` (ambient, read${as} in ${context.display(variable.ambient.file)})` : '';
-      lines.push(`# $${variable.name}: ${variable.type} = ${computed}${ambient}`);
-    }
+  for (const operation of selected) during({ task: 'printing', operation: operation.name, file: operation.file }, () => {
+    const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`, ...variableLines(context, operation.variables)];
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
     if (operation.direction === 'previous') {
       lines.push('# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded');
     }
     if (operation.feed) lines.push(`# ${feedLine(operation.feed, () => feedOperations(compiler, operation))}`);
-    if (operation.derived) {
-      // Never sent: each query that selects page one has a pages operation of its own.
-      const routes = routesOf(compiler, operation);
-      lines[1] = '# never sent';
-      lines.push(routes.length ? `# its pages operations: ${routes.join(', ')}` : '# no query selects its page one');
-      console.log(`${lines.join('\n')}\n`);
-      continue;
-    }
     for (const fragment of operation.fragments) {
       const owner = ownerOf(compiler, fragment);
       const via = owner.readsFrom
@@ -1356,6 +1384,14 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
     }
+  });
+  for (const operation of unsent) {
+    // Never sent: each query that selects page one has a pages operation of its own.
+    const routes = routesOf(compiler, operation);
+    const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, '# never sent', ...variableLines(context, operation.variables)];
+    lines.push(`# ${feedLine(operation.feed, () => feedOperations(compiler, operation))}`);
+    lines.push(routes.length ? `# its pages operations: ${routes.join(', ')}` : '# no query selects its page one');
+    console.log(`${lines.join('\n')}\n`);
   }
   for (const fragment of fragments) {
     const into = fragment.into ? `: its fields are in ${fragment.into.join(', ')}` : '';
@@ -1377,9 +1413,21 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       console.log(`# ${fragment.name} in ${fragment.file}, as ${operations.join(', ')} send${operations.length > 1 ? '' : 's'} it\n${document}\n`);
     }
   }
-  if (!selected.length && !fragments.length) context.log('No operations or fragments match.');
+  if (!selected.length && !unsent.length && !fragments.length) context.log('No operations or fragments match.');
   if (withFields && answered && errors.length) context.log(`${errors.length} error(s) in modules these operations are not built from: nogql check`);
   return answered ? 0 : 1;
+}
+
+/** An operation's variables, as `print` comments them. */
+function variableLines(context: Context, variables: LinkedOperation['variables']): string[] {
+  return variables.map((variable) => {
+    // An ambient value: computed where the query starts, read where the fragment is.
+    // Printed as the query computes it, by the names its modules export; the reader's own text, when it differs, too.
+    const computed = variable.ambient ? ambientText(variable.ambient) : variable.expr;
+    const as = computed !== variable.expr ? ` as \`${variable.expr}\`` : '';
+    const ambient = variable.ambient ? ` (ambient, read${as} in ${context.display(variable.ambient.file)})` : '';
+    return `# $${variable.name}: ${variable.type} = ${computed}${ambient}`;
+  });
 }
 
 /**

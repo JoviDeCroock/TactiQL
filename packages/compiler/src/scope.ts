@@ -347,7 +347,9 @@ export function operationsNamed(compiler: Compiler, names: readonly string[], ex
     seen.add(analysis);
     for (const operation of analysis.operations) if (matches(operation)) found.push(compiler.link(operation));
   }
-  return found.length ? inProjectOrder(compiler, found) : undefined;
+  // A feed read again by each parent's path is never sent (`CheckResult.unsent`).
+  const sent = found.filter((operation) => !operation.derived);
+  return sent.length ? inProjectOrder(compiler, sent) : undefined;
 }
 
 /**
@@ -414,7 +416,7 @@ export function operationsIncluding(compiler: Compiler, fragments: readonly { na
   if (known) return known;
   const walked = walk(compiler, fragments);
   const operations = walked
-    ? inProjectOrder(compiler, walked.map((operation) => compiler.link(operation)))
+    ? inProjectOrder(compiler, walked.map((operation) => compiler.link(operation)).filter((operation) => !operation.derived))
     : compiler.check().operations;
   state.including.set(key, operations);
   return operations;

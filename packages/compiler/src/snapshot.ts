@@ -53,6 +53,7 @@ import { keyedSitesIn, type KeyedSite } from './why.ts';
 import { retryLine } from './later.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
+import { during } from './doing.ts';
 
 /** The label of a snapshot's `# <Later> X: a retry asks ...` line. */
 const retryLabel = (line: string) => /^<Later> (\S+):/.exec(line)?.[1] ?? line;
@@ -212,7 +213,8 @@ export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[
   const operations = appOperations(linked);
   const reads = readIndex(compiler, compiler.sourceFiles());
   const places = placesOf(compiler);
-  return assemble(compiler, operations.map((operation) => partOf(compiler, operation, reads, places)));
+  return assemble(compiler, operations.map((operation) =>
+    during({ task: 'writing the snapshot of', operation: operation.name, file: operation.file }, () => partOf(compiler, operation, reads, places))));
 }
 
 /** The operations a snapshot lists: none only tests start, each name and document once, in order. */

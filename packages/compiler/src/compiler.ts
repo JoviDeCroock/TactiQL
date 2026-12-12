@@ -31,6 +31,7 @@ import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
+import { during } from './doing.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
 import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type EmptyPart, type OperationPart, type PartRetryWay } from './later.ts';
@@ -202,7 +203,27 @@ export interface LinkedRoute {
   bind: Readonly<Record<string, string>>;
 }
 
-/** The operations of a list that are sent: a derived feed's stub is not, its routes' pages are. */
+/**
+ * A nested feed's pages operation whose entity has no key lookup (`LinkedOperation.derived`):
+ * it is never sent and has no document. Each query that selects its page one sends later pages
+ * with a pages operation of its own, by the path it took to the entity (`sentBy`).
+ */
+export interface UnsentOperation {
+  name: string;
+  kind: 'query';
+  file: string;
+  variables: LinkedOperation['variables'];
+  feed: NonNullable<LinkedOperation['feed']>;
+  /** The pages operations that send its pages, among the operations checked, by name. */
+  sentBy: string[];
+}
+
+/**
+ * The operations of a list that are sent, each with its document: a derived feed's stub is not,
+ * its routes' pages are. Every list of linked operations the compiler hands out goes through it
+ * (`check`, `transform`, `operationsOf`; `operationsNamed` and `operationsIncluding` in scope.ts),
+ * so what parses `document` never meets the stub; `CheckResult.unsent` says where they went.
+ */
 export function sentOperations(operations: readonly LinkedOperation[]): LinkedOperation[] {
   const out = new Set<LinkedOperation>();
   for (const operation of operations) {
@@ -364,6 +385,8 @@ export interface CheckResult {
   fed: LinkedOperation[];
   /** Persisted operation manifest: document text by id, in the order every tool writes it (see `manifestText`). */
   manifest: Record<string, string>;
+  /** The pages operations of nested feeds read again by each parent's path, which are never sent: not in `operations`. */
+  unsent: UnsentOperation[];
 }
 
 export interface UpdateOptions {
@@ -706,7 +729,8 @@ export class Compiler implements AnalysisHost {
    */
   keylessNote(operations: readonly Pick<LinkedOperation, 'document'>[]): string | undefined {
     if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
-    return keylessNote(keylessSelected(this.schema, operations.map((operation) => operation.document), (type) => this.keyFieldsOf(type), this.config.keys));
+    return during({ task: 'writing the note on keyless types' }, () =>
+      keylessNote(keylessSelected(this.schema, operations.map((operation) => operation.document), (type) => this.keyFieldsOf(type), this.config.keys)));
   }
 
   /** NOGQL1250, when graphql.cache.ts is generated for a Graphcache that ignores its possibleTypes. */
@@ -3816,7 +3840,7 @@ export class Compiler implements AnalysisHost {
     const analysis = this.analyze(file);
     if (!analysis || analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return [];
     const operations = analysis.operations.map((operation) => this.link(operation));
-    return operations.some((operation) => operation.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) ? [] : operations;
+    return operations.some((operation) => operation.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) ? [] : sentOperations(operations);
   }
 
   /**
@@ -4287,6 +4311,7 @@ export class Compiler implements AnalysisHost {
   check(files?: readonly string[]): CheckResult {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
+    const stubs: LinkedOperation[] = [];
     const seenOperations = new Map<string, OperationIR>();
     const seenFragments = new Map<string, FragmentIR>();
     const elsewhere = (root: OperationIR | FragmentIR) =>
@@ -4318,9 +4343,11 @@ export class Compiler implements AnalysisHost {
             `Operation "${operation.name}" is also produced by ${relative(this.config.root, other.file)}. Rename one of the functions or modules.`), elsewhere(other)));
         }
         seenOperations.set(operation.name, operation);
-        const linked = this.link(operation);
+        const linked = during({ task: 'linking', operation: operation.name, file: operation.file }, () => this.link(operation));
         diagnostics.push(...linked.diagnostics);
-        operations.push(linked);
+        // A feed read again by each parent's path is never sent: its routes' pages operations are (`unsent`).
+        if (linked.derived) stubs.push(linked);
+        else operations.push(linked);
         // A route's pages operation, by its own name (\`nogql print\`), once however many parents share it.
         for (const route of linked.routes ?? []) if (!operations.includes(route.pages)) operations.push(route.pages);
         if (files) queue.push(...linked.dependencies);
@@ -4334,7 +4361,11 @@ export class Compiler implements AnalysisHost {
     const fed = files ? this.operationsFedBy(files).filter((operation) => !operations.includes(operation)) : [];
     for (const operation of fed) diagnostics.push(...operation.diagnostics);
 
-    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(sentOperations(operations)) };
+    const unsent = stubs.map((stub): UnsentOperation => ({
+      name: stub.name, kind: 'query', file: stub.file, variables: stub.variables, feed: stub.feed!,
+      sentBy: [...new Set(operations.flatMap((operation) => (operation.routes ?? []).filter((route) => route.feed === stub.name).map((route) => route.pages.name)))].sort(),
+    }));
+    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
   }
 
   /** The operation each linked query was linked from, for its notes. */
@@ -4490,7 +4521,7 @@ export class Compiler implements AnalysisHost {
         if (canonical.has(dependent)) continue;
         for (const operation of this.analyze(dependent)?.operations ?? []) {
           const linked = this.link(operation);
-          if (linked.fragments.some((fragment) => canonical.has(fragment.file))) out.add(linked);
+          if (!linked.derived && linked.fragments.some((fragment) => canonical.has(fragment.file))) out.add(linked);
         }
       }
     }

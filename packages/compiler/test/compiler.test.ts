@@ -4710,11 +4710,15 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
   });
 
   it('produces a persisted operation manifest for the project', () => {
-    const { operations: all, manifest } = compiler.check();
+    const { operations: all, manifest, unsent } = compiler.check();
     // The manifest holds the text urql sends (see persisted-wire.test.ts in the runtime), which hashes to the id.
-    // A nested feed read again by each parent's path is never sent (see derived routes): its routes' pages are.
-    expect(all.filter((operation) => operation.derived).every((operation) => !(operation.id in manifest))).toBe(true);
-    for (const operation of all.filter((operation) => !operation.derived)) {
+    // A nested feed read again by each parent's path is never sent (see derived routes): not among the operations,
+    // each of which has a document; `unsent` names it with the pages operations of its routes, which are.
+    expect(all.filter((operation) => operation.derived || !operation.document || !operation.id)).toEqual([]);
+    expect(unsent.find((operation) => operation.name === 'derived_DerivedTodos_feedPagesQuery')?.sentBy)
+      .toEqual(expect.arrayContaining(['derived_NamedBoard_DerivedTodos_feedPagesQuery']));
+    expect(Object.keys(manifest)).not.toContain('');
+    for (const operation of all) {
       expect(manifest[operation.id]).toBe(operation.sent);
       expect(createHash('sha256').update(operation.sent).digest('hex')).toBe(operation.id);
     }
