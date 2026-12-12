@@ -208,6 +208,26 @@ export function page${i}() { return read({ todo: startQuery().todo({ id: 'x' })!
     expect(growing.cpu, JSON.stringify(growing)).toBeLessThan(2.2);
   });
 
+  it('looks up computed member names together and keeps them in order with plain names', async () => {
+    const keys = Array.from({ length: 64 }, (_, i) => `const k${i} = 'field${i}';`);
+    const fields = keys.map((_, i) => `[k${i}]: ${i}`);
+    const { compiler } = await compilerFor({
+      'Registry.ts': `${keys.join('\n')}
+const key = 'render';
+const names = { method: 'render' } as const;
+export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, { [names.method]: 3 }, { render: 4 }];`,
+    });
+    try {
+      const counts = countEditRequests(compiler);
+      const values = (name: string) => compiler.membersNamed(name).map(({ value }) => value?.getText(value.getSourceFile()));
+      expect(values('render')).toEqual(['1', '2', '3', '4']);
+      expect(values('field63')).toEqual(['63']);
+      expect((counts.get('getTypeAtLocation') ?? 0) + (counts.get('getTypeAtLocations') ?? 0)).toBe(1);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(1));
+
   it('asks the checker which implementations a type admits once, not at every call', async () => {
     // The reviewer's perf-render programs: `count` classes implementing `Cell`, a list of one of
     // each, and 40 modules that call `cell.render(todo)` on a parameter typed `Cell` with the

@@ -23993,12 +23993,15 @@ export class ModuleAnalysis {
   membersNamed(name: string): readonly Member[] {
     if (!this.members) {
       const k = this.kind;
-      const all = new Map<string, Member[]>();
-      const add = (named: string | undefined, entry: Member) => {
-        if (named === undefined) return;
-        const list = all.get(named) ?? [];
-        list.push(entry);
-        all.set(named, list);
+      const entries: [string | Ast.Node, Member][] = [];
+      const computed: Ast.Node[] = [];
+      const add = (key: string | Ast.Node | undefined, entry: Member) => {
+        if (key === undefined) return;
+        if (typeof key !== 'string' && key.kind === k.ComputedPropertyName) {
+          const expression = this.skipOuter((key as Ast.ComputedPropertyName).expression);
+          if (expression.kind === k.Identifier || expression.kind === k.PropertyAccessExpression) computed.push(expression);
+        }
+        entries.push([key, entry]);
       };
       const isStatic = (node: Ast.Node) => !!(node as { modifiers?: readonly Ast.Node[] }).modifiers?.some((modifier) => modifier.kind === k.StaticKeyword);
       const visit = (node: Ast.Node): void => {
@@ -24006,7 +24009,7 @@ export class ModuleAnalysis {
         if ((node.kind === k.MethodDeclaration || node.kind === k.PropertyDeclaration || node.kind === k.GetAccessor || node.kind === k.SetAccessor ||
             node.kind === k.PropertyAssignment || node.kind === k.ShorthandPropertyAssignment) && parent &&
             (parent.kind === k.ClassDeclaration || parent.kind === k.ClassExpression || parent.kind === k.ObjectLiteralExpression)) {
-          const named = this.nameOfProperty((node as Ast.MethodDeclaration).name);
+          const named = (node as Ast.MethodDeclaration).name;
           const value = node.kind === k.PropertyDeclaration ? (node as Ast.PropertyDeclaration).initializer
             : node.kind === k.PropertyAssignment ? (node as Ast.PropertyAssignment).initializer
             : node.kind === k.ShorthandPropertyAssignment ? (node as Ast.ShorthandPropertyAssignment).name : undefined;
@@ -24029,6 +24032,17 @@ export class ModuleAnalysis {
         node.forEachChild(visit);
       };
       this.sourceFile.forEachChild(visit);
+      // A lookup can reach a module before prepare runs. Ask about its computed
+      // keys together, then index them in source order alongside the plain names.
+      if (computed.length > 1) this.prefetchTypes(computed);
+      const all = new Map<string, Member[]>();
+      for (const [key, entry] of entries) {
+        const named = typeof key === 'string' ? key : this.nameOfProperty(key);
+        if (named === undefined) continue;
+        const list = all.get(named) ?? [];
+        list.push(entry);
+        all.set(named, list);
+      }
       this.members = all;
     }
     return this.members.get(name) ?? [];
