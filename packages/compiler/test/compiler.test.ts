@@ -3375,7 +3375,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       // A context made with createContext() at module level is followed (see context/): its reads go to its providers.
       '16:66 NOGQL1001',
     ]);
-    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`""selected" keeps a Todo across renders (useState), so where it is read the compiler cannot tell which query's data it holds, or whether that query has changed since. Keep the id instead (setSelected(todo.id)), and look the todo up in the query's current data: todos.find((todo) => todo.id === selectedId). It is read or set in 1 other place (listed as related), which this fixes too."`);
+    expect(diagnostics[0]!.message).toMatchInlineSnapshot(`""selected" keeps a Todo across renders (useState), and "setSelected" is handed on at state.tsx:16:98 (\`setSelected\`), where what it sets is out of sight. State is followed when this component is the only place it is set, with data of a query it starts or of its props; then a read of "selected" is fetched like a read of that data. Set it only here, or keep the id instead (setSelected(todo.id)) and look the todo up in the query's current data: todos.find((todo) => todo.id === selectedId). It is read or set in 1 other place (listed as related), which this fixes too."`);
     expect(diagnostics.map((diagnostic) => /across renders \((use\w+)\)/.exec(diagnostic.message)?.[1])).toEqual([
       'useState',
       'useRef',
@@ -3628,6 +3628,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
     expect(message('NOGQL1066')).toMatchInlineSnapshot(`"refetch() takes what startQuery() or startPages() returned (or a hook returned of it), so that it knows which query to run again, and "todos as never" is something else: data read from a query, or data a component received. Pass the query itself; a child component that needs to refresh its parent's query takes an onRefresh prop: <TodoList todos={todos} onRefresh={() => refetch(query)} />."`);
     // Pages kept in state point to startPages().
     expect(message('NOGQL1001')).toContain('Pages appended to state one after another are what startPages() is for');
+    expect(message('NOGQL1001')).toContain('which is not data of a query the compiler follows here');
     // A feed passed whole to a component compiles: the child's reads are a fragment of the pages' query.
     expect(diagnostics.filter((diagnostic) => diagnostic.line >= 99)).toEqual([]);
   });

@@ -1307,8 +1307,6 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
    * someone reports is one more row.
    */
   it.each([
-    ['keptSelected.tsx', '10:77', 'keep-the-id', '"selected" keeps a Todo across renders (useState)', 1],
-    ['keptReorder.tsx', '6:38', 'keep-the-order', '"order" keeps a list of Todo across renders (useState)', 2],
     ['keptStoreEffect.tsx', '19:28', 'store-ids-or-rows', 'The store "useTodoStore" keeps Todo data', 2],
     ['keptStoreReader.tsx', '6:44', 'store-ids-or-rows', 'The store "useTodoStore" keeps Todo data', 0],
     ['keptStoreWhole.tsx', '13:18', 'store-ids-or-rows', 'The store "useTodoStore" keeps Todo data', 2],
@@ -1318,6 +1316,33 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([`${at} NOGQL1001 ${recipe}`]);
     expect(diagnostics[0]!.message).toContain(message);
     expect(diagnostics[0]!.related?.filter((location) => location.message.startsWith('also here')).length ?? 0).toBe(others);
+  });
+
+  it('follows state set and read in one component, and fetches what is read through it whatever its conditions', () => {
+    for (const name of ['heldState.tsx', 'keptSelected.tsx', 'keptReorder.tsx']) expect([name, failures(compile(name).diagnostics)]).toEqual([name, []]);
+    const { operations } = compile('heldState.tsx');
+    const document = (name: string) => operations.find((operation) => operation.name === `heldState_${name}Query`)!.document;
+    // Set on a click: the read through it is fetched unconditionally, a read of the query itself under its condition.
+    expect(document('Selected')).toMatch(/author \{\s+__typename\s+name\s+\}/);
+    expect(document('Selected')).toContain('done @include(if: $show)');
+    // The updater form reads `previous` as the state, and what it returns is the state.
+    expect(document('Toggled')).toMatch(/\bdone\b(?! @include)/);
+    // Lazily initialized, then set from an effect that lists the setter as a dependency.
+    expect(document('First')).toContain('comments(first: 2)');
+    // A list set from itself.
+    expect(document('Reordered')).toMatch(/\btext\b/);
+    // Pages appended from the component's own query.
+    expect(document('Accumulated')).toMatch(/\bdone\b/);
+  });
+
+  it('refuses state set from outside the component or from data it cannot trace, saying which', () => {
+    const diagnostics = failures(compile('heldStateRefused.tsx').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '14:37 NOGQL1001 keep-the-id', '23:57 NOGQL1001 keep-the-id',
+    ]);
+    expect(diagnostics[0]!.message).toContain('"setSelected" is handed on at heldStateRefused.tsx:14:37 (`setSelected`), where what it sets is out of sight');
+    expect(diagnostics[1]!.message).toContain('"setSelected" is given at heldStateRefused.tsx:24:40 (`JSON.parse(text) as Todo`), which is not data of a query the compiler follows here');
+    expect(diagnostics[1]!.message).toContain('State is followed when this component is the only place it is set');
   });
 
   it('one diagnostic for each store of slices, middleware, setState, subscribe and getState', () => {
@@ -3843,10 +3868,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('knows hooks under other names, and fetches what is read from an earlier render unconditionally', () => {
     const { diagnostics, operations } = compile('renders.ts');
-    // Reported where the query's data is handed to the state, the read listed as related.
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:24 NOGQL1001']);
-    expect(diagnostics[0]!.message).toContain('"saved" keeps a Todo across renders (useState)');
+    expect(failures(diagnostics)).toEqual([]);
     const document = (name: string) => operations.find((operation) => operation.name === `renders_${name}Query`)!.document;
+    // State given the query's data in its component: followed, and fetched whatever the condition of the read.
+    expect(document('AliasedState')).toMatch(/\btext\b(?! @include)/);
     expect(document('Memoized')).toMatch(/\btext\b(?! @include)/);
     expect(document('Deferred')).toMatch(/\btext\b(?! @include)/);
     expect(document('Current')).toContain('text @include(if: $show)');
@@ -3854,9 +3879,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('knows hooks through namespaces, re-exports under other names and literal keys', () => {
     const { diagnostics, operations } = compile('rendersNamespace.ts');
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['7:27 NOGQL1001']);
-    expect(diagnostics[0]!.message).toContain('"saved" keeps a Todo across renders (useState)');
+    expect(failures(diagnostics)).toEqual([]);
     const document = (name: string) => operations.find((operation) => operation.name === `rendersNamespace_${name}Query`)!.document;
+    expect(document('NamespaceState')).toMatch(/\btext\b(?! @include)/);
     expect(document('NamespaceDeferred')).toMatch(/\btext\b(?! @include)/);
     expect(document('BracketDeferred')).toMatch(/\btext\b(?! @include)/);
   });
@@ -3868,12 +3893,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const { diagnostics, operations } = compile('rendersSyntax.ts');
     const document = (name: string) => operations.find((operation) => operation.name === `rendersSyntax_${name}Query`)!.document;
     for (const syntax of syntaxes) {
-      // What is read from an earlier render's value is fetched whatever the condition of the read.
+      // What is read from an earlier render's value is fetched whatever the condition of the read:
+      // a deferred value, and state given the query's data in its component.
       expect([syntax, document(`Deferred${syntax}`)]).toEqual([syntax, expect.stringMatching(/\btext\b(?! @include)/)]);
+      expect([syntax, document(`State${syntax}`)]).toEqual([syntax, expect.stringMatching(/\btext\b(?! @include)/)]);
     }
-    // A hook that keeps its value across renders is rejected, each time.
-    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(syntaxes.map(() => 'NOGQL1001'));
-    expect(diagnostics.every((diagnostic) => diagnostic.message.includes('"todo" keeps a Todo across renders (useState)'))).toBe(true);
+    expect(failures(diagnostics)).toEqual([]);
     // Every way of calling Object.assign, Reflect.set and Array#push after the query starts,
     // and a mutator called on a union of array types.
     const source = readFileSync(file('mutatorErrors.ts'), 'utf8').split('\n');

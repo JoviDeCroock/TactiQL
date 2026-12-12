@@ -578,6 +578,14 @@ class Places {
     return [this.display(file), ...names].join(' › ');
   }
 
+  /** ` › selected (state)` for a read through the state of a `useState` the compiler follows (see `stateOf`), else nothing. */
+  state(file: string, offset: number): string {
+    const analysis = this.compiler.analyze(file);
+    const read = analysis?.readAt(offset);
+    const state = read && analysis!.stateOf(read.start, read.end);
+    return state ? ` › ${state.name} (state)` : '';
+  }
+
   line(file: string, offset: number): string {
     const text = this.compiler.analyze(file)?.sourceText ?? '';
     return `${this.display(file)}:${text.slice(0, offset).split('\n').length}`;
@@ -607,7 +615,8 @@ function readSites(row: FieldRow, places: Places): Site[] {
   for (const entry of row.because) {
     if (entry.kind !== 'read' && entry.kind !== 'structural') continue;
     const read = entry as ReadBecause;
-    const place = places.place(read.file, places.offset(read.file, read.line, read.column));
+    const offset = places.offset(read.file, read.line, read.column);
+    const place = places.place(read.file, offset) + places.state(read.file, offset);
     const known = sites.get(place);
     if (!known || read.line < known.at) sites.set(place, { line: `${places.display(read.file)}:${read.line}`, at: read.line });
   }

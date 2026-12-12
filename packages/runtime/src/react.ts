@@ -7,7 +7,7 @@ import { noClient } from './index.ts';
 import { laterStatus, onPartsChange, partsSettled, retryParts, type LaterPart } from './parts.ts';
 
 export { Provider } from 'urql';
-export { verifyArguments } from './guard.ts';
+export { verifyArguments, verifyHeld } from './guard.ts';
 export { connect, defineQuery, definePages } from './client.ts';
 export { temporaryId } from './index.ts';
 export { FeedError, QueryError } from './errors.ts';

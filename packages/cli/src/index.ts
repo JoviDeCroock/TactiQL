@@ -1722,9 +1722,12 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       lines.push(`${where}: ${result.read!.text}`);
       for (const landing of result.landings) {
         const passed = landing.structural ? ' (named by the type it is passed to)' : '';
+        const state = landing.state
+          ? `, read through state "${landing.state.name}" (${landing.state.line}:${landing.state.column}): fetched whatever the read's conditions, since it may hold an object of an earlier render`
+          : '';
         lines.push(
           `  selects ${landing.on}.${landing.field}${passed} in ${landing.root.kind} ${landing.root.name} ` +
-            `(${context.display(landing.root.file)}) at ${landing.path.join('.')}`,
+            `(${context.display(landing.root.file)}) at ${landing.path.join('.')}${state}`,
         );
       }
       if (!result.operations.length) lines.push('  no operation includes it yet: nothing renders this with query data.');

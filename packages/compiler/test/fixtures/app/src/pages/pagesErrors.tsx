@@ -83,10 +83,10 @@ export function RefetchData() {
   return [<List todos={todos.map((todo) => todo)} />, <button onClick={() => refetch(query.viewer as never)} />];
 }
 
-// Pages accumulated in state: kept across renders, so not traced; startPages() is the way.
-export function Accumulated() {
+// Pages accumulated in state, starting from pages saved elsewhere: what those hold is out of sight; startPages() is the way.
+export function Accumulated({ saved }: { saved: string }) {
   const [offset, setOffset] = useState(0);
-  const [items, setItems] = useState<Todo[]>([]);
+  const [items, setItems] = useState<Todo[]>(() => JSON.parse(saved) as Todo[]);
   const todos = startQuery().todos({ limit: 10, offset });
   useEffect(() => setItems((previous) => [...previous, ...todos]), [todos]);
   return [items[0]?.text, items.map((todo) => todo.text), <button onClick={() => setOffset(offset + 10)} />];

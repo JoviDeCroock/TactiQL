@@ -491,8 +491,10 @@ export function CommentItem({ comment }: { comment: Comment }) {
 fragment CommentItem_comment on Comment { author { id name } body id }
 ```
 
-**3. Keep a selection as an id in state** (state, refs and stores are not traced; context is, pattern 9),
-and look it up in the current data.
+**3. Keep a selection as an id in state**, and look it up in the current data, so it shows the
+current object after a refetch. (State this component sets from its own data is followed too, but
+keeps the object it was given, see [State, stores and class components](#state-stores-and-class-components);
+refs and stores are not followed; context is, pattern 9.)
 
 ```tsx
 // src/TodoPicker.tsx
@@ -700,14 +702,49 @@ into the query of every provider. See [Data through context](#data-through-conte
 ## State, stores and class components
 
 The compiler follows schema data through parameters, props, context and the code of the
-project. It does not follow it into what keeps a value across renders: `useState`, `useRef`
-or a store. Such a value may hold an object of a query that has changed since, and the
-compiler cannot see who reads it, so it cannot add the fields they read. Keep ids, or plain
-objects made from the data, and look the schema objects up in the query's current data.
-`nogql check` reports each state or store once (NOGQL1001), where the query's data is handed
-to it, and lists the other places it is read or set.
+project, and through a `useState` that only its own component sets. It does not follow it into
+other things that keep a value across renders: state whose setter is handed on, `useRef` or a
+store. Such a value may hold an object of a query that has changed since, and the compiler
+cannot see who reads it, so it cannot add the fields they read. Keep ids, or plain objects made
+from the data, and look the schema objects up in the query's current data. `nogql check`
+reports each state or store once (NOGQL1001), where the query's data is handed to it, says why
+it is not followed, and lists the other places it is read or set.
 
-**A selection**: keep the id, as in [pattern 3](#patterns).
+**State set in its own component** is one more name for the data it is given. Each value it
+gets must be null, the state as it was, or data of a query the component starts (or of its
+props): the initial value, what a lazy initializer returns, each call of the setter and what
+each update returns. The setter is only called there, never passed to a child or stored. A
+read through the state is fetched like a read of that data, whatever condition it is read
+under, since the object may come from an earlier render.
+
+```tsx
+// src/Selected.tsx
+import { useState } from 'react';
+import { startQuery, type Todo } from './graphql';
+export function Selected() {
+  const todos = startQuery().todos({ limit: 20 });
+  const [selected, setSelected] = useState<Todo | null>(null);
+  return (
+    <div>
+      {todos.map((todo) => (
+        <button key={todo.id} onClick={() => setSelected((previous) => (previous?.id === todo.id ? null : todo))}>{todo.text}</button>
+      ))}
+      {selected && <p>{selected.status}</p>}
+    </div>
+  );
+}
+```
+
+```graphql
+query SelectedQuery { todos_eae30699: todos(limit: 20) { id status text } }
+```
+
+The state keeps the object it was given: after a refetch or new variables it shows the older
+values until it is set again. In development the console says so the first time, once for each
+component and state. To show the current object, keep the id, as in [pattern 3](#patterns).
+
+**A selection that a child sets** (the setter passed as a prop): keep the id, as in
+[pattern 3](#patterns).
 
 **A list the user reorders**: keep the order as ids, and look each row up in the query's
 data. A todo the query brings later is not in the order until its id is added

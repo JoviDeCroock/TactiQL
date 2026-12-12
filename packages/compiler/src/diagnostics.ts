@@ -269,23 +269,26 @@ const entries = {
       },
       {
         id: 'keep-the-id',
-        when: 'State, a ref or a store keeps an object across renders',
+        when: 'State set outside its component or from data the compiler cannot trace, a ref or a store keeps an object across renders',
         title: 'Keep the id, and look the object up in the current data',
-        before: 'const [selected, select] = useState(todos[0]);\nreturn <p>{selected?.text}</p>;',
-        after: 'const [selectedId, select] = useState(todos[0]?.id);\nconst selected = todos.find((todo) => todo.id === selectedId);\nreturn <p>{selected?.text}</p>;',
-        setup: 'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
+        before: 'const [selected, select] = useState(todos[0]);\nreturn <Picker items={todos} onPick={select}>{selected?.text}</Picker>;',
+        after: 'const [selectedId, select] = useState(todos[0]?.id);\nconst selected = todos.find((todo) => todo.id === selectedId);\n' +
+          'return <Picker items={todos.map((todo) => todo.id)} onPick={select}>{selected?.text}</Picker>;',
+        setup: 'declare function Picker<T>(props: { items: readonly T[]; onPick: (item: T) => void; children?: unknown }): null;\n' +
+          'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
       {
         id: 'keep-the-order',
-        when: 'State keeps a list of objects across renders, to reorder or filter it',
+        when: 'State set outside its component or from data the compiler cannot trace keeps a list of objects, to reorder or filter it',
         title: 'Keep the order as ids, and look each row up in the current data',
         before: 'const [order, setOrder] = useState(todos);\nconst rows = order;',
         after: 'const [order, setOrder] = useState(() => todos.map((todo) => todo.id));\n' +
           'const rows = order.flatMap((id) => todos.filter((todo) => todo.id === id));',
         setup: 'declare function useState<S>(initial: S | (() => S)): [S, (value: S) => void];\n' +
+          'declare function Sortable<T>(props: { items: readonly T[]; onSort: (items: T[]) => void }): null;\n' +
           'export function List() {\n  const todos = startQuery().todos({ limit: 3 });\n  {{recipe}}\n' +
-          '  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}<button onClick={() => setOrder([...order].reverse())} /></ul>;\n}',
+          '  return <ul>{rows.map((todo) => <li key={todo.id}>{todo.text}</li>)}<Sortable items={order} onSort={setOrder} /></ul>;\n}',
         reads: ['Todo.text'],
       },
       {
