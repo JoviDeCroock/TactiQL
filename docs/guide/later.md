@@ -156,7 +156,8 @@ uses it: it reads the request from a POST body, and urql sends a query as GET un
   todo(id:)`). Two parts retried at once are two requests; one retried while the query's
   response is still open is given to it once that ended, and one that fails again shows its
   `<Later>`'s fallback with the new error. With `partial: true`, a nullable field that failed is
-  `null` and `errorsOf(data)` lists it. A response that ends without the part (a connection cut)
+  `null` and `errorsOf(data)` lists it. A `refetch()` the app calls ends the fallback once its
+  answer brings the part. A response that ends without the part (a connection cut)
   shows "the part TodoPage_Comments did not arrive"; a part that never comes stays `pending`.
   The fallback is for a part that was never in: a refetch or a poll whose part fails is a failed
   refresh like any other, so the part on screen stays, `refetch()` rejects, the request log says

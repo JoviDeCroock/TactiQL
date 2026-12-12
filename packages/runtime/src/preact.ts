@@ -155,6 +155,10 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
   }
 }
 
+/** The errors a `<Later>`'s parts failed with (thrown by `PartsGate`), as against an error of its children. */
+const partFailures = new WeakSet<Error>();
+const failedPart = (error: Error): Error => (partFailures.add(error), error);
+
 /**
  * What a `<Later>` renders inside its `Suspense`: its children once the parts they read are
  * in, `pending` while they are on their way, and it throws to the `<Later>` when the response
@@ -173,7 +177,7 @@ function PartsGate({ parts, pending, left, children }: { parts: readonly LaterPa
     check();
     return stop;
   }, [parts, left, status.status]);
-  if (status.status === 'failed') throw status.error;
+  if (status.status === 'failed') throw failedPart(status.error);
   return (status.status === 'pending' ? (pending ?? null) : (children ?? null)) as never;
 }
 
@@ -193,6 +197,17 @@ export class Later extends QueryBoundary {
     boundaryRetried();
     this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
   };
+  /**
+   * New data with the part (an answer the app asked for, `refetch()`, or one its cache wrote)
+   * ends the fallback of a part that failed: it was for data without the part.
+   */
+  override componentDidUpdate(previous?: Readonly<QueryBoundaryProps>) {
+    super.componentDidUpdate();
+    const { error } = this.state;
+    const parts = (this.props as { $parts?: readonly LaterPart[] }).$parts;
+    if (!error || !partFailures.has(error) || parts === (previous as { $parts?: readonly LaterPart[] } | undefined)?.$parts) return;
+    if (laterStatus(parts, this.left).status !== 'failed') this.setState(({ attempt }) => ({ error: undefined, attempt: attempt + 1 }));
+  }
   override render() {
     const { error, attempt } = this.state;
     const { fallback, pending, children } = this.props;
