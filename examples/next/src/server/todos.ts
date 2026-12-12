@@ -146,14 +146,14 @@ export function closed(): void {
 }
 
 /**
- * The manifest of the build that is running: `withNogql` sets `NOGQL_MANIFEST` to the file
+ * The manifest of the build that is running: `withTactiql` sets `TACTIQL_MANIFEST` to the file
  * in the build directory, which `next build` writes and `next dev` keeps up with the code
  * (`persisted-operations.json` is what production builds write for deploying). Read per
  * request, so that `next dev` serves the ids of what it just compiled.
  */
 function manifest(): Record<string, string> {
   try {
-    return JSON.parse(readFileSync(join(process.cwd(), process.env.NOGQL_MANIFEST!), 'utf8'));
+    return JSON.parse(readFileSync(join(process.cwd(), process.env.TACTIQL_MANIFEST!), 'utf8'));
   } catch {
     return {};
   }

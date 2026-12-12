@@ -64,7 +64,7 @@ export interface PartRetry {
   readonly by: string;
   /** Its variables read off the object: variable name → the object's key field. */
   readonly keys: Readonly<Record<string, string>>;
-  /** The arguments of the field it is asked by (`id` of `node(id:)`), for what `nogql print` says. */
+  /** The arguments of the field it is asked by (`id` of `node(id:)`), for what `tactiql print` says. */
   readonly arguments: readonly string[];
   /** The variables of the query it declares: its fragment's (and those of the fragments it spreads). */
   readonly variables: readonly string[];
@@ -108,7 +108,7 @@ export function operationParts(schema: GraphQLSchema, document: string): Operati
 }
 
 /**
- * What a `<Later>`'s retry of a part asks, in the words of `nogql print` and the operations snapshot:
+ * What a `<Later>`'s retry of a part asks, in the words of `tactiql print` and the operations snapshot:
  * `<Later> page_TodoPage_Comments: a retry asks the part alone, by todo(id:): page_TodoPage_Comments_retry · id b81d08527497`,
  * or `<Later> list_Row_Comments: a retry asks the whole query: the part is in each item of todos`.
  */

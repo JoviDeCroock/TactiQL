@@ -442,7 +442,7 @@ export function patchShape(
   return typedPatch(host, field, value, 'patch', writes);
 }
 
-/** `writes` gets the fields each type's objects are written with, key fields left out (for `nogql print`). */
+/** `writes` gets the fields each type's objects are written with, key fields left out (for `tactiql print`). */
 function typedPatch(
   host: OptimisticHost,
   field: GraphQLField<unknown, unknown>,
@@ -1026,7 +1026,7 @@ function valueField(
     }
   }
   if (!ok) return undefined;
-  // A field with arguments is checked even with nothing in it to check: a read of it with a variable argument is (NOGQL1371).
+  // A field with arguments is checked even with nothing in it to check: a read of it with a variable argument is (TACTIQL1371).
   if (own && (whole || perSet) && (args || check.values.length || check.data.length || check.plain.length)) {
     host.valueCheck!({
       where: /\w+\(\)/.exec(where)?.[0] ?? where,
@@ -1322,7 +1322,7 @@ function partObject(
 }
 
 /**
- * The recipe of NOGQL1074 for a list of objects written as it is: an object made there is one to insert, an empty list
+ * The recipe of TACTIQL1074 for a list of objects written as it is: an object made there is one to insert, an empty list
  * one to leave out (it shows what the mutation returns), anything else copies of objects to write from the list itself.
  */
 function listRecipe(host: OptimisticHost, value: Ast.Node): 'from-the-list' | 'insert' | 'field' {
@@ -1761,7 +1761,7 @@ function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, enti
       return;
     }
     if (!feedTarget(host, from, where, 'remove')) return;
-    // Which feed: its startPages() calls, once the project is linked (`nogql print` asks that feed alone).
+    // Which feed: its startPages() calls, once the project is linked (`tactiql print` asks that feed alone).
     feeds.push(host.feedOrigin(from));
     if (objects) removeTypes(host, objects, where, entities, fromFeed, fromFeed, feeds);
     return;

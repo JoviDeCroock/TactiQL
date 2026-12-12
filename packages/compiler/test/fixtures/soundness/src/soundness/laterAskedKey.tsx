@@ -10,7 +10,7 @@ function Done({ todo }: { todo: Todo }) {
   return <i>{String(todo.done)}</i>;
 }
 
-// The part would bring only the key: it is none, and NOGQL1345 says why.
+// The part would bring only the key: it is none, and TACTIQL1345 says why.
 export function AskedOnly() {
   const todo = startQuery().todo({ id: '1' })!;
   return <Later pending="pending"><AskedAgain todo={todo} /></Later>;

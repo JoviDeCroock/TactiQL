@@ -1,7 +1,7 @@
 /**
- * The app's own checks, as its CI runs them: its tests (Vitest with the nogql plugin), its
- * `tsc` on TypeScript 5.9 with skipLibCheck off (the generated modules and @nogql/runtime's
- * types included), and `nogql check`, whose compiler runs on tsrs: the app keeps its TypeScript.
+ * The app's own checks, as its CI runs them: its tests (Vitest with the tactiql plugin), its
+ * `tsc` on TypeScript 5.9 with skipLibCheck off (the generated modules and @tactiql/runtime's
+ * types included), and `tactiql check`, whose compiler runs on tsrs: the app keeps its TypeScript.
  */
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(join(root, 'package.json'));
 const env = { ...process.env, NODE_ENV: 'test', VITEST: undefined, VITEST_POOL_ID: undefined, VITEST_WORKER_ID: undefined };
 
-it('passes, run by Vitest with the nogql plugin', () => {
+it('passes, run by Vitest with the tactiql plugin', () => {
   const vitest = join(dirname(require.resolve('vitest/package.json')), 'vitest.mjs');
   const result = spawnSync(process.execPath, [vitest, 'run'], { cwd: root, encoding: 'utf8', env });
   const output = `${result.stdout}\n${result.stderr}`;
@@ -29,8 +29,8 @@ it("type-checks with the app's TypeScript 5.9, skipLibCheck off", () => {
   expect(result.status).toBe(0);
 });
 
-it('passes nogql check, on tsrs (the app has TypeScript 5.9)', async () => {
-  const cli = join(root, 'node_modules', '@nogql', 'cli', 'bin', 'nogql.js');
+it('passes tactiql check, on tsrs (the app has TypeScript 5.9)', async () => {
+  const cli = join(root, 'node_modules', '@tactiql', 'cli', 'bin', 'tactiql.js');
   const result = spawnSync(process.execPath, [cli, 'check'], { cwd: root, encoding: 'utf8' });
   expect(result.stdout).toContain('2 operation(s) OK');
   expect(result.status).toBe(0);

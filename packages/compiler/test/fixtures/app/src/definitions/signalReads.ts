@@ -6,7 +6,7 @@ const doubled = computed(() => limit.value * 2);
 const shown = signal(false);
 
 // Signals are state: known in a component when its query starts, but a definition runs
-// outside components, from its argument and module constants alone (NOGQL1092).
+// outside components, from its argument and module constants alone (TACTIQL1092).
 export const byValue = defineQuery((query) => query.todos({ limit: limit.value }));
 export const byPeek = defineQuery((query) => query.todos({ limit: doubled.peek() }));
 export const byGuard = defineQuery((query) => (shown.value ? query.viewer : null));

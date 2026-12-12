@@ -112,13 +112,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('query data a component recei
   let diagnostics: Diagnostic[];
   let unsent: string[];
   beforeAll(async () => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-fragment-data-')));
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-fragment-data-')));
     mkdirSync(join(root, 'src'));
     writeFileSync(join(root, 'schema.graphql'), SDL);
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
       compilerOptions: {
         target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-        paths: { '@nogql/runtime': [join(runtime, 'index.ts')], '@nogql/runtime/*': [join(runtime, '*.ts')] },
+        paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
       },
       include: ['src'],
     }));
@@ -140,20 +140,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('query data a component recei
 
   it('says what a value with data a component receives was checked against, where other readers add what the list needs', () => {
     expect(of('Copy.tsx')).toEqual([
-      expect.stringMatching(/^6 error NOGQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", .*\(Checked against what Copy_viewer \(Copy\.tsx:3\) selects of viewer, the component's own reads: what other components read of the same object, in the queries that render it, is not counted, as it may not be there in each of them\.\)$/),
+      expect.stringMatching(/^6 error TACTIQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", .*\(Checked against what Copy_viewer \(Copy\.tsx:3\) selects of viewer, the component's own reads: what other components read of the same object, in the queries that render it, is not counted, as it may not be there in each of them\.\)$/),
     ]);
   });
 
   it('does not count a field the data selects only under a condition', () => {
     expect(of('Guarded.tsx')).toEqual([
-      expect.stringMatching(/^6 error NOGQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data that has "name" only when show is true, which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list.* Read viewer\.name where viewer comes from, where no condition is around the read/),
+      expect.stringMatching(/^6 error TACTIQL1129: author: viewer in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data that has "name" only when show is true, which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list.* Read viewer\.name where viewer comes from, where no condition is around the read/),
     ]);
   });
 
   it('checks an item of a feed read again by the path against what its pages select', () => {
     // Twice: page one, in the component's query, and later pages, under the team in the pages operation.
-    expect(of('Members.tsx').filter((line) => line.includes('NOGQL1129'))).toEqual([
-      expect.stringMatching(/^10 error NOGQL1129: author: user in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list/),
+    expect(of('Members.tsx').filter((line) => line.includes('TACTIQL1129'))).toEqual([
+      expect.stringMatching(/^10 error TACTIQL1129: author: user in the value addTodo\(\) inserts into query\.todos\(\{ limit: 10 \}\) is query data without "name", which List_Line_todo \(List\.tsx:6\) reads on the author of each item of that list/),
     ]);
     expect(unsent).toEqual(expect.arrayContaining(['Members_feedPagesQuery', 'Members_NamedMembers_feedPagesQuery']));
   });

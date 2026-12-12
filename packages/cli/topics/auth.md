@@ -1,4 +1,4 @@
-# nogql agents auth: sign-in, cookies, tokens and signed-in pages
+# tactiql agents auth: sign-in, cookies, tokens and signed-in pages
 
 Two kinds of api, kept apart. The visitor's: made per request from their session, flagged as theirs. The
 server's own (a service token): for pages that are the same for every visitor, never flagged.
@@ -38,12 +38,12 @@ export const getServiceApi = cache(() =>
   browser asks again, and development logs say so once per query. Or fetch it in the server component:
   `void api.preload(definition, arg)`.
 - **Never the flag on an api with the server's own token**: what client components fetch would be rendered
-  into a page every visitor gets. NOGQL1270 warns of a flagged `connect()` at a module's top level or in a
+  into a page every visitor gets. TACTIQL1270 warns of a flagged `connect()` at a module's top level or in a
   function that neither reads `cookies()`/`headers()` nor takes a request; `<Hydrate>` refuses a flagged api
   where there is no visitor (a build, a static shell) and one given to two requests. Made or fetching inside
   `'use cache'` or `unstable_cache` (kept for every visitor) it throws: mark that `'use cache: private'`, which,
   like a runtime prefetch, renders for one visitor, so a flagged api renders there as the visitor.
-- **An api of public data made once on purpose**: `connect({ url, shared: true })` (no NOGQL1186). Not inferred
+- **An api of public data made once on purpose**: `connect({ url, shared: true })` (no TACTIQL1186). Not inferred
   from an api without `fetchOptions`. `shared` and `clientComponentsAsVisitor` together throw.
 - **A mutation as the member** is a server action whose api is made the same way (`await getApi()`).
 - **Signing out**: a server action deletes the cookie, then `window.location.assign('/login')` loads the page in
@@ -90,8 +90,8 @@ schema in the same process (`connect({ url, fetch, shared: true })`, used when `
 
 A tab's client changes with sign-in: none before, one per account after. Make the client a signal of the token
 and give `connect()` the signal itself (`signals: true` in the config). Set the signal only in the browser: a
-module the server runs never makes it (NOGQL1186), and `connect(session.value)` holds one client for good
-(NOGQL1245).
+module the server runs never makes it (TACTIQL1186), and `connect(session.value)` holds one client for good
+(TACTIQL1245).
 
 ```tsx
 // src/session.ts
@@ -109,7 +109,7 @@ export const viewer = defineQuery((query) => query.viewer);
 export const me = api.live(viewer);
 
 // src/App.tsx
-import { Provider } from '@nogql/runtime/react';
+import { Provider } from '@tactiql/runtime/react';
 import { me, session } from './session';
 
 function Profile() {

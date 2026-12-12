@@ -27,7 +27,7 @@ Every rule has a test; a new rule comes with one.
 - A stream that ends after a payload that said more comes (a connection cut) ends it: the fallback says "the part <label> did not arrive". — later.ts › a part that does not arrive › the response ends without it (the stream is cut)
 - The last reader leaving midway tears the request down: that response is no answer to what it lacks, not an ended one (a mount asks again). — later.ts › after the first load › unmounted mid-stream
 - A response that ended stays ended after its readers leave: mounting again shows the fallback again and sends nothing until retry. — later.ts › Graphcache › a part that failed, then the page left and mounted again
-- Graphcache's `hasNext` on its own reads is not trusted: nogql ends the response from its payloads. — later.ts › Graphcache › a part that failed (both rows)
+- Graphcache's `hasNext` on its own reads is not trusted: tactiql ends the response from its payloads. — later.ts › Graphcache › a part that failed (both rows)
 
 ## What shows when it did not come
 
@@ -48,7 +48,7 @@ Every rule has a test; a new rule comes with one.
 - In the browser, from a server that streams: the shell hydrates without a request and shows `pending`; the script of the next flush brings the part, still without one; a page whose code loads after the whole stream hydrates the part at once; a failed part shows the same fallback after hydration, without a request (a `<Later>` renders a failed part's fallback inside its `Suspense`, on the server and in the browser alike, so the two match). — later-server.test.ts › in the browser, from a server that streams (first three)
 - Server components on a server that streams: `<Later>` waits for its part there, so the Flight payload holds the page with the first part and `pending` first, then the part (its HTML too); a failed part renders the `<Later>`'s fallback (a node: `retry` is no server component's). `<Hydrate>` sends the first parts with a promise of their rest, sent once, once each response ended (a failed part's error marked as a part's); the HTML pass and the browser restore it when it came, and the client components under it show the part, asking nothing; on the server the rest is read for an operation its render let go of (a server reads once). A server component's `api.fetch` and a client component's preload of the same query in one render share one request. — later-server.test.ts › server components on a server that streams (all three); › in the browser, from a server that streams › server components (both)
 - In the browser, a client component's part that failed while its boundary waited for the part's HTML (the rest comes first in a payload): React renders that boundary anew, the failure reaches the `<Later>`, which shows the same fallback, without a request. — later-server.test.ts › server components: a part that failed shows each <Later>'s fallback
-- Next.js streams by default: under `@nogql/next` (`@nogql/runtime/request`'s `rendersInStream`) a server api streams unless it says `stream: false`; without a framework it waits for the complete result unless it says `stream: true`. — examples/next e2e › <Later> streamed (dev and start, both bundlers)
+- Next.js streams by default: under `@tactiql/next` (`@tactiql/runtime/request`'s `rendersInStream`) a server api streams unless it says `stream: false`; without a framework it waits for the complete result unless it says `stream: true`. — examples/next e2e › <Later> streamed (dev and start, both bundlers)
 - `stream: true` under a renderer that does not stream (`renderToString`): the page holds the first part and `pending`; once the page loaded the browser says so in development, with the fix, and asks for the query: no `<Later>` stays pending for good. — later-server.test.ts › renderToString cannot stream; › stream: true under renderToString
 - Preact: a server renders the complete result whatever the api says, since Preact has no `<Hydrate>` yet to send each part with its HTML; `stream: true` there is said once in development (it is for React). — later-server.test.ts › Preact on a server, with stream: true
 - In a render whose output serves other visitors (a prerender, a `'use cache'` scope) a server that streams waits for the complete result: a cache never keeps half a result. — `streams` in hydration.ts (the Next.js tests hold it end to end)
@@ -59,7 +59,7 @@ One rule for both caches and both bindings (ledger.ts, rules 1 and 2). `later-mu
 compiler's own page on both caches, in React and Preact.
 
 - The mutation's result shows and stays: the query is asked again at once, beside the response from before it
-  (urql's document cache asks it; Graphcache reads its cache again, and nogql asks the network beside it); what of
+  (urql's document cache asks it; Graphcache reads its cache again, and tactiql asks the network beside it); what of
   the earlier response comes after the newer answer passed, every payload of it, is dropped before the cache stores
   it, and the part shows from whichever response brings it. — later-mutation-compiled.test.ts › a mutation between
   the parts (both caches); later.ts › mutations and values no query handed out › a mutation between parts
@@ -77,7 +77,7 @@ compiler's own page on both caches, in React and Preact.
 
 ## A part asked alone
 
-The compiler gives a part a `retry` operation (`<label>_retry`) when its object can be asked by its key (`node(id:)`, or the config's `refetch` field for its type) and the part is in no list; `nogql print` says which way each part's retry asks. The code: `retryParts` and `askPart` in `src/parts.ts`, `answerWith` in `src/hydration.ts`.
+The compiler gives a part a `retry` operation (`<label>_retry`) when its object can be asked by its key (`node(id:)`, or the config's `refetch` field for its type) and the part is in no list; `tactiql print` says which way each part's retry asks. The code: `retryParts` and `askPart` in `src/parts.ts`, `answerWith` in `src/hydration.ts`.
 
 - A client of `connect()` whose queries pass through a cache (document cache, Graphcache): the retry sends the part's operation alone, `network-only`, with the query's variables it takes and the object's key (`part` in the request log, `cause.name` the label); the `<Later>` is `pending` until it is given. — later.ts › a part's retry asked alone › asks the part alone (document cache, Graphcache)
 - The answer is merged at the part's place into the query's latest result, the part's errors replaced by the retry's, and given to the query as the network's answer (`answerWith`, through the cache, which keeps it; `carried`, which sets the key's errors and tells call sites that hold their result): mounting again reads it from the cache, also after the reader left before the answer. — › answered after its reader left (document cache, Graphcache)

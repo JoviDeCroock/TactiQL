@@ -25,13 +25,13 @@ import { resetHydration } from '../src/testing.ts';
 afterEach(resetHydration);
 
 /** The framework's way to insert HTML: one per request, in a context, as Next.js gives it (`ServerInsertedHTMLContext`). */
-vi.mock('@nogql/runtime/insert-html', async () => {
+vi.mock('@tactiql/runtime/insert-html', async () => {
   const { createContext, useContext } = await import('react');
   const Inserting = createContext<((render: () => unknown) => void) | undefined>(undefined);
   return { Inserting, useInsertHTML: () => useContext(Inserting) };
 });
 // @ts-expect-error: only the mock above has it.
-const { Inserting } = (await import('@nogql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
+const { Inserting } = (await import('@tactiql/runtime/insert-html')) as { Inserting: import('react').Context<((render: () => unknown) => void) | undefined> };
 
 const definition: CompiledDefinition = {
   arity: 1,
@@ -205,7 +205,7 @@ describe('in the browser', () => {
       element.textContent = scripts![0]!;
       page.document.body.appendChild(element);
       // The scripts' global (symbol-keyed members are not mirrored onto the Window object).
-      const list = (page as unknown as { eval(code: string): unknown }).eval('globalThis[Symbol.for("nogql.streamed")]') as { results: Record<string, unknown> }[] | undefined;
+      const list = (page as unknown as { eval(code: string): unknown }).eval('globalThis[Symbol.for("tactiql.streamed")]') as { results: Record<string, unknown> }[] | undefined;
       expect(list).toHaveLength(1);
       expect(JSON.stringify(list![0]!.results)).toContain('t1');
       expect(element.isConnected).toBe(false);

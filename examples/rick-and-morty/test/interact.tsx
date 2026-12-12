@@ -1,7 +1,7 @@
 // Runs the app in a DOM against recorded responses and uses it like a person would. The
 // end-to-end test builds this with the Vite plugin and runs it with happy-dom's window
 // installed as the global one.
-import { mock } from '@nogql/runtime/testing';
+import { mock } from '@tactiql/runtime/testing';
 import { signal } from '@preact/signals';
 import { render } from 'preact';
 import { App } from '../src/App';

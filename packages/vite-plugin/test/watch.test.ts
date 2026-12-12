@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogql from '../src/index.ts';
+import tactiql from '../src/index.ts';
 import { viteBuildWatch } from './watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,7 +61,7 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
       configFile: false,
       logLevel: 'silent',
       mode: 'development',
-      plugins: [nogql()],
+      plugins: [tactiql()],
       build: {
         watch: viteBuildWatch,
         outDir: 'dist',

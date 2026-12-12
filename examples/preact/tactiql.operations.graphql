@@ -1,0 +1,124 @@
+# tactiql operations: every request this app sends, field by field. Generated: do not edit.
+# `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
+# A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
+# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
+# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
+# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
+# a read changes nothing here. `__typename` is left out.
+
+# AddTodo_onSubmit_addTodoMutation · mutation · src/AddTodo.tsx › AddTodo › onSubmit · id db1426ad83a8
+mutation AddTodo_onSubmit_addTodoMutation($text: String!) {
+  addTodo(text: $text) {
+    #@ read at src/AddTodo.tsx › AddTodo › onSubmit
+    author {
+      id  # key
+      #@ read at src/AddTodo.tsx › AddTodo › onSubmit
+      name
+    }
+    id  # key
+    #@ read at src/AddTodo.tsx › AddTodo › onSubmit
+    text
+  }
+}
+# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
+# after this mutation: TodoListQuery: asked again: list of Todo, link to User from Query, Todo
+# after this mutation: Viewer_viewerQuery: asked again: link to User from Query
+
+# AllTodos_feedPagesQuery · query · src/AllTodos.tsx › AllTodos · id 0fc03707eb6a
+query AllTodos_feedPagesQuery($offset: Int) {
+  #@ read at src/AllTodos.tsx › AllTodos › feed
+  todos(limit: 3, offset: $offset) {  # list
+    #@ read at src/AllTodos.tsx › AllTodos
+    id  # per item of todos(limit: 3, offset: $offset) · key
+    #@ read at src/AllTodos.tsx › AllTodos
+    text  # per item of todos(limit: 3, offset: $offset)
+  }
+}
+
+# LatestTodo_todoAddedSubscription · subscription · src/LatestTodo.tsx › LatestTodo · id 4c3aee9d0ca4
+subscription LatestTodo_todoAddedSubscription {
+  todoAdded {
+    #@ for other queries (Todo.author): src/TodoItem.tsx › TodoItem
+    author {  # for other queries
+      id  # key
+    }
+    #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList
+    id  # key · for other queries
+    #@ for other queries (Todo.status): src/TodoItem.tsx › TodoItem
+    status  # for other queries
+    #@ read at src/LatestTodo.tsx › LatestTodo
+    text
+  }
+}
+
+# LatestTodo_todoAddedSubscription2 · subscription · src/LatestTodo.tsx › LatestTodo · id 4b30479e89d4
+subscription LatestTodo_todoAddedSubscription2 {
+  todoAdded {
+    #@ for other queries (Todo.author): src/TodoItem.tsx › TodoItem
+    author {  # for other queries
+      id  # key
+    }
+    #@ for other queries (Todo.id): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList
+    id  # key · for other queries
+    #@ for other queries (Todo.status): src/TodoItem.tsx › TodoItem
+    status  # for other queries
+    #@ for other queries (Todo.text): src/AllTodos.tsx › AllTodos, src/TodoItem.tsx › TodoItem
+    text  # for other queries
+  }
+}
+
+# TodoItem_toggleTodoMutation · mutation · src/TodoItem.tsx › TodoItem · id bc47734225f8
+mutation TodoItem_toggleTodoMutation($id: ID!) {
+  toggleTodo(id: $id) {
+    todo {  # in an optimistic value
+      id  # key · in an optimistic value
+      status  # in an optimistic value
+    }
+  }
+}
+# after this mutation: AllTodos_feedPagesQuery: asked again: list of Todo
+# after this mutation: TodoListQuery: asked again: list of Todo
+
+# TodoListQuery · query · src/TodoList.tsx › TodoList · id 28a9af017b3c
+query TodoListQuery($limit: Int, $comments: Int = 2, $detailed: Boolean!) {
+  #@ read at src/TodoList.tsx › TodoList
+  todos(limit: $limit) {  # list
+    #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
+    author @include(if: $detailed) {  # per item of todos(limit: $limit)
+      id  # per item of todos(limit: $limit) · when $detailed · key
+      #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
+      name  # per item of todos(limit: $limit) · when $detailed
+    }
+    #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
+    comments(first: $comments) {  # list · per item of todos(limit: $limit)
+      #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
+      body  # per item of todos(limit: $limit) › comments(first: $comments)
+      #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
+      id  # per item of todos(limit: $limit) › comments(first: $comments) · key
+    }
+    #@ read at src/TodoItem.tsx › TodoItem, src/TodoList.tsx › TodoList · from src/TodoList.tsx › TodoList `todo`
+    id  # per item of todos(limit: $limit) · key
+    #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
+    status  # per item of todos(limit: $limit)
+    #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
+    text  # per item of todos(limit: $limit)
+  }
+  #@ read at src/TodoList.tsx › TodoList
+  viewer {
+    id  # key
+    #@ read at src/TodoList.tsx › TodoList
+    name
+  }
+}
+
+# Viewer_viewerQuery · query · src/Viewer.tsx · id f206f2c3c3d1
+query Viewer_viewerQuery {
+  #@ read at src/Viewer.tsx › viewer
+  viewer {
+    #@ read at src/Viewer.tsx › Avatar
+    avatar(size: 32)
+    id  # key
+    #@ read at src/Viewer.tsx › Avatar, src/Viewer.tsx › Greeting, src/Viewer.tsx › titleFor
+    name
+  }
+}

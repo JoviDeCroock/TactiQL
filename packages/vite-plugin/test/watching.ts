@@ -38,14 +38,14 @@ export const viteBuildWatch = { chokidar: { usePolling: true, interval: POLL } }
 export const webpackWatch = { poll: POLL, aggregateTimeout: 50 };
 
 /**
- * For a watcher in a child process. Vite's and Vitest's: `NOGQL_TEST_WATCH`, which the
+ * For a watcher in a child process. Vite's and Vitest's: `TACTIQL_TEST_WATCH`, which the
  * fixtures' configs give as `server.watch` (Vite's chokidar reads `CHOKIDAR_USEPOLLING` only
  * after it chose FSEvents on macOS: its watcher said `usePolling: true` and took FSEvents'
  * events, seconds late under load). Watchpack's (Next's route watcher, webpack):
  * `WATCHPACK_POLLING`. Next's own compiles poll through `watchOptions.pollIntervalMs` in its
  * config.
  */
-export const pollingEnv: Record<string, string> = { NOGQL_TEST_WATCH: JSON.stringify(viteWatch), CHOKIDAR_USEPOLLING: 'true', CHOKIDAR_INTERVAL: String(POLL), WATCHPACK_POLLING: String(POLL) };
+export const pollingEnv: Record<string, string> = { TACTIQL_TEST_WATCH: JSON.stringify(viteWatch), CHOKIDAR_USEPOLLING: 'true', CHOKIDAR_INTERVAL: String(POLL), WATCHPACK_POLLING: String(POLL) };
 
 /** Touches files and directories, their contents unchanged: a save that changes nothing. */
 export function touch(paths: Iterable<string>): void {
@@ -83,7 +83,7 @@ export function unwatched(watcher: { getWatched(): Record<string, string[]> }, p
 
 /**
  * The files at a project's root and under its `src`: what a watcher has before a test edits
- * the project. Not nogql's generated modules (`src/graphql.ts`, `src/graphql.testing.ts`),
+ * the project. Not tactiql's generated modules (`src/graphql.ts`, `src/graphql.testing.ts`),
  * which no test edits: the plugin writes them as the server starts, and a polling watcher
  * that reads `src` just before one is created and starts polling it just after never has it.
  */

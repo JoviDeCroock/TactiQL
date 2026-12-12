@@ -12,7 +12,7 @@ export async function Bound() {
   const go = remove.bind(null);
   return go(todo);
 }
-// What NOGQL1055 says to write for data bound with it (actionsBoundData.ts).
+// What TACTIQL1055 says to write for data bound with it (actionsBoundData.ts).
 export async function BoundAdvised() {
   const todo = startQuery().todos({ limit: 2 })[1]!;
   const { remove } = useRemove();

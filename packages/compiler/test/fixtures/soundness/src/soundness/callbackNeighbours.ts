@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 
 // The neighbours of a callback a helper runs with the object (callbackParamWrites.ts):
-// each writes `p` after the query starts, through a callback, and is NOGQL1004 at the
+// each writes `p` after the query starts, through a callback, and is TACTIQL1004 at the
 // read. (By a library's helper, or one a parameter holds: the development check,
 // callbackNeighboursCaught.ts. What is not a write of `p`: callbackNeighboursFine.ts.)
 

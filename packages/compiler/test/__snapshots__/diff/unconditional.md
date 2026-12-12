@@ -1,4 +1,4 @@
-**nogql diff against origin/main (merge base 012345678)**: 1 operation changed.
+**tactiql diff against origin/main (merge base 012345678)**: 1 operation changed.
 
 <details>
 <summary><code>SidebarQuery</code>: ~ name is fetched always now (was @include(if: $showName))</summary>

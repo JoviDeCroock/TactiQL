@@ -10,7 +10,7 @@ export function Chosen({ open }: { open: boolean }) {
   return todo && (open ? <Later pending="waiting"><Title todo={todo} /></Later> : <Title todo={todo} />);
 }
 
-// Both under `open`: the part brings nothing the first part does not whenever it is there (NOGQL1345).
+// Both under `open`: the part brings nothing the first part does not whenever it is there (TACTIQL1345).
 export function SameCondition({ open }: { open: boolean }) {
   const todo = startQuery().todo({ id: '1' });
   return todo && <div>{open && <Title todo={todo} />}{open && <Later pending="waiting"><Title todo={todo} /></Later>}</div>;

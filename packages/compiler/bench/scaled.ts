@@ -10,7 +10,7 @@
  *   node packages/compiler/bench/scaled.ts <dir> [--features 60]
  *
  * Then: `node packages/compiler/bench/profile.ts <dir>`, or the CLI with
- * `--config <dir>/nogql.config.json`.
+ * `--config <dir>/tactiql.config.json`.
  */
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -30,7 +30,7 @@ export function writeScaledApp(root: string, features = 60, { leafSites = 0 }: {
   copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
   for (const name of ['react.d.ts', 'jsx.d.ts', 'runtime.d.ts']) copyFileSync(join(fixture, 'src', name), join(root, 'src', name));
-  writeFileSync(join(root, 'nogql.config.json'), JSON.stringify({ schema: 'schema.graphql' }, null, 2) + '\n');
+  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }, null, 2) + '\n');
   let modules = 0;
   const write = (path: string, text: string) => {
     mkdirSync(dirname(join(root, 'src', path)), { recursive: true });

@@ -69,9 +69,9 @@ export interface ServerReach {
 /** A finding of this module, before it becomes a diagnostic. */
 export interface ServerFinding {
   /**
-   * `connect`: a client made at a server module's top level (NOGQL1186). `visitor`: a client
+   * `connect`: a client made at a server module's top level (TACTIQL1186). `visitor`: a client
    * whose options it says are the signed-in visitor's (`clientComponentsAsVisitor: true`) made
-   * where no visitor is known (NOGQL1270): at the top level, or in a function that neither
+   * where no visitor is known (TACTIQL1270): at the top level, or in a function that neither
    * reads `cookies()` or `headers()` nor takes a request.
    */
   code: 'hook' | 'connect' | 'visitor';
@@ -1176,7 +1176,7 @@ export class ServerGraph {
   /**
    * Development builds of a `'use client'` module: the components it exports receive props
    * from server components as plain JSON (Flight), without the guard. Each fragment prop is
-   * wrapped again as the component starts (`todo = $nogqlSnapshot(todo, "Status_todo")`),
+   * wrapped again as the component starts (`todo = $tactiqlSnapshot(todo, "Status_todo")`),
    * so a read its fragment does not select throws there too. Props destructured in the
    * parameter list, or read from a `props` parameter, are covered; others are left alone.
    */

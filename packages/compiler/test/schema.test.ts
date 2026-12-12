@@ -2,10 +2,10 @@
  * The server's schema, taken as it is: a schema graphql-js calls invalid for a rule that does not
  * concern the documents (GitHub's has an implementation's `id` deprecated where `Node.id` is not)
  * compiles, and what graphql-js says of it is the schema's `problems`, for the note of
- * `nogql check`. A schema codegen cannot type (a field of a type it does not define, a field
- * returning a union of nothing) is NOGQL2006 when the compiler starts, at the type and field in
+ * `tactiql check`. A schema codegen cannot type (a field of a type it does not define, a field
+ * returning a union of nothing) is TACTIQL2006 when the compiler starts, at the type and field in
  * the schema file. A read that does reach what is wrong (an interface's field that a type claiming the interface
- * lacks) is NOGQL2007 at the read.
+ * lacks) is TACTIQL2007 at the read.
  */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -50,7 +50,7 @@ afterAll(() => {
 });
 
 function world(sdl: string, module: string): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-schema-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-schema-')));
   worlds.push(root);
   mkdirSync(join(root, 'src'));
   writeFileSync(join(root, 'schema.graphql'), sdl);
@@ -81,10 +81,10 @@ describe('a schema graphql-js calls invalid', () => {
     expect(problems).toEqual(PROBLEMS);
   }, compileLimit(3));
 
-  it("a read of an interface's field that a type implementing it lacks is NOGQL2007 at the read; narrowed, it compiles", async () => {
+  it("a read of an interface's field that a type implementing it lacks is TACTIQL2007 at the read; narrowed, it compiles", async () => {
     const read = await checked("import { startQuery } from './graphql';\n\nexport function ownerName() {\n  return startQuery().owner?.name;\n}\n");
     expect(read.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.line, diagnostic.recipe, diagnostic.message])).toEqual([[
-      'NOGQL2007', 4, 'narrow-to-types',
+      'TACTIQL2007', 4, 'narrow-to-types',
       '"startQuery().owner?.name" reads Named.name, which Project does not have, though the schema says it implements Named: the server\'s ' +
         'answer for a Project has no name. Read it where the value is narrowed to a type that has the field (by __typename), or have the server\'s schema fixed.',
     ]]);
@@ -100,11 +100,11 @@ describe('a schema graphql-js calls invalid', () => {
   });
 });
 
-describe('a schema codegen cannot type (NOGQL2006)', () => {
+describe('a schema codegen cannot type (TACTIQL2006)', () => {
   it('a field of a type the schema does not define: each, at its place in the schema file', async () => {
     const root = world('type Query {\n  project: Project\n}\n\ntype Project {\n  id: ID!\n  owner: Owner\n  files(after: Cursor): [String!]\n}\n', 'export {};\n');
     await expect(Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }))).rejects.toThrow(
-      'nogql: NOGQL2006 the schema refers to 2 types it does not define:\n' +
+      'tactiql: TACTIQL2006 the schema refers to 2 types it does not define:\n' +
         `  ${join(root, 'schema.graphql')}:7:10 - Project.owner has type Owner, which the schema does not define.\n` +
         `  ${join(root, 'schema.graphql')}:8:16 - Project.files(after:) has type Cursor, which the schema does not define.\n`,
     );

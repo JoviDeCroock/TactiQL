@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 
 // Schema data handed whole to a function that reads or lists every field the object has (QA13 #10): the query selects
-// the fields code reads by name, so these got only what other code read. Each is NOGQL1351.
+// the fields code reads by name, so these got only what other code read. Each is TACTIQL1351.
 export function Stringified() {
   const todo = startQuery().todo({ id: '1' })!;
   return [todo.id, JSON.stringify(todo)];

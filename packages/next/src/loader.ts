@@ -1,46 +1,46 @@
 /**
- * `@nogql/next/loader`: the nogql compiler as a webpack loader, for Turbopack, which runs
+ * `@tactiql/next/loader`: the tactiql compiler as a webpack loader, for Turbopack, which runs
  * webpack loaders (`turbopack.rules`) in worker processes of its own. Each process keeps
  * one compiler per project; every compiler sees the whole project, so all of them write
  * the same documents for the server graph and the client graph.
  */
 import { createHash } from 'node:crypto';
 import { appendFileSync, statSync } from 'node:fs';
-import { BuildSession, type NextOptions, type NogqlConfig } from '@nogql/compiler';
+import { BuildSession, type NextOptions, type TactiqlConfig } from '@tactiql/compiler';
 import { projectFiles, type FileChange } from './project.ts';
 
-/** What `withNogql` passes the loader: plain data, as Turbopack requires. */
+/** What `withTactiql` passes the loader: plain data, as Turbopack requires. */
 export interface LoaderOptions {
   root: string;
-  config?: NogqlConfig | string;
+  config?: TactiqlConfig | string;
   verify?: boolean;
   /** The manifest of the build that is running (see `BuildOptions.buildManifest`). */
   buildManifest?: string;
-  /** What of the Next.js config decides where its routes are (see `withNogql`). */
+  /** What of the Next.js config decides where its routes are (see `withTactiql`). */
   next?: NextOptions;
   /** False: `next dev` leaves the operations snapshot alone (see `BuildOptions.snapshot`). */
   snapshot?: boolean;
   /**
-   * `withNogql`'s hash of these options and of `@nogql/next` itself: part of the options, so of
+   * `withTactiql`'s hash of these options and of `@tactiql/next` itself: part of the options, so of
    * the key Turbopack caches a module's output by, which a change of either makes new.
    */
   stamp?: string;
 }
 
 /**
- * Where `withNogql` puts the project's current loader options for the loader (in the environment
+ * Where `withTactiql` puts the project's current loader options for the loader (in the environment
  * of the process that loads next.config, which Turbopack's worker processes inherit). The
  * loader takes them over the options it is called with: Turbopack's persistent dev cache runs
  * cached loader tasks again with the options of the config they were cached under (see
  * examples/next/e2e/upstream/turbopack-stale-loader-options), after that config changed.
  */
 export function optionsVariable(root: string, distDir = '.next'): string {
-  return `NOGQL_NEXT_LOADER_${createHash('sha256').update(`${root}\0${distDir}`).digest('hex').slice(0, 16).toUpperCase()}`;
+  return `TACTIQL_NEXT_LOADER_${createHash('sha256').update(`${root}\0${distDir}`).digest('hex').slice(0, 16).toUpperCase()}`;
 }
 
 /**
- * The options to run with: `withNogql`'s current ones for the project (`current`), else the
- * ones given (the loader used without `withNogql`).
+ * The options to run with: `withTactiql`'s current ones for the project (`current`), else the
+ * ones given (the loader used without `withTactiql`).
  */
 export function currentOptions(given: LoaderOptions): { options: LoaderOptions; current: boolean } {
   const value = process.env[optionsVariable(given.root, given.next?.distDir)];
@@ -91,7 +91,7 @@ function mtime(file: string): number | undefined {
  * The project's session. Called with other options than it was made with, it stays when those
  * are only what a call carries (the first ones win: a worker never runs two sessions of a
  * project side by side, each with its own idea of the project), and is made again with
- * `withNogql`'s current ones when they changed.
+ * `withTactiql`'s current ones when they changed.
  */
 async function runningFor({ options, current }: { options: LoaderOptions; current: boolean }, production: boolean): Promise<Running> {
   const id = JSON.stringify([options.root, options.next?.distDir, production]);
@@ -154,7 +154,7 @@ function writeManifest(running: Running): void {
   try {
     text = session.manifest();
   } catch {
-    // Two operations share a name: the module that has one reports NOGQL2001.
+    // Two operations share a name: the module that has one reports TACTIQL2001.
     return;
   }
   if (text === running.manifest) return;
@@ -162,7 +162,7 @@ function writeManifest(running: Running): void {
   session.writeManifest();
 }
 
-/** A line of `NOGQL_NEXT_LOADER_TRACE`: a loader call, or a write of the operations snapshot. */
+/** A line of `TACTIQL_NEXT_LOADER_TRACE`: a loader call, or a write of the operations snapshot. */
 export type Traced = TracedCall | TracedSnapshot;
 
 /** A loader call. */
@@ -172,7 +172,7 @@ export interface TracedCall {
   /** The `snapshot` setting of the options the call carried, and of those it ran with. */
   given: boolean;
   used: boolean;
-  /** Whether it ran with `withNogql`'s current options (see `currentOptions`). */
+  /** Whether it ran with `withTactiql`'s current options (see `currentOptions`). */
   current: boolean;
 }
 
@@ -185,7 +185,7 @@ export interface TracedSnapshot {
 export const isCall = (line: Traced): line is TracedCall => 'file' in line;
 
 /**
- * `NOGQL_NEXT_LOADER_TRACE`: a file each loader call appends a line to (`TracedCall`), which
+ * `TACTIQL_NEXT_LOADER_TRACE`: a file each loader call appends a line to (`TracedCall`), which
  * options it carried and which it ran with: how a test of `next dev` sees the options of every
  * call of Turbopack's workers, the stale ones included. The snapshot's delayed write adds one
  * (`TracedSnapshot`) when it ran.
@@ -196,11 +196,11 @@ function trace(file: string, given: LoaderOptions, { options, current }: { optio
 }
 
 function traceLine(line: Traced): void {
-  const path = process.env.NOGQL_NEXT_LOADER_TRACE;
+  const path = process.env.TACTIQL_NEXT_LOADER_TRACE;
   if (path) appendFileSync(path, `${JSON.stringify(line)}\n`);
 }
 
-export default function nogqlLoader(this: LoaderContext, code: string): void {
+export default function tactiqlLoader(this: LoaderContext, code: string): void {
   const callback = this.async();
   const given = this.getOptions();
   const resolved = currentOptions(given);
@@ -223,7 +223,7 @@ export default function nogqlLoader(this: LoaderContext, code: string): void {
         for (const file of running.times.keys()) this.addDependency(file);
         for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
       } else if (result.watchesProject) {
-        // A module with a hook outside a 'use client' module: a route created now can render it on the server (NOGQL1185).
+        // A module with a hook outside a 'use client' module: a route created now can render it on the server (TACTIQL1185).
         for (const directory of projectFiles(session).roots) this.addContextDependency(directory);
       }
       // A note once, on the compile that introduces it (see `SessionResult.notes`).

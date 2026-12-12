@@ -1,9 +1,9 @@
 /**
- * What `nogql print <mutation>` says will be asked again after a mutation call, against what
+ * What `tactiql print <mutation>` says will be asked again after a mutation call, against what
  * the request log says was asked, name by name, for each scenario of `patch.ts`. The program
  * is the compiler's fixture `patch-print`: the views of those scenarios and one call per
  * scenario, as an app writes them (the help desk's schema). It is compiled, and the same
- * compiler gives print's verdict per query: `asks` of `nogql print --json` (`mutationAsks`),
+ * compiler gives print's verdict per query: `asks` of `tactiql print --json` (`mutationAsks`),
  * which is urql's document cache's; with Graphcache, the fixture is compiled as a project on
  * Graphcache is (`graphcache: true`) and print's verdict is its rule (a query that holds an
  * object of the result and reads a field the result does not carry), the patch's, `refetch`'s
@@ -59,12 +59,12 @@ async function compile(graphcache: boolean) {
     for (const file of ['graphql.ts', ...files]) {
       const path = join(root, 'src', file);
       const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-      const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+      const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
       writeFileSync(join(out, file.replace(/\.tsx$/, '.ts')), resolved);
     }
     const queries = result.operations.filter((each) => each.kind === 'query');
     /**
-     * Print's verdict per query after a mutation call, as `nogql print <mutation> --json` gives
+     * Print's verdict per query after a mutation call, as `tactiql print <mutation> --json` gives
      * it (`asks`), by the project's rule. With Graphcache, beside its rule and the call's own
      * asks, Graphcache's own: it asks a query with a list of a type the result is an object of
      * again itself when that object is new to it, whatever `refetch` says (9.0.3).
@@ -147,7 +147,7 @@ const asked = (log: RequestLog) =>
     .map((entry) => [entry.operation, entry.reason === 'stale' ? 'stale: patch' : entry.cause?.rule ?? '-']));
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
-describe('nogql print <mutation> against the request log, for each patch scenario', () => {
+describe('tactiql print <mutation> against the request log, for each patch scenario', () => {
   it('compiles the fixture against the help desk the scenarios run on', () => {
     expect(apps.document.diagnostics).toEqual([]);
     expect(apps.Graphcache.diagnostics).toEqual([]);

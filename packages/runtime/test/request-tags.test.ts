@@ -1,5 +1,5 @@
 /**
- * Every operation nogql starts carries `operation.context.nogql` (why it was started), in
+ * Every operation tactiql starts carries `operation.context.tactiql` (why it was started), in
  * a production build too: an exchange can read it (a header for server logs, devtools).
  */
 import { Client, cacheExchange, makeResult, composeExchanges, createRequest, fetchExchange, gql, makeOperation, mapExchange, type Exchange, type Operation } from '@urql/core';
@@ -50,8 +50,8 @@ describe('why an operation was started', () => {
     const queries = await load<Queries>('queries.ts');
     expect(await queries.text()).toBe('todo 1');
     const query = seen.find((operation) => operation.kind === 'query')!;
-    expect(query.context.nogql).toEqual({ id: expect.any(Number), reason: 'call', cause: { name: 'queries_todoQueryQuery' } });
-    expect(JSON.stringify(query.context.nogql)).not.toContain('"1"');
+    expect(query.context.tactiql).toEqual({ id: expect.any(Number), reason: 'call', cause: { name: 'queries_todoQueryQuery' } });
+    expect(JSON.stringify(query.context.tactiql)).not.toContain('"1"');
   });
 });
 
@@ -74,7 +74,7 @@ describe('the request log names the requests that went out', () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   // urql's queue keeps one operation per key: the cache asking again in the same tick
-  // replaces the request nogql asked again, and that operation is the one that goes out.
+  // replaces the request tactiql asked again, and that operation is the one that goes out.
   it('a request asked again keeps its reason when another operation of its key replaces it in the queue', async () => {
     const { client, log, sent, release } = setup();
     const request = createRequest(document, {});

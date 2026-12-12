@@ -1,5 +1,5 @@
 /**
- * Applying the machine fixes of diagnostics (`fix.edits`), as `nogql check --fix` does.
+ * Applying the machine fixes of diagnostics (`fix.edits`), as `tactiql check --fix` does.
  * Edits of one file are applied from the last to the first. A fix whose edits overlap an
  * edit of a fix already taken in this round is left for the next round: after the files are
  * written and checked again, it is reported again at its new offsets (two names taken off

@@ -3,7 +3,7 @@
 ```sh
 pnpm install --frozen-lockfile
 pnpm test                               # type check, then every test
-pnpm --filter nogql-example-todos dev   # an example app
+pnpm --filter tactiql-example-todos dev   # an example app
 ```
 
 Coding agents: [AGENTS.md](AGENTS.md) has the rules for working in this repository.
@@ -22,9 +22,9 @@ Coding agents: [AGENTS.md](AGENTS.md) has the rules for working in this reposito
 | `pnpm test:matrix` | the edit matrix: every kind of edit of every module of the soundness fixture and the shared app, on both backends, each step compiled as a dev server and as webpack would and compared with a cold build. Four files, one at a time, an hour or more each: run it alone on a quiet machine. Not part of `pnpm test`, which runs its fixed cut (`editMatrixCut.test.ts`). It is for a change to `build.ts`, to the compiler's dependency code (`dependsOf`, `affected`, `changes`, what `hostFor` records) or to a plugin's watch code; `pnpm test:changed` names it then, and does not run it |
 | `pnpm exec vitest run <file> -t '<name>'` | one file, or one test, from the repository root |
 
-A change to how tests run (a vitest config, a package's `package.json` or tsconfig, the lockfile) concerns every test: `pnpm test:changed` names it, and `pnpm test` is the run for it, as before a merge. The Next end-to-end test (`pnpm --filter nogql-example-next test:e2e`) is not part of `pnpm test`: run it when `packages/next`, the runtime's server or hydration modules, the plugins or `examples/next` change.
+A change to how tests run (a vitest config, a package's `package.json` or tsconfig, the lockfile) concerns every test: `pnpm test:changed` names it, and `pnpm test` is the run for it, as before a merge. The Next end-to-end test (`pnpm --filter tactiql-example-next test:e2e`) is not part of `pnpm test`: run it when `packages/next`, the runtime's server or hydration modules, the plugins or `examples/next` change.
 
-Vitest defaults to four workers or half the available cores, whichever is smaller. Set `NOGQL_TEST_WORKERS` to a count or percentage. The runner caps it at half the cores, with a minimum of one worker. Use `NOGQL_TEST_WORKERS=2` when sharing a machine. Each worker limits Go and Rayon to one thread of work so nested compilers and bundlers share the CPU.
+Vitest defaults to four workers or half the available cores, whichever is smaller. Set `TACTIQL_TEST_WORKERS` to a count or percentage. The runner caps it at half the cores, with a minimum of one worker. Use `TACTIQL_TEST_WORKERS=2` when sharing a machine. Each worker limits Go and Rayon to one thread of work so nested compilers and bundlers share the CPU.
 
 Timeouts allow ten times a test's quiet run time, with a one-minute minimum. Scaling tests count checker requests or CPU time. On macOS, use `caffeinate -i -s pnpm test` to keep the machine awake.
 
@@ -44,7 +44,7 @@ changes to call resolution and recursive analysis.
 - [`docs/guide/`](docs/guide/): the full manual, one file per area. Its code samples are tests
   (see AGENTS.md).
 - [`packages/cli/agents.md`](packages/cli/agents.md) and
-  [`packages/cli/topics/`](packages/cli/topics/): the guide `nogql agents` prints for coding agents
+  [`packages/cli/topics/`](packages/cli/topics/): the guide `tactiql agents` prints for coding agents
   in an app, shipped with the CLI.
 - [`skills/`](skills/): the installable skills for agents building apps.
 - [`docs/`](docs/): the Pracht documentation site. From the repository root, run `pnpm docs:dev`

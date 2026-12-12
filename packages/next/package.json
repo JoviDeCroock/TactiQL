@@ -1,7 +1,7 @@
 {
-  "name": "@nogql/next",
+  "name": "@tactiql/next",
   "version": "0.0.0",
-  "description": "nogql for Next.js: the compiler in webpack and Turbopack, for server and client components",
+  "description": "tactiql for Next.js: the compiler in webpack and Turbopack, for server and client components",
   "keywords": [
     "graphql",
     "urql",
@@ -47,8 +47,8 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@nogql/compiler": "workspace:*",
-    "@nogql/unplugin": "workspace:*"
+    "@tactiql/compiler": "workspace:*",
+    "@tactiql/unplugin": "workspace:*"
   },
   "peerDependencies": {
     "next": ">=15.3",

@@ -1,4 +1,4 @@
-**nogql diff against origin/main (merge base 012345678)**: 2 operations changed.
+**tactiql diff against origin/main (merge base 012345678)**: 2 operations changed.
 
 <details>
 <summary><code>PageQuery</code>: + comments(first: 2) { id }   in todo(id: $id)</summary>

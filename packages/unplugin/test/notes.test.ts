@@ -1,5 +1,5 @@
 /**
- * Notes (NOGQL1342, NOGQL1349) through the bundlers without Vite: none in a one-off build, as
+ * Notes (TACTIQL1342, TACTIQL1349) through the bundlers without Vite: none in a one-off build, as
  * in a dev server in a watched one. The session starts with `serve: false` for every bundler
  * (`src/index.ts`) and is told it is watched (`BuildSession.watching`): by webpack's and
  * Rspack's `watchRun`, Rollup's and Rolldown's `meta.watchMode`, and for esbuild by a build of a
@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogqlEsbuild from '../src/esbuild.ts';
+import tactiqlEsbuild from '../src/esbuild.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-notes-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-notes-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A module whose guard the query cannot keep: `user.handle === 'ada'` is query data. */
@@ -53,11 +53,11 @@ describe('notes in an incremental build', { timeout: compileLimit(1) }, () => {
       outdir: 'dist',
       write: false,
       packages: 'external',
-      plugins: [nogqlEsbuild({ config: { schema: 'schema.graphql' } })],
+      plugins: [tactiqlEsbuild({ config: { schema: 'schema.graphql' } })],
       logLevel: 'silent',
     });
     expect(result.outputFiles!.map((output) => output.text).join('\n')).toContain('"once"');
-    expect(result.warnings.filter((warning) => warning.text.includes('NOGQL1342'))).toEqual([]);
+    expect(result.warnings.filter((warning) => warning.text.includes('TACTIQL1342'))).toEqual([]);
   });
 
   it('esbuild context().rebuild(): no note on the first build; a rebuild is watched, and says each note once', async () => {
@@ -73,12 +73,12 @@ describe('notes in an incremental build', { timeout: compileLimit(1) }, () => {
       outdir: 'dist',
       write: false,
       packages: 'external',
-      plugins: [nogqlEsbuild({ config: { schema: 'schema.graphql' } })],
+      plugins: [tactiqlEsbuild({ config: { schema: 'schema.graphql' } })],
       logLevel: 'silent',
     });
     const notes = async () => {
       const result = await context.rebuild();
-      return { code: result.outputFiles!.map((output) => output.text).join('\n'), notes: result.warnings.map((warning) => warning.text).filter((text) => text.includes('NOGQL1342')) };
+      return { code: result.outputFiles!.map((output) => output.text).join('\n'), notes: result.warnings.map((warning) => warning.text).filter((text) => text.includes('TACTIQL1342')) };
     };
     try {
       const first = await notes();

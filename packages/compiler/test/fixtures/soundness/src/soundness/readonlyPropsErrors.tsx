@@ -2,7 +2,7 @@ import { startQuery, type Todo } from '../graphql';
 
 // Data typed by a library's mapped type over the project's (Readonly<P>, the props of a
 // class component; Pick, Partial, ...) handed to a function that reads it: was silent, the
-// fields it reads missing from the query; now NOGQL1007 like the plain type.
+// fields it reads missing from the query; now TACTIQL1007 like the plain type.
 function byline(props: { todo: Todo }) {
   return props.todo.author?.name ?? '';
 }

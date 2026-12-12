@@ -1,5 +1,5 @@
 /**
- * NOGQL1185 against what a Next.js server runs: one case per shape in which the server reaches
+ * TACTIQL1185 against what a Next.js server runs: one case per shape in which the server reaches
  * a hook (see `fixtures/server-shapes.ts`, which records what `next dev` does with each),
  * written into one project, checked on both backends. A hook the server would run is reported
  * where it is called; code only the browser runs, or nothing runs, is left alone.
@@ -44,13 +44,13 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-/** The NOGQL1185 of each case, as `file:line` under `src/`. */
+/** The TACTIQL1185 of each case, as `file:line` under `src/`. */
 function flaggedByCase(diagnostics: readonly Diagnostic[]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const shape of shapes) {
     const files = new Set(Object.keys(shape.files).map((file) => join(root, 'src', file)));
     out[shape.id] = diagnostics
-      .filter((diagnostic) => diagnostic.code === 'NOGQL1185' && files.has(diagnostic.file))
+      .filter((diagnostic) => diagnostic.code === 'TACTIQL1185' && files.has(diagnostic.file))
       .map((diagnostic) => `${diagnostic.file.slice(root.length + 5)}:${diagnostic.line}`)
       .sort();
   }
@@ -66,7 +66,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a Next.js server runs, 
 
   it('reports each hook the server runs, and none it does not', () => {
     const { diagnostics } = compiler.check();
-    expect(diagnostics.filter((diagnostic) => diagnostic.code !== 'NOGQL1185').map((diagnostic) => `${diagnostic.code} ${diagnostic.file}: ${diagnostic.message}`)).toEqual([]);
+    expect(diagnostics.filter((diagnostic) => diagnostic.code !== 'TACTIQL1185').map((diagnostic) => `${diagnostic.code} ${diagnostic.file}: ${diagnostic.message}`)).toEqual([]);
     const expected = Object.fromEntries(shapes.map((shape) => [shape.id, [...shape.flagged].sort()]));
     expect(flaggedByCase(diagnostics)).toEqual(expected);
   });
@@ -150,8 +150,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what the server runs outside
   };
 
   it('starts at the modules nothing imports but tests, and at the files entries names', async () => {
-    expect(await flagged(true)).toEqual(['NOGQL1185 routes/home.tsx:4']);
-    expect(await flagged({ entries: ['src/routes/*.tsx'] })).toEqual(['NOGQL1185 routes/about.tsx:4', 'NOGQL1185 routes/home.tsx:4']);
+    expect(await flagged(true)).toEqual(['TACTIQL1185 routes/home.tsx:4']);
+    expect(await flagged({ entries: ['src/routes/*.tsx'] })).toEqual(['TACTIQL1185 routes/about.tsx:4', 'TACTIQL1185 routes/home.tsx:4']);
     expect(messages.find((message) => message.includes('About runs'))).toContain(
       'About runs on the server: it is the export About of src/routes/about.tsx, one of the files serverComponents.entries names.');
     expect(messages.find((message) => message.includes('Home runs'))).toContain(

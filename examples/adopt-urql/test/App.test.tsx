@@ -1,5 +1,5 @@
 /**
- * Two screens on urql's useQuery and one on NoGQL, on the app's one client, with urql's
+ * Two screens on urql's useQuery and one on TactiQL, on the app's one client, with urql's
  * document cache and with Graphcache: what one side fetches the other reads, and a mutation
  * from each side. The server is the in-page one; `sent` lists the requests it answered.
  */
@@ -40,20 +40,20 @@ async function render(cache: 'document' | 'graphcache', details?: typeof Before)
 }
 
 describe.each(['document', 'graphcache'] as const)('on %s', (cache) => {
-  it('the NoGQL screen reads what the urql screens fetched', async () => {
+  it('the TactiQL screen reads what the urql screens fetched', async () => {
     const app = await render(cache);
     expect(app.server.sent).toEqual(['Books', 'Authors']);
     await app.click('Kindred');
     await until(() => app.text().includes('1979, by Octavia E. Butler (1 books)'));
     await settle();
-    // Graphcache has every field the NoGQL query selects (Books and Authors fetched them, and
+    // Graphcache has every field the TactiQL query selects (Books and Authors fetched them, and
     // the app's resolver says book(id) is Book:id): no request. The document cache keeps
     // whole documents, so the new one is sent.
     expect(app.server.sent.slice(2)).toEqual(cache === 'graphcache' ? [] : ['BookDetailsQuery']);
     await app.unmount();
   });
 
-  it('a mutation on the urql side (useMutation) updates the NoGQL screen', async () => {
+  it('a mutation on the urql side (useMutation) updates the TactiQL screen', async () => {
     const app = await render(cache);
     await app.click('A Wizard of Earthsea');
     await until(() => app.text().includes('1968, by Ursula K. Le Guin (2 books)'));
@@ -69,13 +69,13 @@ describe.each(['document', 'graphcache'] as const)('on %s', (cache) => {
     await until(() => app.text().includes('1968, by Ursula K. Le Guin (3 books)'));
     await settle();
     // addBook returns a Book. The document cache asks again every query whose result has a
-    // Book, the NoGQL one too; Graphcache asks again what the app's updates invalidated
-    // (Query.books and the author's books), the NoGQL query among them, since it reads them.
+    // Book, the TactiQL one too; Graphcache asks again what the app's updates invalidated
+    // (Query.books and the author's books), the TactiQL query among them, since it reads them.
     expect(app.server.sent.slice(before)).toEqual(['AddBook', 'Books', 'Authors', 'BookDetailsQuery']);
     await app.unmount();
   });
 
-  it('a mutation on the NoGQL side updates the urql screens, which read what it fetched', async () => {
+  it('a mutation on the TactiQL side updates the urql screens, which read what it fetched', async () => {
     const app = await render(cache);
     await app.click('Kindred');
     await until(() => app.text().includes('1979, by Octavia E. Butler'));
@@ -86,7 +86,7 @@ describe.each(['document', 'graphcache'] as const)('on %s', (cache) => {
     await until(() => app.container.querySelector('article h2')?.textContent === 'Kindred (revised)');
     await settle();
     // The document cache asks the urql screens' queries again (their results have a Book), as
-    // it does after their own mutations. Graphcache writes the Book the NoGQL mutation fetched
+    // it does after their own mutations. Graphcache writes the Book the TactiQL mutation fetched
     // and the urql screens read it from there: no request but the mutation.
     expect(app.server.sent.slice(before)).toEqual(
       cache === 'graphcache' ? ['BookDetails_renameBookMutation'] : ['BookDetails_renameBookMutation', 'Books', 'Authors', 'BookDetailsQuery'],

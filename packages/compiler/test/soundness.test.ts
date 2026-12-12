@@ -34,7 +34,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const own = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'soundness');
 /**
  * A prototype set to one the compiler cannot tell (`Object.setPrototypeOf(x, loadPrototype())`)
- * makes a call of every method of that name in its project NOGQL1055: that fixture is a
+ * makes a call of every method of that name in its project TACTIQL1055: that fixture is a
  * project of its own, so that the others need not avoid it.
  */
 const unknownPrototype = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'unknown-prototype');
@@ -118,7 +118,7 @@ const inlineHelper = (helper: string, seen: Set<string>): string => {
 
 /**
  * Imports of helper modules a module reads as an object (`import * as settings`, a default
- * import, or what compiled code imports under its own names: `{ AVATAR as $nogql_AVATAR }`),
+ * import, or what compiled code imports under its own names: `{ AVATAR as $tactiql_AVATAR }`),
  * each helper run once as a module whose exports the imports name.
  */
 // JSX as calls of `$h(type, props, ...children)`, for `runProgram`: see jsxCalls.ts (the TypeScript parser finds it).
@@ -314,10 +314,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       expect(failures(compiled.diagnostics)).toEqual([]);
       const module = helper.replace(/\.tsx?$/, '');
       // One module runs: the helper's check is the module's (`runCode` passes it under the module's name), its receiver too.
-      const verify = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(linked)?.[1] ?? '$nogqlVerify';
+      const verify = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(linked)?.[1] ?? '$tactiqlVerify';
       const body = compiled.code!
         .replace(/import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/, (_, name: string) => (name === verify ? '' : `const ${name} = ${verify};`))
-        .replace(/let \$nogqlReceiver;/, () => (/let \$nogqlReceiver;/.test(linked) ? '' : 'let $nogqlReceiver;'));
+        .replace(/let \$tactiqlReceiver;/, () => (/let \$tactiqlReceiver;/.test(linked) ? '' : 'let $tactiqlReceiver;'));
       linked = linked.replace(new RegExp(`import\\s*\\{[^}]*\\}\\s*from\\s*'\\./${module}';?`), () => body);
     }
     return runCode(linked, fn, ...args);
@@ -447,7 +447,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       return { pages, hasMore: false, loading: false, error: undefined, loadMore: async () => {} };
     };
     // The check is imported under a name the module does not use otherwise.
-    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$tactiqlVerify';
     const inlined = new Set<string>();
     const source = stripTypeScriptTypes(
       objectImports(code!)
@@ -460,7 +460,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         // `startQuery(todo)`: the runtime's own again (the object read again by its key, over startQuery below).
         .replace(/import \{ again as ([\w$]+), isTemporaryKey as ([\w$]+) \} from "[^"]*";/g, 'const $1 = $again, $2 = $isTemporaryKey;')
         // api.query()'s client, which a module of several kinds of query imports: `adhoc` runs those.
-        .replace(/import \{ connect \} from "@nogql\/runtime";/, '')
+        .replace(/import \{ connect \} from "@tactiql\/runtime";/, '')
         // Signals and contexts: the stand-ins below.
         .replace(/import\s*\{[^}]*\}\s*from\s*'@preact\/signals';?/g, '')
         .replace(/\bexport\s+(?=(?:async\s+)?function|const|let|class|abstract\s+class)/g, ''),
@@ -479,7 +479,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   const adhoc = (name: string) => {
     const { code, diagnostics } = compile(name, true);
     expect(failures(diagnostics)).toEqual([]);
-    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$tactiqlVerify';
     const source = stripTypeScriptTypes(objectImports(code!).replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=(?:async\s+)?function|class|const)/g, ''));
     const sent: Record<string, unknown>[] = [];
     const connect = () => ({
@@ -530,7 +530,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
           }
           const errors = failures(result.diagnostics);
           for (const error of errors) {
-            if (error.code === 'NOGQL2003') problems.push(`${cell.id} (${mode}): NOGQL2003 ${error.message}`);
+            if (error.code === 'TACTIQL2003') problems.push(`${cell.id} (${mode}): TACTIQL2003 ${error.message}`);
             else if (!advice.test(error.message)) problems.push(`${cell.id} (${mode}): ${error.code} says nothing to change: ${error.message}`);
           }
           if (cell.error) {
@@ -600,7 +600,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       }
     }
     // A fragment's arguments are what its callers pass: the message shows the expression, which compiles and computes the same.
-    expect(errors('spreadFormErrors.ts')).toEqual(['6:39 NOGQL1003']);
+    expect(errors('spreadFormErrors.ts')).toEqual(['6:39 TACTIQL1003']);
     expect(compile('spreadFormErrors.ts').diagnostics[0]!.message).toContain(
       'Compute "first" where comments is called and pass it as a parameter, as the object computes it: first = typeof p.more === "object" && p.more !== null && "first" in p.more ? p.more.first : 1.',
     );
@@ -631,8 +631,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // A query started in the module whose default export it reads imports that module itself, the export having no name there.
     const self = compile('moduleSelf.ts', true);
     expect(failures(self.diagnostics)).toEqual([]);
-    expect(self.code).toContain('import { default as $nogql_default } from "./moduleSelf";');
-    expect(self.code).toContain('{ size: $nogql_default.size }');
+    expect(self.code).toContain('import { default as $tactiql_default } from "./moduleSelf";');
+    expect(self.code).toContain('{ size: $tactiql_default.size }');
   });
 
   it('computes module values read through a namespace import, a static of a class or a default export inside a definition, api.query() and a page function', async () => {
@@ -652,14 +652,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('says to export the class whose static a fragment reads where a query of another module cannot import it, and the exported class runs', async () => {
     const hidden = failures(compile('moduleClassHiddenQuery.ts').diagnostics);
-    expect(hidden.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['moduleClassHidden.ts:9:30 NOGQL1135']);
+    expect(hidden.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['moduleClassHidden.ts:9:30 TACTIQL1135']);
     expect(hidden[0]!.message).toContain('which imports "Sizes" from moduleClassHidden.ts for it, but that module does not export it. Export the class: export class Sizes { ... }');
     const shown = await runLinked('moduleClassShownQuery.ts', ['moduleClassShown.ts'], 'Shown');
     expect([shown.value, shown.sent[0]!.variables]).toEqual([['avatar-40'], { avatar: 40 }]);
   });
 
   it('follows a call of a method to a function put on its prototype, as to the method declared in the class', async () => {
-    // A function written to a member is followed (see writes.ts), so this is not NOGQL1001 any more: what it reads is selected.
+    // A function written to a member is followed (see writes.ts), so this is not TACTIQL1001 any more: what it reads is selected.
     expect(errors('prototypeMethod.ts')).toEqual([]);
     expect((await run('prototypeMethod.ts', 'Extra')).value).toEqual(['todo 1', false]);
     expect((await run('prototypeMethodAdvised.ts', 'Extra')).value).toEqual(['todo 1', false]);
@@ -672,7 +672,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const action = await run('dataCopy.ts', 'Action');
     expect([action.value, action.sent.at(-1)]).toEqual([true, { operation: expect.stringMatching(/deleteTodoMutation$/), variables: { id: '2' } }]);
     // One error, at the copy: not one for each property it copies.
-    expect(errors('dataCopyErrors.ts')).toEqual(['9:21 NOGQL1007', '13:21 NOGQL1007']);
+    expect(errors('dataCopyErrors.ts')).toEqual(['9:21 TACTIQL1007', '13:21 TACTIQL1007']);
     const messages = compile('dataCopyErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(messages[0]).toBe(
       '"authorName" takes "t" whole, so what it reads of a copy is selected on the data copied, "first!", and the copy also holds "author: second!.author", ' +
@@ -692,19 +692,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('chosenFunctionAdvised.ts', 'Chosen', false)).value).toBe(false);
     // Both functions written in the ?:: one error, whose advice names both, with the other read as related.
     const both = failures(compile('chosenFunction.ts').diagnostics).find((diagnostic) => diagnostic.line === 15)!;
-    expect(errors('chosenFunction.ts')).toEqual(['9:43 NOGQL1001', '15:38 NOGQL1001']);
+    expect(errors('chosenFunction.ts')).toEqual(['9:43 TACTIQL1001', '15:38 TACTIQL1001']);
     expect(both.message).toContain('const chooseA = (t: Todo) => t.text; const chooseB = (t: Todo) => t.done; then flag ? chooseA(todo) : chooseB(todo) in place of choose(todo).');
     expect(both.message).toContain('The other function chosen reads it too (listed as related): this fixes both.');
     expect(both.related?.map((related) => `${related.line}:${related.column}`)).toEqual(['15:60']);
     expect((await run('chosenFunctionAdvised.ts', 'Both', true)).value).toBe('todo 1');
     expect((await run('chosenFunctionAdvised.ts', 'Both', false)).value).toBe(false);
     // Through an action of another module: one error, in the module with the code to change, and none where the action is.
-    expect(errors('chosenAction.ts')).toEqual(['11:50 NOGQL1001']);
+    expect(errors('chosenAction.ts')).toEqual(['11:50 TACTIQL1001']);
     expect(errors('chosenActionHook.ts')).toEqual([]);
     // The fragment its mutation spreads for what chosenAction.ts passes is not made there: \`check\` of the hook's module alone
-    // still shows that module's error, the cause, and not NOGQL2004.
+    // still shows that module's error, the cause, and not TACTIQL2004.
     const alone = compilerOf('chosenActionHook.ts').check([file('chosenActionHook.ts')]).diagnostics;
-    expect(alone.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['chosenAction.ts:11:50 NOGQL1001']);
+    expect(alone.map((diagnostic) => `${basename(diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['chosenAction.ts:11:50 TACTIQL1001']);
     expect(compile('chosenActionHook.ts').dependencies).toContain(file('chosenAction.ts'));
   });
 
@@ -719,9 +719,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       // The oracle: the program runs with what the document fetched; a read it does not fetch throws.
       expect([fn, (await runProgram('xprotoEntry.ts', 'xprotoReaders.ts', fn)).value]).toEqual([fn, value]);
     }
-    // A prototype the compiler cannot tell, set in another module: NOGQL1055 naming that write.
+    // A prototype the compiler cannot tell, set in another module: TACTIQL1055 naming that write.
     expect(compile('xprotoUnknownReader.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      '6:10 NOGQL1055[declare-method-in-class] Cannot see which functions "xUnknown.render" may be: it is called with schema data, and what those ' +
+      '6:10 TACTIQL1055[declare-method-in-class] Cannot see which functions "xUnknown.render" may be: it is called with schema data, and what those ' +
         'functions read has to be added to the query, but "Object.setPrototypeOf(xUnknown, loadPrototype())" (xprotoUnknown.ts:7:3) sets the prototype ' +
         'of a value it may be called on to one the compiler does not follow. Declare the method in a class and make an instance of it ' +
         '(`class Done extends Base { override render(todo: Todo) { ... } }`, `new Done().render(todo)`), or call the function by its name (`renderDone(todo)`).',
@@ -730,7 +730,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows a const Map another module exports and nothing changes, as a bundle runs it, and names the module that changes one', async () => {
-    // Was (main at e329c37): Imported, Namespaced and Reexported NOGQL1007, Literal NOGQL1055 (a function a call returns).
+    // Was (main at e329c37): Imported, Namespaced and Reexported TACTIQL1007, Literal TACTIQL1055 (a function a call returns).
     // (Getter, Picked, FixedBox and AssignedBox were followed on main: what another module exports holds there.)
     expect(compile('xmapReaders.ts').diagnostics).toEqual([]);
     const expected: Record<string, [unknown[], unknown]> = {
@@ -741,25 +741,25 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const fn = name === 'ImportedAuthor' ? 'Imported' : name;
       expect([name, (await runProgram('xmapEntry.ts', 'xmapReaders.ts', fn, ...args)).value]).toEqual([name, value]);
     }
-    // One another module adds to (in a module no reader imports), or hands to a function: NOGQL1055 naming that use.
+    // One another module adds to (in a module no reader imports), or hands to a function: TACTIQL1055 naming that use.
     expect(compile('xmapRefused.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      expect.stringMatching(/^6:10 NOGQL1055\[keep-a-key\] .*"added" is changed at xmapSetter\.ts:3:1 \(`added\.set\('text', mapText\)`\), so the functions it holds/),
-      expect.stringMatching(/^9:10 NOGQL1055\[keep-a-key\] .*"handed" is handed on at xmapHandOn\.ts:7:1 \(`fill\(handed\)`\), so the functions it holds/),
+      expect.stringMatching(/^6:10 TACTIQL1055\[keep-a-key\] .*"added" is changed at xmapSetter\.ts:3:1 \(`added\.set\('text', mapText\)`\), so the functions it holds/),
+      expect.stringMatching(/^9:10 TACTIQL1055\[keep-a-key\] .*"handed" is handed on at xmapHandOn\.ts:7:1 \(`fill\(handed\)`\), so the functions it holds/),
     ]);
   });
 
   // QA pass 8 (FINDINGS-qa8-compiler.md): each program as the finding writes it, and its neighbours, run as a bundle runs them.
   it('follows a method another module replaces through a value that is no class name: a loop, forEach, for…in, a helper (QA8 #3, #12)', async () => {
     // Was (main at 0207e71): every reader compiled with no diagnostic and a query of text only; each threw at the read of done.
-    // (Unrelated, #13: NOGQL1055 on main, see the next test. Own and OwnSet, #25: fetched done too.)
+    // (Unrelated, #13: TACTIQL1055 on main, see the next test. Own and OwnSet, #25: fetched done too.)
     expect(compile('qa8ProtoReaders.ts').diagnostics).toEqual([]);
     const expected = { Loop: 'false', Each: 'false', In: 'false', Help: 'false', HelpAssign: 'false', Unrelated: 'todo 1', Own: 'todo 1', OwnSet: 'todo 1' };
     for (const [fn, value] of Object.entries(expected)) {
       expect([fn, (await runProgram('qa8ProtoReaders.ts', 'qa8ProtoReaders.ts', fn)).value]).toEqual([fn, value]);
     }
-    // Onto the prototype of a value whose type says nothing (`C: any`): NOGQL1055 naming the write and the parameter to type.
+    // Onto the prototype of a value whose type says nothing (`C: any`): TACTIQL1055 naming the write and the parameter to type.
     expect(compile('qa8ProtoLooseReader.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      '5:10 NOGQL1055[declare-method-in-class] Cannot see which functions "qaLoose.showLoose" may be: it is called with schema data, and what those ' +
+      '5:10 TACTIQL1055[declare-method-in-class] Cannot see which functions "qaLoose.showLoose" may be: it is called with schema data, and what those ' +
         'functions read has to be added to the query, but "C.prototype.showLoose" (qa8ProtoLoose.ts:8:3) writes "showLoose" onto the prototype of "C", ' +
         'whose type says nothing (`any`), so it may be this class\'s. Give "C" the type of the classes it is given (`C: typeof View`), or declare the ' +
         'method in a class and make an instance of it (`class Done extends View { override render(todo: Todo) { ... } }`).',
@@ -767,7 +767,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('keeps a method that Object.assign of a const of other members leaves alone, and one an instance field shadows (QA8 #13, #25)', () => {
-    // Was (main at 0207e71): Unrelated NOGQL1055 ("writes \"a member\""); Own and OwnSet selected done, which nothing reads.
+    // Was (main at 0207e71): Unrelated TACTIQL1055 ("writes \"a member\""); Own and OwnSet selected done, which nothing reads.
     const docs = documents('qa8ProtoReaders.ts');
     expect(docs.qa8ProtoReaders_UnrelatedQuery).toMatch(/\btext\b/);
     expect(docs.qa8ProtoReaders_UnrelatedQuery).not.toMatch(/\bdone\b/);
@@ -784,9 +784,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const fn of exported('qa8MapReaders.ts')) {
       expect([fn, (await runProgram('qa8MapReaders.ts', 'qa8MapReaders.ts', fn)).value]).toEqual([fn, ['todo 1', 'false']]);
     }
-    // Was: ValuesNext and MappedFrom selected text only; SetOf text only. Now: NOGQL1055 naming the value.
+    // Was: ValuesNext and MappedFrom selected text only; SetOf text only. Now: TACTIQL1055 naming the value.
     expect(compile('qa8MapRefused.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
-      '6:10 NOGQL1055[call-function-list]', '9:10 NOGQL1055[call-function-list]', '13:30 NOGQL1055[call-function-list]',
+      '6:10 TACTIQL1055[call-function-list]', '9:10 TACTIQL1055[call-function-list]', '13:30 TACTIQL1055[call-function-list]',
     ]);
     expect(compile('qa8MapRefused.ts').diagnostics[2]!.message).toContain('what "qaMapSet" hands out when iterated is out of sight');
   });
@@ -801,20 +801,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('reads `dynamic({ loader })`, and refuses a loader or `default` a later spread may replace (QA8 #1, #2, #14)', async () => {
-    // Was (main at 0207e71): FromShorthand NOGQL1055 (a library wrapper); FromSpreadFirst and FromOptionsFirst followed.
+    // Was (main at 0207e71): FromShorthand TACTIQL1055 (a library wrapper); FromSpreadFirst and FromOptionsFirst followed.
     expect(compile('qa8Lazy.tsx').diagnostics).toEqual([]);
     expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromShorthand')).value).toBe('todo 1');
     expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromSpreadFirst')).value).toBe('todo 1');
     expect((await runProgram('qa8Lazy.tsx', 'qa8Lazy.tsx', 'FromOptionsFirst')).value).toBe('false');
     // Was: both followed the first `default` / `loader` with no diagnostic (the program may render the other).
     const refused = compile('qa8LazyRefused.tsx').diagnostics;
-    expect(refused.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['8:11 NOGQL1055[write-loader-in-place]', '14:11 NOGQL1055[write-loader-in-place]']);
+    expect(refused.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['8:11 TACTIQL1055[write-loader-in-place]', '14:11 TACTIQL1055[write-loader-in-place]']);
     expect(refused[0]!.message).toContain('"...m.qaOverride" is written after `default` and may replace the component');
     expect(refused[1]!.message).toContain('"...config" is written after its `loader` and may replace it');
   });
 
   it('follows a function written in an entry of a const Map, of this module or another (QA8 #21)', async () => {
-    // Was (main at 0207e71): Get, GetDone and Local NOGQL1001 at the read in the function and NOGQL1007 at the call (only named
+    // Was (main at 0207e71): Get, GetDone and Local TACTIQL1001 at the read in the function and TACTIQL1007 at the call (only named
     // functions get a fragment); Iterated selected text only.
     expect(compile('qa8MapInlineReaders.ts').diagnostics).toEqual([]);
     const expected = { Get: 'todo 1', GetDone: 'false', Iterated: ['todo 1', 'false'], Local: 'user 1' };
@@ -824,7 +824,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows a function a parameter\'s default gives, called where nothing is passed for it (QA8 #4)', async () => {
-    // Was (main at 0207e71): NOGQL1001 at each default's read ("Cannot tell where \"todo\" comes from"); Given compiled.
+    // Was (main at 0207e71): TACTIQL1001 at each default's read ("Cannot tell where \"todo\" comes from"); Given compiled.
     expect(compile('qa8Defaults.ts').diagnostics).toEqual([]);
     const expected = { Default: 'todo 1', Given: 'false', NamedDefault: 'user 1', Applied: 'false' };
     for (const [fn, value] of Object.entries(expected)) expect([fn, (await run('qa8Defaults.ts', fn)).value]).toEqual([fn, value]);
@@ -833,7 +833,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   // QA9: the checker's declaration taken for the function a value-callee runs, place by place (see oracleMatrix.test.ts).
   it('runs a parameter\'s default where the argument passed may be undefined, as well as what is passed (QA9)', async () => {
     // Was (merge/an-8 at 113e9e0): done only, silently (the default has a fragment since QA8 #4, and only the argument was
-    // followed); main at 65e8e9c7: NOGQL1001 at each default's read.
+    // followed); main at 65e8e9c7: TACTIQL1001 at each default's read.
     expect(compile('qa9Defaults.ts').diagnostics).toEqual([]);
     for (const fn of ['MaybeGiven', 'MaybeAliased', 'MaybeApplied']) {
       expect([fn, (await run('qa9Defaults.ts', fn, true)).value, (await run('qa9Defaults.ts', fn, false)).value]).toEqual([fn, 'todo 1', 'false']);
@@ -841,14 +841,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows every function of a const Map through map.forEach (QA9)', async () => {
-    // Was (main at 65e8e9c7): NOGQL1055 at the call in the callback.
+    // Was (main at 65e8e9c7): TACTIQL1055 at the call in the callback.
     expect(compile('qa9MapForEach.ts').diagnostics).toEqual([]);
     expect((await run('qa9MapForEach.ts', 'EachValue')).value).toEqual(['todo 1', 'false']);
     expect((await run('qa9MapForEach.ts', 'EachKeyed')).value).toEqual(['text:2:todo 1', 'done:2:false']);
   });
 
   it('reads what each function a value-callee may be returns, not what the first one does (QA9)', async () => {
-    // Was (main at 65e8e9c7): Aliased, Keyed, EitherObject, FromMap NOGQL1001 (the candidates are typed through an alias, so
+    // Was (main at 65e8e9c7): Aliased, Keyed, EitherObject, FromMap TACTIQL1001 (the candidates are typed through an alias, so
     // the checker names no function); typed by inference instead, the second's result fetched only `author { __typename }`.
     // MethodAlias (a method a prototype write replaces, read into a const) selected the comment's author without its name.
     expect(compile('qa9Returned.ts').diagnostics).toEqual([]);
@@ -877,7 +877,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('selects what the caller reads of a member of the mutation result an action returns (AN audit)', async () => {
     // AN's program, `mutation.addTodo(...).author` returned by the action, reads author off the promise: undefined whatever is
-    // selected, refused as NOGQL1350 (below). Written with await or .then, each way the member leaves
+    // selected, refused as TACTIQL1350 (below). Written with await or .then, each way the member leaves
     // the action is followed: the caller's reads are selected under it.
     const docs = Object.fromEntries(Object.entries(documents('actionMembers.ts')).map(([name, text]) => [name.replace(/^actionMembers_/, ''), text.replace(/\s+/g, ' ')]));
     const author = /addTodo\(text: \$text\) \{ __typename author \{ __typename name \} \}/;
@@ -896,17 +896,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
   });
 
-  it("refuses a member read off a mutation call's promise, naming it (NOGQL1350, AN's audit)", () => {
+  it("refuses a member read off a mutation call's promise, naming it (TACTIQL1350, AN's audit)", () => {
     const result = compile('actionMembersRefused.ts');
     const found = result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message.match(/^"([^"]+)"/)?.[1]}`);
     expect(found).toEqual([
-      '7:38 NOGQL1350 author',
-      '18:50 NOGQL1350 0',
-      '19:48 NOGQL1350 author',
-      '21:13 NOGQL1350 author',
-      '21:21 NOGQL1350 text',
-      '24:55 NOGQL1350 author',
-      '29:10 NOGQL1350 done',
+      '7:38 TACTIQL1350 author',
+      '18:50 TACTIQL1350 0',
+      '19:48 TACTIQL1350 author',
+      '21:13 TACTIQL1350 author',
+      '21:21 TACTIQL1350 text',
+      '24:55 TACTIQL1350 author',
+      '29:10 TACTIQL1350 done',
     ]);
     expect(result.diagnostics[0]!.message).toBe('"author" is read off the promise mutation.addTodo(...) returns (a mutation\'s call is sent and resolves later), not off its result: ' +
       'it is undefined, whatever the mutation selects. Await it first, (await mutation.addTodo(...)).author, or take it in .then((result) => result.author).');
@@ -914,15 +914,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows a mutation\'s promise where it goes: a const, a helper returning it, ?:, Promise.all; a let set again is said (QA12 #4)', () => {
-    // Was (main at 723c9554): only a member read on the call itself was NOGQL1350; through `const pending`, `send()`, a
+    // Was (main at 723c9554): only a member read on the call itself was TACTIQL1350; through `const pending`, `send()`, a
     // conditional or an unawaited Promise.all the read was undefined at run time, and the mutation selected nothing under it, silently.
     const result = compile('mutationPromiseHeld.ts');
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.severity} ${diagnostic.message.match(/^"([^"]+)" is read off (\S+)/)?.slice(1).join(' ')}`)).toEqual([
-      '8:10 NOGQL1350 error author "pending",',
-      '15:10 NOGQL1350 error author "send()",',
-      '21:10 NOGQL1350 error author the',
-      '27:10 NOGQL1350 error 0 "Promise.all([mutation.addTodo({',
-      '35:10 NOGQL1350 warning author "pending",',
+      '8:10 TACTIQL1350 error author "pending",',
+      '15:10 TACTIQL1350 error author "send()",',
+      '21:10 TACTIQL1350 error author the',
+      '27:10 TACTIQL1350 error 0 "Promise.all([mutation.addTodo({',
+      '35:10 TACTIQL1350 warning author "pending",',
     ]);
     expect(result.diagnostics[0]!.message).toContain('Await it first, (await pending).author, or take it in .then((result) => result.author).');
     expect(result.diagnostics[3]!.message).toContain('a promise of what mutation.addTodo(...) resolves to');
@@ -931,7 +931,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('selects what is read of a mutation\'s result awaited, in .then or [\'then\'], through Promise.all or use() (QA12 #4, #5)', async () => {
-    // Was (main at 723c9554): `mutation.addTodo(...)['then'](...)` was NOGQL1350, "'then'" read off the promise.
+    // Was (main at 723c9554): `mutation.addTodo(...)['then'](...)` was TACTIQL1350, "'then'" read off the promise.
     const result = compile('mutationPromiseUnwrapped.ts');
     expect(result.diagnostics).toEqual([]);
     for (const operation of result.operations.filter((each) => !each.name.endsWith('_Void_addTodoMutation'))) {
@@ -943,8 +943,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows a mutation\'s promise through Promise.resolve, an array, a function called on the spot, .finally; a ref or state by its type (QA13 #11)', () => {
-    // Was (main at 72b29a08): none of these was NOGQL1350; each read is undefined at run time, and the mutation selected nothing under it.
-    expect(errors('mutationPromiseFollowed.ts')).toEqual(['7:10', '14:10', '21:10', '27:10', '33:10', '41:10', '48:10'].map((at) => `${at} NOGQL1350`));
+    // Was (main at 72b29a08): none of these was TACTIQL1350; each read is undefined at run time, and the mutation selected nothing under it.
+    expect(errors('mutationPromiseFollowed.ts')).toEqual(['7:10', '14:10', '21:10', '27:10', '33:10', '41:10', '48:10'].map((at) => `${at} TACTIQL1350`));
     const messages = compile('mutationPromiseFollowed.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(messages[0]).toContain('"author" is read off "Promise.resolve(mutation.addTodo({ text }))", a promise of what mutation.addTodo(...) resolves to');
     expect(messages[2]).toContain('Await it first, (await list[0]).author');
@@ -952,8 +952,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       'it is undefined, whatever the mutation selects. Await it first, (await ref.current).author, or take it in .then((result) => result.author).');
   });
 
-  it('selects what is read of a mutation\'s result unwrapped where it goes; members every promise has and a Promise of the project\'s are no NOGQL1350 (QA13 #11, #12, #17)', async () => {
-    // Was (main at 72b29a08): ComputedThen (`[key]`, `key = 'then'`), PromiseToString and ShadowedPromise were NOGQL1350.
+  it('selects what is read of a mutation\'s result unwrapped where it goes; members every promise has and a Promise of the project\'s are no TACTIQL1350 (QA13 #11, #12, #17)', async () => {
+    // Was (main at 72b29a08): ComputedThen (`[key]`, `key = 'then'`), PromiseToString and ShadowedPromise were TACTIQL1350.
     const result = compile('mutationPromiseFollowedFine.ts');
     expect(result.diagnostics).toEqual([]);
     const author = (name: string) => result.operations.find((operation) => operation.name === `mutationPromiseFollowedFine_${name}_addTodoMutation`)?.document.replace(/\s+/g, ' ');
@@ -971,24 +971,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // One imported from a module of the project is not the global either; the global with members a project file adds
     // to it is still the library's.
     expect(compile('mutationPromiseImported.ts').diagnostics).toEqual([]);
-    expect(errors('mutationPromiseAugmented.ts')).toEqual(['13:10 NOGQL1350']);
+    expect(errors('mutationPromiseAugmented.ts')).toEqual(['13:10 TACTIQL1350']);
   });
 
   it('refuses what an iterator hands out, a Set\'s items, a generator\'s, an iterable class\'s, a parameter typed after a function (QA9)', () => {
     // Was (main at 65e8e9c7): ShowsNext, Generated, Iterable and ParameterTyped selected text only, silently (the method or the
-    // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach NOGQL1055.
+    // first function the type was made from: qaMakeText for `make: typeof qaMakeText`); SetEach TACTIQL1055.
     // Generated (36:35) was refused until the matrix's components (item 3 of the round after QA10): a generator's items are
     // what it yields, followed now, both functions' reads in its query.
-    expect(errors('qa9Refused.ts')).toEqual(['28:10 NOGQL1055', '32:30 NOGQL1055', '40:36 NOGQL1055', '46:10 NOGQL1055']);
+    expect(errors('qa9Refused.ts')).toEqual(['28:10 TACTIQL1055', '32:30 TACTIQL1055', '40:36 TACTIQL1055', '46:10 TACTIQL1055']);
     const generated = compile('qa9Refused.ts').operations.find((operation) => operation.name === 'qa9Refused_GeneratedQuery')?.document ?? '';
     expect([/\btext\b/.test(generated), /\bdone\b/.test(generated)]).toEqual([true, true]);
   });
 
   it('follows each function a value callee may be where a list is filled and where a parameter is typed any', () => {
     // Was (a2eb08a1): FillEither selected no text on the viewer's todos (what addSecond puts in the list was not followed,
-    // only addFirst, the function the checker names), and AnyEither compiled without NOGQL1160, fetching no done: both silent.
+    // only addFirst, the function the checker names), and AnyEither compiled without TACTIQL1160, fetching no done: both silent.
     const result = compile('valueCalleeSites.tsx');
-    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['25:24 NOGQL1160']);
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['25:24 TACTIQL1160']);
     const fill = result.operations.find((operation) => operation.name === 'valueCalleeSites_FillEitherQuery')!.document.replace(/\s+/g, ' ');
     expect(fill).toMatch(/viewer \{ __typename todos \{ __typename (id )?text/);
     // A hook a value names, reading a context: each hook's context, the reads in each provider's query (as before: pinned).
@@ -997,7 +997,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(context).toMatch(/viewer \{ __typename (id )?todos \{ __typename (id )?text/);
   });
 
-  it("takes a type predicate's check around a read as the document's own condition: nogql why lists no guard dropped there", () => {
+  it("takes a type predicate's check around a read as the document's own condition: tactiql why lists no guard dropped there", () => {
     // With isDone declared to return boolean, why lists `isDone(todo)` as a guard the query drops (checked: 1 dropped).
     expect(errors('guardPredicate.ts')).toEqual([]);
     const text = whyFile(compilerOf('guardPredicate.ts'), file('guardPredicate.ts'))!.find((result) => result.read?.text === 'todo.text')!;
@@ -1006,7 +1006,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   // A component a parameter names inside <Later> is followed to both components, and each is a part, as by name
-  // (was, on AN's tree alone: both reads fetched with the first part and NOGQL1345).
+  // (was, on AN's tree alone: both reads fetched with the first part and TACTIQL1345).
   it('defers a component a parameter names inside <Later> as one rendered by name', () => {
     const result = compile('laterParameterTag.tsx');
     expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([]);
@@ -1029,7 +1029,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('keeps a hoisted value that can throw behind a call of a value that may be a function that throws (QA9)', () => {
     // Was (main at 65e8e9c7): Reassigned and Passed hoisted `1n / n` to the query start, silently: the checker names qaQuiet
     // for the `let`, a function type for the parameter, neither of which throws; Passed(0n) threw a RangeError, not 'zero input'.
-    expect(errors('qa9Throwing.ts')).toEqual(['23:27 NOGQL1015', '30:27 NOGQL1015']);
+    expect(errors('qa9Throwing.ts')).toEqual(['23:27 TACTIQL1015', '30:27 TACTIQL1015']);
     // Either of two functions that cannot throw: the value is a variable of the query, as before.
     const either = compile('qa9Throwing.ts').operations.find((operation) => operation.name === 'qa9Throwing_EitherQuietQuery');
     expect(either?.document).toContain('$limit');
@@ -1040,7 +1040,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // was taken not to throw, and a function or getter declared without code too. JsonBefore compiled to
     // `startQuery(..., { limit: 1n / n > 0n ? 1 : 2 })` before `JSON.parse(raw)`: JsonBefore('not json', 0n) threw a RangeError, not a SyntaxError.
     expect(errors('qa10Library.ts')).toEqual([
-      '16:27 NOGQL1015', '21:34 NOGQL1015', '26:38 NOGQL1015', '31:35 NOGQL1015', '36:27 NOGQL1015', '41:27 NOGQL1015', '46:31 NOGQL1015', '51:35 NOGQL1015',
+      '16:27 TACTIQL1015', '21:34 TACTIQL1015', '26:38 TACTIQL1015', '31:35 TACTIQL1015', '36:27 TACTIQL1015', '41:27 TACTIQL1015', '46:31 TACTIQL1015', '51:35 TACTIQL1015',
     ]);
     // Math's of numbers, Array.isArray, Number.isInteger and Object.is cannot throw: the value is a variable of the query, as before.
     const quiet = compile('qa10Library.ts').operations.find((operation) => operation.name === 'qa10Library_QuietBeforeQuery');
@@ -1048,15 +1048,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows functions made by functions as deep as the source nests them, and calls returning calls past 8 while none repeats', async () => {
-    // Was (main at e329c37): Call12, Call30 NOGQL1055 at the call and NOGQL1001 at the function made (named only 8 factories up);
-    // Hops12 NOGQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
+    // Was (main at e329c37): Call12, Call30 TACTIQL1055 at the call and TACTIQL1001 at the function made (named only 8 factories up);
+    // Hops12 TACTIQL1055 naming "hop12_9()" (followed 8 calls deep). A factory calling itself still stops at 8 (returnedFnErrors.ts).
     expect(compile('deepFactories.ts').diagnostics).toEqual([]);
     for (const fn of ['Call3', 'Call8', 'Call9', 'Call12', 'Call30']) expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false0']);
     for (const fn of ['Hops8', 'Hops12']) expect([fn, (await run('deepFactories.ts', fn)).value]).toEqual([fn, 'false']);
   });
 
   it('renders a component lazy() or dynamic() loads as one imported: its reads in the query, run with the chunk loaded later', async () => {
-    // Was (main at e329c37): each NOGQL1055 at the tag ("Import the component and render it by its name").
+    // Was (main at e329c37): each TACTIQL1055 at the tag ("Import the component and render it by its name").
     expect(compile('lazyParents.tsx').diagnostics).toEqual([]);
     const expected: Record<string, [unknown[], unknown]> = {
       FromDefault: [[], 'todo 1'], FromThenDefault: [[], 'false'], FromAwaitDefault: [[], 'false'], FromBlock: [[], 'todo 1'],
@@ -1070,11 +1070,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const ran = await runProgram('lazyParents.tsx', 'lazyParents.tsx', fn, ...args);
       expect([fn, ran.value, ran.sent.length]).toEqual([fn, value, 2]);
     }
-    // What it reads counts as a static import's does: `nogql why` names the hop, the insert check (NOGQL1129), the screen's fixture.
+    // What it reads counts as a static import's does: `tactiql why` names the hop, the insert check (TACTIQL1129), the screen's fixture.
     const read = why(ownCompiler, file('lazyDetails.tsx'), 5, 18)!.operations.find((inclusion) => inclusion.operation.name === 'lazyParents_FromDefaultQuery')!;
     expect(read.through).toEqual([{ fragment: 'lazyDetails_LazyDetails_todo', call: "lazy(() => import('./lazyDetails'))" }]);
     expect(compile('lazyInsert.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
-      expect.stringMatching(/^9:108 NOGQL1129 The value addTodo\(\) inserts into query\.todos\(\{ limit: 30 \}\) has no "text", which lazyDetails_LazyDetails_todo \(lazyDetails\.tsx:5\) reads/),
+      expect.stringMatching(/^9:108 TACTIQL1129 The value addTodo\(\) inserts into query\.todos\(\{ limit: 30 \}\) has no "text", which lazyDetails_LazyDetails_todo \(lazyDetails\.tsx:5\) reads/),
     ]);
     expect(screenFixtureOf(ownCompiler, 'FromLazyOfMemo', { files: [file('lazyParents.tsx')] })!.code).toBe("mockClient({ query: { todos: [{ author: { name: 'name' } }] } })");
   });
@@ -1138,8 +1138,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('<Later> with its fields read elsewhere too: another module, the opposite condition, other arguments, a union, nested, a feed (QA13)', async () => {
     // QA13's coverage of the rules for parts (ex-qa13Later.tsx): each held on main at 72b29a08.
     const result = compile('laterOverlaps.tsx');
-    // Title is read in another module too, and a feed row's Title by the row itself: no part, NOGQL1345 (the feed: page one and the pages operation).
-    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:62 NOGQL1345', '44:48 NOGQL1345', '44:48 NOGQL1345']);
+    // Title is read in another module too, and a feed row's Title by the row itself: no part, TACTIQL1345 (the feed: page one and the pages operation).
+    expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['12:62 TACTIQL1345', '44:48 TACTIQL1345', '44:48 TACTIQL1345']);
     const documents = Object.fromEntries(result.operations.map((operation) => [operation.name.replace('laterOverlaps_', ''), operation.document.replace(/\s+/g, ' ')]));
     for (const name of ['OtherModuleQuery', 'FeedOverlapQuery', 'FeedOverlap_feedPagesQuery']) expect([name, documents[name]]).toEqual([name, expect.not.stringContaining('@defer')]);
     // Read outside under the opposite condition, or with other arguments: a part of its own.
@@ -1191,7 +1191,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('the key startQuery(todo) asks by comes with the first part with keyFields off: a <Later> that brings only it defers nothing (QA13 #14)', () => {
     // Was (main at 72b29a08, this project's keyFields: false): AskedOnly spread AskedAgain's fragment, only id, with @defer.
     const { operations, diagnostics } = compile('laterAskedKey.tsx');
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['16:35 NOGQL1345']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['16:35 TACTIQL1345']);
     expect(diagnostics[0]!.message).toBe('<Later> defers nothing in laterAskedKey_AskedOnlyQuery: everything laterAskedKey_AskedAgain_todo selects comes with the ' +
       'first part (id is the key startQuery(todo) in AskedAgain asks by: it starts its own request with it). Read the slow fields only inside <Later>, ' +
       'or render the component without <Later>.');
@@ -1268,8 +1268,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('againCoverage.ts', 'useNarrowed', todo('3'))).value).toBe('todo 3');
     expect((await run('againCoverage.ts', 'useTwice', todo('1'), todo('2'))).value).toEqual(['todo 1', 'todo 2']);
     const result = compile('againCoverageRows.tsx');
-    expect(compilerOf('againCoverageRows.tsx').notes(result.operations).map(({ code }) => code)).toEqual(Array(3).fill('NOGQL1349'));
-    expect(errors('againCoverageErrors.ts')).toEqual(['6:21 NOGQL1348', '10:21 NOGQL1348']);
+    expect(compilerOf('againCoverageRows.tsx').notes(result.operations).map(({ code }) => code)).toEqual(Array(3).fill('TACTIQL1349'));
+    expect(errors('againCoverageErrors.ts')).toEqual(['6:21 TACTIQL1348', '10:21 TACTIQL1348']);
   });
 
   /**
@@ -1285,7 +1285,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ['keptStoreActions.tsx', '30:7', 'store-ids-or-rows', 'The store "useStore" keeps Todo data', 5],
   ] as const)('one diagnostic for schema data kept in state or a store: %s', (name, at, recipe, message, others) => {
     const diagnostics = failures(compile(name).diagnostics);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([`${at} NOGQL1001 ${recipe}`]);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([`${at} TACTIQL1001 ${recipe}`]);
     expect(diagnostics[0]!.message).toContain(message);
     expect(diagnostics[0]!.related?.filter((location) => location.message.startsWith('also here')).length ?? 0).toBe(others);
   });
@@ -1347,7 +1347,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('refuses state set from outside the component or from data it cannot trace, saying which', () => {
     const diagnostics = failures(compile('heldStateRefused.tsx').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
-      '14:37 NOGQL1001 keep-the-id', '23:57 NOGQL1001 keep-the-id',
+      '14:37 TACTIQL1001 keep-the-id', '23:57 TACTIQL1001 keep-the-id',
     ]);
     expect(diagnostics[0]!.message).toContain('"setSelected" is handed on at heldStateRefused.tsx:14:37 (`setSelected`), where what it sets is out of sight');
     expect(diagnostics[1]!.message).toContain('"setSelected" is given at heldStateRefused.tsx:24:40 (`JSON.parse(text) as Todo`), which is not data of a query the compiler follows here');
@@ -1357,14 +1357,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('one diagnostic for each store of slices, middleware, setState, subscribe and getState', () => {
     const diagnostics = failures(compile('keptStoreMiddleware.tsx').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${/The store "(\w+)"/.exec(diagnostic.message)?.[1]}`)).toEqual([
-      '23:30 NOGQL1001 useSliced', '12:109 NOGQL1001 usePersisted', '13:115 NOGQL1001 useSubscribed', '26:27 NOGQL1001 useImmer',
+      '23:30 TACTIQL1001 useSliced', '12:109 TACTIQL1001 usePersisted', '13:115 TACTIQL1001 useSubscribed', '26:27 TACTIQL1001 useImmer',
     ]);
   });
 
   it('reports a class component that reads this.props once, naming class components (render, a method, destructured, a helper, a spread)', () => {
     const diagnostics = failures(compile('classComponents.tsx').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
-      '8:17 NOGQL1001 function-component', '18:12 NOGQL1001 function-component', '34:23 NOGQL1001 function-component',
+      '8:17 TACTIQL1001 function-component', '18:12 TACTIQL1001 function-component', '34:23 TACTIQL1001 function-component',
     ]);
     expect(diagnostics[1]!.message).toContain('"TodoCard" is a class component');
     expect(diagnostics[1]!.message).toContain('function TodoCard({ todo }: { todo: Todo })');
@@ -1375,19 +1375,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Readonly, Pick, Partial, Required and Omit were silent: the type is declared by the
     // library, whose types were not looked into. The others were reported already.
     expect(errors('readonlyPropsErrors.tsx')).toEqual([
-      '16:10 NOGQL1001', '38:17 NOGQL1007', '43:17 NOGQL1007', '48:17 NOGQL1007', '53:17 NOGQL1007', '53:34 NOGQL1007', '53:52 NOGQL1007',
-      '53:69 NOGQL1007', '53:86 NOGQL1007', '53:102 NOGQL1001', '53:129 NOGQL1001', '53:144 NOGQL1007',
+      '16:10 TACTIQL1001', '38:17 TACTIQL1007', '43:17 TACTIQL1007', '48:17 TACTIQL1007', '53:17 TACTIQL1007', '53:34 TACTIQL1007', '53:52 TACTIQL1007',
+      '53:69 TACTIQL1007', '53:86 TACTIQL1007', '53:102 TACTIQL1001', '53:129 TACTIQL1001', '53:144 TACTIQL1007',
     ]);
   });
 
   it('reports a function handed to a table that reads schema data once, naming what it reads, and compiles plain rows (feedback of Dec 11, #3)', () => {
     const diagnostics = failures(compile('tableColumns.tsx').diagnostics);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9:29 NOGQL1001 plain-rows']);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9:29 TACTIQL1001 plain-rows']);
     expect(diagnostics[0]!.message).toContain('The function handed to "helper.accessor" reads "author.name" of a Todo');
     expect(diagnostics[0]!.message).toContain('const rows = todos.map((todo) => ({ id: todo.id, author: todo.author.name }))');
     expect(diagnostics[0]!.related?.map((location) => `${location.line}:${location.column}`)).toContain('14:46');
     // The column named by its key (`helper.accessor('text', ...)`, declared `K extends keyof T`) selects it (libraryColumn):
-    // was a NOGQL1013 for each column when the key walk met the table, before it opened the helper's call.
+    // was a TACTIQL1013 for each column when the key walk met the table, before it opened the helper's call.
     expect(compile('tableColumns.tsx').operations[0]!.document.replace(/\s+/g, ' ')).toContain('{ __typename text }');
     const rows = compile('tableRows.tsx');
     expect(failures(rows.diagnostics)).toEqual([]);
@@ -1426,7 +1426,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(doc('SpreadQuery')).toContain('...againShapes_TodoDetails_todo');
     expect(doc('useFreshQuery')).toContain('@defer(label: "againShapes_TodoDetails_Title")');
     expect(doc('ListQuery')).toContain('...againShapes_TodoDetails_todo');
-    const notes = compilerOf('againShapes.tsx').notes(result.operations).filter(({ code }) => code === 'NOGQL1349');
+    const notes = compilerOf('againShapes.tsx').notes(result.operations).filter(({ code }) => code === 'TACTIQL1349');
     expect(notes.map(({ message }) => message)).toEqual([
       expect.stringContaining('<TodoDetails {...{ todo }} /> renders TodoDetails for every item of todos'),
       expect.stringContaining('<TodoDetails todo={todo} /> renders TodoDetails for every item of todos'),
@@ -1435,10 +1435,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('names a loader the compiler cannot read, with what to write, and the advice runs', async () => {
     expect(compile('lazyUnread.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      expect.stringMatching(/^10:11 NOGQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out and nothing spread after its `default` or `loader`, or pass the component an id/),
-      expect.stringMatching(/^15:11 NOGQL1055\[write-loader-in-place\] .*the path it loads, "`\.\/lazy\$\{name\}`", is not written out/),
-      expect.stringMatching(/^19:11 NOGQL1055\[write-loader-in-place\] .*"load" is handed in, not written where the component is made/),
-      expect.stringMatching(/^23:11 NOGQL1055\[write-loader-in-place\] .*it loads "lazy-package", which is not a module of the project/),
+      expect.stringMatching(/^10:11 TACTIQL1055\[write-loader-in-place\] Cannot see which component "<FromVariable>" renders: .* a loader the compiler cannot read: the path it loads, "path", is not written out\. .*Write the loader that way with the path written out and nothing spread after its `default` or `loader`, or pass the component an id/),
+      expect.stringMatching(/^15:11 TACTIQL1055\[write-loader-in-place\] .*the path it loads, "`\.\/lazy\$\{name\}`", is not written out/),
+      expect.stringMatching(/^19:11 TACTIQL1055\[write-loader-in-place\] .*"load" is handed in, not written where the component is made/),
+      expect.stringMatching(/^23:11 TACTIQL1055\[write-loader-in-place\] .*it loads "lazy-package", which is not a module of the project/),
     ]);
     expect(compile('lazyAdvice.tsx').diagnostics).toEqual([]);
     expect((await runProgram('lazyAdvice.tsx', 'lazyAdvice.tsx', 'WrittenInPlace')).value).toBe('todo 1');
@@ -1447,22 +1447,22 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows an item of a local list called by its index, as for…of calls each', async () => {
-    // Was (main at e329c37): NOGQL1055 "handed on at `fns[0]!(todo)`" (an element call taken for a hand-on).
+    // Was (main at e329c37): TACTIQL1055 "handed on at `fns[0]!(todo)`" (an element call taken for a hand-on).
     expect(compile('elementCalls.ts').diagnostics).toEqual([]);
     expect((await run('elementCalls.ts', 'FirstItem')).value).toBe('user 1');
     expect((await run('elementCalls.ts', 'ByIndex', 1)).value).toBe('false');
   });
 
   it('names the push that puts a function in a list whose functions are called, and what to write in its place', async () => {
-    // A list changed after it is made is refused at the call (NOGQL1055, as main has it: compiler.test's tableErrors.ts);
-    // the function pushed was NOGQL1001 with no reason (main at e329c37), and now names the push and the list to write it in.
+    // A list changed after it is made is refused at the call (TACTIQL1055, as main has it: compiler.test's tableErrors.ts);
+    // the function pushed was TACTIQL1001 with no reason (main at e329c37), and now names the push and the list to write it in.
     const diagnostics = compile('pushedFns.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`);
-    expect(diagnostics.filter((d) => d.includes('NOGQL1001'))).toEqual([
-      expect.stringMatching(/^7:24 NOGQL1001\[write-in-the-list\] Cannot tell where "todo" comes from: "todo" is a parameter of a function put in "renders" at pushedFns\.ts:7:1 .*Write it there with the others: renders = \[\(todo\) => todo\.author\?\.name \?\? 'nobody', \.\.\.\]/),
-      expect.stringMatching(/^15:22 NOGQL1001\[write-in-the-list\] .*put in "fns" at pushedFns\.ts:15:3/),
-      expect.stringMatching(/^21:22 NOGQL1001\[write-in-the-list\] .*put in "fns" at pushedFns\.ts:21:3/),
+    expect(diagnostics.filter((d) => d.includes('TACTIQL1001'))).toEqual([
+      expect.stringMatching(/^7:24 TACTIQL1001\[write-in-the-list\] Cannot tell where "todo" comes from: "todo" is a parameter of a function put in "renders" at pushedFns\.ts:7:1 .*Write it there with the others: renders = \[\(todo\) => todo\.author\?\.name \?\? 'nobody', \.\.\.\]/),
+      expect.stringMatching(/^15:22 TACTIQL1001\[write-in-the-list\] .*put in "fns" at pushedFns\.ts:15:3/),
+      expect.stringMatching(/^21:22 TACTIQL1001\[write-in-the-list\] .*put in "fns" at pushedFns\.ts:21:3/),
     ]);
-    expect(diagnostics.filter((d) => d.includes('NOGQL1055')).map((d) => d.split(' ')[0])).toEqual(['11:34', '17:10', '24:34']);
+    expect(diagnostics.filter((d) => d.includes('TACTIQL1055')).map((d) => d.split(' ')[0])).toEqual(['11:34', '17:10', '24:34']);
     // The advice, written out: followed, and it runs.
     expect(compile('pushedFnsAdvice.ts').diagnostics).toEqual([]);
     expect((await run('pushedFnsAdvice.ts', 'ModuleList')).value).toEqual(['user 1', 'false']);
@@ -1488,13 +1488,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const lead = 'Cannot see what reads the Todo data passed as "todo": "run" runs what useAction() is given, ';
     const follows = 'It follows a function, a function written out, and a method bound to the object it is taken from';
     expect(diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      `19:14 NOGQL1007[write-out-action] ${lead}actions.run.bind(actions, 'urgent'), and the compiler does not follow that binding: it binds arguments too ('urgent'), ` +
+      `19:14 TACTIQL1007[write-out-action] ${lead}actions.run.bind(actions, 'urgent'), and the compiler does not follow that binding: it binds arguments too ('urgent'), ` +
         `so what a call of "run" passes lands on later parameters. ${follows} (actions.run.bind(actions)). ` +
         "Give useAction() a function written out that makes the call: useAction((todo: Todo) => actions.run('urgent', todo)).",
-      `26:24 NOGQL1007[write-out-action] ${lead}actions.run.bind(other), and the compiler does not follow that binding: it runs "actions.run" with \`this\` being "other", ` +
+      `26:24 TACTIQL1007[write-out-action] ${lead}actions.run.bind(other), and the compiler does not follow that binding: it runs "actions.run" with \`this\` being "other", ` +
         `another object than the one it is taken from. ${follows} (actions.run.bind(actions)). ` +
         'Give useAction() a function written out that makes the call: useAction((tag: string, todo: Todo) => other.run(tag, todo)).',
-      `33:14 NOGQL1007[write-out-action] ${lead}makeAction(), and the compiler cannot tell which function that is (i${follows.slice(1)}). ` +
+      `33:14 TACTIQL1007[write-out-action] ${lead}makeAction(), and the compiler cannot tell which function that is (i${follows.slice(1)}). ` +
         'Give useAction() a function written out that calls the one it runs: useAction((todo: Todo) => ...).',
     ]);
     // The advice, run: the binding written out as a call.
@@ -1508,8 +1508,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const advice = 'and this call may run it. Declare the method in a class and make an instance of it (`class Done extends Base { override render(todo: Todo) { ... } }`, ' +
       '`new Done().render(todo)`), or write a function there the compiler sees, one written out or named (`r.render = renderDone`).';
     expect(compile('writtenUnknown.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      `16:10 NOGQL1055[declare-method-in-class] ${lead}\`r.render = external\` at line 15 puts there "external", which may be any function, ${advice}`,
-      `22:10 NOGQL1055[declare-method-in-class] ${lead}\`r.render = make()\` at line 21 puts there what "make()" returns, which the compiler does not follow ` +
+      `16:10 TACTIQL1055[declare-method-in-class] ${lead}\`r.render = external\` at line 15 puts there "external", which may be any function, ${advice}`,
+      `22:10 TACTIQL1055[declare-method-in-class] ${lead}\`r.render = make()\` at line 21 puts there what "make()" returns, which the compiler does not follow ` +
         `to every function it may return, ${advice}`,
     ]);
     expect(errors('writtenUnknownAdvice.ts')).toEqual([]);
@@ -1517,7 +1517,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('writtenUnknownAdvice.ts', 'Named')).value).toBe(false);
     // The item kept and changed through this: each place is an error (the read, both writes, the data handed to the constructor).
     expect(compile('heldItemSwapped.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
-      '14:12 NOGQL1001[pass-as-parameter]', '19:29 NOGQL1007[type-with-fields]', '8:17 NOGQL1007[keep-the-id]', '11:17 NOGQL1007[keep-the-id]',
+      '14:12 TACTIQL1001[pass-as-parameter]', '19:29 TACTIQL1007[type-with-fields]', '8:17 TACTIQL1007[keep-the-id]', '11:17 TACTIQL1007[keep-the-id]',
     ]);
     expect(errors('heldItemSwappedAdvice.ts')).toEqual([]);
     expect((await run('heldItemSwappedAdvice.ts', 'Swapped')).value).toBe('todo 2');
@@ -1527,8 +1527,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // remove.bind(null): the same function.
     expect((await run('actionsBound.ts', 'Bound')).value).toBe(true);
     // Data bound with .bind() to an action whose bound function is only called (`const go = remove.bind(null, todo); go()`):
-    // followed as the call it is since .bind() of a project function is (it was NOGQL1055 at 12:14). Handed on, it still is
-    // NOGQL1055 (invokedProjectFunctionsErrors.ts).
+    // followed as the call it is since .bind() of a project function is (it was TACTIQL1055 at 12:14). Handed on, it still is
+    // TACTIQL1055 (invokedProjectFunctionsErrors.ts).
     expect(errors('actionsBoundData.ts')).toEqual([]);
     expect(compile('actionsBoundData.ts').operations.find((operation) => operation.name === 'actionsBoundData_BoundDataQuery')!.document).toMatch(/\bdone\b/);
     expect((await run('actionsBound.ts', 'BoundAdvised')).value).toBe(true);
@@ -1542,7 +1542,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect([fn, (await runLinked('actionsObjectPropCrossAdvised.ts', ['actionsObjectPropHook.ts'], fn)).value]).toEqual([fn, true]);
     }
     // A rest parameter: one error, in the function, naming the call to change (none at the call).
-    expect(errors('actionsRest.ts')).toEqual(['7:100 NOGQL1001', '12:54 NOGQL1001']);
+    expect(errors('actionsRest.ts')).toEqual(['7:100 TACTIQL1001', '12:54 TACTIQL1001']);
     const rest = compile('actionsRest.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(rest[0]).toContain(
       '"list" is a rest parameter, whose items the compiler does not follow back to the arguments a call passes. ' +
@@ -1577,7 +1577,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // into the feed of a context no component provides, it says so and to provide it.
     const inserts = compile('feedContextErrors.tsx').diagnostics;
     expect(inserts.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
-      '10:91 error NOGQL1129 undefined', '10:91 error NOGQL1129 undefined', '18:78 warning NOGQL1276 provide',
+      '10:91 error TACTIQL1129 undefined', '10:91 error TACTIQL1129 undefined', '18:78 warning TACTIQL1276 provide',
     ].map((line) => line.replace(' undefined', ` ${inserts[0]!.recipe}`)));
     expect(inserts[0]!.message).toContain('has no "author", which feedContextReaders_Authors_useFeedContext_pages (feedContextReaders.tsx:19) reads on each Todo of that list');
     expect(inserts[1]!.message).toContain('has no "done", which feedContextReaders_Filtered_ListContext_feed_pages (feedContextReaders.tsx:26) reads on each Todo of that list');
@@ -1685,7 +1685,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('throwing.ts', 'Passed', true, 1n)).value).toBe('avatar-1');
     // Where the guards cannot be evaluated as the query starts: a loop, a call, `try`,
     // an exit that is not an `if` of its own.
-    expect(errors('throwingErrors.ts')).toEqual(['8:29 NOGQL1015', '20:41 NOGQL1015', '28:29 NOGQL1015', '40:27 NOGQL1015']);
+    expect(errors('throwingErrors.ts')).toEqual(['8:29 TACTIQL1015', '20:41 TACTIQL1015', '28:29 TACTIQL1015', '40:27 TACTIQL1015']);
     expect(compile('throwingErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "for (const on of [false])"');
   });
 
@@ -1714,7 +1714,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // a call that may throw between the query start and the read (an assertion function,
     // a function that throws, directly, through another, as a constructor or a method).
     const source = readFileSync(file('throwingSyntaxErrors.ts'), 'utf8').split('\n');
-    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1} NOGQL1015`] : []));
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1} TACTIQL1015`] : []));
     expect(reads).toHaveLength(11);
     const { diagnostics } = compile('throwingSyntaxErrors.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(reads);
@@ -1727,7 +1727,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       for (const key of Object.keys(o)) o[key] = typeof o[key] === 'boolean' ? !o[key] : (o[key] as number) + 1;
     };
     await expect(run('verify.ts', 'OutOfSight', { n: 1 }, touch)).rejects.toThrow(
-      'nogql: "todos" is read from the data of verify_OutOfSightQuery with limit = 2, but verify_OutOfSightQuery was started with $n = 1 for it',
+      'tactiql: "todos" is read from the data of verify_OutOfSightQuery with limit = 2, but verify_OutOfSightQuery was started with $n = 1 for it',
     );
     let reads = 0;
     await expect(run('verify.ts', 'Getter', { get n() { return ++reads; } })).rejects.toThrow(stale);
@@ -1737,7 +1737,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     );
     // Inside a fragment, against the value the operation binds its argument to.
     await expect(run('verify.ts', 'FragmentArgument', { n: 1 }, touch)).rejects.toThrow(
-      'nogql: "comments" is read from the data of verify_FragmentArgumentQuery at todo_58c353e4 with first = 2, but verify_FragmentArgumentQuery was started with $n = 1 for it',
+      'tactiql: "comments" is read from the data of verify_FragmentArgumentQuery at todo_58c353e4 with first = 2, but verify_FragmentArgumentQuery was started with $n = 1 for it',
     );
     expect((await run('verify.ts', 'FragmentArgument', { n: 1 }, () => {})).value).toBe(1);
     expect((await run('verify.ts', 'FragmentLiteral')).value).toBe(2);
@@ -1776,8 +1776,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('verify.ts', 'Bracket', { n: 1 })).value).toBe(1);
     expect((await run('verify.ts', 'WrittenBefore', { n: 1 })).value).toBe(2);
     // Without the option the compiled read is the plain key, and the documents are the same.
-    expect(compile('verify.ts').code).not.toContain('$nogqlVerify(');
-    expect(compile('verify.ts', true).code).toContain('q[$nogqlVerify(q, "todos_');
+    expect(compile('verify.ts').code).not.toContain('$tactiqlVerify(');
+    expect(compile('verify.ts', true).code).toContain('q[$tactiqlVerify(q, "todos_');
     expect(compile('verify.ts', true).operations.map((operation) => [operation.id, operation.document]))
       .toEqual(compile('verify.ts').operations.map((operation) => [operation.id, operation.document]));
   });
@@ -1842,7 +1842,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // A key computed from a prop selects what each function it may name reads.
     expect(documents('registries.ts').registries_ComputedKeyQuery).toMatch(/author \{[^}]*\bname\b[^]*\bdone\b[^]*\btext\b/);
     // `.call`, `.apply`, `.bind`, one a `Map` holds, a callback a function of the project calls.
-    expect(errors('registryErrors.ts')).toEqual(['26:34 NOGQL1055', '31:34 NOGQL1055', '36:62 NOGQL1007', '41:10 NOGQL1055', '47:40 NOGQL1055']);
+    expect(errors('registryErrors.ts')).toEqual(['26:34 TACTIQL1055', '31:34 TACTIQL1055', '36:62 TACTIQL1007', '41:10 TACTIQL1055', '47:40 TACTIQL1055']);
     expect(exported('registryErrors.ts')).toHaveLength(5);
     // Advice that applies to a list or object of functions: iterate it, or call by name (was: type the parameter, pass the id).
     const [called, , , , handed] = compile('registryErrors.ts').diagnostics;
@@ -1863,7 +1863,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([...new Set(table.map(([fn]) => fn))].sort()).toEqual(exported('overrides.ts').sort());
     for (const [fn, args, value] of table) expect([fn, args, (await run('overrides.ts', fn, ...args)).value]).toEqual([fn, args, value]);
     // An abstract method nothing implements; an override that writes what an argument was computed from.
-    expect(errors('overridesErrors.ts')).toEqual(['30:3 NOGQL1004', '9:24 NOGQL1007']);
+    expect(errors('overridesErrors.ts')).toEqual(['30:3 TACTIQL1004', '9:24 TACTIQL1007']);
   });
 
   it('selects what every override reads wherever the receiver comes from, when the compiler does not follow it to where it is made', async () => {
@@ -1934,7 +1934,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const messages = compile('classMemberErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`);
     expect(messages.filter((message) => message.includes('"GenericTable" keeps the functions its constructor is given')).length).toBe(2);
     expect(messages.some((message) => message.includes('renderTable(todos, columns)'))).toBe(true);
-    expect(messages.some((message) => /^28:28 NOGQL1007 .*"TodoViewModel" keeps what its constructor is given.*new TodoViewModel\(\)\.title\(todo\)/.test(message))).toBe(true);
+    expect(messages.some((message) => /^28:28 TACTIQL1007 .*"TodoViewModel" keeps what its constructor is given.*new TodoViewModel\(\)\.title\(todo\)/.test(message))).toBe(true);
     expect(messages.join('\n')).not.toContain('cannot see the code of');
   });
 
@@ -1942,8 +1942,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // `Object.assign({ n: 1 }, { renderAssigned })` handed where an interface is expected (was: nothing selected, no diagnostic).
     expect(compile('objectAssigned.ts').diagnostics).toEqual([]);
     expect((await run('objectAssigned.ts', 'Assigned')).value).toBe(false);
-    // A provider `layout().wrap(children)` places through an interface method (was: no NOGQL1137, the guard threw at the read).
-    expect(errors('providerByMethod.tsx')).toEqual(['13:40 NOGQL1137']);
+    // A provider `layout().wrap(children)` places through an interface method (was: no TACTIQL1137, the guard threw at the read).
+    expect(errors('providerByMethod.tsx')).toEqual(['13:40 TACTIQL1137']);
     // A subclass only a test file makes is no candidate for a class-typed parameter elsewhere.
     expect(compile('testOnlyRenderers.ts').diagnostics).toEqual([]);
     expect(Object.values(documents('testOnlyRenderers.ts')).join('\n')).not.toMatch(/\bauthor\b/);
@@ -1963,10 +1963,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(Object.values(values).every((value) => value !== undefined)).toBe(true);
     expect(values.SetPrototype).toBe(false);
     expect(values.PrototypeObject).toBe((await run('prototypeWrites.ts', 'PrototypeObject')).value);
-    // A prototype the compiler does not follow, a getter: NOGQL1055 naming the statement, and the advice compiles and runs.
+    // A prototype the compiler does not follow, a getter: TACTIQL1055 naming the statement, and the advice compiles and runs.
     expect(compile('prototypeWriteErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
-      expect.stringMatching(/^14:10 NOGQL1055 .*"Object\.setPrototypeOf\(r, proto\)" sets the prototype of a value it may be called on/),
-      expect.stringMatching(/^20:10 NOGQL1055 .*"Object\.defineProperty\(r, 'render', \{ get: .*" writes "render"/),
+      expect.stringMatching(/^14:10 TACTIQL1055 .*"Object\.setPrototypeOf\(r, proto\)" sets the prototype of a value it may be called on/),
+      expect.stringMatching(/^20:10 TACTIQL1055 .*"Object\.defineProperty\(r, 'render', \{ get: .*" writes "render"/),
     ]);
     expect(compile('prototypeWriteAdvice.ts').diagnostics).toEqual([]);
     expect((await run('prototypeWriteAdvice.ts', 'DeclaredInClass')).value).toBe(false);
@@ -1975,8 +1975,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('runs what a function a function returns reads, kept, picked or handed to a library function, or names the call', async () => {
     // A function written in a return or an arrow's body, of this module or another, a method, closing over a key, in an
-    // object or list returned, passed through a function returning its argument, several, nested (was: NOGQL1001 at the
-    // returned function and NOGQL1055 at the call); one handed to a library function, picked by a key, a condition or a
+    // object or list returned, passed through a function returning its argument, several, nested (was: TACTIQL1001 at the
+    // returned function and TACTIQL1055 at the call); one handed to a library function, picked by a key, a condition or a
     // default, or made by a call (was: compiled, and the guard threw at what it reads).
     expect(compile('returnedFns.ts').diagnostics).toEqual([]);
     expect(compile('returnedFnMakers.ts').diagnostics).toEqual([]);
@@ -2003,9 +2003,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('returnedFns.ts').dependencies).toContain(file('prototypeWrites.ts'));
     // A factory calling itself, a returned list a caller adds to, a function a library call picks: one error naming the call.
     expect(compile('returnedFnErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      expect.stringMatching(/^8:10 NOGQL1055\[call-function-list\] .*"facDeep\(n - 1\)" is a call of "facDeep" in itself, and the compiler follows what a call returns only 8 calls deep/),
-      expect.stringMatching(/^17:37 NOGQL1055\[write-holder-out\] .*"facShared" is changed at returnedFnErrors\.ts:20:3 \(`facSharedList\(\)\.push\(facOther\)`\)/),
-      expect.stringMatching(/^25:47 NOGQL1055\[call-function-list\] .*"facPickFrom\(facCellsOut, key\)" is a function that call returns.*`\(item\) => cells\[key\]\(item\)`/),
+      expect.stringMatching(/^8:10 TACTIQL1055\[call-function-list\] .*"facDeep\(n - 1\)" is a call of "facDeep" in itself, and the compiler follows what a call returns only 8 calls deep/),
+      expect.stringMatching(/^17:37 TACTIQL1055\[write-holder-out\] .*"facShared" is changed at returnedFnErrors\.ts:20:3 \(`facSharedList\(\)\.push\(facOther\)`\)/),
+      expect.stringMatching(/^25:47 TACTIQL1055\[call-function-list\] .*"facPickFrom\(facCellsOut, key\)" is a function that call returns.*`\(item\) => cells\[key\]\(item\)`/),
     ]);
     expect(compile('returnedFnAdvice.ts').diagnostics).toEqual([]);
     expect((await run('returnedFnAdvice.ts', 'Recursive')).value).toBe('todo 1');
@@ -2016,7 +2016,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('runs what a Map, a ref, state, a getter, an object of another module or a computed pattern keeps, or names where it is lost', async () => {
     // A Map written out and only read, by a key, a union of keys or any key; a ref, also assigned; state, also set; a getter, of
     // an instance or of any value of its class; a singleton of another module; one a third module fills in; `const { [kind]: W }`
-    // (was: NOGQL1055 at each, but for the singleton).
+    // (was: TACTIQL1055 at each, but for the singleton).
     expect(compile('keptFns.ts').diagnostics).toEqual([]);
     const args: Record<string, unknown[]> = { MapUnion: ['done'], MapAnyKey: ['author'], RefSet: [true], StateSet: [true], Destructured: ['done'] };
     const names = exported('keptFns.ts');
@@ -2035,12 +2035,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(document('MapUnion')).toMatch(/\bdone\b.*\btext\b|\btext\b.*\bdone\b/);
     expect(document('StateSet')).toMatch(/\bauthor\b/);
     expect(document('Filled')).toMatch(/\bauthor\b/);
-    // A Map changed, a ref or setter handed on, a setter given a function the compiler cannot see the returns of: NOGQL1055 naming it.
+    // A Map changed, a ref or setter handed on, a setter given a function the compiler cannot see the returns of: TACTIQL1055 naming it.
     expect(compile('keptFnErrors.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      expect.stringMatching(/^9:10 NOGQL1055\[keep-a-key\] .*"growing" is changed at keptFnErrors\.ts:8:3 \(`growing\.set\('done', keptDone\)`\)/),
-      expect.stringMatching(/^17:10 NOGQL1055\[keep-a-key\] .*"ref" is handed on at keptFnErrors\.ts:16:3 \(`keepRef\(ref\)`\), where what is assigned to "ref\.current" is out of sight/),
-      expect.stringMatching(/^25:10 NOGQL1055\[keep-a-key\] .*"setRender" is handed on at keptFnErrors\.ts:24:19 \(`keepSetter\(setRender\)`\), where what it sets is out of sight/),
-      expect.stringMatching(/^31:10 NOGQL1055\[keep-a-key\] .*"setRender" is given a function at keptFnErrors\.ts:30:19 \(`setRender\(pickUpdate\(\)\)`\), which React calls/),
+      expect.stringMatching(/^9:10 TACTIQL1055\[keep-a-key\] .*"growing" is changed at keptFnErrors\.ts:8:3 \(`growing\.set\('done', keptDone\)`\)/),
+      expect.stringMatching(/^17:10 TACTIQL1055\[keep-a-key\] .*"ref" is handed on at keptFnErrors\.ts:16:3 \(`keepRef\(ref\)`\), where what is assigned to "ref\.current" is out of sight/),
+      expect.stringMatching(/^25:10 TACTIQL1055\[keep-a-key\] .*"setRender" is handed on at keptFnErrors\.ts:24:19 \(`keepSetter\(setRender\)`\), where what it sets is out of sight/),
+      expect.stringMatching(/^31:10 TACTIQL1055\[keep-a-key\] .*"setRender" is given a function at keptFnErrors\.ts:30:19 \(`setRender\(pickUpdate\(\)\)`\), which React calls/),
     ]);
     // Each one advises keeping a key and picking from an object written out (keptFnAdvice.ts), which runs.
     expect(compile('keptFnAdvice.ts').diagnostics).toEqual([]);
@@ -2103,25 +2103,25 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('says nothing of an object of plain helpers handed to several calls that give its functions no schema data', async () => {
-    // As the runtime's refetch rule hands `{ refOf, keyOf }` to `decidable(result)` and `decide(result, ...)` (after the merge with main: was NOGQL1018 at each).
+    // As the runtime's refetch rule hands `{ refOf, keyOf }` to `decidable(result)` and `decide(result, ...)` (after the merge with main: was TACTIQL1018 at each).
     expect(compile('helpersPassedTwice.ts').diagnostics).toEqual([]);
     expect((await run('helpersPassedTwice.ts', 'DecideTodos')).value).toEqual(['a', expect.any(String)]);
   });
 
   it('runs what a call passes for the parameter a function of another module returns, or names the call', async () => {
-    // `passOn(doneOnly)`, `passOnOr(undefined, doneOnly)` (was: NOGQL1007, the higher-order component it cannot see through).
+    // `passOn(doneOnly)`, `passOnOr(undefined, doneOnly)` (was: TACTIQL1007, the higher-order component it cannot see through).
     expect(compile('returnedParameter.ts').diagnostics).toEqual([]);
     expect((await run('returnedParameter.ts', 'PassedOn')).value).toBe(false);
     expect((await run('returnedParameter.ts', 'PassedOnOr')).value).toBe(false);
     // `<Widget>` of `passOn<typeof TextWidget>(DoneWidget)` (was: TextWidget's fragment, no diagnostic, the guard threw at `done`),
-    // and of a function that may return its other argument (was the same; now NOGQL1055 naming the call; a callback, NOGQL1007 as before).
+    // and of a function that may return its other argument (was the same; now TACTIQL1055 naming the call; a callback, TACTIQL1007 as before).
     const tags = compile('returnedParameterTags.tsx');
     expect(tags.operations.find((operation) => operation.name === 'returnedParameterTags_TagPassedOnQuery')!.document).toMatch(/\bdone\b/);
-    // A wrapper declared without code, as `memo` is: what it is given (after the merge with main: was NOGQL1055 for `<Memo>` of `memo(Card)`).
+    // A wrapper declared without code, as `memo` is: what it is given (after the merge with main: was TACTIQL1055 for `<Memo>` of `memo(Card)`).
     expect(tags.operations.find((operation) => operation.name === 'returnedParameterTags_TagKeptAsIsQuery')!.document).toMatch(/\bdone\b/);
     expect(tags.diagnostics.map((d) => `${d.line}:${d.column} ${d.code} ${d.message}`)).toEqual([
-      expect.stringMatching(/^14:58 NOGQL1055 Cannot see which components "<Widget>" may render: .*"passOnLast<typeof TextWidget>\(TextWidget, DoneWidget\)" is a component that call returns/),
-      expect.stringMatching(/^19:15 NOGQL1007 .*passOnLast/),
+      expect.stringMatching(/^14:58 TACTIQL1055 Cannot see which components "<Widget>" may render: .*"passOnLast<typeof TextWidget>\(TextWidget, DoneWidget\)" is a component that call returns/),
+      expect.stringMatching(/^19:15 TACTIQL1007 .*passOnLast/),
     ]);
   });
 
@@ -2136,8 +2136,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const document = picked[`pickedComponents_${name}Query`]!;
       expect([name, /\bdone\b/.test(document), /\btext\b/.test(document)]).toEqual([name, true, true]);
     }
-    // What lazy() makes renders the component its loader loads (was NOGQL1055 at 14:58: see lazyParents.tsx). (A computed pattern
-    // is followed: was NOGQL1055 at 8:58.)
+    // What lazy() makes renders the component its loader loads (was TACTIQL1055 at 14:58: see lazyParents.tsx). (A computed pattern
+    // is followed: was TACTIQL1055 at 8:58.)
     expect(compile('pickedComponentErrors.tsx').diagnostics).toEqual([]);
     const lazyDone = compile('pickedComponentErrors.tsx').operations.find((operation) => operation.name === 'pickedComponentErrors_FromLazyQuery')!.document;
     expect(lazyDone).toMatch(/\bdone\b/);
@@ -2148,7 +2148,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('reports a call of a function of an object another module changes, naming where', () => {
     // An assignment where it is imported, `Object.assign`, a computed key, through a re-export
     // and `import * as`, through `import()`: never what the function written there reads.
-    expect(errors('changedRegistries.ts')).toEqual(['13:10 NOGQL1055', '16:10 NOGQL1055', '19:10 NOGQL1055', '22:10 NOGQL1055', '25:10 NOGQL1055']);
+    expect(errors('changedRegistries.ts')).toEqual(['13:10 TACTIQL1055', '16:10 TACTIQL1055', '19:10 TACTIQL1055', '22:10 TACTIQL1055', '25:10 TACTIQL1055']);
     expect(exported('changedRegistries.ts').filter((name) => /^[A-Z]/.test(name))).toHaveLength(5);
     const messages = compile('changedRegistries.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(messages[0]).toContain('but "assigned" is changed at changedRegistriesWriter.ts:6:1 (`assigned.text = (todo) => todo.author?.name`), so the functions it holds are not all written where it is declared. Write every function where "assigned" is declared and have no module change it');
@@ -2160,9 +2160,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('reports a call of a function of an object its own module changes, naming where', () => {
     // Before, the call was followed through the literal alone (a replaced function's reads were not
-    // selected), or reported as a function type (NOGQL1007) with the assigned function untraced (NOGQL1001).
+    // selected), or reported as a function type (TACTIQL1007) with the assigned function untraced (TACTIQL1001).
     expect(compile('changedHere.ts').diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['13:10 NOGQL1055[write-holder-out]', '16:10 NOGQL1055[write-holder-out]']);
+      .toEqual(['13:10 TACTIQL1055[write-holder-out]', '16:10 TACTIQL1055[write-holder-out]']);
     const messages = compile('changedHere.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(messages[0]).toContain('but "cells" is changed at changedHere.ts:7:1 (`cells.done = (todo: Todo) => todo.done`)');
     expect(messages[1]).toContain('but "replaced" is changed at changedHere.ts:10:1 (`replaced[\'text\'] = (todo: Todo) => todo.done`)');
@@ -2180,7 +2180,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('reports data cast to never on its way into Object.groupBy, at the cast, with a fix that runs', async () => {
     // Was: no diagnostic, and the query selected only todos { __typename }; run() threw at todo.text.
     expect(compile('gapCastGroupBy.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
-      expect.stringMatching(/^8:78 NOGQL1160\[remove-never-cast\] "todos" is schema data \(readonly Todo\[\]\) cast to never on its way into Object\.groupBy\(\) here/),
+      expect.stringMatching(/^8:78 TACTIQL1160\[remove-never-cast\] "todos" is schema data \(readonly Todo\[\]\) cast to never on its way into Object\.groupBy\(\) here/),
     ]);
     // What it advises: the call without the cast (castIntoLibrary.ts, Plain).
     expect((await run('castIntoLibrary.ts', 'Plain')).value).toEqual(['todo 1', 'todo 2']);
@@ -2194,11 +2194,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     });
 
   it.each([
-    ['AngleNever', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Object\.groupBy\(\)/],
-    ['MapNever', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Map\.groupBy\(\)/],
-    ['NeverThenCast', /NOGQL1160\[remove-never-cast\] .*cast to never on its way into Object\.groupBy\(\)/],
-    ['AsAny', /NOGQL1160\[remove-any\] .*cast to any here/],
-    ['UnknownAndBack', /NOGQL1001\[.*\] .*passes through unknown here and comes back typed/],
+    ['AngleNever', /TACTIQL1160\[remove-never-cast\] .*cast to never on its way into Object\.groupBy\(\)/],
+    ['MapNever', /TACTIQL1160\[remove-never-cast\] .*cast to never on its way into Map\.groupBy\(\)/],
+    ['NeverThenCast', /TACTIQL1160\[remove-never-cast\] .*cast to never on its way into Object\.groupBy\(\)/],
+    ['AsAny', /TACTIQL1160\[remove-any\] .*cast to any here/],
+    ['UnknownAndBack', /TACTIQL1001\[.*\] .*passes through unknown here and comes back typed/],
   ])('reports data cast on its way into Object.groupBy: %s', (name, message) => {
     const { diagnostics } = compile('castIntoLibraryErrors.ts');
     const line = readFileSync(file('castIntoLibraryErrors.ts'), 'utf8').split('\n').findIndex((text) => text.includes(`function ${name}(`)) + 1;
@@ -2232,10 +2232,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('keyedPartly.ts', name, ...args)).value).toEqual(value);
   });
 
-  // (Main's keyed helper reads decide these: NOGQL1013 for a key no call tells, NOGQL1007 for a helper reading every key.)
+  // (Main's keyed helper reads decide these: TACTIQL1013 for a key no call tells, TACTIQL1007 for a helper reading every key.)
   it.each([
-    ['KeyUnknown', 'NOGQL1013[type-key] Cannot tell which field "cell" reads on "todo". Pass a literal field name or a union of field names, or pass an object with the fields it needs.'],
-    ['EveryKey', 'NOGQL1007[type-with-fields] "every" takes a field key and uses the whole object where the compiler cannot follow its indexed reads. ' +
+    ['KeyUnknown', 'TACTIQL1013[type-key] Cannot tell which field "cell" reads on "todo". Pass a literal field name or a union of field names, or pass an object with the fields it needs.'],
+    ['EveryKey', 'TACTIQL1007[type-with-fields] "every" takes a field key and uses the whole object where the compiler cannot follow its indexed reads. ' +
       'Read the field directly in the helper, or pass an object with the fields it needs.'],
   ])('reports a key the compiler cannot tell, whatever else reads the data: %s', async (name, message) => {
     const { diagnostics } = compile('keyedPartlyErrors.ts');
@@ -2249,21 +2249,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('reports reads by key when the caller cannot supply a scalar selection', () => {
     const { diagnostics } = compile('unresolvedCell.ts');
     expect(failures(diagnostics).map((diagnostic) => [diagnostic.line, diagnostic.code])).toEqual([
-      [5, 'NOGQL1007'], [14, 'NOGQL1013'], [22, 'NOGQL1007'], [30, 'NOGQL1007'], [39, 'NOGQL1007'],
+      [5, 'TACTIQL1007'], [14, 'TACTIQL1013'], [22, 'TACTIQL1007'], [30, 'TACTIQL1007'], [39, 'TACTIQL1007'],
     ]);
   });
 
   it('selects the field named by a keyed helper and rejects reading whole schema data through an unbounded record', () => {
     const { diagnostics } = compile('keyedReads.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['15:43 NOGQL1013[read-by-name]']);
+      .toEqual(['15:43 TACTIQL1013[read-by-name]']);
   });
 
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {
     // Was: nothing, and what "show" reads (text) never selected.
     const { diagnostics, operations } = compile('nestedCallbacks.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['20:20 NOGQL1018[make-callee-generic]', '26:27 NOGQL1018[make-callee-generic]']);
+      .toEqual(['20:20 TACTIQL1018[make-callee-generic]', '26:27 TACTIQL1018[make-callee-generic]']);
     expect(diagnostics[0]!.message).toContain('"schedule" may call "show" with Todo data from anywhere');
     // A callee generic in the data calls it with the items passed alongside: what it reads is selected on them.
     expect(operations.find((operation) => operation.name === 'nestedCallbacks_GenericQuery')!.document).toContain('note(locale: "en")');
@@ -2272,7 +2272,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('names the untyped factory and its import in the module that made the component', () => {
     const diagnostics = failures(compile('foreignWidget.tsx').diagnostics);
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]).toMatchObject({ code: 'NOGQL1055', recipe: 'render-typed-component' });
+    expect(diagnostics[0]).toMatchObject({ code: 'TACTIQL1055', recipe: 'render-typed-component' });
     expect(diagnostics[0]!.message).toContain('"makeWidget" is typed any here (the module \'missing-widget-package\' it is imported from does not resolve)');
   });
 
@@ -2290,7 +2290,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const diagnostics = compile('registryItemWrites.ts').diagnostics;
     const names = exported('registryItemWrites.ts').filter((name) => /^[A-Z]/.test(name));
     expect(names).toHaveLength(27);
-    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(names.map(() => 'NOGQL1055'));
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(names.map(() => 'TACTIQL1055'));
     const message = (name: string) => diagnostics.find((diagnostic) => diagnostic.message.includes(`"${name}"`))?.message;
     expect(message('inLoop')).toContain('"inLoop" is changed at registryItemPlugin.ts:');
     expect(message('inLoop')).toContain('(`column.cell = doneCell`)');
@@ -2308,8 +2308,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // be one of several (a parameter typed by one, a `let`, an object's property, a call's
     // result): an error naming where the function comes from, never what the first of them reads.
     expect(errors('returned.ts')).toEqual([
-      '35:10 NOGQL1001', '39:10 NOGQL1001', '42:10 NOGQL1001', '45:10 NOGQL1001', '53:10 NOGQL1001',
-      '19:35 NOGQL1007', '19:21 NOGQL1018',
+      '35:10 TACTIQL1001', '39:10 TACTIQL1001', '42:10 TACTIQL1001', '45:10 TACTIQL1001', '53:10 TACTIQL1001',
+      '19:35 TACTIQL1007', '19:21 TACTIQL1018',
     ]);
     const messages = compile('returned.ts').diagnostics.map((diagnostic) => diagnostic.message);
     // (A function written in the return, `curried(big)`, is followed: see returnedFns.ts.)
@@ -2354,7 +2354,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const guard of ['Ambient', 'Context', 'Action', 'Map']) {
       const name = `sweepHidden${guard}.ts`;
       // A guard read through a Map is decided after the query starts, which the compiler says; the others widen silently.
-      const warned = guard === 'Map' ? hidden.map(() => 'warning NOGQL1101') : [];
+      const warned = guard === 'Map' ? hidden.map(() => 'warning TACTIQL1101') : [];
       expect(compile(name).diagnostics.map((d) => `${d.severity} ${d.code}`)).toEqual(warned);
       expect(exported(name).sort()).toEqual([...hidden].sort());
       expect(Object.values(documents(name)).join('\n')).not.toContain('@include');
@@ -2390,7 +2390,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Handed to a project function that puts in what it is not given, a list may hold anything: the read says what and where.
     const [handed] = compile('boxErrors.ts').diagnostics;
     expect([`${handed!.line}:${handed!.column} ${handed!.code}`, handed!.message]).toEqual([
-      '13:10 NOGQL1001',
+      '13:10 TACTIQL1001',
       expect.stringContaining('"list" is filled by "fill" at line 4 with "{ text: \'made up\' }", which "fill" is not given as an argument, so the compiler cannot tell what it is. ' +
         'Give "fill" what it puts in (fill(list, todo), putting in todo as it is), or fill "list" where it is read.'),
     ]);
@@ -2413,7 +2413,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [fn, value] of table) expect([fn, (await run('deeperFlows.ts', fn)).value]).toEqual([fn, value]);
     // Handed to a project function, before or after it is filled, each container may hold other data: every read says where it went.
     const handed = failures(compile('deeperFlowErrors.ts').diagnostics);
-    expect(handed.map((diagnostic) => diagnostic.code)).toEqual(Array(handed.length).fill('NOGQL1001'));
+    expect(handed.map((diagnostic) => diagnostic.code)).toEqual(Array(handed.length).fill('TACTIQL1001'));
     const source = readFileSync(file('deeperFlowErrors.ts'), 'utf8').split('\n');
     const caught = new Set(handed.map((diagnostic) => source.slice(0, diagnostic.line).reverse().find((line) => line.startsWith('export function'))));
     expect(caught.size).toBe(exported('deeperFlowErrors.ts').length);
@@ -2454,14 +2454,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // What is not followed (a function named where the lists are handed out, a helper that puts in what it is not given, a
     // helper of another module): the error names it and what to write, and each advice taken compiles and runs (groupingFine.ts).
     expect(compile('groupingErrors.ts').diagnostics.map((diagnostic) => [`${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`, diagnostic.message])).toEqual([
-      ['14:47 NOGQL1001', expect.stringContaining('"m" is handed on at line 13 ("m.forEach(fill);"), where code may put schema data into it that the compiler does not follow. ' +
+      ['14:47 TACTIQL1001', expect.stringContaining('"m" is handed on at line 13 ("m.forEach(fill);"), where code may put schema data into it that the compiler does not follow. ' +
         '"fill" is given its lists, and what it puts into them is not followed: write the function there, m.forEach((list) => list.push(todo)), ' +
         'or call it with each list and what to put in, fill(list, todo), when it is a function of this module that puts in only what it is given.')],
-      ['25:50 NOGQL1001', expect.stringContaining('"rec" is filled by "addOwn" at line 18 with "startQuery().todo({ id: \'3\' })!", which "addOwn" is not given as an argument, ' +
+      ['25:50 TACTIQL1001', expect.stringContaining('"rec" is filled by "addOwn" at line 18 with "startQuery().todo({ id: \'3\' })!", which "addOwn" is not given as an argument, ' +
         'so the compiler cannot tell what it is. Give "addOwn" what it puts in (addOwn(rec, todo), putting in todo as it is), or fill "rec" where it is read.')],
-      ['32:47 NOGQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)"), where code may put other data into it. ' +
+      ['32:47 TACTIQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)"), where code may put other data into it. ' +
         'Fill it where it is read (m.set(key, [...(m.get(key) ?? []), todo])), and pass on what is read of it, or fill it in a function of this module given what it puts in (fill(m, todo)).')],
-      ['31:11 NOGQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)")')],
+      ['31:11 TACTIQL1001', expect.stringContaining('"m" is filled at line 30, and handed on at line 31 ("fillAll(m)")')],
     ]);
     const fine: [string, unknown][] = [
       ['CallbackWrittenThere', ['todo 3']], ['CallbackCallsFill', ['todo 3']], ['HelperGiven', [['todo 1'], ['todo 2'], ['todo 3']]],
@@ -2488,14 +2488,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [fn, args] of table) results.push([fn, (await run('adviceFine.ts', fn, ...args)).value]);
     expect(results).toEqual(table.map(([fn, , value]) => [fn, value]));
     expect(compile('adviceErrors.ts').diagnostics.map((diagnostic) => [`${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`, diagnostic.message])).toEqual([
-      ['10:18 NOGQL1003', 'Arguments of "todos" are what "make(paging)" returns, and calls are not moved to where the query starts, where they are needed. ' +
+      ['10:18 TACTIQL1003', 'Arguments of "todos" are what "make(paging)" returns, and calls are not moved to where the query starts, where they are needed. ' +
         'Keep the result in a const before startQuery() (const args = make(paging);) and pass it: q.todos(args)'],
-      ['15:27 NOGQL1003', 'Arguments of "todos" are what "make(paging)" returns, and calls are not moved to where the query starts, where they are needed. ' +
+      ['15:27 TACTIQL1003', 'Arguments of "todos" are what "make(paging)" returns, and calls are not moved to where the query starts, where they are needed. ' +
         'Keep the result in a const before startQuery() (const args = paging ? make(paging) : undefined;) and pass it where it is there: args ? q.todos(args) : ...'],
     ]);
   });
 
-  it('compiles and runs the code the recipes of NOGQL1011, 1005, 1040, 1055, 1085 and 1139 suggest, written as they say', async () => {
+  it('compiles and runs the code the recipes of TACTIQL1011, 1005, 1040, 1055, 1085 and 1139 suggest, written as they say', async () => {
     const two = ['comment 0', 'comment 1'];
     const table: [string, unknown[], unknown][] = [
       ['PassProp', [], 'avatar-32'], ['LiteralDefault', [], 'avatar-32'],
@@ -2511,7 +2511,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const results: [string, unknown][] = [];
     for (const [fn, args] of table) results.push([fn, (await run('adviceRecipes.ts', fn, ...args)).value]);
     expect(results).toEqual(table.map(([fn, , value]) => [fn, value]));
-    // NOGQL1139: the readers of contextReaders.ts read what the provider's query fetched, with the guard on.
+    // TACTIQL1139: the readers of contextReaders.ts read what the provider's query fetched, with the guard on.
     const provider = compile('adviceContext.tsx');
     expect(provider.diagnostics).toEqual([]);
     const operation = provider.operations[0]!;
@@ -2548,7 +2548,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(seen).toEqual([{ locale: 'nl' }]);
     // A field the fixture lacks throws, naming it.
     await expect(run('fixtures.ts', 'Card', mock<Todo>({ text: 'x', comments: [] }), 1)).rejects.toThrow(
-      'nogql: the component reads "author", but the fixture passed to mock() has no "author"',
+      'tactiql: the component reads "author", but the fixture passed to mock() has no "author"',
     );
     await expect(run('fixtures.ts', 'Card', mock<Todo>({ text: 'x', comments: [{}] }), 1)).rejects.toThrow(
       'reads "body" at comments(…).0, but the fixture passed to mock() has no "body"',
@@ -2681,18 +2681,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('verifyNames.ts', 'Collides')).value).toBe(1 + 40 + 1 + 1 + 8);
     expect((await run('verifyNames.ts', 'Paged')).value).toEqual(['todo 1', 'todo 2', 'todo 3', '1']);
     const names = compile('verifyNames.ts', true).code!;
-    expect(names).toContain('import { verifyArguments as $nogqlVerify$1 }');
-    expect(names).toContain('let $nogqlReceiver$1;const $nogql_verifyNames_CollidesQuery$1 = ');
-    expect(names).toContain('($nogql_param$1: string | null = null) => [{ after: $nogql_param$1 }, $nogql_param$1]');
+    expect(names).toContain('import { verifyArguments as $tactiqlVerify$1 }');
+    expect(names).toContain('let $tactiqlReceiver$1;const $tactiql_verifyNames_CollidesQuery$1 = ');
+    expect(names).toContain('($tactiql_param$1: string | null = null) => [{ after: $tactiql_param$1 }, $tactiql_param$1]');
     // Spelled with Unicode escapes, they are the same names.
     expect((await run('verifyEscapedNames.ts', 'Escaped')).value).toBe(1 + 40 + 1);
     const escaped = compile('verifyEscapedNames.ts', true).code!;
-    expect(escaped).toContain('import { verifyArguments as $nogqlVerify$1 }');
-    expect(escaped).toContain('let $nogqlReceiver$1;');
+    expect(escaped).toContain('import { verifyArguments as $tactiqlVerify$1 }');
+    expect(escaped).toContain('let $tactiqlReceiver$1;');
   });
 
   it('runs a getter that may throw before the read like a call that may', async () => {
-    expect(errors('throwingGetterErrors.ts')).toEqual(['15:27 NOGQL1015']);
+    expect(errors('throwingGetterErrors.ts')).toEqual(['15:27 TACTIQL1015']);
     expect(compile('throwingGetterErrors.ts').diagnostics[0]!.message).toContain('whether it runs depends on "void o.check;"');
   });
 
@@ -2719,7 +2719,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('says where the compiler loses data it cannot trace, in the module that loses it', async () => {
-    const diagnostics = compile('lossErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1001');
+    const diagnostics = compile('lossErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1001');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column}`)).toEqual(['11:10', '26:10']);
     const [library, hook] = diagnostics;
     expect(library!.message).toContain('"sortBy(todos, \'text\')" at lossErrors.ts:10 is where the compiler loses it: "sortBy" is code the compiler does not see into');
@@ -2742,7 +2742,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Before the static fixes these compiled and threw at the read in development
     // (the commit adding the check runs them so); now each is an error.
     const source = readFileSync(file('staleReproducers.ts'), 'utf8').split('\n');
-    const reads = source.flatMap((line, index) => (line.includes('return q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    const reads = source.flatMap((line, index) => (line.includes('return q.todos(') ? [`${index + 1}:27 TACTIQL1004`] : []));
     expect(reads).toHaveLength(4);
     expect(staleReads('staleReproducers.ts')).toEqual(reads);
   });
@@ -2752,7 +2752,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Each function, by name, and the line of its read.
     const reads = source.flatMap((line, index) => {
       const at = line.indexOf('q.todos({ limit: ');
-      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004`];
+      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} TACTIQL1004`];
     });
     const functions = source.filter((line) => line.startsWith('export function')).map((line) => /function (\w+)/.exec(line)![1]);
     expect(functions).toEqual(['AssignReturned', 'AssignAlias', 'SealReturned', 'AtAlias']);
@@ -2768,7 +2768,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const source = readFileSync(file('writeAxesErrors.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => {
       const at = line.indexOf('q.todos({ limit: ');
-      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004`];
+      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} TACTIQL1004`];
     });
     expect(reads).toHaveLength(18);
     expect(staleReads('writeAxesErrors.ts')).toEqual(reads);
@@ -2780,29 +2780,29 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('does not hoist values that are changed after the operation starts', async () => {
     expect(staleReads('writeErrors.ts')).toEqual([
-      '8:27 NOGQL1004',
-      '14:27 NOGQL1004',
-      '20:27 NOGQL1004',
-      '26:27 NOGQL1004',
-      '32:39 NOGQL1009',
-      '36:128 NOGQL1009',
+      '8:27 TACTIQL1004',
+      '14:27 TACTIQL1004',
+      '20:27 TACTIQL1004',
+      '26:27 TACTIQL1004',
+      '32:39 TACTIQL1009',
+      '36:128 TACTIQL1009',
       // Changed by a call: Object.assign, a function that writes to its parameter
       // (directly or through another), an array method, defineProperty, Reflect.set.
-      '53:27 NOGQL1004',
-      '59:27 NOGQL1004',
-      '65:27 NOGQL1004',
-      '71:27 NOGQL1004',
-      '77:27 NOGQL1004',
-      '83:27 NOGQL1004',
+      '53:27 TACTIQL1004',
+      '59:27 TACTIQL1004',
+      '65:27 TACTIQL1004',
+      '71:27 TACTIQL1004',
+      '77:27 TACTIQL1004',
+      '83:27 TACTIQL1004',
       // Changed through a destructured binding, an alias, and an imported object.
-      '91:27 NOGQL1004',
-      '98:27 NOGQL1004',
-      '105:27 NOGQL1004',
+      '91:27 TACTIQL1004',
+      '98:27 TACTIQL1004',
+      '105:27 TACTIQL1004',
       // A member of a local object made with a prop: changed directly, replaced whole, and through another name.
-      '115:27 NOGQL1004',
-      '122:27 NOGQL1004',
-      '130:27 NOGQL1004',
-      // The required argument then has no value, which is not repeated as an invalid document (NOGQL2003).
+      '115:27 TACTIQL1004',
+      '122:27 TACTIQL1004',
+      '130:27 TACTIQL1004',
+      // The required argument then has no value, which is not repeated as an invalid document (TACTIQL2003).
     ]);
     const diagnostics = compile('writeErrors.ts').diagnostics;
     expect(diagnostics[0]!.message).toContain('`p.limit++` at line 7 changes "p.limit" after that (it writes "limit")');
@@ -2829,24 +2829,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('sees writes through this, elements, outer bindings and rest parameters', async () => {
     expect(staleReads('unseenWriteErrors.ts')).toEqual([
       // `this` in a method (not hoisted at all), a method called on the object, and one it calls.
-      '13:29 NOGQL1004',
-      '26:27 NOGQL1004',
-      '32:27 NOGQL1004',
+      '13:29 TACTIQL1004',
+      '26:27 TACTIQL1004',
+      '32:27 TACTIQL1004',
       // An element of the list: a callback's parameter of forEach and map, a for...of and a
       // for...in variable, a function passed by name.
-      '40:27 NOGQL1004',
-      '46:27 NOGQL1004',
-      '52:27 NOGQL1004',
-      '58:27 NOGQL1004',
-      '68:27 NOGQL1004',
+      '40:27 TACTIQL1004',
+      '46:27 TACTIQL1004',
+      '52:27 TACTIQL1004',
+      '58:27 TACTIQL1004',
+      '68:27 TACTIQL1004',
       // A module-level object, in this module and another, and a captured parameter.
-      '79:27 NOGQL1004',
-      '85:27 NOGQL1004',
-      '94:27 NOGQL1004',
+      '79:27 TACTIQL1004',
+      '85:27 TACTIQL1004',
+      '94:27 TACTIQL1004',
       // Rest parameters and spread arguments.
-      '105:27 NOGQL1004',
-      '115:27 NOGQL1004',
-      '121:27 NOGQL1004',
+      '105:27 TACTIQL1004',
+      '115:27 TACTIQL1004',
+      '121:27 TACTIQL1004',
     ]);
     const diagnostics = compile('unseenWriteErrors.ts').diagnostics;
     expect(diagnostics[1]!.message).toContain('`p.bump()` at line 25 (it runs `this.n++` at unseenWriteErrors.ts:16:5) changes "p.n" after that');
@@ -2866,7 +2866,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // change it (assigned, ++, a helper, Object.assign, inside an object passed on, a
     // spread tuple). Then lets assigned a new object only on some ways to the write.
     const source = readFileSync(file('aliasWriteErrors.ts'), 'utf8').split('\n');
-    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 TACTIQL1004`] : []));
     expect(reads).toHaveLength(13 * 6);
     expect(staleReads('aliasWriteErrors.ts')).toEqual(reads);
     // Writes that cannot change what the query read: they send the value the source reads.
@@ -2891,7 +2891,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const functions = source.flatMap((line, index) => {
       const name = /^export (?:async )?function (\w+)/.exec(line)?.[1];
       const at = line.indexOf('q.todos({ limit: ');
-      return name ? [{ name, read: `${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004` }] : [];
+      return name ? [{ name, read: `${index + 1}:${at + 'q.todos({ limit: '.length + 1} TACTIQL1004` }] : [];
     });
     expect(functions.map((fn) => fn.name)).toEqual(mechanisms);
     const result = compile('fieldWriteErrors.ts');
@@ -2928,8 +2928,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it("counts what a ring's function writes through the ring when its summary was made while the ring was in progress", () => {
     // Was (80792dc6): Both compiled with $n, silently. `member`'s summary made while `head` was being summarized has, for
     // what `head` writes, the assumption made for a function in progress (not counted as a write); it was used again after
-    // `head` was done, in the same summary of `both`. Before 80792dc6, and now: NOGQL1004 at both.
-    expect(errors('fieldWritesRingLeak.ts')).toEqual(['25:3 NOGQL1004', '32:3 NOGQL1004']);
+    // `head` was done, in the same summary of `both`. Before 80792dc6, and now: TACTIQL1004 at both.
+    expect(errors('fieldWritesRingLeak.ts')).toEqual(['25:3 TACTIQL1004', '32:3 TACTIQL1004']);
   });
 
   it('follows a tagged template as a call of its tag, with the strings and then each substitution (QA12 #1)', async () => {
@@ -2948,14 +2948,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
     // A tag declared without code: what its type says the parameter takes.
     expect(compile('taggedTemplateCalls.ts').operations.find((operation) => operation.name === 'taggedTemplateCalls_DeclaredQuery')!.document).toMatch(/\btext\b/);
-    // A tag the compiler cannot follow, handed schema data: NOGQL1055, not nothing.
-    expect(errors('taggedTemplateErrors.ts')).toEqual(['12:10 NOGQL1055', '22:10 NOGQL1055']);
+    // A tag the compiler cannot follow, handed schema data: TACTIQL1055, not nothing.
+    expect(errors('taggedTemplateErrors.ts')).toEqual(['12:10 TACTIQL1055', '22:10 TACTIQL1055']);
     // A tag writes what a substitution holds: the value read after the query starts is stale.
-    expect(errors('taggedTemplateWrites.ts')).toEqual(['15:8 NOGQL1004', '25:3 NOGQL1004']);
+    expect(errors('taggedTemplateWrites.ts')).toEqual(['15:8 TACTIQL1004', '25:3 TACTIQL1004']);
   });
 
   it('takes functions that hand each other the same object as one flat selection, not a recursive component (QA12 #10)', async () => {
-    // Was (723c9554): NOGQL2002, "Recursive components need a query per level", for first(todo) -> second(todo) ->
+    // Was (723c9554): TACTIQL2002, "Recursive components need a query per level", for first(todo) -> second(todo) ->
     // first(todo): the fragments of the two spread each other on the same object. Only a cycle through a field recurses.
     for (const [name, value] of [
       ['Bound', ['todo 1', 'false']],
@@ -2968,14 +2968,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         expect([name, depth, got]).toEqual([name, depth, name === 'FromPong' && depth === 1 ? 'todo 1' : name === 'Both' && depth === 1 ? ['false', 'todo 1'] : value]);
       }
     }
-    // Functions that return each other's reader: followed so many calls deep, then NOGQL1055.
-    expect(errors('sameObjectRingErrors.ts')).toEqual(['19:10 NOGQL1055']);
+    // Functions that return each other's reader: followed so many calls deep, then TACTIQL1055.
+    expect(errors('sameObjectRingErrors.ts')).toEqual(['19:10 TACTIQL1055']);
   });
 
   it('refuses schema data handed to a callee typed Function or (...args: any[]) => any, whatever else is read of it (QA12 #8)', () => {
     // Was (723c9554): with `todo.id` read before the call, nothing was reported, and what the callee reads was not
-    // fetched (the compiled code threw at its read). Its type says nothing of the function that runs: NOGQL1007.
-    expect(errors('opaqueCalleeErrors.ts')).toEqual(['12:26 NOGQL1007', '17:29 NOGQL1007', '23:26 NOGQL1007']);
+    // fetched (the compiled code threw at its read). Its type says nothing of the function that runs: TACTIQL1007.
+    expect(errors('opaqueCalleeErrors.ts')).toEqual(['12:26 TACTIQL1007', '17:29 TACTIQL1007', '23:26 TACTIQL1007']);
     expect(compile('opaqueCalleeErrors.ts').diagnostics.map((diagnostic) => /is typed ([^,]+), which says nothing/.exec(diagnostic.message)?.[1]))
       .toEqual(['Function', '(...args: any[]) => any', 'Function']);
   });
@@ -2986,7 +2986,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // what cannot, the same list for the value, the code before it and the functions that code calls, and a function's
     // parameters' defaults are walked with its body (`peer(depth, value = JSON.parse('invalid'))`).
     const source = readFileSync(file('throwingKindsErrors.ts'), 'utf8').split('\n');
-    const reads = source.flatMap((line, index) => (line.includes('query.todos(') ? [`${index + 1}:${line.indexOf('1n / divisor') + 1} NOGQL1015`] : []));
+    const reads = source.flatMap((line, index) => (line.includes('query.todos(') ? [`${index + 1}:${line.indexOf('1n / divisor') + 1} TACTIQL1015`] : []));
     // (And QA12's Optional and BigIntPower, refused before and now.)
     expect(reads).toHaveLength(8);
     expect(errors('throwingKindsErrors.ts')).toEqual(reads);
@@ -3000,24 +3000,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows the function a getter returns or a binding holds after an await, and names the forms it cannot follow (QA12)', () => {
-    // QA12's tests that passed, kept: what both candidates read is selected, or the call is NOGQL1055, saying why.
+    // QA12's tests that passed, kept: what both candidates read is selected, or the call is TACTIQL1055, saying why.
     const { operations } = compile('functionValueForms.ts');
     for (const name of ['Getter', 'AfterAwait']) {
       const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
       expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
     }
     // .bind() and .apply() with a list written out, of a value of several functions, are followed to each since a project
-    // function run through them is (they were NOGQL1055 at 17:10 and 23:10): what both candidates read is selected.
+    // function run through them is (they were TACTIQL1055 at 17:10 and 23:10): what both candidates read is selected.
     for (const name of ['Bind', 'Apply']) {
       const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
       expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
     }
-    expect(errors('functionValueForms.ts')).toEqual(['41:10 NOGQL1055']);
+    expect(errors('functionValueForms.ts')).toEqual(['41:10 TACTIQL1055']);
     expect(compile('functionValueForms.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
       expect.stringContaining('readers[index]'),
     ]);
-    // A function typed any handed schema data: NOGQL1160, naming why it is typed any.
-    expect(errors('anyCalleeNames.ts')).toEqual(['22:22 NOGQL1160', '10:10 NOGQL1160', '15:10 NOGQL1160']);
+    // A function typed any handed schema data: TACTIQL1160, naming why it is typed any.
+    expect(errors('anyCalleeNames.ts')).toEqual(['22:22 TACTIQL1160', '10:10 TACTIQL1160', '15:10 TACTIQL1160']);
     expect(compile('anyCalleeNames.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
       expect.stringContaining('"value" of (choice === 0 ? text : choice === 1 ? done : id)'),
       expect.stringContaining('"read" is a value of type any'),
@@ -3027,14 +3027,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('finds the write of a ring of methods, of a parameter default in a ring, and of a ring across modules from either entry (QA12)', async () => {
     // QA12's tests that passed, kept.
-    expect(errors('ringWritesMethodDefault.ts')).toEqual(['24:3 NOGQL1004', '38:3 NOGQL1004']);
+    expect(errors('ringWritesMethodDefault.ts')).toEqual(['24:3 TACTIQL1004', '38:3 TACTIQL1004']);
     expect(compile('ringWritesMethodDefault.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
       expect.stringContaining('changes "second.n"'),
       expect.stringContaining('changes "box.n"'),
     ]);
     // Across two modules, whichever is transformed first in a new session: each knows the other's write, and depends on it.
     const files = ['crossModuleRingHead.ts', 'crossModuleRingPeer.ts'];
-    const expected: Record<string, string> = { 'crossModuleRingHead.ts': '15:3 NOGQL1004', 'crossModuleRingPeer.ts': '11:3 NOGQL1004' };
+    const expected: Record<string, string> = { 'crossModuleRingHead.ts': '15:3 TACTIQL1004', 'crossModuleRingPeer.ts': '11:3 TACTIQL1004' };
     for (const order of [files, [...files].reverse()]) {
       const session = await Compiler.create(resolveConfig({ root: projectOf(files[0]!), schema: 'schema.graphql', backend, keyFields: false }));
       try {
@@ -3053,13 +3053,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('takes the value of a tagged template as what its tag returns, and a tag typed any as a callee typed any (QA13 #7, #8)', async () => {
     // Was (72b29a08): a tagged template's value was not followed: nested in another tag's substitution it selected only
-    // __typename, silently, and read on its own it was NOGQL1001. A generic tag returns its substitution, as `same(todo)` does.
+    // __typename, silently, and read on its own it was TACTIQL1001. A generic tag returns its substitution, as `same(todo)` does.
     for (const [name, value] of [['NestedTag', 'todo 1'], ['GenericTag', 'todo 1'], ['NestedCall', 'todo 1'], ['GenericDone', false]] as const) {
       expect([name, (await run('taggedTemplateValues.ts', name)).value]).toEqual([name, value]);
     }
     expect(errors('taggedTemplateValues.ts')).toEqual([]);
     // Was: silent, the tag's reads of the Todo not fetched.
-    expect(errors('taggedTemplateAnyErrors.ts')).toEqual(['6:20 NOGQL1160', '13:10 NOGQL1160']);
+    expect(errors('taggedTemplateAnyErrors.ts')).toEqual(['6:20 TACTIQL1160', '13:10 TACTIQL1160']);
   });
 
   it('refuses schema data handed to a callee it cannot see into through .call(), .apply(), Reflect.apply() or as a copy (QA13 #9)', () => {
@@ -3067,22 +3067,22 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // the callee's reads were not fetched. One error per function; QA13's controls (Member to AnyCall) as before.
     const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('opaqueHandoffErrors.ts').sort(byLine)).toEqual([
-      '8:50 NOGQL1007', '13:40 NOGQL1007', '18:41 NOGQL1007', '23:20 NOGQL1160', '28:29 NOGQL1007', '34:24 NOGQL1007', '39:37 NOGQL1007',
-      '44:34 NOGQL1007', '49:34 NOGQL1007', '54:37 NOGQL1007', '59:33 NOGQL1007', '65:29 NOGQL1160', '70:29 NOGQL1007', '75:20 NOGQL1160',
+      '8:50 TACTIQL1007', '13:40 TACTIQL1007', '18:41 TACTIQL1007', '23:20 TACTIQL1160', '28:29 TACTIQL1007', '34:24 TACTIQL1007', '39:37 TACTIQL1007',
+      '44:34 TACTIQL1007', '49:34 TACTIQL1007', '54:37 TACTIQL1007', '59:33 TACTIQL1007', '65:29 TACTIQL1160', '70:29 TACTIQL1007', '75:20 TACTIQL1160',
     ]);
     expect(exported('opaqueHandoffErrors.ts')).toHaveLength(14);
   });
 
   it('refuses schema data handed whole to a function that reads or lists every field (QA13 #10)', () => {
     // Was (66fe9fc7): each compiled, the query selecting `id` only, so the string, keys or response held whatever other code
-    // happened to read. Now NOGQL1351 asks for the fields by name, in the literal that holds the data where one does.
+    // happened to read. Now TACTIQL1351 asks for the fields by name, in the literal that holds the data where one does.
     const byLine = (a: string, b: string) => Number(a.split(':')[0]) - Number(b.split(':')[0]);
     expect(errors('wholeReadErrors.ts').sort(byLine)).toEqual(
-      ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '62:35'].map((at) => `${at} NOGQL1351`));
+      ['7:35', '12:32', '17:35', '23:21', '29:25', '35:34', '40:32', '45:35', '50:35', '62:35'].map((at) => `${at} TACTIQL1351`));
     expect(exported('wholeReadErrors.ts')).toHaveLength(10);
     // The global JSON is the global's under a project's augmentation (AugmentedGlobal), and a package's JSON is not it:
-    // its stringify is a library typed to read any field, NOGQL1352 (was nothing before the library rule).
-    expect(errors('wholeReadImported.ts')).toEqual(['7:35 NOGQL1352']);
+    // its stringify is a library typed to read any field, TACTIQL1352 (was nothing before the library rule).
+    expect(errors('wholeReadImported.ts')).toEqual(['7:35 TACTIQL1352']);
     const said = (line: number) => compile('wholeReadErrors.ts').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
     expect(said(29)).toContain('Name the fields: Object.assign(target, { id: todo.id, text: todo.text }).');
     expect(said(45)).toContain('"{ item: todo }" holds Todo data handed whole to JSON.stringify()');
@@ -3094,7 +3094,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([document('Assigned'), document('Cloned')]).toEqual([expect.stringContaining('text'), expect.stringContaining('text')]);
     expect(document('ValuesOfBox')).toContain('done');
     // A list's own keys are its indices: Object.values(), Object.entries() and for...in of a list hand out its items,
-    // whose reads are followed (was NOGQL1351, twice, in the review's fill4_C).
+    // whose reads are followed (was TACTIQL1351, twice, in the review's fill4_C).
     expect(document('ValuesOfList')).toMatch(/\bdone\s+text\b/);
   });
 
@@ -3109,16 +3109,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       Got: ['author', 'done', 'name'], SortedByUnion: ['done', 'text'], Table: ['text'],
     });
     // A key known only at run time (a parameter, columns handed in), and data handed where a library's type lets it
-    // read any field. Columns of another module are followed (TableImported selects done); NOGQL1055 there is
+    // read any field. Columns of another module are followed (TableImported selects done); TACTIQL1055 there is
     // `registryHandedOut`'s, for the functions an item of another module's list may hold.
     expect(errors('libraryKeysErrors.ts')).toEqual(
-      ['11:24 NOGQL1013', '16:9 NOGQL1352', '21:17 NOGQL1352', '27:11 NOGQL1352', '34:51 NOGQL1013', '42:60 NOGQL1055', '50:9 NOGQL1352',
-        // Columns some code adds to are read by type (NOGQL1013), and NOGQL1001 says the list is filled where it is handed on.
-        '62:60 NOGQL1013', '62:60 NOGQL1001']);
+      ['11:24 TACTIQL1013', '16:9 TACTIQL1352', '21:17 TACTIQL1352', '27:11 TACTIQL1352', '34:51 TACTIQL1013', '42:60 TACTIQL1055', '50:9 TACTIQL1352',
+        // Columns some code adds to are read by type (TACTIQL1013), and TACTIQL1001 says the list is filled where it is handed on.
+        '62:60 TACTIQL1013', '62:60 TACTIQL1001']);
     expect(exported('libraryKeysErrors.ts')).toHaveLength(9);
     expect(compile('libraryKeysErrors.ts').operations.find((operation) => operation.name === 'libraryKeysErrors_TableImportedQuery')!.document)
       .toMatch(/\bdone\b/);
-    expect(errors('libraryAnyErrors.tsx')).toEqual(['8:26 NOGQL1352']);
+    expect(errors('libraryAnyErrors.tsx')).toEqual(['8:26 TACTIQL1352']);
     const chart = compile('libraryAnyErrors.tsx');
     expect(chart.diagnostics[0]!.message).toContain('Hand it the fields it needs as a plain object: [...todos].map((todo) => ({ text: todo.text })).');
     expect(chart.operations.find((operation) => operation.name === 'libraryAnyErrors_ChartAdvisedQuery')!.document).toContain('text');
@@ -3130,7 +3130,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
     // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,
     // `iteratee('text')` was taken to read nothing, and `Object.keys(keyBy(xs, 'text'))` and the entries of a `groupBy` were
-    // NOGQL1351 (a record whose values are the data was taken for the data).
+    // TACTIQL1351 (a record whose values are the data was taken for the data).
     const fields = (file: string, prefix: string) => {
       const docs = documents(file);
       return Object.fromEntries(exported(file).map((name) => [name, [...new Set(docs[`${prefix}_${name}Query`]!
@@ -3148,11 +3148,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       SortBy: ['text'], OrderBy: ['done'], KeyByKeys: ['text'], Grouped: ['author', 'name', 'text'], Counted: ['done'], Parted: ['done', 'text'],
       KeyedValues: ['tags', 'text'], ObjectGroupBy: ['done', 'text'], MapGroupBy: ['done', 'text'], Reduced: ['done', 'text'],
     });
-    // A key not known until run time (NOGQL1013), an iteratee another call makes (NOGQL1055), a parameter that admits any
-    // key (NOGQL1352), and what `omit` leaves, or a `pick` of data that may be null (typed as an omit's result), handed to
-    // JSON.stringify (NOGQL1351).
-    expect(errors('lodashFormsErrors.ts')).toEqual(['6:51 NOGQL1013', '11:51 NOGQL1055', '15:48 NOGQL1055', '19:51 NOGQL1055', '24:18 NOGQL1352',
-      '28:20 NOGQL1352', '32:24 NOGQL1352', '38:25 NOGQL1351', '42:25 NOGQL1351']);
+    // A key not known until run time (TACTIQL1013), an iteratee another call makes (TACTIQL1055), a parameter that admits any
+    // key (TACTIQL1352), and what `omit` leaves, or a `pick` of data that may be null (typed as an omit's result), handed to
+    // JSON.stringify (TACTIQL1351).
+    expect(errors('lodashFormsErrors.ts')).toEqual(['6:51 TACTIQL1013', '11:51 TACTIQL1055', '15:48 TACTIQL1055', '19:51 TACTIQL1055', '24:18 TACTIQL1352',
+      '28:20 TACTIQL1352', '32:24 TACTIQL1352', '38:25 TACTIQL1351', '42:25 TACTIQL1351']);
     expect(exported('lodashFormsErrors.ts')).toHaveLength(9);
   });
 
@@ -3169,15 +3169,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects what columns the code makes name or read of the rows, and says where a column hands a row on (merge-21 #2)', () => {
     // Was (9787e5e3, on TanStack Table and lodash in an app on GitHub's schema): an `accessorFn` in a const or written in
     // the call, and `map(todos, 'author.name')`, selected nothing and said nothing; columns made in `useMemo` or by a
-    // helper's calls were NOGQL1001 at `columns`.
+    // helper's calls were TACTIQL1001 at `columns`.
     const docs = documents('libraryColumnsMade.tsx');
     const fields = (name: string) => new Set(docs[`libraryColumnsMade_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
     expect(errors('libraryColumnsMade.tsx')).toEqual([]);
     expect(Object.fromEntries(exported('libraryColumnsMade.tsx').map((name) => [name, [...fields(name)].filter((field) => field !== 'id').sort()]))).toEqual({
       FnColumn: ['done'], InlineFnColumn: ['author', 'name'], MemoColumns: ['done', 'text'], HelperKeys: ['done', 'text'], MappedPath: ['author', 'name'],
     });
-    // A column's function that hands the row on whole: NOGQL1001 at the row, with plain rows.
-    expect(errors('libraryColumnsMadeErrors.tsx')).toEqual(['8:85 NOGQL1001']);
+    // A column's function that hands the row on whole: TACTIQL1001 at the row, with plain rows.
+    expect(errors('libraryColumnsMadeErrors.tsx')).toEqual(['8:85 TACTIQL1001']);
     const handedOn = compile('libraryColumnsMadeErrors.tsx').diagnostics[0]!;
     expect(handedOn.message).toContain('"todo" is an item of "todos" that "useReactTable" calls');
     expect(handedOn.recipe).toBe('plain-rows');
@@ -3188,7 +3188,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // AssignedPatternGetter and ShadowedUndefined compiled, `1n / divisor` hoisted past the getter (or the `valueOf` that
     // `== undefined` runs where `undefined` is a parameter), whose error the code throws first. SubclassSpread was refused.
     expect(errors('throwingAccessorReads.ts')).toEqual(
-      ['16:39', '24:39', '30:44', '36:39', '42:44', '49:39', '55:39', '68:45'].map((at) => `${at} NOGQL1015`));
+      ['16:39', '24:39', '30:44', '36:39', '42:44', '49:39', '55:39', '68:45'].map((at) => `${at} TACTIQL1015`));
     expect(exported('throwingAccessorReads.ts')).toHaveLength(8);
     // A plain property, a getter that does not throw, a class's getter under a spread, the global `undefined`, `in` on
     // an object, ordinary operators, and an index getter added with Object.defineProperty (outside the model): hoisted.
@@ -3202,7 +3202,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was (88e34511): AlwaysGiven refused, as `second`'s default was taken to run on each call of `second`, also
     // `first`'s, which passes the argument. Leaving it out (OmittedAndGiven, a getter's, a tag's call), passing what may
     // be undefined, or a spread that may be short runs it: refused, as before.
-    expect(errors('throwingDefaults.ts')).toEqual(['28:51', '34:39', '40:39', '48:39', '56:39', '64:39'].map((at) => `${at} NOGQL1015`));
+    expect(errors('throwingDefaults.ts')).toEqual(['28:51', '34:39', '40:39', '48:39', '56:39', '64:39'].map((at) => `${at} TACTIQL1015`));
     const document = (name: string) => compile('throwingDefaults.ts').operations.find((operation) => operation.name === `throwingDefaults_${name}Query`)?.document;
     expect([document('AlwaysGiven'), document('TaggedGiven')]).toEqual([expect.stringContaining('$limit'), expect.stringContaining('$limit')]);
   });
@@ -3214,11 +3214,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(quiet).toHaveLength(4);
     for (const operation of quiet) expect([operation.name, operation.document]).toEqual([operation.name, expect.stringContaining('$limit')]);
     // What useMemo or useState runs may throw; so may use(), a project's hook, a global one declared without code.
-    expect(errors('libraryHooksErrors.tsx')).toEqual(['9:42', '19:42', '25:42', '33:42', '43:42', '49:48'].map((at) => `${at} NOGQL1015`));
+    expect(errors('libraryHooksErrors.tsx')).toEqual(['9:42', '19:42', '25:42', '33:42', '43:42', '49:48'].map((at) => `${at} TACTIQL1015`));
   });
 
   it('follows a function of the project run through .call(), .apply() with a list written out, or .bind() as the call it is', async () => {
-    // Was (merge/an-16): each NOGQL1055 but Reflected, a correct program refused. Now each parameter gets the argument the
+    // Was (merge/an-16): each TACTIQL1055 but Reflected, a correct program refused. Now each parameter gets the argument the
     // built-in hands it (after `this`, and after a function's own `this: T`), and each runs against the server with the guard on.
     expect(errors('invokedProjectFunctions.ts')).toEqual([]);
     const table: [string, unknown][] = [
@@ -3235,7 +3235,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // (And what .bind() made of a function with a `this` parameter returns, read: 42:20. A list pushed to before .apply()
     // is not taken from its literal: 54:25.)
     expect(errors('invokedProjectFunctionsErrors.ts')).toEqual([
-      '10:10 NOGQL1001', '42:20 NOGQL1001', '16:10 NOGQL1055', '21:34 NOGQL1055', '26:34 NOGQL1055', '31:16 NOGQL1055', '54:25 NOGQL1055',
+      '10:10 TACTIQL1001', '42:20 TACTIQL1001', '16:10 TACTIQL1055', '21:34 TACTIQL1055', '26:34 TACTIQL1055', '31:16 TACTIQL1055', '54:25 TACTIQL1055',
     ]);
   });
 
@@ -3245,7 +3245,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // the ring's summary named one step more and missed the next. Now a ring's summary is made in rounds until a round
     // finds no more, and four steps down it writes anything (a ring of two ways down ran out of memory at 12 functions).
     expect(errors('fieldWritesRingDeep.ts')).toEqual(
-      ['23:3', '29:3', '35:3', '50:3', '55:3', '60:3', '78:3', '95:3'].map((at) => `${at} NOGQL1004`));
+      ['23:3', '29:3', '35:3', '50:3', '55:3', '60:3', '78:3', '95:3'].map((at) => `${at} TACTIQL1004`));
     expect(exported('fieldWritesRingDeep.ts')).toHaveLength(8);
     // A ring that reads only, or writes under another property than the one read: the value sent is the one read.
     const box = () => ({ n: 1, child: { n: 2 }, other: { n: 3, other: { n: 4 } } });
@@ -3259,7 +3259,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was (stack/trio13): DeepBefore and Answer compiled, hoisting `1n / d` past the call. A call five functions down was
     // taken not to throw past four; Answer's `request(n, d)`, reached while RingBefore's walk was still in `request`, was
     // taken not to throw and kept so. Now each function's code is walked once, and a ring gets its answer when its walk ends.
-    expect(errors('throwingRings.ts')).toEqual(['28:35 NOGQL1015', '41:33 NOGQL1015', '51:34 NOGQL1015']);
+    expect(errors('throwingRings.ts')).toEqual(['28:35 TACTIQL1015', '41:33 TACTIQL1015', '51:34 TACTIQL1015']);
     // A ring that throws nowhere: the value is a variable of the query, as before.
     const quiet = compile('throwingRings.ts').operations.find((operation) => operation.name === 'throwingRings_QuietRingBeforeQuery');
     expect(quiet?.document).toContain('$limit');
@@ -3271,16 +3271,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // of the callback's (called by name, through a property, with .call, handed on, for each element of a list it got).
     // RingHead and RingMember: handed around a ring of helpers first, entered at either.
     expect(errors('callbackParamWrites.ts')).toEqual(
-      ['38:3', '46:3', '52:3', '60:3', '66:3', '72:3', '78:3', '84:3', '90:3', '104:3', '109:3'].map((at) => `${at} NOGQL1004`));
+      ['38:3', '46:3', '52:3', '60:3', '66:3', '72:3', '78:3', '84:3', '90:3', '104:3', '109:3'].map((at) => `${at} TACTIQL1004`));
     // An object the helper makes, another argument, another name: the value sent is the one read.
     for (const name of ['LocalObject', 'OtherObject', 'OtherName']) {
       const p = { n: 2, child: undefined, items: [] };
       const { sent } = await run('callbackParamWritesFine.ts', name, p, { n: 3, child: undefined, items: [] });
       expect([name, sent]).toEqual([name, [{ operation: `callbackParamWritesFine_${name}Query`, variables: { n: 2 } }]]);
     }
-    // The callbacks of callbacksCaught.ts that a helper runs with the object (moved, unchanged): each is NOGQL1004 now.
+    // The callbacks of callbacksCaught.ts that a helper runs with the object (moved, unchanged): each is TACTIQL1004 now.
     expect(errors('callbacksRunErrors.ts')).toEqual(
-      ['41:66', '43:68', '45:67', '47:72', '49:66', '51:113', '53:68', '57:3', '63:3', '69:3', '75:3', '81:3'].map((at) => `${at} NOGQL1004`));
+      ['41:66', '43:68', '45:67', '47:72', '49:66', '51:113', '53:68', '57:3', '63:3', '69:3', '75:3', '81:3'].map((at) => `${at} TACTIQL1004`));
   });
 
   it('takes the neighbours of a callback a helper runs to write what they write: in a loop, with a method, by a method, returned, bound, handed on, async, in a generator', async () => {
@@ -3290,10 +3290,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // `const run = pass(f)` called no function the checker names; bound: `bind` was not followed; StoredThenRun: `emit`
     // runs an element of a list, a function the compiler cannot follow, which was taken to write nothing.
     expect(errors('callbackNeighbours.ts')).toEqual(
-      ['20:43', '27:3', '32:3', '37:3', '54:3', '60:3', '71:3', '82:3', '87:3', '94:3', '104:9', '112:3', '128:19', '144:3'].map((at) => `${at} NOGQL1004`));
+      ['20:43', '27:3', '32:3', '37:3', '54:3', '60:3', '71:3', '82:3', '87:3', '94:3', '104:9', '112:3', '128:19', '144:3'].map((at) => `${at} TACTIQL1004`));
     expect(exported('callbackNeighbours.ts')).toHaveLength(14);
-    // The review's bound functions (reviewCaught.ts, moved): NOGQL1004 now too.
-    expect(errors('boundWriteErrors.ts')).toEqual(['17:3 NOGQL1004', '24:3 NOGQL1004']);
+    // The review's bound functions (reviewCaught.ts, moved): TACTIQL1004 now too.
+    expect(errors('boundWriteErrors.ts')).toEqual(['17:3 TACTIQL1004', '24:3 TACTIQL1004']);
     // Not a write of what is read: the value sent is the one read.
     const box = () => ({ n: 2, items: [{ n: 2, items: [] }] });
     for (const name of exported('callbackNeighboursFine.ts')) {
@@ -3424,13 +3424,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
         caught++;
       }
     }
-    // callbacksCaught.ts had 16: the 12 whose callback a helper runs with the object are NOGQL1004 now (callbacksRunErrors.ts).
-    // reviewCaught.ts had 21: Bind and CrossModuleBind are NOGQL1004 now (boundWriteErrors.ts).
+    // callbacksCaught.ts had 16: the 12 whose callback a helper runs with the object are TACTIQL1004 now (callbacksRunErrors.ts).
+    // reviewCaught.ts had 21: Bind and CrossModuleBind are TACTIQL1004 now (boundWriteErrors.ts).
     expect(caught).toBe(29 - fine.length + 10 + 4 + 4 + 19);
   });
 
   it('catches at the read a write to what a computed signal out of sight is computed from', async () => {
-    // In sight, the write is NOGQL1004 (signals/signalErrors.tsx); out of sight it compiles.
+    // In sight, the write is TACTIQL1004 (signals/signalErrors.tsx); out of sight it compiles.
     expect(failures(compile('computedSignals.ts').diagnostics)).toEqual([]);
     const base = signal(1);
     const total = { get value() { return base.value + 2; }, peek() { return base.value + 2; } };
@@ -3444,7 +3444,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const source = readFileSync(file('lengthWriteErrors.ts'), 'utf8').split('\n');
     const reads = source.flatMap((line, index) => {
       const at = line.indexOf('q.todos({ limit: ');
-      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} NOGQL1004`];
+      return at < 0 ? [] : [`${index + 1}:${at + 'q.todos({ limit: '.length + 1} TACTIQL1004`];
     });
     expect(reads).toHaveLength(exported('lengthWriteErrors.ts').length);
     expect(staleReads('lengthWriteErrors.ts')).toEqual(reads);
@@ -3484,8 +3484,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Where a path does lead from the write to the read, it is still an error: falling
     // through, a loop around what is left, `continue`, a `finally` that reads, a block left to the read.
     expect(staleReads('pathWriteErrors.ts')).toEqual([
-      '14:27 NOGQL1004', '21:29 NOGQL1004', '29:27 NOGQL1004', '38:27 NOGQL1004', '47:31 NOGQL1004', '56:31 NOGQL1004',
-      '74:35 NOGQL1004', '88:31 NOGQL1004', '97:46 NOGQL1004', '111:46 NOGQL1004', '129:32 NOGQL1004', '144:27 NOGQL1004',
+      '14:27 TACTIQL1004', '21:29 TACTIQL1004', '29:27 TACTIQL1004', '38:27 TACTIQL1004', '47:31 TACTIQL1004', '56:31 TACTIQL1004',
+      '74:35 TACTIQL1004', '88:31 TACTIQL1004', '97:46 TACTIQL1004', '111:46 TACTIQL1004', '129:32 TACTIQL1004', '144:27 TACTIQL1004',
     ]);
   });
 
@@ -3576,8 +3576,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('takes a library type the project adds members to (`declare global { interface Map<K, V> { ... } }`) as the library\'s', async () => {
     // Was: an interface the project adds counted as code of the project's. KeepAugmented's guard was dropped (each of its
-    // statements alone did it), QuietAugmented's value was refused (NOGQL1015), and a read through a Set or Map of todos
-    // could not be traced (NOGQL1001). The augmentation is global, so every fixture of this project compiles with it too.
+    // statements alone did it), QuietAugmented's value was refused (TACTIQL1015), and a read through a Set or Map of todos
+    // could not be traced (TACTIQL1001). The augmentation is global, so every fixture of this project compiles with it too.
     expect(errors('libraryAugmented.ts')).toEqual([]);
     const operations = documents('libraryAugmented.ts');
     expect(operations.libraryAugmented_KeepAugmentedQuery).toContain('@include');
@@ -3592,15 +3592,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('libraryAugmented.ts', 'MapOfTodos')).value).toBe(false);
   });
 
-  it('reports a member the project adds to a library type, read or called on schema data, as code it cannot see (NOGQL1007)', () => {
+  it('reports a member the project adds to a library type, read or called on schema data, as code it cannot see (TACTIQL1007)', () => {
     // Was: `todos.eachItem((todo) => todo.text)` and `todos.firstItem?.text` selected nothing and said nothing (a patched
-    // prototype's code reads the data); `new Set(todos).anyItem()` was NOGQL1001 as a method of a project type. One
+    // prototype's code reads the data); `new Set(todos).anyItem()` was TACTIQL1001 as a method of a project type. One
     // diagnostic each, at the access, also on a list field read as a property and on a copy (`Array`, not `ReadonlyArray`).
     const source = readFileSync(file('libraryAugmentedErrors.ts'), 'utf8').split('\n');
     const written = ['todos.eachItem(', 'todos.firstItem?', 'new Set(todos).anyItem(', 'todos.countDone(', '[...todos].lastItem(', 'query.todos.firstItem?'];
     const accesses = written.map((text) => {
       const index = source.findIndex((line) => line.includes(` ${text}`));
-      return `${index + 1}:${source[index]!.indexOf(` ${text}`) + 2} NOGQL1007`;
+      return `${index + 1}:${source[index]!.indexOf(` ${text}`) + 2} TACTIQL1007`;
     });
     expect(errors('libraryAugmentedErrors.ts').sort()).toEqual(accesses.sort());
     for (const diagnostic of compile('libraryAugmentedErrors.ts').diagnostics) {
@@ -3613,7 +3613,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     'reads what an ad-hoc query captures as of its own call when two are in flight: %s', async (name) => {
       const { code, diagnostics } = compile('adhocCaptures.ts', true);
       expect(diagnostics).toEqual([]);
-      const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+      const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$tactiqlVerify';
       const source = stripTypeScriptTypes(code!
         .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '')
         .replace(/\bexport\s+(?=function)/g, ''));
@@ -3639,7 +3639,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('copies what a guard or an argument in an ad-hoc query reads of an object around it at the call: in, computed keys, optional chains', async () => {
     const { code, diagnostics } = compile('adhocGuards.ts', true);
     expect(failures(diagnostics)).toEqual([]);
-    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$nogqlVerify';
+    const verifyName = /import \{ verifyArguments as ([\w$]+) \} from "[^"]*";/.exec(code!)?.[1] ?? '$tactiqlVerify';
     const source = stripTypeScriptTypes(code!.replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]+['"];?/g, '').replace(/\bexport\s+(?=function)/g, ''));
     const sent: Record<string, unknown>[] = [];
     // The response comes in after the function changed the object.
@@ -3667,11 +3667,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(await call('inArgument')).toEqual(['1']);
     expect(sent.at(-1)).toEqual({ limit: 1 });
     // An argument that reads an object the callback uses whole says what to write, and that compiles.
-    expect(errors('adhocGuardErrors.ts')).toEqual(['7:52 NOGQL1004']);
+    expect(errors('adhocGuardErrors.ts')).toEqual(['7:52 TACTIQL1004']);
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("Object.keys(settings)")');
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('(const limit = settings.limit;)');
     // `this` that is not the object the call is made in, or used whole: the message names it and what to write, which compiles.
-    expect(errors('adhocThis.ts')).toEqual(['10:35 NOGQL1004', '22:64 NOGQL1004', '38:66 NOGQL1004']);
+    expect(errors('adhocThis.ts')).toEqual(['10:35 TACTIQL1004', '22:64 TACTIQL1004', '38:66 TACTIQL1004']);
     const [rebound, loose, whole] = compile('adhocThis.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(rebound).toContain('it reads the "this" of the function given to api.query(), which is what api.query() calls it with');
     expect(rebound).toContain('Write it as an arrow function, (query) => ...');
@@ -3683,7 +3683,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('copies what an ad-hoc query reads of "this" at the call, where it is the instance or the object literal the call is made in', async () => {
     const { call, sent, code } = adhoc('adhocThisFine.ts');
-    expect(code).toContain('$nogqlThis: this == null ? this : { limit: this.limit, wide: this.wide }');
+    expect(code).toContain('$tactiqlThis: this == null ? this : { limit: this.limit, wide: this.wide }');
     // One todo, as the limit was at the call, and its text, as the guard was.
     for (const name of ['load', 'run', 'pending', 'literal']) {
       expect([name, await call(name)]).toEqual([name, ['todo 1']]);
@@ -3693,9 +3693,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('copies the private names of "this" an ad-hoc query reads at the call, under keys the read reads', async () => {
     const { call, sent, code } = adhoc('adhocPrivate.ts');
-    expect(code).toContain('$nogqlThis: this == null ? this : { ["#offset"]: this.#offset }');
-    expect(code).toContain('offset: $nogqlThis["#offset"]');
-    expect(code).toContain('"#offset" in $nogqlThis');
+    expect(code).toContain('$tactiqlThis: this == null ? this : { ["#offset"]: this.#offset }');
+    expect(code).toContain('offset: $tactiqlThis["#offset"]');
+    expect(code).toContain('"#offset" in $tactiqlThis');
     expect(await call('argument')).toEqual(['todo 2', 'todo 3']);
     expect(sent.at(-1)).toEqual({ offset: 1 });
     expect(await call('body')).toEqual(['todo 1', 'todo 3']);
@@ -3707,7 +3707,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(await call('advised')).toEqual([['todo 1', 'limit 2']]);
     expect(await call('load')).toEqual([['todo 1', 1]]);
     // A private method called in the read: `this` is used whole there, so an argument read of it is not copied.
-    expect(errors('adhocPrivateErrors.ts')).toEqual(['11:59 NOGQL1004']);
+    expect(errors('adhocPrivateErrors.ts')).toEqual(['11:59 TACTIQL1004']);
     expect(compile('adhocPrivateErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("this.#describe()")');
     expect(compile('adhocPrivateErrors.ts').diagnostics[0]!.message).toContain('(const limit = this.#limit;)');
   });
@@ -3715,7 +3715,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('names the kind of query a message is about (api.query(), startPages(), startQuery(), a definition), and what it says to write compiles', async () => {
     const diagnostics = compile('queryKindErrors.ts').diagnostics;
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual([
-      '13:52 NOGQL1004', '16:32 NOGQL1101', '21:33 NOGQL1004', '25:43 NOGQL1003', '28:88 NOGQL1003', '33:10 NOGQL1101', '35:70 NOGQL1003', '36:64 NOGQL1101',
+      '13:52 TACTIQL1004', '16:32 TACTIQL1101', '21:33 TACTIQL1004', '25:43 TACTIQL1003', '28:88 TACTIQL1003', '33:10 TACTIQL1101', '35:70 TACTIQL1003', '36:64 TACTIQL1101',
     ]);
     const [call, guard, throws, args, feed, start, defined, definedGuard] = diagnostics.map((diagnostic) => diagnostic.message);
     expect(call).toContain('must be known when api.query() is called');
@@ -3742,7 +3742,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect([name, (await run('heldCallbacks.ts', name)).value]).toEqual([name, 'todo 2']);
     }
     // A callback whose code is out of sight, or a function that is not generic in what it returns.
-    expect(errors('heldCallbackErrors.ts')).toEqual(['15:10 NOGQL1001', '19:10 NOGQL1001', '23:10 NOGQL1001', '29:10 NOGQL1001']);
+    expect(errors('heldCallbackErrors.ts')).toEqual(['15:10 TACTIQL1001', '19:10 TACTIQL1001', '23:10 TACTIQL1001', '29:10 TACTIQL1001']);
   });
 
   it('follows overloaded functions and methods into their implementation', async () => {
@@ -3751,7 +3751,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('overloads.ts', 'OverloadedReader')).value).toBe('> todo 3');
     // A global declared in a `.d.ts` and implemented in the project is one function to
     // the checker; a module's `.d.ts` stays out of sight.
-    expect(errors('declared.ts')).toEqual(['14:23 NOGQL1007']);
+    expect(errors('declared.ts')).toEqual(['14:23 TACTIQL1007']);
     // What it returns is followed: `.text` of the todo it hands back is selected (its own fragment selects nothing, so it is left out).
     expect(compile('declared.ts').operations[0]!.document).toMatch(/todo\(id: "1"\) \{\n\s+__typename\n\s+text\n/);
   });
@@ -3813,7 +3813,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(await ids('AssignedLet', true)).toEqual(['1', '2', '3']);
     expect(await ids('AssignedLet', false)).toEqual(['1']);
     // What cannot be computed where the query starts names the part, and what the message says to write compiles.
-    expect(errors('argumentFormErrors.ts')).toEqual(['11:23 NOGQL1003', '17:23 NOGQL1003', '23:24 NOGQL1003', '31:18 NOGQL1004']);
+    expect(errors('argumentFormErrors.ts')).toEqual(['11:23 TACTIQL1003', '17:23 TACTIQL1003', '23:24 TACTIQL1003', '31:18 TACTIQL1004']);
     const [call, wide, either, after] = compile('argumentFormErrors.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(call).toContain('(const args = make(paging);) and pass it: q.todos({ ...args, offset: 1 })');
     expect(wide).toContain('"settings" is Settings. Write them out: q.todos({ limit: settings.limit, offset: 1 })');
@@ -3893,7 +3893,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(await call('hidden', () => {})).toEqual(['1']);
     expect(await call('board')).toEqual(['1']);
     // What does not compile says what to write, and that is sweepAdhoc.ts's Board.
-    expect(errors('sweepErrors.ts')).toEqual(['12:67 NOGQL1003']);
+    expect(errors('sweepErrors.ts')).toEqual(['12:67 TACTIQL1003']);
     expect(compile('sweepErrors.ts').diagnostics[0]!.message).toContain('Write them out: query.todos({ limit: this.limit, offset: 0 } as { limit: number; offset: number })');
   });
 
@@ -4013,7 +4013,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
-    expect(errors('erased.ts')).toEqual(['17:10 NOGQL1001', '7:11 NOGQL1001', '12:11 NOGQL1001']);
+    expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001']);
     expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
     expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
   });
@@ -4054,7 +4054,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Every way of calling Object.assign, Reflect.set and Array#push after the query starts,
     // and a mutator called on a union of array types.
     const source = readFileSync(file('mutatorErrors.ts'), 'utf8').split('\n');
-    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 NOGQL1004`] : []));
+    const reads = source.flatMap((line, index) => (line.includes('q.todos(') ? [`${index + 1}:27 TACTIQL1004`] : []));
     expect(reads).toHaveLength(22);
     expect(staleReads('mutatorErrors.ts')).toEqual(reads);
   });
@@ -4065,7 +4065,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('factories.ts', 'DeclaredFactory')).value).toBe('todo 2');
     // Through an async wrapper that awaits what the callback returns.
     expect((await run('factories.ts', 'AsyncFactory')).value).toBe('todo 2');
-    expect(errors('factoryErrors.ts')).toEqual(['10:10 NOGQL1001']);
+    expect(errors('factoryErrors.ts')).toEqual(['10:10 TACTIQL1001']);
     expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain('"make" is a function whose code the compiler cannot see');
     expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');
   });
@@ -4100,10 +4100,10 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.callbackObjects_pickLaterQuery).not.toContain('author');
     expect(errors('callbackObjectErrors.ts')).toEqual([
       // A computed key that may be "cb", and objects from code out of sight.
-      '11:56 NOGQL1001',
-      '11:36 NOGQL1055',
-      '15:15 NOGQL1055',
-      '19:20 NOGQL1055',
+      '11:56 TACTIQL1001',
+      '11:36 TACTIQL1055',
+      '15:15 TACTIQL1055',
+      '19:20 TACTIQL1055',
     ]);
   });
 
@@ -4115,16 +4115,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('narrowedTypes.ts', 'OwnProperty')).value).toBe('todo 1 own');
     expect(errors('narrowedTypeErrors.ts')).toEqual([
       // A predicate, an assertion, through unknown, a cast, a structural predicate, an intersection.
-      '16:25 NOGQL1085',
-      '22:10 NOGQL1085',
-      '27:28 NOGQL1085',
-      '33:10 NOGQL1001',
-      '38:26 NOGQL1085',
-      '42:10 NOGQL1085',
-      '51:10 NOGQL1085',
+      '16:25 TACTIQL1085',
+      '22:10 TACTIQL1085',
+      '27:28 TACTIQL1085',
+      '33:10 TACTIQL1001',
+      '38:26 TACTIQL1085',
+      '42:10 TACTIQL1085',
+      '51:10 TACTIQL1085',
     ]);
     // Each names what gives the data the type it cannot be.
-    const messages = compile('narrowedTypeErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'NOGQL1085').map((diagnostic) => diagnostic.message);
+    const messages = compile('narrowedTypeErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1085').map((diagnostic) => diagnostic.message);
     expect(messages[0]).toContain('a check that narrows "todo" gives it a type it cannot be');
     expect(messages[4]).toContain('the declared type of "props.todo" (Todo & { name: string; })');
     expect(messages[5]).toContain('the declared return type of "lie" (User)');
@@ -4355,11 +4355,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it.each(['StructuredReduce'])('diagnoses untraced fields in %s', (name) => {
-    expect(compile(`pages-review-${name}.ts`).diagnostics.map(({ code }) => code)).toEqual(['NOGQL1001']);
+    expect(compile(`pages-review-${name}.ts`).diagnostics.map(({ code }) => code)).toEqual(['TACTIQL1001']);
   });
 
   it('follows the pages of a feed taken apart with an array pattern ({ pages: [, ...rest] })', async () => {
-    // Was NOGQL1001: an array pattern kept only data, not the pages it takes apart.
+    // Was TACTIQL1001: an array pattern kept only data, not the pages it takes apart.
     expect((await run('pages-review-StructuredRest.ts', 'StructuredRest')).value).toEqual(['todo 3']);
   });
 

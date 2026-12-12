@@ -1,7 +1,7 @@
 import { startQuery } from '../graphql';
 import { qaMapFns, qaMapSet } from './qa8MapDefs';
 
-// What the compiler does not follow to every function it may be: NOGQL1055 naming the value, never the first function only.
+// What the compiler does not follow to every function it may be: TACTIQL1055 naming the value, never the first function only.
 export function ValuesNext() {
   return qaMapFns.values().next().value!(startQuery().todos({ limit: 1 })[0]!);
 }

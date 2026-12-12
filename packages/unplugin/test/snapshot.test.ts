@@ -12,15 +12,15 @@ import * as esbuild from 'esbuild';
 import { rollup, watch as rollupWatch, type Plugin as RollupPlugin } from 'rollup';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import nogqlEsbuild from '../src/esbuild.ts';
-import { nogql } from '../src/index.ts';
-import nogqlRollup from '../src/rollup.ts';
+import tactiqlEsbuild from '../src/esbuild.ts';
+import { tactiql } from '../src/index.ts';
+import tactiqlRollup from '../src/rollup.ts';
 import { rollupWatch as rollupPolling, touch } from '../../vite-plugin/test/watching.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'nogql-snapshot-')));
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-snapshot-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-const SNAPSHOT = 'nogql.operations.graphql';
+const SNAPSHOT = 'tactiql.operations.graphql';
 const config = { schema: 'schema.graphql', snapshot: true };
 const entries = ['name', 'contact', 'card', 'settings'];
 
@@ -76,7 +76,7 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
       outdir: 'dist',
       write: false,
       packages: 'external',
-      plugins: [nogqlEsbuild({ config })],
+      plugins: [tactiqlEsbuild({ config })],
       logLevel: 'silent',
     });
     try {
@@ -110,7 +110,7 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
     const watcher = rollupWatch({
       input: Object.fromEntries(entries.map((name) => [name, join(root, 'src', `${name}.ts`)])),
       external,
-      plugins: [nogqlRollup({ root, config }), typescript, watching],
+      plugins: [tactiqlRollup({ root, config }), typescript, watching],
       output: { dir: join(root, 'dist'), format: 'esm' },
       // Polling (see watching.ts): what it reports does not wait on the machine's file events.
       watch: rollupPolling,
@@ -158,7 +158,7 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
     it(`${framework}: written after each emit in watch mode, never in a one-off build`, async () => {
       for (const watchMode of [false, true]) {
         const root = project(`${framework}-${watchMode}`);
-        const plugin = nogql.raw({ config }, { framework }) as unknown as { buildStart(this: object): Promise<void> } & Record<typeof framework, (compiler: object) => void>;
+        const plugin = tactiql.raw({ config }, { framework }) as unknown as { buildStart(this: object): Promise<void> } & Record<typeof framework, (compiler: object) => void>;
         const taps = new Map<string, () => void>();
         const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
         plugin[framework]({ context: root, watchMode, options: { mode: 'development' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') } });
@@ -179,7 +179,7 @@ describe('the operations snapshot in watch mode', { timeout: compileLimit(1) }, 
 
   it('a Rollup build writes none', async () => {
     const root = project('rollup-build');
-    const bundle = await rollup({ input: join(root, 'src', 'queries.ts'), external, plugins: [nogqlRollup({ root, config }), typescript] });
+    const bundle = await rollup({ input: join(root, 'src', 'queries.ts'), external, plugins: [tactiqlRollup({ root, config }), typescript] });
     await bundle.generate({ format: 'esm' });
     await bundle.close();
     expect(snapshot(root)).toBeUndefined();

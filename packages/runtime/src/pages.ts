@@ -42,7 +42,7 @@ export function directionOf(then: unknown): { next: NextCallback; backward: bool
   if (typeof then !== 'object' || then === null) return undefined;
   const { next, previous } = then as { next?: unknown; previous?: unknown };
   if (typeof next === 'function' && typeof previous === 'function') {
-    throw new Error('nogql: a feed pages one way for now: startPages() takes { next } or { previous }, not both. ' +
+    throw new Error('tactiql: a feed pages one way for now: startPages() takes { next } or { previous }, not both. ' +
       'For a list read both ways from a cursor, start two feeds, one each way, and show them one after the other.');
   }
   if (typeof previous === 'function') return { next: previous as NextCallback, backward: true };
@@ -93,7 +93,7 @@ export interface PagesHost {
   parentErrors(client: Client, object: object, list: string): { error: CombinedError; entries: readonly QueryErrorEntry[] } | undefined;
   /** Whether the object is part of data a query shows for its previous arguments (`keepPrevious`). */
   parentStale(client: Client, object: object): boolean;
-  /** The `context.nogql.id` of the operation whose answer a query rendered the object from. */
+  /** The `context.tactiql.id` of the operation whose answer a query rendered the object from. */
   parentTag(client: Client, object: object): number | undefined;
 }
 
@@ -672,13 +672,13 @@ export function createPages(host: PagesHost) {
     if (page.given || nested.via === 'path') return value;
     const fix = viaFix(nested);
     if (value == null) {
-      throw new Error(`nogql: ${feed.artifact.name} found no ${nested.type} ${keyText(nested, nested.source)} ${viaText(nested)} for a later page ` +
+      throw new Error(`tactiql: ${feed.artifact.name} found no ${nested.type} ${keyText(nested, nested.source)} ${viaText(nested)} for a later page ` +
         `of the list whose first page came with it, so the page cannot be read. ${fix}`);
     }
     if (process.env.NODE_ENV !== 'production' && nested.keys.length) {
       const read = (object: unknown, key: string) => (object as Record<string, unknown>)[key];
       if (nested.keys.some((key) => !Object.is(read(value, key), read(nested.source, key)))) {
-        throw new Error(`nogql: ${feed.artifact.name} read a later page from ${nested.type} ${keyText(nested, value)} ${viaText(nested)}, but the ` +
+        throw new Error(`tactiql: ${feed.artifact.name} read a later page from ${nested.type} ${keyText(nested, value)} ${viaText(nested)}, but the ` +
           `list's first page came with ${nested.type} ${keyText(nested, nested.source)}: its pages would be another ${nested.type}'s. ${fix}`);
       }
     }
@@ -872,7 +872,7 @@ export function createPages(host: PagesHost) {
     if (merged < 0) return;
     feed.warnedMerged = true;
     console.warn(
-      `nogql: page ${merged + 2} of ${feed.artifact.name} came back with every item of page 1 at its ${feed.backward ? 'end' : 'start'}: more items than its own ` +
+      `tactiql: page ${merged + 2} of ${feed.artifact.name} came back with every item of page 1 at its ${feed.backward ? 'end' : 'start'}: more items than its own ` +
         'request could return. A cache resolver that merges pages (Graphcache\'s relayPagination()) answers each page with every ' +
         'page so far, and startPages() chains pages by their own cursors: remove that resolver from the field the feed reads.',
     );
@@ -1189,7 +1189,7 @@ export function createPages(host: PagesHost) {
     const fix = `The pages it has stay; refetch(feed) or a refetch of ${parent} reads the list again from page one.`;
     if (typeof entity !== 'object' || entity === null) {
       return new CombinedError({ networkError: new Error(
-        `nogql: ${feed.artifact.name} asked for a later page through the path ${parent} took to its ${nested.type}, and that path leads ` +
+        `tactiql: ${feed.artifact.name} asked for a later page through the path ${parent} took to its ${nested.type}, and that path leads ` +
           `to no ${nested.type} now. ${fix}`) });
     }
     const first = feed.pages[0]!;
@@ -1197,7 +1197,7 @@ export function createPages(host: PagesHost) {
     const read = (object: unknown, key: string) => (object as Record<string, unknown>)[key];
     if (nested.keys.length && source && nested.keys.some((key) => !Object.is(read(entity, key), read(source, key)))) {
       return new CombinedError({ networkError: new Error(
-        `nogql: ${feed.artifact.name} asked for a later page through the path ${parent} took to its ${nested.type}, and that path leads ` +
+        `tactiql: ${feed.artifact.name} asked for a later page through the path ${parent} took to its ${nested.type}, and that path leads ` +
           `to ${nested.type} ${keyText(nested, entity)} now, not to ${keyText(nested, source)}, whose list's first page it has: its pages would ` +
           `be another ${nested.type}'s. ${fix}`) });
     }
@@ -1834,10 +1834,10 @@ export function createPages(host: PagesHost) {
     return {
       lost: new CombinedError({
         networkError: new Error(
-          `nogql: ${artifact.name} cannot read later pages: they read the ${type} again by the path the parent's query took to it, and ` +
+          `tactiql: ${artifact.name} cannot read later pages: they read the ${type} again by the path the parent's query took to it, and ` +
             `the ${type} it was given was not handed out by a query that selects its first page (data made in code or with mock(), ` +
             `a copy such as { ...object }, or a server component's props), so there is no path to take. Pass the object a query ` +
-            `handed out, or give the call a way to read the ${type} by its key: refetchFrom, or refetch in nogql.config.ts.`,
+            `handed out, or give the call a way to read the ${type} by its key: refetchFrom, or refetch in tactiql.config.ts.`,
         ),
       }),
     };
@@ -1860,7 +1860,7 @@ export function createPages(host: PagesHost) {
     source?: PagesSource,
   ): Pages<unknown> => {
     const direction = directionOf(then);
-    if (!direction) throw new Error('nogql: startPages() takes the function of the page after one, or { next } or { previous }, after the page function.');
+    if (!direction) throw new Error('tactiql: startPages() takes the function of the page after one, or { next } or { previous }, after the page function.');
     const { next, backward } = direction;
     const client = host.useClient('startPages');
     const [, setVersion] = host.useState(() => 0);
@@ -2017,7 +2017,7 @@ export function createPages(host: PagesHost) {
       }
       const error = feed.parts ? pageError(result.error) : result.error;
       if (error && (result.data == null || !partial)) throw queryError(artifact, query, error);
-      if (result.data == null) throw new Error(`nogql: ${artifact.name} returned no data.`);
+      if (result.data == null) throw new Error(`tactiql: ${artifact.name} returned no data.`);
       first.good = result;
       // Sent when the feed started: a `refetch(feed)` started since does not take it for its answer.
       first.sent = stamp(result.data, first.opened);

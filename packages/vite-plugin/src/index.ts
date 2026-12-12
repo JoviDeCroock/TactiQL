@@ -1,9 +1,9 @@
 import { realpathSync, statSync, unwatchFile, watchFile } from 'node:fs';
 import { relative, isAbsolute } from 'node:path';
-import { BuildSession, type BuildOptions, type Diagnostic } from '@nogql/compiler';
+import { BuildSession, type BuildOptions, type Diagnostic } from '@tactiql/compiler';
 import type { EnvironmentModuleNode, FSWatcher, Plugin, ResolvedConfig, ViteDevServer } from 'vite';
 
-export type NogqlPluginOptions = BuildOptions;
+export type TactiqlPluginOptions = BuildOptions;
 
 type ChangeEvent = 'create' | 'update' | 'delete';
 
@@ -16,7 +16,7 @@ interface VitestContext {
   defineCacheKeyGenerator?(generator: (context: { id: string; sourceCode: string }) => string | false | undefined): void;
 }
 
-export default function nogql(options: NogqlPluginOptions = {}): Plugin {
+export default function tactiql(options: TactiqlPluginOptions = {}): Plugin {
   const session = new BuildSession(options);
   let vite: ResolvedConfig;
   /** The root the dev server watches, by its real path (the compiler's names for files). */
@@ -87,7 +87,7 @@ export default function nogql(options: NogqlPluginOptions = {}): Plugin {
   }
 
   const plugin: Plugin & { configureVitest(context: VitestContext): void } = {
-    name: 'nogql',
+    name: 'tactiql',
     enforce: 'pre',
 
     configureServer(devServer) {
@@ -239,4 +239,4 @@ function mtime(file: string): number | undefined {
   }
 }
 
-export { nogql };
+export { tactiql };

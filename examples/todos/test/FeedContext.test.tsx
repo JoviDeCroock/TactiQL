@@ -7,8 +7,8 @@
  * the feed it reads from the context: the new todo shows, with what every reader reads,
  * while the mutation runs.
  */
-import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { lineOf, requestLog } from '@tactiql/runtime/testing';
 import { act, createContext, Suspense, useContext, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';

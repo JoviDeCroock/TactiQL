@@ -1,4 +1,4 @@
-**nogql diff against origin/main (merge base 012345678)**: 1 operation changed, 1 request removed.
+**tactiql diff against origin/main (merge base 012345678)**: 1 operation changed, 1 request removed.
 
 <details>
 <summary><code>Add_addTodoMutation</code>: - text   in addTodo(text: "x")</summary>

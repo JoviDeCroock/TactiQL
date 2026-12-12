@@ -1,5 +1,5 @@
 /**
- * Optimistic values an app writes the natural way, compiled by the nogql compiler and run
+ * Optimistic values an app writes the natural way, compiled by the tactiql compiler and run
  * on this runtime with Preact against an in-process GraphQL server that holds each
  * mutation's answer until the test lets it go: what shows while it runs, and after.
  *
@@ -112,7 +112,7 @@ async function project(backend: BackendName, files: Record<string, string>, brok
   writeFileSync(join(root, 'schema.graphql'), SDL);
   writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig('preact'));
   for (const [file, text] of Object.entries({ ...files, ...broken })) writeFileSync(join(root, 'src', file), text);
-  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@nogql/runtime/preact' });
+  const config = resolveConfig({ root, schema: 'schema.graphql', backend, runtime: '@tactiql/runtime/preact' });
   const compiler = await Compiler.create(config);
   const diagnostics: Diagnostic[] = compiler.check().diagnostics;
   const out = join(root, 'out', 'src');
@@ -120,7 +120,7 @@ async function project(backend: BackendName, files: Record<string, string>, brok
   for (const file of ['graphql.ts', ...Object.keys(files)]) {
     const path = join(root, 'src', file);
     const code = (file === 'graphql.ts' ? undefined : compiler.transform(path, undefined, { verify: true })?.code) ?? readFileSync(path, 'utf8');
-    const resolved = code.replace(/(["'])@nogql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
+    const resolved = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, entry: string | undefined) => `${quote}${join(sources, `${entry ?? 'index'}.ts`)}${quote}`);
     writeFileSync(join(out, file), (file.endsWith('.tsx') ? '/** @jsxImportSource preact */\n' : '') + resolved);
   }
   compiler.close();
@@ -508,10 +508,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('optimistic values, compiled 
   it('reports a mutation call with its options where the arguments go, and runs the call written as the help says', async () => {
     const wrong = { diagnostics: built.diagnostics.filter((diagnostic) => diagnostic.file.split('/').pop()! in BROKEN) };
     expect(wrong.diagnostics.map((diagnostic) => [diagnostic.file.split('/').pop(), diagnostic.code, diagnostic.line, diagnostic.help?.split('\n')[0]])).toEqual([
-      ['Steps.tsx', 'NOGQL1074', 6, 'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:'],
-      ['Wrong.tsx', 'NOGQL1032', 7, 'Pass only the options to a mutation without arguments:'],
+      ['Steps.tsx', 'TACTIQL1074', 6, 'Write the list as a list literal or xs.map((x) => ({ ... })): it replaces the list whole:'],
+      ['Wrong.tsx', 'TACTIQL1032', 7, 'Pass only the options to a mutation without arguments:'],
     ]);
-    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'NOGQL1074')?.message).toMatch(/^Write "steps" in .* as a list the compiler can see the items of/);
+    expect(wrong.diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1074')?.message).toMatch(/^Write "steps" in .* as a list the compiler can see the items of/);
     // Bell calls it with its options only: the value shows before the server answers.
     const view = await mount('Bell.js', 'Bell', {});
     await until(() => expect(view.text('unread')).toBe('2 unread'));

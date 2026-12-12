@@ -1,5 +1,5 @@
 import { connect, startQuery } from '../graphql';
-import type { Client } from '@nogql/runtime/react';
+import type { Client } from '@tactiql/runtime/react';
 
 // connect(client).subscription takes insert and remove as a component's subscription does: each
 // event goes into the list, or out of the lists, and nothing is asked.

@@ -88,7 +88,7 @@ same, see [the cache](#the-cache).)
 
 A field without arguments takes only the options: `mutation.markAllRead({ optimistic })`,
 not `markAllRead({}, { optimistic })`, which the runtime would read as empty options.
-`nogql check` reports a call that does not have its values where they go (NOGQL1032, with
+`tactiql check` reports a call that does not have its values where they go (TACTIQL1032, with
 the call written as it should be): more values than the arguments and one options object,
 options written into the arguments (`toggleTodo({ id, optimistic })`), an option the runtime
 does not have (`refetchQueries`, a misspelled `optimistc`, or arguments given to a field
@@ -167,7 +167,7 @@ same function on every render, and calls the `fn` of the last render. The compil
 it: what `fn` reads of a mutation's result, and what the caller reads of `await run(...)`,
 is selected, as when the mutation is called directly; so is a member of the result `fn` returns
 (`async (text) => (await mutation.addTodo({ text })).author`, or `.then((todo) => todo.author)`):
-read off the call itself, `mutation.addTodo(...).author` is the promise's, undefined (NOGQL1350,
+read off the call itself, `mutation.addTodo(...).author` is the promise's, undefined (TACTIQL1350,
 also through a `const` holding the call, a function returning it, `?:`, `Promise.all([...])`,
 `Promise.resolve(...)`, an array it was put in, or a ref or state typed as the promise; `.then`,
 `.catch`, `.finally`, `toString` and `['then']` are the promise's own). `fn` may take schema data
@@ -201,15 +201,15 @@ What a value may be, in one place (`optimistic`, `insert.value` and everything i
 | a condition between those, `c ? { ... } : { ... }`, `c ? { ... } : null`, `c && { ... }`, `a ?? b` | everywhere | each arm alone; the fields of all arms are selected |
 | `null` | a nested object; an arm | clears the object, or shows nothing for the whole value |
 | a list: `[]`, `[{ ... }, { ... }]`, `xs.map((x) => ({ ... }))` (`flatMap`, after `filter`) | a scalar result's typed patch; a list field of an inserted value | each item like an object literal; an empty list is nothing |
-| a list of objects written from the list itself, `todo.labels.filter((label) => label.id !== id)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)` | a list field of a patched object | references to objects already in the list: each query shows it from its own objects, found by their key fields (one that lacks one of them shows its list until the mutation returns); a `null` item keeps its place; items without key fields cannot be found, so such a list is an error (NOGQL1074) |
+| a list of objects written from the list itself, `todo.labels.filter((label) => label.id !== id)`, `.slice(...)`, `.toSorted(...)`, `.toReversed()`, `[...todo.labels].sort(...)` | a list field of a patched object | references to objects already in the list: each query shows it from its own objects, found by their key fields (one that lacks one of them shows its list until the mutation returns); a `null` item keeps its place; items without key fields cannot be found, so such a list is an error (TACTIQL1074) |
 | a list of objects without key fields, `[...todo.reactions.map((r) => ({ ... })), ...(c ? [] : [{ ... }])]` | a list field of an object with key fields | written whole: each object has every field the project's queries read in it, and replaces the list each of them shows ([below](#lists-without-key-fields-and-fields-with-arguments)) |
 | query data, `author: query.viewer` | a nested object of an inserted value | its own query selects what the list's items read of it, not under a condition (`show && viewer.name` selects it only when `show` is); data a component receives is checked against the component's own reads of it, which every query that renders it selects |
 
 Not taken: a variable, a spread, a function that builds the object (`xs.map(toPatch)`), a list
-field of a patched object written any other way (NOGQL1074: a new object in it is an insert), a field with arguments in a patch (NOGQL1073; an inserted
+field of a patched object written any other way (TACTIQL1074: a new object in it is an insert), a field with arguments in a patch (TACTIQL1073; an inserted
 value writes it once). An insert shows at once when its `value` has the key fields and every
 field the items of the list `into` names read, in any query or feed of the project (`null` or
-`[]` for what it has none of yet); one that lacks a field is NOGQL1129 naming the component
+`[]` for what it has none of yet); one that lacks a field is TACTIQL1129 naming the component
 that reads it. Other lists of the same type show it where it has every field their items read.
 
 ```tsx
@@ -263,7 +263,7 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   (after `filter(...)` too, or `flatMap`); the callback's literal is checked as the shape of
   every object, however many the list has at run time. An empty list changes nothing; an
   object named twice shows each field's last value. A callback the compiler cannot see the
-  literal of (`unread.map(markRead)`) is NOGQL1125. When the mutation succeeds, the queries the patch matched refetch, and the
+  literal of (`unread.map(markRead)`) is TACTIQL1125. When the mutation succeeds, the queries the patch matched refetch, and the
   patch stays until each has data from after the mutation; when it fails it is taken
   back. Without `optimistic`, `remove` or `refetch`, a mutation that returns a scalar
   changes nothing on screen and refetches nothing; in development it says so once per
@@ -319,14 +319,14 @@ mutation TodoRow_toggle_toggleTodoMutation($id: ID!) {
   shows nothing for the whole value, clears a nested object, and is an error for an item
   of an inserted list (filter the list first). The options around it are read the same way: options in a variable,
   spread or under a computed name are an error when their type allows `optimistic`,
-  `patch`, `remove` or `insert`, one NOGQL1070 naming each (spreading `{ context }` is fine; a
+  `patch`, `remove` or `insert`, one TACTIQL1070 naming each (spreading `{ context }` is fine; a
   computed name typed as exactly one name, `const key = 'remove'`, is that name). The
   generated module types it
   per mutation (key fields required, the rest optional), so most mistakes are type
-  errors first; NOGQL1070 to NOGQL1075, NOGQL1125 to NOGQL1129 and NOGQL1370 explain the rest. An
+  errors first; TACTIQL1070 to TACTIQL1075, TACTIQL1125 to TACTIQL1129 and TACTIQL1370 explain the rest. An
   interface or union result needs its `__typename`: a string literal, `'Todo'`, or the
   `__typename` of query data, `subject.__typename`, in a component that serves several types
-  (the compiler checks the value for each type it can be; one typed `string` is NOGQL1072).
+  (the compiler checks the value for each type it can be; one typed `string` is TACTIQL1072).
 - A list of scalars (`tags: ['urgent']`) is a value like any other and is replaced whole;
   lists of objects with key fields change with `remove` and `insert`, below; lists of
   objects without them and fields with arguments are written whole, next.
@@ -376,7 +376,7 @@ export function Reactions({ todo }: { todo: Todo }) {
   item only when `c` holds) or `xs.map((x) => ({ ... }))`, also after `filter`, `slice` or
   `toSorted`. Each object has every field any query of the project reads in the list, on
   each type the holding object can be (a type no query reads the list on needs nothing);
-  NOGQL1370 names a missing one and the component that reads it. The list replaces the one
+  TACTIQL1370 names a missing one and the component that reads it. The list replaces the one
   every query shows under that object, built to what each reads.
 - The mutation selects the list as the project's queries read it, so its result carries
   what each of them shows, and the server's list replaces the written one when it returns.
@@ -388,23 +388,23 @@ export function Reactions({ todo }: { todo: Todo }) {
   reads it with more (`avatar({ size: 32 })` in one component, `avatar({ size: 64 })` in
   another), the call needs a function of the arguments, `avatar: (args) => urlFor(args.size)`,
   which the runtime calls for each set a query reads (`() => url` for the same value under
-  each). Adding a read with other arguments anywhere in the project makes NOGQL1370 ask for
+  each). Adding a read with other arguments anywhere in the project makes TACTIQL1370 ask for
   the function at the call, naming the new read. A field with arguments that returns objects
-  with key fields cannot be written, nor can any in a `patch` (NOGQL1073).
+  with key fields cannot be written, nor can any in a `patch` (TACTIQL1073).
 - One that returns an object without key fields, like a connection, is patched under each set
   of arguments the project reads it with: `issue.labels({ first: 10 })` and a value
   `labels: { totalCount: count + 1 }` change the count every query shows and keep the
   connection's nodes as they are. The nodes have key fields: they are not written there
-  (NOGQL1074), they change with `insert` and `remove`. The rules for one value or a function
+  (TACTIQL1074), they change with `insert` and `remove`. The rules for one value or a function
   of the arguments, and for a read with a variable argument, are the same.
 - A list whose readers read an object with key fields under it cannot be written whole: those
-  objects are found by their key fields, and the list would replace them. NOGQL1074 names the
+  objects are found by their key fields, and the list would replace them. TACTIQL1074 names the
   reader; where every query reads only values in its items, it is written whole.
 - A read with a variable argument (`avatar({ size })`) cannot be repeated in the mutation:
   its result does not carry what that query shows. The query shows the written value, never
   the one from before, and is asked again once after the mutation succeeds, whatever
   `refetch` says. With `refetch: false` nothing asks it: it keeps the written value until
-  its next answer, and the compiler warns (NOGQL1371).
+  its next answer, and the compiler warns (TACTIQL1371).
 
 #### Objects the result does not return: `patch`
 
@@ -440,7 +440,7 @@ export function DoneButton({ todo }: { todo: Todo }) {
 ```
 
 ```text
-$ nogql print DoneButton_done_toggleTodoMutation
+$ tactiql print DoneButton_done_toggleTodoMutation
 ...
 # after toggleTodo, with urql's document cache (mounted queries):
 #   TodoLinesQuery: asked again: list of Todo
@@ -452,7 +452,7 @@ $ nogql print DoneButton_done_toggleTodoMutation
 
 - Each object has `__typename` and its key fields; `{ __typename: 'Query', openCount }`
   writes a field of the root, which has none (fields without arguments that hold a
-  scalar; an object a root field returns is patched by its own type and key, NOGQL1075).
+  scalar; an object a root field returns is patched by its own type and key, TACTIQL1075).
   One object or a list of them, written like an optimistic value (the table above): the
   compiler checks each field against its type, and the generated module types it, so a
   wrong field or value is a type error.
@@ -461,7 +461,7 @@ $ nogql print DoneButton_done_toggleTodoMutation
   field it wrote is asked again, unless the result carries that field (selected for
   another query: it says what the server holds), and the written value stays until that
   query has data from after the mutation. The request log names why:
-  `cause.rule: 'patch writes Query.openCount'`. `nogql print <mutation>` lists the queries
+  `cause.rule: 'patch writes Query.openCount'`. `tactiql print <mutation>` lists the queries
   each field reaches; a field no query reads is "read by no query" there, and in
   development the call warns that the patch matched nothing on screen.
 - With `refetch: false` nothing is asked: the patch is what the server holds, as far as the
@@ -474,7 +474,7 @@ $ nogql print DoneButton_done_toggleTodoMutation
 - Mutations that overlap stack as optimistic values do: a later patch of the same field wins
   while both run, and each is taken back or kept on its own.
 - On a mutation that returns a scalar, `optimistic` is already this value; both together is
-  NOGQL1125, which says to keep `patch`. With Graphcache, its `updates` config keeps working
+  TACTIQL1125, which says to keep `patch`. With Graphcache, its `updates` config keeps working
   beside a patch: an updater writes what it writes when the result arrives, the patch the
   rest.
 
@@ -538,14 +538,14 @@ export function DeleteTodo({ id }: { id: string }) {
   Another list that shows them (a query, another feed, the same field of another object)
   keeps them. Pending and taken back like `remove`; the feed is the list it showed when the
   mutation was called, as for `insert: { into: feed }`. A `from` the compiler cannot find,
-  or a list of an object with no key fields, is NOGQL1126.
+  or a list of an object with no key fields, is TACTIQL1126.
 - `insert: { into, value, at }` shows `value` in the list `into` names, at its start
   (`at: 'start'`, the default) or end. `into` is the list where the code reads it: a
   field of the query root (`query.todos({ limit })`), of an object with key fields
   (`todo.comments({ first: 20 })`), or what `startPages()` returned (`into: feed`). The
   compiler resolves it when it compiles the call, to the parent object and the field's
   response key: arguments are literals, constants, or read like the query that shows
-  the list reads them (`{ limit }` above, without function calls: NOGQL1128). With values
+  the list reads them (`{ limit }` above, without function calls: TACTIQL1128). With values
   read like that, the list is the one whose query has the same values: two mounted
   `TodoLines` with different limits each show only their own inserts, also when a fragment
   reads the list (`todo.comments({ first })` in a component given `todo`). The list is decided
@@ -563,17 +563,17 @@ export function DeleteTodo({ id }: { id: string }) {
   `const labels = issue.labels({ first: 10 })?.nodes ?? []`, or `nodes` of
   `const { nodes } = issue.labels({ first: 10 }) ?? { nodes: [] }`, when the object it is
   read on is a name and its arguments are literals or constants. A `let`, a parameter, or a
-  read on anything else is refused, naming its declaration (NOGQL1127): write the read at
+  read on anything else is refused, naming its declaration (TACTIQL1127): write the read at
   `into`. A list made in the code (`feed.pages.flatMap(...)`, a filtered copy, a `?? []`
-  written at the call) is in no query: NOGQL1127.
+  written at the call) is in no query: TACTIQL1127.
   A feed is followed to its `startPages()` wherever it comes from: the same module, a
   hook that returns it, a prop it is handed down as (through every component that renders
   the one inserting), a context it is provided through (to every provider); where it cannot
   be (kept in a store, a context no component of the project provides, a prop of a component
-  nothing in the project renders), the insert is not checked and NOGQL1276 says so.
+  nothing in the project renders), the insert is not checked and TACTIQL1276 says so.
 - `value` has the key fields (`temporaryId()`, from the generated module, makes an id
   that cannot collide) and every field the items of the list `into` names read, in any
-  query or feed of the project that shows that list: a field left out is NOGQL1129 naming
+  query or feed of the project that shows that list: a field left out is TACTIQL1129 naming
   the component that reads it, so the list always shows the new object at once. Write
   `null` or `[]` for what it has none of yet. A list of objects is `[]`, a list of
   literals, or `files.map((file) => ({ id: temporaryId(), name: file.name }))` (`flatMap`
@@ -592,7 +592,7 @@ export function DeleteTodo({ id }: { id: string }) {
   `refetch: false`; what it shows stays until that data is in. It is taken back when the
   mutation fails, and when its result has `null` where that object would be (a create the
   server refused: `{ thread: null, errors }`): nothing was inserted, and the list is not
-  asked again (`nogql print` says `when createThread.thread is not null`). What is asked
+  asked again (`tactiql print` says `when createThread.thread is not null`). What is asked
   once it succeeds, by what the call says:
 
   | The call | The list it inserts into | The other queries its result touches |
@@ -612,15 +612,15 @@ export function DeleteTodo({ id }: { id: string }) {
   says where the server's list has the object when it is elsewhere (a filter, another
   order): leave `refetch: false` out there. The list is asked anyway where nothing can take
   the row's place, a mutation that returns no object of the list's type (a `Boolean`, a
-  count: NOGQL1360, a warning; an object read from a query as the value, like a label the
+  count: TACTIQL1360, a warning; an object read from a query as the value, like a label the
   repository has, is the server's already and needs none), and where an insert `at: 'end'` goes into a list its
   `first` bounds that shows all of it (its next answer would not have the row). An insert
   at the end of a `{ previous }` feed asks nothing again without it
-  ([pagination](pagination.md#a-list-read-from-its-end--previous-)). `nogql print` says which
+  ([pagination](pagination.md#a-list-read-from-its-end--previous-)). `tactiql print` says which
   (here with `refetch: false` beside the insert of `add` above):
 
 ```text
-$ nogql print TodoLines_add_addTodoMutation
+$ tactiql print TodoLines_add_addTodoMutation
 ...
 # after addTodo: refetch: false, so no query is asked again:
 #   Query.todos: not asked again: you said refetch: false; the row is at the start until the list is next asked
@@ -630,7 +630,7 @@ $ nogql print TodoLines_add_addTodoMutation
   `edges`, nullable as the schema declares them (GitHub's field, its lists and their items
   all are). The list is found by the object that holds the connection, by its key, and the
   field's arguments: the connection and edge types need no key (an object that holds one
-  without key fields is NOGQL1127, which names it). The row goes into whichever of `nodes`
+  without key fields is TACTIQL1127, which names it). The row goes into whichever of `nodes`
   and `edges` the page's queries read: the object into `nodes`, an edge with it as its
   `node` into `edges`.
 
@@ -681,13 +681,13 @@ export function IssueLabels({ number }: { number: number }) {
   row; with no edge beside it, `pageInfo.endCursor` (`startCursor`) where the query selects
   it and it is set, else the empty string. Where a page reads the count or the cursors
   beside the rows, the list is asked again once the mutation succeeds, whatever `refetch`
-  says (with `refetch: false`, NOGQL1363 says so). An edge field other than `node` and
+  says (with `refetch: false`, TACTIQL1363 says so). An edge field other than `node` and
   `cursor` (GitHub's `StargazerEdge.starredAt`) is given with the insert:
   `insert: { into: repository.stargazers({ first: 5 }).edges, value: viewer, edge: { starredAt: new Date().toISOString() } }`.
   `edge` is an object literal with every field of the edge's own that a page reads on the
-  list's edges (one it lacks is NOGQL1129, naming it and where it is read); `node` is the
+  list's edges (one it lacks is TACTIQL1129, naming it and where it is read); `node` is the
   value and `cursor` the neighbour's, so neither goes in it. Without `edge`, such a field is
-  refused (NOGQL1129): give it, or leave `insert` out and the list is asked again.
+  refused (TACTIQL1129): give it, or leave `insert` out and the list is asked again.
 - A feed inserts at the start of its first page, and at the end of its last page only once
   every page of the list is loaded: while `hasMore` is true, `at: 'end'` shows nothing, and
   the item appears when its page loads. That is judged on the feed the mutation named, or
@@ -730,14 +730,14 @@ export function LiveComments({ todo }: { todo: Todo }) {
 - `insert: { into, at }` names the list as a mutation's insert does, without `value`: the
   event's object is the value, what the field returns, or the field of its payload that is of
   the list's type and not a list (`comment` of `{ comment, todo }`). Events that have none are
-  NOGQL1362. The row is told from the list's rows by its key: the config's `keys` for the type
+  TACTIQL1362. The row is told from the list's rows by its key: the config's `keys` for the type
   where it sets one (`keys: { Comment: ['slug'] }`, and `remove: 'Comment'` then takes each
-  event as a `slug`); a type it sets to `null` has none, and inserting it is NOGQL1362 too.
+  event as a `slug`); a type it sets to `null` has none, and inserting it is TACTIQL1362 too.
 - The subscription selects what the list's items read, in every query and fragment of the
   project that shows the list (`author { name }` above), so the row shows as the others do. A
   field they read with arguments is selected with the same arguments; one read with a value
   of the reader's own query (a prop, state: `avatar({ size })`) is not the subscription's to
-  ask with, which is NOGQL1361: read it with literals or constants, or leave `insert` out and
+  ask with, which is TACTIQL1361: read it with literals or constants, or leave `insert` out and
   refetch the list on each event (`refetch: ['Comment']`).
 - Each event shows at `at` (the start where it is left out) at once, and stays until the list
   is next asked (a refetch, a poll, new variables, a page loaded), as with `refetch: false`.
@@ -751,7 +751,7 @@ export function LiveComments({ todo }: { todo: Todo }) {
   connection's `totalCount` (any field of its own but its lists), its `pageInfo` and the edge's
   own fields stay as the server last gave them, and an event asks nothing, so a page that shows
   the count beside the rows shows the count from before the events until the list is next
-  asked. That is NOGQL1364, a warning that names the field: refetch the list on each event
+  asked. That is TACTIQL1364, a warning that names the field: refetch the list on each event
   (`refetch: ['Label']`, the type of its rows), or read the count where no list the events
   change shows it.
 - An event at the end of a list its `first` bounds that shows all of it is not shown (the
@@ -768,10 +768,10 @@ export function LiveComments({ todo }: { todo: Todo }) {
   `remove: comment` does; `remove: 'Comment'` takes each event as the ID of the Comment to
   remove (the field returns the type's key, an `ID`); `remove: { from: feed }` takes the
   event's object out of that feed only. Nothing is asked.
-- `nogql print` says what each event does:
+- `tactiql print` says what each event does:
 
 ```text
-$ nogql print LiveComments_commentAddedSubscription
+$ tactiql print LiveComments_commentAddedSubscription
 ...
 # each commentAdded event inserts into Todo.comments at its end: asked again: nothing (an event's row: it is at the end until the list is next asked)
 ```
@@ -789,16 +789,16 @@ updates them.
 - **A type keyed by something else** goes in the config's `keys`: `keys: { Repository:
   ['nameWithOwner'] }` (scalar fields of the type), or `null` for a type without a key,
   which Graphcache keeps inside the object that holds it and `startQuery(object)` cannot read
-  again (NOGQL1348). Key fields tell an object apart from every other object of its type
+  again (TACTIQL1348). Key fields tell an object apart from every other object of its type
   anywhere in the data, not only from those beside it: GitHub's `ReactionGroup` is one per
   subject and `content`, so `['content']` would make the `HEART` groups of an issue and of its
-  comments one object, in Graphcache and in nogql's matching of results and optimistic values
+  comments one object, in Graphcache and in tactiql's matching of results and optimistic values
   (a heart the viewer gives the issue would show as theirs on each comment with hearts); it is `null`.
-  `nogql check` notes an entry whose every key field is an enum or a Boolean, with how many
+  `tactiql check` notes an entry whose every key field is an enum or a Boolean, with how many
   objects such a key can tell apart (`ReactionGroup` by `content`: at most 8).
   Selections, `graphql.cache.ts`, optimistic values, printed fixtures and
   `startQuery(object)` all read it, so the cache's keys and the documents agree. In a project
-  with Graphcache, `nogql check` notes once the types the operations select that have no key
+  with Graphcache, `tactiql check` notes once the types the operations select that have no key
   and no entry in `keys`, until each has one.
 
 - **Results patch what is on screen.** A keyed object in a mutation's result or a
@@ -806,7 +806,7 @@ updates them.
   feed, with any urql cache. A mutation selects the keyed objects of its payload whether
   the caller reads them or not (`# for the cache`), and on each keyed object it returns what
   other queries read of it where that saves asking them again (`# for other queries` in
-  `nogql print`; nested objects get their keys):
+  `tactiql print`; nested objects get their keys):
   - With urql's document cache: the fields without arguments a query reads of an object it
     holds by its key (`todo(id:)`, and what that links to), and what a feed whose
     `stableUnder` can keep it shows of its items. A query asked again all the same (a list
@@ -818,11 +818,11 @@ updates them.
     what any query in the project reads of the type. There the result is what updates the
     other screens. Graphcache keeps the old value of a field the result does not carry, so a
     mounted query that holds an object of the result and shows such a field is asked again
-    (`nogql print`: `asked again when it holds the todo: reads Todo.text`).
+    (`tactiql print`: `asked again when it holds the todo: reads Todo.text`).
   - At an interface or union (`pin(id:): Node`, `Todo | ValidationError`): only of the types
     the mutation's code narrows to, and of the others their keys. A query that holds the
     object the result names, of a type the code did not narrow to, is asked again, with
-    either cache; `nogql print` says which narrowing would update it instead.
+    either cache; `tactiql print` says which narrowing would update it instead.
   - A field two of those types return differently (`author: User` and `author: User!`)
     cannot share a name in GraphQL, so it is left out where it would be added for other
     queries. `mutationResults: 'own'` in the config selects only what the code reads.
@@ -873,7 +873,7 @@ export function Retitle({ id }: { id: string }) {
   | can hold a type the mutation can return, and this answer names none of it (`author: null`) | never: urql's document cache asks by the types it finds | in `skipped`: `the result names no User` |
 
   With Graphcache the cache writes the result into every query that holds its objects, and
-  follows the links it moves; nogql asks again only what the cache cannot write:
+  follows the links it moves; tactiql asks again only what the cache cannot write:
 
   | The reader | is asked again | `cause.rule` |
   | --- | --- | --- |
@@ -890,7 +890,7 @@ export function Retitle({ id }: { id: string }) {
 
   The compiler writes, per query, where it can hold each type (`open`, `reads`, and a
   feed's `pagedBy` in its artifact); when it cannot tell, the query is asked as before, and
-  so is a query not mounted. `nogql print <mutation>` says the same per query, in the same
+  so is a query not mounted. `tactiql print <mutation>` says the same per query, in the same
   words (a type the result holds only through a link it may not have is `when the result
   names a User`; a link to an object the result names by key only is `when the result names
   another User than it holds`); in the todos
@@ -936,7 +936,7 @@ export function Retitle({ id }: { id: string }) {
   what `remove` and `insert` change and what `refetch: ['Type']` names; what `patch` writes
   beside the result counts per field: a patch of `Ticket.commentCount` makes older a cached
   query that reads a ticket's `commentCount`, not a ticket page that does not, and one of
-  `Query.openCount` every query that reads `openCount`. `nogql print <mutation>` says which. Data is as new as the moment its request went
+  `Query.openCount` every query that reads `openCount`. `tactiql print <mutation>` says which. Data is as new as the moment its request went
   to the network: a preload sent before the patch, Graphcache's answers and data server
   rendering restored count as older. When that request fails, the next mount asks again.
   A query that is on screen while the patch happens shows the patch instead. A mutation's
@@ -963,10 +963,10 @@ export function Retitle({ id }: { id: string }) {
   list of the result's type when the result is an object new to it, which it asks itself.
 
 **Graphcache's options from the schema.** In a package that depends on
-`@urql/exchange-graphcache` (or with `graphcache: true` in the config), `nogql codegen`
+`@urql/exchange-graphcache` (or with `graphcache: true` in the config), `tactiql codegen`
 writes `graphql.cache.ts` next to the generated module, and keeps it current wherever the
-generated module is (the Vite plugin, `@nogql/unplugin`, `withNogql()`, `nogql check`;
-`nogql codegen --check` in CI fails when it is not):
+generated module is (the Vite plugin, `@tactiql/unplugin`, `withTactiql()`, `tactiql check`;
+`tactiql codegen --check` in CI fails when it is not):
 
 ```ts fragment
 import { cacheExchange } from '@urql/exchange-graphcache';
@@ -976,16 +976,16 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
 ```
 
 - `possibleTypes`: each interface and union with its object types. Graphcache (8.1 and
-  newer: older ones ignore it, NOGQL1250) matches fragments by it instead of guessing, and
+  newer: older ones ignore it, TACTIQL1250) matches fragments by it instead of guessing, and
   no longer warns "Heuristic Fragment Matching". It turns no partial results on.
-- `keys`: what nogql identifies objects by, from `keyFields` and `keys`. `() => null` for each object
+- `keys`: what tactiql identifies objects by, from `keyFields` and `keys`. `() => null` for each object
   type with none of them (a connection, an edge, a payload: Graphcache keeps it inside its
   parent rather than warning "Invalid key"; for a type with no `id` or `_id` either, that warning
   is all it stops, so production builds leave those out), and a function for a type keyed by anything
   else than Graphcache finds by itself (`id`, `_id`): a key of one field is its value (as
   JSON when it is empty or starts with a quote: Graphcache takes an empty key for none), of
   several (`keyFields: ['id', 'slug']` on a type with both) their values as a JSON array, so
-  Graphcache and nogql's own matching of results, optimistic values and feed items take the
+  Graphcache and tactiql's own matching of results, optimistic values and feed items take the
   same objects for the same one. With `keyFields: false` there are no `keys`: Graphcache's
   defaults, except for the types the config's `keys` names. Your own `keys` entries go after
   the spread and win.
@@ -995,7 +995,7 @@ cacheExchange({ ...graphcache, updates }); // graphcache = { possibleTypes, keys
   network), and stops saying "Invalid undefined" for the fields of a narrowed type an object
   is not, which it says without the schema whether `possibleTypes` is there or not.
 - Not generated: `updates`, `optimistic` and `resolvers` are the app's, since what a
-  mutation changes besides the objects it returns is not in the schema, and nogql's own
+  mutation changes besides the objects it returns is not in the schema, and tactiql's own
   `optimistic`, `insert` and `remove` are written per call. Never a `relayPagination()`
   resolver on a field `startPages()` reads: it answers each page with every page merged (in
   development, a page that comes back with all of the first page in it is a warning). It is

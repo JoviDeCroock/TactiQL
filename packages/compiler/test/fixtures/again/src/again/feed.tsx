@@ -36,7 +36,7 @@ export function One({ id }: { id: string }) {
 export function Ignored() {
   const todos = startQuery().todos;
   return <ul>{todos.map((todo) => <li key={todo.id}>
-    {/* nogql-ignore NOGQL1349: each row loads on its own */}
+    {/* tactiql-ignore TACTIQL1349: each row loads on its own */}
     <Author todo={todo} />
   </li>)}</ul>;
 }

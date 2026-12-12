@@ -1,6 +1,6 @@
 # AGENTS.md
 
-NoGQL is a GraphQL client where components read data as plain objects and a compiler, built on
+TactiQL is a GraphQL client where components read data as plain objects and a compiler, built on
 the TypeScript 7 type checker, writes the queries from what they read. pnpm monorepo, Node.js
 22.18+, TypeScript 7 (`typescript` 7.1 rc or `tsrs`), Vitest. The README's
 [Documentation](README.md#documentation) table maps the user guide in `docs/guide/`.
@@ -16,7 +16,7 @@ pnpm test:changed                          # while working: builds, runs what yo
 pnpm test                                  # before a merge: type check, then every test
 pnpm exec vitest run <file> -t '<name>'    # one file or one test (after pnpm build)
 pnpm test:compiler                         # compiler only, no build needed
-pnpm --filter nogql-example-next test:e2e  # Next e2e, not in `pnpm test`; see below
+pnpm --filter tactiql-example-next test:e2e  # Next e2e, not in `pnpm test`; see below
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md#running-the-tests) lists every test command.
@@ -29,8 +29,8 @@ pnpm --filter nogql-example-next test:e2e  # Next e2e, not in `pnpm test`; see b
 - `packages/runtime/src/`: runs compiled operations on urql (`react.ts`, `preact.ts`,
   `signals.ts`; server rendering in `react-server.ts`, `hydrate*.ts`, `hydration.ts`; the fixture
   client in `testing.ts`).
-- `packages/cli/`: the `nogql` command (`src/`), and `agents.md` plus `topics/`, the guide that
-  `nogql agents` prints for agents working in an app.
+- `packages/cli/`: the `tactiql` command (`src/`), and `agents.md` plus `topics/`, the guide that
+  `tactiql agents` prints for agents working in an app.
 - `packages/{vite-plugin,unplugin,next}`: the compiler in bundlers.
 - `examples/`: nine apps, each with tests; `docs/guide/`: the user guide; `docs/src/`: the docs
   site; `skills/`: skills for agents building apps; `scripts/test-changed.mjs`.
@@ -38,7 +38,7 @@ pnpm --filter nogql-example-next test:e2e  # Next e2e, not in `pnpm test`; see b
 ## The rule that matters most
 
 The compiler must never fetch less than the code reads without saying so. A read it cannot
-follow is a diagnostic (`NOGQL1xxx`) with a fix, never a field that is silently missing at run
+follow is a diagnostic (`TACTIQL1xxx`) with a fix, never a field that is silently missing at run
 time. Treat any change that makes a read untracked as a correctness bug, not an optimization.
 [`packages/compiler/SOUNDNESS.md`](packages/compiler/SOUNDNESS.md) lists every place
 `analyze.ts` takes a call's function from the checker, and
@@ -58,7 +58,7 @@ in a method that already has a row, changes the table's counts and needs a fixtu
 - Run the Next e2e when `packages/next`, the runtime's server or hydration modules, the plugins or
   `examples/next` change.
 - A run defaults to at most four workers and half the cores. When several agents run full suites on one machine, set
-  `NOGQL_TEST_WORKERS=2`; never raise it above the default on a shared machine. On macOS wrap
+  `TACTIQL_TEST_WORKERS=2`; never raise it above the default on a shared machine. On macOS wrap
   long runs in `caffeinate -i -s`: a sleep fails tests.
 
 ## Docs are tests
@@ -67,7 +67,7 @@ in a method that already has a row, changes the table's counts and needs a fixtu
   `packages/cli/topics/*.md` is compiled (`packages/cli/test/snippets.test.ts`): the blocks under
   one `## ` heading are one project on the todos example's schema. Start a block with its file
   name (`// src/TodoList.tsx`); mark partial code ```` ```tsx fragment ```` and a sample that
-  must fail ```` ```tsx error NOGQL1010 ````. A `graphql` block must equal what `nogql print`
+  must fail ```` ```tsx error TACTIQL1010 ````. A `graphql` block must equal what `tactiql print`
   prints for its section.
 - Two sections are mirrored and must stay equal: Patterns in `docs/guide/queries.md` and
   `packages/cli/agents.md`; "A part that may come later" in `docs/guide/later.md` and

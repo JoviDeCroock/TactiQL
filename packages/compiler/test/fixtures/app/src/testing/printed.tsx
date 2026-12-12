@@ -1,6 +1,6 @@
 import type { Comment, SearchResult, Todo } from '../graphql';
 
-// What `nogql print --fixture` prints for: list props, a callback written in the
+// What `tactiql print --fixture` prints for: list props, a callback written in the
 // component, and a union whose first narrowing a child reads.
 export function Row({ todo, onPick }: { todo: Todo; onPick: (todo: Todo) => unknown }) {
   return <li>{todo.text}{String(onPick(todo))}</li>;

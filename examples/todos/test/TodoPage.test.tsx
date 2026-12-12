@@ -3,8 +3,8 @@
  * query of its own under <Suspense>, preloaded together with the header's. Both requests go out
  * before either answers; the header shows while the comments are still on their way.
  */
-import { Provider } from '@nogql/runtime/react';
-import { lineOf, requestLog } from '@nogql/runtime/testing';
+import { Provider } from '@tactiql/runtime/react';
+import { lineOf, requestLog } from '@tactiql/runtime/testing';
 import { act, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';

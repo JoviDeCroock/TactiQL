@@ -3,7 +3,7 @@ import { startQuery } from '../graphql';
 // A callback a project function is given and runs with the object the caller passed
 // it (in a property, returned by a helper, by name, passed on, for each element): the
 // write lands on that object. These compiled before and the development check threw at
-// the read (callbacksCaught.ts); now each is NOGQL1004 at the read.
+// the read (callbacksCaught.ts); now each is TACTIQL1004 at the read.
 
 type Box = { n: number };
 

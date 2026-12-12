@@ -2,7 +2,7 @@ import { countBy, groupBy, keyBy, orderBy, partition, sortBy } from 'lodash-es';
 import { startQuery, type Todo } from '../graphql';
 
 // The same rule on @types/lodash-es, and a record whose values are schema data: its keys are strings the code made, its
-// values the todos, so reading them reads the todos' fields (no NOGQL1351).
+// values the todos, so reading them reads the todos' fields (no TACTIQL1351).
 export function SortBy() {
   return sortBy(startQuery().todos({ limit: 2 }), 'text').map((todo) => todo.id);
 }

@@ -2,7 +2,7 @@ import { startQuery, type Todo, type User } from '../../graphql';
 import { bump, CFG, currency, labels, show, shown } from './settings';
 
 // Each write runs while the component renders, after its query started and before the
-// read: the query would send the value from before it (NOGQL1004 at the write).
+// read: the query would send the value from before it (TACTIQL1004 at the write).
 function Priced({ todo }: { todo: Todo }) {
   currency.value = 'USD';
   return <i>{todo.note({ locale: currency.value })}</i>;
