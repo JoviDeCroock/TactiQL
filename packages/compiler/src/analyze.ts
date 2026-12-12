@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { basename, dirname, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import {
   getNamedType,
   getNullableType,
@@ -218,6 +218,11 @@ export interface AnalysisHost {
   summaryFor(fn: FnNode): readonly Returned[];
   /** A second location for a diagnostic, with its line and column. */
   locate(file: string, start: number, end: number, message: string): RelatedLocation;
+  /**
+   * The name a module's operations and fragments start with (`moduleNamesFor`): its base name,
+   * and the directories that tell it apart from the project's other modules of that base name.
+   */
+  moduleName(file: string): string;
   /** The consumer fragments of every direct call of a function, across the project (see `consumerBase`). */
   consumersOf(fn: FnNode): readonly Consumer[];
   /** The reader fragments of a context across the project (see `ModuleAnalysis.contextReadersOf`). */
@@ -1346,6 +1351,31 @@ const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
   value: () => 'Pass the data in as a parameter, or read it from startQuery() where it is used.',
 };
 
+/**
+ * What schema data is kept in across renders (see `groupKept`): a state hook's value
+ * (`useState`, with its setter when it has one) or a store (`useStore = create(...)`); or
+ * a class component, whose `this.props` the compiler does not follow.
+ */
+interface KeptHolder {
+  key: string;
+  kind: 'state' | 'store' | 'class' | 'callback';
+  name: string;
+  hook?: string;
+  setter?: string | undefined;
+  /** The state hook's call; the library call a callback is handed to. */
+  call?: Ast.CallExpression;
+  /** The callback handed to a library. */
+  fn?: Ast.ArrowFunction | Ast.FunctionExpression;
+  /** The store's declaration. */
+  store?: Ast.Node;
+  list?: boolean;
+  /** State that pages are appended to, one after another (see `accumulates`). */
+  pages?: boolean;
+}
+
+/** The codes a state or a store's handoff, reads and actions are reported with (see `groupKept`). */
+const KEPT_CODES = new Set<string>([codes.untraceable, codes.slotNotTraceable, codes.structuralArguments, codes.callbackData, codes.callbackUnbound]);
+
 /** The recipe for each, under NOGQL1001. */
 const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'NOGQL1001'>> = {
   library: 'use-followed-code',
@@ -1390,24 +1420,124 @@ const QUIET_ITERABLES = new Set(['Set', 'ReadonlySet', 'Map', 'ReadonlyMap', 'Se
 const whyRecipe = (why: string | undefined): RecipeId<'NOGQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
 
-/** Module name used to prefix operation and fragment names, Relay style. */
 /** The files Next.js's app router gives a meaning by their name: every route has its own `page.tsx`. */
 const ROUTE_FILE = /^(page|layout|template|default|loading|error|global-error|not-found|forbidden|unauthorized|route)$/;
 
+/**
+ * A module's base name (`moduleParts`), without the directories that tell it apart from another
+ * module of that name: the compiler's `moduleNameFor` gives the name its operations and fragments start with.
+ */
 export function moduleNameOf(file: string): string {
+  return moduleParts(file).base;
+}
+
+/**
+ * What a module is named from: its `base` name (an `index` file by its directory), the
+ * directories above it that can tell it apart from another module of the same base name
+ * (`moduleNamesFor`), nearest last, and whether a directory taken replaces the base name:
+ * `packages/ui/src/index.tsx` is `src`, and `ui` beside another package's index. `root` is
+ * the project's root; `isPackage` says whether a directory holds a package.json, whose `src`
+ * tells no module apart.
+ */
+export function moduleParts(file: string, root?: string, isPackage: (dir: string) => boolean = () => false): { base: string; dirs: string[]; secondary: boolean; replaced: boolean } {
   let name = basename(file).replace(/\.[cm]?[jt]sx?$/, '');
-  if (name === 'index') name = basename(dirname(file));
+  let dir = dirname(file);
+  let replaced = false;
+  if (name === 'index') {
+    name = basename(dir);
+    dir = dirname(dir);
+    // A package's `src/index.tsx`: the package is the module.
+    replaced = name === 'src' && isPackage(dir);
+  }
+  // `List.test.tsx`, `List.stories.tsx`: a file about the module `List`.
+  const secondary = name.includes('.');
   name = name.replace(/\..*$/, '');
   // A route file under `app/` is named by its route (`app/todos/[id]/page.tsx`: todos_id_page),
   // without brackets and route groups' parentheses: the names of its fragments stay apart from
   // every other route's. One directly in `app/` keeps its own name.
   const segments = dirname(file).split(/[\\/]/);
   const app = segments.lastIndexOf('app');
+  let above = dir;
   if (ROUTE_FILE.test(name) && app >= 0) {
     const route = segments.slice(app + 1).map((segment) => segment.replace(/[^A-Za-z0-9_]/g, '')).filter(Boolean);
     if (route.length) name = `${route.join('_')}_${name}`;
+    // The route names it: what tells it apart is above `app/`.
+    above = segments.slice(0, app).join('/') || '/';
   }
-  return graphqlName(name);
+  const dirs: string[] = [];
+  if (root !== undefined) {
+    let at = root;
+    for (const segment of relative(root, above).split(/[\\/]/)) {
+      const parent = at;
+      at = join(at, segment);
+      if (!segment || segment === '.' || segment === '..' || (segment === 'src' && isPackage(parent))) continue;
+      // `[id]`, `(shop)`: the name inside.
+      const named = graphqlName(segment.replace(/^[([]+|[)\]]+$/g, ''));
+      // A directory named as the file (`shapes/shapes.tsx`) tells nothing apart: the one above it does.
+      if (/[A-Za-z0-9]/.test(named) && named.toLowerCase() !== graphqlName(name).toLowerCase()) dirs.push(named);
+    }
+  }
+  return { base: graphqlName(name), dirs, secondary, replaced };
+}
+
+/**
+ * The name of each module of the project (`files`): its base name (`moduleParts`) where no
+ * other module has it, in any case. Where several do, each takes as few of the directories
+ * above it as tell it apart, nearest first (`features/users/List.tsx` and
+ * `features/orders/List.tsx`: `users_List` and `orders_List`); the one module nearer the
+ * root than the others, where there is one, keeps its base name. Modules in one directory with one base name
+ * (`List.tsx`, `List.test.tsx`) are one place and share the name. A file about a module
+ * (`test/List.test.tsx`, `List.stories.tsx`) elsewhere never renames one: only it takes
+ * directories. A name depends on the paths of the files of its base name, nothing else.
+ */
+export function moduleNamesFor(files: readonly string[], root: string, isPackage: (dir: string) => boolean): Map<string, string> {
+  const names = new Map<string, string>();
+  const groups = new Map<string, { file: string; base: string; dirs: string[]; secondary: boolean; replaced: boolean }[]>();
+  for (const file of files) {
+    const parts = moduleParts(file, root, isPackage);
+    const key = parts.base.toLowerCase();
+    groups.set(key, [...(groups.get(key) ?? []), { file, ...parts }]);
+  }
+  for (const group of groups.values()) {
+    // One place per directory: the files of one directory share their name.
+    const places = new Map<string, { base: string; dirs: string[]; files: string[]; taken: number; module: boolean; replaced: boolean }>();
+    // In path order, a module before a file about it: the spelling a place takes is never the order files were found in.
+    const ordered = [...group].sort((a, b) => Number(a.secondary) - Number(b.secondary) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    for (const member of ordered) {
+      const at = member.dirs.join('/').toLowerCase();
+      const place = places.get(at) ?? { base: member.base, dirs: member.dirs, files: [], taken: 0, module: false, replaced: member.replaced };
+      place.files.push(member.file);
+      place.module ||= !member.secondary;
+      places.set(at, place);
+    }
+    const nameOf = (place: { base: string; dirs: string[]; taken: number; replaced: boolean }) =>
+      [...place.dirs.slice(place.dirs.length - place.taken), ...(place.replaced && place.taken ? [] : [place.base])].join('_');
+    // Places whose names are the same, in any case, take one more directory each, while they
+    // have one, but for the one nearest the root where one is; where one module meets only
+    // files about modules, only those files do.
+    for (let grew = true; grew;) {
+      grew = false;
+      const byName = new Map<string, (typeof places extends Map<string, infer P> ? P : never)[]>();
+      for (const place of places.values()) byName.set(nameOf(place).toLowerCase(), [...(byName.get(nameOf(place).toLowerCase()) ?? []), place]);
+      for (const same of byName.values()) {
+        if (same.length < 2) continue;
+        const modules = same.filter((place) => place.module);
+        let growing = modules.length > 1 ? same : same.filter((place) => !place.module);
+        // The one module nearest the root, where there is one, keeps its name.
+        const nearest = Math.min(...modules.map((place) => place.dirs.length));
+        const keeps = modules.filter((place) => place.dirs.length === nearest);
+        if (modules.length > 1 && keeps.length === 1) growing = growing.filter((place) => place !== keeps[0]);
+        for (const place of growing) {
+          if (place.taken < place.dirs.length) {
+            place.taken++;
+            grew = true;
+          }
+        }
+      }
+    }
+    for (const each of places.values()) for (const file of each.files) names.set(file, nameOf(each));
+  }
+  return names;
 }
 
 /** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
@@ -1680,7 +1810,7 @@ export class ModuleAnalysis {
     this.host = host;
     this.sourceFile = sourceFile;
     this.file = sourceFile.fileName;
-    this.moduleName = moduleNameOf(this.file);
+    this.moduleName = host.moduleName(this.file);
     this.kind = host.backend.ast.SyntaxKind;
     this.checker = host.checker;
     this.schema = host.schema;
@@ -2292,15 +2422,23 @@ export class ModuleAnalysis {
     if (fn.kind !== k.ArrowFunction && fn.name) return fn.name.text;
     if (fn.kind === k.FunctionDeclaration) return this.moduleName;
     let node: Ast.Node = fn;
+    // `const setTodos = useStore((state) => state.setTodos)`: the variable holds what the store
+    // returns, not the selector handed to it, which goes by the store and the variable
+    // (`useStore_setTodos`): never the name of the store's own `setTodos`.
+    let hook: string | undefined;
     for (let parent = node.parent; parent; node = parent, parent = node.parent) {
       switch (parent.kind) {
         case k.ParenthesizedExpression:
         case k.AsExpression:
         case k.SatisfiesExpression:
-        case k.CallExpression:
           continue;
-        case k.VariableDeclaration:
-          return this.nameOfProperty((parent as Ast.VariableDeclaration).name);
+        case k.CallExpression:
+          if (!hook && !same((parent as Ast.CallExpression).expression, node)) hook = this.storeHookName((parent as Ast.CallExpression).expression);
+          continue;
+        case k.VariableDeclaration: {
+          const name = this.nameOfProperty((parent as Ast.VariableDeclaration).name);
+          return hook && name ? `${hook}_${name}` : name;
+        }
         case k.PropertyAssignment:
           return this.nameOfProperty((parent as Ast.PropertyAssignment).name);
         case k.BinaryExpression:
@@ -2514,9 +2652,14 @@ export class ModuleAnalysis {
     return undefined;
   }
 
+  /**
+   * `${module}_${name}`, or the module's name for a function named as the module or as its file
+   * (`Page` in `pages/Page.tsx`, named `pages_Page`): `pages_PageQuery`, as `PageQuery` was
+   * before the module's name took a directory.
+   */
   private qualifiedName(name: string | undefined): string {
     const safe = name && graphqlName(name);
-    return !safe || safe === this.moduleName ? this.moduleName : `${this.moduleName}_${safe}`;
+    return !safe || safe === this.moduleName || safe === moduleNameOf(this.file) ? this.moduleName : `${this.moduleName}_${safe}`;
   }
 
   /**
@@ -3001,9 +3144,12 @@ export class ModuleAnalysis {
     const base = type.flags === TypeFlags.Object ? type : this.checker.getNonNullableType(type);
     if (!(base.flags & (TypeFlags.Object | TypeFlags.Intersection))) return [];
     if (this.facts.isList(base) || this.facts.isDefinition(base) || this.facts.isApi(base)) return [];
-    // Props types come from the project; skip the long tail of library types.
+    // Props types come from the project; skip the long tail of library types. A mapped type
+    // of a library over the project's (`Readonly<Props>`, the props of a class component) is
+    // declared in the library and has the project's properties: those are looked at.
     const symbol = base.getSymbol();
-    if (symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return [];
+    const mapped = base.flags & TypeFlags.Object && (base as Sync.ObjectType).objectFlags & this.host.backend.sync.ObjectFlags.Mapped;
+    if (!mapped && symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return [];
     const properties = this.checker.getPropertiesOfType(base);
     if (!properties.length || properties.length > 64) return [];
     const types = this.facts.typesOfSymbols(properties);
@@ -16603,6 +16749,469 @@ export class ModuleAnalysis {
     this.diagnostics.splice(0, this.diagnostics.length, ...kept);
   }
 
+  /**
+   * One state or store, one diagnostic. Schema data put in `useState` or in a store
+   * (`create(...)` of zustand, kept in a module-level `use...` const) is reported where it is
+   * read, where it is handed to the setter, and inside the store's own actions: one cause the
+   * user fixes in one place. The diagnostics whose subject is the same state or store are
+   * folded into one, at the place the query's data is handed to it (`setSelected(todo)`,
+   * `useState(todos)`, `add(todo)`), with a message for the kind of holder and the others as
+   * related locations. Every one stays an error: folding changes what is said, not whether
+   * the module compiles. A store read in another module is reported there, with the same message.
+   */
+  private groupKept(): void {
+    const groups = new Map<string, { holder: KeptHolder; members: Diagnostic[] }>();
+    for (const diagnostic of this.diagnostics) {
+      if (diagnostic.severity !== 'error' || !KEPT_CODES.has(diagnostic.code)) continue;
+      let node = this.nodeAt(diagnostic.start, diagnostic.end);
+      // `{ columns }`: the value is the name's.
+      if (node?.kind === this.kind.ShorthandPropertyAssignment) node = (node as Ast.ShorthandPropertyAssignment).name;
+      const holder = node && this.keptHolderOf(node);
+      if (!holder) continue;
+      const group = groups.get(holder.key) ?? { holder, members: [] };
+      group.members.push(diagnostic);
+      groups.set(holder.key, group);
+    }
+    const replaced = new Map<Diagnostic, Diagnostic | undefined>();
+    for (const { holder, members } of groups.values()) {
+      members.sort((a, b) => a.start - b.start || a.end - b.end);
+      const handoff = this.keptHandoff(holder);
+      const at = handoff ?? this.nodeAt(members[0]!.start, members[0]!.end)!;
+      const types = [...new Set([...(handoff ? this.carriedAt(handoff) : []), ...members.flatMap((member) => {
+        const node = this.nodeAt(member.start, member.end);
+        return node ? this.carriedAt(node) : [];
+      })])];
+      const start = at.getStart(this.sourceFile);
+      const others = members.filter((member) => member.start !== start || member.end !== at.end);
+      // A place once: the members by where they start (`fn` and `fn(s.todos)` are one), the
+      // places they listed already by their span (`todo` and `todo.author` are two reads).
+      const starts = new Set<number>([start]);
+      const spans = new Set<string>();
+      const related = [
+        ...others.filter((other) => !starts.has(other.start) && !!starts.add(other.start)).map((other) => this.host.locate(this.file, other.start, other.end,
+          `also here, the same ${holder.kind === 'class' ? 'class component' : holder.kind === 'callback' ? `function handed to "${holder.name}"` : holder.kind}: "${this.sourceFile.text.slice(other.start, other.end)}"`)),
+        ...members.flatMap((member) => member.related ?? [])
+          .filter((location) => location.file !== this.file || !starts.has(location.start)),
+      ].filter((location) => location.file !== this.file || !spans.has(`${location.start}:${location.end}`) && !!spans.add(`${location.start}:${location.end}`));
+      const count = related.filter((location) => location.message.startsWith('also ')).length;
+      let message = this.keptMessage(holder, types[0] ?? 'schema');
+      if (count) message += ` It is ${holder.kind === 'store' ? 'used' : holder.kind === 'class' || holder.kind === 'callback' ? 'read' : 'read or set'} in ${count} other place${count > 1 ? 's' : ''} (listed as related), which this fixes too.`;
+      const recipe: RecipeId<'NOGQL1001'> = holder.kind === 'callback' ? 'plain-rows' : holder.kind === 'class' ? 'function-component' : holder.kind === 'store' ? 'store-ids-or-rows' : holder.list ? 'keep-the-order' : 'keep-the-id';
+      const folded = this.diagnostic('error', codes.untraceable, start, at.end, message, { recipe, related: related.length ? related : undefined });
+      replaced.set(members[0]!, folded);
+      for (const member of members.slice(1)) replaced.set(member, undefined);
+    }
+    if (!replaced.size) return;
+    const kept = this.diagnostics.flatMap((diagnostic) => replaced.has(diagnostic) ? (replaced.get(diagnostic) ? [replaced.get(diagnostic)!] : []) : [diagnostic]);
+    this.diagnostics.splice(0, this.diagnostics.length, ...kept);
+  }
+
+  private keptMessage(holder: KeptHolder, type: string): string {
+    if (holder.kind === 'class') return this.classComponentMessage(holder);
+    if (holder.kind === 'callback') return this.libraryCallbackMessage(holder, type);
+    const one = type === 'schema' ? 'row' : type.charAt(0).toLowerCase() + type.slice(1);
+    const many = `${one}s`;
+    const data = type === 'schema' ? 'schema data' : `${type} data`;
+    if (holder.kind === 'store') {
+      return `The store "${holder.name}" keeps ${data} outside the component, and the compiler cannot see who reads a store, ` +
+        'so it cannot tell which fields to fetch for it. ' +
+        `Put ids in the store (${many}.map((${one}) => ${one}.id)) and look the ${many} up in the query's data where they are read, ` +
+        `or put plain objects with the fields that are read: set({ ${many}: ${many}.map((${one}) => ({ id: ${one}.id, ... })) }).`;
+    }
+    const hook = holder.hook;
+    if (holder.pages) {
+      return `"${holder.name}" keeps pages of ${type} appended one after another (${hook}), so where they are read the compiler cannot tell which query's data they hold, ` +
+        `or whether that query has changed since. Pages appended to state one after another are what ${START_PAGES}() is for: it reads each page from its query and ` +
+        'keeps them all current.';
+    }
+    if (holder.list) {
+      return `"${holder.name}" keeps a list of ${type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
+        'or whether that query has changed since. ' +
+        `Keep the order as ids: ${hook}(() => ${many}.map((${one}) => ${one}.id)), and look each ${one} up in the query's current data ` +
+        `(${many}.find((${one}) => ${one}.id === id)). A ${one} the query brings later is not in the order until its id is added.`;
+    }
+    const id = `${holder.name}Id`;
+    return `"${holder.name}" keeps a ${type === 'schema' ? 'schema object' : type} across renders (${hook}), so where it is read the compiler cannot tell which query's data it holds, ` +
+      'or whether that query has changed since. ' +
+      `Keep the id instead (${holder.setter ? `${holder.setter}(${one}.id)` : hook === 'useRef' || hook === 'useState' ? `${hook}(${one}.id)` : `${one}.id, in what ${hook} keeps`}), and look the ${one} up in the query's current data: ` +
+      `${many}.find((${one}) => ${one}.id === ${id}).`;
+  }
+
+  private libraryCallbackMessage(holder: KeptHolder, type: string): string {
+    const k = this.kind;
+    const fn = holder.fn!;
+    const parameter = fn.parameters[0]!.name as Ast.Identifier;
+    // What it reads of its parameter: the longest paths (`author.name` of `todo.author.name`).
+    const paths: string[] = [];
+    for (const use of this.usesOf(parameter)) {
+      let read: Ast.Node = use;
+      const names: string[] = [];
+      while (read.parent?.kind === k.PropertyAccessExpression && same((read.parent as Ast.PropertyAccessExpression).expression, read)) {
+        read = read.parent;
+        names.push((read as Ast.PropertyAccessExpression).name.text);
+      }
+      if (names.length && !paths.includes(names.join('.'))) paths.push(names.join('.'));
+    }
+    const one = parameter.text;
+    const many = `${type.charAt(0).toLowerCase()}${type.slice(1)}s`;
+    const fields = paths.filter((path) => path !== 'id').map((path) => `${path.split('.')[0]}: ${one}.${path}`);
+    const reads = paths.length ? paths.map((path) => `"${path}"`).join(', ') : 'fields';
+    return `The function handed to "${holder.name}" reads ${reads} of a ${type}, but the compiler cannot see which query's ${many} the library gives it, ` +
+      'so it cannot add those fields to the query. ' +
+      `Give the library plain rows made from the query's data, const rows = ${many}.map((${one}) => ({ id: ${one}.id${fields.length ? `, ${fields.join(', ')}` : ''} })), ` +
+      `and type what reads them by that row instead of ${type}.`;
+  }
+
+  private classComponentMessage(holder: KeptHolder): string {
+    const k = this.kind;
+    const owner = holder.store as Ast.ClassLikeDeclaration;
+    const names = new Set<string>();
+    const visit = (at: Ast.Node): void => {
+      if (at.kind === k.PropertyAccessExpression) {
+        const inner = this.skipOuter((at as Ast.PropertyAccessExpression).expression);
+        if (inner.kind === k.PropertyAccessExpression && this.skipOuter((inner as Ast.PropertyAccessExpression).expression).kind === k.ThisKeyword &&
+            (inner as Ast.PropertyAccessExpression).name.text === 'props') names.add((at as Ast.PropertyAccessExpression).name.text);
+      }
+      if (at.kind === k.VariableDeclaration && (at as Ast.VariableDeclaration).name.kind === k.ObjectBindingPattern) {
+        const initializer = (at as Ast.VariableDeclaration).initializer;
+        const plain = initializer && this.skipOuter(initializer);
+        if (plain?.kind === k.PropertyAccessExpression && this.skipOuter((plain as Ast.PropertyAccessExpression).expression).kind === k.ThisKeyword &&
+            (plain as Ast.PropertyAccessExpression).name.text === 'props') {
+          for (const element of ((at as Ast.VariableDeclaration).name as Ast.ObjectBindingPattern).elements) {
+            const key = element.propertyName ?? element.name;
+            if (key?.kind === k.Identifier) names.add((key as Ast.Identifier).text);
+          }
+        }
+      }
+      at.forEachChild(visit);
+    };
+    visit(owner);
+    const extended = owner.heritageClauses?.flatMap((clause) => clause.types as readonly Ast.ExpressionWithTypeArguments[]).find((type) => type.typeArguments?.length);
+    const props = extended ? this.shortText(extended.typeArguments![0]!) : 'Props';
+    const fields = names.size ? `{ ${[...names].join(', ')} }` : 'props';
+    return `"${holder.name}" is a class component, and the compiler follows the props of function components only: it cannot tell which query this.props comes from, ` +
+      'so it cannot add the fields the class reads. ' +
+      `Write it as a function component that takes its props as a parameter, function ${holder.name}(${fields}: ${props}) { ... }, with the body of render() ` +
+      '(state goes to useState, componentDidMount and componentDidUpdate to useEffect).';
+  }
+
+  /**
+   * The first place in this module where the query's data is handed to the holder: the
+   * setter or an action called with schema data, or the state hook called with it.
+   */
+  private keptHandoff(holder: KeptHolder): Ast.Node | undefined {
+    const k = this.kind;
+    if (holder.kind === 'class' || holder.kind === 'callback') return undefined;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (holder.store && same(node, holder.store)) return;
+      if (node.kind === k.CallExpression) {
+        const call = node as Ast.CallExpression;
+        const root = this.keptRoot(call.expression);
+        const own = root && this.holderOfIdentifier(root, 0);
+        const self = same(holder.call, call);
+        if ((own?.key === holder.key || self) && !(holder.store && this.within(call, holder.store))) {
+          const argument = call.arguments.find((argument) => !this.isFunctionLiteral(this.skipOuter(argument)) &&
+            (this.carriedAt(argument).length || this.typeHolds(this.typeAt(argument))));
+          if (argument && (!self || holder.kind === 'state')) {
+            found = argument;
+            return;
+          }
+        }
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return found;
+  }
+
+  private within(node: Ast.Node, outer: Ast.Node): boolean {
+    for (let at: Ast.Node | undefined = node; at; at = at.parent) if (same(at, outer)) return true;
+    return false;
+  }
+
+  /** The identifier a callee or a read starts at: `useStore` of `useStore.getState().add`, `order` of `order.map`. */
+  private keptRoot(expression: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let node = this.skipOuter(expression);
+    for (let steps = 0; steps < 16; steps++) {
+      if (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression || node.kind === k.CallExpression) {
+        node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+      } else return node.kind === k.Identifier ? node : undefined;
+    }
+    return undefined;
+  }
+
+  /** The state or store a diagnostic at `node` is about (see `groupKept`). */
+  private keptHolderOf(node: Ast.Node): KeptHolder | undefined {
+    const k = this.kind;
+    const component = this.classComponentReading(node);
+    if (component) return component;
+    const kept = this.stateOrStoreOf(node);
+    return kept ?? this.libraryCallbackReading(node);
+  }
+
+  private stateOrStoreOf(node: Ast.Node): KeptHolder | undefined {
+    const k = this.kind;
+    // Inside a store's own code (its actions, a slice it spreads in), or in what is handed to
+    // a setter, an action or a store's own methods (`setSelected(todo)`, `useStore.setState(...)`).
+    for (let at: Ast.Node | undefined = node; at && at.kind !== k.SourceFile; at = at.parent) {
+      if (at.kind === k.VariableDeclaration) {
+        const store = this.storeDeclaration(at) ?? this.sliceOf(at);
+        if (store) return store;
+      }
+      if (at.kind === k.CallExpression && at !== node) {
+        const call = at as Ast.CallExpression;
+        const inArguments = call.arguments.some((argument) => this.within(node, argument));
+        const root = inArguments ? this.keptRoot(call.expression) : undefined;
+        const holder = root && this.holderOfIdentifier(root, 0);
+        if (holder) return holder;
+      }
+    }
+    // Read from what the state or the store holds.
+    const origin = this.originNodeOf(node);
+    const direct = origin.kind === k.CallExpression ? this.holderOfHookCall(origin as Ast.CallExpression)
+      : origin.kind === k.BindingElement || origin.kind === k.VariableDeclaration ? this.holderOfDeclaration(origin, 0) : undefined;
+    if (direct) return direct;
+    let found: KeptHolder | undefined;
+    const visit = (inner: Ast.Node): void => {
+      if (found) return;
+      if (inner.kind === k.Identifier) found = this.holderOfIdentifier(inner, 0);
+      else inner.forEachChild(visit);
+    };
+    visit(node);
+    return found;
+  }
+
+  /**
+   * The class component a diagnostic at `node` is in, when it is about `this.props`: the
+   * compiler follows a function component's props parameter, and not the props React
+   * gives a class (`class Row extends Component<{ todo: Todo }>`).
+   */
+  private classComponentReading(node: Ast.Node): KeptHolder | undefined {
+    const k = this.kind;
+    let owner: Ast.Node | undefined = node;
+    while (owner && owner.kind !== k.ClassDeclaration && owner.kind !== k.ClassExpression) owner = owner.parent;
+    if (!owner || !this.isClassComponent(owner as Ast.ClassLikeDeclaration)) return undefined;
+    const props = (inner: Ast.Node): boolean => {
+      let found = false;
+      const visit = (at: Ast.Node): void => {
+        if (found) return;
+        if (at.kind === k.PropertyAccessExpression && this.skipOuter((at as Ast.PropertyAccessExpression).expression).kind === k.ThisKeyword &&
+            (at as Ast.PropertyAccessExpression).name.text === 'props') found = true;
+        else at.forEachChild(visit);
+      };
+      visit(inner);
+      return found;
+    };
+    let reads = props(node);
+    if (!reads) {
+      // `const { todo } = this.props`, then `todo.text`.
+      let origin: Ast.Node | undefined = this.originNodeOf(node);
+      while (origin && origin.kind !== k.VariableDeclaration && (origin.kind === k.BindingElement || origin.kind === k.ObjectBindingPattern || origin.kind === k.ArrayBindingPattern)) origin = origin.parent;
+      const initializer = origin?.kind === k.VariableDeclaration ? (origin as Ast.VariableDeclaration).initializer : undefined;
+      reads = !!initializer && props(initializer);
+    }
+    if (!reads) return undefined;
+    const name = (owner as Ast.ClassDeclaration).name?.text ?? 'This class';
+    return { key: `class:${owner.getStart(this.sourceFile)}`, kind: 'class', name, store: owner };
+  }
+
+  /**
+   * A function handed to a library whose parameter is schema data the library gives it
+   * (`helper.accessor((todo) => todo.author.name)` of TanStack Table): the compiler cannot
+   * see which query's data the library calls it with. A diagnostic about a read of that
+   * parameter, or about the value the function is kept in (`columns`, handed on to the
+   * table), is about it.
+   */
+  private libraryCallbackReading(node: Ast.Node): KeptHolder | undefined {
+    const k = this.kind;
+    // The parameter (NOGQL1018), or a read of it (`todo.author.name`).
+    if (node.kind === k.Parameter) return this.libraryCallbackOf(node.parent);
+    const root = this.keptRoot(node);
+    const parameter = root && this.declarationOf(root);
+    if (parameter?.kind === k.Parameter) {
+      const holder = this.libraryCallbackOf(parameter.parent);
+      if (holder) return holder;
+    }
+    const plain = this.skipOuter(node);
+    const declaration = plain.kind === k.Identifier ? this.declarationOf(plain) : undefined;
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file || !(declaration as Ast.VariableDeclaration).initializer) return undefined;
+    let found: KeptHolder | undefined;
+    const visit = (inner: Ast.Node): void => {
+      if (found) return;
+      if (this.isFunctionLiteral(inner)) found = this.libraryCallbackOf(inner);
+      if (!found) inner.forEachChild(visit);
+    };
+    visit((declaration as Ast.VariableDeclaration).initializer!);
+    return found;
+  }
+
+  private libraryCallbackOf(fn: Ast.Node | undefined): KeptHolder | undefined {
+    const k = this.kind;
+    if (!fn || !this.isFunctionLiteral(fn)) return undefined;
+    let argument: Ast.Node = fn;
+    while (argument.parent && this.isWrapper(argument.parent)) argument = argument.parent;
+    const call = argument.parent;
+    if (call?.kind !== k.CallExpression || !(call as Ast.CallExpression).arguments.some((each) => same(each, argument))) return undefined;
+    const declaration = this.signatureOf(call as Ast.CallExpression).declaration;
+    // The language's own (`todos.map(...)`) are followed.
+    if (declaration && /[\\/]lib\.[\w.]*\.d\.ts$/.test(declaration.path)) return undefined;
+    // A function of the project with code is followed; a declaration without it is out of sight.
+    const external = declaration !== undefined && isExternalPath(declaration.path);
+    const target = declaration && !external ? declaration.resolve() : undefined;
+    if (target && this.isFnNode(target) && target.body) return undefined;
+    // One the project declares itself, outside a `declare module '...'`, is not a library's: its
+    // NOGQL1018 says how to let the compiler see it.
+    if (declaration && !external && !this.inAmbientModule(target)) return undefined;
+    const parameter = fn.parameters[0];
+    if (!parameter || parameter.name.kind !== k.Identifier || !this.carriedAt(parameter.name).length) return undefined;
+    let kept: Ast.Node | undefined = call;
+    while (kept && kept.kind !== k.VariableDeclaration && !this.isFnNode(kept)) kept = kept.parent;
+    const at = kept?.kind === k.VariableDeclaration ? kept : call;
+    return { key: `callback:${at.getStart(this.sourceFile)}`, kind: 'callback', name: this.text((call as Ast.CallExpression).expression), call: call as Ast.CallExpression, fn };
+  }
+
+  /** Whether a declaration is inside a `declare module 'name' { ... }`: a library's types, written in the project. */
+  private inAmbientModule(node: Ast.Node | undefined): boolean {
+    const k = this.kind;
+    for (let at = node; at; at = at.parent) {
+      if (at.kind === k.ModuleDeclaration && (at as Ast.ModuleDeclaration).name.kind === k.StringLiteral) return true;
+    }
+    return false;
+  }
+
+  /** A class that extends React's or Preact's `Component` or `PureComponent`. */
+  private isClassComponent(owner: Ast.ClassLikeDeclaration): boolean {
+    const k = this.kind;
+    for (const clause of owner.heritageClauses ?? []) {
+      if (clause.token !== k.ExtendsKeyword) continue;
+      for (const type of clause.types) {
+        const base = this.skipOuter((type as Ast.ExpressionWithTypeArguments).expression);
+        const name = base.kind === k.Identifier ? (base as Ast.Identifier).text : base.kind === k.PropertyAccessExpression ? (base as Ast.PropertyAccessExpression).name.text : undefined;
+        if (name !== 'Component' && name !== 'PureComponent') continue;
+        const declaration = this.declarationOf(base.kind === k.PropertyAccessExpression ? (base as Ast.PropertyAccessExpression).name : base);
+        if (!declaration || isExternalPath(declaration.getSourceFile().fileName)) return true;
+      }
+    }
+    return false;
+  }
+
+  private holderOfIdentifier(identifier: Ast.Node, depth: number): KeptHolder | undefined {
+    if (depth > 8) return undefined;
+    const declaration = this.declarationOf(identifier);
+    return declaration && this.holderOfDeclaration(declaration, depth);
+  }
+
+  private holderOfDeclaration(declaration: Ast.Node, depth: number): KeptHolder | undefined {
+    const k = this.kind;
+    if (declaration.kind === k.VariableDeclaration) {
+      const store = this.storeDeclaration(declaration);
+      if (store) return store;
+      const variable = declaration as Ast.VariableDeclaration;
+      if (!variable.initializer || !this.isConstName(variable.name)) return undefined;
+      const initializer = this.skipOuter(variable.initializer);
+      if (initializer.kind === k.CallExpression) {
+        const holder = this.holderOfHookCall(initializer as Ast.CallExpression);
+        if (holder) return holder;
+      }
+      const root = this.keptRoot(initializer);
+      return root && root !== initializer ? this.holderOfIdentifier(root, depth + 1) : undefined;
+    }
+    if (declaration.kind === k.BindingElement) {
+      let pattern: Ast.Node | undefined = declaration.parent;
+      while (pattern && pattern.kind !== k.VariableDeclaration && (pattern.kind === k.ArrayBindingPattern || pattern.kind === k.ObjectBindingPattern || pattern.kind === k.BindingElement)) pattern = pattern.parent;
+      const initializer = pattern?.kind === k.VariableDeclaration && (pattern as Ast.VariableDeclaration).initializer;
+      const call = initializer && this.skipOuter(initializer);
+      return call && call.kind === k.CallExpression ? this.holderOfHookCall(call as Ast.CallExpression) : undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * A call of a state hook whose code is out of sight (`useState`, `useReducer`), or of a
+   * store (`useStore(selector)`): what it keeps. A hook of the project is followed instead.
+   */
+  /** The name of a store's hook called (`useStore` of `const useStore = create(...)`), else undefined. */
+  private storeHookName(callee: Ast.Node): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(callee);
+    if (node.kind !== k.Identifier || !/^use[A-Z0-9]/.test((node as Ast.Identifier).text)) return undefined;
+    const target = this.declarationOf(node);
+    return target?.kind === k.VariableDeclaration && this.storeDeclaration(target) ? (node as Ast.Identifier).text : undefined;
+  }
+
+  private holderOfHookCall(call: Ast.CallExpression): KeptHolder | undefined {
+    const k = this.kind;
+    const hook = this.stateHook(call.expression);
+    // Context is followed (`useContext(Session)`, `use(Session)`).
+    if (!hook || hook === 'useContext' || hook === 'use') return undefined;
+    const callee = this.skipOuter(call.expression);
+    const target = callee.kind === k.Identifier ? this.declarationOf(callee) : undefined;
+    if (target?.kind === k.VariableDeclaration) {
+      const store = this.storeDeclaration(target);
+      if (store) return store;
+    }
+    // The hook itself, through aliases and namespaces (`const state = R.useState`): one of the project with code is followed.
+    const declared = this.calleeTarget(call.expression)?.symbol?.declarations.find((declaration) => !isExternalPath(declaration.path))?.resolve();
+    if (declared && !(this.isFnNode(declared) && !declared.body)) return undefined;
+    let declaration: Ast.Node | undefined = call.parent;
+    while (declaration && this.isWrapper(declaration)) declaration = declaration.parent;
+    if (declaration?.kind !== k.VariableDeclaration) return undefined;
+    const name = (declaration as Ast.VariableDeclaration).name;
+    const elements = name.kind === k.ArrayBindingPattern ? (name as Ast.ArrayBindingPattern).elements : undefined;
+    const first = elements?.[0]?.kind === k.BindingElement ? (elements[0] as Ast.BindingElement).name : name.kind === k.Identifier ? name : undefined;
+    const second = elements?.[1]?.kind === k.BindingElement ? (elements[1] as Ast.BindingElement).name : undefined;
+    const setter = second?.kind === k.Identifier ? (second as Ast.Identifier).text : undefined;
+    if (!first || first.kind !== k.Identifier) return undefined;
+    // State of plain values (a count, an id) is not the subject.
+    if (!this.carriedAt(first).length && !this.typeHolds(this.typeAt(first))) return undefined;
+    return {
+      key: `state:${declaration.getStart(this.sourceFile)}`, kind: 'state', name: (first as Ast.Identifier).text, hook, setter, call,
+      list: this.isListType(this.typeAt(first)),
+      ...(this.accumulates(call) ? { pages: true } : {}),
+    };
+  }
+
+  /**
+   * A store: a module-level `const useTodos = create(...)(...)`, a hook made by a call rather
+   * than declared with code of its own.
+   */
+  private storeDeclaration(declaration: Ast.Node): KeptHolder | undefined {
+    const k = this.kind;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (declaration.kind !== k.VariableDeclaration || variable.name.kind !== k.Identifier || !variable.initializer) return undefined;
+    const name = (variable.name as Ast.Identifier).text;
+    if (!/^use[A-Z0-9]/.test(name) || this.skipOuter(variable.initializer).kind !== k.CallExpression) return undefined;
+    const statement = declaration.parent?.parent;
+    if (statement?.kind !== k.VariableStatement || statement.parent?.kind !== k.SourceFile) return undefined;
+    return { key: `store:${declaration.getSourceFile().fileName}:${declaration.pos}`, kind: 'store', name, store: declaration };
+  }
+
+  /** A module-level function a store of this module is made with (`createTodoSlice(...a)`): that store. */
+  private sliceOf(declaration: Ast.Node): KeptHolder | undefined {
+    const k = this.kind;
+    const statement = declaration.parent?.parent;
+    if (statement?.kind !== k.VariableStatement || statement.parent?.kind !== k.SourceFile) return undefined;
+    for (const other of (statement.parent as Ast.SourceFile).statements) {
+      if (other.kind !== k.VariableStatement) continue;
+      for (const variable of (other as Ast.VariableStatement).declarationList.declarations) {
+        const store = this.storeDeclaration(variable);
+        if (!store) continue;
+        let uses = false;
+        const visit = (inner: Ast.Node): void => {
+          if (uses) return;
+          if (inner.kind === k.Identifier && same(this.declarationOf(inner), declaration)) uses = true;
+          else inner.forEachChild(visit);
+        };
+        visit(variable.initializer!);
+        if (uses) return store;
+      }
+    }
+    return undefined;
+  }
+
   private reportUntraceable(node: Ast.Node, why: string | undefined, at: Lost | undefined): void {
     why = this.restParameterWhy(node) ?? why ?? this.prototypeMethodWhy(node) ?? this.chosenFunctionWhy(node) ?? this.keptFunctionWhy(node);
     const reason = why ? `: ${why}.` : '.';
@@ -26857,6 +27466,7 @@ export class ModuleAnalysis {
     }
     this.edits.push(...this.aliasEdits.values());
     this.groupUntraced();
+    this.groupKept();
     return this;
   }
 

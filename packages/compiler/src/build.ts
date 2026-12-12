@@ -436,7 +436,8 @@ export class BuildSession {
    * The modules handed out whose compiled output changes with these files (their own
    * text aside, which the build tool sees change): within those whose output depends on
    * them (see `Compiler.dependencyOf`: one that lists one of them, one that searched the
-   * importers of a module they `reached` through imports, one computed from the whole
+   * importers of a module they `reached` through imports, one named apart from the files
+   * of its name when one of those comes or goes, one computed from the whole
    * project, one that read fields the project's queries select which they select no
    * longer or now, one whose part of what the server runs changed; all of them for
    * `everything`), the ones that compile to something else now.
@@ -459,6 +460,8 @@ export class BuildSession {
       if (options.everything || last.depends.anything || last.depends.importersOf.some((file) => reached.has(file))) candidates.add(id);
       // A module that starts writing a member under a name it looked up across the project.
       else if (last.depends.names.length && writers(last.depends.names)) candidates.add(id);
+      // A module named apart from the files of its name, one of which came or went.
+      else if (last.depends.baseNames.length && files.some((file) => SOURCE.test(file) && last.depends.baseNames.includes(compiler.baseNameKey(file)))) candidates.add(id);
     }
     // A query in an unrelated module can change the fields returned by a mutation
     // or subscription even when there is no import between them.

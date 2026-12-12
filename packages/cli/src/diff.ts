@@ -5,7 +5,7 @@
  * says so and how to get one, and compares nothing.
  */
 import { spawnSync } from 'node:child_process';
-import { relative, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import {
   CHANGE_KINDS,
   changesOfKinds,
@@ -78,7 +78,13 @@ export function diffCommand(context: Context, compiler: Compiler, options: DiffO
     else context.log('nogql diff compares the operations of a project that compiles: fix the errors first.');
     return 1;
   }
-  const diff = diffSnapshots(parseSnapshot(text), snapshotOf(compiler, result.operations));
+  // A renamed operation: the project's other files of its file's base name; those new since the base where any is.
+  const namesakes = (file: string) => {
+    const others = compiler.namesakesOf(resolve(config.root, file)).map((other) => relative(config.root, other).split(sep).join('/'));
+    const added = others.filter((other) => git(top, 'cat-file', '-e', `${base.commit}:${relative(top, resolve(config.root, other)).split(sep).join('/')}`) === undefined);
+    return added.length ? added : others;
+  };
+  const diff = diffSnapshots(parseSnapshot(text), snapshotOf(compiler, result.operations), namesakes);
   const failing = changesOfKinds(diff, kinds);
   if (context.json) {
     context.emit({
