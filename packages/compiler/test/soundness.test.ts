@@ -1335,6 +1335,43 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(document('Accumulated')).toMatch(/\bdone\b/);
   });
 
+  it('fetches a read through state with the first part and under no condition, whatever the data it is set from is read for elsewhere', () => {
+    const { operations, diagnostics } = compile('heldStateLater.tsx');
+    expect(failures(diagnostics)).toEqual([]);
+    const document = (name: string) => operations.find((operation) => operation.name === `heldStateLater_${name}Query`)!.document;
+    /** The fields a response always has in its first part: no @defer on the way, no @include or @skip. */
+    const always = (name: string): string[] => {
+      const parsed = parse(document(name));
+      const fragments = new Map(parsed.definitions.flatMap((definition) => (definition.kind === 'FragmentDefinition' ? [[definition.name.value, definition] as const] : [])));
+      const operation = parsed.definitions.find((definition) => definition.kind === 'OperationDefinition')!;
+      const out: string[] = [];
+      const held = (directives: readonly { name: { value: string } }[] | undefined) => !directives?.some((directive) => ['defer', 'include', 'skip'].includes(directive.name.value));
+      const visit = (set: { selections: readonly any[] } | undefined, path: string[]): void => {
+        for (const selection of set?.selections ?? []) {
+          if (!held(selection.directives)) continue;
+          if (selection.kind === 'Field') {
+            out.push([...path, selection.name.value].join('.'));
+            visit(selection.selectionSet, [...path, selection.name.value]);
+          } else if (selection.kind === 'InlineFragment') visit(selection.selectionSet, path);
+          else visit(fragments.get(selection.name.value)?.selectionSet, path);
+        }
+      };
+      visit(operation.selectionSet, []);
+      return out;
+    };
+    // The part's component reads done and the author too, and its note: the reads through the state are not left to the part.
+    expect(document('FromPartObject')).toContain('@defer');
+    expect(always('FromPartObject')).toEqual(expect.arrayContaining(['todo.done', 'todo.author.name']));
+    // A list only the part reads otherwise: its body comes with the first part for the state.
+    expect(always('FromPartList')).toEqual(expect.arrayContaining(['todo.comments.body']));
+    // Set under one condition and read under another: fetched under neither; the query's own read keeps its condition.
+    expect(always('UnderConditions')).toEqual(expect.arrayContaining(['todo.author.name']));
+    expect(document('UnderConditions')).toContain('done @include(if: $show)');
+    // State inside the part's own component: read where that component renders, in its part.
+    expect(always('InsidePart')).not.toContain('todo.comments.author.name');
+    expect(document('InsidePart')).toMatch(/fragment heldStateLater_Picked_todo on Todo \{[^]*author \{[^}]*name/);
+  });
+
   it('refuses state set from outside the component or from data it cannot trace, saying which', () => {
     const diagnostics = failures(compile('heldStateRefused.tsx').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
