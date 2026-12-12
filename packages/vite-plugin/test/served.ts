@@ -1,11 +1,5 @@
-/**
- * What a running dev server or watcher serves, against what a cold build of the same
- * sources compiles. A scenario is a list of edits; after each, every module the tool has
- * compiled must be what a new `BuildSession` compiles it to from the files on disk, and
- * the manifest the tool wrote what that session writes for the modules the tool bundles.
- * The project is generated (`generate`): queries, definitions, a hook, a context, a feed,
- * a subscription, a mutation, and fragments spread four directories deep.
- */
+// Compare the modules, manifest and snapshot a running tool serves after each edit
+// with a clean build of the same files.
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -369,8 +363,7 @@ export type Served = ReadonlyMap<string, string>;
 export interface Cold {
   /** By module, from the root. */
   readonly modules: Served;
-  /** The operations of each module, for the manifest of a set of them. */
-  readonly operations: ReadonlyMap<string, readonly LinkedOperation[]>;
+  readonly manifest: string;
   /** The operations snapshot a check of the project makes, when the config keeps one and it has no errors. */
   readonly snapshot?: string | undefined;
 }
@@ -383,17 +376,23 @@ export function errorText(error: unknown): string {
   return codes.length ? errorOf(codes) : `THROWS ${String((error as Error)?.message ?? error).split('\n')[0]}`;
 }
 
-const colds = new Map<string, Cold>();
+const colds = new Map<string, Cold & { root: string }>();
 let copies = 0;
 
-/**
- * What a new session compiles every module of the project on disk to, in a copy of it
- * (nothing the tool under test watches is written). Kept by the project's contents.
- */
+// The scenarios share the same linked dependencies. The config in the digest selects
+// the backend. Reuse identical builds across tools, rebasing any absolute paths.
 export async function cold(root: string, mode: BuildMode): Promise<Cold> {
-  const key = `${root}:${JSON.stringify(mode)}:${digestOfTree(root)}`;
+  const key = `${JSON.stringify(mode)}:${digestOfTree(root)}`;
   const known = colds.get(key);
-  if (known) return known;
+  if (known) {
+    if (known.root === root) return known;
+    const rebase = (text: string) => text.replaceAll(known.root, root);
+    return {
+      modules: new Map([...known.modules].map(([file, text]) => [file, rebase(text)])),
+      manifest: rebase(known.manifest),
+      snapshot: known.snapshot && rebase(known.snapshot),
+    };
+  }
   // A directory of its own each time: the config module is imported by its path, once.
   const copy = `${root}-cold-${++copies}`;
   rmSync(copy, { recursive: true, force: true });
@@ -406,7 +405,7 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
   cpSync(join(root, 'node_modules'), join(copy, 'node_modules'), { recursive: true, verbatimSymlinks: true });
   const session = new BuildSession();
   const modules = new Map<string, string>();
-  const operations = new Map<string, readonly LinkedOperation[]>();
+  const operations: LinkedOperation[] = [];
   let snapshot: string | undefined;
   try {
     await session.start(copy, mode);
@@ -418,7 +417,7 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
       const result = session.transform(join(real, file), text);
       if (!result) continue;
       modules.set(file, result.errors.length ? errorOf(result.errors.map((error) => error.code)) : named(result.code ?? text));
-      operations.set(file, result.operations);
+      operations.push(...result.operations);
     }
     // The snapshot `nogql codegen` would write now (none while the project has errors).
     const compiler = session.compiler;
@@ -432,7 +431,7 @@ export async function cold(root: string, mode: BuildMode): Promise<Cold> {
     session.close();
     rmSync(copy, { recursive: true, force: true });
   }
-  const result = { modules, operations, snapshot };
+  const result = { root, modules, manifest: coldManifest(operations), snapshot };
   colds.set(key, result);
   return result;
 }
@@ -484,9 +483,7 @@ function snapshotDifferences(written: string | undefined, expected: string): str
 
 const digestOfCold = (reference: Cold) => JSON.stringify([...reference.modules].sort());
 
-/** The manifest a cold build writes: of every operation of the project (see `manifestText`). */
-export function coldManifest(reference: Cold): string {
-  const operations = [...reference.operations.values()].flat();
+function coldManifest(operations: LinkedOperation[]): string {
   try {
     return manifestText(operations);
   } catch (error) {
@@ -628,17 +625,18 @@ export async function play(scenario: Scenario, root: string, live: Live, mode: B
     const lines = differences(served, reference);
     const failed = [...reference.modules.values()].some((text) => /^(ERROR|THROWS)/.test(text));
     const written = live.manifest?.();
-    if (written !== null && live.manifest && !failed) lines.push(...manifestDifferences(written, coldManifest(reference)));
+    if (written !== null && live.manifest && !failed) lines.push(...manifestDifferences(written, reference.manifest));
     if (live.snapshot && reference.snapshot !== undefined && !failed) lines.push(...snapshotDifferences(live.snapshot(), reference.snapshot));
     return lines;
   };
   const step = async (label: string, options: StepOptions = {}, reportsBefore?: number) => {
     const keepsLast = !!options.keepsLast;
-    let lines = await settle(check(keepsLast, options.only));
-    // And it stays so: a build that was still to come serves the same.
-    if (!lines.length) {
+    const compare = check(keepsLast, options.only);
+    // Only watchers can deliver another build after the first matching one.
+    let lines = live.reports ? await settle(compare) : await compare();
+    if (live.reports && !lines.length) {
       await sleep(400);
-      lines = await settle(check(keepsLast, options.only));
+      lines = await settle(compare);
     }
     if (!keepsLast) {
       const now = await cold(root, mode);
