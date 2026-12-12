@@ -1177,7 +1177,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       `${each.file}:${each.line}:${each.column} ${each.code} ${each.message}`;
     let executed = 0;
     for (const name of fixtures) {
-      const [inline, nativeResult] = [compiler, native].map((backend) => backend.transform(file(name))!);
+      const inline = compiler.transform(file(name))!;
+      const nativeResult = native.transform(file(name))!;
       expect(nativeResult.diagnostics.map(located), name).toEqual(inline.diagnostics.map(located));
       for (const linked of inline.operations) {
         const other = nativeResult.operations.find((candidate) => candidate.name === linked.name)!;

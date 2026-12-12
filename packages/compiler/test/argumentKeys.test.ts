@@ -195,7 +195,7 @@ const Fragment = Symbol('Fragment');
 function h(type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): unknown {
   if (type === Fragment) return children;
   if (typeof type === 'function') return type({ ...props, children });
-  return { type, props: props ?? {}, children } satisfies Element;
+  return { type: type as string, props: props ?? {}, children } satisfies Element;
 }
 /** The images and text shown, in order. */
 function shown(node: unknown): string[] {

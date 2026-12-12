@@ -14,7 +14,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('machine fixes on %s', (backe
     for (const project of projects) rmSync(project, { recursive: true, force: true });
   });
   /** A copy of a fixture, its fixes of `code` applied once, and the checks before and after. */
-  const fixIn = async (fixture: string, code: string, config: TactiqlConfig, change?: (root: string) => void) => {
+  const fixIn = async (fixture: string, code: string, config: Omit<TactiqlConfig, 'schema'>, change?: (root: string) => void) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), `tactiql-fixes-${fixture}-`)));
     projects.push(root);
     const source = join(fixtures, fixture);

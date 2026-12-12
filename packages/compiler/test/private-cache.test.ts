@@ -160,7 +160,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('TACTIQL1271 on %s', (backend
   it('a dev server says it once per place, and a build never', async () => {
     const file = join(root, 'src', 'app', 'qa', 'short.tsx');
     const code = readFileSync(file, 'utf8');
-    const config = { schema: 'schema.graphql', backend, keyFields: false, serverComponents: true };
+    const config = { schema: 'schema.graphql', backend, keyFields: false as const, serverComponents: true };
     const serve = new BuildSession({ config, next: { cacheLife: { realtime: 5 } } });
     await serve.start(root, { serve: true, production: false });
     const build = new BuildSession({ config });

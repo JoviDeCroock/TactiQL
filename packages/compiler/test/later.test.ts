@@ -511,7 +511,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> and the schema\'s @d
       ]);
       // Their fragments' names are told apart by the modules' directories: no collision.
       expect(said('twoNamed.tsx')).toEqual([]);
-      expect(compiler.transform(join(dir, 'src', 'later', 'twoNamed.tsx'))!.code.match(/fragment \w+_Row_todo/g)?.sort()).toEqual(['fragment a_x_rows_Row_todo', 'fragment b_x_rows_Row_todo']);
+      expect(compiler.transform(join(dir, 'src', 'later', 'twoNamed.tsx'))!.code!.match(/fragment \w+_Row_todo/g)?.sort()).toEqual(['fragment a_x_rows_Row_todo', 'fragment b_x_rows_Row_todo']);
     } finally {
       compiler.close();
       for (const name of Object.keys(files)) rmSync(join(dir, 'src', name), { force: true });
