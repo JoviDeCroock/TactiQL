@@ -2,8 +2,8 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { TOPIC_NAMES } from '@tactiql/compiler';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Compiler, loadConfig, TOPIC_NAMES } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 
@@ -71,6 +71,8 @@ interface Snippets {
   errors: { files: Map<string, string>; code: string }[];
   /** `text` blocks that quote `$ tactiql print <name>`: the name, and the lines quoted (`...` for lines left out). */
   prints: { name: string; lines: string[] }[];
+  /** `text` blocks that quote `$ log <name>`: the section's exported function `<name>()`, and the lines (`log.sent`) it returns. */
+  logs: { name: string; lines: string[] }[];
 }
 
 /** The `## ` headings of a markdown document, after the introduction (`undefined`). */
@@ -109,10 +111,16 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
   const documents: string[] = [];
   const errors: Snippets['errors'] = [];
   const prints: Snippets['prints'] = [];
+  const logs: Snippets['logs'] = [];
   for (const [, language, info, body] of section.matchAll(/```(\w+)([^\n]*)\n([\s\S]*?)```/g)) {
     const quoted = language === 'text' ? /^\$ tactiql print (\S+)\n/.exec(body!) : null;
     if (quoted) {
       prints.push({ name: quoted[1]!, lines: body!.slice(quoted[0].length).split('\n').filter((line) => line.trim() && line.trim() !== '...') });
+      continue;
+    }
+    const logged = language === 'text' ? /^\$ log (\w+)\n/.exec(body!) : null;
+    if (logged) {
+      logs.push({ name: logged[1]!, lines: body!.slice(logged[0].length).split('\n').filter((line) => line.trim()) });
       continue;
     }
     if (language === 'graphql') {
@@ -133,7 +141,7 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
     if (kind) throw new Error(`${where}: unknown info string "${info!.trim()}"`);
     readFiles(body!, files, where);
   }
-  return { files, documents, errors, prints };
+  return { files, documents, errors, prints, logs };
 }
 
 /** A document on one line without `__typename`, split into its definitions by name. */
@@ -297,14 +305,17 @@ declare module 'charts' {
 const forServer = (files: Map<string, string>) =>
   [...files.values()].some((text) => /^'use (client|server)';$/m.test(text) || text.includes('<Hydrate') || text.includes("from 'next/"));
 
-function expectCompiles(markdown: string, heading: string | undefined, options: { serverComponents?: boolean } = {}) {
+/** Compiles a section's samples and checks what it shows of them; the project's directory, when it has samples. */
+function expectCompiles(markdown: string, heading: string | undefined, options: { serverComponents?: boolean } = {}): string | undefined {
   const shown = snippets(markdown, heading);
+  let project: string | undefined;
   expect(shown.files.size + shown.errors.length).toBeGreaterThan(0);
   if (heading === '## Patterns') expect(shown.documents.length).toBeGreaterThanOrEqual(4);
   // Documents describe code that compiles.
   if (shown.documents.length) expect(shown.files.size).toBeGreaterThan(0);
   if (shown.files.size) {
     const { dir, check, sources } = compile(shown, options);
+    project = dir;
     expect(check.diagnostics).toEqual([]);
     expect(check.ok).toBe(true);
     const tsc = run(dir, join(example, 'node_modules', '.bin', 'tsc'), '-p', '.');
@@ -330,6 +341,40 @@ function expectCompiles(markdown: string, heading: string | undefined, options: 
     const { check } = compile({ files }, options);
     const codes = (check.diagnostics as { code: string }[]).map((diagnostic) => diagnostic.code);
     expect(new Set(codes), `the error sample for ${code} fails with that code only`).toEqual(new Set([code]));
+  }
+  return project;
+}
+
+/**
+ * What the guide quotes of a request log is what its sample logs: each `$ log <name>` block's
+ * lines are what the section's exported function `<name>()` returns (`log.sent`), run on the
+ * modules as the compiler transforms them, against the fixture client the sample makes.
+ */
+async function expectLogs(markdown: string, heading: string | undefined, dir: string | undefined) {
+  const { logs } = snippets(markdown, heading);
+  if (!logs.length) return;
+  expect(dir, 'a quoted log needs the samples that make it').toBeDefined();
+  const out = join(dir!, 'out');
+  const compiler = await Compiler.create(await loadConfig(dir!));
+  const modules = new Map<string, string>();
+  try {
+    for (const file of readdirSync(join(dir!, 'src'), { recursive: true }) as string[]) {
+      if (!/\.tsx?$/.test(file)) continue;
+      const path = join(dir!, 'src', file);
+      const source = readFileSync(path, 'utf8');
+      const code = /(^|\/)graphql(\.\w+)?\.ts$/.test(file) ? source : compiler.transform(path)?.code ?? source;
+      mkdirSync(dirname(join(out, file)), { recursive: true });
+      writeFileSync(join(out, file), code);
+      modules.set(join(out, file), source);
+    }
+  } finally {
+    compiler.close();
+  }
+  for (const { name, lines } of logs) {
+    const module = [...modules].find(([, source]) => new RegExp(`export (async )?function ${name}\\b`).test(source))?.[0];
+    expect(module, `a sample exports ${name}()`).toBeDefined();
+    const run = (await import(pathToFileURL(module!).href))[name] as () => Promise<string[]>;
+    expect(await run(), `the lines the guide quotes of ${name}()`).toEqual(lines);
   }
 }
 
@@ -390,8 +435,8 @@ describe('documented patterns compile and print the documents shown', { timeout:
     expect(shown('docs/guide/definitions.md')).toEqual(expect.arrayContaining(['## Queries outside components', '## Queries as signals']));
     expect(shown('docs/guide/testing.md')).toEqual(expect.arrayContaining(['## Testing']));
   });
-  it.each(sections.map(({ file, text, heading }) => [`${file}: ${heading ?? 'the introduction'}`, text, heading]))('%s', (_, text, heading) => {
-    expectCompiles(text, heading);
+  it.each(sections.map(({ file, text, heading }) => [`${file}: ${heading ?? 'the introduction'}`, text, heading]))('%s', async (_, text, heading) => {
+    await expectLogs(text, heading, expectCompiles(text, heading));
   });
 
   it('the guide shows the same part that may come later as the topic (where a reader looks for @defer)', () => {

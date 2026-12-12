@@ -202,11 +202,38 @@ own modules read. Each read is checked against that document instead. One of a f
 does not fetch is TACTIQL1320 at the read: read it in the app where the data is shown, or start
 a query in the test, whose document is the test's own.
 
-```ts fragment
-const todo = await api.fetch(todoById, '1');
-expect(todo?.done).toBe(true); // TACTIQL1320 when no app module reads done
+```ts
+// src/todoQueries.ts
+import { Client, cacheExchange, fetchExchange } from 'urql';
+import { connect, defineQuery } from './graphql';
 
-const done = await api.query((query) => query.todo({ id: '1' })?.done); // the test's own query
+export const api = connect(new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] }));
+export const todoById = defineQuery((query, id: string) => query.todo({ id }));
+/** What the app shows of a todo: its text. */
+export const todoText = async (id: string) => (await api.fetch(todoById, id))?.text;
+
+// src/todoQueries.test.ts
+import { api, todoById } from './todoQueries';
+
+const todo = await api.fetch(todoById, '1');
+export const text = todo?.text; // the app reads text: it is in the document
+export const status = await api.query((query) => query.todo({ id: '1' })?.status); // the test's own query
+```
+
+```ts error TACTIQL1320
+// src/todoQueries.ts
+import { Client, cacheExchange, fetchExchange } from 'urql';
+import { connect, defineQuery } from './graphql';
+
+export const api = connect(new Client({ url: '/graphql', exchanges: [cacheExchange, fetchExchange] }));
+export const todoById = defineQuery((query, id: string) => query.todo({ id }));
+export const todoText = async (id: string) => (await api.fetch(todoById, id))?.text;
+
+// src/todoStatus.test.ts
+import { api, todoById } from './todoQueries';
+
+const todo = await api.fetch(todoById, '1');
+export const status = todo?.status; // TACTIQL1320: no app module reads status
 ```
 
 An operation only tests start compiles as any other, and is left out of the manifest
@@ -340,14 +367,45 @@ mutation emptied the cache, gets an entry of its own, `detail` `sent again`). Ea
 `log.clear()` forgets the entries so far (the next one is `id` 1), and `log.stop()` stops listening.
 `requestLog(client, console.log)` prints each line instead of keeping it.
 
-```ts fragment
-const log = requestLog(client);
-await mutation.deleteComment({ id }, { refetch: ['Comment'] });
-expect(log.sent).toEqual([
-  'mutation deleteComment (call)',
-  'query IssueQuery (mutation: deleteComment) after 1',
-  'page IssueComments_feedPagesQuery (consistency: next parameter changed) after 2',
-]);
+```ts
+// src/whyFetched.test.ts
+import { requestLog } from '@tactiql/runtime/testing';
+import { connect, defineQuery, type Status } from './graphql';
+import { defineFixture, mockClient } from './graphql.testing';
+
+const openTodos = defineQuery((query) => query.todos({ limit: 10 }));
+const todos = [{ id: 't1', text: 'Write', status: 'OPEN' as Status }];
+const fixture = defineFixture({
+  query: { todos: () => todos },
+  mutation: { deleteTodo: ({ id }) => todos.splice(todos.findIndex((todo) => todo.id === id), 1).length > 0 },
+});
+
+/** Deletes the todo a watched query shows; why each operation went to the network. */
+export async function whyFetched() {
+  const client = mockClient(fixture);
+  const api = connect(client);
+  const log = requestLog(client);
+  const shown: number[] = [];
+  let changed = () => {};
+  const next = () => new Promise<void>((resolve) => (changed = resolve));
+  const stop = api.watch(openTodos, (state) => {
+    if (state.data) shown.push(state.data.length);
+    changed();
+  });
+  while (shown.at(-1) !== 1) await next();
+  // deleteTodo returns a Boolean: refetch names the type it changed.
+  await api.mutation.deleteTodo({ id: 't1' }, { refetch: ['Todo'] });
+  while (shown.at(-1) !== 0) await next();
+  stop();
+  return log.sent;
+}
+```
+
+```text
+$ log whyFetched
+query whyFetched_openTodosQuery (call)
+mutation deleteTodo (call)
+query whyFetched_openTodosQuery (mutation: deleteTodo) after 2
 ```
 
 | Reason | What started it (`cause.name`) | What to change |
