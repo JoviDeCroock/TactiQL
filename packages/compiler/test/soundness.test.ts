@@ -3187,11 +3187,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was (stack/twentyeight40, on TanStack Table 8 and 9): `cell: (info) => info.row.original.text`, a row taken apart in
     // the parameter, a comparator's rows and the rows of a list in the context selected nothing and said nothing: a read
     // was a path from the parameter (`row.original.text`), whose first name is no field. A second table of the same
-    // columns selected nothing either: a function was read for the first call it was handed to.
+    // columns selected nothing either: a function was read for the first call it was handed to; and a function declaration
+    // named in a column was not opened.
     const docs = documents('libraryCallbackReach.tsx');
     const fields = (name: string) => new Set(docs[`libraryCallbackReach_${name}Query`]!.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g));
     expect(Object.fromEntries(exported('libraryCallbackReach.tsx').map((name) => [name, [...fields(name)].sort()]))).toEqual({
-      Rendered: ['text'], Destructured: ['done'], RenderedAgain: ['text'], Compared: ['text'], Inline: ['author', 'name'], Valued: ['done', 'text'],
+      Rendered: ['text'], Destructured: ['done'], RenderedAgain: ['text'], Compared: ['text'], Inline: ['author', 'name'], Named: ['done'],
+      Valued: ['done', 'text'],
     });
     // A row handed to a function without a body (TACTIQL1007, said once), the item kept and returned, and items given back
     // to the library as rows (TACTIQL1001).

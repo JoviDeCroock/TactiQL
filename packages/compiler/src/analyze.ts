@@ -27249,6 +27249,14 @@ export class ModuleAnalysis {
           walk(initializer, type, keyed, mapped, path, depth + 1);
           return;
         }
+        // A function of this module named there whose parameters reach the items through the library's types (`cell:
+        // renderText`, `renderText(info: CellContext<Todo>)`): followed as one written in place. One that takes an item
+        // itself is a function handed with the data, which the analysis follows (or refuses) where it is handed.
+        if (depth > 0 && declaration?.kind === k.FunctionDeclaration && declaration.getSourceFile().fileName === this.file && (declaration as FnNode).body &&
+          (declaration as FnNode).parameters.every((parameter) => !this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length)) {
+          untied(declaration as FnNode, type);
+          return;
+        }
       }
       const memo = value.kind === k.CallExpression ? this.memoValue(value as Ast.CallExpression) : undefined;
       if (memo) {

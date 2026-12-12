@@ -1,4 +1,4 @@
-import { useGrid, type Column } from 'row-grid';
+import { useGrid, type CellInfo, type Column } from 'row-grid';
 import { startQuery, type Todo } from '../graphql';
 
 // Rows handed to a library with callbacks that reach a row through the library's own types: what each reads of the
@@ -34,6 +34,17 @@ export function Compared() {
 export function Inline() {
   const todos = startQuery().todos({ limit: 3 });
   return useGrid({ items: todos, columns: [{ render: (info) => info.row.parent?.original.author?.name }] }).rows.length;
+}
+
+// A function of the module named in the column.
+function renderDone(info: CellInfo<Todo, unknown>) {
+  return info.row.original.done;
+}
+const named: Column<Todo>[] = [{ render: renderDone }];
+
+export function Named() {
+  const todos = startQuery().todos({ limit: 3 });
+  return useGrid({ items: todos, columns: named }).rows.length;
 }
 
 // The value of the column's key, and a row of the list: nothing but the key, and what the list's row reads.

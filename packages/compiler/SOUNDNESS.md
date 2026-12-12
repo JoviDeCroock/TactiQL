@@ -169,7 +169,8 @@ comparator's `(a, b) => a.original.done`, a header's `ctx.table.getRowModel().ro
 data's items. Its parameters, and those of the functions written in it, are followed by their
 types: through the library's members, methods and lists to an item, and from there each path of
 fields is selected. A const of the function that keeps a value on the way (`const { row } =
-info`) is followed the same way. An item, or a value that holds one, that goes anywhere else
+info`) is followed the same way, and so is a function declaration of the module named in the value
+(`cell: renderText`). An item, or a value that holds one, that goes anywhere else
 (handed on, kept whole, returned, read by a computed key, a method of a list of objects) is
 TACTIQL1001 with plain rows, once where something else says it already (TACTIQL1007). A function under
 a key the type maps over `T` (`filterFn` in TanStack Table 9's column definitions, which are
