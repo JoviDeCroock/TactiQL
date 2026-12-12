@@ -25,7 +25,8 @@ interface Reactable { id: ID! reactionGroups: [ReactionGroup!] }
 enum ReactionContent { THUMBS_UP HEART }
 type ReactionGroup { content: ReactionContent! viewerHasReacted: Boolean! reactors(first: Int): ReactorConnection! }
 type ReactorConnection { totalCount: Int! }
-type Issue implements Reactable { id: ID! title: String! reactionGroups: [ReactionGroup!] comments: [IssueComment!]! }
+type Issue implements Reactable { id: ID! title: String! reactionGroups: [ReactionGroup!] comments: [IssueComment!]! timeline(first: Int): TimelineConnection! }
+type TimelineConnection { totalCount: Int! nodes: [IssueComment!]! }
 type IssueComment implements Reactable { id: ID! body: String! reactionGroups: [ReactionGroup!] }
 input ReactionInput { subjectId: ID! content: ReactionContent! }
 type ReactionPayload { subject: Reactable }
@@ -172,6 +173,27 @@ export function Page({ id }: { id: string }) {
     expect(kept.diagnostics[0]!.message).toMatch(/reads reactors\(first: size\)/);
     expect(show((await check(backend, { 'Bar.tsx': bar({ groups: same, also }) })).diagnostics)).toEqual([]);
   }, compileLimit(8));
+
+  it('does not write a connection whole: its nodes have key fields (NOGQL1073)', async () => {
+    const timeline = `import { startMutation, type Issue } from './graphql';
+export function Timeline({ issue }: { issue: Issue }) {
+  const mutation = startMutation();
+  const clear = () => mutation.addReaction({ input: { subjectId: issue.id, content: 'HEART' } }, {
+    optimistic: { subject: { __typename: 'Issue', id: issue.id, timeline: { totalCount: 0, nodes: [] } } },
+  });
+  return <p onClick={clear}>{issue.timeline({ first: 5 }).totalCount}</p>;
+}
+`;
+    const both = `import { startQuery } from './graphql';
+import { Timeline } from './Timeline';
+export function Page({ id }: { id: string }) {
+  const issue = startQuery().issue({ id });
+  return issue ? <Timeline issue={issue} /> : null;
+}
+`;
+    const { diagnostics } = await check(backend, { 'Page.tsx': both, 'Timeline.tsx': timeline });
+    expect(diagnostics.map((diagnostic) => `${diagnostic.code}[${diagnostic.recipe}]`), show(diagnostics).join('\n')).toContain('NOGQL1073[arguments]');
+  }, compileLimit(4));
 
   it('takes subject.__typename, and reports a __typename typed string', async () => {
     const { diagnostics } = await check(backend, { 'Bar.tsx': bar({ groups: complete, typename: 'String(subject.__typename)' }) });

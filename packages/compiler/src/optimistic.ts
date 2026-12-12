@@ -903,8 +903,28 @@ function valuesHost(host: OptimisticHost, where: string): ListOptionsHost | unde
 
 /** Whether no type a value of `name` can be has key fields. */
 function keylessType(host: OptimisticHost, name: string): boolean {
-  const possible = host.schema.possibleTypes(name);
-  return possible.length > 0 && possible.every((member) => !host.keyFieldsOf(member).length);
+  return plainType(host.schema, (member) => host.keyFieldsOf(member), name);
+}
+
+/**
+ * Whether a type is written whole in an optimistic value: none of the types it can be has key
+ * fields, nor any type below it (a connection's edges hold objects with key fields: a list of
+ * them is a feed's, which `insert` and `remove` change, and is not written whole).
+ */
+export function plainType(schema: SchemaModel, keysOf: (type: string) => readonly string[], name: string, seen = new Set<string>()): boolean {
+  if (seen.has(name)) return true;
+  seen.add(name);
+  const possible = schema.possibleTypes(name);
+  if (!possible.length || possible.some((member) => keysOf(member).length)) return false;
+  for (const member of possible) {
+    const type = schema.schema.getType(member);
+    if (!isObjectType(type)) continue;
+    for (const field of Object.values(type.getFields())) {
+      const named = getNamedType(field.type);
+      if (isCompositeType(named) && !plainType(schema, keysOf, named.name, seen)) return false;
+    }
+  }
+  return true;
 }
 
 /** The strings an expression's type says it is, when it is a union of string literals (`subject.__typename`); undefined for a `string`. */
