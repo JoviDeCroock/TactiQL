@@ -97,6 +97,15 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
    */
   const compiled = new Set<string>();
   /**
+   * Rollup's watch mode: the modules the last build compiled, and whether it failed. A build
+   * that fails leaves the next one the cache of the last build that succeeded, whose outputs
+   * of these modules are older than what this session compiled them to and holds operations
+   * of (the manifest): the next build compiles them again, also when their own text is what
+   * it was in that build. Transforms under way when a build fails still end after it.
+   */
+  const lastBuild = new Set<string>();
+  let lastBuildFailed = false;
+  /**
    * Rollup's watch mode: the directories watched (see `buildStart`), and the dependencies in
    * them a build watched. Rollup unwatches a file a later build does not name, and its watcher
    * (chokidar) then ignores that path in a watched directory too: a file an import could
@@ -149,6 +158,9 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
     enforce: 'pre',
 
     async buildStart(this: UnpluginBuildContext) {
+      if (lastBuildFailed) for (const module of lastBuild) stale.add(module);
+      lastBuild.clear();
+      lastBuildFailed = false;
       // Rollup's and Rolldown's watch mode: notes, as a dev server has them (a one-off build has none).
       if ((framework === 'rollup' || framework === 'rolldown') && (this as { meta?: { watchMode?: boolean } }).meta?.watchMode) session.watching();
       if (session.compiler) {
@@ -184,6 +196,7 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
         const result = session.transform(id, code);
         if (!result) return;
         compiled.add(id);
+        if (framework === 'rollup') lastBuild.add(id);
         // A file dependency invalidates the module in webpack's and Rspack's caches, in
         // memory and on disk.
         for (const dependency of result.dependencies) {
@@ -211,7 +224,8 @@ const bundlers = createUnplugin<NogqlUnpluginOptions | undefined, false>((option
       for (const module of session.changed([{ file: id, event: change.event }])) stale.add(module);
     },
 
-    buildEnd(this: UnpluginBuildContext) {
+    buildEnd(this: UnpluginBuildContext, error?: unknown) {
+      if (error) lastBuildFailed = true;
       // Rollup and Rolldown run hooks with their own context, which says whether they watch.
       const watching = (this as { meta?: { watchMode?: boolean } }).meta?.watchMode;
       // Watch mode: the operations snapshot kept current after each build.
