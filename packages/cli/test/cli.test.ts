@@ -553,13 +553,14 @@ describe('tactiql CLI', () => {
     );
   });
 
-  it('print --fields: exits 1 only when the operation asked for could not be built or is not there', async () => {
+  it('print --fields: exits 1 only when the operation asked for could not be built', async () => {
     // An error in the operation's own module: the answer would be about a document that is not right.
     const broken = await tactiql('print', 'argBindingErrors_ReassignedQuery', '--json', '--fields');
     expect(broken.status).toBe(1);
     expect(broken.json.ok).toBe(false);
     expect(broken.json.diagnostics.some((diagnostic: { file: string; severity: string }) => diagnostic.file === 'src/argBindingErrors.tsx' && diagnostic.severity === 'error')).toBe(true);
-    expect(await tactiql('print', 'noSuchOperationAnywhere', '--json', '--fields')).toMatchObject({ status: 1, json: { ok: false, operations: [] } });
+    // A name no operation's contains is a usage error, as a path that is not there (exit 2), with or without --fields.
+    expect(await tactiql('print', 'noSuchOperationAnywhere', '--json', '--fields')).toMatchObject({ status: 2, json: { ok: false, operations: [], diagnostics: [{ code: 'usage' }] } });
     // Text, the same rule: the document and why.
     const text = await tactiql('print', 'conditions_ConditionalQuery', '--fields');
     expect(text.status).toBe(0);
@@ -837,11 +838,13 @@ describe('tactiql CLI', () => {
     expect((await tactiql('print', 'conditions_ConditionalQuery', '--json')).json.scope).toBe('callers');
     expect((await tactiql('why', 'src/conditions.tsx:10', '--brief', '--json')).json.scope).toBe('callers');
     expect((await tactiql('print', '--fixture', 'Rows', '--json')).json.scope).toBe('callers');
-    // No module's text can make the name: looked for in the whole project.
+    // No module's text can make the name: looked for in the whole project, then a usage error (none has it).
     const missing = await tactiql('print', 'NoSuchOperationAnywhere');
     expect(missing.stderr).toContain('No module\'s text makes an operation name containing "NoSuchOperationAnywhere": analysed the whole project to find one.');
+    expect(missing.stderr).toContain('"NoSuchOperationAnywhere": no operation\'s name contains it.');
     expect(missing.stdout).toBe('');
-    expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ operations: [], scope: 'project' });
+    expect(missing.status).toBe(2);
+    expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });
     // A module that declares globals is seen without an import: the walk up from it cannot be complete.
     expect((await tactiql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
   });

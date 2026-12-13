@@ -623,6 +623,11 @@ export interface InsertCheck {
   readonly event?: { readonly field: string | undefined } | undefined;
   /** `remove: { from: list, value }`: the types of the objects it takes out of this list (and no other). */
   readonly removes?: readonly string[] | undefined;
+  /**
+   * The query data the list is read from where it is named (`issue` of `issue.labels(...)`),
+   * asked once the module is resolved: the query it comes from shows the list when the call runs.
+   */
+  readonly held?: (() => readonly DataSource[]) | undefined;
 }
 
 /**

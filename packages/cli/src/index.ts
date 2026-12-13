@@ -1254,6 +1254,13 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // In the order the whole project lists them, as when names were looked for in all of it.
   const selected = names.length ? inProjectOrder(compiler, matching) : matching;
   const unsent = result.unsent.filter((operation) => !args.length || canonical.has(operation.file) || names.some((name) => operation.name.includes(name)));
+  // A name no operation's contains is a usage error, as a path that is not there: a typo would
+  // otherwise print nothing and exit 0. The diagnostics are reported first: a module that does
+  // not compile has no operations.
+  const unmatched = names.filter((name) => ![...selected, ...unsent].some((operation) => operation.name.includes(name)));
+  if (unmatched.length) {
+    throw new UsageError(`${unmatched.map((name) => `"${name}"`).join(', ')}: no operation's name contains ${unmatched.length === 1 ? 'it' : 'them'}. "tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.`);
+  }
   // What a module fetches without starting a query is its fragments.
   // Not those no operation can include: a callback's whose reads the compiler follows where
   // it is passed (`pages.flatMap((page) => page.list)`) are in the selection it is called with.

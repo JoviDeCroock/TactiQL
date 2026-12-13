@@ -1035,6 +1035,12 @@ export interface InsertTarget {
   readonly when?: string | undefined;
   /** Asked again whatever `refetch` says: a page reads what the row changes and the client cannot write (`LabelConnection.totalCount`, TACTIQL1363). */
   readonly asks?: string | undefined;
+  /**
+   * `remove: { from: list }` of a list read from one query's data where the call names it
+   * (`issue.labels(...)`, `issue` of `startQuery()` in the same module): that query shows the list
+   * when the call runs, so it is asked, where another that can hold the list may be.
+   */
+  readonly heldBy?: string | undefined;
 }
 
 /** The request log's rule for an insert at the end of a `{ previous }` feed paged by cursor. */
@@ -1144,17 +1150,26 @@ export function removeTargets<Check extends { readonly field: string; readonly i
   checks: readonly Check[],
   root: string,
   counted: (check: Check) => string | undefined = () => undefined,
+  heldBy: (check: Check) => string | undefined = () => undefined,
 ): InsertTarget[] {
   const out = new Map<string, InsertTarget>();
   for (const check of checks) {
     const asks = counted(check);
+    const held = heldBy(check);
     const target: InsertTarget = {
       list: check.field ? `${check.parents.join(' | ')}.${check.field}` : check.into,
       type: (check.removes ?? []).join(' | '),
       ...(check.parents.length === 1 && check.parents[0] === root && check.key ? { key: check.key } : {}),
       ...(asks ? { asks } : {}),
+      ...(held !== undefined ? { heldBy: held } : {}),
     };
-    out.set(`${target.list} ${target.key ?? ''}`, target);
+    const id = `${target.list} ${target.key ?? ''}`;
+    // The same list removed from twice, from the data of two queries (or once of none): neither holds it surely.
+    const before = out.get(id);
+    if (before && before.heldBy !== target.heldBy) {
+      const { heldBy: _, ...rest } = target;
+      out.set(id, rest);
+    } else out.set(id, target);
   }
   return [...out.values()];
 }
@@ -1235,7 +1250,7 @@ export function insertReasons(targets: readonly InsertTarget[], query: { readonl
  * of: a root list where the query selects it, a list of an object where the query can hold it.
  * `counted`: only those asked whatever `refetch` says (TACTIQL1363), with that reason.
  */
-export function removeReasons(targets: readonly InsertTarget[], query: { readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly document?: string | undefined }, counted = false): { asked: 'yes' | 'may'; why: string }[] {
+export function removeReasons(targets: readonly InsertTarget[], query: { readonly name?: string | undefined; readonly typenames: readonly string[]; readonly places?: QueryPlaces | undefined; readonly document?: string | undefined }, counted = false): { asked: 'yes' | 'may'; why: string }[] {
   const reasons: { asked: 'yes' | 'may'; why: string }[] = [];
   for (const target of targets) {
     if (counted && !target.asks) continue;
@@ -1246,7 +1261,9 @@ export function removeReasons(targets: readonly InsertTarget[], query: { readonl
       : target.type.split(' | ').some((type) => holdsList(query.places, type, target.list));
     if (!holds) continue;
     const why = `${target.type} removed from ${target.list}${counted ? `: ${target.asks}` : ''}`;
-    reasons.push(target.key !== undefined ? { asked: 'yes', why } : { asked: 'may', why: `${why} (when it holds the ${parent.includes(' | ') ? 'object' : parent} the call removes from)` });
+    // A root list the query selects, or the query whose data the call read the list from: it shows the list.
+    const surely = target.key !== undefined || (target.heldBy !== undefined && target.heldBy === query.name);
+    reasons.push(surely ? { asked: 'yes', why } : { asked: 'may', why: `${why} (when it holds the ${parent.includes(' | ') ? 'object' : parent} the call removes from)` });
   }
   return reasons;
 }

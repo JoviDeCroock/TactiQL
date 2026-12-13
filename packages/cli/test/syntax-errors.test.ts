@@ -100,4 +100,15 @@ describe('a path that is not there', () => {
       expect(stderr, args.join(' ')).toMatch(/^src\/Nope\.tsx: no such file\./);
     }
   });
+
+  it('nor is an operation name that matches none, alone or beside one that does', () => {
+    const dir = project('names', {});
+    for (const args of [['print', 'Nope'], ['print', 'Page', 'Nope'], ['print', 'Nope', '--fields']]) {
+      const { status, stderr } = tactiql(dir, ...args);
+      expect(status, args.join(' ')).toBe(2);
+      // After the note that the whole project was analysed for it.
+      expect(stderr, args.join(' ')).toMatch(/^"Nope": no operation's name contains it\./m);
+    }
+    expect(tactiql(dir, 'print', 'Page').status).toBe(0);
+  });
 });
