@@ -107,3 +107,46 @@ describe.each(['document', 'graphcache'] as const)('on %s', (cache) => {
     await before.unmount();
   });
 });
+
+// After renameBook, Graphcache writes the book and asks nothing; tactiql asks the TactiQL query once
+// only where the author's list of books it shows is empty: the renamed book could belong there.
+// Here the server answers Octavia E. Butler's books as none until the call.
+it("with Graphcache, the TactiQL query is asked once after renameBook where the author's list of books it shows is empty", async () => {
+  const server = createServer();
+  let empty = true;
+  const clear = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(clear);
+    else if (value && typeof value === 'object') {
+      const object = value as Record<string, unknown>;
+      if (object.__typename === 'Author' && object.id === 'a2' && Array.isArray(object.books)) object.books = [];
+      Object.values(object).forEach(clear);
+    }
+  };
+  const fetch = (async (input: string, init: RequestInit) => {
+    const response = await server.fetch(input, init);
+    if (!empty) return response;
+    const body: unknown = await response.json();
+    clear(body);
+    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  }) as typeof globalThis.fetch;
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => root.render(<Provider value={createClient(fetch, { cache: 'graphcache' })}><App /></Provider>));
+  const text = () => container.textContent ?? '';
+  const click = async (label: string) => {
+    const button = [...container.querySelectorAll('button')].find((each) => each.textContent === label)!;
+    await act(async () => button.click());
+  };
+  await until(() => text().includes('Kindred') && text().includes('Octavia E. Butler: 0 books'));
+  await click('Kindred');
+  await until(() => text().includes('1979, by Octavia E. Butler (0 books)'));
+  await settle();
+  empty = false;
+  const before = server.sent.length;
+  await click('Rename');
+  await until(() => container.querySelector('article h2')?.textContent === 'Kindred (revised)');
+  await until(() => text().includes('(revised)') && text().includes('1979, by Octavia E. Butler (1 books)'));
+  await settle();
+  expect(server.sent.slice(before)).toEqual(['BookDetails_renameBookMutation', 'BookDetailsQuery']);
+  await act(async () => root.unmount());
+});

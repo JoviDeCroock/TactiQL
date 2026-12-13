@@ -2,13 +2,30 @@
 type Query {
   activeOrder: Order
   activeCustomer: Customer
+  # The customers a team account shops for.
+  team: [Customer!]!
+  # Who is signed in: a customer, or a guest who has none of a customer's orders.
+  me: Person
 }
 
-type Customer {
+interface Person {
+  id: ID!
+  name: String!
+}
+
+type Customer implements Person {
   id: ID!
   name: String!
   activeOrder: Order
   orders: [Order!]!
+  # The last order placed: the customer holds an order while its active one is null.
+  lastOrder: Order
+  orderByCode(code: String!): Order
+}
+
+type Guest implements Person {
+  id: ID!
+  name: String!
 }
 
 type Order {
@@ -26,4 +43,5 @@ union UpdateOrderItemsResult = Order | InsufficientStockError
 
 type Mutation {
   addItemToOrder(productVariantId: ID!, quantity: Int!): UpdateOrderItemsResult!
+  cancelOrder(id: ID!): Order!
 }

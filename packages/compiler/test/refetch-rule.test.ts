@@ -58,7 +58,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
       reads: { Customer: ['company', 'name'], Member: ['name'], Ticket: ['assignee', 'customer', 'number', 'priority', 'status', 'subject'] },
     });
     // `viewer` takes no arguments: what it holds is a link from the root, open.
-    expect(places('ViewerBadgeQuery')).toEqual({ open: ['Member from Query'] });
+    expect(places('ViewerBadgeQuery')).toEqual({ open: ['Member from Query.viewer'] });
   });
 
   it('marks what the patch never writes: a field with arguments, a list of objects, an object without key fields', () => {
@@ -71,8 +71,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
   });
 
   it('a link under a list item, or from an object nothing anchors, is open', () => {
-    expect(places('BellMenuQuery')).toEqual({ open: ['[Notification]', 'Ticket from Notification'] });
-    expect(places('places_AssignedQuery')).toEqual({ open: ['Member from Query', 'Ticket from Member'] });
+    expect(places('BellMenuQuery')).toEqual({ open: ['[Notification]', 'Ticket from Notification.ticket'] });
+    expect(places('places_AssignedQuery')).toEqual({ open: ['Member from Query.viewer', 'Ticket from Member.assignedTicket'] });
   });
 
   it("a feed's items are a list, through its edges", () => {
@@ -81,7 +81,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what is asked again after a 
 
   it('a fragment spread into a list and under a ticket by id: open and anchored, each where it is', () => {
     // TicketRow reads subject and updatedAt; the list's items also read the assignee's name.
-    expect(places('places_PinnedQuery')).toEqual({ open: ['Member from Ticket', '[Ticket]'], reads: { Ticket: ['subject', 'updatedAt'] } });
+    expect(places('places_PinnedQuery')).toEqual({ open: ['Member from Ticket.assignee', '[Ticket]'], reads: { Ticket: ['subject', 'updatedAt'] } });
   });
 
   it('an interface by key is anchored per type it can be; a union in a list is open per type', () => {
@@ -163,7 +163,7 @@ describe('a root field anchors an object only by its key fields', () => {
   });
 
   it('the key inside an input object next to other members: open, a link from the root', () => {
-    expect(placesOf('query D { lookup(where: { id: "1", status: "OPEN" }) { __typename id status } }')).toEqual({ open: ['Ticket from Query'] });
+    expect(placesOf('query D { lookup(where: { id: "1", status: "OPEN" }) { __typename id status } }')).toEqual({ open: ['Ticket from Query.lookup'] });
   });
 
   it("a field with arguments under an object by key is read with them: what the patch never writes", () => {
@@ -200,7 +200,7 @@ describe('a list of objects says where it is when it is a field without argument
       .toEqual(['[Comment] Member.comments', '[Comment] Ticket.comments']);
     // A link to the item type from an object nothing anchors, next to the list: both.
     expect(placesOf('query C { ticket(id: "1") { __typename id comments { __typename id } } viewer { __typename id comments { __typename id } } }'))
-      .toEqual(['[Comment] Member.comments', '[Comment] Ticket.comments', 'Member from Query']);
+      .toEqual(['[Comment] Member.comments', '[Comment] Ticket.comments', 'Member from Query.viewer']);
   });
 
   it('a list of the root, one with arguments, or one under an object without key fields: the type alone, never proven', () => {
@@ -602,8 +602,11 @@ describe('a list without keys the result carries whole', () => {
 // A storefront's guest: `activeOrder` (from the root and from the customer) is null and the
 // customer's `orders` empty until `addItemToOrder`, whose result is a union with the order as one
 // arm, makes the order. Graphcache reads a query again only for what a result writes of objects
-// it holds: `tactiql print` says such a query is asked when it holds no order, in the words the
-// document cache's request has.
+// it holds: `tactiql print` says such a query is asked when it shows no order at the link or in the
+// list, in the words the document cache's request has. The artifact names each link by the type
+// of the object it is on and its response key, where the run time looks for it null: a link read
+// with two arguments is two keys, one under a list's items or an interface's member is the
+// member's.
 describe('a null link or an empty list, with Graphcache', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'null-links');
   const lines = async (graphcache: boolean) => {
@@ -617,24 +620,55 @@ describe('a null link or an empty list, with Graphcache', () => {
       compiler.close();
     }
   };
+  const open = async () => {
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
+    try {
+      return Object.fromEntries(compiler.check().operations.filter((operation) => operation.places).map((operation) => [operation.name, compactPlaces(operation.places!).open]));
+    } finally {
+      compiler.close();
+    }
+  };
 
-  it('asks a query that holds no order where it has a link to one or a list of them, on both caches', async () => {
+  it('writes each link of `open` by the type it is on and its response key', async () => {
+    expect(await open()).toEqual({
+      AccountQuery: ['Customer from Query.activeCustomer', 'Order from Customer.activeOrder'],
+      ByCodeQuery: ['Customer from Query.activeCustomer', 'Order from Customer.orderByCode_af175d40,Customer.orderByCode_faf217f6'],
+      HeaderQuery: ['Order from Query.activeOrder'],
+      HistoryQuery: ['Customer from Query.activeCustomer', '[Order] Customer.orders'],
+      LastQuery: ['Customer from Query.activeCustomer', 'Order from Customer.activeOrder,Customer.lastOrder'],
+      MemberQuery: ['Customer from Query.me', 'Guest from Query.me', 'Order from Customer.activeOrder'],
+      PlacedQuery: ['Customer from Query.activeCustomer', '[Order] Customer.orders', 'Order from Customer.activeOrder'],
+      TeamQuery: ['[Customer]', 'Order from Customer.activeOrder'],
+    });
+  }, compileLimit(5));
+
+  it('asks a query that shows no order at a link to one or in a list of them, on both caches', async () => {
     expect(await lines(true)).toEqual([
       '# after addItemToOrder, with Graphcache (mounted queries):',
-      '#   AccountQuery: asked again when it holds no Order: link to Order from Customer',
-      '#   HeaderQuery: asked again when it holds no Order: link to Order from Query',
-      '#   HistoryQuery: asked again when it holds no Order: list of Order',
+      '#   AccountQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
+      '#   ByCodeQuery: asked again when it shows no Order at Customer.orderByCode(code:): link to Order from Customer',
+      '#   HeaderQuery: asked again when it shows no Order at Query.activeOrder: link to Order from Query',
+      '#   HistoryQuery: asked again when it shows no Order in Customer.orders: list of Order',
+      '#   LastQuery: asked again when it shows no Order at Customer.activeOrder or Customer.lastOrder: link to Order from Customer',
+      '#   MemberQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
+      '#   PlacedQuery: asked again when it shows no Order in Customer.orders: list of Order; when it shows no Order at Customer.activeOrder: link to Order from Customer',
+      '#   TeamQuery: asked again when it shows no Order at Customer.activeOrder: link to Order from Customer',
     ]);
     expect(await lines(false)).toEqual([
       "# after addItemToOrder, with urql's document cache (mounted queries):",
       '#   AccountQuery: asked again when the result names an Order: link to Order from Customer',
+      '#   ByCodeQuery: asked again when the result names an Order: link to Order from Customer',
       '#   HeaderQuery: asked again when the result names an Order: link to Order from Query',
       '#   HistoryQuery: asked again when the result names an Order: list of Order',
+      '#   LastQuery: asked again when the result names an Order: link to Order from Customer',
+      '#   MemberQuery: asked again when the result names an Order: link to Order from Customer',
+      '#   PlacedQuery: asked again when the result names an Order: list of Order',
+      '#   TeamQuery: asked again when the result names an Order: link to Order from Customer',
     ]);
   }, compileLimit(5));
 
   it('leaves a link alone where the result carries the object it hangs from, with the link', () => {
-    const places = queryPlacesOf({ open: { Order: { list: false, lists: [], from: ['Customer'], filtered: [] } }, links: { Customer: { activeOrder: ['Order'] } } });
+    const places = queryPlacesOf({ open: { Order: { list: false, lists: [], from: ['Customer'], sites: { 'Customer.activeOrder': 'Customer.activeOrder' }, filtered: [] } }, links: { Customer: { activeOrder: ['Order'] } } });
     const entities = { Order: { keys: ['id'], fields: ['code', 'id'] }, Customer: { keys: ['id'], fields: ['activeOrder', 'id'] } };
     const query = { name: 'AccountQuery', typenames: ['Customer', 'Order'], places };
     expect(afterMutationGraphcache(entities, ['Customer', 'Order'], [query], ['Customer'], [], (_query, type) => (type === 'Customer' ? ['activeOrder', 'name'] : ['code'])).map((row) => [row.query, row.outcome, row.why.map((each) => each.rule)]))
@@ -645,9 +679,11 @@ describe('a null link or an empty list, with Graphcache', () => {
 });
 
 /** Places as `queryPlaces` gives them, from plain lists. */
-function queryPlacesOf(lists: { open: Record<string, { list: boolean; lists: string[]; from: string[]; filtered: string[] }>; links: Record<string, Record<string, string[]>> }) {
+function queryPlacesOf(lists: { open: Record<string, { list: boolean; lists: string[]; from: string[]; sites?: Record<string, string>; filtered: string[] }>; links: Record<string, Record<string, string[]>> }) {
   return {
-    open: new Map(Object.entries(lists.open).map(([type, place]) => [type, { list: place.list, lists: new Set(place.lists), held: new Set<string>(), from: new Set(place.from), filtered: new Set(place.filtered) }])),
+    open: new Map(Object.entries(lists.open).map(([type, place]) => [type, {
+      list: place.list, lists: new Set(place.lists), held: new Set<string>(), from: new Set(place.from), sites: new Map(Object.entries(place.sites ?? {})), filtered: new Set(place.filtered),
+    }])),
     reads: new Map<string, Set<string>>(),
     links: new Map(Object.entries(lists.links).map(([type, fields]) => [type, new Map(Object.entries(fields))])),
   };

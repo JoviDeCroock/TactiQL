@@ -4,7 +4,7 @@
  * expanded by the runtime's getters, equals the artifact written as it is. The artifact as it is
  * is the oracle.
  */
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -144,6 +144,34 @@ export function timelineActors(number: number) {
     expect(artifacts.length).toBeGreaterThan(0);
     roundTrip(artifacts);
   }, compileLimit(12));
+});
+
+// An `open` link names each object it is on by type and response key (`Order from
+// Customer.activeOrder,Query.activeOrder`): the run time looks for it null there. The string's
+// first word is still its type, so a link the types of an interface share is written once.
+describe('links of `open` by the response keys they are at', () => {
+  it('reach the threshold, are written once for the types that share them, and expand to what they were', () => {
+    const members = Array.from({ length: 40 }, (_, at) => `Event${String(at).padStart(2, '0')}`);
+    const open = members.flatMap((type) => [`[${type}] Issue.timeline`, `${type} from Issue.timelineItems_63f06fd0,Query.node`]);
+    const artifact = { name: 'Q', open };
+    expect(JSON.stringify(open).length).toBeGreaterThan(2048);
+    const lists = new TypeLists();
+    const compact = compactArtifact(artifact, lists)!;
+    expect(JSON.stringify(compact.open).match(/\$ from Issue\.timelineItems_63f06fd0,Query\.node/g)).toHaveLength(1);
+    const read = expanding<Record<string, unknown>>({ name: 'Q' }, JSON.parse(JSON.stringify(compact)), lists.lists);
+    expect(read.open).toEqual(open);
+  });
+
+  it('in the null-links fixture: a link with two arguments, under a list and under an interface', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-compact-')));
+    roots.push(root);
+    cpSync(join(import.meta.dirname, 'fixtures', 'null-links'), root, { recursive: true });
+    const artifacts = await artifactsOf(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true }));
+    const open = artifacts.flatMap((artifact) => (artifact.open as string[] | undefined) ?? []);
+    expect(open).toContain('Order from Customer.orderByCode_af175d40,Customer.orderByCode_faf217f6');
+    expect(open).toContain('Customer from Query.me');
+    roundTrip(artifacts);
+  }, compileLimit(5));
 });
 
 describe('an object of members in a nullable entry', () => {

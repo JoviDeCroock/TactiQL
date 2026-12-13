@@ -18,8 +18,11 @@
  * `open` lists the keyed types with an open place: `[Comment] Ticket.comments` for each list
  * that is a field without arguments of a keyed object (with the type's other open places: a
  * result that carries such a list whole can be proven to patch it), `[Ticket]` for a list of
- * any other kind (the root's, one with arguments), `Member from Query,Ticket` for a link from
- * objects of those types that nothing anchors, `Ticket ticket(status:)` for a root field with
+ * any other kind (the root's, one with arguments), `Member from Query.viewer,Ticket.assignee` for a
+ * link from objects of those types that nothing anchors, by each object's type and the link's
+ * response key (written once for types next to each other that share it: `Actor from
+ * ClosedEvent,LabeledEvent.actor`) (where the run time finds the link null: see `nullPlace` in the runtime's rule),
+ * `Ticket ticket(status:)` for a root field with
  * other arguments than the key. `reads` lists, per keyed type held anchored, what the query reads there: a field the
  * patch can write (`subject`, `assignee`), or one it never writes, with a mark: arguments
  * (`timeline(first:)`), a list of objects (`watchers[]`), an object without key fields
@@ -68,6 +71,13 @@ export interface OpenPlace {
    */
   readonly held: Set<string>;
   readonly from: Set<string>;
+  /**
+   * Each link of `from`, by the type of the object it is on and its response key
+   * (`Customer.activeOrder`, `Customer.orderByCode_63f06fd0` for one with arguments): what the
+   * artifact's `open` writes, where the run time looks for the link null. With what `tactiql print`
+   * says of it (`Customer.orderByCode(code:)`).
+   */
+  readonly sites: Map<string, string>;
   readonly filtered: Set<string>;
 }
 
@@ -402,7 +412,7 @@ export function queryPlaces(
     const atRoot = depth === 0;
     const own = anchored && keyed(type) ? reads.get(type) ?? new Set<string>() : undefined;
     if (own && !reads.has(type)) reads.set(type, own);
-    for (const [, nodes] of collect(sets, type)) {
+    for (const [key, nodes] of collect(sets, type)) {
       const name = nodes[0]!.name.value;
       if (name === '__typename') continue;
       const definition = object.getFields()[name];
@@ -435,7 +445,7 @@ export function queryPlaces(
         const childAnchored = root ? root.anchored : !!own && !list && !args.length;
         if (!childAnchored) {
           let place = open.get(child);
-          if (!place) open.set(child, (place = { list: false, lists: new Set(), held: new Set(), from: new Set(), filtered: new Set() }));
+          if (!place) open.set(child, (place = { list: false, lists: new Set(), held: new Set(), from: new Set(), sites: new Map(), filtered: new Set() }));
           if (list || (listed && !keyed(type))) {
             place.list = true;
             place.lists.add(list && !atRoot && !args.length && keyed(type) ? `${type}.${name}` : '');
@@ -443,7 +453,10 @@ export function queryPlaces(
             if (holder) place.held.add(holder);
           }
           else if (root?.filtered) place.filtered.add(root.filtered);
-          else place.from.add(type);
+          else {
+            place.from.add(type);
+            place.sites.set(`${type}.${key}`, `${type}.${args.length ? `${name}(${args.map((arg) => `${arg}:`).join('')})` : name}`);
+          }
         }
         walk(child, childSets, childAnchored, depth + 1);
       }
@@ -493,6 +506,25 @@ export function pagedArguments(document: string, lists: readonly (readonly strin
   return sorted(out);
 }
 
+/**
+ * The links of an `open` entry, sorted by the type each is on, a key written once after the
+ * types next to each other that hold the link under it (`AssignedEvent,ClosedEvent.actor`, not
+ * `AssignedEvent.actor,ClosedEvent.actor`): a link the members of a union share costs its key
+ * once, not once per member. The run time's `linkFrom` reads it back.
+ */
+function linkSites(sites: Iterable<string>): string {
+  const out: string[] = [];
+  let previous: string | undefined;
+  for (const site of sorted(sites)) {
+    const dot = site.indexOf('.');
+    const key = site.slice(dot + 1);
+    if (key === previous) out[out.length - 1] = `${out.at(-1)!.slice(0, -key.length - 1)},${site}`;
+    else out.push(site);
+    previous = key;
+  }
+  return out.join(',');
+}
+
 /** The lists as an artifact carries them. */
 export function compactPlaces(places: QueryPlaces): CompactPlaces {
   const out: CompactPlaces = {};
@@ -502,7 +534,8 @@ export function compactPlaces(places: QueryPlaces): CompactPlaces {
     if (place.list && place.lists.has('')) return [`[${type}]`];
     return [
       ...sorted(place.lists).map((list) => `[${type}] ${list}`),
-      ...(place.from.size ? [`${type} from ${sorted(place.from).join(',')}`] : []),
+      // Each link by the type it is on and its response key: the types of `from`, in their order.
+      ...(place.sites.size ? [`${type} from ${linkSites(place.sites.keys())}`] : []),
       ...sorted(place.filtered).map((field) => `${type} ${field}`),
     ];
   });
@@ -717,8 +750,7 @@ export function afterMutationGraphcache(
       for (const field of sorted(query.places?.open.get(type)?.filtered ?? [])) why.push({ rule: `${field} may stop matching`, when: `when it holds ${theObject(type)}`, type });
       // A null link or an empty list holds nothing the result writes: the cache does not read the
       // query again (the run time's `nullPlace`), unless the result carries the place itself.
-      const open = nullPlaceOf(query.places, type, returned);
-      if (open) why.push({ rule: open, when: `when it holds no ${type}`, type });
+      for (const open of nullPlacesOf(query.places, type, returned)) why.push({ ...open, type });
       // A nested key-only link identifies its target: the cache writes nothing of it.
       if (onlyLinked(type, entity)) continue;
       for (const entry of selections(query.name, type) ?? []) {
@@ -731,7 +763,7 @@ export function afterMutationGraphcache(
     }
     // Narrowed in the code, the result would carry the fields it can for these types (see `forTheCache` in link.ts).
     // A null link or an empty list is asked whatever the result carries: narrowing changes the reads alone.
-    const reads = (type: string) => why.filter((each) => each.type === type && !each.when.startsWith('when it holds no '));
+    const reads = (type: string) => why.filter((each) => each.type === type && !each.rule.startsWith('list of ') && !each.rule.startsWith('link to '));
     const narrow = sorted(new Set(why.map((each) => each.type))).filter((type) => abstractTypes.includes(type) && reads(type).length > 0 &&
       reads(type).every((each) => each.rule.startsWith(`reads ${type}.`) && !unpatched(each.rule.slice(`reads ${type}.`.length))));
     out.push({ query: query.name, outcome: 'asked', why, ...(narrow.length ? { narrow } : {}) });
@@ -740,24 +772,30 @@ export function afterMutationGraphcache(
 }
 
 /**
- * The open place of a type a query asks for under Graphcache where it shows no object of the type
- * (the run time's `nullPlace`): its words (`list of Order`, `link to Order from Query`), the first
- * the result does not write itself (an object it returns of a type the place hangs from, carrying
- * the list's field or a link to the type), as the artifact's `open` lists them.
+ * The open places of a type a query is asked for under Graphcache where it shows no object of the
+ * type (the run time's `nullPlace`), each in its words (`list of Order`, `link to Order from
+ * Query`) and when: a list of a keyed object's field when it holds none (`when it shows no Order
+ * in Customer.orders`: empty), a link when it holds none (`when it shows no Order at
+ * Customer.activeOrder`: null), a list the run time cannot find in the data (the root's, one with
+ * arguments) when the query holds no object of the type. A place the result writes itself (an
+ * object it returns of a type the place hangs from, carrying the list's field or a link to the
+ * type) is left out.
  */
-function nullPlaceOf(places: QueryPlaces | undefined, type: string, returned: readonly (readonly [string, ResultEntities[string]])[]): string | undefined {
+function nullPlacesOf(places: QueryPlaces | undefined, type: string, returned: readonly (readonly [string, ResultEntities[string]])[]): { rule: string; when: string }[] {
   const open = places?.open.get(type);
-  if (!open) return undefined;
+  if (!open) return [];
   const entity = (holder: string) => returned.find(([each]) => each === holder)?.[1];
-  const lists = open.list && open.lists.has('') ? [''] : sorted(open.lists);
-  for (const list of lists) {
+  if (open.list && open.lists.has('')) return [{ rule: `list of ${type}`, when: `when it holds no ${type}` }];
+  const out: { rule: string; when: string }[] = [];
+  const lists = sorted(open.lists).filter((list) => {
     const dot = list.indexOf('.');
-    if (dot > 0 && entity(list.slice(0, dot))?.fields.includes(list.slice(dot + 1))) continue;
-    return `list of ${type}`;
-  }
-  if (!open.from.size) return undefined;
+    return !entity(list.slice(0, dot))?.fields.includes(list.slice(dot + 1));
+  });
+  if (lists.length) out.push({ rule: `list of ${type}`, when: `when it shows no ${type} in ${lists.join(' or ')}` });
+  if (!open.from.size) return out;
   const written = [...open.from].some((holder) => entity(holder)?.fields.some((field) => places!.links.get(holder)?.get(field)?.includes(type)));
-  return written ? undefined : `link to ${type} from ${sorted(open.from).join(', ')}`;
+  if (!written) out.push({ rule: `link to ${type} from ${sorted(open.from).join(', ')}`, when: `when it shows no ${type} at ${sorted(new Set(open.sites.values())).join(' or ')}` });
+  return out;
 }
 
 /**
