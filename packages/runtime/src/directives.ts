@@ -24,7 +24,17 @@ function frozen(values: DirectiveValues, call: string, example: string): Directi
 /** `connect({ directives })`: the values the client sends, until `api.setDirectives()` says others. */
 export function setDirectiveValues(client: Client, values: DirectiveValues | undefined): void {
   if (values === undefined) return;
-  valuesOf.set(client, frozen(values, 'connect({ directives })', 'connect({ url, directives: { inContext: { country: \'CA\' } } })'));
+  const given = frozen(values, 'connect({ directives })', 'connect({ url, directives: { inContext: { country: \'CA\' } } })');
+  valuesOf.set(client, given);
+  if (!homes.has(client)) homes.set(client, contextOfValues(given));
+}
+
+/** By client, `contextOfValues` of the values it was given at `connect`: what a normalized cache holds (see isolation.ts). */
+const homes = new WeakMap<Client, string>();
+
+/** The values a client was given at `connect` (`api.setDirectives()` does not change them), as `contextOf` writes them. */
+export function homeContextOf(client: Client): string {
+  return homes.get(client) ?? '';
 }
 
 /** By client, what `api.setDirectives()` tells: the call sites, feeds, live queries and watches it asks again. */

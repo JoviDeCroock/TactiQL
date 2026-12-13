@@ -1,0 +1,443 @@
+import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { persistedExchange } from '@urql/exchange-persisted';
+import { Window } from 'happy-dom';
+import { useLayoutEffect } from 'react';
+import { beforeAll, expect, it, vi } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { SchemaModel, schemaTable } from '../../compiler/src/index.ts';
+import { afterCacheExchange, persistedHash, type OperationArtifact } from '../src/index.ts';
+import { mockClientOf, requestLog } from '../src/testing.ts';
+import { build, viewOf, type Framework } from './compiled-project.ts';
+import { CONFIG, LIVE_FILES, SDL, server, subscriptions, type Exports } from './operation-directives.ts';
+import { gate, until } from './scenarios.ts';
+
+const window = new Window({ url: 'http://localhost/' });
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
+  Object.defineProperty(globalThis, key, {
+    value: key === 'window' ? window : window[key],
+    configurable: true,
+    writable: true,
+  });
+}
+
+const CANADA = { inContext: { country: 'CA' } };
+const US = { inContext: { country: 'US' } };
+const FILES = {
+  'Prices.tsx': `import { connect, defineQuery, Later, refetch, startPages, startQuery, startSubscription, type Product } from './graphql';
+
+export { connect };
+export const product = defineQuery((query, id: string) => query.product({ id }));
+
+export function Price({ country }: { country?: 'CA' | 'US' }) {
+  const found = startQuery(product, 'p1', { directives: { inContext: { country } } });
+  return <p>{found?.price};</p>;
+}
+
+function KeyedPrice({ product }: { product: Product }) {
+  return <p>{startQuery(product).price};</p>;
+}
+
+export function Market() {
+  const parent = startQuery({ directives: { inContext: { country: 'US' } } }).product({ id: 'p1' });
+  return parent && <><p>{parent.price};</p><KeyedPrice product={parent} /></>;
+}
+
+function ProductReviews({ product }: { product: Product }) {
+  const feed = startPages(
+    product,
+    (product, offset = 0) => product.reviews({ first: 1, offset }),
+    (page, offset) => page.length ? offset + 1 : null,
+  );
+  return <section>
+    {feed.pages.flatMap((page) => page.map((review) => <p key={review.id}>{review.body};</p>))}
+    <button onClick={() => feed.loadMore()}>next review</button>
+  </section>;
+}
+
+export function NestedMarket() {
+  const parent = startQuery({ directives: { inContext: { country: 'US' } } }).product({ id: 'p1' });
+  return parent && <ProductReviews product={parent} />;
+}
+
+export function Feed() {
+  const feed = startPages(
+    (query, after: string | null = null) => query.products({ first: 1, after }),
+    (page) => page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null,
+  );
+  return <section>
+    {feed.pages.flatMap((page) => page.edges.map((edge) => <p key={edge.cursor}>{edge.node.price};</p>))}
+    <button onClick={() => feed.loadMore()}>more</button>
+    <button onClick={() => refetch(feed)}>refresh</button>
+  </section>;
+}
+
+export function Watch({ country }: { country?: 'CA' | 'US' }) {
+  const value = startSubscription().priceChanged({ id: 'p1' }, { directives: { inContext: { country } } });
+  return <p>{value?.price ?? 'waiting'};</p>;
+}
+
+function Reviews({ product }: { product: Product }) {
+  return <p>{product.reviews({ first: 5 }).map((review) => review.body).join(', ')}</p>;
+}
+
+export function DeferredMarket() {
+  const parent = startQuery({ directives: { inContext: { country: 'US' } } }).product({ id: 'p1' });
+  return parent && <section>
+    <p>{parent.price};</p>
+    <Later pending="waiting" fallback={(_error, retry) => <button onClick={retry}>retry</button>}>
+      <Reviews product={parent} />
+    </Later>
+  </section>;
+}
+`,
+};
+
+type App = Exports & Record<'Price' | 'Market' | 'NestedMarket' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
+const apps = new Map<Framework, App>();
+
+beforeAll(async () => {
+  for (const framework of ['react', 'preact'] as const) {
+    const built = await build('directive-qa', framework, SDL, FILES, 'Prices.tsx', CONFIG);
+    apps.set(framework, built.exports as App);
+  }
+}, compileLimit(5));
+
+function apiOf(framework: Framework, fixture: ReturnType<typeof server>, normalized = false, persisted = false, beforeFetch: Exchange[] = []) {
+  const app = apps.get(framework)!;
+  const artifact = (app.product as { artifact: OperationArtifact }).artifact;
+  const lookup = new Map([[artifact.id, artifact.document]]);
+  const fetch: typeof globalThis.fetch = (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (persisted) {
+      expect(body.query).toBeUndefined();
+      body.query = lookup.get(body.extensions.persistedQuery.sha256Hash);
+      expect(body.query).toBeDefined();
+    }
+    return fixture.fetch(url, { ...init, body: JSON.stringify(body) });
+  };
+  return app.connect({
+    url: 'http://localhost/graphql',
+    preferGetMethod: false,
+    fetch,
+    directives: CANADA,
+    exchanges: [
+      normalized ? graphcache() : cacheExchange,
+      afterCacheExchange(),
+      ...(persisted ? [persistedExchange({ generateHash: persistedHash, preferGetForPersistedQueries: false })] : []),
+      ...beforeFetch,
+      fetchExchange,
+    ],
+  });
+}
+
+async function screen(framework: Framework, client: Client) {
+  const view = await viewOf(framework, window as never);
+  const { h, bindings: { Provider, QueryBoundary } } = view;
+  return {
+    ...view,
+    show: (...children: unknown[]) => view.render(h(Provider, { value: client },
+      ...children.map((child, key) => h(QueryBoundary, { key, pending: 'loading', fallback: 'failed' }, child)))),
+  };
+}
+
+it.each([
+  ['react', false, false],
+  ['react', false, true],
+  ['react', true, false],
+  ['react', true, true],
+  ['preact', false, false],
+] as const)('%s keeps concurrent readers in their own countries (normalized: %s, persisted: %s)', async (framework, normalized, persisted) => {
+  const fixture = server();
+  const api = apiOf(framework, fixture, normalized, persisted);
+  const { Price } = apps.get(framework)!;
+  const first = await screen(framework, api.client);
+  try {
+    first.show(first.h(Price, { country: 'CA' }));
+    await until(() => expect(first.text()).toBe('CA 10;'));
+    first.show(first.h(Price, { country: 'CA' }), first.h(Price, { country: 'US' }));
+    await until(() => expect(first.text()).toMatch(/^CA 10;.* 10;$/));
+    expect({ rendered: first.text(), countries: fixture.sent.map(({ country }) => country) }).toEqual({
+      rendered: 'CA 10;US 10;',
+      countries: ['CA', 'US'],
+    });
+  } finally {
+    first.unmount();
+  }
+  const warm = await screen(framework, api.client);
+  try {
+    warm.show(warm.h(Price, { country: 'CA' }), warm.h(Price, { country: 'US' }));
+    await until(() => {
+      expect(warm.text()).not.toContain('loading');
+      expect(warm.text()).not.toBe('');
+    });
+    expect({ rendered: warm.text(), countries: fixture.sent.map(({ country }) => country) }).toEqual({
+      rendered: 'CA 10;US 10;',
+      countries: ['CA', 'US'],
+    });
+  } finally {
+    warm.unmount();
+  }
+}, compileLimit(1));
+
+it('under a normalized cache, api.setDirectives() asks in the new values and back, never answered from the other country', async () => {
+  const fixture = server();
+  const api = apiOf('react', fixture, true);
+  const { Price } = apps.get('react')!;
+  const view = await screen('react', api.client);
+  try {
+    view.show(view.h(Price, {}));
+    await until(() => expect(view.text()).toBe('CA 10;'));
+    api.setDirectives(US);
+    await until(() => expect(view.text()).toBe('US 10;'));
+    api.setDirectives(CANADA);
+    await until(() => expect(view.text()).toBe('CA 10;'));
+    // Back in the client's own values, the normalized cache has the Canadian result still.
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US']);
+  } finally {
+    view.unmount();
+  }
+}, compileLimit(1));
+
+// QA14 bug 2: open (its fix comes in its own commit).
+it.skip('a keyed read remains in the country of the parent product', async () => {
+  const fixture = server();
+  const api = apiOf('react', fixture);
+  const view = await screen('react', api.client);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    view.show(view.h(apps.get('react')!.Market));
+    await until(() => expect(view.text()).toMatch(/^US 10;.* 10;$/));
+    expect({
+      rendered: view.text(),
+      countries: fixture.sent.map(({ country }) => country),
+      warnings: warn.mock.calls,
+    }).toEqual({ rendered: 'US 10;US 10;', countries: ['US', 'US'], warnings: [] });
+  } finally {
+    warn.mockRestore();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+// QA14 bug 5: open (its fix comes in its own commit).
+it.skip('a nested feed appends pages from its parent’s country', async () => {
+  const fixture = server();
+  const api = apiOf('react', fixture);
+  const view = await screen('react', api.client);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    view.show(view.h(apps.get('react')!.NestedMarket));
+    await until(() => expect(view.text()).toBe('review 1 in US;next review'));
+    view.click('next review');
+    await until(() => expect(view.text()).toContain('review 2'));
+    expect({
+      rendered: view.text(),
+      countries: fixture.sent.map(({ country }) => country),
+      warnings: warn.mock.calls,
+    }).toEqual({ rendered: 'review 1 in US;review 2 in US;next review', countries: ['US', 'US'], warnings: [] });
+  } finally {
+    warn.mockRestore();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+// QA14 bug 7: open (its fix comes in its own commit).
+it.skip.each(['react', 'preact'] as const)('%s keeps the latest country when the previous request answers late', async (framework) => {
+  const held = gate();
+  const returned = gate();
+  const fixture = server({ hold: (request) => request === 1 ? held.promise : undefined });
+  const api = apiOf(framework, {
+    ...fixture,
+    async fetch(...args) {
+      const response = await fixture.fetch(...args);
+      const variables = JSON.parse(String(args[1]?.body)).variables;
+      if (variables.inContext_country === 'US') returned.release();
+      return response;
+    },
+  });
+  const view = await screen(framework, api.client);
+  const log = requestLog(api.client);
+  try {
+    view.show(view.h(apps.get(framework)!.Price));
+    await until(() => expect(view.text()).toBe('CA 10;'));
+    log.clear();
+    api.setDirectives(US);
+    await until(() => expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US']));
+    api.setDirectives({});
+    let beforeRelease: unknown;
+    try {
+      await until(() => expect({
+        rendered: view.text(),
+        countries: fixture.sent.map(({ country }) => country),
+      }).toEqual({ rendered: 'default 10;', countries: ['CA', 'US', undefined] }));
+    } catch (error) {
+      beforeRelease = error;
+    }
+    held.release();
+    await returned.promise;
+    await api.fetch(apps.get(framework)!.product, 'p1', { requestPolicy: 'cache-first' });
+    if (beforeRelease) throw beforeRelease;
+    expect(view.text()).toBe('default 10;');
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US', undefined]);
+    expect(log.filter((entry) => entry.reason === 'directives' && entry.outcome !== 'cache').map(({ reason }) => reason)).toEqual(['directives', 'directives']);
+  } finally {
+    held.release();
+    log.stop();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('coalesces two changes in the same commit and ignores undefined or reordered arguments', async () => {
+  let requests = 0;
+  const client = mockClientOf(schemaTable(SchemaModel.fromSDL(SDL)), {
+    query: { product: ({ id }: { id: string }) => ({ id, price: `fixture ${++requests}` }) },
+  }, { directives: CANADA });
+  const app = apps.get('react')!;
+  const api = app.connect(client);
+  const view = await screen('react', client);
+  const log = requestLog(client);
+  try {
+    view.show(view.h(app.Price));
+    await until(() => expect(view.text()).toBe('fixture 1;'));
+    api.setDirectives(US);
+    api.setDirectives({ inContext: { language: 'FR' } });
+    await until(() => expect(view.text()).toBe('fixture 2;'));
+    api.setDirectives({ inContext: { language: 'FR', country: undefined } });
+    api.setDirectives({ inContext: { country: undefined, language: 'FR' } });
+    await api.fetch(app.product, 'p1', { requestPolicy: 'cache-first' });
+    expect(requests).toBe(2);
+    expect(log.filter(({ outcome }) => outcome === 'network').map(({ variables }) => variables)).toEqual([
+      { id: 'p1', inContext_country: 'CA' },
+      { id: 'p1', inContext_language: 'FR' },
+    ]);
+    expect(log.sent).toEqual(['query Prices_productQuery (mount)', 'query Prices_productQuery (directives)']);
+  } finally {
+    log.stop();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('notices a directive change from a layout effect before the reader subscribes', async () => {
+  const fixture = server();
+  const api = apiOf('react', fixture);
+  const { Price } = apps.get('react')!;
+  const view = await screen('react', api.client);
+  function SetOnCommit() {
+    useLayoutEffect(() => api.setDirectives(US), []);
+    return null;
+  }
+  function Page() {
+    return view.h('section', null, view.h(Price), view.h(SetOnCommit));
+  }
+  try {
+    view.show(view.h(Page));
+    await until(() => expect(view.text()).toBe('US 10;'));
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US']);
+  } finally {
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('starts the changed feed at page one and loads and refetches only the new country', async () => {
+  const fixture = server();
+  const api = apiOf('react', fixture);
+  const view = await screen('react', api.client);
+  try {
+    view.show(view.h(apps.get('react')!.Feed));
+    await until(() => expect(view.text()).toBe('CA 10;morerefresh'));
+    view.click('more');
+    await until(() => expect(view.text()).toBe('CA 10;CA 20;morerefresh'));
+    api.setDirectives(US);
+    await until(() => expect(view.text()).toBe('US 10;morerefresh'));
+    view.click('more');
+    await until(() => expect(view.text()).toBe('US 10;US 20;morerefresh'));
+    view.click('refresh');
+    await until(() => expect(fixture.sent.map(({ country, variables }) => [country, variables.after])).toEqual([
+      ['CA', null], ['CA', 'p1'], ['US', null], ['US', 'p1'], ['US', null], ['US', 'p1'],
+    ]));
+    expect(view.text()).toBe('US 10;US 20;morerefresh');
+  } finally {
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('restarts a subscription in the new country and leaves an explicit subscription in its own country', async () => {
+  const fixture = server();
+  const streams = subscriptions();
+  const api = apiOf('react', fixture, false, false, [
+    subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never }),
+  ]);
+  const view = await screen('react', api.client);
+  const { Watch } = apps.get('react')!;
+  try {
+    view.show(view.h(Watch), view.h(Watch, { country: 'US' }));
+    await until(() => expect(view.text()).toBe('CA 10;US 10;'));
+    api.setDirectives({});
+    await until(() => expect(view.text()).toBe('default 10;US 10;'));
+    expect(streams.sent.map(({ country }) => country)).toEqual(['CA', 'US', undefined]);
+  } finally {
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('retries a Later part in its explicit country after the client changes country', async () => {
+  const fixture = server({ failReviews: (request) => request === 0 });
+  const api = apiOf('react', fixture);
+  const view = await screen('react', api.client);
+  try {
+    view.show(view.h(apps.get('react')!.DeferredMarket));
+    await until(() => expect(view.text()).toBe('US 10;retry'));
+    api.setDirectives({});
+    view.click('retry');
+    await until(() => expect(view.text()).toBe('US 10;great in US'));
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['US', 'US']);
+  } finally {
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('mounts in the client’s country after preloading in another country', async () => {
+  const fixture = server();
+  const api = apiOf('react', fixture);
+  const { Price, product } = apps.get('react')!;
+  await api.preload(product, 'p1', { directives: US });
+  const view = await screen('react', api.client);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    view.show(view.h(Price));
+    await until(() => expect(view.text()).toBe('CA 10;'));
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['US', 'CA']);
+  } finally {
+    warn.mockRestore();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('updates a live signal when the client changes countries', async () => {
+  const { exports: live } = await build('directive-qa-live', 'preact', SDL, LIVE_FILES, 'live.ts', { ...CONFIG, signals: true });
+  const { effect } = await import('@preact/signals-core');
+  const held = gate();
+  const fixture = server({ hold: (request) => request === 1 ? held.promise : undefined });
+  const api = live.connect({ url: 'http://localhost/graphql', fetch: fixture.fetch, preferGetMethod: false, directives: CANADA });
+  const query = api.live(live.product, live.selected);
+  const shown: string[] = [];
+  const stop = effect(() => {
+    if (query.data.value) shown.push(query.data.value.price);
+  });
+  try {
+    await until(() => expect(shown.at(-1)).toBe('CA 10'));
+    api.setDirectives(US);
+    await until(() => expect(fixture.sent).toHaveLength(2));
+    api.setDirectives({});
+    await until(() => expect(shown.at(-1)).toBe('default 10'));
+    held.release();
+    await api.fetch(live.product, 'p1', { requestPolicy: 'cache-first' });
+    expect(shown).not.toContain('US 10');
+    expect(shown.at(-1)).toBe('default 10');
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US', undefined]);
+  } finally {
+    held.release();
+    stop();
+    query.dispose();
+  }
+}, compileLimit(5));

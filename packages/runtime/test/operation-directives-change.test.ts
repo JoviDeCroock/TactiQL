@@ -64,6 +64,14 @@ export async function renameHoping(api: Api, id: string, title: string, price: s
   const renamed = await api.mutation.rename({ id, title }, { optimistic: { id, title, price } });
   return renamed && \`\${renamed.title} \${renamed.price}\`;
 }
+
+export async function renameHopingInUS(api: Api, id: string, title: string, price: string) {
+  const renamed = await api.mutation.rename({ id, title }, {
+    directives: { inContext: { country: 'US' } },
+    optimistic: { id, title, price },
+  });
+  return renamed && \`\${renamed.title} \${renamed.price}\`;
+}
 `,
   'Prices.tsx': `import { startPages, startQuery, startSubscription } from './graphql';
 import { product, products } from './change';
@@ -110,6 +118,7 @@ type Change = {
   rename(api: Api, id: string, title: string): Promise<string>;
   renameInUS(api: Api, id: string, title: string): Promise<string>;
   renameHoping(api: Api, id: string, title: string, price: string): Promise<string>;
+  renameHopingInUS(api: Api, id: string, title: string, price: string): Promise<string>;
 };
 type Prices = Record<'Price' | 'PriceInUS' | 'Inline' | 'Feed' | 'Watch', unknown>;
 
@@ -208,6 +217,27 @@ describe('isolation: an update in one set of values is written only into results
       view.unmount();
     }
   });
+
+  it('an explicit US mutation overlays only the US reader and refetches only the Canadian reader', async () => {
+    const held = gate();
+    const { fetch, sent } = server({ hold: (_request, operation) => operation.includes('rename') ? held.promise : undefined });
+    const api = canadaApi(fetch);
+    const view = await mount(api.client, prices.Price, prices.PriceInUS);
+    try {
+      await until(() => expect(view.text()).toBe('Kettle CA 10;Kettle US 10;'));
+      sent.length = 0;
+      const renamed = change.renameHopingInUS(api, 'p1', 'Soon', 'US soon');
+      await until(() => expect(view.text()).toBe('Kettle CA 10;Soon US soon;'));
+      expect(sent.map((each) => each.country)).toEqual(['US']);
+      held.release();
+      expect(await renamed).toBe('Soon US 10');
+      await until(() => expect(view.text()).toBe('Soon CA 10;Soon US 10;'));
+      expect(sent.map((each) => each.country)).toEqual(['US', 'CA']);
+    } finally {
+      held.release();
+      view.unmount();
+    }
+  }, compileLimit(1));
 
   it('a subscription\'s event, in the api\'s values: written into the Canadian result, not the US one', async () => {
     const { fetch } = server();

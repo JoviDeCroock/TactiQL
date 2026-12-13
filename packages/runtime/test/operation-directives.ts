@@ -19,7 +19,7 @@ type Query {
   product(id: ID!): Product
   products(first: Int!, after: String): ProductConnection!
 }
-type Product implements Node { id: ID! title: String! price: String! reviews(first: Int!): [Review!]! }
+type Product implements Node { id: ID! title: String! price: String! reviews(first: Int!, offset: Int): [Review!]! }
 type Review { id: ID! body: String! }
 type ProductConnection { edges: [ProductEdge!]! pageInfo: PageInfo! }
 type ProductEdge { cursor: String! node: Product! }
@@ -145,8 +145,11 @@ function countryOf(operation: OperationDefinitionNode | null | undefined, variab
 /** A product as the server answers it in a country; its reviews fail when `fails()` says so. */
 function productIn(country: string | undefined, id: string, fails: () => boolean = () => false, names: Record<string, string> = titles, priced = price) {
   if (!names[id]) return null;
-  const reviews = () => {
+  const reviews = ({ offset }: { offset?: number }) => {
     if (fails()) throw new Error(`the reviews of ${id} failed`);
+    if (offset !== undefined) {
+      return offset < 2 ? [{ id: `r-${id}-${offset}`, body: `review ${offset + 1} in ${country ?? 'default'}` }] : [];
+    }
     return [{ id: `r-${id}`, body: `great in ${country ?? 'default'}` }];
   };
   return { __typename: 'Product', id, title: names[id], price: priced(country, id), reviews };
