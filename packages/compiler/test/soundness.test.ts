@@ -2339,6 +2339,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(documents('genericRoles.ts')[`genericRoles_${name}`]!, 'todos')).toEqual(fields);
   });
 
+  it.each([
+    ['ExplicitUndefinedQuery', ['text']], ['MaybeUndefinedQuery', ['done', 'text']], ['OtherParameterQuery', ['text']], ['DelegatedQuery', ['text']],
+    ['OverloadQuery', ['done']], ['OverloadQuery2', ['done', 'text']],
+  ])("selects what a generic helper reads by a key its default gives: passed undefined, maybe undefined, another parameter, left out by a helper that calls it, an optional key an overload leaves out: %s", (name, fields) => {
+    expect(rootFields(documents('genericDefaults.ts')[`genericDefaults_${name}`]!, 'todos')).toEqual(fields);
+  });
+
   it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
     const deep = compile('genericDepth.ts');
     const shallow = compile('genericDepthShallow.ts');

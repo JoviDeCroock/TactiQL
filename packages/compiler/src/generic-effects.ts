@@ -69,6 +69,11 @@ export interface Effects {
   readonly recursive?: GenericFn;
   /** How many generic functions deep the calls it makes with the data go (0: it hands the data to none). */
   readonly height?: number;
+  /**
+   * The key each parameter takes when a call leaves it out or passes `undefined`: its default, a literal or another
+   * parameter (`key: K = first`); no field (`names: []`) for an optional parameter with none, which no read can reach.
+   */
+  readonly defaults?: readonly (EffectKey | undefined)[];
 }
 
 /** A call the analyzer recognized as a built-in's, by declarations in the standard library. */
@@ -410,6 +415,18 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       if (called !== undefined) return { returned: called };
     }
     return undefined;
+  };
+  /**
+   * The key a call of another generic function gives its parameter `index`: what the call passes there, or, left out or
+   * passed `undefined`, that function's default for it (`pick(xs)` of `key: K = 'text'`).
+   */
+  const keyAt = (call: Ast.CallExpression, index: number, callee: Effects, depth = 0): EffectKey | undefined => {
+    const given = call.arguments[index];
+    const passed = given && skipOuter(given);
+    if (passed && !(passed.kind === k.Identifier && (passed as Ast.Identifier).text === 'undefined')) return keyOf(given!);
+    const fallback = callee.defaults?.[index];
+    if (!fallback || !('parameter' in fallback)) return fallback;
+    return depth < 4 ? keyAt(call, fallback.parameter, callee, depth + 1) : undefined;
   };
   /** Whether `node` is what an assignment or `++` writes. */
   const written = (node: Ast.Node): boolean => {
@@ -810,8 +827,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
           continue;
         }
         if ('returned' in step) return fail(call, 'it hands the item on with a key a function returns', 'key');
-        const given = call.arguments[step.parameter];
-        const bound = given && keyOf(given);
+        const bound = keyAt(call as Ast.CallExpression, step.parameter, effects);
         if (!bound) return fail(call, 'it hands the item on with a key the compiler cannot tell', 'key');
         path.push(bound);
       }
@@ -901,5 +917,6 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     fail(value, 'it puts a value the compiler does not follow beside the data', 'beside');
   }
   const only = transferRoles.size === 1 ? [...transferRoles][0] : undefined;
-  return { reads, transfers, sources, unresolved, returns: only === 'item' || only === 'list' ? only : 'box' };
+  const defaults = fn.parameters.map((each) => each.initializer ? keyOf(each.initializer) : each.questionToken ? { names: [] } : undefined);
+  return { reads, transfers, sources, unresolved, returns: only === 'item' || only === 'list' ? only : 'box', defaults };
 }

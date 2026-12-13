@@ -29651,14 +29651,38 @@ export class ModuleAnalysis {
   }
 
   /** The names a step of a generic function's read can be at this call: its literals, or what the call passes for that parameter. */
-  private boundKey(step: EffectKey, call: Ast.CallExpression, fn: FnNode): readonly string[] | undefined {
+  private boundKey(step: EffectKey, call: Ast.CallExpression, fn: FnNode, depth = 0): readonly string[] | undefined {
     if ('names' in step) return step.names;
     if ('returned' in step) return this.returnedKeyNames(call.arguments[step.returned]);
+    // The parameter's default, written in the function, where the call gives it nothing: a literal, another parameter
+    // (`key: K = first`, what the call passes there), or, optional with none, no field (no read reaches it).
+    const parameter = fn.parameters[step.parameter];
+    const fallback = (): readonly string[] | undefined => {
+      const initializer = parameter?.initializer;
+      if (!initializer) return parameter?.questionToken ? [] : undefined;
+      const other = this.unwrittenParameter(fn, initializer);
+      if (other !== undefined) return other !== step.parameter && depth < 4 ? this.boundKey({ parameter: other }, call, fn, depth + 1) : undefined;
+      return this.computedNames(initializer);
+    };
     const given = call.arguments[step.parameter];
-    if (given) return this.computedNames(given);
-    // Not passed: the parameter's default, written in the function.
-    const initializer = fn.parameters[step.parameter]?.initializer;
-    return initializer ? this.computedNames(initializer) : undefined;
+    if (!given) return fallback();
+    const names = this.computedNames(given);
+    if (names) return names;
+    // A value that may be `undefined` (`undefined`, `flag ? 'done' : undefined`): its names, and the default for undefined.
+    const { TypeFlags } = this.host.backend.sync;
+    const type = this.typeAt(this.skipOuter(given));
+    const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    const absent = TypeFlags.Undefined | TypeFlags.Void;
+    if (!members.some((member) => member.flags & absent)) return undefined;
+    const known: string[] = [];
+    for (const member of members) {
+      if (member.flags & absent) continue;
+      if (member.flags & TypeFlags.StringLiteral) known.push((member as Sync.StringLiteralType).value);
+      else if (member.flags & TypeFlags.NumberLiteral) known.push(String((member as Sync.NumberLiteralType).value));
+      else return undefined;
+    }
+    const otherwise = fallback();
+    return otherwise ? [...known, ...otherwise] : undefined;
   }
 
   /**
