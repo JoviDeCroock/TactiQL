@@ -2346,6 +2346,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(documents('genericDefaults.ts')[`genericDefaults_${name}`]!, 'todos')).toEqual(fields);
   });
 
+  it("selects the row a generic helper's callback takes by its index in a rest parameter, and says a key given as every field of the row as TACTIQL1013 with the union", () => {
+    const all = documents('genericKeys.ts');
+    expect(rootFields(all.genericKeys_RestArgumentsQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericKeys_RestPatternQuery!, 'todos')).toEqual(['text']);
+    const diagnostics = failures(compile('genericKeysErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9 TACTIQL1013 type-key']);
+    expect(diagnostics[0]!.message).toMatch(/the key it is given can be any of "__typename", "author", .*"text".*, and "author" is not a field it can read by key/);
+  });
+
   it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
     const deep = compile('genericDepth.ts');
     const shallow = compile('genericDepthShallow.ts');

@@ -29497,8 +29497,11 @@ export class ModuleAnalysis {
     const paths: string[][] = [];
     // Reads whose every step is a name written in the body (`x.author`): the analysis before this one follows them.
     const named = new Set<string[]>();
+    // (Per path, the names a step's key could be where the call gives it a union of several, `key: keyof Todo`.)
+    const unions = new Map<string[], (readonly string[] | undefined)[]>();
     for (const read of effects.reads) {
       let each: string[][] = [[]];
+      const wide: (readonly string[] | undefined)[] = [];
       for (const step of read.path) {
         const names = this.boundKey(step, call, fn);
         if (!names) {
@@ -29508,9 +29511,11 @@ export class ModuleAnalysis {
           return true;
         }
         each = each.flatMap((path) => names.map((name) => [...path, name]));
+        wide.push(!('names' in step) && names.length > 1 ? names : undefined);
         if (each.length > 64) return false;
       }
       paths.push(...each);
+      if (wide.some(Boolean)) for (const path of each) unions.set(path, wide);
       if (read.path.every((step) => 'names' in step)) for (const path of each) named.add(path);
     }
     // Each read by a key the call gives ends at a field that takes no arguments and holds no object: what the body does
@@ -29531,6 +29536,15 @@ export class ModuleAnalysis {
             leave = true;
             ok = false;
             break;
+          }
+          // (A key the call gives as a union, of which this name is one: the key the compiler cannot tell, said with the union.)
+          const union = unions.get(path)?.[at];
+          if (union) {
+            this.report('error', codes.computedKey, input.expression,
+              `Cannot tell which field "${callee}" reads on "${this.text(input.expression)}": the key it is given can be any of ${union.map((each) => `"${each}"`).join(', ')}, ` +
+                `and "${name}" is not a field it can read by key (it holds an object or takes arguments). Pass a literal field name or a union of the scalar fields it reads.`,
+              { recipe: 'type-key' });
+            return true;
           }
           this.report('error', codes.slotNotTraceable, input.expression,
             `"${callee}" reads "${path.slice(0, at + 1).join('.')}" by key. Pass a scalar field that takes no arguments, or read the field and the data it needs before passing it.`,

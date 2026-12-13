@@ -379,6 +379,38 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if ((builtin?.name !== 'reduce' && builtin?.name !== 'reduceRight') || !start || !fresh(skipOuter(start))) return undefined;
     return { callback, call: call as Ast.CallExpression };
   };
+  /**
+   * The arguments of an item callback gathered by a rest parameter from position `from` (`(...params) => params[0]`): by
+   * a literal index, an item below `count`, the index the method gives after them (no object), the list after that.
+   */
+  const restArguments = (parameter: Ast.ParameterDeclaration, from: number, count: number): void => {
+    const apart = 'it takes apart the arguments of the callback';
+    // `(...[x]) => x.text`: each element at its position.
+    if (parameter.name.kind === k.ArrayBindingPattern) {
+      for (const [index, element] of (parameter.name as Ast.ArrayBindingPattern).elements.entries()) {
+        if (element.kind !== k.BindingElement) continue;
+        const binding = element as Ast.BindingElement;
+        if (binding.dotDotDotToken || binding.initializer || !binding.name) return fail(binding, apart, 'unfollowed');
+        if (from + index < count) bind(binding.name, 'item', binding);
+        else if (from + index > count) return fail(binding, 'the callback is given the list');
+      }
+      return;
+    }
+    if (parameter.name.kind !== k.Identifier) return fail(parameter, apart, 'unfollowed');
+    for (const use of relations.uses(parameter.name as Ast.Identifier)) {
+      const parent = use.parent;
+      if (parent?.kind === k.PropertyAccessExpression && (parent as Ast.PropertyAccessExpression).expression === use && (parent as Ast.PropertyAccessExpression).name.text === 'length') continue;
+      const names = parent?.kind === k.ElementAccessExpression && (parent as Ast.ElementAccessExpression).expression === use && !written(parent)
+        ? relations.literalNames((parent as Ast.ElementAccessExpression).argumentExpression) : undefined;
+      if (names?.length !== 1 || !/^\d+$/.test(names[0]!)) {
+        fail(use, apart, 'unfollowed');
+        continue;
+      }
+      const at = from + Number(names[0]);
+      if (at < count) push(parent!, 'item');
+      else if (at > count) fail(parent!, 'the callback is given the list');
+    }
+  };
   /** A `const` of this function, by a name of it. */
   const declarationIn = (name: Ast.Identifier): Ast.VariableDeclaration | undefined => {
     for (const use of [name, ...relations.uses(name)]) {
@@ -752,6 +784,10 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
           callbacks.set(one, { call, method: name });
           const count = name === 'sort' || name === 'toSorted' ? 2 : 1;
           for (const [index, parameter] of one.parameters.entries()) {
+            if (parameter.dotDotDotToken) {
+              restArguments(parameter, index, count);
+              break;
+            }
             if (index < count) bind(parameter.name, 'item', parameter);
             // (The list itself, as the third parameter, is not followed.)
             else if (index === 2) return fail(parameter, 'the callback is given the list');
