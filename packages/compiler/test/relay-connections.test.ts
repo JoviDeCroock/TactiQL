@@ -45,13 +45,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     const { operations } = transform('LabelsByNodes');
     const queries = operations.filter((operation) => operation.kind === 'query');
     const remove = operations.find((operation) => operation.name === 'LabelsByNodes_removeLabelsFromLabelableMutation') as LinkedOperation;
-    expect(remove.removesFromLists).toEqual([{ list: 'Issue.labels', type: 'Label' }]);
+    // The list is read from LabelsByNodesQuery's data where the call names it (`issue` of its startQuery()).
+    expect(remove.removesFromLists).toEqual([{ list: 'Issue.labels', type: 'Label', heldBy: 'LabelsByNodesQuery' }]);
     expect(remove.counted).toBeUndefined();
     // The result names the issue only through `labelable`, a nullable Labelable: the cache's rule asks
-    // when it does. The remove asks the query that holds the issue whatever the result (the run time
-    // asks it once, `Label removed`, also when the server answers labelable: null).
+    // when it does. The remove asks the query the list was read from whatever the result: it shows the
+    // list when the call runs (the run time asks it once, `Label removed`, also when the server answers
+    // labelable: null).
     expect(mutationAsks(remove, queries).find((ask) => ask.query === 'LabelsByNodesQuery')).toEqual({
       query: 'LabelsByNodesQuery',
+      asked: 'yes',
+      why: ['Label removed from Issue.labels'],
+    });
+    // Another query that can hold the list may be asked: where it holds the issue.
+    const other = { ...queries.find((query) => query.name === 'LabelsByNodesQuery')!, name: 'OtherLabelsQuery' };
+    expect(mutationAsks(remove, [other]).find((ask) => ask.query === 'OtherLabelsQuery')).toEqual({
+      query: 'OtherLabelsQuery',
       asked: 'may',
       why: ['link to Issue from Repository (when the result names an Issue)', 'Label removed from Issue.labels (when it holds the Issue the call removes from)'],
     });
@@ -82,10 +91,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('connections on %s', (backend
     expect(mutationAsks(insert, operations.filter((operation) => operation.kind === 'query'))).toEqual([{
       query: 'LabelsCountedQuery', asked: 'may', why: ['inserts into Issue.labels (when it holds the Issue the call inserts into)'],
     }]);
-    // With refetch: false only the list the remove takes from is asked: where the query holds the issue.
+    // With refetch: false only the list the remove takes from is asked: the query it is read from shows it.
     const queries = operations.filter((operation) => operation.kind === 'query');
     expect(mutationAsks(remove, queries)).toEqual([{
-      query: 'LabelsCountedQuery', asked: 'may', why: [`Label removed from Issue.labels: ${why.replace('inserted', 'removed')} (when it holds the Issue the call removes from)`],
+      query: 'LabelsCountedQuery', asked: 'yes', why: [`Label removed from Issue.labels: ${why.replace('inserted', 'removed')}`],
     }]);
     expect(refetchLines('removeLabelsFromLabelable', remove, [], [])).toEqual([
       '# after removeLabelsFromLabelable: refetch: false, so no query is asked again but where the list the call removes from is asked:',

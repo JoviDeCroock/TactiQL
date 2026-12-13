@@ -2147,6 +2147,7 @@ function readList(
   if (!added) return undefined;
   const check: NonNullable<ReadList['check']> = {
     where, into: host.text(into), field: name, type: element, parents: root ? [host.schema.queryType!] : parents, at: { start: into.getStart(into.getSourceFile()), end: into.end }, values: [], ...added,
+    held: host.dataSources(receiver),
   };
   // The arguments as the read prints them, so the response key is the one the queries use.
   const args: Argument[] = [];

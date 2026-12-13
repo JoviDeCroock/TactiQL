@@ -4159,6 +4159,13 @@ export class Compiler implements AnalysisHost {
     const insertedPlaces = operation.operation === 'mutation' && operation.inserts?.length && !result.problems.length
       ? insertedAt(this.schema, result.document, [...new Set(operation.inserts.map((check) => check.type))], (type) => this.identityOf(type))
       : undefined;
+    // The one query whose data a list removed from is read from where the call names it (none for a
+    // fragment's props, a nested feed's later pages, or data of two queries): `tactiql print` says it is asked.
+    const heldBy = (check: InsertCheck) => {
+      const sources = check.held?.() ?? [];
+      const names = new Set(sources.map((source) => source.root.kind === 'operation' && source.root.operation === 'query' && !source.root.derived ? source.root.name : ''));
+      return names.size === 1 && !names.has('') ? [...names][0] : undefined;
+    };
     const linked: LinkedOperation = {
       name: operation.name,
       kind: operation.operation,
@@ -4208,7 +4215,7 @@ export class Compiler implements AnalysisHost {
       // Each feed it removes from, followed to its startPages(): `tactiql print` asks those alone.
       ...(removedFrom?.length && removedFrom.every((each) => each.names) ? { removesFromFeeds: [...new Set(removedFrom.flatMap((each) => each.names!))].sort() } : {}),
       // Each list read from query data it removes from (`remove: { from: issue.labels({ first: 10 }) }`): `tactiql print` asks the queries that hold it.
-      ...(operation.removeLists?.length ? { removesFromLists: removeTargets(operation.removeLists, this.schema.queryType ?? 'Query', counted) } : {}),
+      ...(operation.removeLists?.length ? { removesFromLists: removeTargets(operation.removeLists, this.schema.queryType ?? 'Query', counted, heldBy) } : {}),
       // A subscription: what its event cannot bring of what queries read (`tactiql print` says it, with the way out).
       ...(result.unbrought?.length ? { unbrought: result.unbrought } : {}),
       // The lists asked again whatever refetch says: a page reads their count or cursors (TACTIQL1363).
