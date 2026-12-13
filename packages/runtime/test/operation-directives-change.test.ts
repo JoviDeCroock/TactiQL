@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, Client, fetchExchange, subscriptionExchange } from '@urql/core';
 import { Window } from 'happy-dom';
-import { createElement as h } from 'react';
+import { createElement as h, useLayoutEffect } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { requestLog } from '../src/testing.ts';
@@ -248,29 +248,56 @@ describe('api.setDirectives(): what is on screen asks again with the new values'
     const { sent, fetch } = server();
     const api = canadaApi(fetch);
     const log = requestLog(api.client);
-    const view = await mount(api.client, prices.Price, prices.PriceInUS, prices.Inline, prices.Feed);
+    const view = await mount(api.client, prices.Price, prices.Inline, prices.Feed);
     try {
-      await until(() => expect(view.text()).toBe('Kettle CA 10;Kettle US 10;US 20;CA 10;more'));
+      await until(() => expect(view.text()).toBe('Kettle CA 10;US 20;CA 10;more'));
+      // The mount's effects (each call site's subscription, read from the cache) run after the commit shown.
+      await new Promise((resolve) => setTimeout(resolve, 50));
       sent.length = 0;
       log.clear();
       api.setDirectives({ inContext: { country: 'US' } });
-      await until(() => expect(view.text()).toBe('Kettle US 10;Kettle US 10;US 20;US 10;more'));
-      // The feed's first page. The query's US result is the one the call with its own values
-      // asked for already (read from the cache); the calls with their own values ask nothing.
-      expect(sent.map((each) => [each.operation, each.variables])).toEqual([
+      await until(() => expect(view.text()).toBe('Kettle US 10;US 20;US 10;more'));
+      // The effects of that commit too (the new feed's subscription of page one).
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The query and the feed's first page, in the US; the call with its own values asks nothing.
+      expect(sent.map((each) => [each.operation, each.variables]).sort()).toEqual([
+        ['change_productQuery', { id: 'p1', inContext_country: 'US' }],
         ['change_productsPagesQuery', { after: null, inContext_country: 'US' }],
       ]);
-      // The request log says why: the values of the operation directives changed.
-      expect(log.lines.length).toBeGreaterThan(0);
-      for (const line of log.lines) expect(line).toMatch(/\(directives\)/);
+      // The request log says why each was sent: the values of the operation directives changed.
+      expect(log.lines.filter((line) => !line.endsWith('[cache]')).sort()).toEqual([
+        'page change_productsPagesQuery (directives)',
+        'query change_productQuery (directives)',
+      ]);
+      // Its reads of the cache too: the new feed's page one is subscribed to for the same reason, not as a mount.
+      expect(log.lines.filter((line) => !line.includes('(directives)'))).toEqual([]);
       view.click('more');
-      await until(() => expect(view.text()).toBe('Kettle US 10;Kettle US 10;US 20;US 10;US 20;'));
+      await until(() => expect(view.text()).toBe('Kettle US 10;US 20;US 10;US 20;'));
       sent.length = 0;
       api.setDirectives({ inContext: { country: 'US' } });
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(sent).toEqual([]);
     } finally {
       log.stop();
+      view.unmount();
+    }
+  });
+
+  it('a change made in the commit that shows a query, before the query\'s effects run (a layout effect beside it): the query hears it', async () => {
+    const { sent, fetch } = server();
+    const api = canadaApi(fetch);
+    // In Price's boundary: committed with Price's result, it changes the values before Price's effects subscribe.
+    const SetsOnCommit = () => {
+      useLayoutEffect(() => {
+        api.setDirectives({ inContext: { country: 'US' } });
+      }, []);
+      return null;
+    };
+    const view = await mount(api.client, prices.Price, SetsOnCommit);
+    try {
+      await until(() => expect(view.text()).toBe('Kettle US 10;'));
+      expect(sent.map((each) => each.country)).toEqual(['CA', 'US']);
+    } finally {
       view.unmount();
     }
   });
