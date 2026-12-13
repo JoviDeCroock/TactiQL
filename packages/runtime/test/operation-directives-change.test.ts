@@ -14,6 +14,7 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cacheExchange, Client, fetchExchange, subscriptionExchange } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
 import { createElement as h, useLayoutEffect } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -217,6 +218,29 @@ describe('isolation: an update in one set of values is written only into results
       view.unmount();
     }
   });
+
+  it('under Graphcache, a US mutation (past the normalized cache) makes the Canadian result of its types older: mounted again, it asks once', async () => {
+    const { fetch, sent } = server();
+    const api = change.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA, exchanges: [graphcache(), fetchExchange] });
+    const first = await mount(api.client, prices.Price);
+    try {
+      await until(() => expect(first.text()).toBe('Kettle CA 10;'));
+    } finally {
+      first.unmount();
+    }
+    expect(await change.renameInUS(api, 'p1', 'Kettle 2')).toBe('Kettle 2 US 10');
+    const again = await mount(api.client, prices.Price);
+    try {
+      await until(() => expect(again.text()).toBe('Kettle 2 CA 10;'));
+      await new Promise((settle) => setTimeout(settle, 50));
+      expect({ text: again.text(), sent: sent.map(({ operation, country }) => `${operation} ${country}`) }).toEqual({
+        text: 'Kettle 2 CA 10;',
+        sent: ['change_productQuery CA', 'change_renameInUS_renameMutation US', 'change_productQuery CA'],
+      });
+    } finally {
+      again.unmount();
+    }
+  }, compileLimit(1));
 
   it('an explicit US mutation overlays only the US reader and refetches only the Canadian reader', async () => {
     const held = gate();

@@ -121,6 +121,9 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
               // A teardown reaches the normalized cache too: an operation it took in before it was seen ends there.
               return operation.kind === 'teardown';
             }),
+            // Once per operation, however often the cache subscribes to what it takes in (Graphcache does
+            // more than once): an operation that goes past is sent once, a mutation too.
+            share,
           ),
         ),
         results.source,
