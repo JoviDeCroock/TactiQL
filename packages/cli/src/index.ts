@@ -78,7 +78,7 @@ import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
-import { runner } from './runner.ts';
+import { runner, runtimeInstall } from './runner.ts';
 import { transform } from './transform.ts';
 import { checkWatch } from './watch.ts';
 
@@ -212,10 +212,12 @@ const COMMANDS: Record<string, Command> = {
     usage: 'tactiql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
     summary: 'Write the compiled modules, for build systems without a plugin (a plain tsc pipeline)',
     details:
-      'Compiles the given modules, or the whole project (its modules, declaration files and the generated schema\n' +
-      'module), into --out-dir at the same paths relative to the project root, with a source map next to each\n' +
-      'compiled module; then compile that directory with anything. Compiled TypeScript reads response keys its types\n' +
-      'do not name, so it starts with // @ts-nocheck: type-check the sources (npx --no -- tsc --noEmit), not the output.\n' +
+      'Compiles the given modules, or the whole project (its modules, its own declaration files and the generated\n' +
+      'schema module; not the declarations of a linked package), into --out-dir at the same paths relative to the root\n' +
+      '(a shared package\'s modules outside it: by their path from the directory above both), with a source map next\n' +
+      'to each compiled module; then compile that directory with anything. Compiled TypeScript reads response keys\n' +
+      'its types do not name, so it starts with // @ts-nocheck: type-check the sources (npx --no -- tsc --noEmit),\n' +
+      'not the output.\n' +
       '--stdout prints one compiled module. Nothing is written when there are errors (exit code 1).\n' +
       "Documents are stripped as persisted.stripDocuments says; 'production' when NODE_ENV is production.\n" +
       '--verify compiles the development check of hoisted arguments in. The manifest: "tactiql persist".\n' +
@@ -912,13 +914,18 @@ async function run(
         const problems = compiler.schema.problems;
         const invalid = problems.length ? `the server's schema has ${problems.length} problem${problems.length === 1 ? '' : 's'} graphql-js reports; ` +
           `TactiQL compiles against it as it is: ${problems.slice(0, 3).join(' ')}${problems.length > 3 ? ` (and ${problems.length - 3} more)` : ''}` : undefined;
+        // TACTIQL1353: the package the generated module is in does not list the runtime it imports.
+        const install = diagnostics.some((diagnostic) => diagnostic.code === 'TACTIQL1353' && diagnostic.recipe === 'install-runtime')
+          ? runtimeInstall(compiler.config.output) : undefined;
+        const missing = install && `@tactiql/runtime is not a dependency of ${context.display(join(install.directory, 'package.json'))}, the package of ` +
+          `${context.display(compiler.config.output)}, which imports it: run "${install.command}" there.`;
         const time = Math.round(performance.now() - context.started);
         if (context.json) {
           context.emit({
             ok,
             ...(fixed ? { fixed } : {}),
             topics,
-            ...(note || unkept || invalid || keyless || finite.length ? { notes: [invalid, note, unkept, keyless, ...finite].filter(Boolean) } : {}),
+            ...(missing || note || unkept || invalid || keyless || finite.length ? { notes: [missing, invalid, note, unkept, keyless, ...finite].filter(Boolean) } : {}),
             diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
             operations: result.operations.map((operation) => ({
               name: operation.name,
@@ -943,6 +950,7 @@ async function run(
           for (const operation of result.fed) {
             console.log(`Reads here are fetched by ${operation.kind} ${operation.name} in ${context.display(operation.file)}`);
           }
+          if (missing) context.log(`Note: ${missing}`);
           if (invalid) context.log(`Note: ${invalid}`);
           if (note) context.log(`Note: ${note}`);
           if (unkept) context.log(`Note: ${unkept}`);

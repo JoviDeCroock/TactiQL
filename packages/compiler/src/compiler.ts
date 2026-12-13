@@ -633,6 +633,9 @@ export class Compiler implements AnalysisHost {
   checker!: Sync.Checker;
   facts!: TypeFacts;
   generatedPath!: string;
+  get generatedFile(): string {
+    return this.config.output;
+  }
 
   private readonly api: Sync.API;
   private snapshot: Sync.Snapshot;
@@ -797,7 +800,7 @@ export class Compiler implements AnalysisHost {
       // Imports, and re-exports (`export { QueryBoundary } from ...`).
       if (statement.kind !== k.ImportDeclaration && !(statement.kind === k.ExportDeclaration && (statement as Ast.ExportDeclaration).moduleSpecifier)) continue;
       const declaration = statement as Ast.ImportDeclaration | Ast.ExportDeclaration;
-      // One that is not installed (yet) is the type checker's TS2307, which says so plainly.
+      // One that is not installed (yet) is TACTIQL1353, in each module that imports an entry.
       const module = this.checker.getSymbolAtLocation(declaration.moduleSpecifier!);
       if (!module) continue;
       const exported = new Set(this.checker.getExportsOfModule(module).map((symbol) => symbol.name));
@@ -2346,6 +2349,7 @@ export class Compiler implements AnalysisHost {
       get schema() { return compiler.schema; },
       get facts() { return compiler.facts; },
       get generatedPath() { return compiler.generatedPath; },
+      get generatedFile() { return compiler.generatedFile; },
       get signals() { return compiler.signals; },
       batch: (requests) => compiler.batch(requests),
       locate: (at, start, end, message) => compiler.locate(at, start, end, message),

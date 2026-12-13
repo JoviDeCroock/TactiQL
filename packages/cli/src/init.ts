@@ -15,7 +15,7 @@ import {
 } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
 import { writeAgentsFile } from './guide.ts';
-import { runner } from './runner.ts';
+import { installer, runner } from './runner.ts';
 import type { Context } from './index.ts';
 
 const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
@@ -656,6 +656,8 @@ export async function initProject(context: Context, options: InitOptions): Promi
   // The project's own tactiql, in a form that never downloads the unrelated npm package named tactiql.
   const run = runner(cwd);
   const next = [
+    // The generated module imports its types from the runtime: until it is installed, "check" says TACTIQL1353 where a query starts.
+    ...(deps['@tactiql/runtime'] ? [] : [`Install the runtime the generated module imports: "${installer(cwd, '@tactiql/runtime')}" (the version of tactiql).`]),
     ...(scalars ? [scalars] : []),
     ...(component
       ? [`Write a component, ${componentFile}, and render it under your urql Provider, inside <QueryRoot>:\n\n${component.code.replace(/^/gm, '      ').replace(/^\s+$/gm, '')}`]

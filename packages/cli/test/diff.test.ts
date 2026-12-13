@@ -76,7 +76,7 @@ function project(name: string, config: object = { schema: 'schema.graphql' }): s
   mkdirSync(join(root, 'src'), { recursive: true });
   copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
   copyFileSync(join(fixture, 'tsconfig.json'), join(root, 'tsconfig.json'));
-  for (const file of ['jsx.d.ts', 'modules.d.ts']) copyFileSync(join(fixture, 'src', file), join(root, 'src', file));
+  for (const file of ['jsx.d.ts', 'modules.d.ts', 'runtime.d.ts']) copyFileSync(join(fixture, 'src', file), join(root, 'src', file));
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, file), text);
   // The schema module first, then the config the test is about.
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', snapshot: false }));

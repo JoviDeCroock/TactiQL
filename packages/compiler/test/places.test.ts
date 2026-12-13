@@ -6,12 +6,13 @@
  * (TACTIQL1096) would otherwise see them. Data passed as a mutation's argument is data: serialized whole there, it is
  * TACTIQL1351, as the object holds only what the query selected (no `text`, and a `__typename` the input does not take).
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/backend.ts';
 import { Compiler, resolveConfig, type Diagnostic } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const SDL = `
 type Query {
@@ -74,6 +75,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('options that name a place, o
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-places-')));
     mkdirSync(join(root, 'src'));
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     writeFileSync(join(root, 'schema.graphql'), SDL);
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
       compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true, types: [] },

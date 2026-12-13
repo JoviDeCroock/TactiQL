@@ -3172,6 +3172,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('libraryQuiet.ts').diagnostics).toEqual([]);
   });
 
+  it('says that an entry imported from a module that does not resolve compiles nothing (TACTIQL1353)', () => {
+    // Was nothing: the call is not the generated startQuery(), so the module had no query and no diagnostic.
+    expect(errors('unresolvedGenerated.ts')).toEqual(['3:28 TACTIQL1353']);
+    expect(compile('unresolvedGenerated.ts').diagnostics[0]!.message).toContain('Import it from the generated schema module, "../graphql" from here');
+  });
+
   it('selects what lodash names of schema data on its published types, by the shape of its declarations, and a record of it is not data (Vendure trial, Dec 12)', () => {
     // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
     // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,

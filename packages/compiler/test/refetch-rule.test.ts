@@ -503,6 +503,8 @@ describe('what is asked again after a mutation with Graphcache', () => {
       '#   TodosQuery: asked again when it holds no Todo: list of Todo; when it holds the todo: reads Todo.done, reads Todo.text',
       '# an interface or union in the result carries what other queries read only of the types the code narrows it to:',
       "#   DetailQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
+      // The feed's pages hold todos too (Feed.tsx reads each page's nodes), seen where the runtime's types resolve.
+      "#   Feed_feedPagesQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
       "#   TodosQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
       "#   calls_CallsQuery: updated from the result where the code narrows what unnarrowed returns to Todo (`if (x.__typename === 'Todo')`)",
     ]);

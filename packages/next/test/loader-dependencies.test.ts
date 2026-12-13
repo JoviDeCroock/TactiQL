@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-loader-dependencies-')));
@@ -39,6 +40,7 @@ describe('next dev: dependencies', { timeout: compileLimit(1) }, () => {
   it('a reader a new module can change depends on every module; one no module can, on what it reads', async () => {
     const root = join(scratch, 'dev');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+    linkRuntime(root);
     const options: LoaderOptions = { root, config: { schema: 'schema.graphql' } };
     const src = (file: string) => join(root, 'src', file);
 

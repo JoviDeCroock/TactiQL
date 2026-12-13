@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +6,7 @@ import { Kind, parse, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, codes, formatDiagnostic, registry, resolveConfig, undocumentedCodes } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const file = (name: string) => join(root, 'src', name);
@@ -268,6 +269,7 @@ describe('an invalid document', () => {
       writeFileSync(join(project, 'schema.graphql'), schema);
       writeFileSync(join(project, 'tsconfig.json'), readFileSync(join(root, 'tsconfig.json')));
       mkdirSync(join(project, 'src'));
+      copyFileSync(runtimeStub, join(project, 'src', 'runtime.d.ts'));
       const source = "import { startQuery } from './graphql';\n\nexport function Sizes() {\n  return startQuery().attachments.map((attachment) => attachment.size);\n}\n";
       writeFileSync(join(project, 'src', 'sizes.ts'), source);
       const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }));

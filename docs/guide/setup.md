@@ -352,6 +352,13 @@ app's query. `tactiql check` and `tactiql print`, run in the app's directory, in
 modules, and so does `tactiql transform`, which writes them by their path from the directory
 above the app and the libraries (`build/apps/web/src/App.tsx`, `build/libs/ui/src/TodoCard.tsx`).
 
+The generated module imports its types from `@tactiql/runtime`, and they resolve from the
+package the module is in, not from the app. With pnpm's strict layout a package sees only its
+own dependencies, so `libs/graphql` lists `@tactiql/runtime` too, at the version of tactiql
+(`pnpm --filter @acme/graphql add @tactiql/runtime`). Without it the compiler cannot type what
+`startQuery()` returns and says TACTIQL1353 at each import of an entry, and `tactiql check` prints
+the command to run in that package.
+
 Every app's config writes the same module: keep `schema`, `scalars`, `runtime` and `signals`
 the same in each, or give each app a generated module of its own.
 

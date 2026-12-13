@@ -12,6 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession } from '@tactiql/compiler';
 import tactiqlLoader, { type LoaderOptions } from '../src/loader.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-next-snapshot-')));
@@ -22,6 +23,7 @@ const config = { schema: 'schema.graphql', snapshot: true };
 function project(name: string): string {
   const root = join(scratch, name);
   cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+  linkRuntime(root);
   return root;
 }
 

@@ -6,6 +6,7 @@ import { BuildSession, type BuildOptions } from '@tactiql/compiler';
 import { build, type InlineConfig } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import tactiql, { type TactiqlPluginOptions } from '../src/index.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-vite-')));
@@ -15,6 +16,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 function project(name: string): string {
   const root = join(scratch, name);
   cpSync(join(here, '..', '..', 'unplugin', 'test', 'fixture'), root, { recursive: true });
+  linkRuntime(root);
   return root;
 }
 

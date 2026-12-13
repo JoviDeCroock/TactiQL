@@ -5,7 +5,8 @@
  * that drifts makes the compiler's tests pass on code the real types reject (an `into` that may
  * be `null`), or fail on code they accept. Each stub's option types and the runtime's are
  * checked assignable both ways by one `tsc`, the stub's module renamed so both are in one
- * program.
+ * program. A stub's `@tactiql/runtime/signals` declares only what the runtime exports, typed as
+ * the runtime types it.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,9 @@ const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 't
 const runtime = join(here, '..', '..', 'runtime', 'src', 'react.ts');
 const fixtures = join(here, 'fixtures');
 const scratch = join(here, `.stub-types-${process.pid}`);
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+afterAll(() => {
+  for (const dir of [scratch, `${scratch}-signals`]) rmSync(dir, { recursive: true, force: true });
+});
 
 /** The options compared: the interface, and its property. */
 const OPTIONS = [
@@ -74,4 +77,58 @@ it('declares insert and remove of mutations and subscriptions as the runtime doe
   expect(problems).toEqual([]);
   // Every stub that declares the runtime's options was compared.
   expect(what.size).toBeGreaterThan(20);
+}, compileLimit(20));
+
+it("declares the signals runtime's types as the runtime does, in every fixture that declares it", () => {
+  const dir = `${scratch}-signals`;
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const signals = join(here, '..', '..', 'runtime', 'src', 'signals.ts');
+  const lines = [`import type * as Real from ${JSON.stringify(relative(dir, signals))};`];
+  const what = new Map<number, string>();
+  const stubs = readdirSync(fixtures).filter((name) => existsSync(join(fixtures, name, 'src', 'runtime.d.ts'))).sort();
+  let compared = 0;
+  for (const [index, name] of stubs.entries()) {
+    const block = /declare module '@tactiql\/runtime\/signals' \{\n([\s\S]*?)\n\}/.exec(readFileSync(join(fixtures, name, 'src', 'runtime.d.ts'), 'utf8'))?.[1];
+    if (!block) continue;
+    compared++;
+    writeFileSync(join(dir, `stub-${name}.d.ts`), `declare module 'stub:${name}/signals' {\n${block}\n}\n`);
+    lines.push(`import type * as S${index} from 'stub:${name}/signals';`);
+    // Each value it declares is one the runtime exports.
+    for (const [, value] of block.matchAll(/^ {2}export const (\w+)/gm)) {
+      what.set(lines.length + 1, `${name} ${value}: the runtime exports it`);
+      lines.push(`export type v${lines.length} = typeof Real.${value};`);
+    }
+    // Each type: what the runtime gives is what the stub says (options, which the code passes, both ways).
+    for (const [, type, params] of block.matchAll(/^ {2}export (?:interface|type) (\w+)(<[^>]*>)?/gm)) {
+      const args = params ? '<{ id: string }>' : '';
+      what.set(lines.length + 1, `${name} ${type}: the runtime's, given to the stub's`);
+      lines.push(`export const r${lines.length} = (value: Real.${type}${args}): S${index}.${type}${args} => value;`);
+      if (!type!.endsWith('Options')) continue;
+      what.set(lines.length + 1, `${name} ${type}: the stub's, given to the runtime's`);
+      lines.push(`export const s${lines.length} = (value: S${index}.${type}${args}): Real.${type}${args} => value;`);
+    }
+  }
+  expect(compared).toBeGreaterThan(0);
+  writeFileSync(join(dir, 'check.ts'), `${lines.join('\n')}\n`);
+  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', noEmit: true, skipLibCheck: true, types: [], allowImportingTsExtensions: true,
+      // The stubs' @preact/signals-core is the runtime's.
+      paths: { '@preact/signals-core': [join(here, '..', '..', 'runtime', 'node_modules', '@preact', 'signals-core')] },
+    },
+    include: ['check.ts', 'stub-*.d.ts'],
+  }));
+  let output = '';
+  try {
+    output = execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], { cwd: dir, encoding: 'utf8' });
+  } catch (error) {
+    output = String((error as { stdout?: string }).stdout ?? error);
+  }
+  const problems = output.split('\n').flatMap((line) => {
+    const at = /^check\.ts\((\d+),/.exec(line);
+    return at ? [`${what.get(Number(at[1])) ?? `line ${at[1]}`}: ${line.replace(/^check\.ts\(\d+,\d+\): /, '')}`] : [];
+  });
+  expect(problems).toEqual([]);
+  expect(what.size).toBeGreaterThan(5);
 }, compileLimit(20));

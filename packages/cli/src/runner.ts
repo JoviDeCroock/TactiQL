@@ -9,14 +9,52 @@ import { dirname, join } from 'node:path';
  * field or the lockfile of the directory or one above it; npm's form otherwise.
  */
 export function runner(directory: string): string {
+  return formOf(packageManager(directory));
+}
+
+/** The command that adds a dependency to the package in `directory`, with its package manager: `pnpm add @tactiql/runtime`. */
+export function installer(directory: string, name: string): string {
+  switch (packageManager(directory)) {
+    case 'pnpm':
+      return `pnpm add ${name}`;
+    case 'yarn':
+      return `yarn add ${name}`;
+    case 'bun':
+      return `bun add ${name}`;
+    default:
+      return `npm install ${name}`;
+  }
+}
+
+function packageManager(directory: string): string {
   for (let dir = directory; ; dir = dirname(dir)) {
     const manager = packageManagerField(join(dir, 'package.json'));
-    if (manager) return formOf(manager);
-    if (existsSync(join(dir, 'pnpm-lock.yaml')) || existsSync(join(dir, 'pnpm-workspace.yaml'))) return formOf('pnpm');
-    if (existsSync(join(dir, 'yarn.lock'))) return formOf('yarn');
-    if (existsSync(join(dir, 'bun.lock')) || existsSync(join(dir, 'bun.lockb'))) return formOf('bun');
-    if (existsSync(join(dir, 'package-lock.json'))) return formOf('npm');
-    if (dirname(dir) === dir) return formOf('npm');
+    if (manager) return manager;
+    if (existsSync(join(dir, 'pnpm-lock.yaml')) || existsSync(join(dir, 'pnpm-workspace.yaml'))) return 'pnpm';
+    if (existsSync(join(dir, 'yarn.lock'))) return 'yarn';
+    if (existsSync(join(dir, 'bun.lock')) || existsSync(join(dir, 'bun.lockb'))) return 'bun';
+    if (existsSync(join(dir, 'package-lock.json'))) return 'npm';
+    if (dirname(dir) === dir) return 'npm';
+  }
+}
+
+/**
+ * The package the generated module sits in (the nearest package.json above it) and the command
+ * that installs `@tactiql/runtime` there, when that package does not list it: what TACTIQL1353 needs.
+ */
+export function runtimeInstall(generated: string): { directory: string; command: string } | undefined {
+  for (let dir = dirname(generated); ; dir = dirname(dir)) {
+    const manifest = join(dir, 'package.json');
+    if (existsSync(manifest)) {
+      try {
+        const parsed = JSON.parse(readFileSync(manifest, 'utf8')) as Record<string, Record<string, string> | undefined>;
+        const listed = ['dependencies', 'devDependencies', 'peerDependencies'].some((field) => parsed[field]?.['@tactiql/runtime'] !== undefined);
+        return listed ? undefined : { directory: dir, command: installer(dir, '@tactiql/runtime') };
+      } catch {
+        return undefined;
+      }
+    }
+    if (dirname(dir) === dir) return undefined;
   }
 }
 

@@ -9,6 +9,7 @@ import { cpSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 
@@ -65,5 +66,6 @@ export function monorepo(options: { built?: boolean } = {}): string {
     writeFileSync(join(root, file), text);
   }
   cpSync(join(fixture, 'src', 'jsx.d.ts'), join(root, 'apps', 'web', 'src', 'jsx.d.ts'));
+  cpSync(runtimeStub, join(root, 'apps', 'web', 'src', 'runtime.d.ts'));
   return root;
 }

@@ -3,7 +3,7 @@
  * leaves to the app, and that running it again or with --dry-run writes nothing.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -156,6 +156,24 @@ describe('tactiql init in an app that uses urql', () => {
     expect(init(urqlApp('not-next'), '--dry-run').stdout).not.toContain('session-id');
     // No Graphcache: nothing about keys.
     expect(init(urqlApp('no-graphcache'), '--dry-run').stdout).not.toContain('Graphcache keeps');
+  });
+
+  it('without @tactiql/runtime in the app: the next steps install it, and check says where once a module starts a query', () => {
+    const dir = urqlApp('no-runtime');
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    delete manifest.dependencies['@tactiql/runtime'];
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest));
+    rmSync(join(dir, 'node_modules', '@tactiql', 'runtime'));
+    const { status, stdout } = init(dir);
+    expect(status).toBe(0);
+    // No lockfile above the app: npm's form.
+    expect(stdout).toContain('Install the runtime the generated module imports: "npm install @tactiql/runtime" (the version of tactiql).');
+    expect(init(urqlApp('with-runtime'), '--dry-run').stdout).not.toContain('Install the runtime');
+    writeFileSync(join(dir, 'src', 'App.tsx'), "import { startQuery } from './graphql';\n\nexport function App() {\n  return <main>{startQuery().books.map((book) => <p key={book.id}>{book.title}</p>)}</main>;\n}\n");
+    const check = spawnSync(process.execPath, [bin, 'check'], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    expect(check.status).toBe(1);
+    expect(check.stdout + check.stderr).toContain('TACTIQL1353');
+    expect(check.stdout + check.stderr).toContain('Note: @tactiql/runtime is not a dependency of package.json, the package of src/graphql.ts, which imports it: run "npm install @tactiql/runtime" there.');
   });
 
   it('run again, writes nothing', () => {

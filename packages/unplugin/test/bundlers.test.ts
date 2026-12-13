@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import tactiqlEsbuild from '../src/esbuild.ts';
 import { tactiql } from '../src/index.ts';
 import tactiqlRolldown from '../src/rolldown.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-unplugin-')));
@@ -17,6 +18,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 function project(name: string): string {
   const root = join(scratch, name);
   cpSync(join(here, 'fixture'), root, { recursive: true });
+  linkRuntime(root);
   return root;
 }
 
@@ -170,6 +172,7 @@ describe('webpack and Rspack', () => {
     it(`${framework}: a module depends on the modules and schema its output does; one with operations, or that a module it does not know of can change, is not cached`, async () => {
       const root = join(scratch, `${framework}-cache`);
       cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      linkRuntime(root);
       const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
         buildStart(this: object): Promise<void>;
         transform: { handler(this: object, code: string, id: string): unknown };
@@ -179,6 +182,9 @@ describe('webpack and Rspack', () => {
       const hook = (name: string) => ({ tap: (_: string, fn: () => void) => void taps.set(name, fn) });
       plugin[framework]({ context: root, options: { mode: 'development' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') } });
       await plugin.buildStart.call({ addWatchFile() {} });
+      // What outside the root an output depends on: the linked runtime's declarations (its real path is outside
+      // node_modules), so a watcher compiles again when a new build of the runtime changes them.
+      const outside: string[] = [];
       const transform = (file: string) => {
         const id = join(root, 'src', file);
         const loader = { dependencies: [] as string[], cacheable: [] as boolean[] };
@@ -191,7 +197,8 @@ describe('webpack and Rspack', () => {
           warn() {},
         };
         plugin.transform.handler.call(context, readFileSync(id, 'utf8'), id);
-        return { dependencies: loader.dependencies.map((file) => file.slice(root.length + 1)).sort(), cacheable: loader.cacheable };
+        outside.push(...loader.dependencies.filter((file) => !file.startsWith(`${root}/`)));
+        return { dependencies: loader.dependencies.filter((file) => file.startsWith(`${root}/`)).map((file) => file.slice(root.length + 1)).sort(), cacheable: loader.cacheable };
       };
       try {
         // Every output depends on the schema, the generated module and the tsconfig, and on
@@ -208,6 +215,9 @@ describe('webpack and Rspack', () => {
         // starts importing the definition is none of them yet: it is not cached either.
         expect(transform('name.ts')).toEqual({ dependencies: [...always, 'src/contact.ts', 'src/name.spec.ts', 'src/queries.ts', 'src/reads.spec.ts', 'src/settings.ts'].sort(), cacheable: [false] });
         expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
+        const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
+        expect(outside.length).toBeGreaterThan(0);
+        expect(outside.filter((file) => !(file.startsWith(`${runtime}/`) && /\.d\.[cm]?ts$/.test(file)))).toEqual([]);
       } finally {
         taps.get('done')!();
       }
@@ -220,6 +230,7 @@ describe('webpack and Rspack', () => {
     it(`${framework}: a module the watcher never reported is in the next compilation`, async () => {
       const root = join(scratch, `${framework}-unreported`);
       cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
+      linkRuntime(root);
       const plugin = tactiql.raw({ config: { schema: 'schema.graphql' } }, { framework }) as unknown as {
         buildStart(this: object): Promise<void>;
         watchChange(id: string, change: { event: 'create' | 'update' | 'delete' }): void;

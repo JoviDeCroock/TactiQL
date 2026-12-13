@@ -7,6 +7,7 @@ import { countRequests } from '../bench/app.ts';
 import type { Sync } from '../src/backend.ts';
 import { TypeFacts } from '../src/facts.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 describe.each<BackendName>(['typescript', 'tsrs'])('checker requests on %s', (backend) => {
   async function check(source: string) {
@@ -14,6 +15,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('checker requests on %s', (ba
     let compiler: Compiler | undefined;
     try {
       mkdirSync(join(root, 'src'));
+      copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
       for (const name of ['schema.graphql', 'tsconfig.json']) {
         copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
       }

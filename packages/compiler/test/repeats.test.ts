@@ -8,7 +8,7 @@
  * refetch rule's) is the same, whatever reads it from the printed document; and `tactiql diff` says
  * a folded operation's persisted id changed with no field fetched differently.
  */
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -22,6 +22,7 @@ import {
 } from '../src/index.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { bigSchema } from './big-schema.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const examples = join(import.meta.dirname, '..', '..', '..', 'examples');
 const fixtures = join(import.meta.dirname, 'fixtures');
@@ -116,6 +117,7 @@ function project(sdl: string, files: Record<string, string>): ResolvedConfig {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-repeats-')));
   roots.push(root);
   mkdirSync(join(root, 'src'));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   writeFileSync(join(root, 'schema.graphql'), sdl);
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', strict: true, noEmit: true, skipLibCheck: true, types: [] },

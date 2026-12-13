@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tactiqlRspack from '../src/rspack.ts';
 import tactiqlWebpack from '../src/webpack.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -29,6 +30,7 @@ interface Compiler {
 export function compiler(tool: 'webpack' | 'rspack', name: string, options: { verify?: boolean } = {}): { root: string; compiler: Compiler } {
   const root = join(scratch, name);
   cpSync(join(here, 'fixture'), root, { recursive: true });
+  linkRuntime(root);
   const settings = {
     context: root,
     mode: 'development',

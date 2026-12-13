@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -26,6 +27,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 it('tactiql check --watch with the OS file events checks an edit', { timeout: compileLimit(30) }, async () => {
   const root = join(scratch, 'edit');
   cpSync(fixture, root, { recursive: true });
+  linkRuntime(root);
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', runtime: '@tactiql/runtime', backend: 'typescript' }));
   rmSync(join(root, 'tactiql.config.ts'));
   const child = spawn(process.execPath, [bin, 'check', '--watch', '--json'], { cwd: root, env: { ...process.env, NO_COLOR: '1' } });

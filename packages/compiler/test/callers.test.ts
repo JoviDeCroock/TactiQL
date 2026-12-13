@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 
@@ -150,6 +151,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('callers on %s', (backend) =>
     const tsconfig = JSON.parse(readFileSync(join(fixture, 'tsconfig.json'), 'utf8'));
     Object.assign(tsconfig.compilerOptions, options);
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify(tsconfig));
+    mkdirSync(join(root, 'src'));
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, 'src', name)), { recursive: true });
       writeFileSync(join(root, 'src', name), text);
