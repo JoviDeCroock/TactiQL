@@ -32324,6 +32324,20 @@ export class ModuleAnalysis {
     let lists = true;
     let base = type && this.checker.getNonNullableType(type);
     for (; base && boxes.length < 8;) {
+      // A tuple (`readonly [Todo, number]`, a row of `todos.map((todo, at) => [todo, at])`): the data at its place, a value
+      // of each other element's type around it.
+      if (this.checker.isTupleType(base)) {
+        const elements = this.facts.typeArguments(base);
+        const at = elements.findIndex((element) => this.heldTypenames(this.checker.getNonNullableType(element)).length > 0);
+        if (at < 0) break;
+        const placeholder = (element: Sync.Type) => element.flags & TypeFlags.NumberLike ? '0' : element.flags & TypeFlags.StringLike ? "''"
+          : element.flags & TypeFlags.BooleanLike ? 'false' : element.flags & TypeFlags.Null ? 'null'
+          : element.flags & (TypeFlags.Undefined | TypeFlags.Void) ? 'undefined' : 'undefined as never';
+        boxes.push(`[${elements.map((element, index) => (index === at ? '$' : placeholder(element))).join(', ')}]`);
+        lists = false;
+        base = this.checker.getNonNullableType(elements[at]!);
+        continue;
+      }
       if (this.facts.isList(base)) {
         const [element] = this.listItemTypes(base);
         boxes.push('[$]');
