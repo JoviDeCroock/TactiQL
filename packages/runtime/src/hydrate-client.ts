@@ -116,7 +116,8 @@ export function HydrateClient({ results, sentAt, request, session, config, visit
   // A boundary inside another renders from its client, unless it gives other values of the
   // config's operation directives (`<Hydrate directives>`): those are its own tab's client's.
   else if (outer && (config.directives === undefined || sameDirectives(outer, config.directives))) client = outer;
-  else if (isClient(provided) && servesThisRequest(provided, render ?? insert ?? request?.id)) client = provided;
+  // A Provider's client too (the Provider of a `<Hydrate>` above is its client's): only with the values it gives.
+  else if (isClient(provided) && (config.directives === undefined || sameDirectives(provided, config.directives)) && servesThisRequest(provided, render ?? insert ?? request?.id)) client = provided;
   else {
     // On a server: the visitor's options when `<Hydrate>` filed them, else the browser's config.
     if (kept.tab?.id !== id) kept.tab = { id, client: htmlPassClient(config, visitor, withheld) };
