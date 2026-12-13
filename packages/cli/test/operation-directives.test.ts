@@ -5,7 +5,7 @@
  * schema does not fit stops `tactiql check` with what the schema has.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -14,7 +14,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
 const app = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
 const fixture = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'directives');
-/** Inside the repository, so that the generated module resolves `@tactiql/runtime`. */
 const scratchRoot = join(here, '.scratch');
 mkdirSync(scratchRoot, { recursive: true });
 const scratch = realpathSync(mkdtempSync(join(scratchRoot, 'directives-')));
@@ -29,6 +28,9 @@ function project(name: string, operationDirectives: Record<string, string[]>): s
   copyFileSync(join(fixture, 'src', 'directives', 'writes.tsx'), join(root, 'src', 'writes.tsx'));
   writeFileSync(join(root, 'src', 'writes.tsx'), readFileSync(join(root, 'src', 'writes.tsx'), 'utf8').replace("'../graphql'", "'./graphql'"));
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name, private: true }));
+  // The runtime, which the generated module imports its types from (without it: TACTIQL1353).
+  mkdirSync(join(root, 'node_modules', '@tactiql'), { recursive: true });
+  symlinkSync(join(here, '..', '..', 'runtime'), join(root, 'node_modules', '@tactiql', 'runtime'), 'dir');
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', operationDirectives }));
   return root;
 }
