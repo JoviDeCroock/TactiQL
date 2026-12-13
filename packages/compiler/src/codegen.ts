@@ -603,7 +603,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += '   * cached; rejects only when `signal` aborts. Call it from a loader or an event handler,\n';
     out += '   * not while rendering.\n';
     out += '   */\n';
-    out += `  preload<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P> | ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal' | 'directives'>>): globalThis.Promise<void>;\n`;
+    out += `  preload<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P> | ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'${directed ? " | 'directives'" : ''}>>): globalThis.Promise<void>;\n`;
     out += '  /** Runs the definition (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any error, and with `signal`\'s reason when it aborts. */\n';
     out += `  fetch<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;\n`;
     out += '  /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */\n';
