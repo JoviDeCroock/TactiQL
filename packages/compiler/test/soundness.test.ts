@@ -2355,6 +2355,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[0]!.message).toMatch(/the key it is given can be any of "__typename", "author", .*"text".*, and "author" is not a field it can read by key/);
   });
 
+  it('selects what a curried prop handed to map, a generic callback, keys given as rest arguments or a list, and rows given as rest arguments read; says a memoizing wrapper at the call', () => {
+    const result = compile('genericKnown.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['49 TACTIQL1007 type-with-fields']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('"memoPick" takes "startQuery().todos({ limit: 2 })" in its rest parameter "args"');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericKnown_PropQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericKnown_WrittenGenericQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericKnown_RestKeysQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.genericKnown_PickManyQuery!, 'todo')).toEqual(['done', 'text']);
+    expect(rootFields(all.genericKnown_RestItemsQuery!, 'todo')).toEqual(['text']);
+  });
+
   it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
     const deep = compile('genericDepth.ts');
     const shallow = compile('genericDepthShallow.ts');

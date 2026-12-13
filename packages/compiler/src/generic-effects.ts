@@ -21,7 +21,8 @@ export interface Flow {
  * One step of a read: the literal names it can be, the key a parameter of the function is given, or what a function
  * it is given returns (`item[pick()]`).
  */
-export type EffectKey = { readonly names: readonly string[] } | { readonly parameter: number } | { readonly returned: number };
+/** `each`: every key of a list of keys the parameter is (`...keys: K[]`, `keys: readonly K[]`), one at a time. */
+export type EffectKey = { readonly names: readonly string[] } | { readonly parameter: number; readonly each?: true } | { readonly returned: number };
 
 export interface EffectRead {
   /** The keys read one below the other: `item[key].name` is `[{ parameter: 1 }, { names: ['name'] }]`. */
@@ -90,6 +91,8 @@ export interface Relations {
   uses(name: Ast.Identifier): readonly Ast.Node[];
   /** The parameter of the function a key expression is, when it is one the function never assigns. */
   keyParameter(fn: GenericFn, key: Ast.Node): number | undefined;
+  /** As `keyParameter`, for a list of keys: also a rest parameter (`...keys: K[]`). */
+  keyList(fn: GenericFn, list: Ast.Node): number | undefined;
   /**
    * The parameter of the function a call calls, when it is one the function never assigns, and the parameter of that
    * function at `index` is typed by one of the function's own type parameters (`key: (item: T) => string`): what the
@@ -160,7 +163,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   const sources: number[] = [];
   const unresolved: Unresolved[] = [];
   const parameter = fn.parameters[flow.index];
-  if (!fn.body || !parameter || parameter.name.kind !== k.Identifier || parameter.dotDotDotToken) {
+  // (A rest parameter is the list of the arguments from there on, `...items: T[]`: followed as a list.)
+  if (!fn.body || !parameter || parameter.name.kind !== k.Identifier || (parameter.dotDotDotToken && !flow.items)) {
     return { reads, transfers, sources: [], unresolved: [{ at: parameter ?? fn, why: 'the parameter is not one name', kind: 'shape' }] };
   }
   const seen = new Set<string>();
@@ -440,6 +444,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (names) return { names };
     const index = relations.keyParameter(fn, expression);
     if (index !== undefined) return { parameter: index };
+    const listed = eachKey(expression);
+    if (listed !== undefined) return { parameter: listed, each: true };
     // `item[pick()]`: what the function the caller passes as `pick` returns.
     const node = skipOuter(expression);
     if (node.kind === k.CallExpression && !(node as Ast.CallExpression).arguments.length) {
@@ -459,6 +465,37 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     const fallback = callee.defaults?.[index];
     if (!fallback || !('parameter' in fallback)) return fallback;
     return depth < 4 ? keyAt(call, fallback.parameter, callee, depth + 1) : undefined;
+  };
+  /**
+   * The parameter that is a list of keys `expression` is one of (`keys.map((key) => item[key])`, `for (const key of
+   * keys)`): a name an item callback of that list takes first, or a loop over it declares.
+   */
+  const eachKey = (expression: Ast.Node): number | undefined => {
+    const node = skipOuter(expression);
+    if (node.kind !== k.Identifier) return undefined;
+    const text = (node as Ast.Identifier).text;
+    for (let up: Ast.Node | undefined = node.parent; up && up !== fn; up = up.parent) {
+      let list: Ast.Node | undefined;
+      let declared: Ast.Node | undefined;
+      if (isFunction(up)) {
+        const first = (up as Ast.ArrowFunction).parameters[0];
+        if (first?.name.kind !== k.Identifier || (first.name as Ast.Identifier).text !== text) continue;
+        declared = first.name;
+        const call = up.parent;
+        const builtin = call?.kind === k.CallExpression && (call as Ast.CallExpression).arguments[0] === up ? relations.builtin(call as Ast.CallExpression) : undefined;
+        if (builtin && ITEM_CALLBACKS.has(builtin.name)) list = builtin.receiver;
+      } else if (up.kind === k.ForOfStatement) {
+        const declaration = (up as Ast.ForOfStatement).initializer.kind === k.VariableDeclarationList
+          ? ((up as Ast.ForOfStatement).initializer as Ast.VariableDeclarationList).declarations[0] : undefined;
+        if (declaration?.name.kind !== k.Identifier || (declaration.name as Ast.Identifier).text !== text) continue;
+        declared = declaration.name;
+        list = (up as Ast.ForOfStatement).expression;
+      } else continue;
+      // (That name, not another of the same text in between, and never assigned.)
+      if (!relations.uses(declared as Ast.Identifier).includes(node) || relations.uses(declared as Ast.Identifier).some((use) => written(use))) return undefined;
+      return list ? relations.keyList(fn, list) : undefined;
+    }
+    return undefined;
   };
   /** Whether `node` is what an assignment or `++` writes. */
   const written = (node: Ast.Node): boolean => {
@@ -863,7 +900,9 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
           continue;
         }
         if ('returned' in step) return fail(call, 'it hands the item on with a key a function returns', 'key');
-        const bound = keyAt(call as Ast.CallExpression, step.parameter, effects);
+        const at = keyAt(call as Ast.CallExpression, step.parameter, effects);
+        // (Each key of a list: what this call passes there is a list of keys this function is given, `pick(xs, keys)`.)
+        const bound = step.each ? at && 'parameter' in at && !at.each ? { parameter: at.parameter, each: true as const } : undefined : at;
         if (!bound) return fail(call, 'it hands the item on with a key the compiler cannot tell', 'key');
         path.push(bound);
       }
@@ -921,7 +960,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
             path.push(step);
             continue;
           }
-          const bound = 'parameter' in step ? keyOf(given) : undefined;
+          const key = 'parameter' in step ? keyOf(given) : undefined;
+          const bound = 'parameter' in step && step.each ? key && 'parameter' in key && !key.each ? { parameter: key.parameter, each: true as const } : undefined : key;
           if (!bound) {
             fail(call, 'it calls itself with a key the compiler cannot tell', 'key');
             break;
