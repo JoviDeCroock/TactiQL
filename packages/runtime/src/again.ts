@@ -18,7 +18,9 @@
  * they change: no timer, and nothing left once the mutation settled.
  */
 import type { Client } from '@urql/core';
-import { watch, type View } from './optimistic.ts';
+import { callDirectives, valuesOfData } from './directives.ts';
+import { unguarded } from './guard.ts';
+import { unpatched, watch, type View } from './optimistic.ts';
 
 /** What `temporaryId()` starts with: never a key the server gives. */
 export const TEMPORARY_KEY = 'tactiql:temporary:';
@@ -105,7 +107,11 @@ export function createAgain(useClient: (entry: string) => Client, hooks: AgainHo
     const identity = JSON.stringify(keys.map((name) => source[name]));
     const committed = hooks.useState(() => ({ identity }))[0];
     hooks.useLayoutEffect(() => void (committed.identity = identity));
-    const kept = isKeeping(options) && committed.identity !== identity ? { ...(options as object), keepPrevious: false } : options;
+    let kept = isKeeping(options) && committed.identity !== identity ? { ...(options as object), keepPrevious: false } : options;
+    // The object is asked again in the values of the operation directives it came in, unless the
+    // call names its own: a product a US query returned is read again in the US.
+    const values = callDirectives(options) ? undefined : valuesOfData(unpatched(unguarded(source)));
+    if (values) kept = { ...(kept as object | undefined), directives: values };
     const root = kept === undefined ? start(artifact, variables) : start(artifact, variables, kept);
     if (keys.some((key) => isTemporaryKey(source[key]))) throw overlaysChange(client);
     let value: unknown = root;

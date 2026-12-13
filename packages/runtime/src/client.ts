@@ -23,7 +23,7 @@ import { createClient, isClient, isSharedClient, refuseInSharedCache, streams, t
 import { followParts, pageError, place } from './parts.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry, type SubscriptionOptions } from './index.ts';
 import { now } from './clock.ts';
-import { callDirectives, changeDirectives, contextOf, directiveValuesOf, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
+import { callDirectives, changeDirectives, contextOf, directiveValuesOf, noteAskedIn, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
 import { answerOnItsWay, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
@@ -810,6 +810,8 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
   const { key } = result.operation;
   // An answer with neither data nor errors is a failure (see `failureOf`).
   if (isAnswer(result)) result = failureOf(result as OperationResult) as R & OperationResult;
+  // The data carries the values of its call's own `directives` option (see `valuesOfData`).
+  noteAskedIn(client, result.operation, result.data);
   if (fromNetwork(result)) {
     if (!result.stale && !result.hasNext && !noted.has(result)) {
       noted.add(result);
@@ -1235,8 +1237,8 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
             if (signal?.aborted) throw error;
           },
         );
-      // `<Hydrate>` waits for what is on its way, cancelled or not.
-      trackDefinition(client, key, request.catch(() => {}));
+      // `<Hydrate>` waits for what is on its way, cancelled or not; one cancelled brings it nothing.
+      trackDefinition(client, key, request, true);
       return request;
     },
 
@@ -1244,8 +1246,10 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
       const compiled = definition(value, 'fetch');
       const [arg, options] = split(compiled, rest);
       const [variables, param] = definitionVariables(client, compiled, arg, callDirectives(options));
-      if (!skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
-      return compiled.read(await run(compiled.artifact, variables, options as FetchOptions | undefined), param);
+      const fetched = run(compiled.artifact, variables, options as FetchOptions | undefined);
+      // `<Hydrate>` sends what this call brought, once it settles.
+      if (!skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key, fetched);
+      return compiled.read(await fetched, param);
     },
 
     async query(artifact, variables, read, options) {
@@ -1269,8 +1273,9 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
         for (let index = 0; ; index++) {
           const [variables, resolved] = pageWith(compiled, param, arg, values);
           // Page one is what a client's `startPages(definition, arg)` renders first: `<Hydrate>` sends it.
-          if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
-          const page = compiled.read(await run(compiled.artifact, variables, options, index ? 'page' : 'call'), resolved, arg);
+          const fetched = run(compiled.artifact, variables, options, index ? 'page' : 'call');
+          if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key, fetched);
+          const page = compiled.read(await fetched, resolved, arg);
           yield page;
           if (signal?.aborted) throw abortReason(signal);
           // A `{ previous }` feed's loop goes on toward the list's start: each page earlier than the one before.

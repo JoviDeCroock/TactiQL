@@ -18,7 +18,7 @@ import type { OperationArtifact, Pages, PagesOptions, PreviousPages, QueryErrorE
 import * as optimism from './optimistic.ts';
 import { noteOf, type RouteNote } from './routes.ts';
 import { now } from './clock.ts';
-import { callDirectives, changedBy, directivesSeen, onDirectivesChange, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
+import { askedOwn, callDirectives, changedBy, directivesSeen, onDirectivesChange, valuesOfData, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
@@ -551,7 +551,7 @@ function sendingDirectives(client: Client, artifact: OperationArtifact, callback
   const { variables } = callbacks;
   const sent = valuesSentBy(client, artifact, override);
   // What the variables carry already (a routed feed's: the values its parent was sent with) stays.
-  return { ...callbacks, variables: (param) => { const [values, resolved] = variables(param); return [{ ...withDirectives(values, artifact, sent), ...values }, resolved]; } };
+  return { ...callbacks, variables: (param) => { const [values, resolved] = variables(param); return [askedOwn({ ...withDirectives(values, artifact, sent), ...values }, override), resolved]; } };
 }
 
 export function createPages(host: PagesHost) {
@@ -1910,7 +1910,9 @@ export function createPages(host: PagesHost) {
     // Later pages are sent with the values the parent's request was sent with, never computed again.
     const own = variables;
     const pageVariables: PageVariables = note ? (param) => { const [values, resolved] = own(param); return [{ ...note.variables, ...values }, resolved]; } : variables;
-    const callbacks = sendingDirectives(client, artifact, { variables: pageVariables, page, next }, callDirectives(options));
+    // A nested feed's pages are asked in the values its parent object came in, unless the call names its own.
+    const values = callDirectives(options) ?? (source ? valuesOfData(optimism.unpatched(unguarded(source.value))) : undefined);
+    const callbacks = sendingDirectives(client, artifact, { variables: pageVariables, page, next }, values);
     // The committed feed, or the one a render for these variables already started;
     // a feed for other variables starts over. Nothing committed changes while rendering.
     let feed = matches(site.feed, client, query, callbacks, backward) ? site.feed : matches(site.draft, client, query, callbacks, backward) ? site.draft : undefined;

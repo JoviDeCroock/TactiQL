@@ -37,6 +37,34 @@ export function homeContextOf(client: Client): string {
   return homes.get(client) ?? '';
 }
 
+/** The clients TactiQL made (`connect(options)`, `mockClient()`): those whose results in other values it keeps apart (see isolation.ts). */
+const madeHere = new WeakSet<Client>();
+
+/** Notes a client TactiQL made itself (see `madeHere`). */
+export function madeByTactiql(client: Client): void {
+  madeHere.add(client);
+}
+
+/** The fix said by `appClientRefuses`. */
+const LET_CONNECT_MAKE_IT =
+  'Let connect make the client from options instead, with the app\'s own exchanges: ' +
+  'connect({ url, exchanges: [/* the app\'s */], directives: { /* the values */ } }).';
+
+/**
+ * Throws for other values than the client's on a client the app made itself: TactiQL keeps the
+ * results of other values apart only in a client it makes. urql's client does not say which
+ * exchanges it has; a normalized cache (Graphcache) among them keeps one record per object and
+ * would answer one set of values' readers with the other's data.
+ */
+function appClientRefuses(client: Client, call: string, values: DirectiveValues): void {
+  if (madeHere.has(client) || sameDirectives(client, values)) return;
+  throw new Error(
+    `tactiql: ${call} gives other values of the config's operation directives than its client's, and the client is one the app made ` +
+      '(connect(client) of a urql Client): TactiQL keeps results in other values apart only in a client it makes, and a normalized ' +
+      `cache (Graphcache) in this one would answer the readers of one set of values with the other's data. ${LET_CONNECT_MAKE_IT}`,
+  );
+}
+
 /** By client, what `api.setDirectives()` tells: the call sites, feeds, live queries and watches it asks again. */
 const listeners = new WeakMap<Client, Set<() => void>>();
 
@@ -72,6 +100,7 @@ export function onDirectivesChange(client: Client, listener: () => void, seen?: 
 export function changeDirectives(client: Client, values: DirectiveValues): void {
   const next = frozen(values, 'api.setDirectives()', 'api.setDirectives({ inContext: { country: \'CA\' } })');
   if (sameDirectives(client, next)) return;
+  appClientRefuses(client, 'api.setDirectives()', next);
   valuesOf.set(client, next);
   changes.set(client, directivesSeen(client) + 1);
   for (const listener of [...(listeners.get(client) ?? [])]) listener();
@@ -179,24 +208,27 @@ const namedBy = new WeakMap<Client, Set<string>>();
 /** `withDirectives` with the values of the client. */
 export function sentWith(
   client: Client,
-  operation: { readonly directives?: DirectiveVariables | undefined },
+  operation: { readonly name?: string; readonly directives?: DirectiveVariables | undefined },
   variables: Record<string, unknown>,
   override?: DirectiveValues,
 ): Record<string, unknown> {
-  return withDirectives(variables, operation, valuesSentBy(client, operation, override));
+  const sent = withDirectives(variables, operation, valuesSentBy(client, operation, override));
+  return sent === variables ? sent : askedOwn(sent, override);
 }
 
 /**
  * The values an operation is sent with (`valuesFor`), as they are now: what a feed takes once per
  * render for all its pages (see pages.ts). Notes the directives the operation is written with.
  */
-export function valuesSentBy(client: Client, operation: { readonly directives?: DirectiveVariables | undefined }, override?: DirectiveValues): DirectiveValues | undefined {
+export function valuesSentBy(client: Client, operation: { readonly name?: string; readonly directives?: DirectiveVariables | undefined }, override?: DirectiveValues): DirectiveValues | undefined {
   if (operation.directives) {
     let names = namedBy.get(client);
     if (!names) namedBy.set(client, (names = new Set()));
     for (const [directive] of Object.values(operation.directives)) names.add(directive);
   }
-  return valuesFor(client, override);
+  const values = valuesFor(client, override);
+  if (operation.directives && values && ownValues(override)) appClientRefuses(client, `The directives option of a call of ${operation.name ?? 'an operation'}`, values);
+  return values;
 }
 
 /**
@@ -248,4 +280,91 @@ export function contextOfValues(values: DirectiveValues | undefined): string {
 export function directivesOfClient(client: Client): string[] {
   const names = new Set([...Object.keys(valuesOf.get(client) ?? {}), ...(namedBy.get(client) ?? [])]);
   return [...names].sort();
+}
+
+/**
+ * By the variables a call sent, the values of its own `directives` option (the arguments it gave,
+ * those it left undefined out): what the call keeps when `api.setDirectives()` changes the client's.
+ */
+const ownBy = new WeakMap<object, DirectiveValues>();
+
+/** The arguments `override` gives (a call's `directives` option), per directive; undefined when it gives none. */
+function ownValues(override: DirectiveValues | undefined): DirectiveValues | undefined {
+  if (!override) return undefined;
+  const given = Object.entries(override).flatMap(([directive, each]) => {
+    const defined = Object.entries(each ?? {}).filter(([, value]) => value !== undefined);
+    return defined.length ? [[directive, Object.freeze(Object.fromEntries(defined))] as const] : [];
+  });
+  return given.length ? Object.freeze(Object.fromEntries(given)) : undefined;
+}
+
+/**
+ * Notes on `sent`, the variables a call sends (a new object `withDirectives` made), the call's own
+ * values, for the results they bring (see `noteAskedIn`). Returns `sent`.
+ */
+export function askedOwn<T extends object>(sent: T, override: DirectiveValues | undefined): T {
+  const own = ownValues(override);
+  if (own) ownBy.set(sent, own);
+  return sent;
+}
+
+/**
+ * By client, by request key, the call's own values (`askedOwn`) of the queries it ran: a cache may
+ * forward an operation with variables of its own (Graphcache leaves out those its document does not
+ * define), and its result comes back with them. The key stays.
+ */
+const ownByKey = new WeakMap<Client, Map<number, DirectiveValues>>();
+
+/** Notes the call's own values of a query the client runs, by its key (the client's first exchange calls this). */
+export function noteRun(client: Client, operation: { readonly key: number; readonly variables?: unknown }): void {
+  // Only what a call sent is noted: a cache asking again with variables of its own (Graphcache's) leaves the note as it is.
+  const own = typeof operation.variables === 'object' && operation.variables !== null ? ownBy.get(operation.variables) : undefined;
+  if (!own) return;
+  const byKey = ownByKey.get(client);
+  if (byKey) byKey.set(operation.key, own);
+  else ownByKey.set(client, new Map([[operation.key, own]]));
+}
+
+/**
+ * The values of their call's own `directives` option each object of a result was asked in, by
+ * the object (the response's own, as urql hands it out): what a read under that object sends
+ * when its call names none (see `valuesOfData`).
+ */
+const asked = new WeakMap<object, DirectiveValues>();
+
+/** The data of results noted already. */
+const noted = new WeakSet<object>();
+
+/**
+ * Notes, on each object of a query's result, the values of the call's own `directives` option its
+ * request was sent with: the data carries them. Data asked in the client's values carries none: it
+ * is asked again when they change, and what is read under it follows them as it does. Results are
+ * not changed after they are handed out, so an object noted with the same values was walked
+ * already, with all it holds.
+ */
+export function noteAskedIn(client: Client, operation: { readonly key: number; readonly variables?: unknown }, data: unknown): void {
+  // A call site hands its result to this on every render: a result's data is noted once.
+  if (typeof data !== 'object' || data === null || noted.has(data)) return;
+  noted.add(data);
+  const { variables } = operation;
+  const values = (typeof variables === 'object' && variables !== null ? ownBy.get(variables) : undefined) ?? ownByKey.get(client)?.get(operation.key);
+  if (!values) return;
+  const walk = (value: unknown): void => {
+    if (typeof value !== 'object' || value === null) return;
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (asked.get(value) === values) return;
+    asked.set(value, values);
+    for (const key in value) walk((value as Record<string, unknown>)[key]);
+  };
+  walk(data);
+}
+
+/**
+ * The values of its call's own `directives` option the response object `value` was asked in
+ * (`noteAskedIn`), if any. A read under it (`startQuery(product)`, `startPages(product, …)`) gives
+ * them as its own when its call names none: the object and what is read of it again are in the
+ * same values. The caller passes the response's own object (not a guard's or an overlay's).
+ */
+export function valuesOfData(value: unknown): DirectiveValues | undefined {
+  return typeof value === 'object' && value !== null ? asked.get(value) : undefined;
 }
