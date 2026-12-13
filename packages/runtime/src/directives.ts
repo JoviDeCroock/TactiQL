@@ -159,9 +159,23 @@ export function withDirectives(
   return sent;
 }
 
-/** A copy of values that holds nothing else than plain data, as `<Hydrate directives>` sends them to the browser. */
+/**
+ * Values written one way whatever the order they were given in: directives and their arguments
+ * sorted, an argument without a value (and a directive left with none) left out. Equal values
+ * are the same text (the browser's client of `<Hydrate directives>` is found by it).
+ */
+export function canonicalDirectives(values: DirectiveValues): DirectiveValues {
+  const directives = Object.keys(values).sort().flatMap((directive) => {
+    const each = values[directive] ?? {};
+    const given = Object.keys(each).sort().filter((argument) => each[argument] !== undefined);
+    return given.length ? [[directive, Object.fromEntries(given.map((argument) => [argument, each[argument]]))] as const] : [];
+  });
+  return Object.fromEntries(directives);
+}
+
+/** A copy of values that holds nothing else than plain data, as `<Hydrate directives>` sends them to the browser, written one way. */
 export function copyDirectives(values: DirectiveValues): DirectiveValues {
-  return JSON.parse(JSON.stringify(values)) as DirectiveValues;
+  return canonicalDirectives(JSON.parse(JSON.stringify(values)) as DirectiveValues);
 }
 
 /** A short hash of a value (FNV-1a over its JSON): tells two values apart without showing either. */

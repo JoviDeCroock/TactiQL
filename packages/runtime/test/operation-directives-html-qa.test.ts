@@ -113,8 +113,7 @@ it('a nested Hydrate with its own directive values renders the separate country 
   }
 }, compileLimit(2));
 
-// QA14 bug 8: open (its fix comes in its own commit).
-it.skip.each([
+it.each([
   ['different key order', { country: 'CA', language: 'FR' }, { language: 'FR', country: 'CA' }, { language: 'FR' }],
   ['undefined and absent', { country: 'CA', language: undefined }, { country: 'CA' }, {}],
 ] as const)('uses one browser request for equivalent directives (%s)', async (scenario, a, b, variables) => {

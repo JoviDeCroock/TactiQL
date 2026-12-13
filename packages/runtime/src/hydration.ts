@@ -37,7 +37,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { withDirectiveIsolation } from './isolation.ts';
-import { copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, madeByTactiql, noteRun, setDirectiveValues, type DirectiveValues } from './directives.ts';
+import { canonicalDirectives, copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, madeByTactiql, noteRun, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
@@ -1356,6 +1356,8 @@ const tabClients = new Map<string, Client>();
 /** The id of the tab's client for a config, as the browser has it. */
 export const tabId = (config: BrowserClientConfig): string => {
   const { serverUrl: _, ...browser } = config;
+  // Equal values of the config's operation directives name the same client, in whatever order they were given.
+  if (browser.directives) browser.directives = canonicalDirectives(browser.directives);
   return JSON.stringify(browser);
 };
 
