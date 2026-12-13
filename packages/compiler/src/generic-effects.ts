@@ -52,6 +52,8 @@ export interface Unresolved {
   /** A `whole` use: the reader (`JSON.stringify()`, `for...in`), and whether it lists the fields rather than reading them. */
   readonly reader?: string;
   readonly lists?: boolean;
+  /** The walk stopped short here (a chain of calls deeper than it follows, more uses than it visits): a summary that holds this is not kept. */
+  readonly capped?: boolean;
 }
 
 export interface Effects {
@@ -65,6 +67,8 @@ export interface Effects {
   readonly returns?: 'item' | 'list' | 'box';
   /** Set on what a function being walked gives back to a call of itself (`pick(xs, other, depth - 1)` in `pick`). */
   readonly recursive?: GenericFn;
+  /** How many generic functions deep the calls it makes with the data go (0: it hands the data to none). */
+  readonly height?: number;
 }
 
 /** A call the analyzer recognized as a built-in's, by declarations in the standard library. */
@@ -139,6 +143,10 @@ const WHOLE: Record<string, { reader: string; lists: boolean }> = {
   'Reflect.ownKeys': { reader: 'Reflect.ownKeys()', lists: true },
 };
 const DEPTH = 6;
+/** How many uses of the data one walk visits before it stops and says so. */
+const VISITS = 4000;
+/** How many generic functions deep a call hands the data on before the compiler stops following and says so. */
+export const CALL_DEPTH = 16;
 
 export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effects {
   const k = relations.kind;
@@ -833,12 +841,17 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
 
   push(parameter.name, flow.items ? 'list' : 'item');
   bind(parameter.name, flow.items ? 'list' : 'item', parameter);
+  let visits = 0;
   for (let next = work.pop(); next; next = work.pop()) {
     // (The declared names themselves are bound above; their uses are visited.)
     if (next.node.parent?.kind === k.Parameter && (next.node.parent as Ast.ParameterDeclaration).name === next.node ||
         next.node.parent?.kind === k.VariableDeclaration && (next.node.parent as Ast.VariableDeclaration).name === next.node) continue;
     if (next.node.parent?.kind === k.BindingElement && (next.node.parent as Ast.BindingElement).name === next.node) continue;
-    if (unresolved.length > 32) break;
+    // (A bound on the walk, said where it stops: a read it has not reached yet is never dropped without a diagnostic.)
+    if (++visits > VISITS) {
+      unresolved.push({ at: next.node, why: 'it uses the data in more places than the compiler follows', kind: 'unfollowed', capped: true });
+      break;
+    }
     visit(next.node, next.role);
   }
   // What this function reads by a key parameter, where a call of itself gives another key there (`pick(xs, 'text', 0)`):

@@ -2339,6 +2339,28 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(documents('genericRoles.ts')[`genericRoles_${name}`]!, 'todos')).toEqual(fields);
   });
 
+  it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
+    const deep = compile('genericDepth.ts');
+    const shallow = compile('genericDepthShallow.ts');
+    expect(failures(deep.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '64 TACTIQL1007 type-with-fields', '148 TACTIQL1351 read-fields-by-name',
+    ]);
+    expect(failures(shallow.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['7 TACTIQL1007 type-with-fields']);
+    for (const diagnostic of [failures(deep.diagnostics)[0]!, failures(shallow.diagnostics)[0]!]) {
+      expect(diagnostic.message).toContain('"deep0" hands the data on through more functions than the compiler follows');
+    }
+    const byName = (result: typeof deep) => Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    const deepDocs = byName(deep);
+    const shallowDocs = byName(shallow);
+    expect(rootFields(deepDocs.genericDepth_DeepFirstQuery!, 'todos')).toEqual([]);
+    expect(rootFields(deepDocs.genericDepth_DeepFirstQuery2!, 'todos')).toEqual(['text']);
+    expect(rootFields(shallowDocs.genericDepthShallow_ShallowFirstQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(shallowDocs.genericDepthShallow_ShallowFirstQuery2!, 'todos')).toEqual([]);
+    // (Many uses of the data after the read by the call's key: still selected, and the uses that list every field said.)
+    expect(rootFields(deepDocs.genericDepth_ManyUsesQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(deepDocs.genericDepth_ManyWholeUsesQuery!, 'todos')).toEqual(['text']);
+  });
+
   it('says where a generic helper stores the data through a literal or this, returns it from a getter, is given it in a spread, or returns it beside a captured value', () => {
     const diagnostics = failures(compile('genericRolesErrors.ts').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`).sort((a, b) => parseInt(a) - parseInt(b))).toEqual([

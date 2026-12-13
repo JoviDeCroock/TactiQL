@@ -25,7 +25,7 @@ import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, ty
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { ANY_NAMES, mergeWrite, unionNames, type FieldWrite, type FieldWriteCycles, type FieldWrites, type HandedArg, type HandedRun } from './field-writes.ts';
-import { checkBody, type Builtin, type Effects, type EffectKey, type Unresolved } from './generic-effects.ts';
+import { checkBody, CALL_DEPTH, type Builtin, type Effects, type EffectKey, type Unresolved } from './generic-effects.ts';
 import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
@@ -29668,15 +29668,20 @@ export class ModuleAnalysis {
   genericEffects(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined {
     const id = `${keyOf(fn)}:${index}:${items}`;
     const known = this.genericSummaries.get(id);
+    // Too deep, here or in a summary kept from a call nearer its own (its height): said the same whichever call came
+    // first, and marked so that no summary holding it is kept.
+    if (depth + (known?.height ?? 0) > CALL_DEPTH) {
+      return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it hands the data on through more functions than the compiler follows', kind: 'unfollowed', capped: true }] };
+    }
     if (known) return known;
-    // Being walked (a function that calls itself with the data), or too deep: not followed.
+    // Being walked (a function that calls itself with the data): not followed.
     if (known === null) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'unfollowed' }], recursive: fn };
-    if (depth > 4) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'shape' }] };
     this.genericSummaries.set(id, null);
     // The type one item of the data has: the parameter's, or its list's items'.
     const given = fn.parameters[index] ? this.withoutNullish(this.typeAt(fn.parameters[index]!)) : undefined;
     const item = given && (items ? this.listItemTypes(given)[0] : given);
     const itemId = item && this.withoutNullish(item).isTypeParameter() ? this.withoutNullish(item).id : undefined;
+    let height = 0;
     const effects = checkBody(fn, {
       isItem: (node) => itemId !== undefined && this.withoutNullish(this.typeAt(node)).id === itemId,
       kind: this.kind,
@@ -29729,6 +29734,7 @@ export class ModuleAnalysis {
           if (!flow || flow.items !== list) return undefined;
           const effects = fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, at, list, depth + 1) : this.host.genericEffectsFor(fn, at, list, depth + 1);
           if (!effects) return undefined;
+          height = Math.max(height, (effects.height ?? 0) + 1);
           all.push(effects);
         }
         return all.length === 1 ? all[0] : {
@@ -29737,8 +29743,13 @@ export class ModuleAnalysis {
         };
       },
     }, { index, items });
-    this.genericSummaries.set(id, effects);
-    return effects;
+    if (effects.unresolved.some((each) => each.capped)) {
+      this.genericSummaries.delete(id);
+      return effects;
+    }
+    const kept = { ...effects, height };
+    this.genericSummaries.set(id, kept);
+    return kept;
   }
 
   /** Whether a node is a call, with no arguments, of a parameter of `fn` that it never assigns (`make()`). */
