@@ -29,9 +29,24 @@ export interface EffectRead {
   readonly at: Ast.Node;
 }
 
+/**
+ * What a use the walk cannot account for is: the data leaving the function where the call cannot see it (`escape`: a
+ * store outside the function, a container or a function the caller passes), a key the compiler cannot tell (`key`), a
+ * value the function puts beside the data that nothing follows (`beside`), or a use the walk does not know (`shape`),
+ * which leaves the call to the rest of the analysis.
+ */
+export type UnresolvedKind = 'escape' | 'key' | 'beside' | 'shape';
+
 export interface Unresolved {
   readonly at: Ast.Node;
   readonly why: string;
+  readonly kind: UnresolvedKind;
+  /** An escape's store or callee, by name: a binding outside the function (`previous`), or a function it calls. */
+  readonly store?: string;
+  /** An escape into a parameter of the function (a container it fills, a function it calls): what the caller passes there. */
+  readonly parameter?: number;
+  /** The escape is a call of that parameter with the data, not a container it is put into. */
+  readonly handed?: boolean;
 }
 
 export interface Effects {
@@ -111,7 +126,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   const unresolved: Unresolved[] = [];
   const parameter = fn.parameters[flow.index];
   if (!fn.body || !parameter || parameter.name.kind !== k.Identifier || parameter.dotDotDotToken) {
-    return { reads, transfers, sources: [], unresolved: [{ at: parameter ?? fn, why: 'the parameter is not one name' }] };
+    return { reads, transfers, sources: [], unresolved: [{ at: parameter ?? fn, why: 'the parameter is not one name', kind: 'shape' }] };
   }
   const seen = new Set<string>();
   // Callbacks of built-in list methods whose parameters are followed, and the call whose result their return makes.
@@ -127,8 +142,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   // Values put into a container this function makes, from the container's side: each is an item, a list or a container
   // of them, a new empty container, or holds no object, checked when the walk is done.
   const putIn: Ast.Node[] = [];
-  const fail = (at: Ast.Node, why: string): void => {
-    unresolved.push({ at, why });
+  const fail = (at: Ast.Node, why: string, kind: UnresolvedKind = 'shape', where?: { store?: string; parameter?: number; handed?: boolean }): void => {
+    unresolved.push({ at, why, kind, ...where });
   };
   const isWrapper = (node: Ast.Node) => node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression ||
     node.kind === k.AsExpression || node.kind === k.SatisfiesExpression || node.kind === k.TypeAssertionExpression;
@@ -192,7 +207,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
         return bind(reducer.callback.parameters[0]!.name, 'box', reducer.callback.parameters[0]!);
       }
       const declaration = declarationIn(node as Ast.Identifier);
-      if (!declaration) return fail(at, `it puts it into "${(node as Ast.Identifier).text}", which this function does not make`);
+      if (!declaration) return escapeInto(node as Ast.Identifier, at);
       const initializer = declaration.initializer && skipOuter(declaration.initializer);
       if (!initializer) return fail(at, `it puts it into "${(node as Ast.Identifier).text}"`);
       // `const bucket = out.get(key)`: what `out` holds.
@@ -208,7 +223,45 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       const builtin = relations.builtin(call);
       if (builtin?.receiver && BOX_RESULTS.has(builtin.name)) return into(builtin.receiver, at, depth + 1);
     }
+    // (`row.parent.children.push(row)`, `options.into.push(row)`: a container reached through another value.)
+    const root = rootName(node);
+    if (root && !declaredInside(root)) return escapeInto(root, at);
     fail(at, 'it puts it into a value this function does not make');
+  };
+  /**
+   * Data put into a container this function does not make, by the name it is reached by: a parameter (what the caller
+   * passes there), a binding outside the function (module state, a variable of an enclosing function), or one of this
+   * function that can hold another container (a `let`, a parameter's part), which the walk does not follow.
+   */
+  const escapeInto = (name: Ast.Identifier, at: Ast.Node): void => {
+    const index = relations.keyParameter(fn, name);
+    // (Into the data itself, `items.push(item)`: a write of the data, not followed.)
+    if (index === flow.index) return fail(at, `it puts it into "${name.text}", the data it is given`);
+    if (index !== undefined) return fail(at, `it puts it into "${name.text}", a container the caller passes`, 'escape', { parameter: index });
+    if (!declaredInside(name)) return fail(at, `it puts it into "${name.text}", which is declared outside the function`, 'escape', { store: name.text });
+    fail(at, `it puts it into "${name.text}", which this function does not make`);
+  };
+  /** The name a chain of property and element reads starts at (`a.b[c].d` is `a`). */
+  const rootName = (node: Ast.Node): Ast.Identifier | undefined => {
+    node = skipOuter(node);
+    if (node.kind === k.Identifier) return node as Ast.Identifier;
+    if (node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression) {
+      return rootName((node as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).expression);
+    }
+    return undefined;
+  };
+  /** Whether a name is declared in this function (a parameter, a variable, a binding of a pattern), by its own declaration. */
+  const declaredInside = (name: Ast.Identifier): boolean => {
+    for (const use of [name, ...relations.uses(name)]) {
+      const parent = use.parent;
+      const declares = parent && (parent.kind === k.VariableDeclaration || parent.kind === k.Parameter || parent.kind === k.BindingElement ||
+        parent.kind === k.FunctionDeclaration || parent.kind === k.ClassDeclaration) && (parent as Ast.VariableDeclaration).name === use;
+      if (!declares) continue;
+      for (let up: Ast.Node | undefined = parent; up; up = up.parent) if (up === fn) return true;
+      return false;
+    }
+    // (No declaration in the file: an import, a global.)
+    return false;
   };
   /**
    * The nearest function around `name` when it is a function written as the first argument of a built-in `reduce` whose
@@ -402,7 +455,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
         if (access.expression !== use) break;
         if (role === 'item') {
           const step = keyOf(access.argumentExpression);
-          if (!step) return fail(access, 'it reads the item by a key the compiler cannot tell');
+          if (!step) return fail(access, 'it reads the item by a key the compiler cannot tell', 'key');
           return read(step, access);
         }
         if (role === 'pair') {
@@ -487,6 +540,10 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
           if (left.kind === k.ElementAccessExpression || left.kind === k.PropertyAccessExpression) {
             into((left as Ast.ElementAccessExpression | Ast.PropertyAccessExpression).expression, use);
             return push(binary, role);
+          }
+          // `previous = row`, with `previous` declared outside the function: a store the call cannot see.
+          if (left.kind === k.Identifier && !declaredInside(left as Ast.Identifier)) {
+            return fail(use, `it stores it in "${(left as Ast.Identifier).text}", which is declared outside the function`, 'escape', { store: (left as Ast.Identifier).text });
           }
         }
         break;
@@ -598,11 +655,11 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       }
       return fail(use, `it is handed to "${builtin.name}"`);
     }
-    if (call.kind !== k.CallExpression || role === 'box' || role === 'pairs' || role === 'pair') return fail(use, 'it is handed to a function the compiler does not follow');
+    if (call.kind !== k.CallExpression || role === 'pairs' || role === 'pair') return fail(use, 'it is handed to a function the compiler does not follow');
     // `key(item)` with `key: (item: T) => string` a parameter: the caller's function, followed there with the data.
     if (role === 'item' && relations.callbackParameter(fn, call as Ast.CallExpression, index) !== undefined) return;
-    const effects = relations.callee(call, index, role === 'list');
-    if (!effects) return fail(use, 'it is handed to a function the compiler does not follow');
+    const effects = role === 'box' ? undefined : relations.callee(call, index, role === 'list');
+    if (!effects) return handedOff(call as Ast.CallExpression, use);
     // What the callee reads, by keys this call gives it: a literal, or a key this function is given.
     for (const each of effects.reads) {
       const path: EffectKey[] = [];
@@ -611,16 +668,33 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
           path.push(step);
           continue;
         }
-        if ('returned' in step) return fail(call, 'it hands the item on with a key a function returns');
+        if ('returned' in step) return fail(call, 'it hands the item on with a key a function returns', 'key');
         const given = call.arguments[step.parameter];
         const bound = given && keyOf(given);
-        if (!bound) return fail(call, 'it hands the item on with a key the compiler cannot tell');
+        if (!bound) return fail(call, 'it hands the item on with a key the compiler cannot tell', 'key');
         path.push(bound);
       }
       reads.push({ path, at: call });
     }
-    for (const each of effects.unresolved) unresolved.push(each);
+    for (const each of effects.unresolved) {
+      // An escape into a parameter of the function called: into what this call passes there.
+      const given = each.parameter === undefined ? undefined : call.arguments[each.parameter];
+      if (each.parameter === undefined) unresolved.push(each);
+      else if (!given) fail(call, 'it hands the item on to a parameter this call does not pass');
+      else if (!each.handed) into(given, use);
+      else handedTo(given, use, each.why);
+    }
     if (effects.transfers.length) push(call, 'box');
+  };
+  /** Data handed to a call the walk does not follow: a function the caller passes is an escape, any other call is left to the analysis. */
+  const handedOff = (call: Ast.CallExpression, use: Ast.Node): void => handedTo(call.expression, use, 'it is handed to a function the compiler does not follow');
+  const handedTo = (callee: Ast.Node, use: Ast.Node, why: string): void => {
+    const index = relations.keyParameter(fn, callee);
+    const name = skipOuter(callee);
+    if (index !== undefined && index !== flow.index) {
+      return fail(use, `it hands it to "${(name as Ast.Identifier).text}", a function the caller passes`, 'escape', { parameter: index, handed: true });
+    }
+    fail(use, why);
   };
 
   push(parameter.name, flow.items ? 'list' : 'item');
@@ -644,7 +718,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       if (!sources.includes(other)) sources.push(other);
       continue;
     }
-    fail(value, 'it puts a value the compiler does not follow beside the data');
+    fail(value, 'it puts a value the compiler does not follow beside the data', 'beside');
   }
   return { reads, transfers, sources, unresolved };
 }

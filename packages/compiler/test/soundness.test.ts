@@ -2318,12 +2318,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it("reports where a generic helper lets a row or a key go where the call cannot follow it: a store, an untracked array, a widened key, an opaque source", () => {
     const diagnostics = failures(compile('genericHelpersErrors.ts').diagnostics);
     expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort((a, b) => parseInt(a) - parseInt(b))).toEqual([
-      // swap's store in module state, named; remember's caller array, named; widened's key; restore's cache; a container
-      // filled with what the helper is given and with a row it stored.
-      '11 TACTIQL1007', '29 TACTIQL1007', '42 TACTIQL1013', '51 TACTIQL1001', '68 TACTIQL1001',
+      // swap's store in module state, at the store; remember's caller array, at the call; widened's key; restore's cache,
+      // at the call whose result may be it; a container filled with what the helper is given and with a row it stored; a
+      // function the caller passes, not typed with T; an array the caller passes, filled by a helper the helper calls; a
+      // key copied into a list and read back.
+      '11 TACTIQL1007', '29 TACTIQL1007', '42 TACTIQL1013', '52 TACTIQL1001', '68 TACTIQL1001',
+      '76 TACTIQL1007', '88 TACTIQL1007', '96 TACTIQL1013',
     ]);
-    expect(diagnostics.find((diagnostic) => diagnostic.line === 11)?.message).toContain('"previous"');
-    expect(diagnostics.find((diagnostic) => diagnostic.line === 29)?.message).toContain('"seen"');
+    const at = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!;
+    expect(at(11).message).toContain('"previous"');
+    expect(at(29).message).toContain('"seen"');
+    expect(at(52).message).toContain("cache.get('last')");
+    expect(at(76).message).toContain('"visit"');
+    expect(at(88).message).toContain('"seen"');
+    expect([at(11), at(29), at(76), at(96)].map((diagnostic) => diagnostic.recipe)).toEqual(['keep-in-caller', 'keep-in-caller', 'callback-of-type-parameter', 'index-with-parameter']);
   });
 
   it.each([

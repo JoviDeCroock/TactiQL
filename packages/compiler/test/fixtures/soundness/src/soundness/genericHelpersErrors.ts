@@ -67,3 +67,31 @@ function groupWithKept<T>(items: readonly T[], key: (item: T) => string): Record
 export function MixedGroup() {
   return Object.values(groupWithKept(startQuery().todos({ limit: 2 }), (todo) => todo.id)).flat().map((todo) => todo.text);
 }
+// A function the caller passes, whose parameter is not typed with T, given each row: it is not followed.
+function visitAll<T extends object>(rows: readonly T[], visit: (row: object) => void) {
+  for (const row of rows) visit(row);
+}
+export function VisitAll() {
+  const todos = startQuery().todos({ limit: 2 });
+  visitAll(todos, (row) => console.log(row));
+  return todos.length;
+}
+// A helper that hands the row to another, which puts it into the array the first was given.
+function putInto<T>(row: T, into: T[]) {
+  into.push(row);
+}
+function relay<T>(row: T, into: T[]): T {
+  putInto(row, into);
+  return row;
+}
+export function Relayed() {
+  return relay(startQuery().todo({ id: '1' })!, seen).text;
+}
+// The key copied into a list and read back: the compiler cannot tell it is the key the call gives.
+function column<T, K extends keyof T>(rows: readonly T[], key: K) {
+  const keys = [key];
+  return rows.map((row) => row[keys[0]!]);
+}
+export function Column() {
+  return column(startQuery().todos({ limit: 3 }), 'text').join(', ');
+}
