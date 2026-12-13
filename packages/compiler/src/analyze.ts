@@ -29882,6 +29882,18 @@ export class ModuleAnalysis {
       uses: (name) => this.usesOf(name),
       keyParameter: (owner, key) => this.unwrittenParameter(owner, key),
       keyList: (owner, list) => this.unwrittenParameter(owner, list, true),
+      plainCallee: (call, at) => {
+        if (at < 0 || this.skipOuter(call.expression).kind !== this.kind.Identifier) return false;
+        const found = this.functionsCalled(call.expression);
+        if (found.unknown || found.untyped || found.params.length || !found.fns.length) return false;
+        return found.fns.every((each) => {
+          const parameter = each.parameters[at];
+          if (!parameter || parameter.dotDotDotToken) return false;
+          const type = this.withoutNullish(this.typeAt(parameter));
+          const items = this.facts.isList(type) ? this.listItemTypes(type) : [];
+          return !type.isTypeParameter() && !items.some((item) => this.withoutNullish(item).isTypeParameter());
+        });
+      },
       callbackParameter: (owner, call, at) => {
         const index = this.unwrittenParameter(owner, call.expression);
         if (index === undefined) return undefined;

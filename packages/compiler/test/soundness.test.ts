@@ -2367,6 +2367,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.genericKnown_RestItemsQuery!, 'todo')).toEqual(['text']);
   });
 
+  it('says where a generic helper hands the data in an object it makes to a function of the app no type parameter follows it into', () => {
+    const diagnostics = failures(compile('genericHandedErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['13 TACTIQL1007 type-with-fields']);
+    expect(diagnostics[0]!.message).toContain('"wrap" is handed to a function the compiler does not follow');
+  });
+
   it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
     const deep = compile('genericDepth.ts');
     const shallow = compile('genericDepthShallow.ts');

@@ -91,6 +91,11 @@ export interface Relations {
   uses(name: Ast.Identifier): readonly Ast.Node[];
   /** The parameter of the function a key expression is, when it is one the function never assigns. */
   keyParameter(fn: GenericFn, key: Ast.Node): number | undefined;
+  /**
+   * Whether a call runs only functions named where they are declared (`readRow(...)`, a `const` of one, a declared
+   * function) whose parameter at `index` no type parameter types: what they read of the data is in no schema type there.
+   */
+  plainCallee(call: Ast.CallExpression, index: number): boolean;
   /** As `keyParameter`, for a list of keys: also a rest parameter (`...keys: K[]`). */
   keyList(fn: GenericFn, list: Ast.Node): number | undefined;
   /**
@@ -920,14 +925,16 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (effects.transfers.length) push(call, effects.returns === 'item' || effects.returns === 'list' ? effects.returns : 'box');
   };
   /** Data handed to a call the walk does not follow: a function the caller passes is an escape, any other call is left to the analysis. */
-  const handedOff = (call: Ast.CallExpression, use: Ast.Node): void => handedTo(call.expression, use, 'it is handed to a function the compiler does not follow');
-  const handedTo = (callee: Ast.Node, use: Ast.Node, why: string): void => {
+  const handedOff = (call: Ast.CallExpression, use: Ast.Node): void => handedTo(call.expression, use, 'it is handed to a function the compiler does not follow',
+    relations.plainCallee(call, call.arguments.indexOf(use as Ast.Expression)) ? 'unfollowed' : 'shape');
+  const handedTo = (callee: Ast.Node, use: Ast.Node, why: string, kind: UnresolvedKind = 'shape'): void => {
     const index = relations.keyParameter(fn, callee);
     const name = skipOuter(callee);
     if (index !== undefined && index !== flow.index) {
       return fail(use, `it hands it to "${(name as Ast.Identifier).text}", a function the caller passes`, 'escape', { parameter: index, handed: true });
     }
-    fail(use, why);
+    // (A function no type parameter of its follows the data into, `opaque({ row })`: the body sees no schema type there, and nothing else would say it.)
+    fail(use, why, kind);
   };
 
   push(parameter.name, flow.items ? 'list' : 'item');
