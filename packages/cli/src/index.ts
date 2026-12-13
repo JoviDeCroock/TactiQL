@@ -534,17 +534,21 @@ export async function main(argv: string[]): Promise<void> {
     const usage = error instanceof UsageError || (error as { code?: string }).code?.startsWith('ERR_PARSE_ARGS');
     // What the compiler says to the user starts with `tactiql:` (a config it cannot use); anything else is a bug in tactiql.
     const internal = !usage && !String((error as Error)?.message).startsWith('tactiql:');
-    const said = internal ? internalMessage(context?.command ?? argv.find((arg) => !arg.startsWith('-')), error, context) : (error as Error).message;
+    const ended = (error as Error)?.name === 'CheckerEnded';
+    const said = internal ? internalMessage(context?.command ?? argv.find((arg) => !arg.startsWith('-')), error, context)
+      : ended ? endedMessage(error as Error, context) : (error as Error).message;
     if (context?.json || argv.includes('--json')) {
       // The envelope of every other answer, so tools read one shape; `error` repeats the message.
-      const kind = error instanceof UsageError ? error.kind : usage ? 'usage' : internal ? 'internal' : 'config';
+      const kind = error instanceof UsageError ? error.kind : usage ? 'usage' : internal ? 'internal' : ended ? 'checker' : 'config';
       const file = error instanceof UsageError ? error.file : doingOf(error)?.file;
       const diagnostic = {
         code: kind,
         severity: 'error',
-        title: kind === 'config' ? 'Config problem' : kind === 'usage' ? 'Usage problem' : 'tactiql failed',
+        title: kind === 'config' ? 'Config problem' : kind === 'usage' ? 'Usage problem' : kind === 'checker' ? 'The TypeScript checker process ended' : 'tactiql failed',
         message: said,
-        help: kind === 'internal' ? 'This is a bug in tactiql: report it with the command and the message.' : 'Run "tactiql <command> --help" for the options.',
+        help: kind === 'internal' ? 'This is a bug in tactiql: report it with the command and the message.'
+          : kind === 'checker' ? 'Run the command again; if the process ends at the same place, report it with the message.'
+          : 'Run "tactiql <command> --help" for the options.',
         file: file ? context?.display(file) ?? file : null,
         range: null,
         related: [],
@@ -559,13 +563,25 @@ export async function main(argv: string[]): Promise<void> {
   }
 }
 
+/** The checker process ended (`CheckerEnded`): its message, with the module and place the compiler was at. */
+function endedMessage(error: Error, context: Context | undefined): string {
+  const file = placeOf(doingOf(error), context);
+  return file ? error.message.replace(/^(tactiql: the TypeScript checker process ended \([^)]*\))/, `$1 while ${doingOf(error)?.task ?? 'compiling'} ${file}`) : error.message;
+}
+
+/** `file:line:column` of what the compiler was doing, as the command shows paths. */
+function placeOf(doing: ReturnType<typeof doingOf>, context: Context | undefined): string | undefined {
+  const shown = doing?.file ? context?.display(doing.file) ?? doing.file : undefined;
+  return shown && doing?.line !== undefined ? `${shown}:${doing.line}:${doing.column ?? 1}` : shown;
+}
+
 /**
  * A throw in tactiql itself, as the command boundary says it: the command, what the compiler was
  * doing (`during`: the operation and module), the message, and that it is a bug to report.
  */
 function internalMessage(command: string | undefined, error: unknown, context: Context | undefined): string {
   const doing = doingOf(error);
-  const file = doing?.file ? context?.display(doing.file) ?? doing.file : undefined;
+  const file = placeOf(doing, context);
   const what = doing?.task || doing?.operation
     ? ` while ${[doing.task, doing.operation].filter(Boolean).join(' ')}${file ? ` in ${file}` : ''}`
     : file ? ` in ${file}` : '';

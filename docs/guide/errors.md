@@ -132,6 +132,7 @@ each cause; `tactiql check --json` names the one that fits (`recipe.id`).
 | TACTIQL2006 | The schema has a field whose type it does not define, or a field returning a union with no member types: the compiler does not start, and the error names each type and field in the schema file | Download the schema again, list every file of it in the config's `schema`, or add the missing definition |
 | TACTIQL2007 | A read of an interface's field that a type the schema says implements the interface does not have: the server's answer for that type has no such field | Narrow the value by `__typename` to the types that have the field and read it there, or have the server's schema fixed |
 | TACTIQL2008 | A module does not parse: the compiler cannot follow its reads, so `tactiql check`, `codegen`, `print` and `diff` fail, naming the first place the parser stopped and its message, once per module | Fix the syntax error |
+| TACTIQL2009 | The TypeScript checker failed on a request while the compiler analysed a module (a panic of the checker): nothing of the module is compiled, and the error is at the place the analysis last asked about, once per module; the other modules compile. If the checker process ends instead, the command stops with an error naming the module: run it again | Report it with the message (`TACTIQL_DEBUG=1` adds the checker's stack) |
 
 ---
 

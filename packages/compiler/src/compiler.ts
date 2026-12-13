@@ -33,6 +33,7 @@ import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.t
 import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
 import { TypeLists, writeArtifact } from './compact.ts';
+import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport } from './checker-failure.ts';
 import { during } from './doing.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
@@ -672,6 +673,8 @@ export class Compiler implements AnalysisHost {
   private readonly tactiqlDirs = new Map<string, boolean>();
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
+  /** How many `analyze` calls are running, one inside another (see `analyze`). */
+  private analyzing = 0;
   private readonly writeCycles = new FieldWriteCycles();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
@@ -744,6 +747,7 @@ export class Compiler implements AnalysisHost {
     this.schema = schema;
     this.writeSchemaModule();
     this.api = new backend.sync.API({ cwd: config.root });
+    guardTransport((this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport);
     this.snapshot = this.api.createSnapshot({ openProjects: [config.tsconfig] });
     this.bind();
     this.checkRuntime();
@@ -2208,8 +2212,13 @@ export class Compiler implements AnalysisHost {
   }
 
   close(): void {
-    this.snapshot.dispose();
-    this.api.close();
+    try {
+      this.snapshot.dispose();
+      this.api.close();
+    } catch (error) {
+      // A checker whose process ended has nothing left to close.
+      if (!(error instanceof CheckerEnded)) throw error;
+    }
   }
 
   private isProjectSource(file: string): boolean {
@@ -2553,8 +2562,7 @@ export class Compiler implements AnalysisHost {
     const renames = plan.keyed.get(spread);
     if (!renames) return undefined;
     const position = (at: number) => {
-      const analysis = this.analysisOf(root.file);
-      const place = analysis?.run().diagnostic('error', '', at, at, '');
+      const place = this.analyze(root.file)?.diagnostic('error', '', at, at, '');
       return place ? `${basename(root.file)}:${place.line}:${place.column}` : basename(root.file);
     };
     const other = plan.against.get(spread);
@@ -2570,9 +2578,52 @@ export class Compiler implements AnalysisHost {
     return this.linker.forwards(spread, child, root);
   }
 
-  /** Analyzes one module: its operations, fragments and diagnostics. */
+  /**
+   * Analyzes one module: its operations, fragments and diagnostics. One that fails part way (the checker fails on a
+   * request, or tactiql throws) leaves what it learned incomplete, in it and in the modules it looked into: the outermost
+   * `analyze` then drops it all (see `analysisFailed`), and an analysis running inside it fails with it.
+   */
   analyze(file: string): ModuleAnalysis | undefined {
-    return this.analysisOf(file)?.run();
+    const analysis = this.analysisOf(file);
+    if (!analysis) return undefined;
+    this.analyzing++;
+    try {
+      return analysis.run();
+    } catch (error) {
+      // The checker's process ended: nothing is asked again, so nothing is dropped; the innermost module is where it was.
+      if (error instanceof CheckerEnded) throw during({ task: 'analysing', file, ...this.placeOf(analysis) }, () => { throw error; });
+      if (this.analyzing > 1) throw error;
+      return this.analysisFailed(file, analysis, error);
+    } finally {
+      this.analyzing--;
+    }
+  }
+
+  /** The line and column an analysis last asked the checker about. */
+  private placeOf(analysis: ModuleAnalysis): { line: number; column: number } {
+    const at = analysis.failurePlace();
+    const { line, column } = analysis.diagnostic('error', '', at.start, at.start, '');
+    return { line, column };
+  }
+
+  /**
+   * After a module's analysis threw. Everything derived from the checker is dropped (`bind`: the analyses of every module,
+   * links, the facts of types), so nothing half done is ever used again. A panic of the checker (TACTIQL2009, see
+   * `checker-failure.ts`) is then the module's result, kept until the next `update` (a session's next change), which
+   * analyses it again from the start; any other error is tactiql's own, thrown with the module and the place.
+   */
+  private analysisFailed(file: string, analysis: ModuleAnalysis, error: unknown): ModuleAnalysis {
+    const failure = checkerFailureOf(error);
+    const at = analysis.failurePlace();
+    const place = this.placeOf(analysis);
+    this.bind();
+    if (!failure) throw during({ task: 'analysing', file, ...place }, () => { throw error; });
+    const sourceFile = this.program.getSourceFile(analysis.file) ?? this.program.getSourceFile(file)!;
+    const debug = !!process.env.TACTIQL_DEBUG && process.env.TACTIQL_DEBUG !== '0';
+    const failed = new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile, this.writeCycles).markFailed(at, checkerFailureMessage(failure, debug));
+    this.analyses.set(file, failed);
+    if (failed.file !== file) this.analyses.set(failed.file, failed);
+    return failed;
   }
 
   entryFor(fn: FnNode): Entry | undefined {
@@ -3958,7 +4009,7 @@ export class Compiler implements AnalysisHost {
     // field called without its arguments) leaves the document incomplete: validating it
     // only repeats that error as a compiler bug. The error at the read is the one to fix.
     const rejected = [operation.file, ...result.fragments.map((fragment) => fragment.file)]
-      .some((file) => this.analysisOf(file)?.run().diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
+      .some((file) => this.analyze(file)?.diagnostics.some((diagnostic) => diagnostic.severity === 'error'));
     // Two parts with one label (`<Later>`): said below at each site, not as a document the compiler got wrong.
     const sameLabel = (problem: { code: string; message: string }) => problem.code === codes.invalidDocument && /"defer\(label:\)".*must be unique/.test(problem.message);
     const problems = (rejected ? result.problems.filter((problem) => problem.code !== codes.invalidDocument) : result.problems).filter((problem) => !sameLabel(problem));
@@ -4329,6 +4380,17 @@ export class Compiler implements AnalysisHost {
    * response key.
    */
   transform(file: string, code?: string, options: TransformOptions = {}): TransformResult | undefined {
+    try {
+      return during({ task: 'compiling', file }, () => this.transformModule(file, code, options));
+    } catch (error) {
+      // Thrown part way (the checker failed outside a module's analysis, or tactiql did): what it computed is dropped, so
+      // the next compile starts from the start rather than from half a result.
+      if (!(error instanceof CheckerEnded)) this.bind();
+      throw error;
+    }
+  }
+
+  private transformModule(file: string, code: string | undefined, options: TransformOptions): TransformResult | undefined {
     let analysis = this.analyze(file);
     if (!analysis && code !== undefined && this.isProjectSource(file) && existsSync(file)) {
       // A file the checker has not heard of yet, typically one that was just created.

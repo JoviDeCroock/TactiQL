@@ -9,6 +9,9 @@ export interface Doing {
   task?: string | undefined;
   operation?: string | undefined;
   file?: string | undefined;
+  /** The place in `file`, where known (the node a module's analysis last asked the checker about). */
+  line?: number | undefined;
+  column?: number | undefined;
 }
 
 const DOING = Symbol.for('tactiql.doing');
