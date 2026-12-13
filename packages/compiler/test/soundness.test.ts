@@ -2313,6 +2313,78 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(documents('genericLocals.ts')[`genericLocals_${name}Query`]).toMatch(read);
   });
 
+  it.each([
+    ['Destructure', ['text']], ['HasOwn', ['text']], ['In', ['done']], ['Recurse', ['done', 'text']], ['ViaMethod', ['text']],
+  ])("selects what a generic helper reads by the call's key through a computed binding, a presence test, a call of itself or a method of a const object: %s", (name, fields) => {
+    expect(rootFields(documents('genericShapes.ts')[`genericShapes_${name}Query`]!, 'todos')).toEqual(fields);
+  });
+
+  it('says where a generic helper hands the data whole to code that reads or lists every field, or to a helper that calls it back', () => {
+    const diagnostics = failures(compile('genericShapesErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '9 TACTIQL1351 read-fields-by-name', '15 TACTIQL1351 read-fields-by-name', '21 TACTIQL1351 read-fields-by-name',
+      '27 TACTIQL1351 name-the-fields', '37 TACTIQL1351 read-fields-by-name', '48 TACTIQL1007 type-with-fields',
+    ]);
+    expect(diagnostics.map((diagnostic) => diagnostic.message.match(/hands whole to ([^ ]+)/)?.[1])).toEqual([
+      'Object.keys()', 'Object.values()', 'Object.entries()', 'JSON.stringify()', 'for...in', undefined,
+    ]);
+    expect(diagnostics[5]!.message).toContain('"ping" hands it to a function that calls this one back');
+  });
+
+  it.each([
+    ['SetSpreadQuery', ['text']], ['IdentityQuery', ['text']], ['MapGetQuery', ['text']], ['DefaultListQuery', ['text']],
+    ['ConcatQuery', ['text']], ['ConcatQuery3', ['text']], ['EitherCalleeQuery', ['done', 'text']],
+  ])("selects what a generic helper reads of the data after it moves it to a Set, a Map, an identity, a defaulted list, the second list of a concat or the other arm of a conditional callee: %s", (name, fields) => {
+    expect(failures(compile('genericRoles.ts').diagnostics)).toEqual([]);
+    expect(rootFields(documents('genericRoles.ts')[`genericRoles_${name}`]!, 'todos')).toEqual(fields);
+  });
+
+  it.each([
+    ['ExplicitUndefinedQuery', ['text']], ['MaybeUndefinedQuery', ['done', 'text']], ['OtherParameterQuery', ['text']], ['DelegatedQuery', ['text']],
+    ['OverloadQuery', ['done']], ['OverloadQuery2', ['done', 'text']],
+  ])("selects what a generic helper reads by a key its default gives: passed undefined, maybe undefined, another parameter, left out by a helper that calls it, an optional key an overload leaves out: %s", (name, fields) => {
+    expect(rootFields(documents('genericDefaults.ts')[`genericDefaults_${name}`]!, 'todos')).toEqual(fields);
+  });
+
+  it("selects the row a generic helper's callback takes by its index in a rest parameter, and says a key given as every field of the row as TACTIQL1013 with the union", () => {
+    const all = documents('genericKeys.ts');
+    expect(rootFields(all.genericKeys_RestArgumentsQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericKeys_RestPatternQuery!, 'todos')).toEqual(['text']);
+    const diagnostics = failures(compile('genericKeysErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9 TACTIQL1013 type-key']);
+    expect(diagnostics[0]!.message).toMatch(/the key it is given can be any of "__typename", "author", .*"text".*, and "author" is not a field it can read by key/);
+  });
+
+  it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
+    const deep = compile('genericDepth.ts');
+    const shallow = compile('genericDepthShallow.ts');
+    expect(failures(deep.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '64 TACTIQL1007 type-with-fields', '148 TACTIQL1351 read-fields-by-name',
+    ]);
+    expect(failures(shallow.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['7 TACTIQL1007 type-with-fields']);
+    for (const diagnostic of [failures(deep.diagnostics)[0]!, failures(shallow.diagnostics)[0]!]) {
+      expect(diagnostic.message).toContain('"deep0" hands the data on through more functions than the compiler follows');
+    }
+    const byName = (result: typeof deep) => Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    const deepDocs = byName(deep);
+    const shallowDocs = byName(shallow);
+    expect(rootFields(deepDocs.genericDepth_DeepFirstQuery!, 'todos')).toEqual([]);
+    expect(rootFields(deepDocs.genericDepth_DeepFirstQuery2!, 'todos')).toEqual(['text']);
+    expect(rootFields(shallowDocs.genericDepthShallow_ShallowFirstQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(shallowDocs.genericDepthShallow_ShallowFirstQuery2!, 'todos')).toEqual([]);
+    // (Many uses of the data after the read by the call's key: still selected, and the uses that list every field said.)
+    expect(rootFields(deepDocs.genericDepth_ManyUsesQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(deepDocs.genericDepth_ManyWholeUsesQuery!, 'todos')).toEqual(['text']);
+  });
+
+  it('says where a generic helper stores the data through a literal or this, returns it from a getter, is given it in a spread, or returns it beside a captured value', () => {
+    const diagnostics = failures(compile('genericRolesErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`).sort((a, b) => parseInt(a) - parseInt(b))).toEqual([
+      '8 TACTIQL1007 keep-in-caller', '16 TACTIQL1007 keep-in-caller', '25 TACTIQL1007 keep-in-caller', '37 TACTIQL1007 type-with-fields',
+      '44 TACTIQL1007 type-with-fields', '51 TACTIQL1001 pass-as-parameter',
+    ]);
+  });
+
   it("selects what is read of a generic helper's result on every source it can come from: the argument and the callback that supplies another", async () => {
     const all = documents('genericResults.ts');
     expect(rootFields(all.genericResults_ChooseQuery!, 'todos')).toEqual(['text']);

@@ -3129,21 +3129,32 @@ export class Compiler implements AnalysisHost {
     const k = this.backend.ast.SyntaxKind;
     const declaration = this.namingDeclaration(fn);
     if (!declaration) return undefined;
-    const keys = new Set<string>();
-    this.projectWideLookup = true;
-    for (const usage of this.languageService.getSignatureUsage(declaration)) {
-      const call = usage.call?.resolve();
-      if (call?.kind === k.CallExpression) {
-        callers?.add(call.getSourceFile().fileName);
-        const found = this.analysisOf(call.getSourceFile().fileName)?.keysAt(call as Ast.CallExpression, index, fn.parameters[index]?.initializer);
-        if (!found) return undefined;
-        for (const key of found) keys.add(key);
-        continue;
+    // A key passed around a cycle of calls (`ping(xs, key)` calls `pong(xs, key)`, which calls `ping(xs, key)`): asked
+    // again while it is being searched, it is one the compiler cannot tell.
+    const searching = `${fn.getSourceFile().fileName}:${fn.pos}:${index}`;
+    if (this.searchingKeys.has(searching)) return undefined;
+    this.searchingKeys.add(searching);
+    try {
+      const keys = new Set<string>();
+      this.projectWideLookup = true;
+      for (const usage of this.languageService.getSignatureUsage(declaration)) {
+        const call = usage.call?.resolve();
+        if (call?.kind === k.CallExpression) {
+          callers?.add(call.getSourceFile().fileName);
+          const found = this.analysisOf(call.getSourceFile().fileName)?.keysAt(call as Ast.CallExpression, index, fn.parameters[index]?.initializer);
+          if (!found) return undefined;
+          for (const key of found) keys.add(key);
+          continue;
+        }
+        if (!this.notAUse(usage.name.resolve())) return undefined;
       }
-      if (!this.notAUse(usage.name.resolve())) return undefined;
+      return keys.size ? [...keys].sort() : undefined;
+    } finally {
+      this.searchingKeys.delete(searching);
     }
-    return keys.size ? [...keys].sort() : undefined;
   }
+  /** The `keysPassed` searches under way, by function and parameter. */
+  private readonly searchingKeys = new Set<string>();
 
   /** The declaration or `const` that names a function, for `getSignatureUsage`: undefined for a method or a callback. */
   private namingDeclaration(fn: FnNode): Ast.Node | undefined {
