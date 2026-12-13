@@ -36,6 +36,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 // `@tactiql/next` puts Next.js's request store here (see `request.ts`).
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
+import { withDirectiveIsolation } from './isolation.ts';
 import { copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
@@ -622,7 +623,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     waiters: new Set(),
     rests: new Set(),
   };
-  const exchanges: Exchange[] = [tracking(hydration), ...withAfterCache(options.exchanges ?? [cacheExchange, fetchExchange])];
+  // Under a normalized cache, the operations in other values of the config's directives go past it (see isolation.ts).
+  const exchanges: Exchange[] = [tracking(hydration), ...withAfterCache(withDirectiveIsolation(options.exchanges ?? [cacheExchange, fetchExchange]))];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
   const client = new Client({ ...options, exchanges });
   setDirectiveValues(client, directives);
