@@ -138,3 +138,9 @@ pnpm --filter tactiql-example-next test:e2e   # next dev and next start, heavy
   start`, with Turbopack and with webpack, its client bundle run in happy-dom: hydration,
   clicks, and what each page sends from the server and from the browser (for the inbox, its
   page one by the server only, in dev and in production).
+- [`e2e/countries.test.ts`](e2e/countries.test.ts): a second app, [`e2e/countries`](e2e/countries)
+  (a schema of its own whose prices depend on the country `@inContext` names, sent through the
+  config's `operationDirectives`), under `next build && next start` with Turbopack and with
+  webpack: two visitors in other countries at once each get their own prices, in the HTML and
+  in their browser's later requests; `api.setDirectives()` in one browser changes that one only.
+  The example's tsconfig leaves it out, and it sees nothing of the example's.
