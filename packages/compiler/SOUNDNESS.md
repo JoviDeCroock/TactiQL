@@ -888,8 +888,8 @@ reads no node of another file directly.
 
 ## Holding the reads to the code
 
-[`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans `src/analyze.ts` for the sites
-above and counts them per method; that count must equal the `Sites` of
+[`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans `src/analyze.ts` and the modules
+moved out of it (`src/builtins.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
 [The reads](#the-reads), row for row. It also requires one row of [The host](#the-host) for
 each member `hostFor` gives. A new site or member fails until it has a row that says what it
 reads and what records it. The test does not check the **Reads** column. That is the audit, and

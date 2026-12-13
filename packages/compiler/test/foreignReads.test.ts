@@ -24,6 +24,10 @@ const OWN_REFERENCES = /\b(?:referencesTo|getReferencesToSymbolInFile)\(/;
 const SYNTAX = /(declarationList|VariableDeclarationList\))\.declarations/g;
 /** A member of a class, at the indentation of `ModuleAnalysis`'s (as `soundnessSites.test.ts` has it). */
 const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get )*([\w$]+)(?:<[^>]*>)?\(/;
+/** A function at the top of a module (`copyOf` in builtins.ts): its sites count as a member's. */
+const FUNCTION = /^(?:export )?(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(/;
+/** The files of the analysis: analyze.ts and the modules moved out of it. */
+const FILES = ['analyze.ts', 'builtins.ts'];
 const READS = new Set(['own', 'path', 'identity', 'type', 'host', 'nodes', 'mixed']);
 
 /**
@@ -41,20 +45,24 @@ function ownReference(lines: readonly string[], at: number, start: number, name:
   return false;
 }
 
-/** The sites of analyze.ts, counted per method. */
+/** The sites of the analysis's files, counted per method (or function). */
 function sites(): Record<string, number> {
   const out: Record<string, number> = {};
-  const lines = readFileSync(join(src, 'analyze.ts'), 'utf8').split('\n');
+  for (const file of FILES) count(file, readFileSync(join(src, file), 'utf8').split('\n'), out);
+  return out;
+}
+
+function count(file: string, lines: readonly string[], out: Record<string, number>): void {
   let method = '(module)';
   let start = 0;
   lines.forEach((line, index) => {
-    const member = MEMBER.exec(line);
+    // analyze.ts counts a function at its top under the member above it, as its rows have it (`refetchFieldOf`'s).
+    const member = MEMBER.exec(line) ?? (file === 'analyze.ts' ? null : FUNCTION.exec(line));
     if (member) [method, start] = [member[1]!, index];
     const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '').replace(SYNTAX, '');
     const resolved = [...code.matchAll(RESOLVED)].some(([, name]) => !ownReference(lines, index, start, name!));
     if (SITE.test(code) || resolved) out[method] = (out[method] ?? 0) + 1;
   });
-  return out;
 }
 
 /** A section of SOUNDNESS.md, from its heading to the next of the same level or above. */

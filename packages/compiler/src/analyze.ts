@@ -70,6 +70,30 @@ import {
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
 import { printArguments } from './print.ts';
 import { askedAgain } from './again.ts';
+import {
+  ARRAY_CALLBACKS,
+  ARRAY_MUTATORS,
+  ARRAY_READS,
+  builtinLeaves,
+  COERCION_METHODS,
+  COLLECTION_MUTATORS,
+  copyOf,
+  ELEMENT_KEEPERS,
+  FILLER_CALLS,
+  FILLERS,
+  isExternalPath,
+  ITEM_CALLBACKS,
+  ITEM_RESULTS,
+  MAP_READS,
+  OBJECT_MUTATORS,
+  ONE_ITEM,
+  REFLECT_MUTATORS,
+  RETURNS_RECEIVER,
+  RETURNS_TARGET,
+  SAME_ITEMS,
+  type CopyHooks,
+  type LeafHooks,
+} from './builtins.ts';
 import { refetchProblem, type SchemaModel } from './schema.ts';
 
 export type FnNode =
@@ -569,7 +593,7 @@ export interface DataContext {
 }
 
 /** What a callee names (see `ModuleAnalysis.calleeTarget`). */
-interface CalleeTarget {
+export interface CalleeTarget {
   /** The node its symbol is looked up at: the identifier, the property name or the key. */
   name: Ast.Node;
   text: string;
@@ -709,53 +733,9 @@ const NO_NAMES: PropertyNames = { names: new Set() };
 /** What changing a list's elements writes: any element, and its length. */
 const LIST_NAMES: PropertyNames = { names: new Set(['length']), index: true };
 const NO_ROOTS: ReadonlySet<string> = new Set();
-/** Methods of built-in lists that return a new list (`with` and `map` are followed further, see `copyOf`). */
-const LIST_COPIES = new Set(['filter', 'slice', 'concat', 'flat', 'flatMap', 'toSorted', 'toReversed', 'toSpliced', 'keys', 'values', 'entries']);
-/** `Object.<name>(x)` that returns a new object or list. */
-const OBJECT_COPIES = new Set(['values', 'keys', 'fromEntries', 'getOwnPropertyNames', 'getOwnPropertyDescriptors', 'groupBy', 'create']);
-/** `Object.<name>(x, ...)` that returns `x`. */
-const RETURNS_TARGET = new Set(['assign', 'seal', 'freeze', 'preventExtensions', 'defineProperty', 'defineProperties', 'setPrototypeOf']);
-/** Built-in methods that return the object they are called on. */
-const RETURNS_RECEIVER = new Set(['sort', 'reverse', 'fill', 'copyWithin', 'set', 'add']);
-/** Methods of `Map` and `Set` that change what `size` reads. */
-const COLLECTION_MUTATORS = new Set(['set', 'add', 'delete', 'clear']);
-/** Methods that put values into a list or collection (see `withFills`). */
-const FILLERS = new Set(['push', 'unshift', 'splice', 'set', 'add']);
-/** A filler called on a name (`list.push(`, `m.get(key)!.push(`): the name. */
-const FILLER_CALLS = /([\w$]+)\s*!?\s*\.\s*(?:push|unshift|splice|set|add)\s*\(/g;
-/** Methods of a list or collection whose result holds the same items (see `takenOut`). */
-const SAME_ITEMS = new Set(['values', 'entries', 'slice', 'sort', 'reverse', 'toSorted', 'toReversed', 'concat', 'flat', 'filter']);
-/** Methods that hand each item to their callback's first parameter, or return one of them. */
-const ITEM_CALLBACKS = new Set(['forEach', 'map', 'flatMap', 'filter', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every']);
-const ONE_ITEM = new Set(['at', 'pop', 'shift', 'find', 'findLast']);
 /** How many components or functions a callback may be passed on through before it is called. */
 export const MAX_CALLBACK_HOPS = 8;
 
-/** Calls that change their first argument. */
-const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf']);
-const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
-/** Array methods that change the array they are called on. */
-/** Methods a conversion to a primitive may run. */
-const COERCION_METHODS = new Set(['valueOf', 'toString', 'toJSON', 'toLocaleString']);
-/** Built-ins that iterate their first argument (see `ModuleAnalysis.builtinLeaves`). */
-const ITERATING_BUILTINS = new Set([
-  'Array.from', 'Array.fromAsync', 'Object.fromEntries', 'Object.groupBy', 'Map.groupBy', 'Set', 'Map', 'WeakSet', 'WeakMap',
-  'Promise.all', 'Promise.allSettled', 'Promise.race', 'Promise.any', 'Iterator.from',
-]);
-/** Built-ins that convert their arguments to primitives (and `Math.*`). */
-const COERCING_BUILTINS = new Set([
-  'String', 'Number', 'BigInt', 'Symbol', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Date', 'Date.UTC', 'JSON.stringify',
-  'encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'Number.parseInt', 'Number.parseFloat', 'String.raw',
-]);
-/** What reads a `Map` and does not change it (see `mapValues`). */
-const MAP_READS = new Set(['get', 'has', 'size', 'keys', 'values', 'entries', 'forEach']);
-const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
-/** Array methods that do not change the array they are called on (see `ModuleAnalysis.unreadUse`). */
-const ARRAY_READS = new Set(['map', 'flatMap', 'forEach', 'some', 'every', 'reduce', 'reduceRight', 'find', 'findLast', 'findIndex', 'findLastIndex',
-  'filter', 'includes', 'indexOf', 'lastIndexOf', 'join', 'keys', 'values', 'entries', 'at', 'slice', 'concat', 'flat', 'toSorted', 'toReversed',
-  'toSpliced', 'with', 'toString', 'toLocaleString']);
-/** Array methods whose result holds items of the array they are called on. */
-const ITEM_RESULTS = new Set(['find', 'findLast', 'filter', 'values', 'entries', 'at', 'slice', 'concat', 'flat', 'toSorted', 'toReversed', 'toSpliced', 'with']);
 /**
  * Built-ins (by name, or method name) that keep a function they are given to call later,
  * after the code around the call has run, or never call it: handing them one changes
@@ -783,16 +763,8 @@ const LATER_HOOKS = new Set([
   'useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useImperativeHandle', 'useEffectEvent', 'useActionState',
   'useContext', 'use', 'useRef', 'useDebugValue',
 ]);
-/** Built-ins that resolve their argument, or each element of it, as `await` does: a thenable's `then` runs. */
-const RESOLVING_BUILTINS = new Set(['Promise.resolve', 'Promise.all', 'Promise.allSettled', 'Promise.race', 'Promise.any']);
-/** Array methods whose result is elements of the list they are called on, or a list of them. */
 /** The generated module's exports compiled code imports differently (see `importEdits`). */
 const WATCHED_IMPORTS = new Set([DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
-const ELEMENT_KEEPERS = new Set(['filter', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse', 'find', 'findLast', 'at']);
-/** Array methods that call the function they are passed right away, with the elements. */
-const ARRAY_CALLBACKS = new Set([
-  'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted',
-]);
 
 /** A guard hoisted to where the query starts: `x` (positive), `!x`, or `x == null` (nullish, for `x ?? ...`). */
 interface HoistedGuard {
@@ -1179,9 +1151,6 @@ const NOTHING_PASSED: PassedValues = Object.freeze({
 
 /** Nothing is known about what is passed: a function handed over by reference. */
 const UNKNOWN_PASSED: PassedValues = Object.freeze({ ...NOTHING_PASSED, restFrom: 0 });
-
-/** Declarations in libraries and declaration files: code the compiler cannot see into. */
-const isExternalPath = (path: string): boolean => path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(path);
 
 const variableIn = (value: ArgValue): boolean =>
   value.kind === 'variable' ||
@@ -8292,7 +8261,7 @@ export class ModuleAnalysis {
       return !this.isFunctionLiteral(value) && this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length > 0 &&
         (!this.functionsOf(value).length || this.followedOpaque(this.functionsOf(value), undefined, owner, depth, pending));
     })) return 'opaque';
-    if (this.libraryDeclarations(handled)) return this.builtinLeaves(callee, args);
+    if (this.libraryDeclarations(handled)) return builtinLeaves(callee, args, this.builtins);
     if (invoked) return 'opaque';
     if (/^use[A-Z]/.test(target!.symbol!.name)) return 'leaves';
     // A library function sees what it is given: an object of `roots`, or something holding one.
@@ -8763,43 +8732,26 @@ export class ModuleAnalysis {
     });
   }
 
-  /**
-   * What a built-in of the language runs of what it is handed: the iterator of an
-   * iterable (`Array.from(it)`, `new Set(it)`, `Promise.all(it)`, `Object.fromEntries(it)`,
-   * see `iterationLeaves`), or a conversion to a primitive (`String(v)`, `Math.max(v)`,
-   * `JSON.stringify(v)`, see `coercionRuns`). Any other built-in runs nothing of the program's.
-   */
-  private builtinLeaves(callee: Ast.Node, args: readonly Ast.Node[]): 'leaves' | 'opaque' {
-    const k = this.kind;
-    const node = this.skipOuter(callee);
-    const name = node.kind === k.Identifier ? (node as Ast.Identifier).text
-      : node.kind === k.PropertyAccessExpression ? (node as Ast.PropertyAccessExpression).name.text : undefined;
-    const owner = node.kind === k.PropertyAccessExpression ? this.skipOuter((node as Ast.PropertyAccessExpression).expression) : undefined;
-    const ownerName = owner?.kind === k.Identifier ? (owner as Ast.Identifier).text : undefined;
-    const qualified = ownerName ? `${ownerName}.${name}` : name;
-    if (qualified === undefined) return 'leaves';
-    const values = args.map((arg) => (arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg));
-    // Every listener of the event runs, wherever it was added.
-    if (name === 'dispatchEvent') return 'opaque';
-    if (RESOLVING_BUILTINS.has(qualified)) {
-      const first = values[0] && this.skipOuter(values[0]);
-      const resolved = !first ? [] : qualified === 'Promise.resolve' ? [first]
-        : first.kind === k.ArrayLiteralExpression ? (first as Ast.ArrayLiteralExpression).elements.map((element) => element.kind === k.SpreadElement ? (element as Ast.SpreadElement).expression : element)
-        : [];
-      if (resolved.some((value) => this.awaitRuns(value))) return 'opaque';
-      if (first && qualified !== 'Promise.resolve' && first.kind !== k.ArrayLiteralExpression && this.facts.isList(this.checker.getNonNullableType(this.typeAt(first)))) {
-        const [element] = this.listItemTypes(this.checker.getNonNullableType(this.typeAt(first)));
-        if (element && this.awaitTypeRuns(element)) return 'opaque';
-      }
-    }
-    if (ITERATING_BUILTINS.has(qualified)) {
-      const first = values[0];
-      return first && this.iterationLeaves(first) === 'opaque' ? 'opaque' : 'leaves';
-    }
-    if (COERCING_BUILTINS.has(qualified) || ownerName === 'Math') {
-      return values.some((value) => this.coercionRuns(value)) ? 'opaque' : 'leaves';
-    }
-    return 'leaves';
+  /** What the built-in classifiers (builtins.ts) ask of this analysis, made once. */
+  private builtinHooks: (CopyHooks & LeafHooks) | undefined;
+  private get builtins(): CopyHooks & LeafHooks {
+    return this.builtinHooks ??= {
+      kind: this.kind,
+      host: this.host,
+      checker: this.checker,
+      facts: this.facts,
+      calleeTarget: (callee) => this.calleeTarget(callee),
+      mayBeList: (node) => this.mayBeList(node),
+      literalKey: (node) => this.literalKey(node),
+      skipOuter: (node) => this.skipOuter(node),
+      isFunctionLiteral: (node): node is Ast.ArrowFunction | Ast.FunctionExpression => this.isFunctionLiteral(node),
+      typeAt: (node) => this.typeAt(node),
+      listItemTypes: (type) => this.listItemTypes(type),
+      awaitRuns: (expression) => this.awaitRuns(expression),
+      awaitTypeRuns: (awaited) => this.awaitTypeRuns(awaited),
+      iterationLeaves: (expression) => this.iterationLeaves(expression),
+      coercionRuns: (expression) => this.coercionRuns(expression),
+    };
   }
 
   /** What defining a class runs (see `windowCallsIn`): decorators, the `extends` expression, computed names, static initializers and blocks. */
@@ -10967,7 +10919,7 @@ export class ModuleAnalysis {
 
   /** What a call of a built-in that copies makes new (see `copyOf`). */
   private copyDiffers(call: Ast.CallExpression, path: readonly string[], context: DiffersContext, depth: number): boolean {
-    const copy = this.copyOf(call);
+    const copy = copyOf(call, this.builtins);
     if (!copy) return false;
     if (copy.kind === 'deep') return true;
     if (copy.kind === 'assign') return !path.length && this.differs(call.arguments[0]!, [], context, depth + 1);
@@ -10981,45 +10933,6 @@ export class ModuleAnalysis {
       return !!returned?.length && returned.every((expression) => this.differs(expression, path.slice(1), context, depth + 1));
     }
     return false;
-  }
-
-  /**
-   * A built-in that returns a new object or list: `deep` copies everything in it
-   * (`structuredClone`, `JSON.parse`); `entries` makes each `[key, value]` pair new too;
-   * `with` puts the value given at its index; `map` holds what its callback returns;
-   * `assign` returns its target; any other makes only the container.
-   */
-  private copyOf(call: Ast.CallExpression):
-    | { kind: 'deep' | 'entries' | 'container' | 'assign' }
-    | { kind: 'with'; index: string | undefined; value: Ast.Node | undefined }
-    | { kind: 'map'; callback: FnNode | undefined }
-    | undefined {
-    const k = this.kind;
-    const target = this.calleeTarget(call.expression);
-    if (!target) return undefined;
-    const handle = target.symbol && (target.symbol.valueDeclaration ?? target.symbol.declarations[0]);
-    if (handle && !isExternalPath(handle.path)) return undefined;
-    const name = target.text;
-    if (!target.receiver) return name === 'structuredClone' ? { kind: 'deep' } : undefined;
-    const owner = target.receiver.kind === k.Identifier ? (target.receiver as Ast.Identifier).text : undefined;
-    if (owner === 'JSON') return name === 'parse' ? { kind: 'deep' } : undefined;
-    if (owner === 'Object') {
-      if (name === 'entries') return { kind: 'entries' };
-      if (name === 'assign') return call.arguments[0] ? { kind: 'assign' } : undefined;
-      return OBJECT_COPIES.has(name) ? { kind: 'container' } : undefined;
-    }
-    if (owner === 'Array') return name === 'from' || name === 'of' ? { kind: 'container' } : undefined;
-    if (owner === 'Map') return name === 'groupBy' ? { kind: 'container' } : undefined;
-    if (this.mayBeList(target.receiver)) {
-      if (name === 'with') return { kind: 'with', index: call.arguments[0] && this.literalKey(call.arguments[0]), value: call.arguments[1] };
-      if (name === 'map') {
-        const callback = call.arguments[0] && this.skipOuter(call.arguments[0]);
-        return { kind: 'map', callback: callback && this.isFunctionLiteral(callback) ? callback as FnNode : undefined };
-      }
-      if (LIST_COPIES.has(name)) return { kind: 'container' };
-    }
-    if (name === 'split' && this.typeAt(target.receiver).flags & this.host.backend.sync.TypeFlags.StringLike) return { kind: 'container' };
-    return undefined;
   }
 
   /**
