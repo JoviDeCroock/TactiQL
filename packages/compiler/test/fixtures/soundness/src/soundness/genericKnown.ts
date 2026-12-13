@@ -48,3 +48,6 @@ const memoPick = memo(pick);
 export function Memo() {
   return memoPick(startQuery().todos({ limit: 2 }), 'text');
 }
+export function RestSpread() {
+  return restItems('text', ...startQuery().todos({ limit: 3 }));
+}

@@ -38,7 +38,7 @@ export interface EffectRead {
  * and the rest of the analysis does not see either (`unfollowed`: a function that calls this one back), or a use the
  * walk does not know (`shape`), which leaves the call to the rest of the analysis.
  */
-export type UnresolvedKind = 'escape' | 'key' | 'beside' | 'whole' | 'unfollowed' | 'shape';
+export type UnresolvedKind = 'escape' | 'key' | 'beside' | 'whole' | 'loose' | 'unfollowed' | 'shape';
 
 export interface Unresolved {
   readonly at: Ast.Node;
@@ -53,6 +53,9 @@ export interface Unresolved {
   /** A `whole` use: the reader (`JSON.stringify()`, `for...in`), and whether it lists the fields rather than reading them. */
   readonly reader?: string;
   readonly lists?: boolean;
+  /** A `loose` use: the place of the call it is handed to (`its argument 1`, `"row" of its argument`) and that place's type. */
+  readonly place?: string;
+  readonly typed?: string;
   /** The walk stopped short here (a chain of calls deeper than it follows, more uses than it visits): a summary that holds this is not kept. */
   readonly capped?: boolean;
 }
@@ -96,6 +99,11 @@ export interface Relations {
    * function) whose parameter at `index` no type parameter types: what they read of the data is in no schema type there.
    */
   plainCallee(call: Ast.CallExpression, index: number): boolean;
+  /**
+   * Where a call takes `use`, the data or an object literal holding it, at a place typed `unknown` or `any`: the callee,
+   * the place, and its type. Undefined anywhere else.
+   */
+  looseAt(call: Ast.CallExpression, use: Ast.Node): { callee: string; place: string; typed: string } | undefined;
   /** As `keyParameter`, for a list of keys: also a rest parameter (`...keys: K[]`). */
   keyList(fn: GenericFn, list: Ast.Node): number | undefined;
   /**
@@ -193,7 +201,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   // Calls of this function with the data, as it is walked: the keys they pass are bound when the walk is done.
   const selfCalls: Ast.CallExpression[] = [];
   const fail = (at: Ast.Node, why: string, kind: UnresolvedKind = 'shape',
-    where?: { store?: string; parameter?: number; handed?: boolean; reader?: string; lists?: boolean }): void => {
+    where?: { store?: string; parameter?: number; handed?: boolean; reader?: string; lists?: boolean; place?: string; typed?: string }): void => {
     unresolved.push({ at, why, kind, ...where });
   };
   const isWrapper = (node: Ast.Node) => node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression ||
@@ -925,8 +933,15 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (effects.transfers.length) push(call, effects.returns === 'item' || effects.returns === 'list' ? effects.returns : 'box');
   };
   /** Data handed to a call the walk does not follow: a function the caller passes is an escape, any other call is left to the analysis. */
-  const handedOff = (call: Ast.CallExpression, use: Ast.Node): void => handedTo(call.expression, use, 'it is handed to a function the compiler does not follow',
-    relations.plainCallee(call, call.arguments.indexOf(use as Ast.Expression)) ? 'unfollowed' : 'shape');
+  const handedOff = (call: Ast.CallExpression, use: Ast.Node): void => {
+    // (Handed to a place typed to take anything, `opaque(value: unknown)`: what it reads is out of sight, as in plain code.)
+    // (Not a function the caller passes: that is said as one, `handedTo`.)
+    const passed = relations.keyParameter(fn, call.expression);
+    const loose = passed === undefined || passed === flow.index ? relations.looseAt(call, use) : undefined;
+    if (loose) return fail(use, 'it hands it to a place typed to take any value', 'loose', { reader: loose.callee, place: loose.place, typed: loose.typed });
+    handedTo(call.expression, use, 'it is handed to a function the compiler does not follow',
+      relations.plainCallee(call, call.arguments.indexOf(use as Ast.Expression)) ? 'unfollowed' : 'shape');
+  };
   const handedTo = (callee: Ast.Node, use: Ast.Node, why: string, kind: UnresolvedKind = 'shape'): void => {
     const index = relations.keyParameter(fn, callee);
     const name = skipOuter(callee);
