@@ -29499,7 +29499,26 @@ export class ModuleAnalysis {
         'Read each item with the key parameter itself, or with a literal field name.',
         { recipe: 'index-with-parameter' });
     }
-    if (escapes.length || key) return true;
+    // Handed whole to code that reads or lists every field (TACTIQL1351, as `JSON.stringify(todo)` is), or to a use the
+    // walk cannot follow and the rest of the analysis does not see either (a function that calls this one back).
+    const whole = effects.unresolved.find((each) => each.kind === 'whole');
+    if (whole) {
+      const where = whole.at.getSourceFile().fileName === this.file ? `line ${this.lineOf(whole.at)}` : this.host.position(whole.at);
+      this.report('error', codes.wholeRead, input.expression,
+        `"${this.text(input.expression)}" is ${typenames.join(' | ')} data that "${callee}" hands whole to ${whole.reader} ("${this.shortText(whole.at)}", ${where}), ` +
+          `which ${whole.lists ? 'lists' : 'reads'} every field the object has. The query selects the fields code reads by name, and "every field" is no ` +
+          `selection, so it would get only what other code happens to read. Name the fields in "${callee}", or pass it an object of the fields it needs.`,
+        { recipe: whole.lists ? 'read-fields-by-name' : 'name-the-fields' });
+    }
+    const unfollowed = effects.unresolved.find((each) => each.kind === 'unfollowed');
+    if (unfollowed) {
+      const where = unfollowed.at.getSourceFile().fileName === this.file ? `line ${this.lineOf(unfollowed.at)}` : this.host.position(unfollowed.at);
+      this.report('error', codes.slotNotTraceable, input.expression,
+        `"${callee}" ${unfollowed.why.replace(/^it /, '')} ("${this.shortText(unfollowed.at)}", ${where}), and the compiler does not follow the data there, so what is read of ` +
+          `"${this.text(input.expression)}" there is not fetched. Read the fields before the call, or have one function read them.`,
+        { recipe: 'type-with-fields' });
+    }
+    if (escapes.length || key || whole || unfollowed) return true;
     return !leave && !effects.unresolved.length && !effects.transfers.length;
   }
 
@@ -29559,7 +29578,8 @@ export class ModuleAnalysis {
     const known = this.genericSummaries.get(id);
     if (known) return known;
     // Being walked (a function that calls itself with the data), or too deep: not followed.
-    if (known === null || depth > 4) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'shape' }] };
+    if (known === null) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'unfollowed' }], recursive: fn };
+    if (depth > 4) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'shape' }] };
     this.genericSummaries.set(id, null);
     const effects = checkBody(fn, {
       kind: this.kind,
@@ -29591,16 +29611,33 @@ export class ModuleAnalysis {
         return !!symbol && this.libraryDeclarations(symbol.declarations);
       },
       callee: (call, at, list) => {
-        // Only a name that declares the function, or a `const` of it: a value that may be one of several functions is not followed.
+        // A name that declares the function, or a `const` of it; else every function the callee can be (a method of a
+        // const object, either arm of a conditional), each followed, their effects together.
         const name = this.skipOuter(call.expression);
         const named = name.kind === this.kind.Identifier ? this.declarationOf(name) : undefined;
         const target = this.calleeFunction(call);
-        if (!target?.body || isExternalPath(target.getSourceFile().fileName)) return undefined;
-        if (!same(named, target) && !(named?.kind === this.kind.VariableDeclaration && this.isConstName((named as Ast.VariableDeclaration).name) &&
-            (named as Ast.VariableDeclaration).initializer && same(this.skipOuter((named as Ast.VariableDeclaration).initializer!), target))) return undefined;
-        const flow = this.genericFlow(target, at);
-        if (!flow || flow.items !== list) return undefined;
-        return target.getSourceFile().fileName === this.file ? this.genericEffects(target, at, list, depth + 1) : this.host.genericEffectsFor(target, at, list, depth + 1);
+        const direct = !!target && (same(named, target) || (named?.kind === this.kind.VariableDeclaration && this.isConstName((named as Ast.VariableDeclaration).name) &&
+            !!(named as Ast.VariableDeclaration).initializer && same(this.skipOuter((named as Ast.VariableDeclaration).initializer!), target)));
+        let fns: FnNode[] = direct ? [target!] : [];
+        if (!direct) {
+          const found = this.functionsCalled(call.expression);
+          if (found.unknown || found.untyped || found.params.length) return undefined;
+          fns = found.fns.map((fn) => this.implementationOf(fn) ?? fn);
+        }
+        if (!fns.length) return undefined;
+        const all: Effects[] = [];
+        for (const fn of fns) {
+          if (!fn.body || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+          const flow = this.genericFlow(fn, at);
+          if (!flow || flow.items !== list) return undefined;
+          const effects = fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, at, list, depth + 1) : this.host.genericEffectsFor(fn, at, list, depth + 1);
+          if (!effects) return undefined;
+          all.push(effects);
+        }
+        return all.length === 1 ? all[0] : {
+          reads: all.flatMap((each) => each.reads), transfers: all.flatMap((each) => each.transfers),
+          sources: [...new Set(all.flatMap((each) => each.sources))], unresolved: all.flatMap((each) => each.unresolved),
+        };
       },
     }, { index, items });
     this.genericSummaries.set(id, effects);

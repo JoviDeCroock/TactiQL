@@ -32,10 +32,12 @@ export interface EffectRead {
 /**
  * What a use the walk cannot account for is: the data leaving the function where the call cannot see it (`escape`: a
  * store outside the function, a container or a function the caller passes), a key the compiler cannot tell (`key`), a
- * value the function puts beside the data that nothing follows (`beside`), or a use the walk does not know (`shape`),
- * which leaves the call to the rest of the analysis.
+ * value the function puts beside the data that nothing follows (`beside`), the data handed whole to code that reads or
+ * lists every field it has (`whole`: `JSON.stringify`, `Object.keys`, `for...in`), a use the walk knows it cannot follow
+ * and the rest of the analysis does not see either (`unfollowed`: a function that calls this one back), or a use the
+ * walk does not know (`shape`), which leaves the call to the rest of the analysis.
  */
-export type UnresolvedKind = 'escape' | 'key' | 'beside' | 'shape';
+export type UnresolvedKind = 'escape' | 'key' | 'beside' | 'whole' | 'unfollowed' | 'shape';
 
 export interface Unresolved {
   readonly at: Ast.Node;
@@ -47,6 +49,9 @@ export interface Unresolved {
   readonly parameter?: number;
   /** The escape is a call of that parameter with the data, not a container it is put into. */
   readonly handed?: boolean;
+  /** A `whole` use: the reader (`JSON.stringify()`, `for...in`), and whether it lists the fields rather than reading them. */
+  readonly reader?: string;
+  readonly lists?: boolean;
 }
 
 export interface Effects {
@@ -56,6 +61,8 @@ export interface Effects {
   /** Other parameters of the function whose values it puts beside the data (`fallback` of `first(items, fallback)`): sources too. */
   readonly sources: readonly number[];
   readonly unresolved: readonly Unresolved[];
+  /** Set on what a function being walked gives back to a call of itself (`pick(xs, other, depth - 1)` in `pick`). */
+  readonly recursive?: GenericFn;
 }
 
 /** A call the analyzer recognized as a built-in's, by declarations in the standard library. */
@@ -116,6 +123,17 @@ const BOX_RESULTS = new Set(['get', 'at', 'values', 'entries', 'keys', 'find', '
 const BOX_QUIET = new Set(['has', 'delete', 'clear', 'includes', 'indexOf']);
 /** Built-ins that make a container of what their first argument iterates. */
 const CONTAINER_OF = new Set(['Array.from', 'Set', 'Map', 'Object.values', 'Object.entries']);
+/** Built-ins that read every field of the object they are handed, or list its own keys (`lists`). */
+const WHOLE: Record<string, { reader: string; lists: boolean }> = {
+  'JSON.stringify': { reader: 'JSON.stringify()', lists: false },
+  'Response.json': { reader: 'Response.json()', lists: false },
+  'Object.keys': { reader: 'Object.keys()', lists: true },
+  'Object.values': { reader: 'Object.values()', lists: true },
+  'Object.entries': { reader: 'Object.entries()', lists: true },
+  'Object.getOwnPropertyNames': { reader: 'Object.getOwnPropertyNames()', lists: true },
+  'Object.getOwnPropertyDescriptors': { reader: 'Object.getOwnPropertyDescriptors()', lists: true },
+  'Reflect.ownKeys': { reader: 'Reflect.ownKeys()', lists: true },
+};
 const DEPTH = 6;
 
 export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effects {
@@ -142,7 +160,10 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   // Values put into a container this function makes, from the container's side: each is an item, a list or a container
   // of them, a new empty container, or holds no object, checked when the walk is done.
   const putIn: Ast.Node[] = [];
-  const fail = (at: Ast.Node, why: string, kind: UnresolvedKind = 'shape', where?: { store?: string; parameter?: number; handed?: boolean }): void => {
+  // Calls of this function with the data, as it is walked: the keys they pass are bound when the walk is done.
+  const selfCalls: Ast.CallExpression[] = [];
+  const fail = (at: Ast.Node, why: string, kind: UnresolvedKind = 'shape',
+    where?: { store?: string; parameter?: number; handed?: boolean; reader?: string; lists?: boolean }): void => {
     unresolved.push({ at, why, kind, ...where });
   };
   const isWrapper = (node: Ast.Node) => node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression ||
@@ -183,6 +204,13 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       // `const { text } = item`: a read of text.
       for (const element of (name as Ast.ObjectBindingPattern).elements) {
         const binding = element as Ast.BindingElement;
+        // `const { [key]: value } = item`: a read by that key.
+        if (binding.propertyName?.kind === k.ComputedPropertyName && !binding.dotDotDotToken && !binding.initializer && binding.name?.kind === k.Identifier) {
+          const step = keyOf((binding.propertyName as Ast.ComputedPropertyName).expression);
+          if (!step) return fail(binding, 'it takes the item apart by a key the compiler cannot tell', 'key');
+          reads.push({ path: [step], at: binding });
+          continue;
+        }
         const property = binding.propertyName ?? binding.name;
         if (!property || binding.dotDotDotToken || binding.initializer || binding.name?.kind !== k.Identifier ||
             (property.kind !== k.Identifier && property.kind !== k.StringLiteral)) return fail(binding, 'it takes the item apart');
@@ -399,6 +427,12 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     body.forEachChild(walk);
     return out;
   };
+  /** `key in item`, `Object.hasOwn(item, key)`: the field the key names is read, as its presence. */
+  const presence = (keyNode: Ast.Node, at: Ast.Node): void => {
+    const step = keyOf(keyNode);
+    if (!step) return fail(at, 'it tests whether the item has a field by a key the compiler cannot tell', 'key');
+    reads.push({ path: [step], at });
+  };
   /** A read starting at `access`, followed through more literal reads below it (`item[key].author.name`). */
   const read = (first: EffectKey, access: Ast.Node) => {
     const path: EffectKey[] = [first];
@@ -529,6 +563,9 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
         const operator = binary.operatorToken.kind;
         if (operator === k.EqualsEqualsEqualsToken || operator === k.ExclamationEqualsEqualsToken ||
             operator === k.EqualsEqualsToken || operator === k.ExclamationEqualsToken) return;
+        // `key in item`: whether the field is there, which it is only when it is selected.
+        if (operator === k.InKeyword && binary.right === use && role === 'item') return presence(binary.left, binary);
+        if (operator === k.InKeyword && binary.right === use) return;
         if (operator === k.QuestionQuestionToken || operator === k.BarBarToken || operator === k.AmpersandAmpersandToken) {
           if (operator === k.AmpersandAmpersandToken && binary.left === use) return;
           // (`a ?? make()`: the other side is a value too, which has to be one the walk accounts for.)
@@ -555,6 +592,12 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       case k.VoidExpression:
       case k.ExpressionStatement:
         return;
+      case k.ForInStatement:
+        if ((parent as Ast.ForInStatement).expression !== use) break;
+        // (Over a list: its indices, and each item read by one is followed where it is read.)
+        if (role === 'list') return;
+        if (role === 'item') return fail(use, 'it lists the fields of the item with for...in', 'whole', { reader: 'for...in', lists: true });
+        break;
       case k.IfStatement:
       case k.WhileStatement:
       case k.DoStatement:
@@ -648,6 +691,12 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
         callbacks.set(callback, { call: call as Ast.CallExpression, method: 'reduce' });
         return bind(callback.parameters[0].name, 'box', callback.parameters[0]);
       }
+      if (builtin.name === 'Object.hasOwn' && index === 0 && role === 'item' && call.arguments?.[1]) return presence(call.arguments[1], call);
+      const whole = WHOLE[builtin.name];
+      if (whole && index === 0 && (role === 'item' || (!whole.lists && role !== 'pairs' && role !== 'pair'))) {
+        return fail(use, `it hands it to ${whole.reader}`, 'whole', whole);
+      }
+      if (whole?.lists && index === 0 && role === 'list' && builtin.name === 'Object.keys') return;
       if (CONTAINER_OF.has(builtin.name) && index === 0 && (role === 'list' || role === 'box')) {
         const mapper = call.arguments?.[1] && skipOuter(call.arguments[1]);
         if (builtin.name === 'Array.from' && mapper) return fail(call, '"Array.from" maps the items');
@@ -660,6 +709,13 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (role === 'item' && relations.callbackParameter(fn, call as Ast.CallExpression, index) !== undefined) return;
     const effects = role === 'box' ? undefined : relations.callee(call, index, role === 'list');
     if (!effects) return handedOff(call as Ast.CallExpression, use);
+    // This function again, with the data where it takes it: what it reads there by the keys this call gives, bound when
+    // the walk is done. Another function walked now calls this one back: not followed, and said.
+    if (effects.recursive === fn && index === flow.index) {
+      selfCalls.push(call as Ast.CallExpression);
+      return;
+    }
+    if (effects.recursive) return fail(use, 'it hands it to a function that calls this one back with it', 'unfollowed');
     // What the callee reads, by keys this call gives it: a literal, or a key this function is given.
     for (const each of effects.reads) {
       const path: EffectKey[] = [];
@@ -706,6 +762,38 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (unresolved.length > 32) break;
     visit(next.node, next.role);
   }
+  // What this function reads by a key parameter, where a call of itself gives another key there (`pick(xs, 'text', 0)`):
+  // read by that key too, until no call gives a new one.
+  const known = new Set(reads.map((each) => JSON.stringify(each.path)));
+  for (let round = 0, grew = selfCalls.length > 0; grew && round < 4; round++) {
+    grew = false;
+    for (const call of selfCalls) {
+      for (const each of [...reads]) {
+        const path: EffectKey[] = [];
+        for (const step of each.path) {
+          const given = 'parameter' in step ? call.arguments[step.parameter] : 'returned' in step ? call.arguments[step.returned] : undefined;
+          const same = given && relations.keyParameter(fn, given) === ('parameter' in step ? step.parameter : 'returned' in step ? step.returned : -1);
+          if (!given || same || 'names' in step) {
+            path.push(step);
+            continue;
+          }
+          const bound = 'parameter' in step ? keyOf(given) : undefined;
+          if (!bound) {
+            fail(call, 'it calls itself with a key the compiler cannot tell', 'key');
+            break;
+          }
+          path.push(bound);
+        }
+        if (path.length !== each.path.length) continue;
+        const id = JSON.stringify(path);
+        if (known.has(id)) continue;
+        known.add(id);
+        reads.push({ path, at: call });
+        grew = true;
+      }
+    }
+  }
+  if (known.size > 64) fail(fn, 'it calls itself with too many keys to follow', 'unfollowed');
   for (const value of putIn) {
     const node = skipOuter(value);
     const held = (['item', 'list', 'box', 'read'] as const).some((role) => seen.has(`${key(value)}:${role}`) || seen.has(`${key(node)}:${role}`));

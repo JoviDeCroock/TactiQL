@@ -2313,6 +2313,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(documents('genericLocals.ts')[`genericLocals_${name}Query`]).toMatch(read);
   });
 
+  it.each([
+    ['Destructure', ['text']], ['HasOwn', ['text']], ['In', ['done']], ['Recurse', ['done', 'text']], ['ViaMethod', ['text']],
+  ])("selects what a generic helper reads by the call's key through a computed binding, a presence test, a call of itself or a method of a const object: %s", (name, fields) => {
+    expect(rootFields(documents('genericShapes.ts')[`genericShapes_${name}Query`]!, 'todos')).toEqual(fields);
+  });
+
+  it('says where a generic helper hands the data whole to code that reads or lists every field, or to a helper that calls it back', () => {
+    const diagnostics = failures(compile('genericShapesErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '9 TACTIQL1351 read-fields-by-name', '15 TACTIQL1351 read-fields-by-name', '21 TACTIQL1351 read-fields-by-name',
+      '27 TACTIQL1351 name-the-fields', '37 TACTIQL1351 read-fields-by-name', '48 TACTIQL1007 type-with-fields',
+    ]);
+    expect(diagnostics.map((diagnostic) => diagnostic.message.match(/hands whole to ([^ ]+)/)?.[1])).toEqual([
+      'Object.keys()', 'Object.values()', 'Object.entries()', 'JSON.stringify()', 'for...in', undefined,
+    ]);
+    expect(diagnostics[5]!.message).toContain('"ping" hands it to a function that calls this one back');
+  });
+
   it("selects what is read of a generic helper's result on every source it can come from: the argument and the callback that supplies another", async () => {
     const all = documents('genericResults.ts');
     expect(rootFields(all.genericResults_ChooseQuery!, 'todos')).toEqual(['text']);
