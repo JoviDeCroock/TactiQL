@@ -1238,7 +1238,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
           },
         );
       // `<Hydrate>` waits for what is on its way, cancelled or not.
-      trackDefinition(client, key, request.catch(() => {}));
+      trackDefinition(client, key, request, true);
       return request;
     },
 
@@ -1246,8 +1246,10 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
       const compiled = definition(value, 'fetch');
       const [arg, options] = split(compiled, rest);
       const [variables, param] = definitionVariables(client, compiled, arg, callDirectives(options));
-      if (!skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
-      return compiled.read(await run(compiled.artifact, variables, options as FetchOptions | undefined), param);
+      const fetched = run(compiled.artifact, variables, options as FetchOptions | undefined);
+      // `<Hydrate>` sends what this call brought, once it settles.
+      if (!skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key, fetched);
+      return compiled.read(await fetched, param);
     },
 
     async query(artifact, variables, read, options) {
@@ -1271,8 +1273,9 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
         for (let index = 0; ; index++) {
           const [variables, resolved] = pageWith(compiled, param, arg, values);
           // Page one is what a client's `startPages(definition, arg)` renders first: `<Hydrate>` sends it.
-          if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
-          const page = compiled.read(await run(compiled.artifact, variables, options, index ? 'page' : 'call'), resolved, arg);
+          const fetched = run(compiled.artifact, variables, options, index ? 'page' : 'call');
+          if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key, fetched);
+          const page = compiled.read(await fetched, resolved, arg);
           yield page;
           if (signal?.aborted) throw abortReason(signal);
           // A `{ previous }` feed's loop goes on toward the list's start: each page earlier than the one before.

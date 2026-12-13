@@ -225,6 +225,11 @@ const newer = (a: Fetched & { result?: SentResult }, b: Fetched & { result?: Sen
 interface RenderRecord {
   /** Request keys of the definitions it ran (`fetch`, `preload`): what its `<Hydrate>` sends. */
   readonly keys: Set<number>;
+  /**
+   * By key, what its own call brought (the record of `fetched` as the call settled): what its
+   * `<Hydrate>` sends, never what another render fetched of the key since.
+   */
+  readonly own: Map<number, SentResult | undefined>;
   /** What one of its `<Hydrate>`s sent of each key (the record of `fetched`): the next one sends what is newer. */
   readonly sent: Map<number, SentResult>;
   /** Its preloads on their way: its `<Hydrate>` waits for them, they are for the components below it. */
@@ -252,7 +257,7 @@ function renderRecord(hydration: Hydration, create: boolean): RenderRecord | und
   const render = renderOf();
   if (!render) return hydration.shared ? undefined : hydration.unscoped;
   let record = hydration.byRender.get(render);
-  if (!record && create) hydration.byRender.set(render, (record = { keys: new Set(), sent: new Map(), pending: new Set() }));
+  if (!record && create) hydration.byRender.set(render, (record = { keys: new Set(), own: new Map(), sent: new Map(), pending: new Set() }));
   return record;
 }
 
@@ -597,7 +602,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
     renders: 0,
     fetched: new Map(),
     byRender: new WeakMap(),
-    unscoped: { keys: new Set(), sent: new Map(), pending: new Set() },
+    unscoped: { keys: new Set(), own: new Map(), sent: new Map(), pending: new Set() },
     restored: new Map(),
     used: new Set(),
     latest: new Map(),
@@ -758,12 +763,18 @@ function checkShared(options: Omit<ConnectOptions, 'clientComponentsAsVisitor' |
 }
 
 /** A definition's request ran on this client in the render running now: that render's `<Hydrate>` sends its result. */
-export function trackDefinition(client: Client, key: number, pending?: Promise<unknown>): void {
+export function trackDefinition(client: Client, key: number, settles?: Promise<unknown>, waited = false): void {
   const hydration = hydrations.get(client);
   const record = hydration && renderRecord(hydration, true);
   if (!record) return;
   record.keys.add(key);
-  if (!pending) return;
+  // What the call brought is what the client recorded of the key as it settles (a cache's answer:
+  // what the server fetched of it before).
+  const keep = () => void record.own.set(key, hydration.fetched.get(key));
+  if (!settles) return keep();
+  // Chained on the call's own promise as it starts: kept before its caller goes on (a `<Hydrate>` right after `await api.preload()`).
+  const pending = settles.then(keep, keep);
+  if (!waited) return;
   record.pending.add(pending);
   void pending.finally(() => record.pending.delete(pending));
 }
@@ -833,7 +844,8 @@ export function takeHydration(client: Client, url?: string, directives?: Directi
   const record = renderRecord(hydration, false);
   if (!record && hydration.shared) noteSharedUnscoped(hydration);
   for (const key of record?.keys ?? []) {
-    const fetched = hydration.fetched.get(key);
+    // What this render's own call brought: another render of a shared api may have fetched the key since.
+    const fetched = record!.own.get(key);
     const result = fetched && asSent(fetched);
     if (!result || failsWhole(result) || record!.sent.get(key) === fetched) continue;
     record!.sent.set(key, fetched);
