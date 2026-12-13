@@ -609,24 +609,37 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const dataOf = (result: { data?: unknown }): object | undefined =>
     typeof result.data === 'object' && result.data !== null ? result.data : undefined;
 
+  /** By client, by the promise a call site suspends on, its wrapper (see `orDirectivesChange`). */
+  const suspendedOn = new WeakMap<Client, WeakMap<Promise<unknown>, Promise<unknown>>>();
+
   /**
    * What a call site suspends on, settled too by the client's next `api.setDirectives()`: Preact
    * renders a suspended component again only once what it threw settles, and a change of values
    * while a request of the previous ones is held must ask in the new ones at once (React renders
-   * it again on its own).
+   * it again on its own). One wrapper per request on its way, with one listener: the same request
+   * suspends on the same promise. Once the wrapper settled it is let go, so a render that suspends
+   * again on the request still on its way (one the change left as it was) gets a new one, not a
+   * settled promise that would render it again at once, and again.
    */
-  const orDirectivesChange = (client: Client, waiting: Promise<unknown>): Promise<unknown> =>
-    new Promise((resolve) => {
-      const stop = onDirectivesChange(client, () => {
-        stop();
-        resolve(undefined);
-      });
+  const orDirectivesChange = (client: Client, waiting: Promise<unknown>): Promise<unknown> => {
+    let byPromise = suspendedOn.get(client);
+    if (!byPromise) suspendedOn.set(client, (byPromise = new WeakMap()));
+    const known = byPromise.get(waiting);
+    if (known) return known;
+    const each = byPromise;
+    const wrapper = new Promise<unknown>((resolve) => {
+      let stop = () => {};
       const settle = () => {
         stop();
+        if (each.get(waiting) === wrapper) each.delete(waiting);
         resolve(undefined);
       };
+      stop = onDirectivesChange(client, settle);
       waiting.then(settle, settle);
     });
+    byPromise.set(waiting, wrapper);
+    return wrapper;
+  };
 
   const awaitResult = (
     client: Client,

@@ -34,6 +34,16 @@ export function Price({ country }: { country?: 'CA' | 'US' }) {
   return <p>{found?.price};</p>;
 }
 
+/** How many times CountedPrice rendered. */
+export const counted = { renders: 0 };
+
+/** Canada's price, whatever the client's values: a change of them leaves its request as it is. */
+export function CountedPrice() {
+  counted.renders++;
+  const found = startQuery(product, 'p1', { directives: { inContext: { country: 'CA' } } });
+  return <p>{found?.price};</p>;
+}
+
 export function KeyedPrice({ product }: { product: Product }) {
   return <p>{startQuery(product).price};</p>;
 }
@@ -102,7 +112,7 @@ export function DeferredMarket() {
 `,
 };
 
-type App = Exports & Record<'Price' | 'Market' | 'NestedMarket' | 'ClientMarket' | 'KeyedPrice' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
+type App = Exports & { counted: { renders: number } } & Record<'Price' | 'Market' | 'NestedMarket' | 'ClientMarket' | 'KeyedPrice' | 'CountedPrice' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
 const apps = new Map<Framework, App>();
 
 beforeAll(async () => {
@@ -392,6 +402,32 @@ it('without a cache among the exchanges, the probe that looks for it is never se
     await until(() => expect(view.text()).toBe('US 10;CA 10;'));
     expect(fixture.sent.map(({ operation, country }) => `${operation} ${country}`).sort()).toEqual(['Prices_productQuery CA', 'Prices_productQuery US']);
   } finally {
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it.each(['react', 'preact'] as const)('%s: a request a directives change leaves as it is stays suspended once, without rendering again and again', async (framework) => {
+  const held = gate();
+  const fixture = server({ hold: () => held.promise });
+  const api = apiOf(framework, fixture);
+  const app = apps.get(framework)!;
+  const view = await screen(framework, api.client);
+  try {
+    view.show(view.h(app.CountedPrice));
+    await until(() => expect(fixture.sent.map(({ country }) => country)).toEqual(['CA']));
+    expect(view.text()).toBe('loading');
+    const before = app.counted.renders;
+    // Its values are its own: the change settles what it suspends on, it renders, and suspends
+    // again on the same request, still on its way, until that answers.
+    api.setDirectives(US);
+    await new Promise((settle) => setTimeout(settle, 100));
+    expect({ text: view.text(), sent: fixture.sent.length }).toEqual({ text: 'loading', sent: 1 });
+    expect(app.counted.renders - before).toBeLessThanOrEqual(2);
+    held.release();
+    await until(() => expect(view.text()).toBe('CA 10;'));
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['CA']);
+  } finally {
+    held.release();
     view.unmount();
   }
 }, compileLimit(1));
