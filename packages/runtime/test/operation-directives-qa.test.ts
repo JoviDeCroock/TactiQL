@@ -1,4 +1,4 @@
-import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
+import { cacheExchange, fetchExchange, mapExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { persistedExchange } from '@urql/exchange-persisted';
 import { Window } from 'happy-dom';
@@ -320,6 +320,78 @@ it('a nested feed’s loadMore() while api.setDirectives() is on its way asks in
     expect(fixture.sent.map(({ operation, country }) => `${operation} ${country}`)).toEqual([`${MARKET} CA`, `${MARKET} US`, `${PAGES} US`]);
   } finally {
     fixture.releaseAll();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('under Graphcache with storage, a first operation in other values is not answered from the restored home records', async () => {
+  // What a Canadian visit left in the storage (Graphcache's offline storage: IndexedDB in a browser),
+  // as Graphcache writes it (it persists nothing while NODE_ENV is test).
+  const kept: Record<string, string> = {
+    'Query.product({"id":"p1"})': ':"Product:p1"',
+    'Product:p1.__typename': '"Product"',
+    'Product:p1.id': '"p1"',
+    'Product:p1.price': '"CA 10"',
+  };
+  const storage = {
+    writeData: async () => {},
+    readData: async () => ({ ...kept }),
+    writeMetadata: () => {},
+    readMetadata: async () => [],
+  };
+  const app = apps.get('react')!;
+  const connectWith = (fixture: ReturnType<typeof server>) => app.connect({
+    url: 'http://localhost/graphql', preferGetMethod: false, fetch: fixture.fetch, directives: CANADA,
+    exchanges: [graphcache({ storage }), afterCacheExchange(), fetchExchange],
+  });
+  // The next visit: the store restored from the storage, the first operation a US reader's.
+  const fixture = server();
+  const view = await screen('react', connectWith(fixture).client);
+  try {
+    view.show(view.h(app.Price, { country: 'US' }));
+    await until(() => expect(view.text()).not.toBe('loading'));
+    await until(() => expect(view.text()).toBe('US 10;'));
+    view.show(view.h(app.Price, { country: 'US' }), view.h(app.Price, { country: 'CA' }));
+    await until(() => expect(view.text()).toBe('US 10;CA 10;'));
+    // The Canadian reader is answered from the restored store; the US one asked the network.
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['US']);
+  } finally {
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('under Graphcache, a first api.fetch in other values (network-only) writes nothing into the normalized store', async () => {
+  const fixture = server();
+  const app = apps.get('react')!;
+  const api = app.connect({
+    url: 'http://localhost/graphql', preferGetMethod: false, fetch: fixture.fetch, directives: CANADA,
+    exchanges: [graphcache(), afterCacheExchange(), fetchExchange],
+  });
+  const fetchIn = (country: string) => (api.fetch as (definition: unknown, arg: string, options: object) => Promise<unknown>)(app.product, 'p1', { directives: { inContext: { country } } });
+  expect(await fetchIn('US')).toMatchObject({ price: 'US 10' });
+  const view = await screen('react', api.client);
+  try {
+    view.show(view.h(app.Price, {}));
+    await until(() => expect(view.text()).toBe('CA 10;'));
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['US', 'CA']);
+  } finally {
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('without a cache among the exchanges, the probe that looks for it is never sent', async () => {
+  const fixture = server();
+  const app = apps.get('react')!;
+  const api = app.connect({
+    url: 'http://localhost/graphql', preferGetMethod: false, fetch: fixture.fetch, directives: CANADA,
+    exchanges: [mapExchange({}), fetchExchange],
+  });
+  const view = await screen('react', api.client);
+  try {
+    view.show(view.h(app.Price, { country: 'US' }), view.h(app.Price, {}));
+    await until(() => expect(view.text()).toBe('US 10;CA 10;'));
+    expect(fixture.sent.map(({ operation, country }) => `${operation} ${country}`).sort()).toEqual(['Prices_productQuery CA', 'Prices_productQuery US']);
+  } finally {
     view.unmount();
   }
 }, compileLimit(1));
