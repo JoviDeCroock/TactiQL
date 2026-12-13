@@ -343,13 +343,41 @@ export class TypeFacts {
       } else if (type.flags & TypeFlags.TypeParameter) {
         const constraint = this.checker.getBaseConstraintOfType(type);
         names = constraint && constraint.id !== type.id ? this.direct(constraint) : NONE;
+      } else if (type.flags & TypeFlags.Substitution) {
+        // `NoInfer<Todo>`, which a library's props give a function written in them (react-data-grid's `renderCell: ({ row })
+        // => ...` gets `RenderCellContentProps<NoInfer<Todo>>`): the type it stands for.
+        const base = (type as Sync.SubstitutionType).getBaseType();
+        names = base.id !== type.id ? this.direct(base) : NONE;
       } else {
         const name = this.objectName(type);
-        names = name ? [name] : NONE;
+        names = name ? [name] : type.isMappedType() ? this.mappedOver(type) : NONE;
       }
       this.directNames.set(type.id, names);
     }
     return names;
+  }
+
+  /**
+   * A type a library makes of a row type by mapping every one of its fields (`Readonly<R>`, `Partial<R>`, `Required<R>`,
+   * `{ [K in keyof R]: R[K] }` of a `Simplify<R>`): a value of it is the row's data, as `R & {}` is. Not one that keeps
+   * some fields (`Pick<Todo, 'id'>`, `Omit<...>`) or renames them (`as`): a parameter typed so says which fields it reads.
+   */
+  private mappedOver(type: Sync.MappedType): readonly string[] {
+    if (type.getNameType()) return NONE;
+    // Each value is `Todo[K]` (`Partial`'s, `Todo[K] | undefined`; not `{ [K in keyof Todo]: boolean }`), and every field
+    // of `Todo` is a key (not `Record<string, Todo>`, or `Pick`).
+    const { TypeFlags } = this.backend.sync;
+    const values = type.getTemplateType();
+    const template = values.flags & TypeFlags.Union
+      ? (values as Sync.UnionOrIntersectionType).getTypes().filter((each) => !(each.flags & (TypeFlags.Undefined | TypeFlags.Null)))
+      : [values];
+    const access = template.length === 1 ? template[0]! : undefined;
+    if (!access?.isIndexedAccessType() || access.getIndexType().id !== type.getTypeParameter().id) return NONE;
+    const mapped = access.getObjectType();
+    const names = this.direct(mapped);
+    const fields = new Set(this.checker.getPropertiesOfType(type).map((property) => property.name));
+    const own = this.checker.getPropertiesOfType(mapped);
+    return names.length === 1 && own.length > 0 && own.every((property) => fields.has(property.name)) ? names : NONE;
   }
 
   /**

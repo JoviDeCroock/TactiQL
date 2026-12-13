@@ -224,3 +224,65 @@ declare module 'remeda' {
 declare module 'any-copy' {
   export function mergeAll<T extends object, S extends object>(target: T, source: S): Record<string, T[keyof T] | S[keyof S]>;
 }
+// A grid whose component is a generic class, as AG Grid's `AgGridReact<TData>` is (classGrid*.tsx): its columns name a
+// field by a path type built from the row's (`ColDefField<TData>`), and take a renderer typed `any`. `FunctionGrid` is
+// the same props on a generic function component.
+declare module 'class-grid' {
+  import { Component } from 'react';
+  type Keys<T> = Extract<keyof T, string>;
+  type OwnPaths<T> = { [K in Keys<T>]: `${K}` }[Keys<T>];
+  type NestedPaths<T, D extends unknown[]> = D['length'] extends 2 ? never : {
+    [K in Keys<T>]: T[K] extends ((...args: any[]) => any) | undefined ? never
+      : T[K] extends readonly unknown[] | null | undefined ? `${K}.${number}`
+      : T[K] extends object | null | undefined ? `${K}.${FieldPaths<NonNullable<T[K]>, [...D, unknown]>}` : never;
+  }[Keys<T>];
+  export type FieldPaths<T, D extends unknown[] = []> = OwnPaths<T> | NestedPaths<T, D>;
+  export interface CellParams<TData> { data: TData | undefined; value: unknown }
+  export interface ColDef<TData = any> {
+    field?: FieldPaths<TData>;
+    headerName?: string;
+    valueGetter?: (params: CellParams<TData>) => unknown;
+    cellRenderer?: any;
+  }
+  export interface GridProps<TData = any> {
+    rowData?: TData[] | null;
+    columnDefs?: ColDef<TData>[] | null;
+    getRowId?: (params: { data: TData }) => string;
+  }
+  export class Grid<TData = any> extends Component<GridProps<TData>> {}
+  export function FunctionGrid<TData = any>(props: GridProps<TData>): JSX.Element;
+  // MUI X declares its grids as a const typed by call signatures (`declare const DataGrid: DataGridComponent`), with more
+  // props than the compiler looks into for a component's slots (wideGrid*.tsx).
+  type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  export type WideGridProps<TData> = GridProps<TData> & { rows?: readonly TData[] } & { [K in `option${Digit}${Digit}`]?: string };
+  interface WideGridComponent {
+    <TData = any>(props: WideGridProps<TData>): JSX.Element;
+    propTypes?: any;
+  }
+  export const WideGrid: WideGridComponent;
+}
+// react-data-grid 7's types as it declares the parts the fixtures use (dataGrid*.tsx): a plain `string` key, a cell function
+// given `{ row }`, and columns typed with `NoInfer<R>`, so a function written in them gets `NoInfer<Todo>` rows.
+declare module 'data-grid' {
+  export interface RenderCellProps<TRow> { row: TRow; rowIdx: number }
+  export interface Column<TRow> {
+    readonly key: string;
+    readonly name: string;
+    readonly renderCell?: ((props: RenderCellProps<TRow>) => unknown) | null;
+  }
+  export interface DataGridProps<R> {
+    columns: readonly Column<NoInfer<R>>[];
+    rows: readonly R[];
+  }
+  export function DataGrid<R>(props: DataGridProps<R>): JSX.Element;
+}
+// The types a library can wrap its row in (libraryMarkers.tsx): each is the row's data, as `NoInfer<R>` is (data-grid).
+declare module 'marker-grids' {
+  type Simplify<T> = { [K in keyof T]: T[K] } & {};
+  export function ReadonlyGrid<R>(props: { rows: readonly R[]; cell: (row: Readonly<R>) => unknown }): JSX.Element;
+  export function PartialGrid<R>(props: { rows: readonly R[]; cell: (row: Partial<R>) => unknown }): JSX.Element;
+  export function EmptyGrid<R>(props: { rows: readonly R[]; cell: (row: R & {}) => unknown }): JSX.Element;
+  export function SimplifyGrid<R>(props: { rows: readonly R[]; cell: (row: Simplify<R>) => unknown }): JSX.Element;
+  export function PickGrid<R>(props: { rows: readonly R[]; cell: (row: Pick<R, Extract<'text', keyof R>>) => unknown }): JSX.Element;
+  export function MaskGrid<R>(props: { rows: readonly R[]; cell: (row: R, shown: { [K in keyof R]?: boolean }) => unknown }): JSX.Element;
+}

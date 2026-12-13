@@ -875,6 +875,59 @@ The rows are made where the query's data is, so every field they take is fetched
 holds for a chart's accessors, a virtual list's item renderer typed by a schema type, or any
 library that calls back with data it was given.
 
+### Grids given the rows and the columns together
+
+A grid that takes the rows and the columns as props of one element typed by the rows' type
+(AG Grid's `<AgGridReact<Todo>>`, react-data-grid's `<DataGrid>`) ties its columns to the rows:
+hand it the query's data, and each column selects what it names or reads.
+
+```tsx
+// src/TodoGrid.tsx
+import { AgGridReact } from 'ag-grid-react';
+import type { ColDef, ICellRendererParams } from 'ag-grid-community';
+import { startQuery, type Todo } from './graphql';
+
+const columns: ColDef<Todo>[] = [
+  { field: 'text' },
+  { field: 'author.name', headerName: 'Author' },
+  { headerName: 'Open', cellRenderer: (params: ICellRendererParams<Todo>) => (params.data?.status === 'OPEN' ? 'yes' : 'no') },
+];
+
+export function TodoGrid() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <AgGridReact<Todo> rowData={[...todos]} columnDefs={columns} />;
+}
+
+// src/TodoDataGrid.tsx
+import { DataGrid, type Column } from 'react-data-grid';
+import { startQuery, type Todo } from './graphql';
+
+const columns: readonly Column<Todo>[] = [{ key: 'text', name: 'Text', renderCell: ({ row }) => row.text }];
+
+export function TodoDataGrid() {
+  const todos = startQuery().todos({ limit: 20 });
+  return <DataGrid columns={columns} rows={todos} />;
+}
+```
+
+```graphql
+query TodoGridQuery { todos_eae30699: todos(limit: 20) { author { id name } id status text } }
+query TodoDataGridQuery { todos_eae30699: todos(limit: 20) { id text } }
+```
+
+- Columns may be written in the element, in a `const` of the module, or in another module's
+  `const`. A `field` names a field, and a dotted one a path (`'author.name'`).
+- Props in a spread are read as if written as props when the object is written in the module
+  (`<AgGridReact {...{ rowData, columnDefs }} />`, or a `const` holding it).
+- A function at a member the library types `any` (AG Grid's `cellRenderer`) is read by its
+  parameter's type. Untyped there, it is TACTIQL1352: type the parameter by the row
+  (`(params: ICellRendererParams<Todo>) => ...`).
+- Columns that arrive as a prop or a parameter are TACTIQL1352: write the list in a `const` of the
+  module that renders the grid. A function written in another module is TACTIQL1055: write it in
+  that module too.
+- Props spread from a parameter (`<AgGridReact {...props} />`) are TACTIQL1007: pass the rows
+  explicitly after the spread.
+
 ## Libraries that read fields by name
 
 A library's declared types say what one call ties to the data it is handed: whatever else that
@@ -884,7 +937,8 @@ call hands the library in terms of the data's type parameter (`T` in
 **A string typed as a key of `T`** names a field of that data, and the field is fetched. The key
 may be written in the call, in a `const` the call is handed, or in a column a helper makes
 (`accessorKey: 'text'`, `helper.accessor('text')`). A dotted string is a path
-(`'author.name'`), as are lodash's shorthands for one.
+(`'author.name'`), as are lodash's shorthands for one. A grid's `field` is such a key
+([Grids given the rows and the columns together](#grids-given-the-rows-and-the-columns-together)).
 The same holds for each method of a chain (`_(todos).sortBy('text')`, `chain(todos)`), an
 object or a `[key, value]` pair that matches the data (`filter(todos, { done: true })`), and a
 record the library groups the data into (`groupBy`, `keyBy`, `countBy`, `partition`): its keys

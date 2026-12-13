@@ -44,6 +44,7 @@ The **Takes** column says which of three things a place uses:
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
 | `isExternalCallLike` | 1 | outside | Inside: followed where it is called. | `soundness/src/soundness/annotatedLibraryCallbacks.ts` |
+| `packageCode` | 1 | outside | Whether a call runs a package's code: its declaration has no code and is not the language's, the runtime's, the generated module's or a `useAction()` run; then a spread handed to it is walked as its props or arguments, or said (`unreadArguments`, `spreadPassThrough`). A value of several functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/gridSpreadsErrors.tsx` |
 | `isExternalCall` | 1 | outside | Inside, as above. | `soundness/src/soundness/castIntoLibrary.ts` |
 | `libraryCallbackOf` | 1 | outside | Grouping and wording only (`groupKept`): whether a function handed to a call is handed to code out of sight. What it reads is reported whatever this says. A value of project functions is inside. | `soundness/src/soundness/tableColumns.tsx` |
 | `libraryArgument` | 1 | outside | Whether a cast `as any` is an argument of a library call, for TACTIQL1160's wording. A value of project functions is inside. | `soundness/src/soundness/castIntoLibrary.ts` |
@@ -81,7 +82,7 @@ The **Takes** column says which of three things a place uses:
 | `blindCallee` | 1 | type | A callee typed `Function` (or `unknown` narrowed to it) or `(...args: any[]) => any` says nothing of the function that runs: schema data handed to it is TACTIQL1007 whatever else is read of it (QA12 #8). The declared signature's parameters, of each call signature of the value's type. | `soundness/src/soundness/opaqueCalleeErrors.ts` |
 | `spreadsByReference` | 1 | code | As `bindCallbacks`, for a function with fragments passed by reference. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `anyParameter` | 5 | code | The function whose parameter is typed `any`. For a value, `spreadEach` asks for each function (ef52e601: `showAny`'s was passed over). | `soundness/src/soundness/erased.ts` |
-| `libraryKeys` | 5 | outside, type | Schema data handed to a library at a position typed with a type parameter `T`: the generic signature the checker's one declares says which arguments of the same call name keys of `T` (see [Libraries that read fields by name](#libraries-that-read-fields-by-name)). A method called on the call's result where that is a wrapper of the data (`_(todos).sortBy('text')`, `chain(todos)`) is the checker's one, and its declaration's interface ties its own type parameters to the data the same way. The call that made a curried function the data is handed to (`fp.sortBy<Todo>('text')(todos)` of lodash/fp) is the checker's one, its type parameters tied through the alias it returns, or through the function that declares it as its result where that call names keys itself (`prop('text')(todo)` of ramda and remeda). A value of project functions is followed before this; a value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryKeys.ts` |
+| `libraryKeys` | 5 | outside, type | Schema data handed to a library at a position typed with a type parameter `T`: the generic signature the checker's one declares says which arguments of the same call name keys of `T` (see [Libraries that read fields by name](#libraries-that-read-fields-by-name)). A method called on the call's result where that is a wrapper of the data (`_(todos).sortBy('text')`, `chain(todos)`) is the checker's one, and its declaration's interface ties its own type parameters to the data the same way. The call that made a curried function the data is handed to (`fp.sortBy<Todo>('text')(todos)` of lodash/fp) is the checker's one, its type parameters tied through the alias it returns, or through the function that declares it as its result where that call names keys itself (`prop('text')(todo)` of ramda and remeda). A value of project functions is followed before this; a value of several library functions takes the checker's one. Not probed for that: open. A JSX element of a generic class component takes the construct signature of the tag's type that has type parameters, the checker's one (`classGrid.tsx`). | `soundness/src/soundness/libraryKeys.ts` |
 | `libraryReadsAnything` | 4 | outside, type | Schema data handed to a library at a position typed so it can read any field is TACTIQL1352. Whether the declaration has no code and is not the runtime's or the generated module's, and its parameter type. A value of several library functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/libraryAnyErrors.tsx` |
 | `libraryColumn` | 1 | outside, type | A value `libraryKeys` cannot open made by a call of code out of sight (`helper.accessor('text', ...)` of TanStack's column helper): the generic signature the checker's one declares says which arguments are at a `keyof` position, whose strings name fields; a function it is given reads the data as any callback does. A value of several functions, or a project function, is not opened: the value's type says what it holds, as before. | `soundness/src/soundness/tableColumns.tsx` |
 | `childKeys` | 2 | outside, type | The children of a library element given schema data (`<Bar dataKey="done">` in `<BarChart data={todos}>`): the checker's signature of each child, whose own type parameters say which of its props are keys or functions of a data point. Those name fields of data the types do not tie to the element's: TACTIQL1352 naming each. A child that is a value of several components takes the checker's one. Not probed for that: open. | `soundness/src/soundness/rechartsChartsErrors.tsx` |
@@ -98,7 +99,7 @@ The **Takes** column says which of three things a place uses:
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
 | `liveHandoff` | 2 | code | Whether a live query is handed to a project function: the same answer for each project function. A value of a project and a library function is not probed: open. | `live/src/liveErrors.tsx` |
 | `valueBodies` | 1 | code | A parameter of a callback whose callee is a project function with code is `unknown`: the same answer for each. A value that may also be a library function is not probed: open. | `soundness/src/soundness/qa9Refused.ts` |
-| `unreadUse` | 1 | code | The props of the component a tag names. A tag that is a value of several takes the checker's one. Not probed: open. | `app/src/flows/columns.tsx` |
+| `tagComponent` | 1 | code | The props of the component a tag names, for `unreadUse`. A tag that is a value of several takes the checker's one. Not probed: open. A tag with no function (a class) or one without a body, declared in a package, takes no write of its props: a const handed there, or spread there (`gridSpreads.tsx` `Held`), is opened (`classGrid.tsx` `Held`). | `app/src/flows/columns.tsx` |
 
 Paths are under `test/fixtures/`. The fixture is the one whose test reaches the site. A fixture
 that pins how a value is handled is named in the value column when it is another one.
@@ -159,7 +160,7 @@ kind of type, and what the types cannot answer is a diagnostic:
 | The parameter's type | What is selected | Fixture |
 | --- | --- | --- |
 | Names the fields (an interface, an object type) | Those fields (`sink`), as before | `app/src/soundness/declared.ts` |
-| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is TACTIQL1013; a field with arguments TACTIQL1007. A name that is no field of the data is left to the library. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
+| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is TACTIQL1013; a field with arguments TACTIQL1007. A first name that is no field of the data is left to the library; a later segment of a path that is none is TACTIQL1013 at the string. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
 | Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those; given the data, or an object holding it in a property | Nothing: TACTIQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
 
 The rule ties key and data through the type parameter, so they may meet in different statements
@@ -168,7 +169,9 @@ is followed to its literal in this module or another (`importedRegistry`), where
 what it holds (the host's `listWriter`). A value it cannot open (a parameter, a prop,
 a call's result) is read by its type against the declared one: a union of literals at a key
 position names each field; a string there (`accessorKey` of a `ColumnDef<Todo>[]` handed in) is
-TACTIQL1013 at that value, naming the member that holds it. Another module's list whose items may
+TACTIQL1013 at that value, naming the member that holds it; where the value's type also admits
+functions the library calls with the rows (a `ColumnDef<Todo>[]` prop with its `cell`), one
+TACTIQL1055 at the value names them, and the keys with them. Another module's list whose items may
 hold functions that take the data is also TACTIQL1055 (`registryHandedOut`): the keys in it are
 followed, the functions are not.
 
@@ -207,6 +210,53 @@ module, `useMemo` of them, a library call given none of the project's functions:
 function (`helper.accessor((todo) => ...)`) is not one: the function is called where the column
 meets the table, and the handoff stays what its TACTIQL1001 points at. Fixtures:
 `soundness/src/soundness/libraryColumnsMade.tsx`, `libraryColumnsMadeErrors.tsx`.
+
+A JSX element of a generic class component (`class Grid<TData> extends Component<GridProps<TData>>`,
+as AG Grid declares it) resolves to `Component`'s constructor, whose type parameters are not the
+row's. The tag's construct signature that has type parameters is the checker's one: its type
+parameters are taken from the element or inferred, and the props are walked as a generic function
+component's. A const handed to a prop of a package's component (a class, or a function without a
+body) is not taken for a list the component may write: it is opened as if written in place. A key
+typed by a path type (`field: 'author.name'`) selects the path, and a number after a list field
+steps into its items (`'author.todos.0'`). A function at a member the library types `any`
+(`cellRenderer`) is followed when its parameter's annotation carries the rows (`(params:
+CellParams<Todo>) => ...`, or a component of the module whose props do), and is TACTIQL1352 where it
+is given otherwise. A function of another module there, or at a member whose type hands it the
+rows (`cell: otherText`), is TACTIQL1055 at its name: its reads are not followed into its module.
+A function in another module's list (`columnDefs={importedColumns}`) is followed for what it
+selects; what it reads that is not followed (a row handed on, a parameter typed `any`) is one
+TACTIQL1055 at the name that hands the list here, unless `registryHandedOut`'s stands there already:
+a report at the function's own nodes would be placed in this module's text. A type the library
+wraps in `NoInfer` (react-data-grid's `columns: readonly Column<NoInfer<R>>[]`, which gives a
+function written in the element `NoInfer<Todo>` rows) is the type it wraps, and so is a mapped type
+whose keys are every field of the row and whose values are those fields (`Readonly<R>`,
+`Partial<R>`, `{ [K in keyof R]: R[K] }` of a `Simplify<R>`); one that keeps some (`Pick`),
+renames them (`as`), or maps them to other values (`{ [K in keyof R]?: boolean }`,
+`Record<string, R>`) is not. Where such a type is made (`pick(todo, ...)` of lodash, typed
+`Partial<T>` when `todo` may be null) it is still a part of the schema type. Fixtures:
+`soundness/src/soundness/classGrid.tsx`, `classGridErrors.tsx`, `dataGrid.tsx`, `dataGridErrors.tsx`,
+`libraryMarkers.tsx`.
+
+Props a library's element gets in a spread are walked as if written as props, where the spread's
+object is written in this module (in place, or a const no code writes, nested spreads followed):
+a later prop or spread takes the place of an earlier one, and rows it replaces select nothing of
+the columns. A spread the compiler cannot read is read by its type against the props' type, and
+what of the schema data it holds is not seen is TACTIQL1007 at it (a parameter of the whole props)
+or TACTIQL1055 at the columns (a parameter of them); the rows of a component's rest parameter
+(`{ title, ...rest }`) are its callers', and are walked where the columns are. A library call's
+arguments spread from a list written in this module are walked at their places; a spread of one
+that is not (a parameter, `sortBy(...args)`) holding schema data is TACTIQL1007 at it, with the
+arguments one by one. A function the language declares (`list.push(...todos)`) is followed where
+the list is. Fixtures: `soundness/src/soundness/gridSpreads.tsx`, `gridSpreadsErrors.tsx`.
+
+A const declared without a value in a package and typed by call signatures (MUI X's `declare const
+DataGrid: DataGridComponent`) is a package's component, as a declared function is: a const handed to
+its props is opened. A member of a package's type used as a tag is the one component its type
+names; of an object a package made of the data (`<table.FlexRender cell={cell} />` of TanStack
+Table 9), what it is given is the object's own, whose columns are followed where the object is
+made, so nothing is said of it. A component that spreads its props whole (`<DataGrid {...props}
+/>`) says what it cannot hand on at the spread; its callers' props are not said again. Fixtures:
+`soundness/src/soundness/wideGrid.tsx`, `wideGridErrors.tsx`; `libraries/src/libraries/tableV9.tsx`.
 
 A key position is also found by the declaration's shape where the type parameter does not reach
 it: a parameter whose type is a union of `string`, `number` and `symbol` (lodash's `PropertyName`,
@@ -457,6 +507,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `isLocalBinding` | 2 | own |  |
 | `declarationOf` | 3 | nodes | the gateway: the declaration of a name, in whichever file it is; each caller says what it reads of it |
 | `isExternalCallLike` | 1 | path |  |
+| `packageCode` | 2 | mixed | whether the callee's file is a package's and not the language's library, the runtime or the generated module (path); whether its declaration is a `useAction()` run (nodes) |
 | `castTypesOfParameter` | 1 | nodes | the body of a function handed schema data, in whichever file it is, for the casts of its parameter typed unknown |
 | `followThroughGeneric` | 1 | type | the declared signature of the project callee a call resolves to |
 | `enumeratesArgument` | 2 | mixed | whether the callee a library call resolves to is declared outside the project (path), and its declaration, for its generic signature (type) |
@@ -495,7 +546,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `callLeaves` | 2 | path |  |
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
-| `libraryKeys` | 9 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a value holding functions the library calls with the data is another module's list, which `registryHandedOut` says instead (`importedLiteral`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper); the declaration of the call that made a curried function (lodash/fp's), for its generic signature |
+| `libraryKeys` | 9 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a value holding functions the library calls with the data is another module's list, which `registryHandedOut` says instead (`importedLiteral`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper); the declaration of the call that made a curried function (lodash/fp's), for its generic signature; the function a member names (a declaration, or a const's function), for its parameters and whether its module is this one: another module's is TACTIQL1055, its body not read |
 | `childKeys` | 2 | nodes | the declaration of a library component a child element renders (its generic signature, and that it has no body) |
 | `curriedSource` | 1 | path | whether the name a curried function is called by is declared in another module (then refused by name), else its const's initializer in this module |
 | `sealedHelper` | 2 | mixed | the helper's own declaration, checked to be in M (own), and whether a name is that declaration (identity) |
@@ -629,7 +680,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `boundValues` | 1 | identity |  |
 | `findVariableNames` | 2 | identity |  |
 | `dynamicLoadOf` | 1 | path |  |
-| `unreadUse` | 2 | nodes | the props parameter of a component another file declares |
+| `unreadUse` | 1 | nodes | the declaration a callee names, for a parameter of a function (`visit(column)`) whose callers' functions are followed |
+| `tagComponent` | 2 | mixed | the props parameter of a component another file declares; the declaration a tag names when it has no function, for whether it is a class or a function without a body (nodes) declared in a package (path) |
 | `returnsItem` | 1 | own |  |
 | `parameterTag` | 1 | own |  |
 | `isLaterTag` | 1 | path |  |
@@ -652,7 +704,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `typeOnlyCallee` | 2 | nodes | the kind of a callee's declaration |
 | `spreadCallees` | 5 | nodes | a run's declaration (`isActionRun`), and the function a call runs |
 | `changedHolder` | 1 | host |  |
-| `spreadTagged` | 4 | nodes | a wrapper const's initializer and the functions it runs |
+| `spreadTagged` | 5 | mixed | a wrapper const's initializer and the functions it runs (nodes); whether a member a tag names is declared only in a package or a declaration file (path): the one component its type names (`<table.FlexRender>`) |
 | `memberImplementations` | 1 | nodes | the class or interface around a member's declarations |
 | `classMethodCall` | 2 | nodes | the class around a member's declarations |
 | `builtinMemberWrites` | 1 | own |  |
@@ -677,6 +729,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `feedAlong` | 1 | nodes | a const's initializer (an object literal) |
 | `contextFeeds` | 2 | nodes | a const's initializer (a hook call) |
 | `spreadPassThrough` | 1 | own |  |
+| `spreadObject` | 1 | own |  |
+| `spreadItems` | 1 | own |  |
 | `expectedAt` | 1 | nodes | a signature's declaration and the type syntax around it |
 | `unseen` | 2 | nodes | a run's declaration (`isActionRun`); through `builtPackage`, a `.d.ts` callee's parameter type syntax (a message only) |
 | `builtPackage` | 1 | nodes | the parameter type syntax of a callee declared in a `.d.ts` (a message only). A workspace package's `dist/` resolves to a project file, in the import closure |

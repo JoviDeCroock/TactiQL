@@ -295,7 +295,8 @@ const TANSTACK_TABLE_TYPES = `declare module '@tanstack/react-table' {
 
 /**
  * What the samples use of libraries that read fields by name, trimmed from their published types: lodash 4's
- * shorthands, and a chart typed to take any rows.
+ * shorthands, a chart typed to take any rows, AG Grid 37's class component and column paths, and react-data-grid 7's
+ * columns typed with `NoInfer<R>`.
  */
 const LIBRARY_TYPES = `declare module 'lodash' {
   type Many<T> = T | readonly T[];
@@ -316,6 +317,34 @@ const LIBRARY_TYPES = `declare module 'lodash' {
 }
 declare module 'charts' {
   export function BarChart(props: { data: any[]; dataKey: string }): null;
+}
+declare module 'ag-grid-community' {
+  type Keys<T> = Extract<keyof T, string>;
+  type OwnPaths<T> = { [K in Keys<T>]: \`\${K}\` }[Keys<T>];
+  type NestedPaths<T, D extends unknown[]> = D['length'] extends 2 ? never : {
+    [K in Keys<T>]: T[K] extends ((...args: any[]) => any) | undefined ? never
+      : T[K] extends readonly unknown[] | null | undefined ? \`\${K}.\${number}\`
+      : T[K] extends object | null | undefined ? \`\${K}.\${FieldPaths<NonNullable<T[K]>, [...D, unknown]>}\` : never;
+  }[Keys<T>];
+  type FieldPaths<T, D extends unknown[] = []> = OwnPaths<T> | NestedPaths<T, D>;
+  export interface ICellRendererParams<TData = any> { data: TData | undefined; value: unknown }
+  export interface ColDef<TData = any> {
+    field?: FieldPaths<TData>;
+    headerName?: string;
+    valueGetter?: (params: { data: TData | undefined }) => unknown;
+    cellRenderer?: any;
+  }
+}
+declare module 'ag-grid-react' {
+  import { Component } from 'react';
+  import type { ColDef } from 'ag-grid-community';
+  export interface AgGridReactProps<TData = any> { rowData?: TData[] | null; columnDefs?: ColDef<TData>[] | null }
+  export class AgGridReact<TData = any> extends Component<AgGridReactProps<TData>> {}
+}
+declare module 'react-data-grid' {
+  export interface RenderCellProps<TRow> { row: TRow; rowIdx: number }
+  export interface Column<TRow> { readonly key: string; readonly name: string; readonly renderCell?: ((props: RenderCellProps<TRow>) => unknown) | null }
+  export function DataGrid<R>(props: { columns: readonly Column<NoInfer<R>>[]; rows: readonly R[] }): null;
 }
 `;
 

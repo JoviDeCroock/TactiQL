@@ -1125,6 +1125,11 @@ interface Input {
   spread: boolean;
   /** Inside a list or object written in an argument (`schedule([{ run: show }])`): the way to it from the argument or property (`*`: an element). */
   nested?: readonly string[];
+  /**
+   * A member of a spread handed to code out of sight (`<DataGrid {...props} />`, `rows` of `props`), for `libraryKeys`:
+   * what it resolves to and its type. `expression` is the spread's.
+   */
+  held?: { targets: readonly Target[]; type: Sync.Type; text: string };
 }
 
 interface SinkContext {
@@ -2870,7 +2875,20 @@ export class ModuleAnalysis {
     } else {
       return undefined;
     }
-    const siblings = [...own, ...[...this.jsxAttributes(element)].filter(([other]) => other !== name).map(([, value]) => value)];
+    // The other props as the element ends up with them, a later attribute or spread winning: what a spread passes where its
+    // object can be read (`{...props}` of `const props = { rows: todos }`) is as if written as attributes.
+    const props = new Map<string, Ast.Node>();
+    const attributes = this.jsxAttributes(element);
+    for (const attribute of element.attributes.properties) {
+      if (attribute.kind === k.JsxSpreadAttribute) {
+        for (const [other, value] of this.spreadObject((attribute as Ast.JsxSpreadAttribute).expression) ?? []) props.set(other, value);
+        continue;
+      }
+      const written = attribute.kind === k.JsxAttribute && (attribute as Ast.JsxAttribute).name.kind === k.Identifier ? ((attribute as Ast.JsxAttribute).name as Ast.Identifier).text : undefined;
+      const value = written === undefined ? undefined : attributes.get(written);
+      if (written !== undefined && value) props.set(written, value);
+    }
+    const siblings = [...own, ...[...props].filter(([other]) => other !== name).map(([, value]) => value)];
     if (name !== 'children') siblings.push(...this.jsxChildren(element));
     return { node: element, index: 0, name, path: [name, ...path], siblings, receiver: undefined, ...(named ? { named: true as const } : {}), ...(uses ? { uses } : {}) };
   }
@@ -16717,6 +16735,9 @@ export class ModuleAnalysis {
     if (why === REPORTED || this.throughLiveField(node)) return;
     // Holds no data of a query (columns a helper no code hands data to makes, see `sealedHelper`): nothing is lost.
     if (!why && (this.sealedHelper(node) || this.resolve(node).sealed)) return;
+    // Columns the key walk could not open, said at the value already (TACTIQL1055, see `libraryKeys`): one cause, one diagnostic.
+    const start = node.getStart(this.sourceFile);
+    if (this.diagnostics.some((diagnostic) => diagnostic.code === codes.callbackUnbound && diagnostic.start === start && diagnostic.end === node.end)) return;
     const count = this.diagnostics.length;
     if (!this.castBack(node)) this.reportUntraceable(node, why, at);
     // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
@@ -18497,7 +18518,8 @@ export class ModuleAnalysis {
   private partOfSchemaType(type: Sync.Type): readonly string[] {
     const { TypeFlags } = this.host.backend.sync;
     const object = this.withoutNullish(type);
-    if (!(object.flags & TypeFlags.Object) || this.facts.direct(object).length) return [];
+    // (A mapped type that keeps every field, `Partial<Todo>`, is the data where it is read, and a part where it is made.)
+    if (!(object.flags & TypeFlags.Object) || (this.facts.direct(object).length && !object.isMappedType())) return [];
     const source = object.getAliasTypeArguments()[0];
     const typenames = source ? this.facts.direct(this.withoutNullish(source)) : [];
     if (!typenames.length) return [];
@@ -22410,8 +22432,17 @@ export class ModuleAnalysis {
         if (this.isAssignment(parent)) return parent;
         return undefined;
       }
-      case k.SpreadElement:
-        return parent.parent?.kind === k.ArrayLiteralExpression ? next(parent.parent) : parent;
+      case k.SpreadElement: {
+        if (parent.parent?.kind === k.ArrayLiteralExpression) return next(parent.parent);
+        // `sortBy(...args)`: a library function reads its arguments, as when written one by one (see the call's case).
+        const call = parent.parent;
+        if (call?.kind === k.CallExpression && !same((call as Ast.CallExpression).expression, parent) && this.isExternalCall(call as Ast.CallExpression)) {
+          const use = callbackUses(call as Ast.CallExpression, [0, 1, 2], node);
+          if (use) return use;
+          return plain(call) ? undefined : next(call);
+        }
+        return parent;
+      }
       case k.ArrayLiteralExpression:
       case k.ObjectLiteralExpression:
         return next(parent);
@@ -22477,6 +22508,13 @@ export class ModuleAnalysis {
         }
         return undefined;
       }
+      case k.JsxSpreadAttribute: {
+        // `<DataGrid {...props} />`: the element's props are a copy of its members. A package's component reads them, as
+        // a library function reads its arguments; a project component's use of each is not followed from here.
+        const element = parent.parent?.parent;
+        if (!element || !(element as Ast.JsxSelfClosingElement).tagName) return parent;
+        return this.tagComponent(element as Ast.JsxSelfClosingElement).packaged ? undefined : parent;
+      }
       case k.JsxExpression: {
         const attribute = parent.parent;
         if (attribute?.kind !== k.JsxAttribute) return parent;
@@ -22485,9 +22523,29 @@ export class ModuleAnalysis {
         if (!element || prop.kind !== k.Identifier) return attribute;
         const tag = (element as Ast.JsxSelfClosingElement).tagName;
         if (tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return undefined;
-        const fn = this.calleeFunction(element as Ast.JsxSelfClosingElement);
+        // A component of a package, a class (`<AgGridReact columnDefs={columns}>`) or a function declared without code: it
+        // reads its props, as a library function reads its arguments; functions given beside it may be given the items,
+        // and are followed.
+        const { fn, packaged } = this.tagComponent(element as Ast.JsxSelfClosingElement);
         const props = fn?.parameters[0];
-        if (!props) return fn ? undefined : attribute;
+        if (!fn || packaged) {
+          if (!packaged) return attribute;
+          for (const other of (attribute.parent as Ast.JsxAttributes).properties) {
+            const given = other.kind === k.JsxAttribute ? (other as Ast.JsxAttribute).initializer : undefined;
+            const value = given?.kind === k.JsxExpression ? (given as Ast.JsxExpression).expression : undefined;
+            if (!value || same(other, attribute) || !this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(value))).length) continue;
+            const fns = this.functionsOf(value);
+            if (!fns.length) return value;
+            for (const each of fns) {
+              for (const index of [0, 1, 2]) {
+                const use = parameterUse(each, index, value);
+                if (use) return use;
+              }
+            }
+          }
+          return undefined;
+        }
+        if (!props) return undefined;
         return this.propUse(props, (prop as Ast.Identifier).text, through, next) ;
       }
       case k.ReturnStatement:
@@ -22653,6 +22711,128 @@ export class ModuleAnalysis {
       if (name === undefined) continue;
       if (property.kind === k.PropertyAssignment) out.set(name, (property as Ast.PropertyAssignment).initializer);
       else if (property.kind === k.ShorthandPropertyAssignment) out.set(name, (property as Ast.ShorthandPropertyAssignment).name);
+    }
+    return out;
+  }
+
+  /**
+   * What a spread hands on where the compiler can read it, by property, the later one winning: an object written in place
+   * (`{...{ rows: todos }}`, spreads of such objects inside), or a `const` of this module holding one that no code writes
+   * (`const props = { rows: todos }`). Undefined for anything else (a parameter, a call's result).
+   */
+  private spreadObject(expression: Ast.Node, depth = 0): Map<string, Ast.Node> | undefined {
+    const k = this.kind;
+    if (depth > 4) return undefined;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file ||
+        !this.isConstName((declaration as Ast.VariableDeclaration).name) || !(declaration as Ast.VariableDeclaration).initializer ||
+        this.host.listWriter(declaration as Ast.VariableDeclaration)) return undefined;
+      return this.spreadObject((declaration as Ast.VariableDeclaration).initializer!, depth + 1);
+    }
+    if (node.kind !== k.ObjectLiteralExpression) return undefined;
+    const out = new Map<string, Ast.Node>();
+    for (const property of (node as Ast.ObjectLiteralExpression).properties) {
+      if (property.kind === k.SpreadAssignment) {
+        const inner = this.spreadObject((property as Ast.SpreadAssignment).expression, depth + 1);
+        if (!inner) return undefined;
+        for (const [name, value] of inner) out.set(name, value);
+        continue;
+      }
+      const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+      if (name === undefined) return undefined;
+      if (property.kind === k.PropertyAssignment) out.set(name, (property as Ast.PropertyAssignment).initializer);
+      else if (property.kind === k.ShorthandPropertyAssignment) out.set(name, (property as Ast.ShorthandPropertyAssignment).name);
+      else out.set(name, property);
+    }
+    return out;
+  }
+
+  /**
+   * The component a tag names, and whether it is a package's: a function without a body, or (with no function the checker
+   * names) a class or bodiless function declared in a package, as AG Grid's `AgGridReact` is.
+   */
+  private tagComponent(element: Ast.JsxOpeningLikeElement): { fn: FnNode | undefined; packaged: boolean } {
+    const k = this.kind;
+    const tag = element.tagName;
+    const fn = this.calleeFunction(element);
+    if (fn) return { fn, packaged: !fn.body && isExternalPath(fn.getSourceFile().fileName) };
+    const declared = tag.kind === k.Identifier || tag.kind === k.PropertyAccessExpression ? this.declarationOf(tag) : undefined;
+    // A const declared without a value and typed by its call signatures (`declare const DataGrid: DataGridComponent`, as MUI X
+    // declares its grids) is the one component its type names, as a declared function is.
+    const declaredConst = declared?.kind === k.VariableDeclaration && !(declared as Ast.VariableDeclaration).initializer &&
+      this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(tag))).length > 0;
+    return {
+      fn,
+      packaged: !!declared && (declared.kind === k.ClassDeclaration || (this.isFnNode(declared) && !(declared as FnNode).body) || declaredConst) &&
+        isExternalPath(declared.getSourceFile().fileName),
+    };
+  }
+
+  /**
+   * Whether what a call or element runs is a package's code: a function declared in a package (not the language's, as
+   * `Object.keys` or `list.push`, nor the generated module's or the runtime's, as a `useAction()` run), or a package's
+   * component (`tagComponent`).
+   */
+  private packageCode(node: CallLike): boolean {
+    if (!this.isCallLike(node)) return this.tagComponent(node).packaged;
+    const declaration = this.signatureOf(node).declaration;
+    return !!declaration && isExternalPath(declaration.path) && declaration.path !== this.host.generatedPath &&
+      !/[\\/]lib\.[\w.]+\.d\.ts$|[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(declaration.path) &&
+      !this.isActionRun(declaration.resolve());
+  }
+
+  /**
+   * A library's function given a list spread as its arguments that the compiler cannot read (`sortBy(...args)`, `args` a
+   * parameter) and that holds schema data: which argument the data is, and so what the library reads of it, is not known.
+   * (A function the language declares, `list.push(...todos)`, is followed where the list is.)
+   */
+  private unreadArguments(call: Ast.CallExpression): void {
+    if (!this.packageCode(call)) return;
+    for (const argument of call.arguments ?? []) {
+      if (argument.kind !== this.kind.SpreadElement) continue;
+      const expression = (argument as Ast.SpreadElement).expression;
+      if (this.spreadItems(expression)) continue;
+      const carried = this.heldTypenames(this.typeAt(expression));
+      if (!carried.length || this.reportedKeys.has(keyOf(expression))) continue;
+      this.reportedKeys.add(keyOf(expression));
+      const text = this.shortText(expression);
+      this.report('error', codes.slotNotTraceable, expression,
+        `Cannot see which arguments "${text}" hands to "${this.shortText(call.expression)}": it holds ${carried.join(' | ')} data, and the ` +
+          'compiler reads a spread of arguments only where the list is written in this module, so what the library reads of the data ' +
+          `would not be fetched. Pass the arguments one by one (${this.shortText(call.expression)}(${text}[0], ${text}[1])).`,
+        { recipe: 'arguments-one-by-one' });
+    }
+  }
+
+  /**
+   * The items a spread argument hands on, in order, where the compiler can read them: a list written in place
+   * (`f(...[todos, 'text'])`, spreads of such lists inside), or a `const` of this module holding one that no code writes
+   * (`const args = [todos, 'text'] as const`). Undefined for anything else.
+   */
+  private spreadItems(expression: Ast.Node, depth = 0): Ast.Node[] | undefined {
+    const k = this.kind;
+    if (depth > 4) return undefined;
+    const node = this.skipOuter(expression);
+    if (node.kind === k.Identifier) {
+      const declaration = this.declarationOf(node);
+      if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file ||
+        !this.isConstName((declaration as Ast.VariableDeclaration).name) || !(declaration as Ast.VariableDeclaration).initializer ||
+        this.host.listWriter(declaration as Ast.VariableDeclaration)) return undefined;
+      return this.spreadItems((declaration as Ast.VariableDeclaration).initializer!, depth + 1);
+    }
+    if (node.kind !== k.ArrayLiteralExpression) return undefined;
+    const out: Ast.Node[] = [];
+    for (const element of (node as Ast.ArrayLiteralExpression).elements) {
+      if (element.kind === k.OmittedExpression) return undefined;
+      if (element.kind !== k.SpreadElement) {
+        out.push(element);
+        continue;
+      }
+      const inner = this.spreadItems((element as Ast.SpreadElement).expression, depth + 1);
+      if (!inner) return undefined;
+      out.push(...inner);
     }
     return out;
   }
@@ -23001,8 +23181,27 @@ export class ModuleAnalysis {
       }
       for (const child of this.jsxChildren(node)) inputs.push({ index: 0, name: 'children', expression: child, spread: false });
     } else {
-      args.forEach((arg, index) => {
-        if (arg.kind === k.SpreadElement || this.isFunctionLiteral(arg)) return;
+      // A list spread where it can be read hands its items at their places (`sortBy(...[todos, 'text'])`); after one that
+      // cannot be read, the places of the arguments are not known, and they keep their own. Only for a package's function:
+      // a project's is followed into its rest parameter, and the language's (`list.push(...todos)`) where the list is.
+      const readsSpreads = args.some((arg) => arg.kind === k.SpreadElement) && this.packageCode(node);
+      let shift = 0;
+      const items: { arg: Ast.Node; index: number }[] = [];
+      args.forEach((arg, at) => {
+        if (arg.kind !== k.SpreadElement) {
+          items.push({ arg, index: at + shift });
+          return;
+        }
+        const spread = readsSpreads ? this.spreadItems((arg as Ast.SpreadElement).expression) : undefined;
+        if (!spread) {
+          shift = 0;
+          return;
+        }
+        spread.forEach((item, offset) => items.push({ arg: item, index: at + shift + offset }));
+        shift += spread.length - 1;
+      });
+      items.forEach(({ arg, index }) => {
+        if (this.isFunctionLiteral(arg)) return;
         const literal = this.skipOuter(arg);
         if (literal.kind !== k.ObjectLiteralExpression) {
           inputs.push({ index, name: undefined, expression: arg, spread: false });
@@ -23112,6 +23311,7 @@ export class ModuleAnalysis {
     this.spreadsByReference(node, inputs, receiver);
     this.passCallbacks(node, inputs, receiver);
     this.bindCallbacks(node, inputs);
+    if (node.kind === this.kind.CallExpression) this.unreadArguments(node as Ast.CallExpression);
     if (!relevant.length) return;
 
     if (relevant.length) {
@@ -24735,6 +24935,20 @@ export class ModuleAnalysis {
       if (declaration.kind === k.VariableDeclaration && !(declaration as Ast.VariableDeclaration).initializer &&
         this.isConstName((declaration as Ast.VariableDeclaration).name) && this.facts.callSignaturesOf(this.typeAt(tag)).length > 0) return undefined;
     } else if (tag.kind !== k.PropertyAccessExpression) return undefined;
+    else {
+      // A member of a package's type typed as a component: the one component its type names, declared without code, as a
+      // package's declared function is. (Typed any it may be any.) Of an object a package made of the data (`<table.FlexRender
+      // cell={cell} />` of TanStack Table 9's `useTable`), it renders what that object was given: the cell, header or row it
+      // hands back is the object's, whose columns are followed where it is made (`libraryKeys`), so nothing is said of it here.
+      const member = this.symbolAt(tag);
+      if (member && this.outOfSight(member.declarations) && !(this.typeAt(tag).flags & this.host.backend.sync.TypeFlags.Any) &&
+        this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(tag))).length > 0) {
+        // (The object's type is given the data's type: `ReactTable<TFeatures, Todo>`.)
+        const owner = this.withoutNullish(this.typeAt(this.skipOuter((tag as Ast.PropertyAccessExpression).expression)));
+        const given = [...owner.getAliasTypeArguments(), ...this.facts.typeArguments(owner)];
+        return given.some((each) => this.facts.carried(each).length > 0) ? { fixed: [0], tagged: true } : undefined;
+      }
+    }
     if (this.facts.propertySymbol(this.withoutNullish(this.typeAt(tag)), 'Provider')) return undefined;
     if (!this.carriedAt(node).length && !node.attributes.properties.some((attribute) => {
       const expression = attribute.kind === k.JsxSpreadAttribute ? (attribute as Ast.JsxSpreadAttribute).expression
@@ -26927,15 +27141,39 @@ export class ModuleAnalysis {
     // every field the data has is handed, as the data itself would be (`libraryReadsAnything`).
     if (!context.fn && expected && this.libraryReadsAnything(input, context, expected)) return;
     const wanted = expected && !this.isLoose(expected) ? this.withoutNullish(this.constraintOf(expected)) : undefined;
-    // Only the properties its type has are passed; the type checker sees to the rest.
-    for (const property of this.checker.getPropertiesOfType(given)) {
+    // The object as written: in place, or a const of this module holding it (`const props = { rows: todos }`).
+    let written: Ast.Node | undefined;
+    const writtenAs = () => {
+      if (written) return written;
+      written = this.skipOuter(input.expression);
+      const declaration = written.kind === this.kind.Identifier ? this.declarationOf(written) : undefined;
+      if (declaration?.kind === this.kind.VariableDeclaration && declaration.getSourceFile().fileName === this.file && this.isConstName((declaration as Ast.VariableDeclaration).name) &&
+          (declaration as Ast.VariableDeclaration).initializer) written = (declaration as Ast.VariableDeclaration).initializer!;
+      return written;
+    };
+    // Only the properties its type has are passed; the type checker sees to the rest. For a library's, the lists of the data
+    // first: one that cannot be seen is said once, by the name of its rows (`rowData`), not of its options (`gridOptions`).
+    const properties = this.checker.getPropertiesOfType(given);
+    const fromPackage = !context.fn && properties.length > 0 && this.packageCode(node);
+    const rows = (property: Sync.Symbol) => {
+      const type = this.facts.propertyType(given, property.name);
+      const list = type && this.withoutNullish(type);
+      return !!list && this.facts.isList(list) && this.listItemTypes(list).some((item) => this.facts.direct(this.withoutNullish(item)).length > 0);
+    };
+    const ordered = fromPackage ? [...properties.filter(rows), ...properties.filter((property) => !rows(property))] : properties;
+    for (const property of ordered) {
       const name = property.name;
       if (overridden.has(name)) continue;
       const slot = entry?.slots.find((candidate) => candidate.index === input.index && candidate.path.length === 1 && candidate.path[0] === name);
       const want = !slot && wanted ? this.facts.propertyType(wanted, name) : undefined;
-      if (!slot && !want) continue;
+      // Nothing asked of a property neither a slot nor the parameter takes, unless a package's code is handed it.
+      if (!slot && !want && !fromPackage) continue;
       const type = this.facts.propertyType(given, name);
       const carried = type ? this.facts.carried(type) : [];
+      // Schema data handed to code out of sight (a library's component or function), whatever type the checker gives the
+      // spread's place (a class component's props have none here): see below.
+      const library = fromPackage && !slot && carried.length > 0;
+      if (!slot && !want && !library) continue;
       let member: Value;
       const value = valueOf();
       if (value.param && !value.members?.has(name)) {
@@ -26945,15 +27183,22 @@ export class ModuleAnalysis {
       } else {
         member = this.memberOf(value, name, input.expression, undefined);
       }
+      // Handed to code out of sight (a library's component or function, `<DataGrid {...props} />`): the rows a library reads
+      // by what the same call names, as when written as a property of their own (see `libraryKeys`).
+      if (library && member.targets.length && type) {
+        // Named as written where the spread's object is (`todos` of `{ rows: todos }`), else by its way (`props.rows`).
+        const at = this.objectProperties(writtenAs())?.get(name);
+        const text = at ? this.shortText(at) : `${this.shortText(input.expression)}.${name}`;
+        if (this.libraryKeys({ index: input.index, name, expression: input.expression, spread: false, held: { targets: member.targets, type, text } }, context)) continue;
+      }
       if (carried.length && !member.targets.length) {
         if (member.why === REPORTED) continue;
         // A fixture made in the code (`<Card {...{ todo: mock<Todo>({ ... }) }} />`, `{...props}` of a `const` holding one): it selects nothing.
-        let holder = this.skipOuter(input.expression);
-        const declaration = holder.kind === this.kind.Identifier ? this.declarationOf(holder) : undefined;
-        if (declaration?.kind === this.kind.VariableDeclaration && declaration.getSourceFile().fileName === this.file && this.isConstName((declaration as Ast.VariableDeclaration).name) &&
-            (declaration as Ast.VariableDeclaration).initializer) holder = (declaration as Ast.VariableDeclaration).initializer!;
-        const held = this.objectProperties(holder)?.get(name);
+        const held = this.objectProperties(writtenAs())?.get(name);
         if (held && !member.why && this.madeHere(held)) continue;
+        // Columns the code makes, handed to a library beside its rows (`columnDefs: defs`): they hold no data, and what
+        // they name or read of the rows is the rows' (see `libraryKeys`).
+        if (library && held && this.madeColumns(held, 0)) continue;
         this.report('error', codes.slotNotTraceable, input.expression,
           `Cannot see what "${this.text(input.expression)}" passes as "${name}" here, so the fields read from it cannot be added to the query` +
           `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly${input.spread ? ' after the spread' : ''}.`, { recipe: 'pass-explicitly' });
@@ -26963,7 +27208,8 @@ export class ModuleAnalysis {
         if (member.targets.length) this.addSpread(member.targets, slot, entry!, input.expression, node);
         continue;
       }
-      this.sinkValue(member, want!, input.expression, this.unseen(context));
+      if (!want) continue;
+      this.sinkValue(member, want, input.expression, this.unseen(context));
     }
   }
 
@@ -27808,7 +28054,36 @@ export class ModuleAnalysis {
     const casts = carried.length && input.name === undefined && context.fn && this.isLoose(expected) ? this.castTypesOfParameter(context.fn, input.index) : [];
     for (const cast of casts) this.sink(input.expression, cast, undefined);
     if (casts.length) return;
+    // A prop of a component of this module that spreads its props whole into a package's element (`<DataGrid {...props} />`):
+    // there what it hands on is said (`spreadPassThrough`), so one cause is said once. Not into a component the code is given
+    // (`<Inner {...props} />` of a higher-order component), where nothing says it.
+    if (input.name !== undefined && context.fn && !this.isCallLike(context.node) && this.spreadsParameter(context.fn, input.index)) return;
     this.sink(input.expression, expected, this.unseen(context));
+  }
+
+  /**
+   * Whether a function of this module spreads a parameter whole (`{...props}`), by its name, as the attributes of a
+   * package's element (`tagComponent`), where `spreadPassThrough` says what it cannot see of it.
+   */
+  private spreadsParameter(fn: FnNode, index: number): boolean {
+    const k = this.kind;
+    const name = fn.parameters[index]?.name;
+    if (!fn.body || name?.kind !== k.Identifier || fn.getSourceFile().fileName !== this.file) return false;
+    const text = (name as Ast.Identifier).text;
+    let found = false;
+    const visit = (node: Ast.Node): void => {
+      if (found) return;
+      if (node.kind === k.JsxSpreadAttribute &&
+        this.skipOuter((node as Ast.JsxSpreadAttribute).expression).kind === k.Identifier &&
+        (this.skipOuter((node as Ast.JsxSpreadAttribute).expression) as Ast.Identifier).text === text &&
+        this.packageCode(node.parent.parent as CallLike)) {
+        found = true;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    visit(fn.body);
+    return found;
   }
 
   /**
@@ -27826,11 +28101,13 @@ export class ModuleAnalysis {
     const k = this.kind;
     const node = context.node;
     if (input.nested?.length || input.spread) return false;
+    // What this call has said (a renderer of another module, TACTIQL1055): then the fallback below does not say it again.
+    const saidBefore = this.diagnostics.length;
     const signature = this.signatureOf(node);
     if (this.checker.isUnknownSignature(signature) || !signature.declaration) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration) return false;
-    const declared = this.facts.declaredSignature(declaration);
+    let declared = this.facts.declaredSignature(declaration);
     let parameters = declared.typeParameters ?? [];
     // lodash/fp's curried forms (`fp.sortBy<Todo>('text')(todos)`): the data goes to the function an out-of-sight call
     // returned, typed by an alias or interface over that call's type parameter (`LodashSortBy1x1<T>`). The call that made
@@ -27865,6 +28142,18 @@ export class ModuleAnalysis {
         }
       }
     }
+    // A class component generic in its props (`class Grid<TData> extends Component<GridProps<TData>>`): the element
+    // resolves to the base class's constructor, whose type parameters are the base's (`Component<P, S, SS>`); the
+    // class's own construct signature takes the props' (`new <TData>(props: GridProps<TData>)`), and its props are
+    // walked as a generic function component's are.
+    if (!this.isCallLike(node)) {
+      const tag = this.withoutNullish(this.typeAt((node as Ast.JsxOpeningLikeElement).tagName));
+      const generic = this.checker.getSignaturesOfType(tag, this.host.backend.sync.SignatureKind.Construct).find((each) => (each.typeParameters ?? []).length > 0);
+      if (generic) {
+        declared = generic;
+        parameters = generic.typeParameters ?? [];
+      }
+    }
     if (!parameters.length) return false;
     const call = this.isCallLike(node);
     const position = (index: number, name: string | undefined): Sync.Type[] => {
@@ -27874,16 +28163,19 @@ export class ModuleAnalysis {
     const at = position(input.index, call ? input.name : input.name ?? undefined);
     const own = parameters.filter((parameter) => at.some((type) => this.typeMentions(type, parameter, 0)));
     if (!own.length) return false;
-    const targets = this.resolve(input.expression).targets;
-    let item = this.withoutNullish(this.typeAt(input.expression));
+    const targets = input.held?.targets ?? this.resolve(input.expression).targets;
+    const given = input.held?.type ?? this.typeAt(input.expression);
+    let item = this.withoutNullish(given);
     for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
     const typenames = this.facts.direct(item);
+    // The rows as the messages name them: a spread's member by its way (`props.rows`).
+    const rowsText = input.held?.text ?? this.shortText(input.expression);
     // Columns the code makes (literals, a column helper's calls, `useMemo` of them) handed beside the data: they hold no
     // data, and what they name or read of it is the data's, found by the walk of the data's input in the same call.
-    if (!targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
+    if (!input.held && !targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;
     if (!targets.length || !typenames.length) return false;
     // A curried function's own parameter may also take an object (`List<T> | object` of lodash/fp): only a list is its `T`'s.
-    if (curried && byAlias && !this.facts.isList(this.withoutNullish(this.typeAt(input.expression)))) return false;
+    if (curried && byAlias && !this.facts.isList(this.withoutNullish(given))) return false;
     // The type parameters a string names a field of the data through: `T`'s own, and those a type alias takes with one
     // of them (`GetFieldType<TObject, TPath>` in what `_.get` returns ties `TPath` to `TObject`).
     const tied = new Set<number>(own);
@@ -27935,6 +28227,8 @@ export class ModuleAnalysis {
     const names = new Map<string, Ast.Node>();
     let namingArgument: Ast.Node | undefined;
     const addName = (name: string) => { if (!names.has(name)) names.set(name, namingArgument ?? input.expression); };
+    /** The string written in the code that names a path, where one does: a name that is no field is said there. */
+    const writtenAt = new Map<string, Ast.Node>();
     /** Strings at key positions not known here: the value, and the members of it they are (`accessorKey` of `columns`). */
     const unknown: { value: Ast.Node; where: readonly string[] }[] = [];
     // Functions the library calls with the data, in a value the walk cannot open (see `typed`): what they read is not seen.
@@ -27999,6 +28293,21 @@ export class ModuleAnalysis {
       (index !== undefined && this.unionMembers(types).some((member) => member.flags & TypeFlags.String) && siblingKeys(index));
     const namedElements = new Set<string>();
     let argumentIndex: number | undefined;
+    /** The name in this module of another module's list the walk is in (`columnDefs={importedColumns}`). */
+    let entered: Ast.Node | undefined;
+    // A library's type made of the interfaces of its features (`Row_Core<TFeatures, TData> & Row_RowSorting<...>`, TanStack
+    // Table 9): what each holds.
+    const heldIn = (type: Sync.Type): readonly string[] => type.flags & this.host.backend.sync.TypeFlags.Intersection
+      ? [...new Set((type as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.heldTypenames(member)))]
+      : this.heldTypenames(type);
+    /** Whether the library may call `fn`, given where it declares `declaredTypes`, with the items: by `fn`'s parameters, or the library's. */
+    const takesItems = (fn: FnNode, declaredTypes: readonly Sync.Type[]): boolean =>
+      fn.parameters.some((parameter) => heldIn(this.withoutNullish(this.typeAt(parameter.name))).some((typename) => typenames.includes(typename))) ||
+      declaredTypes.some((declaredType) => this.facts.callSignaturesOf(this.withoutNullish(declaredType)).some((signature) =>
+        signature.parameters.some((_, index) => [...tied].some((parameter) => this.typeMentions(this.facts.parameterType(signature, index), parameter, 0)))));
+    /** As `takesItems`, or given where the library types it any. */
+    const callsRows = (fn: FnNode, declaredTypes: readonly Sync.Type[]): boolean => fn.parameters.length > 0 && (takesItems(fn, declaredTypes) ||
+      (declaredTypes.length > 0 && declaredTypes.every((each) => this.withoutNullish(each).flags & (TypeFlags.Any | TypeFlags.Unknown))));
     const walk = (expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void => {
       if (depth > 8) return;
       const value = this.skipOuter(expression);
@@ -28013,7 +28322,10 @@ export class ModuleAnalysis {
       const key = keyed || type.some((each) => this.keyPosition(each, tied, 0));
       if (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) {
         const text = (value as Ast.StringLiteral).text;
-        if (key) addName([...path, text].join('.'));
+        if (key) {
+          addName([...path, text].join('.'));
+          if (!writtenAt.has([...path, text].join('.'))) writtenAt.set([...path, text].join('.'), value);
+        }
         // At a name position (lodash's `map(todos, 'author.name')` resolves to `iteratee?: string`, a dotted path being no
         // `keyof T`): a field path of the data, read by name, where it starts with a field. At worst fetched and not read.
         else if (named && typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) addName(text);
@@ -28078,17 +28390,46 @@ export class ModuleAnalysis {
         const initializer = !variable ? undefined
           : variable.getSourceFile().fileName === this.file ? (this.host.listWriter(variable) ? undefined : variable.initializer)
           : this.importedRegistry(variable);
+        // A function of the project named there (`cell: renderText`, `cellRenderer: DoneCell`), declared or held in a const,
+        // whose parameters reach the items through the library's types (`renderText(info: CellContext<Todo>)`), or given
+        // where the library types it any. One that takes an item itself is a function handed with the data, which the
+        // analysis follows (or refuses) where it is handed.
+        const given = declaration?.kind === k.FunctionDeclaration ? declaration as FnNode
+          : variable?.initializer && this.isFunctionLiteral(this.skipOuter(variable.initializer)) ? this.skipOuter(variable.initializer) as FnNode : undefined;
+        if (depth > 0 && given?.body && !isExternalPath(given.getSourceFile().fileName) &&
+          given.parameters.every((parameter) => !this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length)) {
+          // Of this module: followed as one written in place, and said where it is given.
+          if (given.getSourceFile().fileName === this.file) {
+            untied(given, type, value);
+            return;
+          }
+          // Of another module: what it reads of the rows is not followed into its module (where nothing calls it with
+          // them), so TACTIQL1055 at the name, when the library may call it with them.
+          if (callsRows(given, type)) {
+            const once = `untied:${keyOf(node)}:${keyOf(value)}`;
+            if (!this.reportedKeys.has(once)) {
+              this.reportedKeys.add(once);
+              const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
+              const property = value.parent?.kind === k.PropertyAssignment || value.parent?.kind === k.ShorthandPropertyAssignment
+                ? this.nameOfProperty((value.parent as Ast.PropertyAssignment).name) : undefined;
+              const text = this.shortText(value);
+              this.report('error', codes.callbackUnbound, value,
+                `"${text}" is a function of another module, given${property === undefined ? '' : ` as "${property}"`} to "${callee}", ` +
+                  `which calls it with the rows of "${rowsText}": what it reads of them is not followed into its ` +
+                  `module, so it would not be fetched. Write it in this module${property === undefined ? '' : ` (${property}: (...) => ...)`}, ` +
+                  'where what it reads is followed, or hand the library plain rows of the fields it needs.',
+                { recipe: 'pass-function-written' });
+            }
+            return;
+          }
+        }
         if (initializer && !visited.has(keyOf(initializer))) {
           visited.add(keyOf(initializer));
+          // Another module's list: what its functions cannot have followed is said at the name that hands it, here.
+          const outer = entered;
+          if (initializer.getSourceFile().fileName !== this.file) entered ??= value;
           walk(initializer, type, keyed, mapped, path, depth + 1);
-          return;
-        }
-        // A function of this module named there whose parameters reach the items through the library's types (`cell:
-        // renderText`, `renderText(info: CellContext<Todo>)`): followed as one written in place. One that takes an item
-        // itself is a function handed with the data, which the analysis follows (or refuses) where it is handed.
-        if (depth > 0 && declaration?.kind === k.FunctionDeclaration && declaration.getSourceFile().fileName === this.file && (declaration as FnNode).body &&
-          (declaration as FnNode).parameters.every((parameter) => !this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length)) {
-          untied(declaration as FnNode, type);
+          entered = outer;
           return;
         }
       }
@@ -28125,21 +28466,57 @@ export class ModuleAnalysis {
      * anywhere else (handed on, kept whole, read by a computed key, a method of a list of objects), it is not followed
      * from here: TACTIQL1001, with plain rows. Every read of an item either selects a field or is said.
      */
-    const untied = (fn: FnNode, declaredTypes: readonly Sync.Type[]): void => {
+    const untied = (fn: FnNode, declaredTypes: readonly Sync.Type[], written: Ast.Node = fn): void => {
+      // A function beside the data, by name too (`cellRenderer: TextCell`): followed or said here, so not the fallback's.
+      followedFunction = true;
       const typeOf = (at: Ast.Node) => this.withoutNullish(this.typeAt(at));
       const isItem = (at: Ast.Node) => this.facts.direct(typeOf(at)).some((typename) => typenames.includes(typename));
-      // A library's type made of the interfaces of its features (`Row_Core<TFeatures, TData> & Row_RowSorting<...>`, TanStack
-      // Table 9): what each holds.
-      const heldIn = (type: Sync.Type): readonly string[] => type.flags & this.host.backend.sync.TypeFlags.Intersection
-        ? [...new Set((type as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.heldTypenames(member)))]
-        : this.heldTypenames(type);
       const holdsData = (at: Ast.Node) => heldIn(typeOf(at)).length > 0;
-      const takesData = fn.parameters.some((parameter) => heldIn(typeOf(parameter.name)).some((typename) => typenames.includes(typename))) ||
-        declaredTypes.some((declaredType) => this.facts.callSignaturesOf(this.withoutNullish(declaredType)).some((signature) =>
-          signature.parameters.some((_, index) => [...tied].some((parameter) => this.typeMentions(this.facts.parameterType(signature, index), parameter, 0)))));
+      const takesData = takesItems(fn, declaredTypes);
       // A callback the analysis follows already (given what is passed beside the list that holds it), or says it cannot.
       // Once for each call it is handed to: a const of columns two tables share is read for the rows of each.
       const once = `untied:${keyOf(node)}:${keyOf(fn)}`;
+      // Given where the library types it `any` (AG Grid's `cellRenderer`), with parameters whose own types do not carry the
+      // items (`(p: any) => p.data.done`): the library may call it with the rows, and nothing says what it reads of them.
+      // A function of another module's list (`importedRegistry`) is followed for what it selects; what it reads that is not
+      // followed is said once, TACTIQL1055 at the name that hands the list here (a report at the function's own nodes would
+      // be placed in this module's text), unless an error stands there already (`registryHandedOut`'s).
+      const foreign = written.getSourceFile().fileName !== this.file;
+      const sayForeign = (why: string) => {
+        const at = entered;
+        const key = `foreign:${keyOf(node)}:${at ? keyOf(at) : ''}`;
+        if (!at || this.reportedKeys.has(key)) return;
+        this.reportedKeys.add(key);
+        const start = at.getStart(this.sourceFile);
+        if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start === start && diagnostic.end === at.end)) return;
+        const property = fn.parent?.kind === k.PropertyAssignment ? this.nameOfProperty((fn.parent as Ast.PropertyAssignment).name) : undefined;
+        const holder = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
+        this.report('error', codes.callbackUnbound, at,
+          `"${this.shortText(at)}" is a list of another module handed to "${holder}" with the rows of "${rowsText}", and ` +
+            `its function "${this.shortText(fn)}"${property === undefined ? '' : ` (${property})`} ${why}, so what it reads of them would ` +
+            'not be fetched. Write the list in this module, where what its functions read is followed, or hand the library plain rows of the fields it needs.',
+          { recipe: 'const-written-list' });
+      };
+      if (!takesData && foreign && fn.parameters.length && declaredTypes.length &&
+        declaredTypes.every((each) => this.withoutNullish(each).flags & (TypeFlags.Any | TypeFlags.Unknown))) {
+        sayForeign('is typed any by the library, and its parameters do not say it gets the rows');
+        return;
+      }
+      if (!takesData && !foreign && fn.parameters.length && declaredTypes.length && !this.reportedKeys.has(once) &&
+        declaredTypes.every((each) => this.withoutNullish(each).flags & (TypeFlags.Any | TypeFlags.Unknown))) {
+        this.reportedKeys.add(once);
+        const holder = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
+        // Said where it is given (`cellRenderer: PlainCell`), naming the member it is given as.
+        const property = written.parent?.kind === k.PropertyAssignment || written.parent?.kind === k.ShorthandPropertyAssignment
+          ? this.nameOfProperty((written.parent as Ast.PropertyAssignment).name) : undefined;
+        const where = property === undefined ? `where "${holder}" types it any` : `as "${property}", which "${holder}" types any`;
+        this.report('error', codes.libraryAny, written,
+          `"${this.shortText(written)}" is given ${where}, beside the rows "${rowsText}": the ` +
+            'library may call it with them, and its parameters do not say so, so what it reads of them would not be fetched. Type ' +
+            `its parameter with the library's type that names ${typenames.join(' or ')}, or hand the library plain rows of the fields it needs.`,
+          { recipe: 'map-to-fields' });
+        return;
+      }
       if (!takesData || this.reportedKeys.has(once)) return;
       this.reportedKeys.add(once);
       const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
@@ -28154,16 +28531,18 @@ export class ModuleAnalysis {
         return into;
       };
       const unfollowed = (at: Ast.Node, item: boolean) => {
+        if (foreign) return sayForeign('hands a row on where the compiler does not follow it');
         if (this.reportedKeys.has(keyOf(at))) return;
         this.reportedKeys.add(keyOf(at));
         // Said already where it goes (TACTIQL1007 for a function declared without a body): one diagnostic for the one cause.
         const start = at.getStart(this.sourceFile);
         if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start === start && diagnostic.end === at.end)) return;
-        const what = item ? `is an item of "${this.shortText(input.expression)}"` : `holds data of the items of "${this.shortText(input.expression)}"`;
+        const what = item ? `is an item of "${rowsText}"` : `holds data of the items of "${rowsText}"`;
         this.report('error', codes.untraceable, at,
           `"${this.text(at)}" ${what} that "${callee}" calls "${this.shortText(fn)}" with, handed on ` +
             'here where the compiler does not follow it, so what is read of it would not be fetched. Read its fields in the function ' +
-            `(${item ? this.text(at) : 'row'}.${this.keyExample(typenames).slice(1, -1)}), or give the library plain rows made from the query's data.`,
+            `(${item ? this.text(at) : 'row'}.${this.keyExample(typenames).slice(1, -1)}), or give the library plain rows made from the query's data ` +
+            '(the guide\'s "Tables" section).',
           { recipe: 'plain-rows' });
       };
       const outerOf = (at: Ast.Node) => {
@@ -28270,8 +28649,19 @@ export class ModuleAnalysis {
             }
             // (A member whose declared type does not mention the data's type parameter, `style: CSSProperties`, can name no key
             // of it and is called with none of it: not walked.)
-            const declaredMember = this.genericMember(declaredTypes, property.name).filter((each) => mentionsTied(each));
-            if (!declaredMember.length) continue;
+            const declaredAll = this.genericMember(declaredTypes, property.name);
+            const declaredMember = declaredAll.filter((each) => mentionsTied(each));
+            if (!declaredMember.length) {
+              // A member the library types `any` or `unknown` (AG Grid's `cellRenderer?: any`) holding what may be a function: the
+              // library may call it with the data, and the walk cannot see the one the value holds (said at the value, below).
+              if (declaredAll.some((each) => each.flags & (TypeFlags.Any | TypeFlags.Unknown))) {
+                const held = this.facts.propertyType(member, property.name) ?? this.checker.getTypeOfSymbol(property);
+                if (this.unionMembers([held]).some((each) => each.flags & TypeFlags.Any || this.facts.callSignaturesOf(each).length > 0)) {
+                  opaque.push({ value, where: [...where, property.name] });
+                }
+              }
+              continue;
+            }
             const memberType = this.facts.propertyType(member, property.name) ?? this.checker.getTypeOfSymbol(property);
             // A function there that the library calls with the data (antd's `render: (value, record: RecordType) => ReactNode`):
             // the walk cannot see the one the value holds, so what it reads is not followed (said at the value, below).
@@ -28286,8 +28676,22 @@ export class ModuleAnalysis {
     };
     if (call) {
       const args = (node as Ast.CallExpression).arguments ?? [];
-      args.forEach((argument, index) => {
+      // A list spread where it can be read hands its items at their places (see `callInputs`).
+      let shift = 0;
+      args.forEach((argument, at) => {
         const spread = argument.kind === k.SpreadElement;
+        const items = spread ? this.spreadItems((argument as Ast.SpreadElement).expression) : undefined;
+        if (items) {
+          items.forEach((item, offset) => {
+            argumentIndex = at + shift + offset;
+            namingArgument = item;
+            walk(item, [this.facts.parameterType(declared, at + shift + offset)], false, false, [], 0);
+          });
+          shift += items.length - 1;
+          return;
+        }
+        if (spread) shift = 0;
+        const index = at + shift;
         argumentIndex = index;
         namingArgument = argument;
         walk(spread ? (argument as Ast.SpreadElement).expression : argument, spread ? [] : [this.facts.parameterType(declared, index)], false, false, [], 0);
@@ -28347,21 +28751,50 @@ export class ModuleAnalysis {
       }
       currentCall = node;
     } else {
+      // Each prop as the element ends up with it, a later attribute or spread winning. A spread's members are walked where
+      // its object is written (`spreadObject`); one the compiler cannot read is read by its type against the props' type, so
+      // what it may hold is said (`typed`), never left out.
+      const props = new Map<string, Ast.Node>();
+      const unread: Ast.Node[] = [];
       for (const attribute of (node as Ast.JsxOpeningLikeElement).attributes.properties) {
+        if (attribute.kind === k.JsxSpreadAttribute) {
+          const expression = (attribute as Ast.JsxSpreadAttribute).expression;
+          const held = this.spreadObject(expression);
+          if (held) {
+            for (const [name, value] of held) props.set(name, value);
+            continue;
+          }
+          unread.push(expression);
+          for (const property of this.checker.getPropertiesOfType(this.withoutNullish(this.typeAt(expression)))) props.delete(property.name);
+          continue;
+        }
         if (attribute.kind !== k.JsxAttribute) continue;
         const name = this.nameOfProperty((attribute as Ast.JsxAttribute).name);
         const value = (attribute as Ast.JsxAttribute).initializer;
         const initializer = value?.kind === k.JsxExpression ? (value as Ast.JsxExpression).expression : value;
+        if (name !== undefined && initializer) props.set(name, initializer);
+      }
+      // Rows a later prop or spread takes the place of (`rowData={other} {...{ rowData: todos }}`): the element never gets them.
+      const winner = input.name !== undefined && !input.held ? props.get(input.name) : undefined;
+      if (winner && !(winner.pos <= input.expression.pos && input.expression.end <= winner.end) &&
+        !unread.some((expression) => expression.pos <= input.expression.pos && input.expression.end <= expression.end)) return true;
+      for (const [name, initializer] of props) {
         namingArgument = initializer;
-        if (name !== undefined && initializer) walk(initializer, position(0, name), false, false, [], 0);
-        const inner = initializer && this.skipOuter(initializer);
+        walk(initializer, position(0, name), false, false, [], 0);
+        const inner = this.skipOuter(initializer);
         // (A list or object written there too: react-data-grid types `columns` by `NoInfer<R>`.)
-        if (name !== undefined && inner && name !== input.name && (position(0, name).some((each) => mentionsTied(each)) ||
+        if (name !== input.name && (position(0, name).some((each) => mentionsTied(each)) ||
           inner.kind === k.ArrayLiteralExpression || inner.kind === k.ObjectLiteralExpression)) {
           const empty = (inner.kind === k.ArrayLiteralExpression && !(inner as Ast.ArrayLiteralExpression).elements.length) ||
             (inner.kind === k.ObjectLiteralExpression && !(inner as Ast.ObjectLiteralExpression).properties.length);
-          beside.push({ value: initializer!, empty });
+          beside.push({ value: initializer, empty });
         }
+      }
+      namingArgument = undefined;
+      for (const expression of unread) {
+        if (same(this.skipOuter(expression), this.skipOuter(input.expression))) continue;
+        beside.push({ value: expression, empty: false });
+        typed(this.typeAt(expression), [this.facts.parameterType(declared, 0)], false, [], expression, [], 0);
       }
       if (node.kind === k.JsxOpeningElement) {
         const child = (node.parent as Ast.JsxElement).children.find((each) => each.kind !== k.JsxText || (each as Ast.JsxText).text.trim() !== '');
@@ -28373,7 +28806,7 @@ export class ModuleAnalysis {
       if (children.length) {
         const keys = children.flatMap((child) => child.key !== undefined && typenames.some((typename) => this.schema.field(typename, child.key!.split('.')[0]!)) ? [child.key] : []);
         const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : this.fieldsToShow(typenames);
-        const text = this.shortText(input.expression);
+        const text = rowsText;
         const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
         const tag = this.shortText((node as Ast.JsxOpeningLikeElement).tagName);
         this.report('error', codes.libraryAny, input.expression,
@@ -28395,11 +28828,14 @@ export class ModuleAnalysis {
       // Another module's list handed to the call (`renderTable(todos, columns)`): `registryHandedOut` says it, with the fix for it.
       if (call && value.kind === k.Identifier && (() => { const declaration = this.declarationOf(value); return !!declaration && !!this.importedLiteral(declaration); })()) continue;
       this.reportedKeys.add(keyOf(value));
+      // Said there already (`spreadPassThrough`'s TACTIQL1007 for a member of a spread it cannot see): one cause, one diagnostic.
+      const start = value.getStart(this.sourceFile);
+      if (this.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start === start && diagnostic.end === value.end)) continue;
       const members = [...new Set(opaque.filter((each) => keyOf(each.value) === keyOf(value)).map((each) => each.where.join('.')))];
       // Strings it holds that are not known here (`field`, `dataIndex` typed by the row type), said in the same diagnostic:
       // its fix, the value written where the compiler sees it, covers them too.
       const keys = [...new Set(unknown.filter((each) => keyOf(each.value) === keyOf(value)).map((each) => each.where.join('.') || this.shortText(value)))];
-      const text = this.shortText(input.expression);
+      const text = rowsText;
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       this.report('error', codes.libraryAny, value,
         `Cannot tell which fields "${callee}" reads on "${text}": "${this.shortText(value)}" may hold functions it calls with the data ` +
@@ -28413,20 +28849,21 @@ export class ModuleAnalysis {
       this.reportedKeys.add(keyOf(value));
       const named = where.length ? `"${this.shortText(value)}" holds one (${where.join('.')}) as a string` : `"${this.shortText(value)}" names one by a string`;
       this.report('error', codes.computedKey, value,
-        `Cannot tell which field "${callee}" reads on "${this.shortText(input.expression)}": ${named} ` +
+        `Cannot tell which field "${callee}" reads on "${rowsText}": ${named} ` +
           'not known until the program runs, and only the fields the code names are fetched. Pass the field name written out ' +
           `(${this.keyExample(typenames)}) where the compiler can see it, or a value typed as the field names it may be.`,
         { recipe: 'type-key' });
     }
     // An element out of sight (a package's, or one declared without a body) given the data whole, where nothing beside
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
-    // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field): which
-    // fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-    if (!call && !names.size && !followedFunction && !unknown.length && !opaque.length && (!beside.length || beside.some((each) => !each.empty))) {
+    // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
+    // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
+    if (!call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
+      (!beside.length || beside.some((each) => !each.empty))) {
       const at = plainOther[0]?.value ?? beside.find((each) => !each.empty)?.value ?? input.expression;
       if (!this.reportedKeys.has(keyOf(at))) {
         this.reportedKeys.add(keyOf(at));
-        const text = this.shortText(input.expression);
+        const text = rowsText;
         const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
         const tag = this.shortText((node as Ast.JsxOpeningLikeElement).tagName);
         const fields = this.fieldsToShow(typenames);
@@ -28438,7 +28875,7 @@ export class ModuleAnalysis {
           { recipe: 'plain-rows-for-the-library' });
       }
     }
-    for (const [name, at] of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at);
+    for (const [name, at] of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name));
     return true;
   }
 
@@ -28716,21 +29153,37 @@ export class ModuleAnalysis {
   }
 
   /**
-   * For `libraryKeys`: select a path of field names a library reads by key on data of `typenames`. A name that is no
-   * field of the type is none of the data's (lodash's `sortBy(todos, 'missing')` reads undefined): left out. A field that
-   * takes arguments cannot be read by key: TACTIQL1007.
+   * For `libraryKeys`: select a path of field names a library reads by key on data of `typenames`. An index after a list
+   * (`'author.todos.0.text'`, AG Grid's paths) is its item, whose fields follow. A first name that is no field of the type
+   * is none of the data's, or no key at all (the value of lodash's `[key, value]` pair, `find(todos, ['text', 'x'])`):
+   * left out. A later one (`'author.bogus'`) reads undefined at run time, whatever is fetched: TACTIQL1013 at the string. A
+   * field that takes arguments cannot be read by key: TACTIQL1007.
    */
   private selectPath(targets: readonly Target[], typenames: readonly string[], path: readonly string[], site: Ast.Node, callee: string,
-    read: Ast.Node = site): void {
+    read: Ast.Node = site, written: Ast.Node = read): void {
     let current = targets;
     let types = typenames;
+    let list = false;
     for (const [at, name] of path.entries()) {
+      if (list && /^\d+$/.test(name)) {
+        list = false;
+        continue;
+      }
       const fields = types.map((type) => this.schema.field(type, name)).filter((field) => !!field);
       if (name === '__typename') {
         this.selectField(current, types, name, read);
         return;
       }
-      if (!fields.length) return;
+      if (!fields.length) {
+        if (!at) return;
+        if (this.reportedKeys.has(`${keyOf(written)}:${path.join('.')}`)) return;
+        this.reportedKeys.add(`${keyOf(written)}:${path.join('.')}`);
+        this.report('error', codes.computedKey, written,
+          `"${callee}" reads "${path.join('.')}" of "${this.shortText(site)}" by key, and "${name}" is no field of ${types.join(' or ')}: ` +
+            `it reads undefined at run time. Name a field of ${types.join(' or ')} there (${this.keyExample(types)}).`,
+          { recipe: 'type-key' });
+        return;
+      }
       if (fields.some((field) => field!.args.some((arg) => isNonNullType(arg.type)) || field!.args.length > 0)) {
         if (this.reportedKeys.has(`${keyOf(site)}:${name}`)) return;
         this.reportedKeys.add(`${keyOf(site)}:${name}`);
@@ -28741,6 +29194,7 @@ export class ModuleAnalysis {
         return;
       }
       current = this.selectField(current, types, name, read);
+      list = isListType(getNullableType(fields[0]!.type));
       const named = this.schema.compositeFieldType(fields[0]!);
       if (!named) return;
       types = this.schema.possibleTypes(named);
@@ -28807,6 +29261,8 @@ export class ModuleAnalysis {
     if (type.isIndexType()) return next(type.getTarget());
     if (type.isIndexedAccessType()) return next(type.getObjectType());
     if (type.isTypeParameter()) return next(type.getConstraint());
+    // `NoInfer<R>` (react-data-grid's `columns: readonly ColumnOrColumnGroup<NoInfer<R>>[]`): `R`.
+    if (type.flags & TypeFlags.Substitution) return next((type as Sync.SubstitutionType).getBaseType());
     if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
     // `T extends unknown ? keyof T : never`, `{ [K in keyof T]: [K, T[K]] }`.
     if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);
@@ -31866,7 +32322,8 @@ export class ModuleAnalysis {
     const boxes: string[] = [];
     let list = 0;
     let lists = true;
-    for (let base = type && this.checker.getNonNullableType(type); base && boxes.length < 8;) {
+    let base = type && this.checker.getNonNullableType(type);
+    for (; base && boxes.length < 8;) {
       if (this.facts.isList(base)) {
         const [element] = this.listItemTypes(base);
         boxes.push('[$]');
@@ -31893,6 +32350,9 @@ export class ModuleAnalysis {
       lists = false;
       base = this.checker.getNonNullableType(inner);
     }
+    // A parameter of a library's type that holds the data deeper (`info: CellContext<Todo>`, its `row.original`): the
+    // fixture is the data, not a value of the parameter.
+    if (base && base.flags & TypeFlags.Object && !this.facts.direct(base).length && this.heldTypenames(base).length) return undefined;
     return lists ? { index: slot.index, property: slot.path[0], list } : { index: slot.index, property: slot.path[0], list, boxes };
   }
 

@@ -3178,6 +3178,97 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('unresolvedGenerated.ts').diagnostics[0]!.message).toContain('Import it from the generated schema module, "../graphql" from here');
   });
 
+  it('selects what a generic class component\'s columns name and read of its rows, as a generic function component\'s (AG Grid)', () => {
+    // Was: nothing selected and nothing said for the class (`class Grid<TData> extends Component<GridProps<TData>>`): its
+    // element resolves to `Component`'s constructor, whose type parameters are not the row's, and a const handed to a
+    // prop of a component without a body was taken for a list the component may write. A `field` typed by a path type
+    // selects the path; a renderer typed `any` is followed through its parameter's annotation.
+    const docs = documents('classGrid.tsx');
+    const fields = (name: string) => docs[`classGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    expect(errors('classGrid.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('classGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+      Field: '{ { text } }', FieldFn: '{ { text } }', Path: '{ { author { name todos { } } } }', Inferred: '{ { done } }',
+      Rendered: '{ { done } }', RenderedFn: '{ { done } }', ComponentRendered: '{ { text } }', Held: '{ { author { name } text } }',
+      HeldFn: '{ { author { name } text } }', Imported: '{ { done text } }', RowId: '{ { id } }', ArrowRendered: '{ { text } }',
+    });
+    // A renderer whose parameter does not carry the row (TACTIQL1352, where it is given), columns handed in as a prop
+    // (TACTIQL1352 at the value, its functions named), and a renderer of another module (TACTIQL1055 at its name; was silent, also for TanStack's
+    // `cell`).
+    // A renderer typed any in another module's list is said at the name that hands the list (was: silent).
+    expect(errors('classGridErrors.tsx')).toEqual(['12:92 TACTIQL1352', '16:100 TACTIQL1352', '25:93 TACTIQL1352', '30:55 TACTIQL1352', '37:63 TACTIQL1352',
+      '48:93 TACTIQL1352', '55:92 TACTIQL1055', '59:92 TACTIQL1055', '63:88 TACTIQL1055', '70:55 TACTIQL1055']);
+    const said = (line: number) => compile('classGridErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(25)).toContain('"PlainCell" is given as "cellRenderer", which "Grid" types any, beside the rows "[...todos]"');
+    // (cellRenderer, which AG Grid types any, too.)
+    expect(said(30)).toContain('Cannot tell which fields "Grid" reads on "[...todos]": "columns" may hold functions it calls with the data (valueGetter, cellRenderer)');
+    expect(said(55)).toContain('"OtherCell" is a function of another module, given as "cellRenderer" to "Grid"');
+    expect(said(55)).toContain('Write it in this module (cellRenderer: (...) => ...)');
+    expect(said(70)).toContain('"untypedColumns" is a list of another module handed to "Grid" with the rows of "[...todos]", and its function');
+  });
+
+  it('selects what a cell function given `{ row }` reads, where the library types its columns with NoInfer (react-data-grid, Shopify trial F2b)', () => {
+    // Was: the const form selected nothing and said nothing, and the inline forms were TACTIQL1001 ("receive the data as a
+    // parameter"): a function written in the element gets `NoInfer<Todo>`, which was not taken for a Todo, and a const
+    // handed to a prop of a package's component was taken for a list the component may write.
+    const docs = documents('dataGrid.tsx');
+    const fields = (name: string) => docs[`dataGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    expect(Object.fromEntries(exported('dataGrid.tsx').map((name) => [name, fields(name)]))).toEqual({
+      Held: '{ { done text } }', Inline: '{ { text } }', InlineProps: '{ { author { name } } }',
+    });
+    // A row returned whole: TACTIQL1001 names the library and plain rows. Another module's columns are followed, and
+    // TACTIQL1055 says what of their functions is not (`registryHandedOut`); one whose function hands a row on is that one
+    // TACTIQL1055 at its name here (was: also a TACTIQL1001 placed in this module's text at the other module's position).
+    expect(errors('dataGridErrors.tsx')).toEqual(['9:84 TACTIQL1001', '15:29 TACTIQL1055', '22:29 TACTIQL1055']);
+    expect(compile('dataGridErrors.tsx').operations.find((operation) => operation.name === 'dataGridErrors_ImportedQuery')!.document).toMatch(/\btext\b/);
+    expect(compile('dataGridErrors.tsx').diagnostics[0]!.message)
+      .toContain('"row" is an item of "todos" that "DataGrid" calls "({ row }) => row" with, handed on here where the compiler does not follow it');
+    // Not "receive the data as a parameter" (Shopify trial F4): the function has it as one; the fix is plain rows.
+    expect(compile('dataGridErrors.tsx').diagnostics[0]!.message).toContain('or give the library plain rows made from the query\'s data (the guide\'s "Tables" section).');
+    expect(compile('dataGridErrors.tsx').diagnostics[0]!.recipe).toBe('plain-rows');
+  });
+
+  it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
+    // Was: nothing selected and nothing said for each, the function component's and the class component's alike.
+    const fields = (file: string, operation: string) => [...new Set(documents(file)[operation]!
+      .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+|fragment \w+ on \w+|\.\.\.\s*\w+/g, '').match(/\b[a-z]\w*\b/g) ?? [])]
+      .filter((field) => field !== 'on').sort();
+    expect(errors('gridSpreads.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('gridSpreads.tsx').map((name) => [name, fields('gridSpreads.tsx', `gridSpreads_${name}Query`)]))).toEqual({
+      Held: ['text'], HeldFn: ['text'], Literal: ['done'], LiteralFn: ['done'], Columns: ['text'], ColumnsFn: ['text'],
+      LaterProp: ['text'], LaterPropFn: ['text'], LaterSpread: ['done'], LaterSpreadFn: ['done'],
+      RestUser: ['text'], RestFnUser: ['text'], Options: ['text'], OptionsUser: ['text'], Args: ['done'],
+    });
+    // The rows a later prop or spread takes the place of select nothing of the columns.
+    for (const name of ['LaterProp', 'LaterPropFn', 'LaterSpread', 'LaterSpreadFn']) expect(fields('gridSpreads.tsx', `gridSpreads_${name}Query2`), name).toEqual([]);
+    // A parameter of the whole props: TACTIQL1007 at the spread. Columns from a parameter: TACTIQL1352 at them, the rows in
+    // the rest followed. A parameter spread as a library's arguments: TACTIQL1007 at it, with the arguments one by one.
+    expect(errors('gridSpreadsErrors.tsx')).toEqual(['8:26 TACTIQL1007', '15:34 TACTIQL1007', '24:34 TACTIQL1352', '31:42 TACTIQL1352', '40:20 TACTIQL1007']);
+    // Said once for the spread, by the name of the rows, not of the first member that holds data.
+    expect(compile('gridSpreadsErrors.tsx').diagnostics[0]!.message).toContain('Cannot see what "props" passes as "rowData" here');
+    const args = compile('gridSpreadsErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === 40)!;
+    expect(args.recipe).toBe('arguments-one-by-one');
+    expect(args.message).toContain('Cannot see which arguments "args" hands to "sortBy": it holds Todo data');
+    expect(args.message).toContain('Pass the arguments one by one (sortBy(args[0], args[1])).');
+  });
+
+  it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
+    const docs = documents('wideGrid.tsx');
+    const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    expect(errors('wideGrid.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('wideGrid.tsx').map((name) => [name, fields(name)]))).toEqual({ Held: '{ { done text } }', Inline: '{ { done } }' });
+    expect(errors('wideGridErrors.tsx')).toEqual(['7:30 TACTIQL1007']);
+  });
+
+  it('selects what a cell function reads of a row the library types with a type over it (Readonly, Partial, R & {}, Simplify)', () => {
+    // Was: nothing, and nothing said, for each mapped one: a mapped type over the row was not taken for the row.
+    const docs = documents('libraryMarkers.tsx');
+    const fields = (name: string) => docs[`libraryMarkers_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+    expect(errors('libraryMarkers.tsx')).toEqual([]);
+    expect(Object.fromEntries(exported('libraryMarkers.tsx').map((name) => [name, fields(name)]))).toEqual({
+      Readonly: '{ { text } }', Partial: '{ { done } }', Empty: '{ { text } }', Simplify: '{ { done } }', Picked: '{ { text } }', Masked: '{ { text } }',
+    });
+  });
+
   it('selects what lodash names of schema data on its published types, by the shape of its declarations, and a record of it is not data (Vendure trial, Dec 12)', () => {
     // Was (the trial on @types/lodash 4.17 and @types/lodash-es 4.17): `sumBy`, `maxBy`, `uniqBy`, `_(xs).sortBy(...)` and
     // `chain(xs)` selected nothing for the key they name, `filter(xs, shape)` with a shape not written in place neither,
@@ -3328,11 +3419,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('a const of columns the walk does not open, or one a call makes, is said where it is handed (TACTIQL1352, its functions and strings in one)', () => {
     // A const of this module the grid may write (see the host's listWriter) or of another module, and a call's result:
-    // their strings and functions are not seen. Opening a package component's const (as written) turns AntdConst into a
-    // selection of text, MuiConst too.
-    expect(errors('libraryGrids.tsx').filter((each) => /^(1\d|2\d|41):/.test(each))).toEqual(['16:72 TACTIQL1352', '24:72 TACTIQL1352', '24:72 TACTIQL1001', '28:72 TACTIQL1352', '28:72 TACTIQL1001', '41:69 TACTIQL1352']);
+    // their strings and functions are not seen. A const of columns written in this module or another (AntdConst,
+    // MuiConst, AntdImported) is opened as written and selects the field it names (were TACTIQL1352, and TACTIQL1001 for
+    // AntdImported); another module's list is said once, TACTIQL1055, for the functions its items may hold.
+    expect(errors('libraryGrids.tsx').filter((each) => /^(1\d|2\d|41):/.test(each))).toEqual(['24:72 TACTIQL1352', '24:72 TACTIQL1001', '28:72 TACTIQL1055']);
+    const selected = reportedDocuments('libraryGrids.tsx');
+    for (const name of ['AntdConst', 'MuiConst', 'AntdImported']) expect(selected[`libraryGrids_${name}Query`]).toMatch(/\btext\b/);
     // The functions antd calls with the rows (render) and the strings that name fields (dataIndex), said once.
-    const message = compile('libraryGrids.tsx').diagnostics.find((diagnostic) => diagnostic.line === 16)!.message;
+    const message = compile('libraryGrids.tsx').diagnostics.find((diagnostic) => diagnostic.line === 24)!.message;
     expect(message).toMatch(/\brender\b/);
     expect(message).toMatch(/\bdataIndex\b/);
   });
