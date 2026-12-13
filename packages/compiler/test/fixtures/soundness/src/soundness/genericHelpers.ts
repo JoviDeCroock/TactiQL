@@ -114,3 +114,12 @@ function pluckVia<T, K extends keyof T>(items: readonly T[], key: K): T[K][] {
 export function NestedPluck() {
   return pluckVia(startQuery().todos({ limit: 2 }), 'done');
 }
+// A comparator kept in a const, one of two picked by a conditional: done.
+function sortedCount<T, K extends keyof T>(items: readonly T[], key: K, desc = false): number {
+  const asc = (a: T, b: T) => Number(a[key]) - Number(b[key]);
+  const dsc = (a: T, b: T) => Number(b[key]) - Number(a[key]);
+  return items.slice().sort(desc ? dsc : asc).length;
+}
+export function NamedComparator() {
+  return sortedCount(startQuery().todos({ limit: 2 }), 'done');
+}

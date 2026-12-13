@@ -2273,6 +2273,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ['FilteredCopy', ['done'], [false, true, false, true]],
     ['EntriesLoop', ['done'], ['0:false', '1:true']],
     ['NestedPluck', ['done'], [false, true]],
+    ['NamedComparator', ['done'], 2],
   ])("follows what the app's own generic helper reads of each element, for the key its call gives: %s", async (name, fields, value) => {
     expect(rootFields(documents('genericHelpers.ts')[`genericHelpers_${name}Query`]!, 'todos')).toEqual(fields);
     expect((await run('genericHelpers.ts', name)).value).toEqual(value);
@@ -2290,6 +2291,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ['GroupByCallback', ['done', 'text'], ['todo 1', 'todo 2']],
     ['KeyBy', ['text'], ['todo 1', 'todo 2']],
     ['CallbackKey', ['text'], 'todo 1'],
+    ['ReduceGroup', ['text'], ['todo 1', 'todo 2']],
+    ['CountBy', ['done'], 1],
+    ['MaxBy', ['done', 'text'], 'todo 2'],
+    ['FirstOf', ['text'], 'todo 1'],
+    ['ZipBy', ['text'], ['todo 1', 'todo 2']],
+    ['Without', ['text'], 'todo 1'],
+    ['Chunks', ['text'], ['todo 1', 'todo 2']],
+    ['Forked', ['done', 'text'], [['todo 2'], 1]],
   ])("selects what is read of the result of the app's own generic helper on the elements it holds: %s", async (name, fields, value) => {
     expect(rootFields(documents('genericResults.ts')[`genericResults_${name}Query`]!, 'todos')).toEqual(fields);
     expect((await run('genericResults.ts', name)).value).toEqual(value);
@@ -2300,16 +2309,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.genericResults_ChooseQuery!, 'todos')).toEqual(['text']);
     expect(rootFields(all.genericResults_ChooseQuery2!, 'todo')).toEqual(['text']);
     expect((await run('genericResults.ts', 'Choose')).value).toBe('todo 1');
+    // (The supplier declared in the module, not written in place: its own query selects what is read of the result.)
+    expect(rootFields(all.genericResults_ChooseNamedQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericResults_secondTodoQuery!, 'todo')).toEqual(['text']);
+    expect((await run('genericResults.ts', 'ChooseNamed')).value).toBe('todo 1');
   });
 
   it("reports where a generic helper lets a row or a key go where the call cannot follow it: a store, an untracked array, a widened key, an opaque source", () => {
     const diagnostics = failures(compile('genericHelpersErrors.ts').diagnostics);
-    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual([
-      // swap's store in module state, named; remember's caller array, named; widened's key; restore's cache.
-      '11 TACTIQL1007', '29 TACTIQL1007', '42 TACTIQL1013', '51 TACTIQL1001',
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort((a, b) => parseInt(a) - parseInt(b))).toEqual([
+      // swap's store in module state, named; remember's caller array, named; widened's key; restore's cache; a container
+      // filled with what the helper is given and with a row it stored.
+      '11 TACTIQL1007', '29 TACTIQL1007', '42 TACTIQL1013', '51 TACTIQL1001', '68 TACTIQL1001',
     ]);
-    expect(diagnostics[0]!.message).toContain('"previous"');
-    expect(diagnostics[1]!.message).toContain('"seen"');
+    expect(diagnostics.find((diagnostic) => diagnostic.line === 11)?.message).toContain('"previous"');
+    expect(diagnostics.find((diagnostic) => diagnostic.line === 29)?.message).toContain('"seen"');
   });
 
   it.each([

@@ -51,3 +51,19 @@ export function OpaqueMix() {
   const [first] = startQuery().todos({ limit: 1 });
   return restore(first!).text;
 }
+// A container the helper fills with what it is given and with a row it stored: what is read of it may be either, so the
+// read keeps TACTIQL1001 rather than selecting on the list alone.
+let kept: Todo | undefined;
+export function Keep() {
+  kept = startQuery().todo({ id: '3' })!;
+  return kept.id;
+}
+function groupWithKept<T>(items: readonly T[], key: (item: T) => string): Record<string, T[]> {
+  const out: Record<string, T[]> = {};
+  for (const item of items) (out[key(item)] ??= []).push(item);
+  if (kept) out['kept'] = [kept as T];
+  return out;
+}
+export function MixedGroup() {
+  return Object.values(groupWithKept(startQuery().todos({ limit: 2 }), (todo) => todo.id)).flat().map((todo) => todo.text);
+}

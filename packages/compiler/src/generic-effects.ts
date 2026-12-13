@@ -17,8 +17,11 @@ export interface Flow {
   readonly items: boolean;
 }
 
-/** One step of a read: the literal names it can be, or the key a parameter of the function is given. */
-export type EffectKey = { readonly names: readonly string[] } | { readonly parameter: number };
+/**
+ * One step of a read: the literal names it can be, the key a parameter of the function is given, or what a function
+ * it is given returns (`item[pick()]`).
+ */
+export type EffectKey = { readonly names: readonly string[] } | { readonly parameter: number } | { readonly returned: number };
 
 export interface EffectRead {
   /** The keys read one below the other: `item[key].name` is `[{ parameter: 1 }, { names: ['name'] }]`. */
@@ -35,6 +38,8 @@ export interface Effects {
   readonly reads: readonly EffectRead[];
   /** Where an item, or a container the function made that holds items, reaches what it returns. */
   readonly transfers: readonly Ast.Node[];
+  /** Other parameters of the function whose values it puts beside the data (`fallback` of `first(items, fallback)`): sources too. */
+  readonly sources: readonly number[];
   readonly unresolved: readonly Unresolved[];
 }
 
@@ -52,6 +57,14 @@ export interface Relations {
   uses(name: Ast.Identifier): readonly Ast.Node[];
   /** The parameter of the function a key expression is, when it is one the function never assigns. */
   keyParameter(fn: GenericFn, key: Ast.Node): number | undefined;
+  /**
+   * The parameter of the function a call calls, when it is one the function never assigns, and the parameter of that
+   * function at `index` is typed by one of the function's own type parameters (`key: (item: T) => string`): what the
+   * caller passes there is followed at the call, with the data handed alongside.
+   */
+  callbackParameter(fn: GenericFn, call: Ast.CallExpression, index: number): number | undefined;
+  /** Whether a value holds no object: a string, a number, a boolean, null or undefined. */
+  holdsNothing(node: Ast.Node): boolean;
   /** The names a key expression can be by its type (a string literal, a union of them). */
   literalNames(key: Ast.Node): readonly string[] | undefined;
   /** The built-in a call or `new` runs, on evidence from the standard library's declarations. */
@@ -94,10 +107,11 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   const k = relations.kind;
   const reads: EffectRead[] = [];
   const transfers: Ast.Node[] = [];
+  const sources: number[] = [];
   const unresolved: Unresolved[] = [];
   const parameter = fn.parameters[flow.index];
   if (!fn.body || !parameter || parameter.name.kind !== k.Identifier || parameter.dotDotDotToken) {
-    return { reads, transfers, unresolved: [{ at: parameter ?? fn, why: 'the parameter is not one name' }] };
+    return { reads, transfers, sources: [], unresolved: [{ at: parameter ?? fn, why: 'the parameter is not one name' }] };
   }
   const seen = new Set<string>();
   // Callbacks of built-in list methods whose parameters are followed, and the call whose result their return makes.
@@ -110,6 +124,9 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     seen.add(id);
     work.push({ node, role });
   };
+  // Values put into a container this function makes, from the container's side: each is an item, a list or a container
+  // of them, a new empty container, or holds no object, checked when the walk is done.
+  const putIn: Ast.Node[] = [];
   const fail = (at: Ast.Node, why: string): void => {
     unresolved.push({ at, why });
   };
@@ -137,6 +154,16 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       }
       return;
     }
+    if ((name.kind === k.ArrayBindingPattern || name.kind === k.ObjectBindingPattern) && role === 'box') {
+      // `const [open, closed] = acc`: each part holds what the container holds.
+      for (const element of (name as Ast.ArrayBindingPattern | Ast.ObjectBindingPattern).elements) {
+        if (element.kind !== k.BindingElement) continue;
+        const binding = element as Ast.BindingElement;
+        if (binding.initializer || !binding.name) return fail(binding, 'a default stands in for a part of the container');
+        bind(binding.name, 'box', binding);
+      }
+      return;
+    }
     if (name.kind === k.ObjectBindingPattern && role === 'item') {
       // `const { text } = item`: a read of text.
       for (const element of (name as Ast.ObjectBindingPattern).elements) {
@@ -155,6 +182,15 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     const node = skipOuter(target);
     if (depth > DEPTH) return fail(at, 'it puts it into a container too deep to follow');
     if (node.kind === k.Identifier) {
+      // A container already followed (the accumulator of `reduce`, started as a new container).
+      if (seen.has(`${key(node)}:box`)) return;
+      // The accumulator of a built-in `reduce` over another list (`keys.reduce((out, key) => ..., {})`), started as a new
+      // container: followed from here.
+      const reducer = accumulatorOf(node as Ast.Identifier);
+      if (reducer) {
+        callbacks.set(reducer.callback, { call: reducer.call, method: 'reduce' });
+        return bind(reducer.callback.parameters[0]!.name, 'box', reducer.callback.parameters[0]!);
+      }
       const declaration = declarationIn(node as Ast.Identifier);
       if (!declaration) return fail(at, `it puts it into "${(node as Ast.Identifier).text}", which this function does not make`);
       const initializer = declaration.initializer && skipOuter(declaration.initializer);
@@ -174,6 +210,24 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     }
     fail(at, 'it puts it into a value this function does not make');
   };
+  /**
+   * The nearest function around `name` when it is a function written as the first argument of a built-in `reduce` whose
+   * second is a new container, and `name` is its first parameter (the accumulator).
+   */
+  const accumulatorOf = (name: Ast.Identifier): { callback: Ast.ArrowFunction | Ast.FunctionExpression; call: Ast.CallExpression } | undefined => {
+    let owner: Ast.Node | undefined = name.parent;
+    while (owner && !isFunction(owner) && owner !== fn) owner = owner.parent;
+    if (!owner || owner === fn) return undefined;
+    const callback = owner as Ast.ArrowFunction | Ast.FunctionExpression;
+    const first = callback.parameters[0];
+    if (first?.name.kind !== k.Identifier || (first.name as Ast.Identifier).text !== name.text) return undefined;
+    const call = callback.parent;
+    if (call?.kind !== k.CallExpression || (call as Ast.CallExpression).arguments[0] !== callback) return undefined;
+    const builtin = relations.builtin(call as Ast.CallExpression);
+    const start = (call as Ast.CallExpression).arguments[1];
+    if ((builtin?.name !== 'reduce' && builtin?.name !== 'reduceRight') || !start || !fresh(skipOuter(start))) return undefined;
+    return { callback, call: call as Ast.CallExpression };
+  };
   /** A `const` of this function, by a name of it. */
   const declarationIn = (name: Ast.Identifier): Ast.VariableDeclaration | undefined => {
     for (const use of [name, ...relations.uses(name)]) {
@@ -189,6 +243,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   };
   /** A container made right there, empty or of literals: `[]`, `{}`, `new Map()`, `new Set()`. */
   const fresh = (node: Ast.Node): boolean => {
+    node = skipOuter(node);
     if (node.kind === k.ArrayLiteralExpression || node.kind === k.ObjectLiteralExpression) return true;
     if (node.kind === k.NewExpression) {
       const builtin = relations.builtin(node as Ast.NewExpression);
@@ -201,7 +256,14 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     const names = relations.literalNames(expression);
     if (names) return { names };
     const index = relations.keyParameter(fn, expression);
-    return index === undefined ? undefined : { parameter: index };
+    if (index !== undefined) return { parameter: index };
+    // `item[pick()]`: what the function the caller passes as `pick` returns.
+    const node = skipOuter(expression);
+    if (node.kind === k.CallExpression && !(node as Ast.CallExpression).arguments.length) {
+      const called = relations.keyParameter(fn, (node as Ast.CallExpression).expression);
+      if (called !== undefined) return { returned: called };
+    }
+    return undefined;
   };
   /** Whether `node` is what an assignment or `++` writes. */
   const written = (node: Ast.Node): boolean => {
@@ -233,13 +295,56 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       transfers.push(use);
       return;
     }
-    const callback = owner && callbacks.get(owner);
+    let callback = owner && callbacks.get(owner);
+    // A function written as the callback of a built-in `map` or `flatMap` over another list (`chunks.map((_, i) =>
+    // items.slice(...))`): its call holds what it returns.
+    if (!callback && owner && isFunction(owner) && owner.parent?.kind === k.CallExpression && (owner.parent as Ast.CallExpression).arguments[0] === owner) {
+      const method = relations.builtin(owner.parent as Ast.CallExpression)?.name;
+      if (method === 'map' || method === 'flatMap') callbacks.set(owner, callback = { call: owner.parent as Ast.CallExpression, method });
+    }
     if (!callback) return fail(use, 'it is returned from a function the compiler does not follow');
-    if (callback.method === 'map' || callback.method === 'flatMap') {
-      push(callback.call, role === 'item' ? 'list' : 'box');
+    if (callback.method === 'map' || callback.method === 'flatMap' || callback.method === 'reduce') {
+      const one = callback.method === 'reduce' && role === 'item';
+      push(callback.call, one ? 'item' : role === 'item' ? 'list' : 'box');
+      // (Every other value the callback returns is in the result too.)
+      putIn.push(...returnsIn(owner!));
       return;
     }
     // (`filter`, `find`, `some`, `sort`: what the callback returns is tested or compared, not kept.)
+  };
+  /** The functions a callback argument can be: written there, a `const` of this function holding one, either of a conditional. */
+  const callbackFns = (arg: Ast.Node | undefined, depth = 0): (Ast.ArrowFunction | Ast.FunctionExpression)[] | undefined => {
+    const node = arg && skipOuter(arg);
+    if (!node || depth > 4) return undefined;
+    if (isFunction(node)) return [node];
+    if (node.kind === k.ConditionalExpression) {
+      const whenTrue = callbackFns((node as Ast.ConditionalExpression).whenTrue, depth + 1);
+      const whenFalse = callbackFns((node as Ast.ConditionalExpression).whenFalse, depth + 1);
+      return whenTrue && whenFalse ? [...whenTrue, ...whenFalse] : undefined;
+    }
+    if (node.kind === k.Identifier) {
+      const declaration = declarationIn(node as Ast.Identifier);
+      return declaration?.initializer ? callbackFns(declaration.initializer, depth + 1) : undefined;
+    }
+    return undefined;
+  };
+  /** The values a function returns: its expression body, or what each `return` in it (not in a function inside it) returns. */
+  const returnsIn = (owner: Ast.Node): Ast.Node[] => {
+    const body = (owner as Ast.ArrowFunction).body;
+    if (!body) return [];
+    if (body.kind !== k.Block) return [body];
+    const out: Ast.Node[] = [];
+    const walk = (node: Ast.Node) => {
+      if (node.kind === k.ReturnStatement) {
+        const expression = (node as Ast.ReturnStatement).expression;
+        if (expression) out.push(expression);
+        return;
+      }
+      if (isFunction(node) || node.kind === k.FunctionDeclaration || node.kind === k.ClassDeclaration || node.kind === k.ClassExpression) return;
+      node.forEachChild(walk);
+    };
+    body.forEachChild(walk);
+    return out;
   };
   /** A read starting at `access`, followed through more literal reads below it (`item[key].author.name`). */
   const read = (first: EffectKey, access: Ast.Node) => {
@@ -266,6 +371,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (written(node)) return fail(node, 'it writes a field of the item');
     if (called(node)) return fail(node, 'it calls a method of the item');
     reads.push({ path, at: node });
+    // (What it reads is a field that holds no object, or the call is refused where it binds the keys: a value to put anywhere.)
+    seen.add(`${key(node)}:read`);
   };
   const called = (node: Ast.Node): boolean => node.parent?.kind === k.CallExpression && (node.parent as Ast.CallExpression).expression === node;
 
@@ -290,6 +397,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       }
       case k.ElementAccessExpression: {
         const access = parent as Ast.ElementAccessExpression;
+        // `acc[item]`: the item as a key, turned into a string by the language, reads none of its fields.
+        if (access.argumentExpression === use && role === 'item') return;
         if (access.expression !== use) break;
         if (role === 'item') {
           const step = keyOf(access.argumentExpression);
@@ -307,11 +416,14 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
         // `items[0]`, `out[key] = [item]`, `(out[key] ??= []).push(item)`.
         if (written(access)) {
           if (role !== 'box') return fail(access, 'it writes into the list');
+          if (access.parent?.kind === k.BinaryExpression) putIn.push((access.parent as Ast.BinaryExpression).right);
           const operator = (access.parent as Ast.BinaryExpression).operatorToken?.kind;
           // (The value of `out[key] ??= []` is what `out` holds there.)
           if (operator === k.QuestionQuestionEqualsToken || operator === k.BarBarEqualsToken || operator === k.AmpersandAmpersandEqualsToken) push(access.parent!, 'box');
           return;
         }
+        // (A count or a flag kept in the container, `acc[id] ?? 0`, holds no object.)
+        if (role === 'box' && relations.holdsNothing(access)) return;
         return push(access, role === 'list' ? 'item' : 'box');
       }
       case k.ReturnStatement:
@@ -345,6 +457,10 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       case k.ArrayLiteralExpression:
         // `[item]`: a container of it, followed where it goes.
         return push(parent, 'box');
+      case k.SpreadAssignment:
+        // `{ ...item }`: a copy of its fields, followed as a container of the item.
+        if (role === 'item' && parent.parent?.kind === k.ObjectLiteralExpression) return push(parent.parent, 'box');
+        break;
       case k.PropertyAssignment:
       case k.ShorthandPropertyAssignment:
         if (parent.parent?.kind === k.ObjectLiteralExpression) return push(parent.parent, 'box');
@@ -352,6 +468,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       case k.ConditionalExpression: {
         const conditional = parent as Ast.ConditionalExpression;
         if (conditional.condition === use) return;
+        putIn.push(conditional.whenTrue === use ? conditional.whenFalse : conditional.whenTrue);
         return push(conditional, role);
       }
       case k.BinaryExpression: {
@@ -360,8 +477,9 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
         if (operator === k.EqualsEqualsEqualsToken || operator === k.ExclamationEqualsEqualsToken ||
             operator === k.EqualsEqualsToken || operator === k.ExclamationEqualsToken) return;
         if (operator === k.QuestionQuestionToken || operator === k.BarBarToken || operator === k.AmpersandAmpersandToken) {
-          // (`a ?? make()`: the other side is a source too, which the caller's analysis does not see here.)
           if (operator === k.AmpersandAmpersandToken && binary.left === use) return;
+          // (`a ?? make()`: the other side is a value too, which has to be one the walk accounts for.)
+          putIn.push(binary.left === use ? binary.right : binary.left);
           return push(binary, role);
         }
         if (operator === k.EqualsToken && binary.right === use) {
@@ -398,7 +516,11 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (builtin?.name !== name) return fail(call, `"${name}" is not a built-in method the compiler knows`);
     if (role === 'pairs' || role === 'pair') return fail(call, 'it calls a method of the entries');
     if (role === 'box') {
-      if (FILLERS.has(name) || BOX_QUIET.has(name)) return;
+      if (FILLERS.has(name)) {
+        putIn.push(...call.arguments);
+        return;
+      }
+      if (BOX_QUIET.has(name)) return;
       if (name === 'forEach' || name === 'map' || name === 'filter' || name === 'find' || name === 'some' || name === 'every' || name === 'flatMap') {
         const callback = call.arguments[0] && skipOuter(call.arguments[0]);
         if (!callback || !isFunction(callback)) return fail(call, `it hands what the container holds to "${name}"`);
@@ -412,16 +534,32 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     }
     // A list of the items.
     if (name === 'entries') return push(call, 'pairs');
-    if (name === 'reduce' || name === 'reduceRight') return fail(call, `"${name}" keeps the items in its accumulator`);
+    if (name === 'reduce' || name === 'reduceRight') {
+      // `items.reduce((out, item) => ..., {})`: an accumulator that starts as a new container (or as no object) holds the
+      // items put into it; one that starts as the first item is an item.
+      const callback = call.arguments[0] && skipOuter(call.arguments[0]);
+      if (!callback || !isFunction(callback)) return fail(call, `"${name}" is handed a function the compiler does not follow`);
+      const start = call.arguments[1];
+      const [accumulator, item, , list] = callback.parameters;
+      if (list) return fail(list, 'the callback is given the list');
+      if (start && !fresh(skipOuter(start)) && !relations.holdsNothing(start)) return fail(start, 'its accumulator starts as a value the compiler does not follow');
+      callbacks.set(callback, { call, method: 'reduce' });
+      if (item) bind(item.name, 'item', item);
+      if (accumulator && (!start || fresh(skipOuter(start)))) bind(accumulator.name, start ? 'box' : 'item', accumulator);
+      return;
+    }
     if (ITEM_CALLBACKS.has(name)) {
       const callback = call.arguments[0] && skipOuter(call.arguments[0]);
-      if (callback && isFunction(callback)) {
-        callbacks.set(callback, { call, method: name });
-        const count = name === 'sort' || name === 'toSorted' ? 2 : 1;
-        for (const [index, each] of callback.parameters.entries()) {
-          if (index < count) bind(each.name, 'item', each);
-          // (The list itself, as the third parameter, is not followed.)
-          else if (index === 2) return fail(each, 'the callback is given the list');
+      const each = callbackFns(call.arguments[0]);
+      if (each) {
+        for (const one of each) {
+          callbacks.set(one, { call, method: name });
+          const count = name === 'sort' || name === 'toSorted' ? 2 : 1;
+          for (const [index, parameter] of one.parameters.entries()) {
+            if (index < count) bind(parameter.name, 'item', parameter);
+            // (The list itself, as the third parameter, is not followed.)
+            else if (index === 2) return fail(parameter, 'the callback is given the list');
+          }
         }
       } else if (!(name === 'filter' && callback && relations.builtinValue(callback, 'Boolean')) && !((name === 'sort' || name === 'toSorted') && !callback)) {
         return fail(call, `"${name}" is handed a function the compiler does not follow`);
@@ -446,6 +584,13 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
         // `out.set(key, item)`: the key of a Map is kept too, but the walk follows only what is put into the container.
         return into(builtin.receiver, use);
       }
+      // `keys.reduce((out, key) => ..., { ...item })`: the accumulator starts as the container.
+      if ((builtin.name === 'reduce' || builtin.name === 'reduceRight') && builtin.receiver && index === 1 && role === 'box') {
+        const callback = call.arguments?.[0] && skipOuter(call.arguments[0]);
+        if (!callback || !isFunction(callback) || !callback.parameters[0]) return fail(call, `"${builtin.name}" is handed a function the compiler does not follow`);
+        callbacks.set(callback, { call: call as Ast.CallExpression, method: 'reduce' });
+        return bind(callback.parameters[0].name, 'box', callback.parameters[0]);
+      }
       if (CONTAINER_OF.has(builtin.name) && index === 0 && (role === 'list' || role === 'box')) {
         const mapper = call.arguments?.[1] && skipOuter(call.arguments[1]);
         if (builtin.name === 'Array.from' && mapper) return fail(call, '"Array.from" maps the items');
@@ -454,6 +599,8 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       return fail(use, `it is handed to "${builtin.name}"`);
     }
     if (call.kind !== k.CallExpression || role === 'box' || role === 'pairs' || role === 'pair') return fail(use, 'it is handed to a function the compiler does not follow');
+    // `key(item)` with `key: (item: T) => string` a parameter: the caller's function, followed there with the data.
+    if (role === 'item' && relations.callbackParameter(fn, call as Ast.CallExpression, index) !== undefined) return;
     const effects = relations.callee(call, index, role === 'list');
     if (!effects) return fail(use, 'it is handed to a function the compiler does not follow');
     // What the callee reads, by keys this call gives it: a literal, or a key this function is given.
@@ -464,6 +611,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
           path.push(step);
           continue;
         }
+        if ('returned' in step) return fail(call, 'it hands the item on with a key a function returns');
         const given = call.arguments[step.parameter];
         const bound = given && keyOf(given);
         if (!bound) return fail(call, 'it hands the item on with a key the compiler cannot tell');
@@ -484,5 +632,19 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     if (unresolved.length > 32) break;
     visit(next.node, next.role);
   }
-  return { reads, transfers, unresolved };
+  for (const value of putIn) {
+    const node = skipOuter(value);
+    const held = (['item', 'list', 'box', 'read'] as const).some((role) => seen.has(`${key(value)}:${role}`) || seen.has(`${key(node)}:${role}`));
+    const empty = (node.kind === k.ArrayLiteralExpression && !(node as Ast.ArrayLiteralExpression).elements.length) ||
+      (node.kind === k.ObjectLiteralExpression && !(node as Ast.ObjectLiteralExpression).properties.length);
+    if (held || empty || relations.holdsNothing(value)) continue;
+    // Another parameter of the function: a source the call passes (or a default it does not).
+    const other = relations.keyParameter(fn, value);
+    if (other !== undefined && other !== flow.index) {
+      if (!sources.includes(other)) sources.push(other);
+      continue;
+    }
+    fail(value, 'it puts a value the compiler does not follow beside the data');
+  }
+  return { reads, transfers, sources, unresolved };
 }

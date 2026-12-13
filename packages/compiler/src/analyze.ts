@@ -18714,6 +18714,14 @@ export class ModuleAnalysis {
         if (items.length) out.push({ kind: 'function', returns: items });
         continue;
       }
+      // A function it is given, called (`make()` of `choose<T>(a: T | undefined, make: () => T)`): what the function the
+      // caller passes returns (was: nothing, and what was read of that source not fetched).
+      const inner = this.skipOuter(node);
+      const given = inner.kind === this.kind.CallExpression && fn.typeParameters?.length ? this.unwrittenParameter(fn, (inner as Ast.CallExpression).expression) : undefined;
+      if (given !== undefined && this.inGeneric(node) && this.mentionsTypeParameter(this.typeAt(node), 0)) {
+        out.push({ kind: 'slot', index: given, path: [CALLED], steps: [] });
+        continue;
+      }
       // A list made empty (`{ open: [] as Todo[] }`) that is filled: what is put in says what it holds (see withFills).
       if (nodes.length > 1 && this.isEmptyLiteral(node)) continue;
       // A fixture of `mock()` (a test's helper, `makeTodo('x')`): no data of a query.
@@ -18860,6 +18868,11 @@ export class ModuleAnalysis {
 
   private callResult(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, args?: readonly Ast.Node[]): Value | undefined {
     const summary = this.host.summaryFor(fn);
+    // A summary that finds no data in what the function returns, or loses it, where the body confirms the result holds
+    // only the items given (see `heldResult`).
+    const held = !args && call.kind === this.kind.CallExpression && (!summary.length || summary.some((returned) => returned.kind === 'opaque'))
+      ? this.heldResult(call as Ast.CallExpression, fn) : undefined;
+    if (held) return held;
     if (!summary.length) return undefined;
     return this.mergeLost(summary.map((returned) => this.fromReturned(returned, call, fn, [], args)));
   }
@@ -18935,14 +18948,30 @@ export class ModuleAnalysis {
       }
       case 'slot': {
         const arg = (args ?? this.argumentsOf(call))[returned.index];
+        // Not passed, where the parameter is then undefined or a default that holds no object (`defaultValue = undefined`).
+        const parameter = fn.parameters[returned.index];
+        if (!arg && parameter && !parameter.dotDotDotToken && (!parameter.initializer || this.primitiveOnly(parameter.initializer) ||
+            this.skipOuter(parameter.initializer).kind === this.kind.Identifier && (this.skipOuter(parameter.initializer) as Ast.Identifier).text === 'undefined') &&
+            returned.path[0] !== CALLED) return EMPTY;
         if (!arg || arg.kind === this.kind.SpreadElement) {
           return {
             targets: EMPTY.targets,
             why: `"${this.text(this.calleeOf(call))}" returns what is passed as its argument ${returned.index + 1}, and this call does not pass it`,
           };
         }
-        let value = this.resolve(arg);
-        for (const segment of returned.path) {
+        let value: Value;
+        let segments = returned.path;
+        if (segments[0] === CALLED) {
+          // What the function passed there returns, written in place or declared in this module (a function out of sight
+          // that returns data is said by `returnSources`, naming it).
+          const sources = this.returnSources([arg]);
+          if (typeof sources === 'string') return { targets: EMPTY.targets, why: sources };
+          value = this.union(sources);
+          segments = segments.slice(1);
+        } else {
+          value = this.resolve(arg);
+        }
+        for (const segment of segments) {
           if (value.why && !value.targets.length) break;
           value = this.memberOf(value, segment, arg, undefined);
         }
@@ -29498,13 +29527,15 @@ export class ModuleAnalysis {
         types = this.schema.possibleTypes(named);
       }
     }
-    for (const path of paths) this.selectPath(targets, typenames, path, input.expression, callee);
+    // (Recorded as reads at the call: the argument is often a read of its own, `startQuery().todos(...)`, whose field is another.)
+    for (const path of paths) this.selectPath(targets, typenames, path, input.expression, callee, call);
     return !effects.unresolved.length && !effects.transfers.length;
   }
 
   /** The names a step of a generic function's read can be at this call: its literals, or what the call passes for that parameter. */
   private boundKey(step: EffectKey, call: Ast.CallExpression, fn: FnNode): readonly string[] | undefined {
     if ('names' in step) return step.names;
+    if ('returned' in step) return this.returnedKeyNames(call.arguments[step.returned]);
     const given = call.arguments[step.parameter];
     if (given) return this.computedNames(given);
     // Not passed: the parameter's default, written in the function.
@@ -29521,21 +29552,29 @@ export class ModuleAnalysis {
     const known = this.genericSummaries.get(id);
     if (known) return known;
     // Being walked (a function that calls itself with the data), or too deep: not followed.
-    if (known === null || depth > 4) return { reads: [], transfers: [], unresolved: [{ at: fn, why: 'it calls itself with the data' }] };
+    if (known === null || depth > 4) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data' }] };
     this.genericSummaries.set(id, null);
     const effects = checkBody(fn, {
       kind: this.kind,
       uses: (name) => this.usesOf(name),
-      keyParameter: (owner, key) => {
-        const node = this.skipOuter(key);
-        if (node.kind !== this.kind.Identifier) return undefined;
-        const declaration = this.declarationOf(node);
-        const index = owner.parameters.findIndex((parameter) => same(parameter, declaration));
-        const parameter = owner.parameters[index];
-        if (!parameter || parameter.dotDotDotToken || parameter.name.kind !== this.kind.Identifier) return undefined;
-        const writes: Write[] = [];
-        for (const use of this.usesOf(parameter.name as Ast.Identifier)) this.classifyWrite(use, writes);
-        return writes.length ? undefined : index;
+      keyParameter: (owner, key) => this.unwrittenParameter(owner, key),
+      callbackParameter: (owner, call, at) => {
+        const index = this.unwrittenParameter(owner, call.expression);
+        if (index === undefined) return undefined;
+        const signatures = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(owner.parameters[index]!)));
+        return signatures.length && signatures.every((signature) => {
+          if (at >= signature.parameters.length) return false;
+          const type = this.facts.parameterType(signature, at);
+          return type.isTypeParameter() && !!owner.typeParameters?.some((declared) => this.typeAt(declared.name).id === type.id);
+        }) ? index : undefined;
+      },
+      holdsNothing: (node) => {
+        if (this.primitiveOnly(node)) return true;
+        const { TypeFlags } = this.host.backend.sync;
+        const primitive = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void;
+        // (A generic lookup, `acc[id]` of `Record<TId, number>`: what its constraint allows.)
+        const base = (type: Sync.Type) => type.flags & (TypeFlags.TypeParameter | TypeFlags.IndexedAccess) ? this.checker.getBaseConstraintOfType(type) ?? type : type;
+        return this.unionMembers([base(this.typeAt(node))]).every((member) => !!(member.flags & primitive));
       },
       literalNames: (key) => this.computedNames(key),
       builtin: (call) => this.builtinCalled(call),
@@ -29559,6 +29598,71 @@ export class ModuleAnalysis {
     }, { index, items });
     this.genericSummaries.set(id, effects);
     return effects;
+  }
+
+  /** The index of a parameter of `owner` that `node` names, when `owner` never assigns it: a key or a callback it is given. */
+  private unwrittenParameter(owner: FnNode, node: Ast.Node): number | undefined {
+    const name = this.skipOuter(node);
+    if (name.kind !== this.kind.Identifier) return undefined;
+    const declaration = this.declarationOf(name);
+    const index = owner.parameters.findIndex((parameter) => same(parameter, declaration));
+    const parameter = owner.parameters[index];
+    if (!parameter || parameter.dotDotDotToken || parameter.name.kind !== this.kind.Identifier) return undefined;
+    const writes: Write[] = [];
+    for (const use of this.usesOf(parameter.name as Ast.Identifier)) this.classifyWrite(use, writes);
+    return writes.length ? undefined : index;
+  }
+
+  /**
+   * The names a key can be that a function the call passes returns (`readVia(todo, 'done', () => 'text')` for `item[other()]`):
+   * what each of its returns can be by type. Undefined when the argument is no function written there or a return is no key.
+   */
+  private returnedKeyNames(arg: Ast.Node | undefined): string[] | undefined {
+    const fn = arg && this.skipOuter(arg);
+    if (!fn || !this.isFunctionLiteral(fn)) return undefined;
+    const returns = this.returnsOf(fn);
+    const names: string[] = [];
+    for (const returned of returns) {
+      const each = this.computedNames(returned);
+      if (!each) return undefined;
+      names.push(...each);
+    }
+    return names.length ? [...new Set(names)] : undefined;
+  }
+
+  /**
+   * What a call of a generic function of the project returns where its summary loses the data (`groupBy(todos, key)`
+   * returning a `Record` it fills, `keyBy`): when its body confirms that each value it returns is an item it was given, a
+   * list or a container of them that it made and put nothing else into (see `checkBody`), the result holds the items of
+   * what the call passes there, and nothing else. Undefined when any use of the data in the body is not accounted for, or a
+   * value it returns is not one of those.
+   */
+  private heldResult(call: Ast.CallExpression, fn: FnNode): Value | undefined {
+    if (!fn.body || call.arguments.some((arg) => arg.kind === this.kind.SpreadElement)) return undefined;
+    const transfers: Ast.Node[] = [];
+    const targets: Target[] = [];
+    for (const [index, arg] of call.arguments.entries()) {
+      const flow = this.genericFlow(fn, index);
+      if (!flow || !this.carriedAt(arg).length) continue;
+      const effects = fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, index, flow.items, 0) : this.host.genericEffectsFor(fn, index, flow.items, 0);
+      if (!effects || effects.unresolved.length) return undefined;
+      if (!effects.transfers.length) continue;
+      transfers.push(...effects.transfers);
+      for (const target of this.resolve(arg).targets) if (!targets.includes(target)) targets.push(target);
+      // Other parameters it puts beside the data: what this call passes there is in the result too.
+      for (const source of effects.sources) {
+        const other = call.arguments[source];
+        if (!other) continue;
+        const value = this.resolve(other);
+        if (!value.targets.length && (this.carriedAt(other).length || this.typeHolds(this.typeAt(other)))) return undefined;
+        for (const target of value.targets) if (!targets.includes(target)) targets.push(target);
+      }
+    }
+    if (!targets.length) return undefined;
+    const returns = this.returnsOf(fn);
+    if (!returns.length || !returns.every((returned) => transfers.some((transfer) => same(this.skipOuter(transfer), this.skipOuter(returned))) ||
+        this.primitiveOnly(returned) || this.isEmptyLiteral(this.skipOuter(returned)))) return undefined;
+    return { targets };
   }
 
   /**
@@ -29634,6 +29738,12 @@ export class ModuleAnalysis {
           if (!writes.length && arg) fields = this.computedNames(arg);
           if (arg && fields && this.literalKey(arg) === undefined && fields.filter((field) => field !== '__typename').length > WIDE_KEY) wide ??= { key: arg, fields };
         }
+      }
+      // `item[other()]` with `other` a parameter: what the function this call passes for it returns.
+      const inner = this.skipOuter(key);
+      if (!fields && inner.kind === k.CallExpression && !(inner as Ast.CallExpression).arguments.length && !call.arguments.some((arg) => arg.kind === k.SpreadElement)) {
+        const index = this.unwrittenParameter(fn, (inner as Ast.CallExpression).expression);
+        if (index !== undefined) fields = this.returnedKeyNames(call.arguments[index]);
       }
       if (!fields) {
         this.report('error', codes.computedKey, input.expression,

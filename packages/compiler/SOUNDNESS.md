@@ -512,7 +512,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `castTypesOfParameter` | 1 | nodes | the body of a function handed schema data, in whichever file it is, for the casts of its parameter typed unknown |
 | `followThroughGeneric` | 1 | type | the declared signature of the project callee a call resolves to |
 | `builtinCalled` | 2 | path | whether a callee and its receiver are declared in the standard library (`lib.*.d.ts`), for what a generic helper's body does with the data |
-| `genericEffects` | 4 | mixed | the body of a project function a generic helper hands the data to, in whichever file it is (nodes, through `calleeFunction` and the callee's name); whether a key is a parameter of the function walked (own); whether `Boolean` is the standard library's (path) |
+| `genericEffects` | 3 | mixed | the body of a project function a generic helper hands the data to, in whichever file it is (nodes, through `calleeFunction` and the callee's name); whether `Boolean` is the standard library's (path) |
+| `unwrittenParameter` | 1 | own | whether a key or a callback a generic helper uses is a parameter of that helper |
 | `enumeratesArgument` | 2 | mixed | whether the callee a library call resolves to is declared outside the project (path), and its declaration, for its generic signature (type) |
 | `libraryCopyUncached` | 2 | mixed | whether the callee a library call resolves to is declared outside the project (path), and its declaration, for its generic signature (type) |
 | `madeReads` | 2 | mixed | whether the call that made a function is declared outside the project (path), and its declaration, for its generic signature (type) |
