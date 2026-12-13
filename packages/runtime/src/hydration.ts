@@ -227,7 +227,8 @@ interface RenderRecord {
   readonly keys: Set<number>;
   /**
    * By key, what its own call brought (the record of `fetched` as the call settled): what its
-   * `<Hydrate>` sends, never what another render fetched of the key since.
+   * `<Hydrate>` sends, never what another render fetched of the key since. A call that failed to
+   * settle (aborted) brings nothing.
    */
   readonly own: Map<number, SentResult | undefined>;
   /** What one of its `<Hydrate>`s sent of each key (the record of `fetched`): the next one sends what is newer. */
@@ -769,11 +770,11 @@ export function trackDefinition(client: Client, key: number, settles?: Promise<u
   if (!record) return;
   record.keys.add(key);
   // What the call brought is what the client recorded of the key as it settles (a cache's answer:
-  // what the server fetched of it before).
+  // what the server fetched of it before); one that rejects (aborted) brings nothing.
   const keep = () => void record.own.set(key, hydration.fetched.get(key));
   if (!settles) return keep();
   // Chained on the call's own promise as it starts: kept before its caller goes on (a `<Hydrate>` right after `await api.preload()`).
-  const pending = settles.then(keep, keep);
+  const pending = settles.then(keep, () => {});
   if (!waited) return;
   record.pending.add(pending);
   void pending.finally(() => record.pending.delete(pending));

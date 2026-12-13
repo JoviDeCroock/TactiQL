@@ -1237,7 +1237,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
             if (signal?.aborted) throw error;
           },
         );
-      // `<Hydrate>` waits for what is on its way, cancelled or not.
+      // `<Hydrate>` waits for what is on its way, cancelled or not; one cancelled brings it nothing.
       trackDefinition(client, key, request, true);
       return request;
     },

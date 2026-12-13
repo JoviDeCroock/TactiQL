@@ -75,6 +75,7 @@ const ordinary = {
   'same-in-flight': { ids: ['same', 'same'], prices: ['same revision 1', 'same revision 1'], sent: ['same'] },
   'same-revalidated': { ids: ['same', 'same'], prices: ['same revision 1', 'same revision 2'], sent: ['same', 'same'] },
   error: { ids: ['first', 'second'], prices: ['first price', 'second price'], sent: ['first', 'second', 'error'] },
+  aborted: { ids: ['first', 'second'], prices: ['first price', 'second price'], sent: ['aborted', 'first', 'second', 'aborted'] },
   'late-preload': { ids: ['first', 'second'], prices: ['first price', 'second price'], sent: ['first', 'late', 'second'] },
 };
 
