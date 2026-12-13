@@ -18,7 +18,7 @@ import type { OperationArtifact, Pages, PagesOptions, PreviousPages, QueryErrorE
 import * as optimism from './optimistic.ts';
 import { noteOf, type RouteNote } from './routes.ts';
 import { now } from './clock.ts';
-import { sentWith } from './directives.ts';
+import { callDirectives, changedBy, directivesSeen, onDirectivesChange, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
@@ -223,6 +223,8 @@ interface Feed {
   refresh: Refresh | undefined;
   /** Requests whose last result had an error: urql caches one with partial data, so they are asked of the network next. */
   failedKeys: Set<number>;
+  /** Why a render asked for page one, when it replaced a feed of other variables: its subscription says the same. */
+  replaced?: Omit<RequestTag, 'id'>;
   /** Mounted: its pages are subscribed and it may send requests. */
   active: boolean;
   /** Stops its registration for optimistic updates (see `watch`), while a committed render shows it. */
@@ -538,11 +540,18 @@ optimism.setFeedLookup(
   (client, first) => showingLookups.flatMap((lookup) => lookup(client, first)),
 );
 
-/** A feed's callbacks whose every page is sent with the client's values of the config's operation directives. */
-function sendingDirectives(client: Client, artifact: OperationArtifact, callbacks: Callbacks): Callbacks {
+/**
+ * A feed's callbacks whose every page is sent with the values of the config's operation directives
+ * they were made with: the client's then, each argument of the call's `directives` option in their
+ * place. Made per render: a loadMore() sends what the committed render showed page one in, and a
+ * render after `api.setDirectives()` starts the feed over with the new values.
+ */
+function sendingDirectives(client: Client, artifact: OperationArtifact, callbacks: Callbacks, override?: DirectiveValues): Callbacks {
   if (!artifact.directives) return callbacks;
   const { variables } = callbacks;
-  return { ...callbacks, variables: (param) => { const [values, resolved] = variables(param); return [sentWith(client, artifact, values), resolved]; } };
+  const sent = valuesSentBy(client, artifact, override);
+  // What the variables carry already (a routed feed's: the values its parent was sent with) stays.
+  return { ...callbacks, variables: (param) => { const [values, resolved] = variables(param); return [{ ...withDirectives(values, artifact, sent), ...values }, resolved]; } };
 }
 
 export function createPages(host: PagesHost) {
@@ -1004,6 +1013,8 @@ export function createPages(host: PagesHost) {
     // must not take that request's answer for its own.
     if (!page.good) page.running ??= page.opened;
     page.opened = clock;
+    // Page one of a feed that replaced one of other variables: subscribed to for the same reason it was asked.
+    if (page === feed.pages[0]) why ??= feed.replaced;
     // What the cache has of a page in parts lacks a part, with no response of it ended: the network
     // is asked (`stale`, `parts`), as `startQuery` does (Graphcache's own ask of it is dropped).
     const missing = !page.good && feed.parts && partsMissing(feed.client, page.key, feed.artifact, readCache(feed.client, feed.query, page.variables, feed.context));
@@ -1899,7 +1910,7 @@ export function createPages(host: PagesHost) {
     // Later pages are sent with the values the parent's request was sent with, never computed again.
     const own = variables;
     const pageVariables: PageVariables = note ? (param) => { const [values, resolved] = own(param); return [{ ...note.variables, ...values }, resolved]; } : variables;
-    const callbacks = sendingDirectives(client, artifact, { variables: pageVariables, page, next });
+    const callbacks = sendingDirectives(client, artifact, { variables: pageVariables, page, next }, callDirectives(options));
     // The committed feed, or the one a render for these variables already started;
     // a feed for other variables starts over. Nothing committed changes while rendering.
     let feed = matches(site.feed, client, query, callbacks, backward) ? site.feed : matches(site.draft, client, query, callbacks, backward) ? site.draft : undefined;
@@ -1952,6 +1963,10 @@ export function createPages(host: PagesHost) {
         deactivate(current);
       };
     }, [site, current]);
+    // api.setDirectives(): rendered again, the feed starts over in the new values (after the
+    // effect above: `site.update` renders a mounted site only).
+    const seen = directivesSeen(client);
+    host.useEffect(() => onDirectivesChange(client, site.update, seen), [client, site]);
     // Registered once a render of it has its data: Preact runs the layout effects of a render
     // that suspended, and never cleans them up. A feed watched so, its page one never in, would
     // say that page is on its way (`replacing`) for good, and hold a patch over it.
@@ -2001,8 +2016,9 @@ export function createPages(host: PagesHost) {
         // The call site showed a list of other arguments: its new first page is for them.
         const earlier = site.feed && site.feed !== feed ? site.feed.pages[0]?.variables : undefined;
         const why: Why | undefined = earlier
-          ? { reason: 'arguments', cause: { name: artifact.name, variables: [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => stringifyVariables(earlier[name]) !== stringifyVariables(first.variables[name])) } }
+          ? (() => { const changed = [...new Set([...Object.keys(earlier), ...Object.keys(first.variables)])].filter((name) => stringifyVariables(earlier[name]) !== stringifyVariables(first.variables[name])); return { reason: changedBy(artifact, changed), cause: { name: artifact.name, variables: changed } }; })()
           : undefined;
+        feed.replaced = why;
         result = asking(feed, why, () => host.awaitResult(client, query, first.variables, first.key, feed.context, feed.parts ? artifact : undefined));
       } catch (thrown) {
         // `keepPrevious`: the list of the previous arguments stays while the first page of
@@ -2128,9 +2144,10 @@ export function createPages(host: PagesHost) {
     context: Partial<OperationContext> | undefined,
     update: () => void,
     backward = false,
+    directives?: DirectiveValues,
   ): PagesRun => {
     const query = host.toDocument(artifact);
-    const feed = startFeed(client, artifact, query, sendingDirectives(client, artifact, callbacks), partial, backward);
+    const feed = startFeed(client, artifact, query, sendingDirectives(client, artifact, callbacks, directives), partial, backward);
     if (context) feed.context = context;
     const run: Site = {
       mounted: true,

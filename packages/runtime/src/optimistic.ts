@@ -59,6 +59,7 @@ import { makeOperation, stringifyVariables, type Client, type Operation, type Op
 import { onPush, pipe, subscribe, type Source } from 'wonka';
 import { unguarded } from './guard.ts';
 import type { OperationArtifact } from './index.ts';
+import { contextOf } from './directives.ts';
 
 import { because, currentReason, listen, onScreen, sentAfterMutation, skippedBy, tagOf, tagRequests, type RequestTag } from './reasons.ts';
 import { now, onSuperseded, passedSince, passedTick, stamp, withPromise } from './ledger.ts';
@@ -309,6 +310,11 @@ interface Overlay {
   /** Order of the mutation's start: later overlays win per field. */
   readonly seq: number;
   readonly name: string;
+  /**
+   * The values of the config's operation directives its mutation or event was sent with
+   * (`contextOf`): it applies to the results asked in the same, never to one in another country.
+   */
+  readonly context: string;
   readonly shape: OptimisticShape | undefined;
   readonly literal: unknown;
   entities: Map<string, Entity>;
@@ -2398,7 +2404,23 @@ function writesShown(data: unknown, entities: ReadonlyMap<string, Entity>, typen
 }
 
 const applicable = (store: Store, key: number, except?: Overlay, confirmedOnly = false): Overlay[] =>
-  store.overlays.filter((overlay) => overlay !== except && (overlay.confirmed ? overlay.held.has(key) : !confirmedOnly));
+  store.overlays.filter((overlay) => overlay !== except && (overlay.confirmed ? overlay.held.has(key) : !confirmedOnly) && sameContext(store, overlay, key));
+
+/** What each query key was asked in (`contextOf`), by the variables the store saw it sent with. */
+const contexts = new WeakMap<Asked, string>();
+
+/**
+ * Whether an overlay applies to a key's data by the values of the config's operation directives:
+ * those its mutation or event was sent with, and those the key was asked with. A key the store has
+ * not seen sent yet is taken to be in the same.
+ */
+function sameContext(store: Store, overlay: Overlay, key: number): boolean {
+  const asked = store.variables.get(key);
+  if (!asked) return true;
+  let context = contexts.get(asked);
+  if (context === undefined) contexts.set(asked, (context = contextOf(asked.document, asked.variables)));
+  return context === overlay.context;
+}
 
 const patchWith = (store: Store, key: number, data: unknown, overlays: readonly Overlay[]): unknown =>
   overlays.length ? apply(data, merge(overlays), store.typenames, shapesOf(store, key), [], key, store.variables.get(key)) : data;
@@ -3307,6 +3329,8 @@ export interface Request {
   readonly refetch?: false | readonly string[] | undefined;
   /** A subscription event's insert or remove: the server's word, asked nothing (see `event`). */
   readonly event?: true | undefined;
+  /** What the mutation or event was asked in (`contextOf` in directives.ts): the results it updates were asked in the same. */
+  readonly context?: string | undefined;
 }
 
 /** The feed `insert.into` names, as `startPages()` handed it out: its page keys, first to last (see pages.ts). */
@@ -3589,6 +3613,7 @@ function overlayFor(store: Store, artifact: OperationArtifact, request: Request,
   const overlay: Overlay = {
     seq,
     name: artifact.name,
+    context: request.context ?? '',
     shape,
     literal: request.optimistic,
     entities,
@@ -3647,6 +3672,11 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
     const feed: FeedOf | undefined = view.stableUnder ? { stableUnder: view.stableUnder(), pages: [...view.shown()].map(([, data]) => data) } : undefined;
     for (const [key, shown] of view.shown()) {
       if (unruled.has(key) || verdicts.get(key)?.ask) continue;
+      // Asked in other values of the config's operation directives: the result is not written into it, so the cache asks it.
+      if (overlay && !sameContext(store, overlay, key)) {
+        verdicts.set(key, { ask: true, rule: 'asked with other directive values' });
+        continue;
+      }
       // A page of a `{ previous }` feed the item was appended to the end of: what it shows is the patch.
       const quiet = overlay && quietRule(overlay, key);
       if (quiet) {
@@ -3844,16 +3874,16 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
  * A subscription event: its objects with key fields patch what is on screen, like a
  * mutation's result. Nothing is refetched, unless the subscription names types to.
  */
-export function event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[], lists?: EventLists): void {
+export function event(client: Client, artifact: OperationArtifact, data: unknown, refetch?: readonly string[], lists?: EventLists, context = ''): void {
   if (artifact.entities) {
     const store = storeOf(client);
-    const overlay = overlayFor(store, artifact, { refetch: refetch ?? false });
+    const overlay = overlayFor(store, artifact, { refetch: refetch ?? false, context });
     confirm(store, overlay, artifact, undefined, data, false);
     if (process.env.NODE_ENV !== 'production' && artifact.kind === 'subscription' && !refetch?.length) warnUnbrought(store, overlay, artifact);
     // The root field's value: what `insert` puts in a list and `remove` takes out.
     const root = isObject(data) ? Object.values(data)[0] : undefined;
-    if (lists?.insert) eventInsert(store, artifact, root, data, lists);
-    if (lists?.remove !== undefined && lists.remove !== false) eventRemove(store, artifact, root, data, lists.remove);
+    if (lists?.insert) eventInsert(store, artifact, root, data, lists, context);
+    if (lists?.remove !== undefined && lists.remove !== false) eventRemove(store, artifact, root, data, lists.remove, context);
   }
   if (refetch?.length) refetchTypes(storeOf(client), refetch);
 }
@@ -3904,13 +3934,13 @@ function eventObject(root: unknown, type: string, fields: EntityFields | undefin
  * are still coming, until the part shows the list. A list bounded by `first` that shows all of
  * it gets nothing at its end: the server's list would not have the row either.
  */
-function eventInsert(store: Store, artifact: OperationArtifact, root: unknown, data: unknown, lists: EventLists): void {
+function eventInsert(store: Store, artifact: OperationArtifact, root: unknown, data: unknown, lists: EventLists, context: string): void {
   const into = lists.insert!.into;
   if (!isObject(into) || typeof into.type !== 'string') return;
   const object = eventObject(root, into.type, artifact.entities);
   if (!object) return;
   const at = lists.insert!.at === 'end' ? 'end' : 'start';
-  const fresh = overlayFor(store, artifact, { insert: { into, value: object, at }, refetch: false, event: true });
+  const fresh = overlayFor(store, artifact, { insert: { into, value: object, at }, refetch: false, event: true, context });
   const inserted = fresh.inserts[0];
   if (!inserted) return;
   if (inserted.full !== undefined) {
@@ -3933,12 +3963,13 @@ function eventInsert(store: Store, artifact: OperationArtifact, root: unknown, d
     patched(store, [inserted.type]);
     for (const view of store.views) {
       for (const [key, shown] of view.shown()) {
-        if (!hasList(store, inserted, key, shown)) continue;
+        if (!hasList(store, inserted, key, shown) || !sameContext(store, held, key)) continue;
         held.held.add(key);
         held.lists.add(key);
       }
     }
     for (const key of coming(store, [inserted.type])) {
+      if (!sameContext(store, held, key)) continue;
       held.held.add(key);
       held.lists.add(key);
     }
@@ -3955,7 +3986,7 @@ function eventInsert(store: Store, artifact: OperationArtifact, root: unknown, d
  * payload) out of every list, a typename the object of that type the event's ID names, and
  * `{ from: feed }` takes it out of that feed only. Nothing is asked.
  */
-function eventRemove(store: Store, artifact: OperationArtifact, root: unknown, data: unknown, remove: unknown): void {
+function eventRemove(store: Store, artifact: OperationArtifact, root: unknown, data: unknown, remove: unknown, context: string): void {
   let request: unknown;
   if (remove === true) request = [root, ...(isObject(root) ? Object.values(root) : [])].find((candidate) => isObject(candidate) && keyOf(candidate, artifact.entities));
   else if (typeof remove === 'string') {
@@ -3966,7 +3997,7 @@ function eventRemove(store: Store, artifact: OperationArtifact, root: unknown, d
     if (value) request = { from: remove.from, value };
   }
   if (request === undefined) return;
-  const overlay = overlayFor(store, artifact, { remove: request, refetch: false, event: true });
+  const overlay = overlayFor(store, artifact, { remove: request, refetch: false, event: true, context });
   confirm(store, overlay, artifact, root, data, false);
 }
 
@@ -4079,6 +4110,7 @@ function confirm(
     let shows = false;
     for (const view of store.views) {
       for (const [key, data] of view.shown()) {
+        if (!sameContext(store, overlay, key)) continue;
         const others = applicable(store, key);
         const variables = store.variables.get(key);
         const shapes = shapesOf(store, key, view);
@@ -4098,8 +4130,10 @@ function confirm(
   rebuildTypenames(store);
   const shown = new Map<number, unknown>();
   for (const view of store.views) for (const [key, data] of view.shown()) shown.set(key, data);
-  for (const key of replacing(store, written)) if (!shown.has(key)) overlay.held.add(key);
+  for (const key of replacing(store, written)) if (!shown.has(key) && sameContext(store, overlay, key)) overlay.held.add(key);
   for (const [key, data] of shown) {
+    // Asked in other values of the config's operation directives: the overlay is not theirs to hold.
+    if (!sameContext(store, overlay, key)) continue;
     // As pending, the overlay applied to the key; whether it still has to, is the question.
     overlay.held.add(key);
     // The list an insert names is refetched, whatever it shows now.

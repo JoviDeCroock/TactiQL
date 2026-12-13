@@ -4,7 +4,8 @@
  * are variables like the operation's own, so they are in the request's key: a result asked with
  * other values is another result.
  */
-import type { Client } from '@urql/core';
+import { createRequest, type Client, type DocumentInput } from '@urql/core';
+import type { DocumentNode, OperationDefinitionNode } from 'graphql';
 import type { DirectiveVariables } from './index.ts';
 
 /** Per directive, the values of its arguments: `{ inContext: { country: 'CA', language: 'FR' } }`. */
@@ -12,16 +13,83 @@ export type DirectiveValues = Readonly<Record<string, Readonly<Record<string, un
 
 const valuesOf = new WeakMap<Client, DirectiveValues>();
 
-/** `connect({ directives })`: the values the client sends, fixed from then on. */
+/** The values as kept: frozen copies, so a caller changing its object later changes nothing sent. */
+function frozen(values: DirectiveValues, call: string, example: string): DirectiveValues {
+  if (typeof values !== 'object' || values === null || Array.isArray(values)) {
+    throw new Error(`tactiql: ${call} takes the values of the config's operation directives, per directive: ${example}.`);
+  }
+  return Object.freeze(Object.fromEntries(Object.entries(values).map(([name, each]) => [name, each && Object.freeze({ ...each })])));
+}
+
+/** `connect({ directives })`: the values the client sends, until `api.setDirectives()` says others. */
 export function setDirectiveValues(client: Client, values: DirectiveValues | undefined): void {
   if (values === undefined) return;
-  if (typeof values !== 'object' || values === null || Array.isArray(values)) {
-    throw new Error(
-      'tactiql: connect({ directives }) takes the values of the config\'s operation directives, per directive: ' +
-        'connect({ url, directives: { inContext: { country: \'CA\' } } }).',
-    );
+  valuesOf.set(client, frozen(values, 'connect({ directives })', 'connect({ url, directives: { inContext: { country: \'CA\' } } })'));
+}
+
+/** By client, what `api.setDirectives()` tells: the call sites, feeds, live queries and watches it asks again. */
+const listeners = new WeakMap<Client, Set<() => void>>();
+
+/** By client, how many times `api.setDirectives()` changed its values. */
+const changes = new WeakMap<Client, number>();
+
+/** How many times `api.setDirectives()` changed the client's values: what a render saw, for `onDirectivesChange`. */
+export function directivesSeen(client: Client): number {
+  return changes.get(client) ?? 0;
+}
+
+/**
+ * Calls `listener` whenever `api.setDirectives()` changes the client's values; the function
+ * returned stops it. Given `seen` (`directivesSeen` at the render that subscribes), a change
+ * made since then calls it at once: an effect runs after its commit, and a change made in
+ * between would otherwise go unheard.
+ */
+export function onDirectivesChange(client: Client, listener: () => void, seen?: number): () => void {
+  let set = listeners.get(client);
+  if (!set) listeners.set(client, (set = new Set()));
+  set.add(listener);
+  if (seen !== undefined && seen !== directivesSeen(client)) listener();
+  return () => void set.delete(listener);
+}
+
+/**
+ * `api.setDirectives(values)`: the values the client sends from now on, in place of all it had.
+ * Every query, feed, live query and watch of the client that shows a result asks again with
+ * them (`directives` in the request log); a mutation or subscription sent later is sent with
+ * them. What was asked before keeps the values it was sent with: a feed's later pages, a
+ * `<Later>`'s retry. Equal values change nothing.
+ */
+export function changeDirectives(client: Client, values: DirectiveValues): void {
+  const next = frozen(values, 'api.setDirectives()', 'api.setDirectives({ inContext: { country: \'CA\' } })');
+  if (sameDirectives(client, next)) return;
+  valuesOf.set(client, next);
+  changes.set(client, directivesSeen(client) + 1);
+  for (const listener of [...(listeners.get(client) ?? [])]) listener();
+}
+
+/**
+ * A call's own values, its `directives` option. Not in the runtime's option types: the generated
+ * module adds it, typed from the config's operation directives, where the config names some.
+ */
+export function callDirectives(options: unknown): DirectiveValues | undefined {
+  return (options as { readonly directives?: DirectiveValues } | null | undefined)?.directives;
+}
+
+/**
+ * The values sent for one call: the client's, and in place of each, the argument the call's
+ * `directives` option gives (`startQuery({ directives: { inContext: { country: 'US' } } })`).
+ * An argument the option leaves undefined is the client's.
+ */
+export function valuesFor(client: Client, override: DirectiveValues | undefined): DirectiveValues | undefined {
+  const own = valuesOf.get(client);
+  if (!override) return own;
+  const merged: Record<string, Readonly<Record<string, unknown>> | undefined> = { ...own };
+  for (const [directive, each] of Object.entries(override)) {
+    if (!each) continue;
+    const given = Object.fromEntries(Object.entries(each).filter(([, value]) => value !== undefined));
+    merged[directive] = { ...own?.[directive], ...given };
   }
-  valuesOf.set(client, Object.freeze(Object.fromEntries(Object.entries(values).map(([name, each]) => [name, each && Object.freeze({ ...each })]))));
+  return merged;
 }
 
 /** The values a client sends (`connect({ directives })`), if any. */
@@ -99,13 +167,67 @@ export function sameDirectives(client: Client, values: DirectiveValues | false):
 const namedBy = new WeakMap<Client, Set<string>>();
 
 /** `withDirectives` with the values of the client. */
-export function sentWith(client: Client, operation: { readonly directives?: DirectiveVariables | undefined }, variables: Record<string, unknown>): Record<string, unknown> {
+export function sentWith(
+  client: Client,
+  operation: { readonly directives?: DirectiveVariables | undefined },
+  variables: Record<string, unknown>,
+  override?: DirectiveValues,
+): Record<string, unknown> {
+  return withDirectives(variables, operation, valuesSentBy(client, operation, override));
+}
+
+/**
+ * The values an operation is sent with (`valuesFor`), as they are now: what a feed takes once per
+ * render for all its pages (see pages.ts). Notes the directives the operation is written with.
+ */
+export function valuesSentBy(client: Client, operation: { readonly directives?: DirectiveVariables | undefined }, override?: DirectiveValues): DirectiveValues | undefined {
   if (operation.directives) {
     let names = namedBy.get(client);
     if (!names) namedBy.set(client, (names = new Set()));
     for (const [directive] of Object.values(operation.directives)) names.add(directive);
   }
-  return withDirectives(variables, operation, valuesOf.get(client));
+  return valuesFor(client, override);
+}
+
+/**
+ * Why a call site's changed variables ask again: `directives` when only the operation's
+ * directive variables changed (`api.setDirectives()`), `arguments` otherwise.
+ */
+export function changedBy(operation: { readonly directives?: DirectiveVariables | undefined }, variables: readonly string[] | undefined): 'arguments' | 'directives' {
+  const named = operation.directives;
+  return named && variables?.length && variables.every((name) => name in named) ? 'directives' : 'arguments';
+}
+
+/**
+ * What an operation's result was asked in: each `directive.argument` of the operation's own
+ * directives (those the config writes on it) with the value its variables gave, sorted; `''`
+ * when it was given none. Results asked in other values do not update each other: a keyed
+ * object a mutation or an event returns in one country is not written into the other's.
+ */
+export function contextOf(query: DocumentInput | DocumentNode | undefined, sent: unknown): string {
+  const document = typeof query === 'string' ? (createRequest(query, {}).query as DocumentNode) : (query as DocumentNode | undefined);
+  const variables = sent as Readonly<Record<string, unknown>> | undefined;
+  const operation = document?.definitions.find((each): each is OperationDefinitionNode => each.kind === 'OperationDefinition');
+  const given: [string, unknown][] = [];
+  for (const directive of operation?.directives ?? []) {
+    for (const argument of directive.arguments ?? []) {
+      const value = argument.value.kind === 'Variable' ? variables?.[argument.value.name.value] : undefined;
+      if (value !== undefined && value !== null) given.push([`${directive.name.value}.${argument.name.value}`, value]);
+    }
+  }
+  return given.length ? JSON.stringify(given.sort(([a], [b]) => (a < b ? -1 : 1))) : '';
+}
+
+/**
+ * `contextOf` of values themselves: a result the client did not ask for (`api.accept()` of a
+ * server action's) is taken to be in the values the client sends now.
+ */
+export function contextOfValues(values: DirectiveValues | undefined): string {
+  const given: [string, unknown][] = [];
+  for (const [directive, each] of Object.entries(values ?? {})) {
+    for (const [argument, value] of Object.entries(each ?? {})) if (value !== undefined && value !== null) given.push([`${directive}.${argument}`, value]);
+  }
+  return given.length ? JSON.stringify(given.sort(([a], [b]) => (a < b ? -1 : 1))) : '';
 }
 
 /**

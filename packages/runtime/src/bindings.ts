@@ -60,7 +60,7 @@ import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
 import { now } from './clock.ts';
-import { sentWith } from './directives.ts';
+import { callDirectives, changedBy, contextOf, directivesSeen, onDirectivesChange, sentWith } from './directives.ts';
 import { currentRender } from '@tactiql/runtime/request';
 import * as optimism from './optimistic.ts';
 import { createPages, type PageCallback, type PagesThen, type PageVariables } from './pages.ts';
@@ -1029,8 +1029,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     const reducer = typeof reducerOrOptions === 'function' ? reducerOrOptions : undefined;
     if (!reducer && reducerOrOptions !== undefined) options = reducerOrOptions as SubscriptionOptions | undefined;
     const client = hooks.useClient('startSubscription');
-    // The client's values of the config's operation directives: sent, and in the request's key.
-    variables = sentWith(client, artifact, variables);
+    // The client's values of the config's operation directives (or the call's own): sent, and in the request's key.
+    variables = sentWith(client, artifact, variables, callDirectives(options));
+    // api.setDirectives(): rendered again, the subscription is started over in the new values.
+    const [, setDirectivesHeard] = hooks.useState(() => 0);
+    const seen = directivesSeen(client);
+    hooks.useEffect(() => onDirectivesChange(client, () => setDirectivesHeard((heard) => heard + 1), seen), [client]);
     const request = createRequest(toDocument(artifact), variables);
     const pause = !!options?.pause;
     const context = options?.context;
@@ -1059,7 +1063,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         previous = result;
         // Its objects patch what is on screen, as a mutation's result does.
         if (!answer.error) {
-          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch, stream.lists));
+          because({ reason: 'subscription', cause: { name: artifact.name }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, answer.data, stream.refetch, stream.lists, contextOf(result.operation?.query, result.operation?.variables)));
         }
         setState((current) => {
           if (site.open !== stream) return current;
@@ -1109,8 +1113,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     handle?: object,
   ): unknown => {
     const client = hooks.useClient('startQuery');
-    // The client's values of the config's operation directives: sent, and in the request's key.
-    variables = sentWith(client, artifact, variables);
+    // The client's values of the config's operation directives (or the call's own): sent, and in the request's key.
+    variables = sentWith(client, artifact, variables, callDirectives(options));
     const query = toDocument(artifact);
     const partial = !!options?.partial;
     const keep = !!options?.keepPrevious;
@@ -1164,12 +1168,18 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       owner.byClient.set(client, created);
     }
     const site = created;
+    // api.setDirectives(): rendered again, the call site asks in the new values.
+    const seen = directivesSeen(client);
+    hooks.useEffect(() => onDirectivesChange(client, site.update, seen), [client, site]);
     tagRequests(client);
     checkSessionClient(client, artifact.name);
     // Why this render starts a request, if it does: the call site showed other variables, or nothing yet.
     const before = site.shown ?? site.good;
     const why = before && before.key !== key
-      ? { reason: 'arguments' as const, cause: { name: artifact.name, variables: changedNames(before.variables, variables) } }
+      ? (() => {
+          const changed = changedNames(before.variables, variables);
+          return { reason: changedBy(artifact, changed), cause: { name: artifact.name, variables: changed } };
+        })()
       : { reason: 'mount' as const, cause: { name: artifact.name } };
     useLayoutEffect(() => {
       owner.current = site;

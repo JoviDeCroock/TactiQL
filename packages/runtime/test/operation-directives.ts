@@ -143,30 +143,33 @@ function countryOf(operation: OperationDefinitionNode | null | undefined, variab
 }
 
 /** A product as the server answers it in a country; its reviews fail when `fails()` says so. */
-function productIn(country: string | undefined, id: string, fails: () => boolean = () => false) {
-  if (!titles[id]) return null;
+function productIn(country: string | undefined, id: string, fails: () => boolean = () => false, names: Record<string, string> = titles, priced = price) {
+  if (!names[id]) return null;
   const reviews = () => {
     if (fails()) throw new Error(`the reviews of ${id} failed`);
     return [{ id: `r-${id}`, body: `great in ${country ?? 'default'}` }];
   };
-  return { __typename: 'Product', id, title: titles[id], price: price(country, id), reviews };
+  return { __typename: 'Product', id, title: names[id], price: priced(country, id), reviews };
 }
 
 /**
  * An in-process server: each request's operation, variables and the @inContext country it read.
  * A query with `@defer` is answered in parts; `failReviews(request)` fails a product's reviews (a
- * `<Later>`'s part) in the request of that number (from 0).
+ * `<Later>`'s part) in the request of that number (from 0). A rename is kept (`names`); `hold(request)`
+ * keeps the response of that request until the promise it returns settles.
  */
-export function server(options: { failReviews?: (request: number) => boolean } = {}) {
+export function server(options: { failReviews?: (request: number) => boolean; hold?: (request: number, operation: string) => Promise<void> | undefined } = {}) {
   const sent: Sent[] = [];
+  const names = { ...titles };
   const fetch = async (_url: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { query: string; variables?: Record<string, unknown>; operationName?: string };
     const document = parse(body.query);
     const operation = getOperationAST(document, body.operationName);
     const country = countryOf(operation, body.variables);
     const number = sent.push({ operation: operation?.name?.value ?? '', variables: body.variables ?? {}, country }) - 1;
-    const product = (id: string) => productIn(country, id, () => !!options.failReviews?.(number));
-    const ids = Object.keys(titles);
+    await options.hold?.(number, operation?.name?.value ?? '');
+    const product = (id: string) => productIn(country, id, () => !!options.failReviews?.(number), names);
+    const ids = Object.keys(names);
     const rootValue = {
       node: ({ id }: { id: string }) => product(id),
       product: ({ id }: { id: string }) => product(id),
@@ -175,7 +178,10 @@ export function server(options: { failReviews?: (request: number) => boolean } =
         const slice = ids.slice(start, start + first);
         return { edges: slice.map((id) => ({ cursor: id, node: product(id) })), pageInfo: { hasNextPage: start + first < ids.length, endCursor: slice.at(-1) ?? null } };
       },
-      rename: ({ id, title }: { id: string; title: string }) => ({ ...product(id), title }),
+      rename: ({ id, title }: { id: string; title: string }) => {
+        if (names[id]) names[id] = title;
+        return product(id);
+      },
     };
     const result = await experimentalExecuteIncrementally({ schema, document, rootValue, variableValues: body.variables, operationName: body.operationName });
     if (!('initialResult' in result)) return Response.json(result);
@@ -195,14 +201,15 @@ export function server(options: { failReviews?: (request: number) => boolean } =
     });
     return new Response(stream, { headers: { 'Content-Type': 'multipart/mixed; boundary="-"; deferSpec=20220824' } });
   };
-  return { sent, fetch: fetch as typeof globalThis.fetch };
+  return { sent, fetch: fetch as typeof globalThis.fetch, names };
 }
 
 /**
  * Subscriptions run by graphql-js, for urql's `subscriptionExchange`: each one asked (its operation,
- * variables and @inContext country) and one event of `priceChanged`, priced in that country.
+ * variables and @inContext country) and one event of `priceChanged`, priced in that country (by
+ * `priced`, a price that changed), titled as `names` has it (a server's, after its renames).
  */
-export function subscriptions() {
+export function subscriptions(options: { priced?: typeof price; names?: Record<string, string> } = {}) {
   const sent: Sent[] = [];
   const forwardSubscription = (request: { query?: string; variables?: Record<string, unknown> }) => ({
     subscribe(observer: { next(result: ExecutionResult): void; error(error: unknown): void; complete(): void }) {
@@ -213,7 +220,7 @@ export function subscriptions() {
         const country = countryOf(operation, request.variables);
         sent.push({ operation: operation?.name?.value ?? '', variables: request.variables ?? {}, country });
         const priceChanged = async function* ({ id }: { id: string }) {
-          yield { priceChanged: productIn(country, id) };
+          yield { priceChanged: productIn(country, id, undefined, options.names ?? titles, options.priced ?? price) };
         };
         const result = await subscribe({ schema, document, variableValues: request.variables, rootValue: { priceChanged } });
         if (!(Symbol.asyncIterator in result)) return void (closed || observer.next(result));

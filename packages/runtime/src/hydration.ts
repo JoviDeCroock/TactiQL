@@ -438,7 +438,7 @@ function stillComing(hydration: Hydration, operation: Operation): Restored | und
   const delivered = hydration.delivered.get(operation.key);
   if (!hydration.partial.has(operation.key) || delivered?.result.state !== 'open' || operation.context.requestPolicy === 'network-only') return undefined;
   const reason = tagOf(operation)?.reason;
-  return reason === 'mount' || reason === 'arguments' ? delivered : undefined;
+  return reason === 'mount' || reason === 'arguments' || reason === 'directives' ? delivered : undefined;
 }
 
 /** First of a client's exchanges: what runs, including what a cache answers. */
