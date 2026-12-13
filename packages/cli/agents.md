@@ -354,7 +354,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
    codegen` and `tactiql diff`: state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
 2. When a diagnostic has `fix`, apply its `edits` as they are (`tactiql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `tactiql explain <code>` lists them).
 3. `tactiql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
-   ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled).
+   ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled, 2 when no operation's name contains it).
 4. `tactiql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
    an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
 5. A runtime error `tactiql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
