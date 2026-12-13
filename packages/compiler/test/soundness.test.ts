@@ -2264,9 +2264,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ['SiteDone', ['done'], [false, true]],
     ['SiteText', ['text'], ['todo 1', 'todo 2']],
     ['UnusedKey', ['done'], [false, true]],
+    ['Scalar', ['done'], false],
+    ['ArrowPluck', ['done'], [false, true]],
+    ['MethodPluck', ['done'], [false, true]],
+    ['DefaultKey', ['done'], [false, true]],
+    ['SortedCopy', ['done'], 2],
+    ['Picks', ['done'], [false, false, true, false, 1]],
+    ['FilteredCopy', ['done'], [false, true, false, true]],
+    ['EntriesLoop', ['done'], ['0:false', '1:true']],
+    ['NestedPluck', ['done'], [false, true]],
   ])("follows what the app's own generic helper reads of each element, for the key its call gives: %s", async (name, fields, value) => {
     expect(rootFields(documents('genericHelpers.ts')[`genericHelpers_${name}Query`]!, 'todos')).toEqual(fields);
     expect((await run('genericHelpers.ts', name)).value).toEqual(value);
+  });
+
+  it.each<[string, string[], unknown]>([
+    ['ImportedPluck', ['done'], [false, true]],
+    ['ImportedTwice', ['text'], ['todo 1', 'todo 2']],
+  ])("follows a generic helper of another module (genericHelpersShared.ts) for the key its call gives: %s", async (name, fields, value) => {
+    expect(rootFields(documents('genericImported.ts')[`genericImported_${name}Query`]!, 'todos')).toEqual(fields);
+    expect((await run('genericImported.ts', name)).value).toEqual(value);
   });
 
   it.each<[string, string[], unknown]>([

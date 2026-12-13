@@ -40,6 +40,7 @@ import { emptyPartsOf, labelsTwice, operationParts, partKeys, partRetry, type Em
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RelatedLocation } from './diagnostics.ts';
 import { TypeFacts } from './facts.ts';
 import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
+import type { Effects } from './generic-effects.ts';
 import { forgetWalks } from './scope.ts';
 import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
 import { SharedFields } from './shared-fields.ts';
@@ -2483,6 +2484,7 @@ export class Compiler implements AnalysisHost {
         return compiler.returnedUse(fn);
       },
       returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
+      genericEffectsFor: (fn, index, items, depth) => (analyses.add(fileOf(fn)), compiler.genericEffectsFor(fn, index, items, depth)),
       // Asked after `membersNamed` for the same name, which records the modules writing one.
       writesByType: compiler.writesByType,
       // A module a loader names (`lazy(() => import('./X'))`): what it exports is read from it.
@@ -3218,6 +3220,10 @@ export class Compiler implements AnalysisHost {
 
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined {
     return this.analysisOf(fn.getSourceFile().fileName)?.returnedValues(fn, name, depth);
+  }
+
+  genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined {
+    return this.analysisOf(fn.getSourceFile().fileName)?.genericEffects(fn, index, items, depth);
   }
 
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined {
