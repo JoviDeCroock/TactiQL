@@ -34,12 +34,12 @@ export function Price({ country }: { country?: 'CA' | 'US' }) {
   return <p>{found?.price};</p>;
 }
 
-/** How many times CountedPrice rendered. */
-export const counted = { renders: 0 };
+/** How many times CountedPrice rendered, and how many it may: past that it throws (a render loop ends red). */
+export const counted = { renders: 0, bound: Infinity };
 
 /** Canada's price, whatever the client's values: a change of them leaves its request as it is. */
 export function CountedPrice() {
-  counted.renders++;
+  if (++counted.renders > counted.bound) throw new Error(\`CountedPrice rendered \${counted.renders} times\`);
   const found = startQuery(product, 'p1', { directives: { inContext: { country: 'CA' } } });
   return <p>{found?.price};</p>;
 }
@@ -112,7 +112,7 @@ export function DeferredMarket() {
 `,
 };
 
-type App = Exports & { counted: { renders: number } } & Record<'Price' | 'Market' | 'NestedMarket' | 'ClientMarket' | 'KeyedPrice' | 'CountedPrice' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
+type App = Exports & { counted: { renders: number; bound: number } } & Record<'Price' | 'Market' | 'NestedMarket' | 'ClientMarket' | 'KeyedPrice' | 'CountedPrice' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
 const apps = new Map<Framework, App>();
 
 beforeAll(async () => {
@@ -417,16 +417,21 @@ it.each(['react', 'preact'] as const)('%s: a request a directives change leaves 
     await until(() => expect(fixture.sent.map(({ country }) => country)).toEqual(['CA']));
     expect(view.text()).toBe('loading');
     const before = app.counted.renders;
+    // A render loop (a settled promise handed out again) throws at the bound instead of holding the
+    // event loop: the boundary shows its fallback, and the count says how many renders there were.
+    app.counted.bound = before + 50;
     // Its values are its own: the change settles what it suspends on, it renders, and suspends
     // again on the same request, still on its way, until that answers.
     api.setDirectives(US);
     await new Promise((settle) => setTimeout(settle, 100));
+    const renders = app.counted.renders - before;
+    expect(renders, `CountedPrice rendered ${renders} times after the change`).toBeLessThanOrEqual(2);
     expect({ text: view.text(), sent: fixture.sent.length }).toEqual({ text: 'loading', sent: 1 });
-    expect(app.counted.renders - before).toBeLessThanOrEqual(2);
     held.release();
     await until(() => expect(view.text()).toBe('CA 10;'));
     expect(fixture.sent.map(({ country }) => country)).toEqual(['CA']);
   } finally {
+    app.counted.bound = Infinity;
     held.release();
     view.unmount();
   }
