@@ -23163,7 +23163,9 @@ export class ModuleAnalysis {
       // A list spread where it can be read hands its items at their places (`sortBy(...[todos, 'text'])`); after one that
       // cannot be read, the places of the arguments are not known, and they keep their own. Only for a package's function:
       // a project's is followed into its rest parameter, and the language's (`list.push(...todos)`) where the list is.
-      const readsSpreads = args.some((arg) => arg.kind === k.SpreadElement) && this.packageCode(node);
+      // (And for a generic function of the project with no rest parameter, whose type parameters take what lands where: see
+      // `followGeneric`.)
+      const readsSpreads = args.some((arg) => arg.kind === k.SpreadElement) && (this.packageCode(node) || this.genericWithoutRest(node as Ast.CallExpression));
       let shift = 0;
       const items: { arg: Ast.Node; index: number }[] = [];
       args.forEach((arg, at) => {
@@ -23173,6 +23175,8 @@ export class ModuleAnalysis {
         }
         const spread = readsSpreads ? this.spreadItems((arg as Ast.SpreadElement).expression) : undefined;
         if (!spread) {
+          // (A generic function of the project given a spread it cannot read: the spread itself, said in `followGeneric`.)
+          if (readsSpreads && !this.packageCode(node)) items.push({ arg: (arg as Ast.SpreadElement).expression, index: at + shift });
           shift = 0;
           return;
         }
@@ -28013,10 +28017,27 @@ export class ModuleAnalysis {
     }
     // Handed to a function of the project at a position of its type parameters (`pluck(todos, 'done')` of `pluck<T, K extends
     // keyof T>(items: readonly T[], key: K)`): what its body reads of each item, by the keys this call gives (see `followGeneric`).
-    if (carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
+    // A callee that may be one of several generic functions of the project (`const fn = flag ? pick : other; fn(todos,
+    // 'text')`, where the checker names one of them): each followed, and the data needs nothing else here only when every
+    // one is accounted for.
+    const several = carried.length && context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
+      (!context.fn || (!!context.fn.typeParameters?.length && !this.namesItsFunction(context.node as Ast.CallExpression, context.fn)))
+      ? this.genericCallees(context.node as Ast.CallExpression, input.index) : undefined;
+    if (!several && carried.length && context.fn?.body && context.node.kind === this.kind.CallExpression && input.name === undefined && !input.nested &&
         this.followGeneric(input, context.node as Ast.CallExpression, context.fn)) {
       this.indexedInputs.add(keyOf(input.expression));
       return;
+    }
+    if (several) {
+      const fns = several;
+      {
+        let all = true;
+        for (const fn of fns) all = this.followGeneric(input, context.node as Ast.CallExpression, fn) && all;
+        if (all) {
+          this.indexedInputs.add(keyOf(input.expression));
+          return;
+        }
+      }
     }
     // Handed to a library at a position of a type parameter (`sortBy<T>(collection: List<T>, ...)`): what it reads of the
     // data is what the call's other positions of that parameter name (see `libraryKeys`).
@@ -29405,6 +29426,34 @@ export class ModuleAnalysis {
     return false;
   }
 
+  /** Whether a call names the function it runs by that function's own name (`pick(...)` of `function pick`), or a method of it. */
+  private namesItsFunction(call: Ast.CallExpression, fn: FnNode): boolean {
+    const callee = this.skipOuter(call.expression);
+    const name = callee.kind === this.kind.Identifier ? (callee as Ast.Identifier).text
+      : callee.kind === this.kind.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text : undefined;
+    const own = (fn as Ast.FunctionDeclaration).name;
+    return !!name && own?.kind === this.kind.Identifier && (own as Ast.Identifier).text === name;
+  }
+
+  /** Whether a call runs a generic function of the project that has no rest parameter (`pick(...args)`). */
+  private genericWithoutRest(call: Ast.CallExpression): boolean {
+    if (call.kind !== this.kind.CallExpression) return false;
+    const found = this.functionsCalled(call.expression);
+    const fn = found.fns.length === 1 && !found.unknown ? this.implementationOf(found.fns[0]!) ?? found.fns[0] : undefined;
+    return !!fn?.body && !!fn.typeParameters?.length && !fn.parameters.some((parameter) => !!parameter.dotDotDotToken) && !isExternalPath(fn.getSourceFile().fileName);
+  }
+
+  /**
+   * The functions of the project a call whose callee the checker does not name may run (`flag ? pick : other`), when
+   * every one has a body and takes the data at `index` at a position of its type parameters (see `genericFlow`).
+   */
+  private genericCallees(call: Ast.CallExpression, index: number): FnNode[] | undefined {
+    const found = this.functionsCalled(call.expression);
+    if (found.unknown || found.untyped || found.params.length || found.fns.length < 2) return undefined;
+    const fns = found.fns.map((fn) => this.implementationOf(fn) ?? fn);
+    return fns.every((fn) => !!fn.body && !isExternalPath(fn.getSourceFile().fileName) && !!this.genericFlow(fn, index)) ? fns : undefined;
+  }
+
   /**
    * Where a function of the project takes data at a position of one of its own type parameters: as the value (`row: T`)
    * or as the items of a list (`items: readonly T[]`). Undefined anywhere else, where its parameter's type
@@ -29430,7 +29479,15 @@ export class ModuleAnalysis {
    */
   private followGeneric(input: Input, call: Ast.CallExpression, fn: FnNode): boolean {
     const flow = this.genericFlow(fn, input.index);
-    if (!flow || call.arguments.some((arg) => arg.kind === this.kind.SpreadElement)) return false;
+    if (!flow) return false;
+    // Handed by a spread (`pick(...args)`): which key lands at which parameter is not followed, and that is said.
+    if (call.arguments.some((arg) => arg.kind === this.kind.SpreadElement)) {
+      this.report('error', codes.slotNotTraceable, input.expression,
+        `"${this.text(call.expression)}" is given "${this.text(input.expression)}" in a spread, and the compiler does not follow which key each of its ` +
+          'parameters gets from one, so what it reads of the data is not fetched. Pass the arguments one by one.',
+        { recipe: 'type-with-fields' });
+      return true;
+    }
     const effects = fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, flow.index, flow.items, 0) : this.host.genericEffectsFor(fn, flow.index, flow.items, 0);
     if (!effects) return false;
     const targets = this.resolve(input.expression).targets;
@@ -29510,15 +29567,18 @@ export class ModuleAnalysis {
           `selection, so it would get only what other code happens to read. Name the fields in "${callee}", or pass it an object of the fields it needs.`,
         { recipe: whole.lists ? 'read-fields-by-name' : 'name-the-fields' });
     }
+    // (Of an item typed by a constraint that names fields, in a function with no key parameter, every field code can read
+    // without a cast is one the constraint names, which the analysis that follows the rest of the uses selects.)
     const unfollowed = effects.unresolved.find((each) => each.kind === 'unfollowed');
-    if (unfollowed) {
+    if (unfollowed && this.constraintSelects(fn, flow.index, flow.items)) leave = true;
+    else if (unfollowed) {
       const where = unfollowed.at.getSourceFile().fileName === this.file ? `line ${this.lineOf(unfollowed.at)}` : this.host.position(unfollowed.at);
       this.report('error', codes.slotNotTraceable, input.expression,
         `"${callee}" ${unfollowed.why.replace(/^it /, '')} ("${this.shortText(unfollowed.at)}", ${where}), and the compiler does not follow the data there, so what is read of ` +
           `"${this.text(input.expression)}" there is not fetched. Read the fields before the call, or have one function read them.`,
         { recipe: 'type-with-fields' });
     }
-    if (escapes.length || key || whole || unfollowed) return true;
+    if (escapes.length || key || whole || (unfollowed && !leave)) return true;
     return !leave && !effects.unresolved.length && !effects.transfers.length;
   }
 
@@ -29551,11 +29611,43 @@ export class ModuleAnalysis {
     }
     const store = escape.store ?? 'a value outside the function';
     const here = escape.at.getSourceFile().fileName === this.file;
+    if (store === 'this') {
+      this.report('error', codes.slotNotTraceable, here ? escape.at : input.expression,
+        `"${callee}" stores the data it is given ${here ? '' : `(${this.host.position(escape.at)}) `}in "this", the object it is called on or the "this" a ` +
+          'callback is given, so what reads it there is not fetched for the data a call passes. ' +
+          `Return it from "${callee}" and keep it where the call's result goes, or read the fields before the call.`,
+        { recipe: 'keep-in-caller' });
+      return;
+    }
     this.report('error', codes.slotNotTraceable, here ? escape.at : input.expression,
       `"${callee}" ${here ? 'stores the data it is given' : `stores "${data}" (${this.host.position(escape.at)})`} in "${store}", which is declared ` +
       'outside the function, so what reads it there is not fetched for the data a call passes. ' +
       `Return it from "${callee}" and keep it where the call's result goes (a state or a const of the component), or read the fields before the call.`,
       { recipe: 'keep-in-caller' });
+  }
+
+  /**
+   * Whether the items a generic function takes at `index` are typed by a type parameter whose constraint names fields
+   * (`T extends { text: string }`), in a function that names no key of a type (`K extends keyof T`, `key: keyof T`): then
+   * every field its body can read of an item without a cast is one the constraint names.
+   */
+  private constraintSelects(fn: FnNode, index: number, items: boolean): boolean {
+    const k = this.kind;
+    const keyed = (node: Ast.Node | undefined): boolean => {
+      if (!node) return false;
+      if (node.kind === k.TypeOperator && (node as Ast.TypeOperatorNode).operator === k.KeyOfKeyword) return true;
+      let found = false;
+      node.forEachChild((child) => {
+        found ||= keyed(child);
+      });
+      return found;
+    };
+    if (fn.typeParameters?.some((declared) => keyed(declared.constraint)) || fn.parameters.some((parameter) => keyed(parameter.type))) return false;
+    const given = fn.parameters[index] ? this.withoutNullish(this.typeAt(fn.parameters[index]!)) : undefined;
+    const item = given && (items ? this.listItemTypes(given)[0] : given);
+    if (!item || !this.withoutNullish(item).isTypeParameter()) return false;
+    const base = this.checker.getBaseConstraintOfType(this.withoutNullish(item));
+    return !!base && this.checker.getPropertiesOfType(base).length > 0;
   }
 
   /** The names a step of a generic function's read can be at this call: its literals, or what the call passes for that parameter. */
@@ -29581,7 +29673,12 @@ export class ModuleAnalysis {
     if (known === null) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'unfollowed' }], recursive: fn };
     if (depth > 4) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'shape' }] };
     this.genericSummaries.set(id, null);
+    // The type one item of the data has: the parameter's, or its list's items'.
+    const given = fn.parameters[index] ? this.withoutNullish(this.typeAt(fn.parameters[index]!)) : undefined;
+    const item = given && (items ? this.listItemTypes(given)[0] : given);
+    const itemId = item && this.withoutNullish(item).isTypeParameter() ? this.withoutNullish(item).id : undefined;
     const effects = checkBody(fn, {
+      isItem: (node) => itemId !== undefined && this.withoutNullish(this.typeAt(node)).id === itemId,
       kind: this.kind,
       uses: (name) => this.usesOf(name),
       keyParameter: (owner, key) => this.unwrittenParameter(owner, key),

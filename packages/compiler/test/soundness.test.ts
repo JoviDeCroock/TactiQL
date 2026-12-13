@@ -2331,6 +2331,22 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[5]!.message).toContain('"ping" hands it to a function that calls this one back');
   });
 
+  it.each([
+    ['SetSpreadQuery', ['text']], ['IdentityQuery', ['text']], ['MapGetQuery', ['text']], ['DefaultListQuery', ['text']],
+    ['ConcatQuery', ['text']], ['ConcatQuery3', ['text']], ['EitherCalleeQuery', ['done', 'text']],
+  ])("selects what a generic helper reads of the data after it moves it to a Set, a Map, an identity, a defaulted list, the second list of a concat or the other arm of a conditional callee: %s", (name, fields) => {
+    expect(failures(compile('genericRoles.ts').diagnostics)).toEqual([]);
+    expect(rootFields(documents('genericRoles.ts')[`genericRoles_${name}`]!, 'todos')).toEqual(fields);
+  });
+
+  it('says where a generic helper stores the data through a literal or this, returns it from a getter, is given it in a spread, or returns it beside a captured value', () => {
+    const diagnostics = failures(compile('genericRolesErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`).sort((a, b) => parseInt(a) - parseInt(b))).toEqual([
+      '8 TACTIQL1007 keep-in-caller', '16 TACTIQL1007 keep-in-caller', '25 TACTIQL1007 keep-in-caller', '37 TACTIQL1007 type-with-fields',
+      '44 TACTIQL1007 type-with-fields', '51 TACTIQL1001 pass-as-parameter',
+    ]);
+  });
+
   it("selects what is read of a generic helper's result on every source it can come from: the argument and the callback that supplies another", async () => {
     const all = documents('genericResults.ts');
     expect(rootFields(all.genericResults_ChooseQuery!, 'todos')).toEqual(['text']);
