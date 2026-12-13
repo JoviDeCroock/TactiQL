@@ -122,6 +122,11 @@ function unanswered(compiler: Compiler, printed = printFixtures(compiler)) {
         if (!Array.isArray(data) || data.length !== 1) problems.push(`not a list of one item at depth ${level}`);
         else data = data[0];
       }
+      // A tuple's fixture holds the data at its place, beside values of its other elements (`[mock<Todo>({ ... }), 0]`).
+      if (!problems.length && Array.isArray(data)) {
+        const held = data.filter((each) => !!each && typeof each === 'object' && !Array.isArray(each));
+        if (held.length === 1) data = held[0];
+      }
       if (!problems.length) problems = missing(compiler, fragment, data);
     } catch (error) {
       problems = [`does not evaluate: ${(error as Error).message}`];
