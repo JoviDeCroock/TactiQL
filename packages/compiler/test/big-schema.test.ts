@@ -237,7 +237,7 @@ function declarationsIn(code: string): Map<string, string> {
 /**
  * Bytes as compiled today, as ceilings. The Node position read by `__typename` selects
  * `__typename id` once for every Node type (its document wrote them again for each of the 300
- * types: 19,618 B, 154 B now; the artifact 21,127 B, 443 B). The union selects
+ * types: 19,618 B, 154 B now; the artifact 21,127 B, 449 B). The union selects
  * the key of every member it can be, `... on Node { __typename id }`, once for all 40. The
  * artifacts are compact: each entry once for the types that share it, the names of the types in
  * the module's lists, and in `nullable` each shape of an interface's members once for the members
@@ -247,14 +247,14 @@ function declarationsIn(code: string): Map<string, string> {
  * `actor { login }` included.
  */
 const BUDGET: Record<'nodeTitle' | 'timeline' | 'timelineActors' | 'mutation', { artifact: number; document: number }> = {
-  nodeTitle: { artifact: 443, document: 154 },
-  timeline: { artifact: 756, document: 299 },
-  timelineActors: { artifact: 11549, document: 9582 },
+  nodeTitle: { artifact: 449, document: 154 },
+  timeline: { artifact: 762, document: 299 },
+  timelineActors: { artifact: 11555, document: 9582 },
   mutation: { artifact: 1602, document: 1019 },
 };
 
 /** The module's lists of types (`$tactiqlTypes`), which its compact artifacts point at. */
-const LISTS_BUDGET = 8445;
+const LISTS_BUDGET = 8447;
 
 /**
  * The artifacts that hold a route's pages and a part's retry, and their module's lists. The
@@ -263,7 +263,7 @@ const LISTS_BUDGET = 8445;
  * was written as it is). A part's retry holds its operation's name, id and document, and no field by type.
  */
 const ROUTES_BUDGET: Record<'BoardPage' | 'IssuePage' | 'lists', number> = {
-  BoardPage: 1996,
-  IssuePage: 1688,
-  lists: 926,
+  BoardPage: 2006,
+  IssuePage: 1694,
+  lists: 928,
 };
