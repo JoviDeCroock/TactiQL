@@ -17,38 +17,44 @@ const fixtures = join(here, 'fixtures');
 const SITE = /getResolvedSignature|calleeFunction\(|signature\.declaration|this\.signatureOf\(/;
 /** A member of a class, at the indentation of `ModuleAnalysis`'s. */
 const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get )*([\w$]+)(?:<[^>]*>)?\(/;
+/** A function at the top of a module other than analyze.ts (whose rows count one under the member above it). */
+const FUNCTION = /^(?:export )?(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(/;
 /** The primitives every site goes through: not rows. */
 const PRIMITIVES = new Set(['signatureOf', 'prefetchSignatures', 'calleeFunction']);
 
 interface Site { file: string; method: string; line: number }
 
-/** Every site of a source file, with the method it is in. */
+/** Every site of a source file, with the method (or function) it is in. */
 function sitesOf(file: string): Site[] {
   const out: Site[] = [];
   let method = '(module)';
   readFileSync(join(src, file), 'utf8').split('\n').forEach((text, index) => {
-    const member = MEMBER.exec(text);
+    const member = MEMBER.exec(text) ?? (file === 'analyze.ts' ? null : FUNCTION.exec(text));
     if (member) method = member[1]!;
     if (SITE.test(text) && !PRIMITIVES.has(method)) out.push({ file, method, line: index });
   });
   return out;
 }
 
-interface Row { method: string; sites: number; fixture: string; why: boolean }
+interface Row { file: string; method: string; sites: number; fixture: string; why: boolean }
 
-/** The table of SOUNDNESS.md. */
+/** The table of SOUNDNESS.md: under a heading for each file of src with a site (`### \`analyze.ts\``). */
 function rows(): Row[] {
   const out: Row[] = [];
   // (The section "The table": other tables of the file are not rows.)
   const text = readFileSync(join(here, '..', 'SOUNDNESS.md'), 'utf8');
   const section = text.slice(text.indexOf('\n## The table\n'), text.indexOf('\n## ', text.indexOf('\n## The table\n') + 1));
+  let file: string | undefined;
   for (const line of section.split('\n')) {
+    const heading = /^### `([\w.-]+\.ts)`$/.exec(line);
+    if (heading) file = heading[1]!;
     const cells = line.split(' | ');
     const method = /^\| `(\w+)`$/.exec(cells[0] ?? '')?.[1];
     if (!method) continue;
     const pinned = /^`([^`]+)`( \(tactiql why\))? \|$/.exec(cells.at(-1)!);
     if (!pinned) throw new Error(`SOUNDNESS.md: the row of ${method} names no fixture: ${line}`);
-    out.push({ method, sites: Number(cells[1]), fixture: pinned[1]!, why: !!pinned[2] });
+    if (!file) throw new Error(`SOUNDNESS.md: the row of ${method} is under no file's heading: ${line}`);
+    out.push({ file, method, sites: Number(cells[1]), fixture: pinned[1]!, why: !!pinned[2] });
   }
   return out;
 }
@@ -57,13 +63,10 @@ const sources = readdirSync(src).filter((file) => file.endsWith('.ts'));
 const table = rows();
 
 describe('SOUNDNESS.md', () => {
-  it('has a row for each method that takes a function from the checker, with its number of sites', () => {
-    const sites = sources.flatMap(sitesOf);
-    // (A site elsewhere needs a hook of its own for the reach check below: say so rather than count it.)
-    expect(sites.filter((site) => site.file !== 'analyze.ts').map((site) => `${site.file}:${site.line + 1} ${site.method}`)).toEqual([]);
+  it('has a row for each method that takes a function from the checker, with its number of sites, under its file', () => {
     const counted: Record<string, number> = {};
-    for (const site of sites) counted[site.method] = (counted[site.method] ?? 0) + 1;
-    const listed = Object.fromEntries(table.map((row) => [row.method, row.sites]));
+    for (const site of sources.flatMap(sitesOf)) counted[`${site.file} ${site.method}`] = (counted[`${site.file} ${site.method}`] ?? 0) + 1;
+    const listed = Object.fromEntries(table.map((row) => [`${row.file} ${row.method}`, row.sites]));
     expect(counted).toEqual(listed);
   });
 
@@ -85,30 +88,13 @@ describe('SOUNDNESS.md', () => {
     rmSync(copy, { recursive: true, force: true });
     mkdirSync(dirname(copy), { recursive: true });
     cpSync(src, copy, { recursive: true });
-    const lines = readFileSync(join(src, 'analyze.ts'), 'utf8').split('\n');
-    const before = new Map<number, Set<string>>();
-    for (const site of sitesOf('analyze.ts')) {
-      // Where the statement the site is in starts: a call inserted there is a statement of its own.
-      let start = site.line;
-      for (;;) {
-        let previous = start - 1;
-        while (previous >= 0 && lines[previous]!.trim() === '') previous--;
-        const text = lines[previous]!.trim();
-        if (/[;{}]$/.test(text) || /^(\/\/|\*|\/\*)/.test(text)) break;
-        start = previous;
-      }
-      (before.get(start) ?? before.set(start, new Set()).get(start)!).add(site.method);
-    }
-    const out: string[] = [];
-    lines.forEach((text, index) => {
-      const indent = /^\s*/.exec(text)![0];
-      for (const method of before.get(index) ?? []) out.push(`${indent}(globalThis as any).__tactiqlSite?.(${JSON.stringify(method)}, this.file);`);
-      out.push(text);
-    });
-    writeFileSync(join(copy, 'analyze.ts'), out.join('\n'));
+    for (const file of sources.filter((each) => sitesOf(each).length)) instrument(file, copy);
 
     const reached = new Set<string>();
-    (globalThis as { __tactiqlSite?: (method: string, file: string) => void }).__tactiqlSite = (method, file) => reached.add(`${method} ${file}`);
+    /** The fixture compiling: what a site outside a `ModuleAnalysis` method (no `this.file`) reports. */
+    let compiling = '';
+    (globalThis as { __tactiqlSite?: (file: string, method: string, analyzed: string | undefined) => void }).__tactiqlSite =
+      (file, method, analyzed) => reached.add(`${file} ${method} ${analyzed ?? compiling}`);
     try {
       const { Compiler, resolveConfig, whyFile } = await import(pathToFileURL(join(copy, 'index.ts')).href) as typeof import('../src/index.ts');
       const projects = [...new Set(table.map((row) => row.fixture.split('/')[0]!))];
@@ -118,6 +104,7 @@ describe('SOUNDNESS.md', () => {
         try {
           for (const row of table.filter((row) => row.fixture.startsWith(`${project}/`))) {
             const file = join(fixtures, row.fixture);
+            compiling = file;
             compiler.transform(file);
             if (row.why) whyFile(compiler, file);
           }
@@ -128,7 +115,33 @@ describe('SOUNDNESS.md', () => {
     } finally {
       delete (globalThis as { __tactiqlSite?: unknown }).__tactiqlSite;
     }
-    const missed = table.filter((row) => !reached.has(`${row.method} ${join(fixtures, row.fixture)}`)).map((row) => `${row.method}: ${row.fixture}`);
+    const missed = table.filter((row) => !reached.has(`${row.file} ${row.method} ${join(fixtures, row.fixture)}`)).map((row) => `${row.file} ${row.method}: ${row.fixture}`);
     expect(missed).toEqual([]);
   });
 });
+
+/** Writes into `copy` the source file with a call before the statement of each of its sites: the file analyzed is `this.file` in a `ModuleAnalysis` method. */
+function instrument(source: string, copy: string): void {
+  const lines = readFileSync(join(src, source), 'utf8').split('\n');
+  const before = new Map<number, Set<string>>();
+  for (const site of sitesOf(source)) {
+    // Where the statement the site is in starts: a call inserted there is a statement of its own.
+    let start = site.line;
+    for (;;) {
+      let previous = start - 1;
+      while (previous >= 0 && lines[previous]!.trim() === '') previous--;
+      const text = lines[previous]!.trim();
+      if (/[;{}]$/.test(text) || /^(\/\/|\*|\/\*)/.test(text)) break;
+      start = previous;
+    }
+    (before.get(start) ?? before.set(start, new Set()).get(start)!).add(site.method);
+  }
+  const out: string[] = [];
+  lines.forEach((text, index) => {
+    const indent = /^\s*/.exec(text)![0];
+    const analyzed = source === 'analyze.ts' ? 'this.file' : "(typeof this === 'object' && this !== null && 'file' in this ? (this as any).file : undefined)";
+    for (const method of before.get(index) ?? []) out.push(`${indent}(globalThis as any).__tactiqlSite?.(${JSON.stringify(source)}, ${JSON.stringify(method)}, ${analyzed});`);
+    out.push(text);
+  });
+  writeFileSync(join(copy, source), out.join('\n'));
+}
