@@ -1,0 +1,19 @@
+enum CountryCode {
+  CA
+  US
+  MX
+}
+
+"""The country a request's prices are for (Shopify's @inContext, smaller)."""
+directive @inContext(country: CountryCode) on QUERY | MUTATION
+
+type Query {
+  product(id: ID!): Product
+}
+
+type Product {
+  id: ID!
+  title: String!
+  """In the request's country: "<country> <amount>"."""
+  price: String!
+}

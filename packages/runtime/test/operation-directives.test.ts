@@ -154,8 +154,8 @@ describe('operation directives: the client\'s values are sent with every operati
     expect(exports.connect(own, { directives: { inContext: { country: 'US' } } })).toBe(api);
     expect(exports.connect(own)).toBe(api);
     expect(() => exports.connect(own, { directives: { inContext: { country: 'CA' } } })).toThrow(
-      'tactiql: connect(client, { directives }) gives a client other values of the config\'s operation directives than it sends already: ' +
-        'its cache holds results of those. Make a client for the other values (connect({ url, directives })).');
+      'tactiql: connect(client, { directives }) gives a client other values of the config\'s operation directives than it sends already. ' +
+        'Change them with api.setDirectives(values): the queries on screen ask again with them.');
     expect(sent.map((each) => each.variables)).toEqual([{ id: 'p1', inContext_country: 'US' }]);
   });
 

@@ -63,11 +63,23 @@ import { toDocument, withTypenames, type OperationArtifact, type QueryErrorEntry
 import * as optimism from './optimistic.ts';
 import { createPages, sameParam, type PagesRun, type PagesView } from './pages.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
-import type { DirectiveValues } from './directives.ts';
+import { callDirectives, changedBy, onDirectivesChange, type DirectiveValues } from './directives.ts';
 import { answerOnItsWay, because, becauseUnless, currentReason, readingNow } from './reasons.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 
 export { defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
+
+/** By client, a signal `api.setDirectives()` changes: a live query reads it with its variables, so it asks again with the new values. */
+const directivesSeen = new WeakMap<Client, Signal<number>>();
+function directivesOf(client: Client): number {
+  let seen = directivesSeen.get(client);
+  if (!seen) {
+    const created = (seen = new Signal(0));
+    directivesSeen.set(client, created);
+    onDirectivesChange(client, () => void (created.value += 1));
+  }
+  return seen.value;
+}
 export type { ReadonlySignal } from '@preact/signals-core';
 export type { CompiledDefinition, FetchOptions, PreloadOptions, StreamOptions, WatchState, Watching } from './client.ts';
 
@@ -333,7 +345,8 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     if (!client) return SIGNED_OUT;
     computing = true;
     try {
-      const [variables, param] = definitionVariables(client, compiled, compiled.arity ? arg : undefined);
+      directivesOf(client);
+      const [variables, param] = definitionVariables(client, compiled, compiled.arity ? arg : undefined, callDirectives(options));
       return { client, variables, param, key: createRequest(query, variables).key };
     } catch (thrown) {
       return { thrown: thrown instanceof Error ? thrown : new Error(String(thrown)) };
@@ -439,7 +452,7 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     if (before === undefined) return { reason: 'mount' as const, cause: { name: artifact.name } };
     if (before === null || before.client !== request.client) return { reason: 'client' as const, cause: { name: artifact.name } };
     const variables = changedNames(before.variables, request.variables);
-    return variables.length ? { reason: 'arguments' as const, cause: { name: artifact.name, variables } } : { reason: 'mount' as const, cause: { name: artifact.name } };
+    return variables.length ? { reason: changedBy(artifact, variables), cause: { name: artifact.name, variables } } : { reason: 'mount' as const, cause: { name: artifact.name } };
   };
 
   /** Requests the result of an argument's variables on the client now and follows it, while observed. */
@@ -963,7 +976,7 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
       ? { reason: 'mount' as const, cause: { name: artifact.name } }
       : before.client !== client
         ? { reason: 'client' as const, cause: { name: artifact.name } }
-        : { reason: 'arguments' as const, cause: { name: artifact.name, variables: changedNames(before.variables, asked.variables) } };
+        : (() => { const changed = changedNames(before.variables, asked.variables); return { reason: changedBy(artifact, changed), cause: { name: artifact.name, variables: changed } }; })();
     if (!keep || before?.client !== client) publish(LOADING);
     // A preload of the first page stands in for its request; one that failed is asked again.
     const preload = preloaded(client, asked.key);
@@ -974,7 +987,7 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
     current = entry;
     entry.run = because(why, () => outsidePages().runPages(client, artifact, callbacksOf(arg), partial, context, () => {
       if (current === entry) update();
-    }, backward));
+    }, backward, callDirectives(options)));
     entry.run.adopt(result);
     if (current === entry) update();
   };
@@ -984,7 +997,8 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
     if (!client) return undefined;
     computing = true;
     try {
-      const [variables] = pageVariables(client, compiled, undefined, arg);
+      directivesOf(client);
+      const [variables] = pageVariables(client, compiled, undefined, arg, callDirectives(options));
       return { variables, key: createRequest(query, variables).key };
     } catch (thrown) {
       return { thrown: thrown instanceof Error ? thrown : new Error(String(thrown)) };
@@ -1286,6 +1300,12 @@ function sessionApi(clients: ReadonlySignal<Client | null>): SessionApi {
     accept: (result, options) => {
       // Nothing is on screen without a client.
       clients.peek() && connectCore(clients.peek()!).accept(result, options);
+    },
+    setDirectives: (values) => {
+      // The client now: one made later (another account) gets the values it is made with.
+      const client = clients.peek();
+      if (!client) throw noClient('api.setDirectives()');
+      connectCore(client).setDirectives(values);
     },
     mutation: ((...args: Parameters<Api['mutation']>) => {
       const core = current('A mutation');

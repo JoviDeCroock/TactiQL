@@ -134,14 +134,29 @@ describe('the config\'s operationDirectives', () => {
     expect(optional).toContain('  readonly shop: { readonly id: string; readonly preview?: boolean | null };\n');
     expect(generatedFiles(config({ operationDirectives: { inContext: ['country'] } }))[0]!.code).toContain('Exclude<O, $Client> & { directives?: $Directives } : never)');
     // The api's type carries them, for <Hydrate api> to require `directives` (in the types only).
-    expect(code).toContain("  readonly '~directives'?: $Directives;\n}\n");
+    expect(code).toContain("  readonly '~directives'?: $Directives;\n");
     // A client the app made itself is given them with it: connect(client, { directives }).
     expect(code).toContain('  (client: $Client, options: { directives: $Directives }): $Api;\n');
+    // api.setDirectives(values) takes the same values as connect.
+    expect(code).toContain('  setDirectives(values: $Directives): void;\n}\n');
+    // One call's own values (startQuery(..., { directives })): any of the arguments, each optional.
+    expect(code).toContain('export type $DirectivesFor = { readonly [D in keyof $Directives]?: { readonly [A in keyof NonNullable<$Directives[D]>]?: NonNullable<$Directives[D]>[A] } };\n');
+    expect(code).toContain('QueryOptions as $QueryOptionsOf');
+    expect(code).toContain('type $QueryOptions = $WithDirectives<$QueryOptionsOf>;\n');
+    expect(code).toContain('type $MutationOptions<O = never, T extends string = string, P = never, R extends $EntityRef<T> = $EntityRef<T>> = $WithDirectives<$MutationOptionsOf<O, T, P, R>>;\n');
+    expect(code).toContain('type $SubscriptionOptions<T extends string = string> = $WithDirectives<$SubscriptionOptionsOf<T>>;\n');
+    const live = generatedFiles(config({ signals: true }))[0]!.code;
+    expect(live).toContain('LiveOptions as $LiveOptionsOf');
+    expect(live).toContain('type $LiveOptions = $WithDirectives<$LiveOptionsOf>;\n');
     // mockClient(fixture, { directives }) takes the same values.
     const testing = generatedFiles(config()).find((file) => file.path.endsWith('.testing.ts'))!.code;
     expect(testing).toContain('$Directives } from \'./graphql.js\';\n');
     expect(testing).toContain('export const mockClient = bindMockClient<ClientFixture, $Directives>(table);\n');
+    expect(code).toContain("$Rest<P, Pick<$FetchOptions, 'signal' | 'directives'>>): globalThis.Promise<void>;\n");
     // Without the config, nothing.
+    const plain = generatedFiles(resolveConfig({ root, schema: 'schema.graphql' }))[0]!.code;
+    expect(plain).not.toMatch(/directives/i);
+    expect(plain).toContain("$Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;\n");
     expect(generatedFiles(resolveConfig({ root, schema: 'schema.graphql' }))[0]!.code).not.toContain('Directives');
     expect(generatedFiles(resolveConfig({ root, schema: 'schema.graphql' })).find((file) => file.path.endsWith('.testing.ts'))!.code).not.toContain('Directives');
   });

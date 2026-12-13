@@ -114,6 +114,22 @@ export function scalarsHint(names: readonly string[]): string | undefined {
 }
 
 /**
+ * The runtime's options of a call that sends an operation, with their type parameters: with
+ * operation directives in the config, each takes the values for that call (`directives`), typed
+ * from the generated `$Directives`.
+ */
+const OWN_OPTIONS = ['QueryOptions', 'PagesOptions', 'FetchOptions', 'MutationOptions', 'SubscriptionOptions', 'StreamOptions', 'LiveOptions'] as const;
+const OWN_PARAMETERS: Readonly<Record<(typeof OWN_OPTIONS)[number], readonly [declared: string, passed: string]>> = {
+  QueryOptions: ['', ''],
+  PagesOptions: ['', ''],
+  FetchOptions: ['', ''],
+  MutationOptions: ['<O = never, T extends string = string, P = never, R extends $EntityRef<T> = $EntityRef<T>>', '<O, T, P, R>'],
+  SubscriptionOptions: ['<T extends string = string>', '<T>'],
+  StreamOptions: ['<T extends string = string>', '<T>'],
+  LiveOptions: ['', ''],
+};
+
+/**
  * Generates the TypeScript module users write their selections against. Object types
  * become interfaces, abstract types become unions of their concrete types (so that
  * `__typename` checks narrow them), and fields with arguments become methods.
@@ -369,6 +385,10 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     }
     optionTypes.push('StreamOptions as $StreamOptions');
   }
+  // With operation directives in the config, the options of a call take their values for that call
+  // (`directives`), typed below from `$Directives`: the runtime's are imported as `$<Name>Of`.
+  const directed = Object.keys(options.operationDirectives ?? {}).length > 0;
+  const ownOptions = (entry: string) => (directed && OWN_OPTIONS.some((name) => entry === `${name} as $${name}`) ? `${entry}Of` : entry);
   // Definitions and `connect` are the framework-free core's, whichever view library the hooks
   // are bound to: compiled modules import them from there (see `ModuleAnalysis.importEdits`).
   // With `signals`, `connect` is the signals entry's, which wraps the core one and adds `live`.
@@ -381,11 +401,11 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     // Without a view library, `refetch`, `errorsOf` and `isStale` of live queries come from the signals entry too.
     const extra = hooks ? [] : [`${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`];
     out += `import { ${[...entries.filter(live), ...extra].join(', ')} } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
-    out += `import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
+    out += `import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions${directed ? 'Of' : ''}, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
     if (!hooks) optionTypes.push('QueryErrorEntry as $QueryErrorEntry', 'RefetchOptions as $RefetchOptions');
   }
   out += `import { ${entries.filter((entry) => !own(entry) && !live(entry)).join(', ')} } from ${runtime};\n`;
-  out += `import type { ${optionTypes.join(', ')} } from ${runtime};\n`;
+  out += `import type { ${optionTypes.map(ownOptions).join(', ')} } from ${runtime};\n`;
   // The view-only exports: a module for the framework-free runtime has no components or hooks.
   if (hooks && model.queryType) {
     out += '\n/** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */\n';
@@ -583,7 +603,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     out += '   * cached; rejects only when `signal` aborts. Call it from a loader or an event handler,\n';
     out += '   * not while rendering.\n';
     out += '   */\n';
-    out += `  preload<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P> | ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'>>): globalThis.Promise<void>;\n`;
+    out += `  preload<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P> | ${PAGES_DEFINITION}<R, P>, ...rest: $Rest<P, Pick<$FetchOptions, 'signal'${directed ? " | 'directives'" : ''}>>): globalThis.Promise<void>;\n`;
     out += '  /** Runs the definition (`network-only` unless `requestPolicy` says otherwise); rejects with `CombinedError` on any error, and with `signal`\'s reason when it aborts. */\n';
     out += `  fetch<R, P extends $Params>(definition: ${QUERY_DEFINITION}<R, P>, ...rest: $Rest<P, $FetchOptions>): globalThis.Promise<R>;\n`;
     out += '  /** An operation of its own, written inline: values it captures are variables, evaluated at the call. */\n';
@@ -616,6 +636,9 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += "  /** In the types only, never set: the values of the config's operation directives. `<Hydrate api={api}>` requires them\n";
       out += "   * (`directives={{ ... }}`, what the browser's client sends; `directives={false}`: none). */\n";
       out += "  readonly '~directives'?: $Directives;\n";
+      out += "  /** The values of the config's operation directives the client sends from now on, in place of all it had: every query,\n";
+      out += '   * feed, live query and watch on screen asks again with them (`directives` in the request log). */\n';
+      out += '  setDirectives(values: $Directives): void;\n';
     }
     out += '}\n';
     if (free('Api')) out += `export type Api = ${API};\n`;
@@ -632,6 +655,16 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += ' * declared for (`@inContext(country: $inContext_country)`): `connect({ ..., directives })`.\n */\n';
       out += `export interface $Directives {\n${entries.map(({ directive, required, text }) => `  readonly ${directive.directive}${required ? '' : '?'}: ${text};\n`).join('')}}\n`;
       if (free('Directives')) out += 'export type Directives = $Directives;\n';
+      // One call's values (its `directives` option): any argument, in place of the api's.
+      out += '\n/** The values of the config\'s operation directives for one call (its `directives` option): each argument given is sent in place of the api\'s. */\n';
+      out += 'export type $DirectivesFor = { readonly [D in keyof $Directives]?: { readonly [A in keyof NonNullable<$Directives[D]>]?: NonNullable<$Directives[D]>[A] } };\n';
+      out += 'type $WithDirectives<O> = Omit<O, \'directives\'> & { readonly directives?: $DirectivesFor };\n';
+      for (const name of OWN_OPTIONS) {
+        const imported = name === 'LiveOptions' ? signals : optionTypes.includes(`${name} as $${name}`);
+        if (!imported) continue;
+        const [declared, passed] = OWN_PARAMETERS[name];
+        out += `type $${name}${declared} = $WithDirectives<$${name}Of${passed}>;\n`;
+      }
       directivesOption = ` & { directives${entries.some((each) => each.required) ? '' : '?'}: $Directives }`;
     }
     const connectOptions = `(typeof $${CONNECT} extends (client: infer O) => unknown ? Exclude<O, $Client${signals ? ' | $ReadonlySignal<$Client | null>' : ''}>${directivesOption} : never)`;

@@ -23,7 +23,7 @@ import { createClient, isClient, isSharedClient, refuseInSharedCache, streams, t
 import { followParts, pageError, place } from './parts.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry, type SubscriptionOptions } from './index.ts';
 import { now } from './clock.ts';
-import { directiveValuesOf, sameDirectives, sentWith, setDirectiveValues, type DirectiveValues } from './directives.ts';
+import { callDirectives, changeDirectives, contextOf, directiveValuesOf, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
 import { answerOnItsWay, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
@@ -80,24 +80,30 @@ export function chainOfDefinition(compiled: CompiledFeedDefinition): { next: (pa
 }
 
 /** The variables of a definition's first request for an argument, as the client sends them: a feed definition's first page. */
-export function firstVariables(client: Client, compiled: CompiledDefinition | CompiledFeedDefinition, arg: unknown): readonly [Record<string, unknown>, unknown] {
-  return isFeedDefinition(compiled) ? pageVariables(client, compiled, undefined, arg) : definitionVariables(client, compiled as CompiledDefinition, arg);
+export function firstVariables(client: Client, compiled: CompiledDefinition | CompiledFeedDefinition, arg: unknown, override?: DirectiveValues): readonly [Record<string, unknown>, unknown] {
+  return isFeedDefinition(compiled) ? pageVariables(client, compiled, undefined, arg, override) : definitionVariables(client, compiled as CompiledDefinition, arg, override);
 }
 
 /**
  * A definition's variables for an argument as the client sends them: the definition's, and the
- * client's values of the config's operation directives (see directives.ts). With the argument
- * applied its default, as `variables` gives it.
+ * client's values of the config's operation directives (see directives.ts), each argument the call's
+ * `directives` option gives in their place. With the argument applied its default, as `variables` gives it.
  */
-export function definitionVariables(client: Client, compiled: CompiledDefinition, arg: unknown): readonly [Record<string, unknown>, unknown] {
+export function definitionVariables(client: Client, compiled: CompiledDefinition, arg: unknown, override?: DirectiveValues): readonly [Record<string, unknown>, unknown] {
   const [variables, param] = compiled.variables(arg);
-  return [sentWith(client, compiled.artifact, variables), param];
+  return [sentWith(client, compiled.artifact, variables, override), param];
 }
 
 /** A feed definition's variables of a page (its parameter, the argument) as the client sends them. */
-export function pageVariables(client: Client, compiled: CompiledFeedDefinition, param: unknown, arg: unknown): readonly [Record<string, unknown>, unknown] {
+export function pageVariables(client: Client, compiled: CompiledFeedDefinition, param: unknown, arg: unknown, override?: DirectiveValues): readonly [Record<string, unknown>, unknown] {
   const [variables, resolved] = compiled.variables(param, arg);
-  return [sentWith(client, compiled.artifact, variables), resolved];
+  return [sentWith(client, compiled.artifact, variables, override), resolved];
+}
+
+/** A feed definition's variables of a page with the values its feed was started with (`valuesSentBy`). */
+export function pageWith(compiled: CompiledFeedDefinition, param: unknown, arg: unknown, values: DirectiveValues | undefined): readonly [Record<string, unknown>, unknown] {
+  const [variables, resolved] = compiled.variables(param, arg);
+  return [withDirectives(variables, compiled.artifact, values), resolved];
 }
 
 /**
@@ -214,6 +220,12 @@ export interface Api {
   /** The pages of a feed definition, one request each, for `for await`. */
   pages(definition: unknown, ...rest: unknown[]): AsyncIterable<unknown>;
   watch(definition: unknown, ...rest: unknown[]): Watching;
+  /**
+   * The values of the config's operation directives the client sends from now on, in place of
+   * all it had (`connect({ directives })`): every query, feed, live query and watch that shows
+   * a result asks again with them (`directives` in the request log), `keepPrevious` kept.
+   */
+  setDirectives(values: DirectiveValues): void;
   /** Applies a mutation result this client did not send (a server action returned it) to what is on screen. */
   accept(result: unknown, options?: AcceptOptions): void;
   readonly mutation: Mutate;
@@ -896,7 +908,7 @@ export function mutationExecutor(client: Client): Mutate {
   const mutate: Mutate = (artifact, field, variables = NO_VARIABLES, options) => {
     if (!artifact || field === undefined) notCompiled('startMutation');
     // The client's values of the config's operation directives, as they are when it is sent.
-    variables = sentWith(client, artifact, variables);
+    variables = sentWith(client, artifact, variables, callDirectives(options));
     const literal = options?.optimistic;
     if (process.env.NODE_ENV !== 'production') {
       if (literal !== undefined && !artifact.optimistic) {
@@ -935,6 +947,8 @@ export function mutationExecutor(client: Client): Mutate {
       remove: options?.remove,
       insert: options?.insert as optimism.Request['insert'],
       refetch: options?.refetch,
+      // Its result updates only the results asked in the values it is sent with.
+      context: contextOf(toDocument(artifact), variables),
     });
     return new Promise((resolve, reject) => {
       // Settled where the result leaves the exchanges, before any refetch it causes is sent.
@@ -1013,7 +1027,7 @@ export function completes(result: OperationResult, previous: OperationResult | u
 function subscriptionStream(client: Client): Subscribe {
   const subscribe: Subscribe = (artifact, field, variables = NO_VARIABLES, options) => {
     if (!artifact || field === undefined) notCompiled('connect(client).subscription');
-    variables = sentWith(client, artifact, variables);
+    variables = sentWith(client, artifact, variables, callDirectives(options));
     const sent = sentVariables(variables);
     return {
       [Symbol.asyncIterator](): AsyncIterator<unknown> {
@@ -1052,7 +1066,7 @@ function subscriptionStream(client: Client): Subscribe {
             previous = result;
             if (answer.error) return finish(answer.error);
             // Its objects patch what is on screen, as a mutation's result does.
-            because({ reason: 'subscription', cause: { name: field }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, result.data, options?.refetch, lists));
+            because({ reason: 'subscription', cause: { name: field }, after: tagOf(result.operation)?.id }, () => optimism.event(client, artifact, result.data, options?.refetch, lists, contextOf(result.operation.query, result.operation.variables)));
             const value = event(result);
             const read = waiting.shift();
             if (read) read.resolve({ done: false, value });
@@ -1102,13 +1116,13 @@ const apis = new WeakMap<Client, Api>();
 export function connect(client: Client | ConnectOptions, given?: { readonly directives?: DirectiveValues }): Api {
   if (!isClient(client)) return connect(createClient(given?.directives ? { ...client, directives: given.directives } : client));
   // A client the app made itself (a urql Provider's): the values of the config's operation
-  // directives it sends, given once. A client's values are fixed: other ones are another client.
+  // directives it sends, given once. Other ones later are a change: `api.setDirectives()` says so.
   if (given?.directives) {
     const had = directiveValuesOf(client);
     if (had && !sameDirectives(client, given.directives)) {
       throw new Error(
         'tactiql: connect(client, { directives }) gives a client other values of the config\'s operation directives than it ' +
-          'sends already: its cache holds results of those. Make a client for the other values (connect({ url, directives })).',
+          'sends already. Change them with api.setDirectives(values): the queries on screen ask again with them.',
       );
     }
     if (!had) setDirectiveValues(client, given.directives);
@@ -1170,7 +1184,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
       if (signal?.aborted) return Promise.reject(abortReason(signal));
       let variables: Record<string, unknown>;
       try {
-        [variables] = firstVariables(client, compiled, compiled.arity ? arg : undefined);
+        [variables] = firstVariables(client, compiled, compiled.arity ? arg : undefined, callDirectives(options));
       } catch {
         // The definition's default threw: there is nothing to send. The render that runs
         // it throws the same error to its boundary; a route loader must not throw instead.
@@ -1229,7 +1243,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
     async fetch(value, ...rest) {
       const compiled = definition(value, 'fetch');
       const [arg, options] = split(compiled, rest);
-      const [variables, param] = definitionVariables(client, compiled, arg);
+      const [variables, param] = definitionVariables(client, compiled, arg, callDirectives(options));
       if (!skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
       return compiled.read(await run(compiled.artifact, variables, options as FetchOptions | undefined), param);
     },
@@ -1239,7 +1253,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
       // What the callback captures is evaluated with the variables, when the call runs, and
       // handed to its read: a later call changing those bindings does not reach this one.
       const [values, captured] = (variables as CompiledDefinition['variables'])(undefined);
-      return (read as CompiledDefinition['read'])(await run(artifact as OperationArtifact, sentWith(client, artifact as OperationArtifact, values), options), captured);
+      return (read as CompiledDefinition['read'])(await run(artifact as OperationArtifact, sentWith(client, artifact as OperationArtifact, values, callDirectives(options)), options), captured);
     },
 
     pages(value, ...rest) {
@@ -1250,8 +1264,10 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
       // a throw) requests nothing more, and nothing stays subscribed (see `firstResult`).
       const iterate = async function* (): AsyncGenerator<unknown, void, undefined> {
         let param: unknown;
+        // Every page in the values the loop started with: page two never in another country than page one.
+        const values = valuesSentBy(client, compiled.artifact, callDirectives(options));
         for (let index = 0; ; index++) {
-          const [variables, resolved] = pageVariables(client, compiled, param, arg);
+          const [variables, resolved] = pageWith(compiled, param, arg, values);
           // Page one is what a client's `startPages(definition, arg)` renders first: `<Hydrate>` sends it.
           if (index === 0 && !skippedBy(compiled.artifact, variables)) trackDefinition(client, createRequest(toDocument(compiled.artifact), variables).key);
           const page = compiled.read(await run(compiled.artifact, variables, options, index ? 'page' : 'call'), resolved, arg);
@@ -1360,17 +1376,36 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
         if (stopped || current !== watched) watched.stop();
       };
 
+      // `api.setDirectives()`: the argument watched now, asked again with the new values.
+      let watching = first;
+      const unheard = onDirectivesChange(client, () => {
+        if (!stopped) because({ reason: 'directives', cause: { name: artifact.name } }, () => start(watching));
+      });
       const stop = (() => {
         stopped = true;
+        unheard();
         current?.stop();
         current = undefined;
       }) as Watching;
       stop.update = (arg) => {
+        watching = arg;
         if (!stopped) start(arg);
       };
       // The first state is what `start` finds: loading, or the value of an argument that sends nothing.
       start(first);
       return stop;
+    },
+
+    setDirectives(values) {
+      // One api for every visitor: a change would reach all of them.
+      if (isSharedClient(client)) {
+        throw new Error(
+          'tactiql: api.setDirectives() of a shared api (connect({ shared: true })) would change what every visitor\'s requests ' +
+            'are sent with. Its values are fixed at connect; give one call others with its directives option: ' +
+            'startQuery({ directives: { inContext: { country } } }).',
+        );
+      }
+      changeDirectives(client, values);
     },
 
     accept(result, options) {

@@ -27,6 +27,8 @@ declare const process: { env: { NODE_ENV?: string } };
  * - `mount`: a component, hook or live query started it (`cause.name`: the operation), a
  *   component's `startSubscription()` too.
  * - `arguments`: its variables changed (`cause.variables`: which).
+ * - `directives`: `api.setDirectives()` changed the values of the config's operation directives it is sent
+ *   with (`cause.variables`: the directive variables that changed).
  * - `client`: the client of a `connect(signal)` changed (sign-in, another account): a live
  *   query or `api.watch` asks the new one (`cause.name`: the operation).
  * - `call`: the code called it: `api.fetch`, `api.query`, `api.preload`, a mutation, `api.subscription`.
@@ -45,10 +47,10 @@ declare const process: { env: { NODE_ENV?: string } };
  *   server rendered (`cause.name`: `patch`, `cache-and-network`, `empty`, `restored`).
  * - `cache`: the urql cache asked again; tactiql did not.
  */
-export type RequestReason = 'mount' | 'arguments' | 'client' | 'call' | 'refetch' | 'part' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
+export type RequestReason = 'mount' | 'arguments' | 'directives' | 'client' | 'call' | 'refetch' | 'part' | 'mutation' | 'subscription' | 'page' | 'consistency' | 'stale' | 'cache';
 
 /** Every `RequestReason`, in the order the table of docs/guide/testing.md lists them. */
-export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'client', 'call', 'refetch', 'part', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
+export const REQUEST_REASONS: readonly RequestReason[] = ['mount', 'arguments', 'directives', 'client', 'call', 'refetch', 'part', 'mutation', 'subscription', 'page', 'consistency', 'stale', 'cache'];
 
 /** What a reason is about: `name` at least (the operation, the mutation, the feed, or what asked). */
 export interface RequestCause {

@@ -7,6 +7,7 @@ import type { OperationArtifact } from './index.ts';
 import * as optimism from './optimistic.ts';
 import { unguarded } from './guard.ts';
 import { changedHere } from './hydration.ts';
+import { contextOfValues, directiveValuesOf } from './directives.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -97,5 +98,6 @@ export function accept(client: Client, value: unknown, options: AcceptOptions = 
   const artifact: OperationArtifact = { kind: 'mutation', name: 'accept', id: 'accept', entities };
   // What a server sent before this is older: a <Hydrate> rendered later does not put it back.
   changedHere(client);
-  optimism.event(client, artifact, { accepted: data }, options.refetch);
+  // In the values the client sends now: the results asked in others are not written.
+  optimism.event(client, artifact, { accepted: data }, options.refetch, undefined, contextOfValues(directiveValuesOf(client)));
 }

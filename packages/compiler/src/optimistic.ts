@@ -139,7 +139,7 @@ export type ReadOption = (typeof READ_OPTIONS)[number];
 export type ReadOptions = Partial<Record<ReadOption, Ast.Node>>;
 
 /** The options a mutation call takes (MutationOptions in the runtime). */
-export const MUTATION_OPTIONS = ['context', 'optimistic', 'patch', 'refetch', 'remove', 'insert'] as const;
+export const MUTATION_OPTIONS = ['context', 'directives', 'optimistic', 'patch', 'refetch', 'remove', 'insert'] as const;
 
 export const listed = (names: readonly string[], joint = 'or') =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${joint} ${names[names.length - 1]}`;
