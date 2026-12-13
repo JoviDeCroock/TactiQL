@@ -23,7 +23,7 @@ import { createClient, isClient, isSharedClient, refuseInSharedCache, streams, t
 import { followParts, pageError, place } from './parts.ts';
 import { notCompiled, toDocument, withTypenames, type MutationOptions, type OperationArtifact, type QueryErrorEntry, type SubscriptionOptions } from './index.ts';
 import { now } from './clock.ts';
-import { callDirectives, changeDirectives, contextOf, directiveValuesOf, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
+import { callDirectives, changeDirectives, contextOf, directiveValuesOf, noteAskedIn, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
 import { answerOnItsWay, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
@@ -810,6 +810,8 @@ export function carried<R extends OperationResult | null | undefined>(client: Cl
   const { key } = result.operation;
   // An answer with neither data nor errors is a failure (see `failureOf`).
   if (isAnswer(result)) result = failureOf(result as OperationResult) as R & OperationResult;
+  // The data carries the values of its call's own `directives` option (see `valuesOfData`).
+  noteAskedIn(client, result.operation, result.data);
   if (fromNetwork(result)) {
     if (!result.stale && !result.hasNext && !noted.has(result)) {
       noted.add(result);

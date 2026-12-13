@@ -37,7 +37,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { withDirectiveIsolation } from './isolation.ts';
-import { copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, setDirectiveValues, type DirectiveValues } from './directives.ts';
+import { copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, noteRun, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
@@ -443,13 +443,15 @@ function stillComing(hydration: Hydration, operation: Operation): Restored | und
 }
 
 /** First of a client's exchanges: what runs, including what a cache answers. */
-const tracking = (hydration: Hydration): Exchange => ({ forward }) => (operations$) =>
+const tracking = (hydration: Hydration): Exchange => ({ forward, client }) => (operations$) =>
   forward(
     pipe(
       operations$,
       onPush((operation) => {
         if (operation.kind === 'query') {
           hydration.operations.set(operation.key, operation);
+          // The call's own values of the config's directives, by key: what its result's data carries (see `noteAskedIn`).
+          noteRun(client, operation);
           hydration.running.add(operation.key);
           // The rest of a first part, kept while nothing read it (between a render and its commit,
           // see `restParts`): handed to this reader, which a cache answers with the first part.

@@ -34,7 +34,7 @@ export function Price({ country }: { country?: 'CA' | 'US' }) {
   return <p>{found?.price};</p>;
 }
 
-function KeyedPrice({ product }: { product: Product }) {
+export function KeyedPrice({ product }: { product: Product }) {
   return <p>{startQuery(product).price};</p>;
 }
 
@@ -58,6 +58,15 @@ function ProductReviews({ product }: { product: Product }) {
 export function NestedMarket() {
   const parent = startQuery({ directives: { inContext: { country: 'US' } } }).product({ id: 'p1' });
   return parent && <ProductReviews product={parent} />;
+}
+
+export function ClientMarket({ reviews, shown }: { reviews?: boolean; shown?: (product: Product) => void }) {
+  const parent = startQuery({ keepPrevious: true }).product({ id: 'p1' });
+  if (parent) shown?.(parent);
+  return parent && <>
+    <p>{parent.price};</p>
+    {reviews && <ProductReviews product={parent} />}
+  </>;
 }
 
 export function Feed() {
@@ -93,7 +102,7 @@ export function DeferredMarket() {
 `,
 };
 
-type App = Exports & Record<'Price' | 'Market' | 'NestedMarket' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
+type App = Exports & Record<'Price' | 'Market' | 'NestedMarket' | 'ClientMarket' | 'KeyedPrice' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
 const apps = new Map<Framework, App>();
 
 beforeAll(async () => {
@@ -199,10 +208,9 @@ it('under a normalized cache, api.setDirectives() asks in the new values and bac
   }
 }, compileLimit(1));
 
-// QA14 bug 2: open (its fix comes in its own commit).
-it.skip('a keyed read remains in the country of the parent product', async () => {
+it.each([false, true])('a keyed read remains in the country of the parent product (normalized: %s)', async (normalized) => {
   const fixture = server();
-  const api = apiOf('react', fixture);
+  const api = apiOf('react', fixture, normalized);
   const view = await screen('react', api.client);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
@@ -219,10 +227,9 @@ it.skip('a keyed read remains in the country of the parent product', async () =>
   }
 }, compileLimit(1));
 
-// QA14 bug 5: open (its fix comes in its own commit).
-it.skip('a nested feed appends pages from its parent’s country', async () => {
+it.each([false, true])('a nested feed appends pages from its parent’s country (normalized: %s)', async (normalized) => {
   const fixture = server();
-  const api = apiOf('react', fixture);
+  const api = apiOf('react', fixture, normalized);
   const view = await screen('react', api.client);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
@@ -237,6 +244,82 @@ it.skip('a nested feed appends pages from its parent’s country', async () => {
     }).toEqual({ rendered: 'review 1 in US;review 2 in US;next review', countries: ['US', 'US'], warnings: [] });
   } finally {
     warn.mockRestore();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+/**
+ * A server whose answers to the requests `held` picks wait for the test, and the signal each
+ * request was sent with: whether a request the page no longer needs was let go.
+ */
+function holding(held: (operation: string, country: string | undefined) => boolean) {
+  const gates: { operation: string; country: string | undefined; release(): void }[] = [];
+  const base = server({
+    hold: (number) => {
+      const { operation, country } = base.sent[number]!;
+      if (!held(operation, country)) return undefined;
+      const each = gate();
+      gates.push({ operation, country, release: each.release });
+      return each.promise;
+    },
+  });
+  const signals: (AbortSignal | undefined)[] = [];
+  const fetch: typeof globalThis.fetch = (url, init) => {
+    signals.push(init?.signal ?? undefined);
+    return base.fetch(url, init);
+  };
+  const release = (operation: string, country: string) => gates.find((each) => each.operation === operation && each.country === country)!.release();
+  const aborted = (operation: string, country: string) => base.sent.flatMap((each, at) => (each.operation === operation && each.country === country ? [!!signals[at]?.aborted] : []));
+  return { ...base, fetch, release, aborted, releaseAll: () => gates.forEach((each) => each.release()) };
+}
+
+const MARKET = 'Prices_ClientMarketQuery';
+
+it('a keyed read mounted while api.setDirectives() is on its way follows the client’s new values, as its parent does', async () => {
+  const KEYED = 'Prices_KeyedPriceQuery';
+  const fixture = holding((operation, country) => operation === MARKET && country === 'US');
+  const api = apiOf('react', fixture);
+  const { ClientMarket, KeyedPrice } = apps.get('react')!;
+  const view = await screen('react', api.client);
+  let parent: unknown;
+  const shown = (product: unknown) => void (parent = product);
+  try {
+    view.show(view.h(ClientMarket, { shown }));
+    await until(() => expect(view.text()).toBe('CA 10;'));
+    api.setDirectives(US);
+    await until(() => expect(fixture.sent.map(({ operation, country }) => `${operation} ${country}`)).toEqual([`${MARKET} CA`, `${MARKET} US`]));
+    // The parent shows its Canadian product until its US answer, which is on its way: a keyed
+    // read of it mounted now asks in the US at once, sending nothing in Canada.
+    const Keyed = () => view.h(KeyedPrice, { product: parent });
+    view.show(view.h(ClientMarket, { shown }), view.h(Keyed));
+    await until(() => expect(view.text()).toBe('CA 10;US 10;'));
+    fixture.release(MARKET, 'US');
+    await until(() => expect(view.text()).toBe('US 10;US 10;'));
+    expect(fixture.sent.map(({ operation, country }) => `${operation} ${country}`)).toEqual([`${MARKET} CA`, `${MARKET} US`, `${KEYED} US`]);
+  } finally {
+    fixture.releaseAll();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it('a nested feed’s loadMore() while api.setDirectives() is on its way asks in the client’s new values, as its parent does', async () => {
+  const PAGES = 'Prices_ProductReviews_feedPagesQuery';
+  const fixture = holding((operation, country) => operation === MARKET && country === 'US');
+  const api = apiOf('react', fixture);
+  const { ClientMarket } = apps.get('react')!;
+  const view = await screen('react', api.client);
+  try {
+    view.show(view.h(ClientMarket, { reviews: true }));
+    await until(() => expect(view.text()).toBe('CA 10;review 1 in CA;next review'));
+    api.setDirectives(US);
+    await until(() => expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US']));
+    view.click('next review');
+    await until(() => expect(view.text()).toContain('review 2'));
+    fixture.release(MARKET, 'US');
+    await until(() => expect(view.text()).toBe('US 10;review 1 in US;review 2 in US;next review'));
+    expect(fixture.sent.map(({ operation, country }) => `${operation} ${country}`)).toEqual([`${MARKET} CA`, `${MARKET} US`, `${PAGES} US`]);
+  } finally {
+    fixture.releaseAll();
     view.unmount();
   }
 }, compileLimit(1));
