@@ -38,6 +38,7 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1007/consume-as-source': 'a package.json change, in a monorepo: test/monorepo.test.ts reports a component of a built package and compiles it consumed as source',
   'TACTIQL2004/include-module': 'a tsconfig.json change: a project whose include leaves out a module the compiler meets',
   'TACTIQL2004/report-bug': 'a compiler bug: no program is known to trigger it',
+  'TACTIQL2009/report-checker-failure': 'a failure of the checker, not a program: test/checkerFailure.test.ts makes a request fail as a panic does',
   'TACTIQL1012/read-in-reader': 'a live query: needs the live fixture (live.test.ts "reports live queries out of a module-level const, ...")',
   'TACTIQL1033/report-it': 'a compiler bug, not a program: rewrites are made inside out (2769a0f), so no program overlaps two; compiler.test.ts "reports rewrites that would overlap instead of throwing" injects one',
   'TACTIQL1094/run-existing': 'reported by check(), which links every module: compiler.test.ts "takes two definitions of node(id) whose readers read different things, or of different types, as two queries (TACTIQL1094)"',

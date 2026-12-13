@@ -175,6 +175,7 @@ export const codes = {
   untypeableSchema: 'TACTIQL2006',
   incompleteImplementation: 'TACTIQL2007',
   unparsable: 'TACTIQL2008',
+  checkerFailed: 'TACTIQL2009',
   executorKey: 'TACTIQL1030',
   reducerNotTraceable: 'TACTIQL1031',
   executorSpread: 'TACTIQL1032',
@@ -4378,6 +4379,25 @@ const entries = {
         after: 'return <p>{todo.text}</p>;',
         setup: onTodo('{{recipe}}'),
         reads: ['Todo.text'],
+      },
+    ],
+  },
+  TACTIQL2009: {
+    title: 'The TypeScript checker failed on a module',
+    rule: 'Report it with the message and the code at that place',
+    explanation:
+      'The compiler asks the TypeScript checker about each module it analyses. When the checker fails on a request (a ' +
+      'panic of the checker), what the analysis learned of the module so far is incomplete, so nothing of the module is ' +
+      'compiled: an error at the place the analysis last asked about, once per module. The other modules compile, and the ' +
+      'next change analyses the module again from the start. (When the checker process itself ends, the command stops ' +
+      'with an error that says so: run it again.)',
+    recipes: [
+      {
+        id: 'report-checker-failure',
+        when: 'The checker failed on a request (its message starts with "panic:")',
+        title: 'Report it with the message and the code at that place',
+        before: 'tactiql check',
+        after: 'TACTIQL_DEBUG=1 tactiql check   # report a bug with the message, the checker\'s stack and the code there',
       },
     ],
   },

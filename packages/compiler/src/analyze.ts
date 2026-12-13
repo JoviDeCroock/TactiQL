@@ -1625,6 +1625,8 @@ export class ModuleAnalysis {
   private readonly facts: TypeFacts;
 
   private ran = false;
+  /** The node the analysis last asked the checker about, or found its answer for: where a failure of the checker is said (see `checker-failure.ts`). */
+  private lastAsked: Ast.Node | undefined;
   private types = new Map<string, Sync.Type>();
   private signatures = new Map<string, Sync.Signature>();
   /** Whether the symbols of all callees were fetched (see `callersOf`). */
@@ -1897,6 +1899,7 @@ export class ModuleAnalysis {
   // ---------------------------------------------------------------------------
 
   private typeAt(node: Ast.Node): Sync.Type {
+    this.lastAsked = node;
     const key = keyOf(node);
     let type = this.types.get(key);
     if (!type) {
@@ -1915,6 +1918,7 @@ export class ModuleAnalysis {
 
   /** The signature a call or JSX element resolves to. */
   private signatureOf(node: CallLike): Sync.Signature {
+    this.lastAsked = node;
     const key = keyOf(node);
     let signature = this.signatures.get(key);
     if (!signature) {
@@ -30773,6 +30777,22 @@ export class ModuleAnalysis {
       if (operation.operation === 'mutation' && meta?.executor) this.promiseTyped(meta.call);
     }
     return this.collected;
+  }
+
+  /** Where the analysis was when the checker failed: the node it last asked about, or the start of the module. */
+  failurePlace(): { start: number; end: number } {
+    const node = this.lastAsked;
+    return node ? { start: node.getStart(this.sourceFile), end: node.end } : { start: 0, end: 0 };
+  }
+
+  /**
+   * This analysis, not run, as the module whose analysis the checker failed (see `checker-failure.ts`): it compiles to
+   * nothing, and its one diagnostic says why.
+   */
+  markFailed(at: { start: number; end: number }, message: string): this {
+    this.ran = true;
+    this.diagnostics.push(this.diagnostic('error', codes.checkerFailed, at.start, at.end, message, { recipe: 'report-checker-failure' }));
+    return this;
   }
 
   run(): this {
