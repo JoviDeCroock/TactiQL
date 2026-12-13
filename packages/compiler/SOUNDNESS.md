@@ -15,13 +15,15 @@ callee is a value (a callee that does not name its function), and which fixture 
 [`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) holds the table to the code (see
 [The test](#the-test)).
 
-A **site** is a line of `src/analyze.ts` that does one of these:
+A **site** is a line of a file of `src/` that does one of these:
 
 - calls `this.signatureOf(`, `this.calleeFunction(` or `checker.getResolvedSignature`;
 - reads `signature.declaration`.
 
 `signatureOf`, `prefetchSignatures` and `calleeFunction` are the primitives the sites go through,
-so they are not rows. No other file of `src/` has a site.
+so they are not rows. The table has a heading for each file with a site; a site in a method
+(or, outside `analyze.ts`, a function) is a row under its file's heading. Every site is in
+`analyze.ts` today.
 
 ## What a place takes
 
@@ -40,6 +42,8 @@ The **Takes** column says which of three things a place uses:
   - When neither is consulted, the row says what covers it, or that it is open.
 
 ## The table
+
+### `analyze.ts`
 
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
@@ -436,25 +440,24 @@ definition's parameter (destructured once in `variables`), a page's variables (c
 [`test/soundnessSites.test.ts`](test/soundnessSites.test.ts) checks three things:
 
 1. **The sites match the table.** It scans `src/*.ts` for the patterns above and counts sites per
-   method. That count must equal the table's `Sites`, row for row. A new site in a method without
-   a row fails, and so does a site added to or removed from a row's method. A site outside
-   `analyze.ts` fails until the test learns that file.
+   method (or function) in each file. That count must equal the table's `Sites`, row for row,
+   under the file's heading. A new site in any file in a method without a row fails, and so does a
+   site added to or removed from a row's method.
 2. **Each fixture is in a test.** The file named under `Pinned by` must exist, and its name must
    appear in a test file other than this one.
 3. **Each fixture reaches its site.** It copies `src/` to `test/.scratch`, puts a call before each
-   site, and compiles each row's fixture with that copy (typescript backend only). It also runs
-   `tactiql why` where the row says so. Each row's method must have run while its fixture was
-   analyzed.
+   site in every file that has one, and compiles each row's fixture with that copy (typescript
+   backend only). It also runs `tactiql why` where the row says so. Each row's method must have
+   run while its fixture was analyzed: the module a `ModuleAnalysis` method analyzes, or, for a
+   site with no `this.file`, the fixture being compiled.
 
 **What it costs to keep:**
 
-- **A new site** in `analyze.ts`: a row (method, count, what it takes, what a value does) and a
-  fixture that reaches it. Without a fixture, the row cannot pass check 3.
+- **A new site**: a row under its file's heading (method, count, what it takes, what a value
+  does) and a fixture that reaches it. A file's first site also needs the heading. Without a fixture, the row cannot pass check 3.
 - **A site moved to another method**: the two counts change, and so does the row's fixture if it
   no longer reaches the site.
 - **A renamed method**: its row's name.
-- **A site added to a file other than `analyze.ts`**: the scan has no `this.file` to report there,
-  so that file needs its own hook first.
 - **Run time**: one copy of `src/` and the compilation of the pinned fixtures, in four projects
   (app, soundness, live, optimistic), on one backend. About fifteen seconds alone on a quiet
   machine.
