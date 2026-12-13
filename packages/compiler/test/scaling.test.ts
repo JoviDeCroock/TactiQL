@@ -12,6 +12,9 @@ import { runtimeStub } from './projectRuntime.ts';
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
 
+/** Round trips per module of plain code reading schema data through the project's own non-generic helpers. */
+const PLAIN_REQUESTS: Record<BackendName, number> = { typescript: 49, tsrs: 49 };
+
 /** A project with the fixture's schema and the given modules under `src/`. */
 function project(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'tactiql-scaling-'));
@@ -322,6 +325,32 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
     expect(wide, `${small} round trips with 12 members, ${wide} with 48`).toBeLessThanOrEqual(small + 5);
     expect(wide).toBeLessThan(150);
   }, compileLimit(2));
+
+  it('asks the checker no more about a module with no generic helper than before generic helpers were followed', async () => {
+    // A generic helper's summary is made per declaration, where a call reaches one: a module that calls none (here,
+    // schema data read through the project's own plain helpers, a Map and list methods) pays nothing for it.
+    const files: Record<string, string> = {};
+    for (let n = 0; n < 20; n++) {
+      files[`plain${n}.ts`] = `import { startQuery, type Todo } from './graphql';
+function texts(todos: readonly Todo[]): string[] { return todos.map((todo) => todo.text); }
+function label(todo: Todo): string { return \`\${todo.text} \${todo.done ? 'done' : 'open'}\`; }
+export function List${n}() {
+  const todos = startQuery().todos({ limit: ${n + 1} });
+  const byId = new Map(todos.map((todo) => [todo.id, todo]));
+  return [...texts(todos), ...todos.map(label), String(byId.size)];
+}
+`;
+    }
+    const { root, compiler } = await compilerFor(files);
+    try {
+      const counter = countRequests(compiler);
+      for (let n = 0; n < 20; n++) compiler.transform(join(root, 'src', `plain${n}.ts`));
+      // Measured on stack/candidate44, before generic helpers were followed.
+      expect(counter.requests / 20).toBeLessThanOrEqual(PLAIN_REQUESTS[backend]);
+    } finally {
+      compiler.close();
+    }
+  });
 
   it('asks the checker about a module in a few round trips, not one per call', async () => {
     // Every request is a synchronous round trip to the checker process: on plain code,

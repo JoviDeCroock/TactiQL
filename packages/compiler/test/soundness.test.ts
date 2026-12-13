@@ -2251,6 +2251,50 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(documents('anyInsideState.ts').anyInsideState_StateOfQuery).toMatch(/\btext\b/);
   });
 
+  /** The fields a document selects of the list or object at its root field, without __typename and id. */
+  const rootFields = (document: string, field: 'todos' | 'todo') =>
+    (new RegExp(`\\b${field}\\([^)]*\\) \\{([^}]*)\\}`).exec(document.replace(/\s+/g, ' '))?.[1] ?? '').trim().split(' ')
+      .filter((name) => name && name !== '__typename' && name !== 'id');
+
+  it.each<[string, string[], unknown]>([
+    ['Pluck', ['done'], [false, true]],
+    ['MapLoop', ['done'], [false, true]],
+    ['RecordLoop', ['done'], { false: 1, true: 1 }],
+    ['DiscardedPluck', ['done'], 2],
+    ['SiteDone', ['done'], [false, true]],
+    ['SiteText', ['text'], ['todo 1', 'todo 2']],
+    ['UnusedKey', ['done'], [false, true]],
+  ])("follows what the app's own generic helper reads of each element, for the key its call gives: %s", async (name, fields, value) => {
+    expect(rootFields(documents('genericHelpers.ts')[`genericHelpers_${name}Query`]!, 'todos')).toEqual(fields);
+    expect((await run('genericHelpers.ts', name)).value).toEqual(value);
+  });
+
+  it.each<[string, string[], unknown]>([
+    ['GroupByCallback', ['done', 'text'], ['todo 1', 'todo 2']],
+    ['KeyBy', ['text'], ['todo 1', 'todo 2']],
+    ['CallbackKey', ['text'], 'todo 1'],
+  ])("selects what is read of the result of the app's own generic helper on the elements it holds: %s", async (name, fields, value) => {
+    expect(rootFields(documents('genericResults.ts')[`genericResults_${name}Query`]!, 'todos')).toEqual(fields);
+    expect((await run('genericResults.ts', name)).value).toEqual(value);
+  });
+
+  it("selects what is read of a generic helper's result on every source it can come from: the argument and the callback that supplies another", async () => {
+    const all = documents('genericResults.ts');
+    expect(rootFields(all.genericResults_ChooseQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericResults_ChooseQuery2!, 'todo')).toEqual(['text']);
+    expect((await run('genericResults.ts', 'Choose')).value).toBe('todo 1');
+  });
+
+  it("reports where a generic helper lets a row or a key go where the call cannot follow it: a store, an untracked array, a widened key, an opaque source", () => {
+    const diagnostics = failures(compile('genericHelpersErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual([
+      // swap's store in module state, named; remember's caller array, named; widened's key; restore's cache.
+      '11 TACTIQL1007', '29 TACTIQL1007', '42 TACTIQL1013', '51 TACTIQL1001',
+    ]);
+    expect(diagnostics[0]!.message).toContain('"previous"');
+    expect(diagnostics[1]!.message).toContain('"seen"');
+  });
+
   it.each([
     ['GroupAnnotated', ['todo 2']],['GroupAnnotatedUntyped', ['todo 2']], ['MapGroupAnnotated', ['todo 2']], ['FromAnnotated', ['false', 'true']],
   ])('follows a callback annotated with the schema type into a library call generic in it: %s', async (name, value) => {
