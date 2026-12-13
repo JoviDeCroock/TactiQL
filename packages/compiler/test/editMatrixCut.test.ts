@@ -67,6 +67,7 @@ const SOUNDNESS: readonly Row[] = [
   { member: 'returnedUse', module: 'src/soundness/overrides.ts', kinds: IMPORTERS },
   { member: 'writesByType', module: 'src/soundness/overrides.ts', kinds: NAMES },
   { member: 'returnedValues', module: 'src/soundness/returnedFns.ts', kinds: BODY },
+  { member: 'genericEffectsFor', module: 'src/soundness/genericImported.ts', kinds: BODY },
   { member: 'exportsNamed', module: 'src/soundness/lazyAdvice.tsx', kinds: ['a function renamed', ...IMPORTERS] },
   // A module whose operation depends on no search of the project: only the files of its name rename it.
   { member: 'moduleName', module: 'src/soundness/againUnion.ts', kinds: NAMESAKE },

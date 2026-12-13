@@ -707,6 +707,24 @@ const entries = {
         reads: ['User.name'],
       },
       {
+        id: 'keep-in-caller',
+        when: 'A generic function of the project stores the data it is given outside itself (module state, a container the caller passes), where nothing the compiler follows reads it',
+        title: "Return the data, and keep it where the call's result goes",
+        before: 'export let last: unknown;\nfunction remember<T>(row: T): T {\n  last = row;\n  return row;\n}',
+        after: 'function remember<T>(row: T): T {\n  return row;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{remember(todo).text}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'callback-of-type-parameter',
+        when: 'A generic function of the project calls a function the caller passes with the data, and that function\'s parameter is not typed with the type parameter',
+        title: 'Type the callback\'s parameter with the type parameter, so the function each call passes is followed',
+        before: 'function each<T extends object>(rows: readonly T[], visit: (row: object) => void) {\n  for (const row of rows) visit(row);\n}',
+        after: 'function each<T extends object>(rows: readonly T[], visit: (row: T) => void) {\n  for (const row of rows) visit(row);\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todos = startQuery().todos({ limit: 3 });\n  each(todos, (row) => console.log((row as Todo).text));\n  return <p>{todos.length}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'call-where-passed',
         // (A `const` ref is followed to what it is made with and every value assigned to `.current`.)
         when: 'A callback prop is kept in a ref the compiler does not follow (one held in a let, say) and called later',
@@ -1067,6 +1085,15 @@ const entries = {
         setup: "const columns: { key: string }[] = [{ key: 'text' }];\n" +
           "export function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{columns.map((column) => {{recipe}})}</p>;\n}",
         reads: ['Todo.text', 'Todo.done'],
+      },
+      {
+        id: 'index-with-parameter',
+        when: 'A generic function of the project reads each item by a key it makes from its key parameter (a copy kept in a list, a key it computes)',
+        title: 'Read each item with the key parameter itself',
+        before: 'function column<T, K extends keyof T>(rows: readonly T[], key: K) {\n  const keys = [key];\n  return rows.map((row) => row[keys[0]!]);\n}',
+        after: 'function column<T, K extends keyof T>(rows: readonly T[], key: K) {\n  return rows.map((row) => row[key]);\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  return <p>{column(startQuery().todos({ limit: 3 }), 'text').join(', ')}</p>;\n}",
+        reads: ['Todo.text'],
       },
       {
         id: 'key-beside-the-data',

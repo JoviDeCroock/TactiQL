@@ -2251,6 +2251,89 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(documents('anyInsideState.ts').anyInsideState_StateOfQuery).toMatch(/\btext\b/);
   });
 
+  /** The fields a document selects of the list or object at its root field, without __typename and id. */
+  const rootFields = (document: string, field: 'todos' | 'todo') =>
+    (new RegExp(`\\b${field}\\([^)]*\\) \\{([^}]*)\\}`).exec(document.replace(/\s+/g, ' '))?.[1] ?? '').trim().split(' ')
+      .filter((name) => name && name !== '__typename' && name !== 'id');
+
+  it.each<[string, string[], unknown]>([
+    ['Pluck', ['done'], [false, true]],
+    ['MapLoop', ['done'], [false, true]],
+    ['RecordLoop', ['done'], { false: 1, true: 1 }],
+    ['DiscardedPluck', ['done'], 2],
+    ['SiteDone', ['done'], [false, true]],
+    ['SiteText', ['text'], ['todo 1', 'todo 2']],
+    ['UnusedKey', ['done'], [false, true]],
+    ['Scalar', ['done'], false],
+    ['ArrowPluck', ['done'], [false, true]],
+    ['MethodPluck', ['done'], [false, true]],
+    ['DefaultKey', ['done'], [false, true]],
+    ['SortedCopy', ['done'], 2],
+    ['Picks', ['done'], [false, false, true, false, 1]],
+    ['FilteredCopy', ['done'], [false, true, false, true]],
+    ['EntriesLoop', ['done'], ['0:false', '1:true']],
+    ['NestedPluck', ['done'], [false, true]],
+    ['NamedComparator', ['done'], 2],
+  ])("follows what the app's own generic helper reads of each element, for the key its call gives: %s", async (name, fields, value) => {
+    expect(rootFields(documents('genericHelpers.ts')[`genericHelpers_${name}Query`]!, 'todos')).toEqual(fields);
+    expect((await run('genericHelpers.ts', name)).value).toEqual(value);
+  });
+
+  it.each<[string, string[], unknown]>([
+    ['ImportedPluck', ['done'], [false, true]],
+    ['ImportedTwice', ['text'], ['todo 1', 'todo 2']],
+  ])("follows a generic helper of another module (genericHelpersShared.ts) for the key its call gives: %s", async (name, fields, value) => {
+    expect(rootFields(documents('genericImported.ts')[`genericImported_${name}Query`]!, 'todos')).toEqual(fields);
+    expect((await run('genericImported.ts', name)).value).toEqual(value);
+  });
+
+  it.each<[string, string[], unknown]>([
+    ['GroupByCallback', ['done', 'text'], ['todo 1', 'todo 2']],
+    ['KeyBy', ['text'], ['todo 1', 'todo 2']],
+    ['CallbackKey', ['text'], 'todo 1'],
+    ['ReduceGroup', ['text'], ['todo 1', 'todo 2']],
+    ['CountBy', ['done'], 1],
+    ['MaxBy', ['done', 'text'], 'todo 2'],
+    ['FirstOf', ['text'], 'todo 1'],
+    ['ZipBy', ['text'], ['todo 1', 'todo 2']],
+    ['Without', ['text'], 'todo 1'],
+    ['Chunks', ['text'], ['todo 1', 'todo 2']],
+    ['Forked', ['done', 'text'], [['todo 2'], 1]],
+  ])("selects what is read of the result of the app's own generic helper on the elements it holds: %s", async (name, fields, value) => {
+    expect(rootFields(documents('genericResults.ts')[`genericResults_${name}Query`]!, 'todos')).toEqual(fields);
+    expect((await run('genericResults.ts', name)).value).toEqual(value);
+  });
+
+  it("selects what is read of a generic helper's result on every source it can come from: the argument and the callback that supplies another", async () => {
+    const all = documents('genericResults.ts');
+    expect(rootFields(all.genericResults_ChooseQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericResults_ChooseQuery2!, 'todo')).toEqual(['text']);
+    expect((await run('genericResults.ts', 'Choose')).value).toBe('todo 1');
+    // (The supplier declared in the module, not written in place: its own query selects what is read of the result.)
+    expect(rootFields(all.genericResults_ChooseNamedQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericResults_secondTodoQuery!, 'todo')).toEqual(['text']);
+    expect((await run('genericResults.ts', 'ChooseNamed')).value).toBe('todo 1');
+  });
+
+  it("reports where a generic helper lets a row or a key go where the call cannot follow it: a store, an untracked array, a widened key, an opaque source", () => {
+    const diagnostics = failures(compile('genericHelpersErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort((a, b) => parseInt(a) - parseInt(b))).toEqual([
+      // swap's store in module state, at the store; remember's caller array, at the call; widened's key; restore's cache,
+      // at the call whose result may be it; a container filled with what the helper is given and with a row it stored; a
+      // function the caller passes, not typed with T; an array the caller passes, filled by a helper the helper calls; a
+      // key copied into a list and read back.
+      '11 TACTIQL1007', '29 TACTIQL1007', '42 TACTIQL1013', '52 TACTIQL1001', '68 TACTIQL1001',
+      '76 TACTIQL1007', '88 TACTIQL1007', '96 TACTIQL1013',
+    ]);
+    const at = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!;
+    expect(at(11).message).toContain('"previous"');
+    expect(at(29).message).toContain('"seen"');
+    expect(at(52).message).toContain("cache.get('last')");
+    expect(at(76).message).toContain('"visit"');
+    expect(at(88).message).toContain('"seen"');
+    expect([at(11), at(29), at(76), at(96)].map((diagnostic) => diagnostic.recipe)).toEqual(['keep-in-caller', 'keep-in-caller', 'callback-of-type-parameter', 'index-with-parameter']);
+  });
+
   it.each([
     ['GroupAnnotated', ['todo 2']],['GroupAnnotatedUntyped', ['todo 2']], ['MapGroupAnnotated', ['todo 2']], ['FromAnnotated', ['false', 'true']],
   ])('follows a callback annotated with the schema type into a library call generic in it: %s', async (name, value) => {

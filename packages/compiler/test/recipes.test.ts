@@ -200,6 +200,9 @@ const alsoReported: Record<string, string[]> = {
   'TACTIQL1007/pass-explicitly': ['TACTIQL1001'],
   // A higher-order component: what is passed to the wrapper (TACTIQL1018) and what is rendered (TACTIQL1007).
   'TACTIQL1007/render-wrapped': ['TACTIQL1018'],
+  // A callback typed (row: object) => void, given the data by a generic function (TACTIQL1007): the function passed for it
+  // casts its parameter to read a field, and that parameter comes from nowhere the compiler follows (TACTIQL1001).
+  'TACTIQL1007/callback-of-type-parameter': ['TACTIQL1001'],
   // A parameter that cannot become a fragment (TACTIQL1008): the reads of it are then from nowhere (TACTIQL1001).
   'TACTIQL1008/split-parameter': ['TACTIQL1001'],
   // A definition the compiler cannot build (TACTIQL1090) is then run as something it cannot tell (TACTIQL1095).
