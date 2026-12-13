@@ -29438,6 +29438,8 @@ export class ModuleAnalysis {
     if (!targets.length || !typenames.length) return false;
     const callee = this.text(call.expression);
     const paths: string[][] = [];
+    // Reads whose every step is a name written in the body (`x.author`): the analysis before this one follows them.
+    const named = new Set<string[]>();
     for (const read of effects.reads) {
       let each: string[][] = [[]];
       for (const step of read.path) {
@@ -29452,28 +29454,40 @@ export class ModuleAnalysis {
         if (each.length > 64) return false;
       }
       paths.push(...each);
+      if (read.path.every((step) => 'names' in step)) for (const path of each) named.add(path);
     }
-    // Each read ends at a field that takes no arguments and holds no object: what the body does with an object it reads
-    // is not followed further, so that is said (as for `selectIndexedParameter`).
+    // Each read by a key the call gives ends at a field that takes no arguments and holds no object: what the body does
+    // with an object it reads by key is not followed further, so that is said (as for `selectIndexedParameter`). A read by
+    // names written in the body that ends at an object (`const author = x.author; author?.name`) is left with the rest
+    // of the data's uses to the analysis that follows them, as before generic helpers were followed.
+    let leave = false;
+    const selected: string[][] = [];
     for (const path of paths) {
       let types: readonly string[] = typenames;
+      let ok = true;
       for (const [at, name] of path.entries()) {
         if (name === '__typename') break;
         const fields = types.map((type) => this.schema.field(type, name));
         const last = at === path.length - 1;
         if (fields.some((field) => !field || field.args.length > 0) || (last && fields.some((field) => this.schema.compositeFieldType(field!)))) {
+          if (named.has(path)) {
+            leave = true;
+            ok = false;
+            break;
+          }
           this.report('error', codes.slotNotTraceable, input.expression,
             `"${callee}" reads "${path.slice(0, at + 1).join('.')}" by key. Pass a scalar field that takes no arguments, or read the field and the data it needs before passing it.`,
             { recipe: 'type-with-fields' });
           return true;
         }
-        const named = this.schema.compositeFieldType(fields[0]!);
-        if (!named) break;
-        types = this.schema.possibleTypes(named);
+        const composite = this.schema.compositeFieldType(fields[0]!);
+        if (!composite) break;
+        types = this.schema.possibleTypes(composite);
       }
+      if (ok) selected.push(path);
     }
     // (Recorded as reads at the call: the argument is often a read of its own, `startQuery().todos(...)`, whose field is another.)
-    for (const path of paths) this.selectPath(targets, typenames, path, input.expression, callee, call);
+    for (const path of selected) this.selectPath(targets, typenames, path, input.expression, callee, call);
     // Where the body lets the data go out of the call's sight, or reads it by a key it makes: said here, once each.
     const escapes = effects.unresolved.filter((each) => each.kind === 'escape');
     for (const escape of escapes) this.reportEscape(escape, input, call, fn);
@@ -29486,7 +29500,7 @@ export class ModuleAnalysis {
         { recipe: 'index-with-parameter' });
     }
     if (escapes.length || key) return true;
-    return !effects.unresolved.length && !effects.transfers.length;
+    return !leave && !effects.unresolved.length && !effects.transfers.length;
   }
 
   /**

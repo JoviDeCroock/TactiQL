@@ -2304,6 +2304,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('genericResults.ts', name)).value).toEqual(value);
   });
 
+  it.each([
+    ['ViaLocal', /author \{[^{}]*name/], ['Destructured', /author \{[^{}]*name/], ['TwoLevels', /todos \{[^{}]*text/], ['HandedOn', /author \{[^{}]*name/],
+    ['ListLocal', /todos \{[^{}]*text[^]*\btags\b/], ['CallbackLocal', /author \{[^{}]*name/], ['CallbackDestructured', /author \{[^{}]*name/],
+    ['CallbackTwoLevels', /todos \{[^{}]*text/], ['CallbackHandedOn', /author \{[^{}]*name/], ['CallbackListLocal', /todos \{[^{}]*text[^]*\btags\b/],
+  ])("selects an object field a generic helper reads by its name through a local, as the analysis before generic helpers did, with no diagnostic: %s", (name, read) => {
+    expect(failures(compile('genericLocals.ts').diagnostics)).toEqual([]);
+    expect(documents('genericLocals.ts')[`genericLocals_${name}Query`]).toMatch(read);
+  });
+
   it("selects what is read of a generic helper's result on every source it can come from: the argument and the callback that supplies another", async () => {
     const all = documents('genericResults.ts');
     expect(rootFields(all.genericResults_ChooseQuery!, 'todos')).toEqual(['text']);
