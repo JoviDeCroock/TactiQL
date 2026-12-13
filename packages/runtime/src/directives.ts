@@ -37,6 +37,34 @@ export function homeContextOf(client: Client): string {
   return homes.get(client) ?? '';
 }
 
+/** The clients TactiQL made (`connect(options)`, `mockClient()`): those whose results in other values it keeps apart (see isolation.ts). */
+const madeHere = new WeakSet<Client>();
+
+/** Notes a client TactiQL made itself (see `madeHere`). */
+export function madeByTactiql(client: Client): void {
+  madeHere.add(client);
+}
+
+/** The fix said by `appClientRefuses`. */
+const LET_CONNECT_MAKE_IT =
+  'Let connect make the client from options instead, with the app\'s own exchanges: ' +
+  'connect({ url, exchanges: [/* the app\'s */], directives: { /* the values */ } }).';
+
+/**
+ * Throws for other values than the client's on a client the app made itself: TactiQL keeps the
+ * results of other values apart only in a client it makes. urql's client does not say which
+ * exchanges it has; a normalized cache (Graphcache) among them keeps one record per object and
+ * would answer one set of values' readers with the other's data.
+ */
+function appClientRefuses(client: Client, call: string, values: DirectiveValues): void {
+  if (madeHere.has(client) || sameDirectives(client, values)) return;
+  throw new Error(
+    `tactiql: ${call} gives other values of the config's operation directives than its client's, and the client is one the app made ` +
+      '(connect(client) of a urql Client): TactiQL keeps results in other values apart only in a client it makes, and a normalized ' +
+      `cache (Graphcache) in this one would answer the readers of one set of values with the other's data. ${LET_CONNECT_MAKE_IT}`,
+  );
+}
+
 /** By client, what `api.setDirectives()` tells: the call sites, feeds, live queries and watches it asks again. */
 const listeners = new WeakMap<Client, Set<() => void>>();
 
@@ -72,6 +100,7 @@ export function onDirectivesChange(client: Client, listener: () => void, seen?: 
 export function changeDirectives(client: Client, values: DirectiveValues): void {
   const next = frozen(values, 'api.setDirectives()', 'api.setDirectives({ inContext: { country: \'CA\' } })');
   if (sameDirectives(client, next)) return;
+  appClientRefuses(client, 'api.setDirectives()', next);
   valuesOf.set(client, next);
   changes.set(client, directivesSeen(client) + 1);
   for (const listener of [...(listeners.get(client) ?? [])]) listener();
@@ -179,7 +208,7 @@ const namedBy = new WeakMap<Client, Set<string>>();
 /** `withDirectives` with the values of the client. */
 export function sentWith(
   client: Client,
-  operation: { readonly directives?: DirectiveVariables | undefined },
+  operation: { readonly name?: string; readonly directives?: DirectiveVariables | undefined },
   variables: Record<string, unknown>,
   override?: DirectiveValues,
 ): Record<string, unknown> {
@@ -191,13 +220,15 @@ export function sentWith(
  * The values an operation is sent with (`valuesFor`), as they are now: what a feed takes once per
  * render for all its pages (see pages.ts). Notes the directives the operation is written with.
  */
-export function valuesSentBy(client: Client, operation: { readonly directives?: DirectiveVariables | undefined }, override?: DirectiveValues): DirectiveValues | undefined {
+export function valuesSentBy(client: Client, operation: { readonly name?: string; readonly directives?: DirectiveVariables | undefined }, override?: DirectiveValues): DirectiveValues | undefined {
   if (operation.directives) {
     let names = namedBy.get(client);
     if (!names) namedBy.set(client, (names = new Set()));
     for (const [directive] of Object.values(operation.directives)) names.add(directive);
   }
-  return valuesFor(client, override);
+  const values = valuesFor(client, override);
+  if (operation.directives && values && ownValues(override)) appClientRefuses(client, `The directives option of a call of ${operation.name ?? 'an operation'}`, values);
+  return values;
 }
 
 /**

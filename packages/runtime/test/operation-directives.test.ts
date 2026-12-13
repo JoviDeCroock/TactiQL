@@ -159,6 +159,34 @@ describe('operation directives: the client\'s values are sent with every operati
     expect(sent.map((each) => each.variables)).toEqual([{ id: 'p1', inContext_country: 'US' }]);
   });
 
+  it('a client the app made itself refuses other values (a call\'s own, api.setDirectives()); connect(options) with its exchanges takes them', async () => {
+    const { sent, fetch } = server();
+    const exchanges = [cacheExchange, fetchExchange];
+    const own = new Client({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, exchanges });
+    const api = exports.connect(own, { directives: { inContext: { country: 'US' } } });
+    const fetchIn = (on: typeof api, country: string) => (on.fetch as (definition: unknown, arg: string, options: object) => Promise<unknown>)(exports.product, 'p1', { directives: { inContext: { country } } });
+    const fix = 'Let connect make the client from options instead, with the app\'s own exchanges: ' +
+      'connect({ url, exchanges: [/* the app\'s */], directives: { /* the values */ } }).';
+    // In production too: what a normalized cache would answer is no development warning.
+    await expect(fetchIn(api, 'CA')).rejects.toThrow(
+      'tactiql: The directives option of a call of queries_productQuery gives other values of the config\'s operation directives than its ' +
+        'client\'s, and the client is one the app made (connect(client) of a urql Client): TactiQL keeps results in other values apart only ' +
+        'in a client it makes, and a normalized cache (Graphcache) in this one would answer the readers of one set of values with the ' +
+        `other's data. ${fix}`,
+    );
+    expect(() => api.setDirectives({ inContext: { country: 'CA' } })).toThrow(`tactiql: api.setDirectives() gives other values of the config's operation directives than its client's, and the client is one the app made`);
+    expect(() => api.setDirectives({ inContext: { country: 'CA' } })).toThrow(fix);
+    // Its own values again: nothing other, nothing refused.
+    expect(await fetchIn(api, 'US')).toEqual({ title: 'Kettle', price: 'US 10' });
+    api.setDirectives({ inContext: { country: 'US' } });
+    // The same exchanges given to connect: a client TactiQL makes, which keeps other values apart.
+    const made = exports.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, exchanges, directives: { inContext: { country: 'US' } } });
+    expect(await fetchIn(made, 'CA')).toEqual({ title: 'Kettle', price: 'CA 10' });
+    made.setDirectives({ inContext: { country: 'CA' } });
+    expect(await made.fetch(exports.product, 'p2')).toEqual({ title: 'Teapot', price: 'CA 20' });
+    expect(sent.map((each) => each.country)).toEqual(['US', 'CA', 'CA']);
+  });
+
   /** Renders `children` under the client's Provider and a boundary; `stop` unmounts. */
   const mount = async (client: Client, ...children: unknown[]) => {
     const view = await viewOf('react', window as never);

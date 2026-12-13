@@ -242,11 +242,11 @@ describe('isolation: an update in one set of values is written only into results
   it('a subscription\'s event, in the api\'s values: written into the Canadian result, not the US one', async () => {
     const { fetch } = server();
     const streams = subscriptions({ priced: (country, id) => `${country ?? 'default'} ${id === 'p1' ? 11 : 21}` });
-    const client = new Client({
-      url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false,
+    // The app's exchanges given to connect: the US reader's own values are kept apart in a client TactiQL makes.
+    const { client } = change.connect({
+      url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA,
       exchanges: [cacheExchange, subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never }), fetchExchange],
     });
-    change.connect(client, { directives: CANADA });
     const view = await mount(client, prices.Price, prices.PriceInUS, prices.Watch);
     const shown = watching(view);
     try {

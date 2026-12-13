@@ -37,7 +37,7 @@ import { filter, makeSubject, map, merge, onPush, pipe, share, subscribe } from 
 import { currentRender, rendersInStream, requestSignal, type RenderScope } from '@tactiql/runtime/request';
 import { now, processUniqueId } from './clock.ts';
 import { withDirectiveIsolation } from './isolation.ts';
-import { copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, noteRun, setDirectiveValues, type DirectiveValues } from './directives.ts';
+import { copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, madeByTactiql, noteRun, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
@@ -629,6 +629,7 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   const exchanges: Exchange[] = [tracking(hydration), ...withAfterCache(withDirectiveIsolation(options.exchanges ?? [cacheExchange, fetchExchange]))];
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
   const client = new Client({ ...options, exchanges });
+  madeByTactiql(client);
   setDirectiveValues(client, directives);
   hydrations.set(client, hydration);
   clientsOf.set(hydration, client);
