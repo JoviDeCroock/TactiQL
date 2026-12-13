@@ -396,8 +396,27 @@ it('without a cache among the exchanges, the probe that looks for it is never se
   }
 }, compileLimit(1));
 
-// QA14 bug 7: open (its fix comes in its own commit).
-it.skip.each(['react', 'preact'] as const)('%s keeps the latest country when the previous request answers late', async (framework) => {
+it.each(['react', 'preact'] as const)('%s: a feed keeps the latest country when the previous change\u2019s first page answers late', async (framework) => {
+  const held = gate();
+  const fixture = server({ hold: (request) => request === 1 ? held.promise : undefined });
+  const api = apiOf(framework, fixture);
+  const view = await screen(framework, api.client);
+  try {
+    view.show(view.h(apps.get(framework)!.Feed));
+    await until(() => expect(view.text()).toBe('CA 10;morerefresh'));
+    api.setDirectives(US);
+    await until(() => expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US']));
+    // The US first page is held: the next change asks at once, and shows without waiting for it.
+    api.setDirectives({});
+    await until(() => expect({ rendered: view.text(), countries: fixture.sent.map(({ country }) => country) })
+      .toEqual({ rendered: 'default 10;morerefresh', countries: ['CA', 'US', undefined] }));
+  } finally {
+    held.release();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+it.each(['react', 'preact'] as const)('%s keeps the latest country when the previous request answers late', async (framework) => {
   const held = gate();
   const returned = gate();
   const fixture = server({ hold: (request) => request === 1 ? held.promise : undefined });
