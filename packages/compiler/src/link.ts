@@ -40,6 +40,7 @@ import {
   type GraphQLSchema,
 } from 'graphql';
 import { START_QUERY } from './codegen.ts';
+import { directiveVariables, type DirectiveVariable, type OperationDirective } from './directives.ts';
 import { codes, formatRecipe, infoOf, type Code, type ExtraArgs, type Fix, type RecipeId } from './diagnostics.ts';
 import {
   atomicText,
@@ -81,6 +82,8 @@ export type FragmentArgumentsMode = 'inline' | 'native';
 
 export interface LinkHost {
   readonly schema: GraphQLSchema;
+  /** The config's operation directives, checked against the schema: written on every operation of the kinds each is declared for. */
+  readonly operationDirectives?: readonly OperationDirective[] | undefined;
   /** The fragment a spread refers to, from the analysis of the module defining it. */
   fragmentOf(spread: SpreadNode): FragmentIR | undefined;
   /** Whether a module is part of the TypeScript project, so the compiler analyzes it. */
@@ -280,6 +283,11 @@ export interface LinkResult {
   native: string | undefined;
   /** Operation variables either document uses, in definition order. */
   variables: VariableDef[];
+  /**
+   * The variables of the config's operation directives, declared after `variables`: their values
+   * come from the client, not from the code that starts the operation.
+   */
+  directiveVariables?: readonly DirectiveVariable[] | undefined;
   /** Fragments the documents are built from (before specialization), by name. */
   fragments: FragmentIR[];
   /**
@@ -1378,7 +1386,11 @@ class OperationLink {
     // A first page that comes with its parent is noted where it is selected (`startPages(issue, ...)`).
     noted ||= hasNote(inlineSet) || [...this.inlineFragments.values()].some((fragment) => hasNote(fragment.set));
 
-    const options = { keyFields: this.host.keyFields?.bind(this.host), keyFragments: this.host.keyFragments?.bind(this.host) };
+    // The config's operation directives: their variables are named so that none is one of the operation's own.
+    const list = this.host.operationDirectives ?? [];
+    const directiveVars = directiveVariables(list, operation.operation, this.variables.map((v) => v.name));
+    const directives = list.some((directive) => directive.on.includes(operation.operation)) ? { list, variables: directiveVars } : undefined;
+    const options = { keyFields: this.host.keyFields?.bind(this.host), keyFragments: this.host.keyFragments?.bind(this.host), directives };
     const print = (set: SelectionSet, used: Set<string>, fragments: Map<string, FragmentIR>, notes = false) =>
       [
         printOperation({ ...operation, set, variables: variables.filter((v) => used.has(v.name)) }, { ...options, notes }),
@@ -1397,6 +1409,7 @@ class OperationLink {
       document,
       native,
       variables,
+      ...(directiveVars.length ? { directiveVariables: directiveVars } : {}),
       fragments: byKey(this.fragments),
       failedModules: [...this.failedModules].sort(),
       leftOut: [...this.leftOut].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.file < b.file ? -1 : 1)),

@@ -1,0 +1,34 @@
+directive @defer(if: Boolean! = true, label: String) on FRAGMENT_SPREAD | INLINE_FRAGMENT
+"""The visitor's country and language: what prices and texts are in."""
+directive @inContext(country: CountryCode, language: LanguageCode, region: String) on QUERY | MUTATION
+"""The shop the operation runs for: every operation, subscriptions too."""
+directive @shop(id: ID!, preview: Boolean = false) on QUERY | MUTATION | SUBSCRIPTION
+"""A hint for fields, not for operations."""
+directive @cost(weight: Int!) on FIELD_DEFINITION
+
+enum CountryCode { CA US }
+enum LanguageCode { EN FR }
+
+type Query {
+  node(id: ID!): Node
+  product(id: ID!): Product
+  products(first: Int!, after: String): ProductConnection!
+}
+interface Node { id: ID! }
+type ProductConnection { edges: [ProductEdge!]!, pageInfo: PageInfo! }
+type ProductEdge { cursor: String!, node: Product! }
+type PageInfo { endCursor: String, hasNextPage: Boolean! }
+type Product implements Node {
+  id: ID!
+  title: String!
+  price: Money!
+  reviews(first: Int!): [Review!]! @cost(weight: 2)
+  questions(first: Int!, after: String): QuestionConnection!
+}
+type QuestionConnection { edges: [QuestionEdge!]!, pageInfo: PageInfo! }
+type QuestionEdge { cursor: String!, node: Question! }
+type Question implements Node { id: ID!, text: String! }
+type Money { amount: String!, currencyCode: String! }
+type Review { id: ID!, body: String! }
+type Mutation { rename(id: ID!, title: String!): Product! }
+type Subscription { priceChanged(id: ID!): Product! }

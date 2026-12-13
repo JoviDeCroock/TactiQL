@@ -438,6 +438,10 @@ class Context {
       document: operation.document,
       ...(operation.persistedDocument !== operation.sent ? { persistedDocument: operation.persistedDocument } : {}),
       variables: this.variables(operation.variables),
+      // The config's operation directives: each argument a variable whose value is the client's `directives`.
+      ...(operation.directiveVariables?.length ? {
+        directiveVariables: operation.directiveVariables.map((variable) => ({ ...variable, from: directiveSource(variable) })),
+      } : {}),
       // Where the data of each root field is: aliased when it has arguments.
       rootFields: rootFieldsOf(operation.document).map((field) => ({ responseKey: field.key, field: field.field })),
       // The object types its response can contain: what mutations returning them refetch.
@@ -1358,7 +1362,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   }
 
   for (const operation of selected) during({ task: 'printing', operation: operation.name, file: operation.file }, () => {
-    const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`, ...variableLines(context, operation.variables)];
+    const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`, ...variableLines(context, operation)];
     if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
     if (operation.direction === 'previous') {
@@ -1418,7 +1422,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   for (const operation of unsent) {
     // Never sent: each query that selects page one has a pages operation of its own.
     const routes = routesOf(compiler, operation);
-    const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, '# never sent', ...variableLines(context, operation.variables)];
+    const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, '# never sent', ...variableLines(context, operation)];
     lines.push(`# ${feedLine(operation.feed, () => feedOperations(compiler, operation))}`);
     lines.push(routes.length ? `# its pages operations: ${routes.join(', ')}` : '# no query selects its page one');
     console.log(`${lines.join('\n')}\n`);
@@ -1448,8 +1452,19 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   return answered ? 0 : 1;
 }
 
-/** An operation's variables, as `print` comments them. */
-function variableLines(context: Context, variables: LinkedOperation['variables']): string[] {
+/** Where a directive variable's value comes from, as `print` says it. */
+function directiveSource(variable: NonNullable<LinkedOperation['directiveVariables']>[number]): string {
+  return `directives.${variable.directive}.${variable.argument}`;
+}
+
+/** An operation's variables, as `print` comments them: its own, then those of the config's operation directives. */
+function variableLines(context: Context, operation: Pick<LinkedOperation, 'variables' | 'directiveVariables'>): string[] {
+  const directives = (operation.directiveVariables ?? []).map((variable) =>
+    `# $${variable.name}: ${variable.type} = ${directiveSource(variable)}, from connect({ directives }) (the config's operationDirectives)`);
+  return [...ownVariableLines(context, operation.variables), ...directives];
+}
+
+function ownVariableLines(context: Context, variables: LinkedOperation['variables']): string[] {
   return variables.map((variable) => {
     // An ambient value: computed where the query starts, read where the fragment is.
     // Printed as the query computes it, by the names its modules export; the reader's own text, when it differs, too.

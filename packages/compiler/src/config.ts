@@ -121,6 +121,13 @@ export interface TactiqlConfig {
    */
   later?: 'defer';
   /**
+   * Directives of the schema written on every operation of the kinds each is declared for
+   * (`QUERY`, `MUTATION`, `SUBSCRIPTION`), with the arguments named here, each as a variable
+   * of the operation (`$inContext_country`): `{ inContext: ['country', 'language'] }`. An
+   * argument not named is never written; a required one must be named.
+   */
+  operationDirectives?: Record<string, string[]>;
+  /**
    * Diagnostics to leave out, by code: `{ TACTIQL1342: 'off' }`. Only notes and warnings can be
    * turned off (an error means the code does not do what it reads as). For one place, write
    * `// tactiql-ignore TACTIQL1342` (in JSX, `{/* tactiql-ignore TACTIQL1342 *\/}`) on the line before it.
@@ -184,6 +191,8 @@ export interface ResolvedConfig {
   snapshot: { file: string; explicit: boolean } | undefined;
   /** `'defer'`: `@defer` counts as declared (see `TactiqlConfig.later`). */
   later: 'defer' | undefined;
+  /** The config's `operationDirectives`: per directive, the arguments written. Checked against the schema by `operationDirectivesOf`. */
+  operationDirectives: Readonly<Record<string, readonly string[]>>;
   /** The notes and warnings left out, by code (see `TactiqlConfig.diagnostics`). */
   off: ReadonlySet<string>;
   /** The file loadConfig read the config from. */
@@ -258,8 +267,27 @@ export function resolveConfig(config: TactiqlConfig, cwd: string = process.cwd()
       ? undefined
       : { file: abs(typeof config.snapshot === 'string' ? config.snapshot : SNAPSHOT_FILE), explicit: config.snapshot !== undefined },
     later: laterOf(config.later),
+    operationDirectives: operationDirectivesConfig(config.operationDirectives),
     off: offCodes(config.diagnostics),
   };
+}
+
+/** The config's `operationDirectives`, each a directive's name with the names of the arguments it writes. */
+function operationDirectivesConfig(directives: unknown): Readonly<Record<string, readonly string[]>> {
+  if (directives === undefined) return {};
+  const example = "operationDirectives: { inContext: ['country', 'language'] }";
+  if (typeof directives !== 'object' || directives === null || Array.isArray(directives)) {
+    throw new Error(`tactiql: "operationDirectives" is ${JSON.stringify(directives)}. It names directives of the schema with the arguments to send: ${example}.`);
+  }
+  for (const [name, args] of Object.entries(directives)) {
+    if (name.startsWith('@')) {
+      throw new Error(`tactiql: "operationDirectives" names "${name}". Name the directive without "@": operationDirectives: { ${name.slice(1)}: [...] }.`);
+    }
+    if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) {
+      throw new Error(`tactiql: "operationDirectives" gives ${name} ${JSON.stringify(args)}. Give it the names of the arguments to send, [] for none: ${example}.`);
+    }
+  }
+  return directives as Record<string, readonly string[]>;
 }
 
 /** The config's `keys`, each a list of field names or `null`; what the schema says of them is checked with it (`keysProblems`). */

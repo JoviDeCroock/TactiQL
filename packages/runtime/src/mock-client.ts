@@ -18,6 +18,7 @@
 import { cacheExchange, makeErrorResult, makeResult, type Client, type Exchange, type Operation, type OperationResult } from '@urql/core';
 import { filter, make, mergeMap, pipe, share, takeUntil } from 'wonka';
 import { createClient } from './hydration.ts';
+import type { DirectiveValues } from './directives.ts';
 import type { PartAsked } from './parts.ts';
 
 /** What `graphql.testing.ts` knows of the schema, from codegen. */
@@ -106,6 +107,12 @@ export interface MockClientOptions {
   requestPolicy?: Operation['context']['requestPolicy'];
   /** The session the client is (`connect({ session })`): a test of an account switch under `<Hydrate>`. */
   session?: string;
+  /**
+   * The values of the config's operation directives the client sends, as `connect({ directives })`
+   * takes them: `{ inContext: { country: 'CA' } }`. None by default. The fixture's answer does not
+   * depend on them; the request log shows them with each request's variables.
+   */
+  directives?: DirectiveValues;
   /**
    * `false`: a query's `@defer` parts come with the rest of its response, as from a server that
    * does not split. By default each part comes on its own once its fields settle (a fixture's
@@ -692,5 +699,6 @@ export function mockClient(table: SchemaTable, fixture: MockFixture<unknown, unk
     exchanges: [...(options.exchanges ?? [cacheExchange]), exchange],
     ...(options.requestPolicy ? { requestPolicy: options.requestPolicy } : {}),
     ...(options.session !== undefined ? { session: options.session } : {}),
+    ...(options.directives !== undefined ? { directives: options.directives } : {}),
   });
 }

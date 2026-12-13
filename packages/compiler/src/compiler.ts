@@ -41,6 +41,7 @@ import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, ty
 import { TypeFacts } from './facts.ts';
 import { FieldWriteCycles, type FieldWrites } from './field-writes.ts';
 import { forgetWalks } from './scope.ts';
+import { operationDirectivesOf, type DirectiveVariable } from './directives.ts';
 import { SharedFields } from './shared-fields.ts';
 import { pageLists } from './lists.ts';
 import { identityFields, keyFieldsOf, keysProblems, nullableShapes, type RefetchOption } from './optimistic.ts';
@@ -97,6 +98,11 @@ export interface LinkedOperation {
   /** SHA-256 of the persisted document; the persisted operation id. */
   id: string;
   variables: readonly VariableDef[];
+  /**
+   * The variables of the config's operation directives (`$inContext_country`), declared after
+   * `variables`: their values come from the client's `directives`, not from the code.
+   */
+  directiveVariables?: readonly DirectiveVariable[];
   /** Other modules whose fragments are part of this document. */
   dependencies: readonly string[];
   /** Every object type the response can contain: urql's `additionalTypenames`. */
@@ -487,12 +493,14 @@ function unique(diagnostics: readonly Diagnostic[]): Diagnostic[] {
 function codegenPlan(config: ResolvedConfig) {
   const core = config.runtime === CORE_RUNTIME || config.runtime.startsWith(`${CORE_RUNTIME}/`);
   return {
-    module: { path: config.output, options: { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals } },
+    module: { path: config.output, options: { runtime: config.runtime, scalars: config.scalars, keyFields: config.keyFields, keys: config.keys, signals: config.signals, ...(Object.keys(config.operationDirectives).length ? { operationDirectives: config.operationDirectives } : {}) } },
     cache: (config.graphcache ?? dependsOnGraphcache(config.root))
       ? { path: companionPath(config.output, 'cache'), options: { keyFields: config.keyFields, keys: config.keys, schema: config.graphcache === 'schema' } }
       : undefined,
     // A type-only import, with the extension every module resolution of TypeScript maps back (`nodenext` needs one).
-    testing: core ? { path: companionPath(config.output, 'testing'), imports: basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js') } : undefined,
+    testing: core
+      ? { path: companionPath(config.output, 'testing'), imports: basename(config.output).replace(/\.([cm]?)tsx?$/, '.$1js'), directives: Object.keys(config.operationDirectives).length > 0 }
+      : undefined,
   };
 }
 
@@ -500,7 +508,7 @@ function filesOf(plan: ReturnType<typeof codegenPlan>, schema: SchemaModel): { p
   codegenWork.generations++;
   const files = [{ path: plan.module.path, code: generateSchemaModule(schema, plan.module.options) }];
   if (plan.cache) files.push({ path: plan.cache.path, code: generateGraphcacheModule(schema, plan.cache.options) });
-  if (plan.testing) files.push({ path: plan.testing.path, code: generateTestingModule(schema, plan.testing.imports) });
+  if (plan.testing) files.push({ path: plan.testing.path, code: generateTestingModule(schema, plan.testing.imports, plan.testing.directives) });
   return files;
 }
 
@@ -514,6 +522,8 @@ export function generatedFiles(config: ResolvedConfig, schema = SchemaModel.from
 function checkKeys(config: ResolvedConfig, schema: SchemaModel): void {
   const problems = keysProblems(schema, config.keys);
   if (problems.length) throw new Error(`tactiql: the config's keys do not fit the schema. ${problems.join(' ')}`);
+  // So do its operation directives: throws what does not.
+  operationDirectivesOf(schema, config.operationDirectives);
 }
 
 /** The generated files whose contents on disk differ from what codegen writes (`tactiql codegen --check`): always generated and compared. */
@@ -901,6 +911,7 @@ export class Compiler implements AnalysisHost {
     this.canTake.clear();
     const host: LinkHost = {
       schema: this.schema.schema,
+      operationDirectives: operationDirectivesOf(this.schema, this.config.operationDirectives),
       fragmentOf: (spread) => {
         this.linkUsesOf()?.analyses.add(spread.file);
         return this.analyze(spread.file)?.fragments.get(spread.name);
@@ -4157,6 +4168,7 @@ export class Compiler implements AnalysisHost {
       persistedDocument,
       id: createHash('sha256').update(persistedDocument).digest('hex'),
       variables: result.variables,
+      ...(result.directiveVariables ? { directiveVariables: result.directiveVariables } : {}),
       // With the modules whose fragment was left out because they reported an error: `check` of this module names that error.
       dependencies: [...new Set([...result.fragments.map((fragment) => fragment.file), ...(inserted?.readers ?? []), ...(removedFrom?.flatMap((each) => each.files) ?? []), ...result.failedModules])].filter((file) => file !== operation.file),
       fragments: result.fragments.map((fragment) =>
@@ -4238,6 +4250,11 @@ export class Compiler implements AnalysisHost {
       return { kind: linked.kind, name: linked.name, feed: { path: [], keys: operation.feed?.keys ?? [], type: operation.feed?.type, via: 'path' } };
     }
     const artifact: Record<string, unknown> = { kind: linked.kind, name: linked.name, id: linked.id };
+    // The variables of the config's operation directives: the runtime gives them the client's values.
+    const directives = linked.directiveVariables?.length
+      ? Object.fromEntries(linked.directiveVariables.map((variable) => [variable.name, [variable.directive, variable.argument]] as const))
+      : undefined;
+    if (directives) artifact.directives = directives;
     if (!options.strip) artifact.document = linked.sent;
     if (linked.typenames.length) artifact.typenames = linked.typenames;
     // What is asked again after a mutation: the places it can hold each keyed type.
@@ -4278,7 +4295,7 @@ export class Compiler implements AnalysisHost {
       if (linked.parts?.length) {
         artifact.parts = linked.parts.map((part) => {
           const retry = linked.retries?.find((way) => way.label === part.label)?.retry;
-          return retry ? { ...part, retry: { name: retry.name, id: retry.id, ...(options.strip ? {} : { document: retry.sent }), by: retry.by, keys: retry.keys, variables: retry.variables } } : part;
+          return retry ? { ...part, retry: { name: retry.name, id: retry.id, ...(directives ? { directives } : {}), ...(options.strip ? {} : { document: retry.sent }), by: retry.by, keys: retry.keys, variables: retry.variables } } : part;
         });
       }
     }

@@ -2,6 +2,7 @@ import { gql, type AnyVariables, type Client, type CombinedError, type DocumentI
 import type { NullableShape, OptimisticShape } from './optimistic.ts';
 import type { FeedError } from './errors.ts';
 import { completeResult } from './client.ts';
+import { sentWith } from './directives.ts';
 
 /**
  * What the compiler passes to the runtime for every operation: the document a
@@ -12,6 +13,11 @@ export interface OperationArtifact {
   name: string;
   /** SHA-256 of the document: the persisted operation id. */
   id: string;
+  /**
+   * The config's `operationDirectives` written on the operation: its variables that carry their
+   * arguments, given the values of the client (`connect({ directives })`) when it is asked.
+   */
+  directives?: DirectiveVariables;
   /** The GraphQL document. Absent when documents are stripped for persisted operations. */
   document?: string;
   /**
@@ -167,7 +173,15 @@ export interface PartRetry {
   keys: Readonly<Record<string, string>>;
   /** The query's variables it takes as the query was asked with them. */
   variables: readonly string[];
+  /** The query's directive variables (see `OperationArtifact.directives`): taken as the query was asked with them too. */
+  directives?: DirectiveVariables;
 }
+
+/**
+ * The variables of the config's operation directives, each the directive and argument whose
+ * value it carries: `{ inContext_country: ['inContext', 'country'] }`.
+ */
+export type DirectiveVariables = Readonly<Record<string, readonly [directive: string, argument: string]>>;
 
 /** A route of a nested feed whose entity has no key lookup (see `OperationArtifact.routes`). */
 export interface FeedRoute {
@@ -519,7 +533,7 @@ export async function fetchQuery<Data = unknown>(
   context?: Partial<OperationContext>,
 ): Promise<Data> {
   // The query's answer, not what a cache has of it in part (see `cachePartial`).
-  const result = await completeResult(client.query(toDocument<Data>(artifact), variables ?? {}, withTypenames(artifact, context)));
+  const result = await completeResult(client.query(toDocument<Data>(artifact), sentWith(client, artifact, variables ?? {}), withTypenames(artifact, context)));
   if (result?.error) throw result.error;
   return result?.data as Data;
 }

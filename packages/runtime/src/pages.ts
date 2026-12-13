@@ -18,6 +18,7 @@ import type { OperationArtifact, Pages, PagesOptions, PreviousPages, QueryErrorE
 import * as optimism from './optimistic.ts';
 import { noteOf, type RouteNote } from './routes.ts';
 import { now } from './clock.ts';
+import { sentWith } from './directives.ts';
 
 /** What compiled code passes for a page parameter: the page's variables, and the parameter with its default applied. */
 export type PageVariables = (param: unknown) => readonly [Record<string, unknown>, unknown];
@@ -536,6 +537,13 @@ optimism.setFeedLookup(
   },
   (client, first) => showingLookups.flatMap((lookup) => lookup(client, first)),
 );
+
+/** A feed's callbacks whose every page is sent with the client's values of the config's operation directives. */
+function sendingDirectives(client: Client, artifact: OperationArtifact, callbacks: Callbacks): Callbacks {
+  if (!artifact.directives) return callbacks;
+  const { variables } = callbacks;
+  return { ...callbacks, variables: (param) => { const [values, resolved] = variables(param); return [sentWith(client, artifact, values), resolved]; } };
+}
 
 export function createPages(host: PagesHost) {
   /** Which call site each `Pages` object handed out belongs to, for `refetch`. */
@@ -1890,7 +1898,8 @@ export function createPages(host: PagesHost) {
     const query = routed && !note ? lostDocument(artifact) : host.toDocument(artifact);
     // Later pages are sent with the values the parent's request was sent with, never computed again.
     const own = variables;
-    const callbacks: Callbacks = { variables: note ? (param) => { const [values, resolved] = own(param); return [{ ...note.variables, ...values }, resolved]; } : variables, page, next };
+    const pageVariables: PageVariables = note ? (param) => { const [values, resolved] = own(param); return [{ ...note.variables, ...values }, resolved]; } : variables;
+    const callbacks = sendingDirectives(client, artifact, { variables: pageVariables, page, next });
     // The committed feed, or the one a render for these variables already started;
     // a feed for other variables starts over. Nothing committed changes while rendering.
     let feed = matches(site.feed, client, query, callbacks, backward) ? site.feed : matches(site.draft, client, query, callbacks, backward) ? site.draft : undefined;
@@ -2121,7 +2130,7 @@ export function createPages(host: PagesHost) {
     backward = false,
   ): PagesRun => {
     const query = host.toDocument(artifact);
-    const feed = startFeed(client, artifact, query, callbacks, partial, backward);
+    const feed = startFeed(client, artifact, query, sendingDirectives(client, artifact, callbacks), partial, backward);
     if (context) feed.context = context;
     const run: Site = {
       mounted: true,
