@@ -609,6 +609,25 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const dataOf = (result: { data?: unknown }): object | undefined =>
     typeof result.data === 'object' && result.data !== null ? result.data : undefined;
 
+  /**
+   * What a call site suspends on, settled too by the client's next `api.setDirectives()`: Preact
+   * renders a suspended component again only once what it threw settles, and a change of values
+   * while a request of the previous ones is held must ask in the new ones at once (React renders
+   * it again on its own).
+   */
+  const orDirectivesChange = (client: Client, waiting: Promise<unknown>): Promise<unknown> =>
+    new Promise((resolve) => {
+      const stop = onDirectivesChange(client, () => {
+        stop();
+        resolve(undefined);
+      });
+      const settle = () => {
+        stop();
+        resolve(undefined);
+      };
+      waiting.then(settle, settle);
+    });
+
   const awaitResult = (
     client: Client,
     query: DocumentInput,
@@ -880,7 +899,14 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     useState: hooks.useState,
     useEffect: hooks.useEffect,
     useLayoutEffect,
-    awaitResult: (client, query, variables, key, context, parts) => awaitResult(client, query, variables, key, context, false, parts),
+    awaitResult: (client, query, variables, key, context, parts) => {
+      try {
+        return awaitResult(client, query, variables, key, context, false, parts);
+      } catch (waiting) {
+        // A feed's first page, as a query's (see `orDirectivesChange`).
+        throw waiting instanceof Promise ? orDirectivesChange(client, waiting) : waiting;
+      }
+    },
     release,
     held: (client, key, listener) => {
       const latest = awaited.get(client)?.get(key)?.result;
@@ -1411,8 +1437,13 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         // Outside Suspense mode the hook has no result at all until the request is in.
         // A failure handed out again, marked stale, is the failure of an earlier mount (the
         // error boundary was reset): urql's hook ends the request it stands for, so wait for one.
-        const awaitedResult = cached ?? because(again ? { reason: 'refetch', cause: { name: 'retry' } } : why, () =>
-          awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined, artifact));
+        let awaitedResult: OperationResult;
+        try {
+          awaitedResult = cached ?? because(again ? { reason: 'refetch', cause: { name: 'retry' } } : why, () =>
+            awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined, artifact));
+        } catch (waiting) {
+          throw waiting instanceof Promise ? orDirectivesChange(client, waiting) : waiting;
+        }
         const data = dataOf(awaitedResult);
         if (fails(awaitedResult) || !data) {
           thrown(client, key, awaitedResult);
