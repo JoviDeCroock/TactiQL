@@ -3700,6 +3700,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said(85)).toContain('and <DoneColumn> is a component of this project the library may hand rows to');
   });
 
+  it('takes a string or an element at a prop that also takes a function of the rows for what is shown, no key', () => {
+    // Was TACTIQL1013 at PrimeReact's `footer={`In total there are ${n} issues.`}` (and nothing selected), and a field
+    // selected for `footer="done"`: `ReactNode | ((options: Options<TValue>) => ReactNode)` holds a string beside a function
+    // the table calls with the rows' type in it, which was taken for a name of a field (as lodash's `iteratee?: string`).
+    expect(errors('renderedSlot.tsx')).toEqual([]);
+    const docs = documents('renderedSlot.tsx');
+    expect(Object.fromEntries(exported('renderedSlot.tsx').map((name) => [name, /\{ __typename ([^{}]*?) \}/.exec(docs[`renderedSlot_${name}Query`]!.replace(/\s+/g, ' '))?.[1]])))
+      .toEqual({ FooterTemplate: 'text', FooterConst: 'text', HeaderElement: 'text', HeaderConst: 'text', FooterEither: 'text' });
+  });
+
   it('looks for a row a component of the project handed to a chart may be given only in the props it destructures where it is declared', () => {
     // Was TACTIQL1352 for each: every prop of the tooltip's type looked into, `content` (an element of unknown props) among them.
     expect(errors('childColumnsTooltip.tsx')).toEqual([]);

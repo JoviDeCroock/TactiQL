@@ -199,8 +199,12 @@ declare module 'column-table' {
   interface DataTableValueArray extends Array<DataTableValue> {}
   export interface DataTableFilterMetaData { value: any; matchMode: string | undefined }
   export interface DataTableFilterMeta { [key: string]: DataTableFilterMetaData }
+  export interface DataTableHeaderTemplateOptions<TValue extends DataTableValueArray> { props: DataTableBaseProps<TValue> }
   interface DataTableBaseProps<TValue extends DataTableValueArray> extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
     value?: TValue | undefined;
+    // What React renders, or a function the table calls with its options (renderedSlot.tsx).
+    header?: ReactNode | ((options: DataTableHeaderTemplateOptions<TValue>) => ReactNode);
+    footer?: ReactNode | ((options: DataTableHeaderTemplateOptions<TValue>) => ReactNode);
     children?: ReactNode;
     className?: string | undefined;
     dataKey?: string | undefined | ((data: any) => string);

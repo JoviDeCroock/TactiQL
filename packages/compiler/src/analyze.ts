@@ -17023,11 +17023,25 @@ export class ModuleAnalysis extends Operations {
     /** As `takesItems`, or given where the library types it any. */
     const callsRows = (fn: FnNode, declaredTypes: readonly Sync.Type[]): boolean => fn.parameters.length > 0 && (takesItems(fn, declaredTypes) ||
       (declaredTypes.length > 0 && declaredTypes.every((each) => this.withoutNullish(each).flags & (TypeFlags.Any | TypeFlags.Unknown))));
+    // What React renders where the library also takes a function (`footer?: ReactNode | ((options: Options<TValue>) =>
+    // ReactNode)` of PrimeReact's DataTable): each other member of the union is one the functions return.
+    const renderedSlot = (types: readonly Sync.Type[]): boolean => {
+      const members = this.unionMembers(types).filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+      const functions = members.filter((member) => this.facts.callSignaturesOf(member).length > 0);
+      if (!functions.length || functions.length === members.length || !members.some((member) => member.flags & TypeFlags.StringLike)) return false;
+      const returned = new Set(functions.flatMap((member) => this.facts.callSignaturesOf(member)
+        .flatMap((signature) => this.unionMembers([this.checker.getReturnTypeOfSignature(signature)]).map((each) => each.id))));
+      return members.every((member) => functions.includes(member) || returned.has(member.id));
+    };
     const walk = (expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void => {
       if (depth > 8) return;
       const value = this.skipOuter(expression);
       const named = !path.length && (depth === 0 ? namePosition(type, argumentIndex) : namedElements.has(keyOf(value)) && namePosition(type));
       if (same(value, this.skipOuter(input.expression))) return;
+      // A string or an element written there, in place or in a const, is what it shows: no key, no function it calls. (A
+      // value that may hold a function is walked as any other.)
+      if ((value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral || value.kind === k.TemplateExpression ||
+        value.kind === k.JsxElement || value.kind === k.JsxSelfClosingElement || value.kind === k.JsxFragment) && renderedSlot(type)) return;
       if (this.isFunctionLiteral(value)) {
         // Handed to the call itself, it is a callback, which `callbackAt` gives what is passed beside it (followed there).
         followedFunction = true;
