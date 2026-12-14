@@ -1,11 +1,10 @@
 /**
- * Layer 5 of the chain listed at the top of analyze.ts, the section "Queries as signals" of a
+ * Layer 6 of the chain listed at the top of analyze.ts, the section "Queries as signals" of a
  * module's analysis: `const todo = api.live(definition, arg)`, a live query held in a
  * module-level `const`, the signals it and other modules' computed signals give, and the
  * fragments of the functions that read them. What it calls in the rest of the analysis is
  * declared as abstract members in `AnalysisSurface`, or here when no other section calls it.
  */
-import { AmbientValues } from './ambient-values.ts';
 import type { LiveQuery, Returned } from './analysis-results.ts';
 import type { CallLike, ComputedMember, DefinitionUse, FnNode, SignalSite, Value } from './analysis-types.ts';
 import { consumerName, dataMember, memo } from './analyze-functions.ts';
@@ -14,11 +13,12 @@ import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
 import { CONNECT, ERRORS_OF, IS_STALE, LIVE, REFETCH } from './codegen.ts';
 import { codes } from './diagnostics.ts';
+import { FragmentArguments } from './fragment-arguments.ts';
 import { createSelectionSet, type FragmentIR } from './ir.ts';
 import { graphqlName } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
 
-export abstract class QueriesAsSignals extends AmbientValues {
+export abstract class QueriesAsSignals extends FragmentArguments {
   readonly fragments = new Map<string, FragmentIR>();
   /** The accesses `reportAddedMember` reported, once each. */
   private readonly reportedAdded = new Set<string>();
@@ -52,8 +52,6 @@ export abstract class QueriesAsSignals extends AmbientValues {
   abstract definitionUse(call: Ast.CallExpression): DefinitionUse | undefined;
   /** Name a function goes by: its own, or that of the variable/property it is assigned to. */
   protected abstract functionName(fn: FnNode): string | undefined;
-  /** The function a node is in (undefined: the module). */
-  protected abstract functionOf(node: Ast.Node): Ast.Node | undefined;
   /** Which entry point of the generated module a call calls (`startQuery`, `refetch`, ...), if any. */
   protected abstract generatedEntry(call: Ast.CallExpression): string | undefined;
   /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures. */
