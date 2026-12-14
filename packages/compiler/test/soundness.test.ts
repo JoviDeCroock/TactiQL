@@ -2442,14 +2442,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it("selects on rows put into a package's object it follows the keys the call that made it names", () => {
     // Was: `index.add(todo)` after `new Keyed(rows, { keys: ['text'] })` selected on the row what is read off the results
     // alone, not `text`, which the package reads of every row it holds; so did `setCollection(todos)`.
+    // One made of no rows beside options (`new Keyed<Todo>([], { keys })`) was not followed: TACTIQL1001 at its reads.
     const result = compile('libraryFillKeys.ts');
-    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['18 TACTIQL1007', '19 TACTIQL1001', '29 TACTIQL1007']);
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['29 TACTIQL1007']);
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     expect(rootFields(all.libraryFillKeys_AddedQuery!, 'todos')).toEqual(['done', 'text']);
     expect(rootFields(all.libraryFillKeys_AddedQuery2!, 'todos')).toEqual(['done', 'text']);
-    for (const name of ['ReplacedQuery', 'ReplacedQuery2', 'AliasedQuery', 'AliasedQuery2']) {
+    for (const name of ['ReplacedQuery', 'ReplacedQuery2', 'MadeEmptyQuery', 'AliasedQuery', 'AliasedQuery2']) {
       expect(rootFields(all[`libraryFillKeys_${name}`]!, 'todos'), name).toEqual(['text']);
     }
+    for (const name of ['FieldsOfFilledQuery', 'FieldsOfFilledQuery2']) expect(rootFields(all[`libraryFillKeys_${name}`]!, 'todos'), name).toEqual(['done', 'text']);
   });
 
   it("selects the fields a list of strings names in options typed by the rows' type parameter, and says one it cannot read", () => {

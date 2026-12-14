@@ -16084,10 +16084,14 @@ export class ModuleAnalysis extends QueriesAsSignals {
       if (statement?.kind === k.VariableStatement && (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) {
         return { targets: EMPTY.targets, why: `"${label}" is exported, and another module may put other data into it through its methods. Keep it in the function that reads it` };
       }
-      // (Made of rows that are not followed into it, `new Imported(rows)` where the class is not found: as it is, said.)
+      // (Made of rows that are not followed into it, `new Imported(rows)` where the class is not found: as it is, said. Not
+      // options beside no rows, `new MiniSearch<Todo>({ fields: ['text'] })`, at a position that takes none of what it holds.)
       const madeBy = this.skipOuter(initializer);
       const args = ((madeBy.kind === k.AwaitExpression ? this.skipOuter((madeBy as Ast.AwaitExpression).expression) : madeBy) as Ast.CallExpression).arguments ?? [];
+      const { TypeFlags } = this.host.backend.sync;
       if (!value.targets.length && args.some((arg) => {
+        const expected = this.checker.getContextualType(arg as Ast.Expression);
+        if (expected && !(expected.flags & (TypeFlags.Any | TypeFlags.Unknown)) && this.takesIn(expected, typedBy, true, 0) === 'none') return false;
         const given = this.resolve(arg);
         return given === CYCLE || given.targets.length > 0 || !!given.why || !!given.members || !!given.lazy || !!given.param;
       })) return value;
@@ -24690,9 +24694,10 @@ export class ModuleAnalysis extends QueriesAsSignals {
       const expected = this.checker.getContextualType(each as Ast.Expression);
       return !!expected && this.takesIn(expected, held, true, 0) === 'direct';
     });
-    if (index < 0) return;
-    this.libraryKeys({ index, name: undefined, expression: args[index]!, spread: false, held: { targets: value.targets, type: this.typeAt(given), text: this.shortText(given) } },
-      { node: made as CallLike, fn: undefined, entry: undefined });
+    // (Made of none, `new MiniSearch<Todo>({ fields: ['text'] })`: its options, typed by what it holds, are walked whole.)
+    if (index < 0 && !args.length) return;
+    this.libraryKeys({ index: Math.max(index, 0), name: undefined, expression: index < 0 ? made : args[index]!, spread: false,
+      held: { targets: value.targets, type: this.typeAt(given), text: this.shortText(given) } }, { node: made as CallLike, fn: undefined, entry: undefined });
   }
 
   private libraryKeys(input: Input, context: SinkContext): boolean {
