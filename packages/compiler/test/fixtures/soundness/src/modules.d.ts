@@ -153,7 +153,9 @@ declare module 'recharts' {
     fill?: string;
   }
   export const Bar: <DataPointType = any, ValueAxisType = any>(props: BarProps<DataPointType, ValueAxisType>) => JSX.Element;
-  export interface XAxisProps<DataPointType = any, DataValueType = any> extends DataConsumer<DataPointType, DataValueType> {}
+  export interface XAxisProps<DataPointType = any, DataValueType = any> extends DataConsumer<DataPointType, DataValueType> {
+    tickFormatter?: (value: any, index: number) => string;
+  }
   export const XAxis: <DataPointType = any, DataValueType = any>(props: XAxisProps<DataPointType, DataValueType>) => JSX.Element;
   export interface PieProps<DataPointType = any, DataValueType = any> extends DataProvider<DataPointType>, DataConsumer<DataPointType, DataValueType> {
     nameKey?: DataKey<DataPointType, DataValueType>;

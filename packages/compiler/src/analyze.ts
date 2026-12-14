@@ -107,7 +107,10 @@ import {
   OBJECT_MUTATORS,
   ONE_ITEM,
   REFLECT_MUTATORS,
+  ROW_MEMBERS,
   SAME_ITEMS,
+  isLanguageLibPath,
+  takesAsValue,
 } from './builtins.ts';
 import { graphqlName, moduleNameOf } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
@@ -18115,22 +18118,68 @@ export class ModuleAnalysis extends Operations {
    * `row[key]`, spread, handed to a function other than `String`, `Number` or `Boolean`, destructured). Formatted,
    * compared, returned or put in a template, a row is not read; a member of an object that holds one (`event.index` of
    * `{ data: any; index: number }`) is read only where that member may itself be a row (`event.data.text`).
+   *
+   * Never read into, either: a value that may be a row used only by a member no field of the schema is named by
+   * (`v.toFixed(1)`, `v.toLocaleDateString()`), called with nothing but plain values, whose result is not read into in
+   * turn; and one handed to a built-in that converts it to a primitive (`new Date(v)`, `Math.round(v)`, `takesAsValue`).
+   * On a row such a member is undefined, so no field it has is missed. A field named on it (`new Date(row.createdAt)`), a
+   * member that hands the row or its keys back (`ROW_MEMBERS`), a function handed to the member (`v.map((row) =>
+   * row.text)`) or a key in brackets read it.
    */
   private functionReadsRow(fn: Ast.ArrowFunction | Ast.FunctionExpression): boolean {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
     const isRow = (type: Sync.Type) => !!(type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) || this.heldTypenames(type).length > 0;
+    const outerOf = (node: Ast.Node): Ast.Node => {
+      let outer = node;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      return outer;
+    };
+    // A value that can hold no row and hand none on: a primitive, or an object written in place of them (`{ month: 'short' }`).
+    const plain = (argument: Ast.Node): boolean => {
+      const node = this.skipOuter(argument);
+      if (node.kind === k.ObjectLiteralExpression) {
+        return (node as Ast.ObjectLiteralExpression).properties.every((property) => property.kind === k.PropertyAssignment &&
+          plain((property as Ast.PropertyAssignment).initializer));
+      }
+      const members = this.unionMembers([this.typeAt(node)]);
+      return members.length > 0 && members.every((member) => !!(member.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike |
+        TypeFlags.BooleanLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+    };
+    // A built-in of the language that takes what it is handed as a value (`new Date(v)`, `takesAsValue`): its value declared
+    // in the language's library (an interface of the app's that adds to `Date` changes nothing of what the call does).
+    const valueBuiltin = (callee: Ast.Node): boolean => {
+      const target = this.calleeTarget(callee);
+      const declared = target?.symbol?.valueDeclaration;
+      if (!target || !declared || !isLanguageLibPath(declared.path)) return false;
+      const receiver = target.receiver && this.skipOuter(target.receiver);
+      if (target.receiver && receiver?.kind !== k.Identifier) return false;
+      return takesAsValue(receiver ? (receiver as Ast.Identifier).text : undefined, target.text);
+    };
     // Whether a use of a value that may reach a row reads into one.
     const reads = (value: Ast.Node, type: Sync.Type): boolean => {
-      let use: Ast.Node = value;
-      while (use.parent && this.isWrapper(use.parent)) use = use.parent;
+      const use = outerOf(value);
       const parent = use.parent;
       if ((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
         (parent as Ast.PropertyAccessExpression).expression === use) {
-        if (isRow(this.withoutNullish(type))) return true;
+        if (isRow(this.withoutNullish(type))) {
+          if (parent.kind !== k.PropertyAccessExpression) return true;
+          const name = (parent as Ast.PropertyAccessExpression).name.text;
+          if (this.schema.isFieldName(name) || ROW_MEMBERS.has(name)) return true;
+          // A member no field is named by (`v.toFixed(1)`): undefined on a row, so what it gives is followed instead,
+          // itself a value that may be a row, as long as nothing but plain values is handed to it.
+          const member = outerOf(parent);
+          const call = member.parent;
+          const result = call?.kind === k.CallExpression && (call as Ast.CallExpression).expression === member ? call as Ast.CallExpression : undefined;
+          if (result && !result.arguments.every(plain)) return true;
+          const given = this.typeAt(result ?? parent);
+          return this.reachesRow(given, 0) && reads(result ?? parent, given);
+        }
         const member = this.typeAt(parent);
         return this.reachesRow(member, 0) && reads(parent, member);
       }
+      if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && (parent as Ast.CallExpression).expression !== use &&
+        valueBuiltin((parent as Ast.CallExpression).expression)) return false;
       return !(parent.kind === k.TemplateSpan || parent.kind === k.BinaryExpression || parent.kind === k.PrefixUnaryExpression ||
         parent.kind === k.PostfixUnaryExpression || parent.kind === k.TypeOfExpression || parent.kind === k.ReturnStatement ||
         parent.kind === k.ConditionalExpression || parent === fn ||

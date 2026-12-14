@@ -3758,6 +3758,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       .toEqual({ GridTyped: ['done', 'text'], SortTyped: ['done', 'id', 'text'], GridWritten: ['tags', 'text'], TableTyped: ['tags', 'text'] });
   });
 
+  it('takes what a library hands a function as a value where it is only formatted or handed to a built-in that converts it', () => {
+    // Was TACTIQL1352 at the chart for each: recharts types a tick formatter's value any, and `v.toFixed(1)` or
+    // `new Date(v)` was taken to read into a row. On a row, a member no field is named by is undefined: no field is missed.
+    expect(errors('tickValues.tsx')).toEqual([]);
+    const docs = documents('tickValues.tsx');
+    expect(Object.fromEntries(exported('tickValues.tsx').map((name) => [name, docs[`tickValues_${name}Query`]!.replace(/\s+/g, ' ').trim().replace(/^.*?\{ __typename /, '').replace(/ \} \}$/, '')])))
+      .toEqual({ ToFixed: 'done text', DateString: 'done text', Formatted: 'done text', RowDate: 'done text' });
+    // A field named on the value (`new Date(todo.text)`, untyped: type it as a row), a member that hands it or its keys
+    // back, a key in brackets, a function handed to a member, a function that is no built-in: read, and said.
+    const result = compile('tickValuesErrors.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`))
+      .toEqual(['11:21 TACTIQL1352', '18:21 TACTIQL1352', '25:21 TACTIQL1352', '32:21 TACTIQL1352', '39:21 TACTIQL1352']);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.line === 11)!.recipe).toBe('type-the-row');
+  });
+
   it('looks for a row a component of the project handed to a chart may be given only in the props it destructures where it is declared', () => {
     // Was TACTIQL1352 for each: every prop of the tooltip's type looked into, `content` (an element of unknown props) among them.
     expect(errors('childColumnsTooltip.tsx')).toEqual([]);
