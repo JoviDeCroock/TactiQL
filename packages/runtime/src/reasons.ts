@@ -293,6 +293,11 @@ export function tagRequests(client: Client): void {
       const tag = tagOf(operation);
       return !!tag && !tag.reasked && tag.reason === 'refetch';
     },
+    // An ask again sent after all (see `leans` in ledger.ts): owed to the key's next reader when nothing reads it.
+    owes: (operation) => {
+      const state = tagging.get(client);
+      if (state) asked(state, operation);
+    },
   });
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
@@ -940,6 +945,19 @@ export function requestOnItsWay(client: Client, key: number): boolean {
  */
 export function answerOnItsWay(client: Client, key: number, since?: number): Promise<OperationResult | undefined> | undefined {
   return answerSince(client, key, since);
+}
+
+/**
+ * A view's ask again of the network (the staleness rule, `stale: patch`): the answer of the key's
+ * request on its way sent after this client's last write, when it brings data (it shows the
+ * write; see ledger.ts `leans`, the same question for an ask through `reexecuteOperation`); else
+ * `ask()`, with the reason around now, once that request answered without data or was let go of.
+ */
+export function answerOrAsk(client: Client, key: number, ask: () => Promise<OperationResult>): Promise<OperationResult> {
+  const onItsWay = answerSince(client, key);
+  if (!onItsWay) return ask();
+  const why = currentReason();
+  return onItsWay.then((shared) => (shared?.data != null ? shared : why ? because(why, ask) : ask()));
 }
 
 function observed(state: Tagging, operation: Operation, source: ReturnType<Client['executeRequestOperation']>): ReturnType<Client['executeRequestOperation']> {

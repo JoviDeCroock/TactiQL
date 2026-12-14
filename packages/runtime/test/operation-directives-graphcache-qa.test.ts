@@ -445,31 +445,41 @@ describe.each(['react', 'preact'] as const)('%s, Graphcache: a mutation in other
   // urql's hook lets go of a reader's request after the render that read it and subscribes again
   // as it commits (Preact after paint): a re-ask in between is dropped by urql, and the store
   // still has the older record. The request that subscribes again asks the network, once.
+  // Mutated at once after its first render, the ask again after the mutation's answer is on its way
+  // when urql's hook lets go of the reader's first request (a teardown held until the ask answers).
+  // Two orders then, and the test cannot choose between them: the ask answers before the hook subscribes
+  // again (React's passive effects, Preact after paint), or after. Before, nothing heard the answer and
+  // an ask stays owed to the reader, which Graphcache's store already answers: \`owing\` drops it, as the
+  // cache holds an answer from the ask or after it. Without that check one more request goes out in
+  // about half the runs (React), so the scenario runs eight times on fresh clients: that order comes in
+  // all but one run in 256, and every run must count two requests.
   it.each(['at once after its first render', 'once what was asked has settled'] as const)('mutated %s: the reader is asked once, its data stays on screen, and it ends on the answer', async (when) => {
-    const { fetch, sent } = server();
-    const api = apiOf(framework, 'graphcache', fetch);
-    const { writes, prices } = projects.get(framework)!;
-    const view = await screen(framework, api.client);
-    try {
-      view.show(prices.Price);
-      await view.until(([canada]) => expect(canada).toBe('Kettle CA 10'));
-      const fallbacks = view.fallbacks.count;
-      if (when === 'once what was asked has settled') await settled(sent);
-      expect(await writes.renameInUS(api, 'p1', 'Soon')).toBe('Soon US 10');
-      await view.until(([canada]) => expect(canada).toBe('Soon CA 10'));
-      await settled(sent);
-      await new Promise((settle) => setTimeout(settle, 100));
-      // At the server: the first load, and once after the mutation's answer. In React, when the
-      // mutation's answer lands before the view registers, the staleness rule asks it too.
-      if (framework === 'react' && queriesIn(sent).length === 3) expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA', 'p1 CA']);
-      else expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA']);
-      // The record it had stays on screen meanwhile: no fallback after the first data.
-      expect(view.fallbacks.count).toBe(fallbacks);
-      expect(view.text().split(';')[0]).toBe('Soon CA 10');
-    } finally {
-      view.unmount();
+    for (let run = 0; run < (when === 'at once after its first render' ? 8 : 1); run++) {
+      const { fetch, sent } = server();
+      const api = apiOf(framework, 'graphcache', fetch);
+      const { writes, prices } = projects.get(framework)!;
+      const view = await screen(framework, api.client);
+      try {
+        view.show(prices.Price);
+        await view.until(([canada]) => expect(canada).toBe('Kettle CA 10'));
+        const fallbacks = view.fallbacks.count;
+        if (when === 'once what was asked has settled') await settled(sent);
+        expect(await writes.renameInUS(api, 'p1', 'Soon')).toBe('Soon US 10');
+        await view.until(([canada]) => expect(canada).toBe('Soon CA 10'));
+        await settled(sent);
+        await new Promise((settle) => setTimeout(settle, 100));
+        // At the server: the first load, and once after the mutation's answer. In React, when the
+        // mutation's answer lands before the view registers, the staleness rule asks it too, while
+        // the ask again is on its way: that ask's answer is from after the write, and it is not sent.
+        expect(queriesIn(sent), `run ${run + 1}`).toEqual(['p1 CA', 'p1 CA']);
+        // The record it had stays on screen meanwhile: no fallback after the first data.
+        expect(view.fallbacks.count).toBe(fallbacks);
+        expect(view.text().split(';')[0]).toBe('Soon CA 10');
+      } finally {
+        view.unmount();
+      }
     }
-  }, compileLimit(1));
+  }, compileLimit(4));
 
   it('answered as the reader\'s first data is committed: the reader is asked once, and ends on the answer', async () => {
     const mutation = gate();
@@ -488,8 +498,8 @@ describe.each(['react', 'preact'] as const)('%s, Graphcache: a mutation in other
       await settled(sent);
       await new Promise((settle) => setTimeout(settle, 100));
       // React registers the view as it commits, after the mutation: the staleness rule asks it too,
-      // beside the ask again on its way (stale: patch).
-      expect(queriesIn(sent)).toEqual(framework === 'react' ? ['p1 CA', 'p1 CA', 'p1 CA'] : ['p1 CA', 'p1 CA']);
+      // while the ask again (sent after the write) is on its way: not sent.
+      expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA']);
       expect(view.text().split(';')[0]).toBe('Soon CA 10');
     } finally {
       mutation.release();
@@ -512,7 +522,7 @@ describe.each(['react', 'preact'] as const)('%s, Graphcache: a mutation in other
       await view.until(([canada]) => expect(canada).toBe('Later CA 10'));
       await settled(sent);
       await new Promise((settle) => setTimeout(settle, 100));
-      expect(queriesIn(sent)).toEqual(framework === 'react' ? ['p1 CA', 'p1 CA', 'p1 CA'] : ['p1 CA', 'p1 CA']);
+      expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA']);
     } finally {
       mutations.release();
       view.unmount();

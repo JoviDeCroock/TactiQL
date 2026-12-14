@@ -19,6 +19,9 @@
  *    has the network asked beside it (`reread`), once the mutations whose optimistic values the
  *    cache shows settled. The earlier answer falls under 1, and is dropped already while that
  *    ask is on its way.
+ *    An ask again (`network-only`) of a key whose request sent after the last write is on its
+ *    way is not sent: that request's answer shows the write (`leans`). It is sent after all when
+ *    that request brings no data.
  * 3. `refetch()` shares only what is as new as this client's last write: a request on its
  *    way is shared when it was sent after the latest mutation event known at the call
  *    (`answerSince`), and what a refetch resolves with is an answer to such a request
@@ -47,6 +50,8 @@ interface Ledger {
   readonly sent: WeakMap<object, number>;
   /** The tick of this client's latest mutation event: a mutation sent or settled. */
   wrote: number;
+  /** How many of this client's mutations are sent and not settled (see `leans`). */
+  writing: number;
   /**
    * The tick of the latest query of each key the client forwarded, whatever its policy, until
    * a result of the key comes: what urql has on its way, with nothing of it in yet.
@@ -68,6 +73,20 @@ interface Ledger {
   readonly layered: Map<number, number>;
   /** Per key, the cache's re-read `reread` waits to ask of the network until no mutation is `layered`. */
   readonly deferred: Map<number, Operation>;
+  /**
+   * Per key, a `network-only` ask again not sent: a request of the key sent after the client's last
+   * write was on its way (`on`, its tick), whose answer shows that write (see `leans`).
+   */
+  readonly leaning: Map<number, { readonly on: number; readonly operation: Operation; readonly onLatest?: boolean }>;
+  /**
+   * The operations (by tag) a result of which came before the client forwarded them as seen here (a
+   * cache's read: it answers as the operation passes it), and per key the tick of the latest such
+   * query: in already, though `latest` holds it (see `leaned`).
+   */
+  readonly inFirst: WeakSet<object>;
+  readonly readFirst: Map<number, number>;
+  /** Tells `tagRequests` of an ask again that leaned on a request whose answer did not come: owed to the key's next reader. */
+  readonly owes: (operation: Operation) => void;
   /** Per key, the latest `network-only` ask of it: urql's queue keeps only the latest of a key, and so does `ensure`. */
   readonly asked: Map<number, Operation>;
   /** How many times each operation (by tag) was forwarded, and how many network answers came out with it (see `arrived`). */
@@ -166,10 +185,12 @@ export interface LedgerOptions {
   readonly restComing?: (operation: Operation) => boolean;
   /** Whether an ask is the app's refetch (`refetch()`, a poll, a `<Later>`'s `retry`), not a read or a cache's own ask. */
   readonly refetches?: (operation: Operation) => boolean;
+  /** An ask again that leaned on a request whose answer brought no data, or which was let go of: sent again, and owed if nothing reads the key (see `leans`). */
+  readonly owes?: (operation: Operation) => void;
 }
 
 /** Keeps the client's ledger (see the module comment). Once per client, before any other wrapper. */
-export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restComing = () => false, refetches = () => false }: LedgerOptions = {}): LedgerOf {
+export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restComing = () => false, refetches = () => false, owes = () => {} }: LedgerOptions = {}): LedgerOf {
   const view: LedgerOf = {
     onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key),
     onItsWaySinceWrite: (key) => {
@@ -187,7 +208,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const ledger: Ledger = {
-    tick: 0, sent: new WeakMap(), wrote: 0, latest: new Map(), onItsWay: new Map(), streaming: new Map(), reread: new Map(), layered: new Map(), deferred: new Map(), asked: new Map(), waiting: new Map(), passed: new Map(),
+    tick: 0, sent: new WeakMap(), wrote: 0, writing: 0, latest: new Map(), onItsWay: new Map(), streaming: new Map(), reread: new Map(), layered: new Map(), deferred: new Map(), leaning: new Map(), inFirst: new WeakSet(), readFirst: new Map(), owes, asked: new Map(), waiting: new Map(), passed: new Map(),
     reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restComing, holds: (operation) => held(client, operation.key) && refetches(operation),
     forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false,
   };
@@ -204,8 +225,13 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     ledger.sent.set(id, tick);
     ledger.forwards.set(id, (ledger.forwards.get(id) ?? 0) + 1);
     if (operation.kind === 'mutation') ledger.wrote = tick;
-    else if (operation.kind === 'query') ledger.latest.set(operation.key, tick);
+    else if (operation.kind === 'query') {
+      ledger.latest.set(operation.key, tick);
+      if (ledger.inFirst.has(id)) ledger.readFirst.set(operation.key, tick);
+    }
     if (operation.kind === 'query' && operation.context.requestPolicy === 'network-only') {
+      // A request of the key goes out: what an ask leaned on is newer still.
+      ledger.leaning.delete(operation.key);
       const ways = ledger.onItsWay.get(operation.key);
       if (ways) ways.add(tick);
       else ledger.onItsWay.set(operation.key, new Set([tick]));
@@ -218,17 +244,29 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
       const settles = () => {
         if (settled) return;
         settled = true;
+        ledger.writing--;
         ledger.wrote = ++ledger.tick;
         unlayer(client, ledger, operation.key);
       };
       // Let go of before its result (its caller left): it may have run on the server all the same.
-      return withPromise(pipe(source, onPush((result) => !result.hasNext && settles()), onEnd(settles)));
+      return withPromise(pipe(
+        source,
+        onStart(() => void ledger.writing++),
+        onPush((result) => !result.hasNext && settles()),
+        onEnd(settles),
+      ));
     }
     if (operation.kind !== 'query') return withPromise(source);
     return withPromise(pipe(
       source,
       onPush((result) => {
-        if (!result.stale && result.operation.key === operation.key) ledger.latest.delete(operation.key);
+        // A read the cache handed out as the operation passed it (the document cache marks one `stale` while
+        // the key's request is let go of): in before the operation is seen forwarded.
+        if (result.operation.key === operation.key && !ledger.sent.has(idOf(result.operation))) ledger.inFirst.add(idOf(result.operation));
+        if (!result.stale && result.operation.key === operation.key) {
+          ledger.latest.delete(operation.key);
+          answeredLatest(ledger, operation.key, result);
+        }
         if (!result.stale && result.operation.key === operation.key && networkAnswer(result)) {
           if (!result.hasNext || ledger.partsEnded(operation.key)) ledger.streaming.delete(operation.key);
           else {
@@ -249,6 +287,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     ));
   }) as Client['executeRequestOperation'];
   client.reexecuteOperation = (operation: Operation) => {
+    if (leans(ledger, operation, refetches)) return;
     // urql holds the key, nothing of it on its way, and would drop this ask: let go first (see `heldWhen`).
     if (operation.kind === 'query' && operation.context.requestPolicy !== 'network-only' && held(client, operation.key)) {
       ledger.reexecute(makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-first' }));
@@ -334,6 +373,62 @@ function ensure(ledger: Ledger, operation: Operation): void {
 }
 
 /**
+ * A `network-only` ask again (a cache's, or tactiql's: after a mutation, the staleness of a view)
+ * of a key whose request sent after this client's last write is on its way: that request's answer
+ * shows the write, and is the answer this ask would bring. It is not sent: it leans on that
+ * request (`leaning`, the latest of the key). A second write while that request is on its way
+ * makes it older than the write, and the ask after it is sent. The app's own refetch is always
+ * sent (the app asked for a request), and so is an ask the ledger forwards itself (`force`).
+ *
+ * Never while a mutation of this client is on its way: a cache asks again as the mutation's result
+ * passes its exchange, before the mutation settled here, and a request sent while it ran (after it
+ * was sent) may have been read by the server before it.
+ */
+function leans(ledger: Ledger, operation: Operation, refetches: (operation: Operation) => boolean): boolean {
+  if (operation.kind !== 'query' || operation.context.requestPolicy !== 'network-only' || refetches(operation) || ledger.holds(operation) || ledger.writing) return false;
+  const newest = newestOnItsWay(ledger, operation.key);
+  if (newest === undefined || newest <= ledger.wrote) return false;
+  ledger.leaning.set(operation.key, { on: newest, operation });
+  return true;
+}
+
+/**
+ * What an ask leaned on answered (or was let go of, `result` undefined): with data, it answered
+ * the ask too. Without (an error, an empty answer, a teardown before the answer), the ask is sent
+ * after all; urql takes it only of a key something reads, and one nothing reads now is owed to the
+ * key's next reader (`owes`).
+ */
+function leaned(ledger: Ledger, key: number, result: OperationResult | undefined): void {
+  const leaning = ledger.leaning.get(key);
+  // A result of another request of the key (an older one) while the one leaned on is on its way. A
+  // reader's query the ask waits on (`onLatest`) is decided as its result comes (`answeredLatest`).
+  if (!leaning || (result && ledger.onItsWay.get(key)?.has(leaning.on))) return;
+  ledger.leaning.delete(key);
+  if (result?.data != null) return;
+  // After the teardown or the answer is through urql: a reader that subscribes again has by then.
+  queueMicrotask(() => {
+    const { operation } = leaning;
+    // A query of the key forwarded after the write with nothing of it in yet (a reader that
+    // subscribed again, the cache lacking the key): its result tells, the cache's read or the
+    // network's answer. One the cache answered as it passed is in already.
+    const latest = ledger.latest.get(key);
+    if (latest !== undefined && latest > ledger.wrote && ledger.readFirst.get(key) !== latest) return void ledger.leaning.set(key, { on: latest, operation, onLatest: true });
+    ledger.owes(operation);
+    ledger.reexecute(operation);
+  });
+}
+
+/** The result of a query forwarded after the write that an ask leans on (`onLatest`): a network answer with data answers it, a read of the cache does not. */
+function answeredLatest(ledger: Ledger, key: number, result: OperationResult): void {
+  const leaning = ledger.leaning.get(key);
+  if (!leaning?.onLatest) return;
+  ledger.leaning.delete(key);
+  if (networkAnswer(result) && result.data != null) return;
+  ledger.owes(leaning.operation);
+  ledger.reexecute(leaning.operation);
+}
+
+/**
  * A cache asked a query again from its own data (Graphcache after a mutation that returned an
  * object it reads) while a request of it from before the write is on its way: the network is
  * asked too, `network-only`, so that the answer from before the write is superseded (rule 1)
@@ -405,6 +500,7 @@ function forget(ledger: Ledger, key: number): void {
   ledger.latest.delete(key);
   ledger.onItsWay.delete(key);
   ledger.streaming.delete(key);
+  leaned(ledger, key, undefined);
   settle(ledger, key, undefined, undefined);
 }
 
@@ -454,6 +550,7 @@ function arrived(ledger: Ledger, result: OperationResult): void {
   if (tick !== undefined && ways?.has(tick)) answeredOne(ledger, key, tick);
   else if (ways && again && !ledger.observes()) answeredOne(ledger, key, Math.min(...ways));
   if (again && !ledger.observes()) rewritten(ledger, result);
+  leaned(ledger, key, result);
   settle(ledger, key, result, tick);
 }
 
