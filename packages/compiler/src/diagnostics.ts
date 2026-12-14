@@ -4060,6 +4060,16 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'plain-rows-that-name-the-fields',
+        when: "A package reads the rows by field names in a list of strings in its options (minisearch's `fields: string[]`), and a name there is not known until the program runs or names no field",
+        title: 'Hand it plain rows that name the fields',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <p>{new Index(todos, { fields: names }).search('a').length}</p>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <p>{new Index(todos.map((todo) => ({ id: todo.id, text: todo.text })), { fields: names }).search('a').length}</p>;",
+        setup: 'declare class Index<T> { constructor(documents: readonly T[], options: { fields: string[]; extractField?: (document: T, field: string) => unknown }); search(query: string): { id: unknown }[] }\n' +
+          'export function Page({ names }: { names: string[] }) {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'functions-in-sight',
         when: "A value the compiler cannot open (a call's result, a prop) may hold functions a library calls with the data (antd's column `render`)",
         title: 'Write the functions where the compiler can follow them',

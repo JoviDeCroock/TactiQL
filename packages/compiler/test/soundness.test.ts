@@ -2442,14 +2442,40 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it("selects on rows put into a package's object it follows the keys the call that made it names", () => {
     // Was: `index.add(todo)` after `new Keyed(rows, { keys: ['text'] })` selected on the row what is read off the results
     // alone, not `text`, which the package reads of every row it holds; so did `setCollection(todos)`.
+    // One made of no rows beside options (`new Keyed<Todo>([], { keys })`) was not followed: TACTIQL1001 at its reads.
     const result = compile('libraryFillKeys.ts');
-    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['18 TACTIQL1007', '19 TACTIQL1001', '29 TACTIQL1007']);
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['29 TACTIQL1007']);
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     expect(rootFields(all.libraryFillKeys_AddedQuery!, 'todos')).toEqual(['done', 'text']);
     expect(rootFields(all.libraryFillKeys_AddedQuery2!, 'todos')).toEqual(['done', 'text']);
-    for (const name of ['ReplacedQuery', 'ReplacedQuery2', 'AliasedQuery', 'AliasedQuery2']) {
+    for (const name of ['ReplacedQuery', 'ReplacedQuery2', 'MadeEmptyQuery', 'AliasedQuery', 'AliasedQuery2']) {
       expect(rootFields(all[`libraryFillKeys_${name}`]!, 'todos'), name).toEqual(['text']);
     }
+    for (const name of ['FieldsOfFilledQuery', 'FieldsOfFilledQuery2']) expect(rootFields(all[`libraryFillKeys_${name}`]!, 'todos'), name).toEqual(['done', 'text']);
+  });
+
+  it("selects the fields a list of strings names in options typed by the rows' type parameter, and says one it cannot read", () => {
+    // Was: `new ListIndex(rows, { fields: ['text'] })` (minisearch's `fields: string[]` of `Options<T>`) selected nothing
+    // and said nothing, where `{ field: 'text' }` at a member typed `string` selects text.
+    const result = compile('libraryKeyLists.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual(
+      ['23:84', '27:84', '31:67', '36:76', '40:75', '45:65'].map((at) => `${at} TACTIQL1352 plain-rows-that-name-the-fields`).sort());
+    expect(failures(result.diagnostics)[0]!.message).toContain('by the names in "fields", typed string[], which nothing ties to Todo');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const read of [/author \{[^}]*\bname\b/, /\bdone\b/, /\btext\b/]) expect(all.libraryKeyLists_ListedQuery!).toMatch(read);
+    expect(rootFields(all.libraryKeyLists_OptionsAsConstQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.libraryKeyLists_NotKeysQuery!, 'todos')).toEqual(['text']);
+  });
+
+  it("says options a call hands a package that the compiler cannot see, where a member typed plain string names the field it reads, and selects one typed as field names", () => {
+    // Was: a parameter, a prop or another module's value at `options: PickOptions<T>` selected nothing and said nothing,
+    // where `{ field: 'text' }` written in the call selects text; `{ field: 'text' | 'done' }` selected nothing either.
+    const result = compile('libraryKeysUnseen.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual(
+      ['8:51', '11:51', '14:51', '22:52'].map((at) => `${at} TACTIQL1352 plain-rows-that-name-the-fields`).sort());
+    expect(failures(result.diagnostics)[0]!.message).toContain('by the name in "field", typed string, which nothing ties to Todo, and "options" is not known until the program runs');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.libraryKeysUnseen_NarrowedQuery!, 'todos')).toEqual(['done', 'text']);
   });
 
   it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {

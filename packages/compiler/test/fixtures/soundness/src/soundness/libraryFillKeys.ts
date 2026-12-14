@@ -1,4 +1,4 @@
-import Keyed from 'keyed-search';
+import Keyed, { FieldIndex } from 'keyed-search';
 import { startQuery, type Todo } from '../graphql';
 
 // Rows put into a package's object it follows are read by the keys the call that made it names (`new Fuse(rows, { keys })`),
@@ -27,4 +27,12 @@ export function Aliased(query: string) {
 // Not followed (a parameter): said where the rows are put in.
 export function fillGiven(index: Keyed<Todo>) {
   index.add(startQuery().todos({ limit: 6 })[0]!);
+}
+// Made of options alone, the rows given later (`new MiniSearch<Todo>({ fields })`, then `addAll`, `add`): what its options
+// name is read of each.
+export function FieldsOfFilled(query: string) {
+  const index = new FieldIndex<Todo>({ fields: ['text'], storeFields: ['done'] });
+  index.addAll(startQuery().todos({ limit: 7 }));
+  index.add(startQuery().todos({ limit: 8 })[0]!);
+  return index.search(query).map((result) => result.id);
 }
