@@ -17,7 +17,8 @@
  * `'as mounted'` is a row where the invariant holds. Where it does not today:
  *
  * - Document cache: the later mount asks where its twin is patched in place and sends nothing
- *   (N2, N3, N4, N5, M1, and M3, where another view shows the same todo all along). In M2 it
+ *   (N2, N3, N4, N5, M1, and M3, where another view shows the same todo all along: in React
+ *   only by a race, see its row). In M2 it
  *   starts the feed over at page one, and in React the feed's two pages, unmounted, are asked
  *   again by the mutation.
  * - Graphcache: the later mount asks where its twin does not (N1, N4, N5, A1) and does not ask
@@ -70,7 +71,8 @@ const seen = (shows: string, ...sent: string[]): Seen => ({ shows, sent: sent.so
  * invariant holding: the later mount shows what the twin shows and the server received the same.
  */
 interface Pin {
-  later: Seen | 'as mounted';
+  /** `either`: today the later mount does one of these, by a race (see M3). */
+  later: Seen | 'as mounted' | { either: readonly Seen[] };
   mounted: Seen;
 }
 
@@ -273,7 +275,12 @@ ROWS.push(
     away: (app) => [ById(app)],
     act: async ({ handles }) => void (await handles.toggle('t1')),
     today: {
-      'document cache': { later: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1'), mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1') },
+      'document cache': {
+        // React: asked (stale: patch) or not, by whether the staleness check of the new view runs
+        // before or after the answer the other view's data gave it (3 runs in 12 asked nothing).
+        react: { later: { either: [seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1'), seen('t1 one done by Ada;', 'toggle_toggleMutation t1')] }, mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1') },
+        preact: { later: seen('t1 one done by Ada;', 'toggle_toggleMutation t1', 'ByIdQuery t1'), mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1') },
+      },
       Graphcache: { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggle_toggleMutation t1') },
     },
   },
@@ -393,7 +400,10 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
       }
       const pinned = row.today[cache]!;
       const pin = 'react' in pinned ? pinned[framework] : pinned;
-      expect(saw).toEqual({ later: pin.later === 'as mounted' ? pin.mounted : pin.later, mounted: pin.mounted });
+      if (typeof pin.later === 'object' && 'either' in pin.later) {
+        expect(saw.mounted).toEqual(pin.mounted);
+        expect(pin.later.either).toContainEqual(saw.later);
+      } else expect(saw).toEqual({ later: pin.later === 'as mounted' ? pin.mounted : pin.later, mounted: pin.mounted });
     }, compileLimit(2));
   });
 });
