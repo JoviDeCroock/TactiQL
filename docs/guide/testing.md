@@ -86,6 +86,9 @@ export const html = await new Response(prelude).text(); // <header>Hello, Ada</h
   One that throws, at once or between events, is an error at that field and ends it; when
   its events end, so does the subscription (`for await` finishes); when the subscription
   ends first, its iterator is closed (`return()`), also while it waits for an event.
+  As urql does when a server ends a subscription, the last event is handed out once more as
+  the end: under Graphcache, the subscription's `updates` function runs twice for that event,
+  also when it is the only one, so write it to change nothing the second time.
 - Mutations go through the real cache and the real optimistic code: urql's document cache
   by default, Graphcache with `mockClient(fixture, { exchanges: [cacheExchange({ ...graphcache })] })`.
   React and Preact screens, server rendering and `connect(client)` (`fetch`, `query`,
