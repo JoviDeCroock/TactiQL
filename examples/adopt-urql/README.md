@@ -43,7 +43,7 @@ query BookDetailsQuery($id: ID!) {
     year
   }
 }
-# why each field: tactiql print BookDetailsQuery --json --fields
+# why each field: pnpm exec tactiql print BookDetailsQuery --json --fields
 
 # BookDetails_renameBookMutation (mutation) in src/BookDetails.tsx
 # id: c5e0fe0ddb8ef7d124c7e971bd4bea5de9c01ee3b5f301a45bc1a3a5d936c6e8
@@ -62,9 +62,10 @@ mutation BookDetails_renameBookMutation($id: ID!, $title: String!) {
     year  # for other queries
   }
 }
-# why each field: tactiql print BookDetails_renameBookMutation --json --fields
+# why each field: pnpm exec tactiql print BookDetails_renameBookMutation --json --fields
 # after renameBook, with Graphcache (mounted queries):
 #   BookDetailsQuery: asked again when it shows no Book in Author.books: list of Book
+# to ask fewer: carry in the result what they read, put what the call adds into its list with insert ({ into }), or give the call refetch: false (asks none) or refetch: ['Type'] (only the queries that can hold those types): pnpm exec tactiql agents mutations
 
 ```
 
