@@ -3,7 +3,7 @@ import { startQuery } from '../graphql';
 // Generic wrappers around a function the app passes. One hands its rest arguments on whole (`debounce`): what the
 // function reads is selected, typed or generic (`show`), and nothing is said; a generic one that keeps its argument
 // outside (`keep`) is said where it keeps it. One returns a function that takes its argument by the
-// wrapper's type parameter and keeps it in the wrapper's cache (`memo`), handed to map: not followed, so said there.
+// wrapper's type parameter and keys the wrapper's cache with it (`memo`), handed to map: what the typed function reads.
 
 function debounce<TArgs extends unknown[]>(func: (...args: TArgs) => unknown, delay = 10) {
   let timer: ReturnType<typeof setTimeout> | undefined;

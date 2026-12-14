@@ -114,7 +114,7 @@ import {
   AGAIN_BINDING, ANY_MEMBER, BUILTIN_WRITES, CALLED, CALLS_DEEP, COMPUTED, COMPUTED_KEY, CYCLE,
   DEPENDENCY_HOOKS, EFFECT_HOOKS, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FEED_MEMBERS, FOLLOWING,
   HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, HOOK_MODULES, INDEX_NAME, IS_TEMPORARY_BINDING, KEYS_BINDING,
-  LATER_BUILTINS, LATER_HOOKS, LIST_NAMES, LIVE_MEMBERS, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
+  LATER_BUILTINS, LATER_HOOKS, LIST_NAMES, LIVE_MEMBERS, MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
   NOTHING_PASSED, NO_DEFAULT, NO_KEYS, NO_NAMES, NO_ROOTS, OPAQUE_DEPTH, OPERATION_ENTRIES,
   PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROMISE_OWN_MEMBERS, PROTOTYPE, QUIET, QUIET_ANY_CALLEES,
   QUIET_ITERABLES, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
@@ -27751,12 +27751,103 @@ export class ModuleAnalysis extends CheckerAccess {
       // (A type written with one that the walk does not account for, `readonly [U, number]` of `U extends { text: string }`:
       // left to the analysis before this one, which reads it by what the type says.)
       if (written) continue;
+      // (Not its own, and only a key of the wrapper's own map and an argument of the function the wrapper is given, `memo(fn)`'s
+      // `cache.get(arg)` and `fn(arg)`: what that function's written parameter type says it reads, as for a call of it.)
+      if (!own && this.keyedForwardSelects(receiver, given, fn, parameter)) continue;
       this.report('error', codes.slotNotTraceable, receiver,
         `"${this.text(call.expression)}" hands each item of "${this.text(receiver)}" to "${this.shortText(given)}", whose parameter "${this.shortText(parameter.name)}" ` +
           `is typed by a type parameter, and the compiler does not follow what it reads there, so it is not fetched. Type the parameter with the fields it ` +
           `reads, or read them in a function written in the call.`,
         { recipe: 'type-with-fields' });
     }
+  }
+
+  /**
+   * Items of a list handed to a callback whose parameter is typed by a type parameter of a function around it, where every
+   * use of it is a key of a map that function keeps to itself or an argument of a function it is given (see
+   * `keyedAndForwarded`): selected by the written parameter type of each function bound there, the one this call of the
+   * wrapper is given where it is written in the call (`todos.map(memo(textOf))`), else every one its calls are given. False,
+   * selecting nothing, where any of them is not one with a written type of its own.
+   */
+  private keyedForwardSelects(receiver: Ast.Node, given: Ast.Node, fn: FnNode, parameter: Ast.ParameterDeclaration): boolean {
+    const place = this.keyedAndForwarded(fn, parameter);
+    if (!place) return false;
+    const made = this.skipOuter(given);
+    const passed = made.kind === this.kind.CallExpression && (made as Ast.CallExpression).arguments.length > place.index &&
+      !(made as Ast.CallExpression).arguments.some((arg) => arg.kind === this.kind.SpreadElement) && same(this.onlyFunctionCalled(made as Ast.CallExpression), place.owner)
+      ? this.functionsCalled((made as Ast.CallExpression).arguments[place.index]!) : undefined;
+    const binders = passed ? { ...passed, overflow: false } : this.host.bindersOf(place.owner, place.index, []);
+    if (!binders.fns.length || binders.overflow || binders.unknown || binders.untyped || (passed && passed.params.length)) return false;
+    const types: Sync.Type[] = [];
+    for (const binder of binders.fns) {
+      const taken = binder.parameters[place.at];
+      if (!taken?.type || taken.dotDotDotToken || this.namesTypeParameter(taken.type, binder)) return false;
+      const type = this.withoutNullish(this.typeAt(taken));
+      if (this.isLoose(type) || type.isTypeParameter()) return false;
+      types.push(type);
+    }
+    const targets = this.resolve(receiver).targets;
+    if (!targets.length) return false;
+    for (const type of types) this.selectExpected(targets, type, receiver, undefined, 0);
+    return true;
+  }
+
+  /**
+   * Where every use of a callback's parameter is a key of a `Map` or `WeakMap` declared in a function around it and used
+   * only by `get`, `set`, `has` and `delete` (`cache.has(arg)`, `cache.set(arg, ...)`), or an argument at one place of
+   * a parameter of a function around it that is never assigned (`fn(arg)` in `memo(fn)`): that parameter and place.
+   */
+  private keyedAndForwarded(fn: FnNode, parameter: Ast.ParameterDeclaration): { owner: FnNode; index: number; at: number } | undefined {
+    const k = this.kind;
+    if (parameter.name.kind !== k.Identifier) return undefined;
+    let target: { owner: FnNode; index: number; at: number } | undefined;
+    for (const use of this.usesOf(parameter.name as Ast.Identifier)) {
+      const call = use.parent;
+      if (call?.kind !== k.CallExpression) return undefined;
+      const at = (call as Ast.CallExpression).arguments.indexOf(use as Ast.Expression);
+      if (at < 0) return undefined;
+      const callee = this.skipOuter((call as Ast.CallExpression).expression);
+      if (callee.kind === k.PropertyAccessExpression) {
+        if (at !== 0 || !MAP_KEYED.has((callee as Ast.PropertyAccessExpression).name.text) || !this.privateMap((callee as Ast.PropertyAccessExpression).expression, fn)) return undefined;
+        continue;
+      }
+      let found: { owner: FnNode; index: number; at: number } | undefined;
+      for (let up: Ast.Node | undefined = fn.parent; up && !found; up = up.parent) {
+        if (!this.isFnNode(up)) continue;
+        const index = this.unwrittenParameter(up as FnNode, callee);
+        if (index !== undefined) found = { owner: up as FnNode, index, at };
+      }
+      if (!found || (target && (target.owner !== found.owner || target.index !== found.index || target.at !== found.at))) return undefined;
+      target = found;
+    }
+    return target;
+  }
+
+  /** Whether a name is a `Map` or `WeakMap` declared by a `const` in a function around `fn`, used only by `get`, `set`, `has` and `delete`. */
+  private privateMap(node: Ast.Node, fn: FnNode): boolean {
+    const k = this.kind;
+    const name = this.skipOuter(node);
+    if (name.kind !== k.Identifier) return false;
+    const symbol = this.checker.getNonNullableType(this.typeAt(name)).getSymbol();
+    if (!symbol || !['Map', 'WeakMap'].includes(symbol.name)) return false;
+    let declared: Ast.Identifier | undefined;
+    for (let up: Ast.Node | undefined = fn.parent; up && !declared; up = up.parent) {
+      if (!this.isFnNode(up) || (up as FnNode).body?.kind !== k.Block) continue;
+      for (const statement of ((up as FnNode).body as Ast.Block).statements) {
+        if (statement.kind !== k.VariableStatement || !((statement as Ast.VariableStatement).declarationList.flags & this.host.backend.ast.NodeFlags.Const)) continue;
+        for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
+          if (declaration.name.kind === k.Identifier && (declaration.name as Ast.Identifier).text === (name as Ast.Identifier).text &&
+              this.symbolAt(declaration.name) === this.symbolAt(name)) declared = declaration.name as Ast.Identifier;
+        }
+      }
+    }
+    if (!declared) return false;
+    return this.usesOf(declared).every((use) => {
+      const access = use.parent;
+      return access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, use) &&
+        MAP_KEYED.has((access as Ast.PropertyAccessExpression).name.text) && access.parent?.kind === k.CallExpression &&
+        same((access.parent as Ast.CallExpression).expression, access);
+    });
   }
 
   /**

@@ -49,6 +49,8 @@ export const CALLS_DEEP = 8;
 export const WIDE_KEY = 5;
 /** The built-ins that write members onto their first argument (see `builtinMemberWrites`). */
 export const BUILTIN_WRITES = new Set(['defineProperty', 'defineProperties', 'assign', 'setPrototypeOf']);
+/** The methods of a `Map` or `WeakMap` that take a key and hand nothing of it out (see `privateMap`). */
+export const MAP_KEYED = new Set(['get', 'set', 'has', 'delete']);
 
 /** Which parameters of an array method's callback get an element of the list. */
 export const ELEMENT_PARAMETERS: Record<string, readonly number[]> = {

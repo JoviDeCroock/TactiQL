@@ -715,6 +715,18 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       case k.SpreadElement: {
         // `[...items]`: a new list of the same items; what else it holds is beside them (`[...items, extra]`).
         const literal = parent.parent;
+        // `kept.push(...items)` of a `kept` declared outside the function, or of `this`: its items put where the call cannot
+        // see them, as `kept.push(item)` puts one. (Into a container of its own, left to the analysis before this one.)
+        if (role === 'list' && (literal?.kind === k.CallExpression || literal?.kind === k.NewExpression)) {
+          const builtin = relations.builtin(literal as Ast.CallExpression | Ast.NewExpression);
+          let base = builtin?.receiver && skipOuter(builtin.receiver);
+          while (base && (base.kind === k.PropertyAccessExpression || base.kind === k.ElementAccessExpression)) {
+            base = skipOuter((base as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).expression);
+          }
+          const outside = !!base && (base.kind === k.ThisKeyword || (base.kind === k.Identifier && !declarationIn(base as Ast.Identifier)));
+          if (builtin?.receiver && FILLERS.has(builtin.name) && outside) return into(builtin.receiver, parent);
+          break;
+        }
         if (role === 'item' || role === 'pair' || literal?.kind !== k.ArrayLiteralExpression) break;
         besideIn(literal as Ast.ArrayLiteralExpression, parent);
         return push(literal, role === 'list' ? 'list' : 'box');
