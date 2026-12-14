@@ -158,6 +158,17 @@ declare module 'recharts' {
   export interface PieProps<DataPointType = any, DataValueType = any> extends DataProvider<DataPointType>, DataConsumer<DataPointType, DataValueType> {
     nameKey?: DataKey<DataPointType, DataValueType>;
   }
+  // The tooltip, as recharts types it in brief: `payload`'s items hold the row (`payload?: any`), `content` takes an
+  // element or a function (childColumnsTooltip.tsx).
+  export interface Payload<TValue, TName> { value?: TValue; name?: TName; color?: string; payload?: any }
+  export interface TooltipProps<TValue, TName> {
+    active?: boolean;
+    label?: any;
+    payload?: ReadonlyArray<Payload<TValue, TName>>;
+    content?: JSX.Element | ((props: TooltipProps<TValue, TName>) => unknown);
+    contentStyle?: { color?: string; padding?: number };
+  }
+  export const Tooltip: <TValue = any, TName = any>(props: TooltipProps<TValue, TName>) => JSX.Element;
   export const Pie: {
     <DataPointType = any, DataValueType = any>(outsideProps: PieProps<DataPointType, DataValueType>): JSX.Element;
     (outsideProps: PieProps<any, any>): JSX.Element;
