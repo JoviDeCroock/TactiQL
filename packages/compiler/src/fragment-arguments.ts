@@ -7,7 +7,7 @@
  */
 import { AmbientValues } from './ambient-values.ts';
 import type { Passed } from './analysis-results.ts';
-import type { FnNode, ParamPath, PropertyValues, Value, Write } from './analysis-types.ts';
+import type { FnNode, ParamPath } from './analysis-types.ts';
 import { within } from './analyze-functions.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
@@ -29,30 +29,14 @@ export abstract class FragmentArguments extends AmbientValues {
   protected abstract functionFromDeclaration(node: Ast.Node | undefined, depth?: number): FnNode | undefined;
   /** Follows a function value to its implementation, through wrappers declared outside the project (`memo(fn)`). */
   protected abstract functionFromExpression(expression: Ast.Node, depth?: number): FnNode | undefined;
-  /** The functions a callee may be: as `callbacksIn` finds them, and through `bindingSource` for a name bound by a pattern or a loop. */
-  protected abstract functionsCalled(callee: Ast.Node): Passed;
   /** Which functions a callee may run: the one decision every call, callback, JSX tag and summary of what a function runs goes through. */
   protected abstract functionsRun(callee: Ast.Node): Passed & { unknown?: Ast.Node };
-  /** Whether a node is an assignment (`=`, `+=`, `??=`, ...). */
-  protected abstract isAssignment(node: Ast.Node): node is Ast.BinaryExpression;
   /** Whether a function value may be one of the project's: its type has a signature declared in the project, or says nothing. */
   protected abstract mayBeProjectFunction(expression: Ast.Node): boolean;
   /** The functions a call of a member of a class, interface or object type of the project may run (`base.render(todo)`, `this.draw(todo)`). */
   protected abstract memberImplementations(callee: Ast.Node): Passed | undefined;
-  /** The parameter of the function around an expression that it is, as a path (`props.onSelect`, `onSelect` destructured from props, a `const` holding one); syntax only. */
-  protected abstract paramPathOf(expression: Ast.Node, depth?: number): ParamPath | undefined;
-  /** What property `name` of an object may hold, as far as the object is written out in this module. */
-  protected abstract propertyValues(expression: Ast.Node, name: string, depth?: number, binding?: Ast.Node): PropertyValues;
   /** Whether `fn` changes what `reference` (`x`, `props.x`) holds, by the rule for an argument (see `argumentWrite`), anywhere in it. */
   protected abstract reassignedIn(fn: FnNode, reference: Ast.Node): boolean;
-  /** Where the data in an expression comes from, kept by expression; a value that depends on itself is cut as a cycle. */
-  protected abstract resolve(node: Ast.Node): Value;
-  /** The expressions a function with a body returns, when every way out of it is a `return` of one. */
-  protected abstract returnedExpressions(fn: FnNode | Ast.GetAccessorDeclaration): Ast.Node[] | undefined;
-  /** For what a call returns (`resolveCall`): every function a callee that does not name its function may be, with `unknown` where the compiler cannot follow it; undefined for a callee that names its function. */
-  protected abstract valueCallees(call: Ast.CallExpression): { fns: readonly FnNode[]; unknown?: Ast.Node } | undefined;
-  /** How the binding a declaration name introduces is written after it is declared. */
-  protected abstract writesOf(name: Ast.Node): readonly Write[];
 
   // ---------------------------------------------------------------------------
   // Fragment arguments: parameters of a fragment function that are not schema data
