@@ -57,6 +57,12 @@ export interface TactiqlConfig {
    */
   keys?: Record<string, string[] | null>;
   /**
+   * With Graphcache: the object types without key fields that `keys` does not name are embedded
+   * on purpose, each kept inside the object that holds it, so `tactiql check` stops noting them.
+   * A type with a field of type `ID` is still noted: such a field is likely its key.
+   */
+  embedKeyless?: boolean;
+  /**
    * What a mutation result or subscription event selects on each object with key fields.
    * `shared` (the default) also selects the fields without arguments that the project's
    * queries select on its type, so the result updates what they show; `own` selects only
@@ -166,6 +172,8 @@ export interface ResolvedConfig {
   keyFields: readonly string[];
   /** The config's `keys`: per type, its key fields, or `null` for none. */
   keys: Readonly<Record<string, readonly string[] | null>>;
+  /** The config's `embedKeyless`: the keyless note names only the types without key fields that have an `ID` field. */
+  embedKeyless: boolean;
   mutationResults: 'shared' | 'own';
   signals: boolean;
   serverComponents: boolean;
@@ -254,6 +262,7 @@ export function resolveConfig(config: TactiqlConfig, cwd: string = process.cwd()
     fragmentArguments: config.fragmentArguments ?? 'inline',
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
     keys: keysOf(config.keys),
+    embedKeyless: embedKeylessOf(config.embedKeyless),
     mutationResults: config.mutationResults ?? 'shared',
     signals: config.signals ?? false,
     serverComponents: !!config.serverComponents,
@@ -288,6 +297,15 @@ function operationDirectivesConfig(directives: unknown): Readonly<Record<string,
     }
   }
   return directives as Record<string, readonly string[]>;
+}
+
+/** The config's `embedKeyless`: a boolean. */
+function embedKeylessOf(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') {
+    throw new Error(`tactiql: "embedKeyless" is ${JSON.stringify(value)}. It is true when the types without key fields are embedded on purpose, else false (the default).`);
+  }
+  return value;
 }
 
 /** The config's `keys`, each a list of field names or `null`; what the schema says of them is checked with it (`keysProblems`). */

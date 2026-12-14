@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { registry, TOPIC_NAMES, TOPICS, type CodeInfo, type Topic } from '@tactiql/compiler';
+import { runnable, runner } from './runner.ts';
 
 const TEMPLATE = new URL('../agents.md', import.meta.url);
 /** One file per topic, next to agents.md. */
@@ -23,6 +24,15 @@ function row(code: string, info: CodeInfo): string {
   return `| ${code} | ${cell(info.title)} | ${cell(info.rule)} |`;
 }
 
+/** How npm runs the installed CLI without ever downloading a package; `runner(directory)` gives the project's own. */
+export const NPM_FORM = 'npx --no -- tactiql';
+
+/** Where and how to run the commands the guide names; `form` is the project's (`runner`), in which they are written. */
+export function runSentence(form: string): string {
+  return `Run the commands below as written, in the package that has \`tactiql.config.*\` (a monorepo's app, not its root): \`${form} <command>\` runs the installed CLI and never downloads one. ` +
+    'Never plain `npx tactiql`: where `@tactiql/cli` is not installed, it downloads and runs an unrelated package of that name.\n';
+}
+
 /** One line per topic: the task, what goes wrong without it, and the command that prints it. */
 export function topicList(): string {
   return TOPIC_NAMES.map((topic) => `- ${TOPICS[topic].task} → \`tactiql agents ${topic}\``).join('\n') + '\n';
@@ -33,29 +43,42 @@ export function topicGuide(topic: Topic): string {
   return readFileSync(new URL(`${topic}.md`, TOPIC_DIR), 'utf8');
 }
 
+/** One topic as `tactiql agents <topic>` prints it: where to run its commands first, as the guide says it. */
+export function topicAlone(topic: Topic, form = NPM_FORM): string {
+  // At the start of its first paragraph (after the heading and a blank line): no line more than the file.
+  const text = topicGuide(topic);
+  const start = text.indexOf('\n\n') + 2;
+  return `${text.slice(0, start)}${runSentence(form).trimEnd()} ${text.slice(start)}`;
+}
+
 /**
  * The guide for coding agents: the hand-written part shipped with the CLI, with the
  * index of topics at its top and a table of every diagnostic generated from the registry,
  * so neither can drift from what the CLI knows.
  */
-export function agentGuide(): string {
+export function agentGuide(form = NPM_FORM): string {
   const template = readFileSync(TEMPLATE, 'utf8');
   const rows = Object.entries(registry)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([code, info]) => row(code, info));
   return template
+    .replace(' <!-- tactiql:run -->', ` ${runSentence(form).trimEnd()}`)
     .replace('<!-- tactiql:topics -->\n', topicList())
     .replace('<!-- tactiql:recipes -->', ['| Code | Meaning | Rule |', '| --- | --- | --- |', ...rows].join('\n'));
 }
 
 /** The guide and every topic, each once. */
-export function fullGuide(): string {
-  return [agentGuide(), ...TOPIC_NAMES.map(topicGuide)].map((part) => part.trimEnd()).join('\n\n') + '\n';
+export function fullGuide(form = NPM_FORM): string {
+  return [agentGuide(form), ...TOPIC_NAMES.map(topicGuide)].map((part) => part.trimEnd()).join('\n\n') + '\n';
 }
 
-/** Writes the guide into an AGENTS.md between markers, replacing an earlier copy. Returns whether it existed. */
+/**
+ * Writes the guide into an AGENTS.md between markers, replacing an earlier copy, with every command in
+ * the form of the project it is in (`runner`). Returns whether it existed.
+ */
 export function writeAgentsFile(file: string): 'created' | 'updated' | 'appended' {
-  const section = `${startMarker(VERSION)}\n${agentGuide().trimEnd()}\n${END}\n`;
+  const form = runner(dirname(file));
+  const section = `${startMarker(VERSION)}\n${runnable(agentGuide(form), form).trimEnd()}\n${END}\n`;
   if (!existsSync(file)) {
     writeFileSync(file, section);
     return 'created';

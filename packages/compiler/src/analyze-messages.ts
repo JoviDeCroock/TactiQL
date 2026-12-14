@@ -1,0 +1,82 @@
+/**
+ * What the analysis says in its diagnostics: TACTIQL1001's causes, help and recipes, the codes a
+ * kept value's reads are reported with, and TACTIQL1346's text.
+ */
+import { dirname, relative, sep } from 'node:path';
+import type { Lost } from './analysis-results.ts';
+import { LATER } from './codegen.ts';
+import { codes, type RecipeId } from './diagnostics.ts';
+
+/**
+ * TACTIQL1346's text: a part of a mutation's or a subscription's result. Its result comes whole, so
+ * `<Later>` would wait for all of it: there is nothing to show earlier.
+ */
+export function laterRefusal(operation: 'mutation' | 'subscription', name: string, by?: string): string {
+  const whole = operation === 'mutation'
+    ? "a mutation's result is awaited whole (await mutation.addTodo(...) resolves once, with all of it)"
+    : 'each event of a subscription comes whole';
+  return `<${LATER}> cannot defer <${name}> in a ${operation}'s result${by ? ` (${by} renders it there)` : ''}: ${whole}, so nothing could show a part of it earlier. ` +
+    `Render <${name}> outside <${LATER}> (it comes with the result), or start a query for its slow part where it is shown (startQuery(todo) in it).`;
+}
+
+/** Why data is lost at an expression (see `Lost`), for TACTIQL1001. */
+export const LOSS_CAUSES: Record<Lost['cause'], (lost: Lost) => string> = {
+  library: (lost) => `"${lost.callee}" is code the compiler does not see into, so it cannot tell what it returns`,
+  array: (lost) => `".${lost.callee}()" is not an array method the compiler follows`,
+  function: (lost) => `"${lost.callee}" returns data the compiler cannot trace back to what it is given or to its own query`,
+  cast: () => 'a cast hides where the value comes from',
+  key: () => 'the key does not name the property the compiler should follow',
+  value: () => 'its value does not come from a query or a parameter the compiler can follow',
+};
+
+/** What to do about it. */
+export const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
+  library: (lost) =>
+    `Read the fields where the data is still traced and hand "${lost.callee}" those values (or a plain object of them), ` +
+    'or transform the list with array methods the compiler follows: map, filter, flat, flatMap, slice, at, find, concat, a spread.',
+  array: () => 'Use one the compiler follows (map, filter, flat, flatMap, slice, at, find, concat, reduce, a spread), or copy first: [...list].sort(...).',
+  function: (lost) =>
+    `Fix the error inside "${lost.callee}" (\`tactiql check\` lists it), or have it return the data it is given or reads from its own query unchanged.`,
+  cast: () => 'Remove the cast and type the value with the generated types (Todo, Query[\'todos\']).',
+  key: () => 'Read the property by name, or type the key as the names it can be.',
+  value: () => 'Pass the data in as a parameter, or read it from startQuery() where it is used.',
+};
+
+/** The codes a state or a store's handoff, reads and actions are reported with (see `groupKept`). */
+export const KEPT_CODES = new Set<string>([codes.untraceable, codes.slotNotTraceable, codes.structuralArguments, codes.callbackData, codes.callbackUnbound]);
+
+/** The recipe for each, under TACTIQL1001. */
+export const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'TACTIQL1001'>> = {
+  library: 'use-followed-code',
+  array: 'use-followed-code',
+  function: 'return-what-it-is-given',
+  cast: 'drop-the-cast',
+  key: 'read-by-name',
+  value: 'pass-as-parameter',
+};
+
+/** The recipe for a reason TACTIQL1001 gives (see `Value.why`): the phrases are this module's own. */
+export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
+  [/keeps its value across renders/, 'keep-the-id'],
+  [/passes through unknown|a cast hides/, 'drop-the-cast'],
+  [/is filled |Fill it |is handed on at line/, 'fill-where-read'],
+  [/is a field of a class instance|is declared (at module level|in )/, 'local-list'],
+  [/cannot tell what it returns of what it is given/, 'use-followed-code'],
+  [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
+  [/the key does not name/, 'read-by-name'],
+  [/is a parameter of a function put in "/, 'write-in-the-list'],
+];
+
+export const whyRecipe = (why: string | undefined): RecipeId<'TACTIQL1001'> =>
+  WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
+
+/**
+ * The import a module needs to name the generated types a type's text names, from where `file` is:
+ * `import type { Issue } from '../graphql'`; undefined when it names none.
+ */
+export function typeImport(typeText: string, file: string, generated: string, isSchemaType: (name: string) => boolean): string | undefined {
+  const names = [...new Set(typeText.match(/\b[A-Za-z_]\w*\b/g) ?? [])].filter(isSchemaType);
+  if (!names.length) return undefined;
+  const path = relative(dirname(file), generated).split(sep).join('/').replace(/(\.d)?\.[mc]?tsx?$/, '');
+  return `import type { ${names.join(', ')} } from '${path.startsWith('.') ? path : `./${path}`}'`;
+}

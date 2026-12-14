@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { runner } from '../src/runner.ts';
+import { runnable, runner } from '../src/runner.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-runner-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -31,5 +31,28 @@ describe('runner', () => {
     ['field', { 'package.json': '{ "packageManager": "yarn@4.6.0" }', 'package-lock.json': '{}' }, 'yarn tactiql'],
   ] as const)('%s', (name, files, form) => {
     expect(runner(project(name, files))).toBe(form);
+  });
+});
+
+describe('runnable', () => {
+  it.each([
+    ['run `tactiql print X`', 'run `yarn tactiql print X`'],
+    ['npx tactiql init', 'yarn tactiql init'],
+    ['Run "tactiql <command> --help"', 'Run "yarn tactiql <command> --help"'],
+    ['(tactiql codegen).', '(yarn tactiql codegen).'],
+    // Already a form that never downloads, a name, the config file, a message's prefix, a word, the warning.
+    ['npx --no -- tactiql check', 'npx --no -- tactiql check'],
+    ['pnpm exec tactiql why a', 'pnpm exec tactiql why a'],
+    ['bunx --no-install tactiql agents', 'bunx --no-install tactiql agents'],
+    ['@tactiql/cli and tactiql.config.ts', '@tactiql/cli and tactiql.config.ts'],
+    ['tactiql: the tactiql config', 'tactiql: the tactiql config'],
+    ['tactiql printer, tactiql check-in', 'tactiql printer, tactiql check-in'],
+    ['Never plain npx tactiql: it downloads', 'Never plain npx tactiql: it downloads'],
+    // A sentence whose subject is the tool: the diff's title, a throw in tactiql itself.
+    ['tactiql diff against main (merge base 1a2b3c4d5): no operation changes.', 'tactiql diff against main (merge base 1a2b3c4d5): no operation changes.'],
+    ['tactiql check stopped on an error in tactiql itself', 'tactiql check stopped on an error in tactiql itself'],
+    ['Run "tactiql diff" against the base', 'Run "yarn tactiql diff" against the base'],
+  ])('%s', (text, written) => {
+    expect(runnable(text, 'yarn tactiql')).toBe(written);
   });
 });

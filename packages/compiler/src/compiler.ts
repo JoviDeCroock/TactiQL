@@ -30,7 +30,7 @@ import {
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
 import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
-import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessNote, keylessSelected } from './companions.ts';
+import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from './companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
 import { TypeLists, writeArtifact } from './compact.ts';
 import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport } from './checker-failure.ts';
@@ -768,13 +768,17 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * In a project that uses Graphcache: the note that names the object types the operations
-   * select without a key (see `keylessSelected`), with the config's two ways to settle each.
+   * In a project that uses Graphcache: the note that names the object types the queries select
+   * without a key (see `keylessSelected`; a mutation's result or a subscription's event is never
+   * read again by a key), with the config's two ways to settle them: key fields, or `embedKeyless`.
    */
-  keylessNote(operations: readonly Pick<LinkedOperation, 'document'>[]): string | undefined {
+  keylessNote(operations: readonly Pick<LinkedOperation, 'document' | 'kind'>[]): string | undefined {
     if (!(this.config.graphcache ?? dependsOnGraphcache(this.config.root))) return undefined;
-    return during({ task: 'writing the note on keyless types' }, () =>
-      keylessNote(keylessSelected(this.schema, operations.map((operation) => operation.document), (type) => this.keyFieldsOf(type), this.config.keys)));
+    return during({ task: 'writing the note on keyless types' }, () => {
+      const queries = operations.filter((operation) => operation.kind === 'query').map((operation) => operation.document);
+      const names = keylessSelected(this.schema, queries, (type) => this.keyFieldsOf(type), this.config.keys);
+      return keylessNote(names, (type) => idFieldsOf(this.schema, type), this.config.embedKeyless);
+    });
   }
 
   /**
@@ -2494,6 +2498,7 @@ export class Compiler implements AnalysisHost {
       },
       returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
       genericEffectsFor: (fn, index, items, depth) => (analyses.add(fileOf(fn)), compiler.genericEffectsFor(fn, index, items, depth)),
+      looseEffectsFor: (fn, index, path, items, depth) => (analyses.add(fileOf(fn)), compiler.looseEffectsFor(fn, index, path, items, depth)),
       // Asked after `membersNamed` for the same name, which records the modules writing one.
       writesByType: compiler.writesByType,
       // A module a loader names (`lazy(() => import('./X'))`): what it exports is read from it.
@@ -3286,6 +3291,10 @@ export class Compiler implements AnalysisHost {
 
   genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined {
     return this.analysisOf(fn.getSourceFile().fileName)?.genericEffects(fn, index, items, depth);
+  }
+
+  looseEffectsFor(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {
+    return this.analysisOf(fn.getSourceFile().fileName)?.looseEffects(fn, index, path, items, depth);
   }
 
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined {

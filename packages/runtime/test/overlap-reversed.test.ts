@@ -128,10 +128,10 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
         await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
         const close = exports.handles.close();
         await until(() => expect(server.held('close')).toBe(true));
-        expect(view.text()).toBe('Flaky: It fails (CLOSED)');
+        await until(() => expect(view.text()).toBe('Flaky: It fails (CLOSED)'));
         const reopen = exports.handles.reopen();
         await until(() => expect(server.held('reopen')).toBe(true));
-        expect(view.text()).toBe('Flaky: It fails (OPEN)');
+        await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
         const [first, second] = order === 'in reverse' ? (['reopen', 'close'] as const) : (['close', 'reopen'] as const);
         server.answer(first);
         await (first === 'close' ? close : reopen);
@@ -178,13 +178,13 @@ describe.each(['react', 'preact'] as const)('%s', (framework: Framework) => {
         await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
         const close = exports.handles.close();
         await until(() => expect(server.held('close')).toBe(true));
-        expect(view.text()).toBe('Flaky: It fails (CLOSED)');
+        await until(() => expect(view.text()).toBe('Flaky: It fails (CLOSED)'));
         const reopen = exports.handles.reopen().then(() => 'done', () => 'failed');
         await until(() => expect(server.held('reopen')).toBe(true));
-        expect(view.text()).toBe('Flaky: It fails (OPEN)');
+        await until(() => expect(view.text()).toBe('Flaky: It fails (OPEN)'));
         const merge = exports.handles.merge();
         await until(() => expect(server.held('merge')).toBe(true));
-        expect(view.text()).toBe('Flaky: It fails (MERGED)');
+        await until(() => expect(view.text()).toBe('Flaky: It fails (MERGED)'));
         // Reopen fails: taken back, under the last edit's value, which stays.
         server.answer('reopen');
         expect(await reopen).toBe('failed');
