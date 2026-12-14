@@ -24852,7 +24852,8 @@ export class ModuleAnalysis extends QueriesAsSignals {
     // the end: a string of such a member not known here or naming no field, and a list the walk does not see.
     let plainList: string | undefined;
     // (`single`: a member typed plain `string` in a value the walk cannot open, said after the functions it may hold.)
-    const listOther: { name: string; typed: string; value: Ast.Node; why: 'unknown' | 'no-field'; whole: boolean; single?: boolean }[] = [];
+    // (`declared`: the member's declared type, named in the message only when one is said.)
+    const listOther: { name: string; declared: Sync.Type | undefined; value: Ast.Node; why: 'unknown' | 'no-field'; whole: boolean; single?: boolean }[] = [];
     // A function the walk followed (a column's `render` written in place): what it reads is selected where it is read.
     let followedFunction = false;
     // What an element is given beside the data that may name its fields (props typed by `T`, its children), and whether each
@@ -24946,13 +24947,13 @@ export class ModuleAnalysis extends QueriesAsSignals {
       if (value.kind === k.ArrayLiteralExpression && plainList !== undefined) {
         const name = plainList;
         plainList = undefined;
-        const typed = listOther.find((each) => each.name === name)?.typed ?? 'string[]';
+        const declared = listOther.find((each) => each.name === name)?.declared;
         const other: Ast.Node[] = [];
         let found = false;
         for (const each of (value as Ast.ArrayLiteralExpression).elements) {
           // (`[...more]`: what it holds is not seen here.)
           if (each.kind === k.SpreadElement) {
-            listOther.push({ name, typed, value: each, why: 'unknown', whole: true });
+            listOther.push({ name, declared, value: each, why: 'unknown', whole: true });
             continue;
           }
           const inner = this.skipOuter(each);
@@ -24966,7 +24967,7 @@ export class ModuleAnalysis extends QueriesAsSignals {
         if (found) plainNamed.add(name);
         for (const inner of other) {
           const literal = inner.kind === k.StringLiteral || inner.kind === k.NoSubstitutionTemplateLiteral;
-          listOther.push({ name, typed, value: inner, why: literal ? 'no-field' : 'unknown', whole: false });
+          listOther.push({ name, declared, value: inner, why: literal ? 'no-field' : 'unknown', whole: false });
         }
         return;
       }
@@ -25017,10 +25018,9 @@ export class ModuleAnalysis extends QueriesAsSignals {
             } else if (text === undefined && !this.isFunctionLiteral(inner)) plainOther.push({ name, value: inner });
           }
           if (declaredType.length && declaredType.every((each) => this.plainKeyList(each)) && !declaredType.some((each) => this.keyPosition(each, tied, 0))) {
-            const typed = this.checker.typeToString(this.withoutNullish(declaredType[0]!));
             const outer = plainList;
             plainList = name;
-            listOther.push({ name, typed, value: initializer, why: 'unknown', whole: true });
+            listOther.push({ name, declared: declaredType[0], value: initializer, why: 'unknown', whole: true });
             walk(initializer, declaredType, false, false, path, depth + 1);
             // (Seen: the list as written, here or in a const. Not: a parameter, a call's result.)
             if (plainList === undefined) listOther.splice(listOther.findIndex((each) => each.whole && same(each.value, initializer)), 1);
@@ -25304,15 +25304,14 @@ export class ModuleAnalysis extends QueriesAsSignals {
             // (`as const`), else not known here.
             if (declaredAll.length && declaredAll.every((each) => this.plainKeyList(each)) && !declaredAll.some((each) => this.keyPosition(each, tied, 0))) {
               const held = this.withoutNullish(this.facts.propertyType(member, property.name) ?? this.checker.getTypeOfSymbol(property));
-              const typedAs = this.checker.typeToString(this.withoutNullish(declaredAll[0]!));
               const items = this.facts.isList(held) ? this.unionMembers(this.listItemTypes(held)) : [];
               if (items.length && items.every((item) => item.isStringLiteralType())) {
                 const texts = items.map((item) => (item as Sync.StringLiteralType).value);
                 const fields = texts.filter((text) => typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!)));
                 if (fields.length) plainNamed.add(property.name);
                 for (const text of fields) addName([...path, text].join('.'));
-                if (fields.length < texts.length) listOther.push({ name: property.name, typed: typedAs, value, why: 'no-field', whole: false });
-              } else listOther.push({ name: property.name, typed: typedAs, value, why: 'unknown', whole: true });
+                if (fields.length < texts.length) listOther.push({ name: property.name, declared: declaredAll[0], value, why: 'no-field', whole: false });
+              } else listOther.push({ name: property.name, declared: declaredAll[0], value, why: 'unknown', whole: true });
               continue;
             }
             // A plain string (`field: string`, see `plainNamed`): the fields a type of them names (`'text' | 'done'`), each
@@ -25328,7 +25327,7 @@ export class ModuleAnalysis extends QueriesAsSignals {
                   addName([...path, text].join('.'));
                 }
               } else {
-                listOther.push({ name: property.name, typed: this.checker.typeToString(this.withoutNullish(declaredAll[0]!)), value, why: 'unknown', whole: true, single: true });
+                listOther.push({ name: property.name, declared: declaredAll[0], value, why: 'unknown', whole: true, single: true });
               }
               continue;
             }
@@ -25537,9 +25536,10 @@ export class ModuleAnalysis extends QueriesAsSignals {
     for (const { name, value } of plainOther) if (plainNamed.has(name)) unknown.push({ value, where: [] });
     // A list of strings that name fields (see `plainList`): one of its strings not known here or naming no field, or the list
     // itself not seen, as the strings name what the library reads of the rows.
-    const sayKeys = ({ name, typed, value, why, whole, single }: (typeof listOther)[number]): void => {
+    const sayKeys = ({ name, declared, value, why, whole, single }: (typeof listOther)[number]): void => {
       if ((!whole && !plainNamed.has(name)) || this.reportedKeys.has(keyOf(value))) return;
       this.reportedKeys.add(keyOf(value));
+      const typed = declared ? this.checker.typeToString(this.withoutNullish(declared)) : 'string[]';
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const of = typenames.join(' or ');
       this.report('error', codes.libraryAny, value,
@@ -25624,7 +25624,11 @@ export class ModuleAnalysis extends QueriesAsSignals {
 
   /** For `libraryKeys`: a list of such strings (minisearch's `fields: string[]`, `readonly string[]`). */
   private plainKeyList(type: Sync.Type): boolean {
+    const { TypeFlags, ObjectFlags } = this.host.backend.sync;
     const list = this.withoutNullish(type);
+    // (Told by the type's flags first: the checker's array test is a round trip, and a library's column type has dozens of
+    // members typed as functions and objects of their own, which no array is.)
+    if (!(list.flags & TypeFlags.Object) || !((list as Sync.ObjectType).objectFlags & ObjectFlags.Reference)) return false;
     const element = this.facts.isArray(list) ? this.facts.typeArguments(list)[0] : undefined;
     return !!element && this.plainKeyType(element);
   }
