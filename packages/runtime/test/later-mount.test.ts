@@ -20,8 +20,8 @@
  *   (N2, N3, N4, N5, M1, and M3, where another view shows the same todo all along). In M2 it
  *   starts the feed over at page one, and in React the feed's two pages, unmounted, are asked
  *   again by the mutation.
- * - Graphcache: the later mount asks where its twin does not (N1, N4, N5, A1, A4) and does not
- *   ask where its twin does (A5, M1).
+ * - Graphcache: the later mount asks where its twin does not (N1, N4, N5, A1) and does not ask
+ *   where its twin does (A5, M1).
  */
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
@@ -217,7 +217,7 @@ ROWS.push(
     act: async ({ handles }) => void (await handles.toggleUS('t1')),
     today: {
       'document cache': { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggleUS_toggleMutation t1 US', 'ByIdQuery t1') },
-      Graphcache: { later: seen('t1 one done by Ada;', 'toggleUS_toggleMutation t1 US', 'ByIdQuery t1'), mounted: seen('t1 one open by Ada;', 'toggleUS_toggleMutation t1 US') },
+      Graphcache: { later: 'as mounted', mounted: seen('t1 one done by Ada;', 'toggleUS_toggleMutation t1 US', 'ByIdQuery t1') },
     },
   },
   {
