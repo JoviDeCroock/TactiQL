@@ -44,6 +44,16 @@ export function CountedPrice() {
   return <p>{found?.price};</p>;
 }
 
+/** How many times TypedPrice rendered, and how many it may (see \`counted\`). */
+export const typed = { renders: 0, bound: Infinity };
+
+/** A typeahead's reader: the product typed so far, in the country picked. */
+export function TypedPrice({ id, country }: { id: string; country?: 'CA' | 'US' }) {
+  if (++typed.renders > typed.bound) throw new Error(\`TypedPrice rendered \${typed.renders} times\`);
+  const found = startQuery(product, id, { directives: { inContext: { country } } });
+  return <p>{found?.price};</p>;
+}
+
 export function KeyedPrice({ product }: { product: Product }) {
   return <p>{startQuery(product).price};</p>;
 }
@@ -112,7 +122,7 @@ export function DeferredMarket() {
 `,
 };
 
-type App = Exports & { counted: { renders: number; bound: number } } & Record<'Price' | 'Market' | 'NestedMarket' | 'ClientMarket' | 'KeyedPrice' | 'CountedPrice' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
+type App = Exports & Record<'counted' | 'typed', { renders: number; bound: number }> & Record<'Price' | 'Market' | 'NestedMarket' | 'ClientMarket' | 'KeyedPrice' | 'CountedPrice' | 'TypedPrice' | 'Feed' | 'Watch' | 'DeferredMarket', unknown>;
 const apps = new Map<Framework, App>();
 
 beforeAll(async () => {
@@ -430,6 +440,73 @@ it.each(['react', 'preact'] as const)('%s: a reader whose arguments change while
     expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US']);
   } finally {
     fixture.releaseAll();
+    view.unmount();
+  }
+}, compileLimit(1));
+
+/** The product a request asked for, and its country: `p2 US`. */
+const typedAs = ({ variables, country }: { variables: Record<string, unknown>; country: string | undefined }) =>
+  `${String(Object.values(variables).find((value) => value === 'p1' || value === 'p2'))} ${country}`;
+
+it.each([
+  ['react', 'QueryBoundary'],
+  ['react', 'Suspense'],
+  ['preact', 'QueryBoundary'],
+  ['preact', 'Suspense'],
+] as const)('%s under %s: a typeahead reader whose arguments change twice while its first request is held', async (framework, boundary) => {
+  // Every request held until the test lets it answer, by what it asked.
+  const gates = new Map<string, ReturnType<typeof gate>>();
+  const fixture = server({
+    hold: (number) => {
+      const each = gate();
+      gates.set(typedAs(fixture.sent[number]!), each);
+      return each.promise;
+    },
+  });
+  const release = (asked: string) => gates.get(asked)!.release();
+  const sent = () => fixture.sent.map(typedAs);
+  const api = apiOf(framework, fixture);
+  const app = apps.get(framework)!;
+  const view = await screen(framework, api.client);
+  const { Suspense } = framework === 'react' ? await import('react') : await import('preact/compat');
+  const show = (props: { id: string; country: 'CA' | 'US' }) => boundary === 'QueryBoundary'
+    ? view.show(view.h(app.TypedPrice, props))
+    : view.render(view.h(view.bindings.Provider, { value: api.client }, view.h(Suspense, { fallback: 'loading' }, view.h(app.TypedPrice, props))));
+  const before = app.typed.renders;
+  // A render loop throws at the bound instead of holding the event loop (see CountedPrice).
+  app.typed.bound = before + 50;
+  try {
+    show({ id: 'p1', country: 'CA' });
+    await until(() => expect(sent()).toEqual(['p1 CA']));
+    if (framework === 'preact' && boundary === 'Suspense') {
+      // Preact's own Suspense renders a suspended reader with its new props only once what it threw
+      // settled: the reader asks for its latest arguments when the first request answered.
+      show({ id: 'p2', country: 'CA' });
+      await new Promise((settle) => setTimeout(settle, 50));
+      show({ id: 'p2', country: 'US' });
+      await new Promise((settle) => setTimeout(settle, 50));
+      expect({ sent: sent(), text: view.text() }).toEqual({ sent: ['p1 CA'], text: 'loading' });
+      release('p1 CA');
+      await until(() => expect(sent()).toEqual(['p1 CA', 'p2 US']));
+    } else {
+      // Each change asks at once, without any request answered.
+      show({ id: 'p2', country: 'CA' });
+      await until(() => expect(sent()).toEqual(['p1 CA', 'p2 CA']));
+      show({ id: 'p2', country: 'US' });
+      await until(() => expect(sent()).toEqual(['p1 CA', 'p2 CA', 'p2 US']));
+    }
+    expect(view.text()).toBe('loading');
+    release('p2 US');
+    await until(() => expect(view.text()).toBe('US 20;'));
+    const renders = app.typed.renders - before;
+    expect(renders, `TypedPrice rendered ${renders} times`).toBeLessThanOrEqual(12);
+    for (const asked of gates.keys()) release(asked);
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(view.text()).toBe('US 20;');
+    expect(sent()).toHaveLength(framework === 'preact' && boundary === 'Suspense' ? 2 : 3);
+  } finally {
+    app.typed.bound = Infinity;
+    for (const each of gates.values()) each.release();
     view.unmount();
   }
 }, compileLimit(1));
