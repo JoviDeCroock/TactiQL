@@ -799,6 +799,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `throughLiveField` | 1 | nodes | a class field's initializer |
 | `copiedData` | 1 | nodes | the pattern and initializer around a rest binding |
 | `checkWholeReads` | 1 | nodes | whether a const's initializer is an object literal |
+| `untypedReadsIn` | 1 | own |  |
 
 ## The host
 

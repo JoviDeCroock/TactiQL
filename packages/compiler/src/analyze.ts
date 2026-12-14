@@ -22783,7 +22783,9 @@ export class ModuleAnalysis extends Operations {
       const receiver = (node as Ast.PropertyAccessExpression).expression;
       const at = node.getStart(this.sourceFile);
       if (receiver.kind !== k.Identifier || at < start || at > end) return;
-      const type = (this.declarationOf(receiver) as { type?: Ast.Node } | undefined)?.type;
+      // The diagnostics are this module's, at positions in its own file: a receiver declared in another file has none here.
+      const declaration = this.declarationOf(receiver);
+      const type = declaration?.getSourceFile() === this.sourceFile ? (declaration as { type?: Ast.Node }).type : undefined;
       if (!type) return;
       const from = type.getStart(this.sourceFile);
       const diagnostic = reported.find((each) => each.start >= from && each.end <= type.end);
