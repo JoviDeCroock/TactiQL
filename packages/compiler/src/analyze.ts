@@ -17773,7 +17773,7 @@ export class ModuleAnalysis extends Operations {
       const opening = (node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node) as Ast.JsxOpeningLikeElement;
       const project = node.kind !== k.JsxFragment && !(opening.tagName.kind === k.Identifier && /^[a-z]/.test((opening.tagName as Ast.Identifier).text)) &&
         !this.tagComponent(opening).packaged;
-      const reaches = project && this.reachesRow(this.checker.getContextualType(opening.attributes as unknown as Ast.Expression) ?? this.typeAt(opening.attributes), 0);
+      const reaches = project && this.componentReachesRow(opening);
       return reaches ? { ...base, opaque: 'component' } : { ...base, inert: true };
     }
     if (literal !== undefined) return { ...base, inert: !typedKey && (renderable() || this.domAttribute([props], name, 0)) };
@@ -17890,6 +17890,37 @@ export class ModuleAnalysis extends Operations {
       if (found) return true;
     }
     return false;
+  }
+
+  /**
+   * For `childProp`: whether a component of this project handed to a package's element as a prop (`content={<CustomTooltip
+   * />}`) may be given a row where it reads. A function whose parameter is destructured where it is declared, with no
+   * rest element and no use of `arguments`, can read nothing but the props it names (`{ active, payload }`, defaults or
+   * not): those are looked into, also through `memo(...)`, whose function the checker names as the tag's. Anything else,
+   * its props whole: a parameter by name (`props`, destructured in the body or not), a function that also takes a `ref`
+   * (`forwardRef(...)`), a class, one made by a wrapper of this project (the function it returns takes its props by name).
+   */
+  private componentReachesRow(opening: Ast.JsxOpeningLikeElement): boolean {
+    const k = this.kind;
+    const props = this.checker.getContextualType(opening.attributes as unknown as Ast.Expression) ?? this.typeAt(opening.attributes);
+    const fn = this.tagComponent(opening).fn;
+    const pattern = fn?.body && fn.parameters.length === 1 ? fn.parameters[0]!.name : undefined;
+    if (pattern?.kind !== k.ObjectBindingPattern) return this.reachesRow(props, 0);
+    const elements = (pattern as Ast.ObjectBindingPattern).elements;
+    const names = elements.map((element) => element.dotDotDotToken ? undefined : this.nameOfProperty((element.propertyName ?? element.name) as Ast.PropertyName));
+    let reads = false;
+    const visit = (node: Ast.Node): void => {
+      if (reads) return;
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === 'arguments') reads = true;
+      else node.forEachChild(visit);
+    };
+    visit(fn!.body!);
+    if (reads || names.some((name) => name === undefined)) return this.reachesRow(props, 0);
+    const own = this.withoutNullish(props);
+    return names.some((name) => {
+      const type = this.facts.propertyType(own, name!);
+      return !type || this.reachesRow(type, 1);
+    });
   }
 
   /** For `childProp`: whether a value of this type may hold a row (any, unknown, a type parameter, schema data, or such a member). */

@@ -3674,6 +3674,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said(85)).toContain('and <DoneColumn> is a component of this project the library may hand rows to');
   });
 
+  it('looks for a row a component of the project handed to a chart may be given only in the props it destructures where it is declared', () => {
+    // Was TACTIQL1352 for each: every prop of the tooltip's type looked into, `content` (an element of unknown props) among them.
+    expect(errors('childColumnsTooltip.tsx')).toEqual([]);
+    const docs = documents('childColumnsTooltip.tsx');
+    expect(exported('childColumnsTooltip.tsx').filter((fn) => !/\btext\b/.test(docs[`childColumnsTooltip_${fn}Query`] ?? ''))).toEqual([]);
+    expect(exported('childColumnsTooltip.tsx')).toEqual(['NamesActive', 'NamesActiveDefault', 'MemoNamesActive']);
+    // A prop it names that can hold a row (`payload`, defaulted, handed on), or props looked into whole: by name, with a
+    // rest element or `arguments`, a class, `forwardRef(...)`, a wrapper of this project. Each named in the chart's 1352.
+    const result = compile('childColumnsTooltipErrors.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['17 TACTIQL1352', '23 TACTIQL1352',
+      '34 TACTIQL1352', '41 TACTIQL1352', '50 TACTIQL1352', '58 TACTIQL1352', '67 TACTIQL1352', '77 TACTIQL1352', '85 TACTIQL1352', '91 TACTIQL1352',
+      '100 TACTIQL1352']);
+    const tags = ['Payload', 'PayloadDefault', 'HandsOn', 'Tracks', 'ByName', 'Rest', 'Args', 'Classed', 'MemoPayload', 'Forwarded', 'Wrapped'];
+    for (const [index, diagnostic] of failures(result.diagnostics).entries()) {
+      expect(diagnostic.message).toContain(`<Tooltip content={<${tags[index]} />}> is a component of this project the library may hand rows to`);
+    }
+  });
+
   it('follows schema data handed to the project at a place typed loosely into the body, and says where it leaves for code out of sight', () => {
     // Was: nothing selected and a warning (TACTIQL1096) that fell quiet once anything else was read, or nothing at all.
     // Now what the body reads after narrowing is selected (`'text' in x`, `Array.isArray`, a cast inside, a predicate of
