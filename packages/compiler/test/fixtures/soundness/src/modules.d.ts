@@ -286,3 +286,12 @@ declare module 'marker-grids' {
   export function PickGrid<R>(props: { rows: readonly R[]; cell: (row: Pick<R, Extract<'text', keyof R>>) => unknown }): JSX.Element;
   export function MaskGrid<R>(props: { rows: readonly R[]; cell: (row: R, shown: { [K in keyof R]?: boolean }) => unknown }): JSX.Element;
 }
+// A table that gets its rows back from a getter typed any and reads them by its columns' `dataKey`, or hands them to a
+// `cellRenderer` typed any (react-virtualized's Table and Column): the rows reach the table through a getter's return
+// value, not a rows prop.
+declare module 'getter-table' {
+  export function Table(props: { rowCount: number; rowGetter: (info: { index: number }) => any; children?: unknown }): JSX.Element;
+  export function Column(props: { dataKey: string; cellRenderer?: (cell: { rowData: any; cellData: any }) => unknown }): JSX.Element;
+  export function pick(choose: () => unknown): void;
+  export function subscribe(listener: (...args: any[]) => void): void;
+}

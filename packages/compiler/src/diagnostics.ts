@@ -4001,7 +4001,8 @@ const entries = {
       'typed with the fields gets those, one typed by a type parameter gets what the same call names in terms of it (a ' +
       'callback, a field name such as sortBy(todos, \'text\') or accessorKey: \'text\'). A parameter typed any, unknown, ' +
       'object, {}, an index signature or a list of those says nothing about which fields the library reads, so none would ' +
-      'be fetched for it and a field it reads would be missing at run time. Hand it a plain object of the fields it needs. ' +
+      'be fetched for it and a field it reads would be missing at run time. The same holds for data a function handed to it ' +
+      'returns where its type lets it read anything (react-virtualized\'s rowGetter). Hand it a plain object of the fields it needs. ' +
       'Built-ins that only compare or keep the reference (Object.is, Array.isArray, Object.freeze, String), console.log() ' +
       'and the dependency lists of React\'s and Preact\'s hooks stay quiet.',
     recipes: [
@@ -4052,6 +4053,16 @@ const entries = {
         after: "const todos = startQuery().todos({ limit: 10 });\n  return <Grid rows={todos.map((todo) => ({ id: todo.id, text: todo.text }))} columns={[{ field: name }]} />;",
         setup: 'declare const Grid: <T>(props: { rows: readonly T[]; columns: readonly { field: string; render?: (row: T) => unknown }[] }) => JSX.Element;\n' +
           'export function Page({ name }: { name: string }) {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'return-the-fields',
+        when: "A function handed to a library returns the data where its type lets the library read anything (react-virtualized's rowGetter)",
+        title: 'Return the fields it needs as a plain object',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Table rowCount={todos.length} rowGetter={({ index }) => todos[index]} />;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Table rowCount={todos.length} rowGetter={({ index }) => ({ text: todos[index]?.text })} />;",
+        setup: 'declare const Table: (props: { rowCount: number; rowGetter: (info: { index: number }) => any }) => JSX.Element;\n' +
+          'export function Page() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
       {

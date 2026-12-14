@@ -23294,6 +23294,7 @@ export class ModuleAnalysis {
     this.spreadsByReference(node, inputs, receiver);
     this.passCallbacks(node, inputs, receiver);
     this.bindCallbacks(node, inputs);
+    this.returnedToAnything(node, inputs);
     if (node.kind === this.kind.CallExpression) this.unreadArguments(node as Ast.CallExpression);
     if (!relevant.length) return;
 
@@ -29124,6 +29125,134 @@ export class ModuleAnalysis {
         `Hand it the fields it needs as a plain object: ${fix}.`,
       { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
     return true;
+  }
+
+  /**
+   * Whether what a call or element runs is code the compiler does not see: a package's (`packageCode`), or a function or
+   * const of the project declared without code (`declare function Table(...)`), not an overload with an implementation.
+   * Not a method of an interface, which the project's own classes may implement.
+   */
+  private codeUnseen(node: CallLike): boolean {
+    const k = this.kind;
+    if (this.packageCode(node)) return true;
+    const bodiless = (declared: Ast.Node | undefined): boolean => {
+      if (!declared) return false;
+      if (declared.kind === k.FunctionDeclaration) return !(declared as FnNode).body && !this.implementationOf(declared);
+      return declared.kind === k.VariableDeclaration && !(declared as Ast.VariableDeclaration).initializer &&
+        !!(declared.parent.parent.flags & this.host.backend.ast.NodeFlags.Ambient);
+    };
+    if (!this.isCallLike(node)) {
+      const { fn } = this.tagComponent(node);
+      if (fn) return bodiless(fn);
+      const tag = node.tagName;
+      return bodiless(tag.kind === k.Identifier ? this.declarationOf(tag) : undefined);
+    }
+    const declaration = this.signatureOf(node).declaration;
+    if (!declaration || declaration.path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(declaration.path)) return false;
+    return bodiless(declaration.resolve());
+  }
+
+  /**
+   * Schema data that a function handed to code out of sight returns where that code's type lets it read anything
+   * (react-virtualized's `rowGetter: (info: Index) => any`, whose rows come back to a `<Column cellRenderer>` typed any, or
+   * are read by its `dataKey`): no type says which fields it reads, so none would be fetched. TACTIQL1352 at what is
+   * returned, with the fields returned as a plain object. Each return of a block, both sides of a conditional, a module
+   * helper's result. Not where the return type is `void` (the value is dropped), a type parameter or a type that names
+   * the data (followed as any callback), nor for a scalar read off the data, nor for what the function returns of its own
+   * parameters: the code it is handed to gave it that (lodash's iteratees return `NotVoid`, which is unknown:
+   * `sortBy(todos, (todo) => todo.author)`), and what it reads of its own data is the call's that handed it over.
+   */
+  private returnedToAnything(node: CallLike, inputs: readonly Input[]): void {
+    const k = this.kind;
+    // (A name, only where its declaration may be a function the compiler follows: `rows = todos.filter(...)` is not one,
+    // and asking the checker for every name handed to a package would cost each module a round trip.)
+    const mayBeFunction = (name: Ast.Node): boolean => {
+      const declared = this.declarationOf(name);
+      if (!declared) return false;
+      if (declared.kind === k.FunctionDeclaration) return true;
+      const initializer = declared.kind === k.VariableDeclaration ? (declared as Ast.VariableDeclaration).initializer : undefined;
+      if (!initializer) return false;
+      const value = this.skipOuter(initializer);
+      return this.isFunctionLiteral(value) || [k.ConditionalExpression, k.BinaryExpression, k.Identifier, k.PropertyAccessExpression,
+        k.ElementAccessExpression].includes(value.kind) ||
+        (value.kind === k.CallExpression && /\buseCallback$/.test(this.shortText((value as Ast.CallExpression).expression)));
+    };
+    const candidates = inputs.filter((input) => {
+      if (input.spread) return false;
+      const value = this.skipOuter(input.expression);
+      return this.isFunctionLiteral(value) || (value.kind === k.Identifier && mayBeFunction(value));
+    });
+    // (A call's function literals are not among its inputs: each at its place, up to a spread, after which places are not known.)
+    if (this.isCallLike(node)) {
+      for (const [index, argument] of (node.arguments ?? []).entries()) {
+        if (argument.kind === k.SpreadElement) break;
+        if (this.isFunctionLiteral(this.skipOuter(argument))) candidates.push({ index, name: undefined, expression: argument, spread: false });
+      }
+    }
+    if (!candidates.length || !this.codeUnseen(node)) return;
+    const { TypeFlags } = this.host.backend.sync;
+    const context: SinkContext = { node, fn: undefined, entry: undefined };
+    const callee = this.shortText(this.isCallLike(node) ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
+    for (const input of candidates) {
+      const value = this.skipOuter(input.expression);
+      const fns = this.isFunctionLiteral(value) ? [value as FnNode] : this.followedFunctions(value);
+      if (!fns?.length) continue;
+      // (As the checker types the function where it stands: a prop's type with the element's type arguments, `(info) => any`.)
+      const expected = this.checker.getContextualType(input.expression as Ast.Expression) ?? this.expectedAt(context, input.index, input.name, input.expression);
+      if (!expected) continue;
+      const returns = this.facts.callSignaturesOf(this.withoutNullish(expected)).map((signature) => this.checker.getReturnTypeOfSignature(signature));
+      const loose = returns.find((type) => !(type.flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Never)) && this.readsAnything(type, 0));
+      if (!loose) continue;
+      const leaves = (at: Ast.Node, into: Ast.Node[]): Ast.Node[] => {
+        const inner = this.skipOuter(at);
+        if (inner.kind === k.ConditionalExpression) {
+          leaves((inner as Ast.ConditionalExpression).whenTrue, into);
+          leaves((inner as Ast.ConditionalExpression).whenFalse, into);
+        } else if (inner.kind === k.BinaryExpression && [k.QuestionQuestionToken, k.BarBarToken, k.AmpersandAmpersandToken]
+          .includes((inner as Ast.BinaryExpression).operatorToken.kind)) {
+          if ((inner as Ast.BinaryExpression).operatorToken.kind !== k.AmpersandAmpersandToken) leaves((inner as Ast.BinaryExpression).left, into);
+          leaves((inner as Ast.BinaryExpression).right, into);
+        } else into.push(inner);
+        return into;
+      };
+      const what = input.name !== undefined ? `"${input.name}"` : 'the function';
+      for (const fn of fns) {
+        // The names the function's parameters bind (`({ index })`, `(todo)`): what it returns of them is what the code it is
+        // handed to gave it (lodash's `sortBy(todos, (todo) => todo.author)`), whose reads are that code's call's to follow.
+        const own = new Set<string>();
+        const bind = (name: Ast.Node): void => {
+          if (name.kind === k.Identifier) own.add((name as Ast.Identifier).text);
+          else if (name.kind === k.ObjectBindingPattern || name.kind === k.ArrayBindingPattern) {
+            for (const element of (name as Ast.ObjectBindingPattern).elements) if (element.kind === k.BindingElement && (element as Ast.BindingElement).name) bind((element as Ast.BindingElement).name!);
+          }
+        };
+        for (const parameter of fn.parameters) bind(parameter.name);
+        const fromOwn = (leaf: Ast.Node): boolean => {
+          const root = this.rootOf(leaf);
+          if (root.kind === k.Identifier) return own.has((root as Ast.Identifier).text);
+          if (root.kind !== k.CallExpression) return false;
+          const roots = ((root as Ast.CallExpression).arguments ?? []).map((argument) => this.rootOf(argument)).filter((each) => each.kind === k.Identifier);
+          return roots.some((each) => own.has((each as Ast.Identifier).text)) && roots.every((each) => own.has((each as Ast.Identifier).text) || !this.carriedAt(each).length);
+        };
+        for (const returned of this.returnsOf(fn).flatMap((each) => leaves(each, []))) {
+          if (fromOwn(returned)) continue;
+          const typenames = this.heldData(this.typeAt(returned), 0);
+          if (!typenames.length || this.reportedKeys.has(`returned:${keyOf(returned)}`)) continue;
+          this.reportedKeys.add(`returned:${keyOf(returned)}`);
+          const text = this.shortText(returned);
+          const fields = this.fieldsToShow(typenames);
+          const list = this.facts.isList(this.withoutNullish(this.typeAt(returned)));
+          const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+          const plain = list ? `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
+            : `({ ${fields.map((field) => `${field}: ${text}${this.mayBeNullish(returned) ? '?.' : '.'}${field}`).join(', ')} })`;
+          this.report('error', codes.libraryAny, returned,
+            `"${text}" is ${typenames.join(' | ')} data that ${what} returns to "${callee}", whose type for it (${this.checker.typeToString(loose)}) ` +
+              'lets it read any field, and the compiler cannot see which it reads: only the fields the code names are fetched, so a field it ' +
+              `reads would be missing at run time. Return the fields it needs as a plain object: ${plain}.`,
+            { recipe: 'return-the-fields' });
+        }
+      }
+    }
   }
 
   /** Whether a library's declared type lets it read any field of what it is handed (see `libraryReadsAnything`). */

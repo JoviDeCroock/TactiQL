@@ -3415,6 +3415,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(args.message).toContain('Pass the arguments one by one (sortBy(args[0], args[1])).');
   });
 
+
+  it('says schema data a function handed to code out of sight returns where its type lets that code read anything (react-virtualized rowGetter)', () => {
+    // Was: silent, nothing selected for what the columns read of the rows (dataKey, a cellRenderer typed any). One TACTIQL1352
+    // at each return (a block's two, both sides of a conditional, a module helper's result, a const of the component, a
+    // return typed unknown); a cell function annotating the library's any with the row is TACTIQL1001 where it reads it.
+    expect(errors('getterTable.tsx')).toEqual(['29:80 TACTIQL1001', '11:67 TACTIQL1352', '15:91 TACTIQL1352', '15:108 TACTIQL1352',
+      '19:76 TACTIQL1352', '19:91 TACTIQL1352', '23:67 TACTIQL1352', '28:62 TACTIQL1352', '35:52 TACTIQL1352', '40:14 TACTIQL1352']);
+    const indexed = compile('getterTable.tsx').diagnostics.find((diagnostic) => diagnostic.line === 11)!;
+    expect(indexed.recipe).toBe('return-the-fields');
+    expect(indexed.message).toContain('"todos[index]" is Todo data that "rowGetter" returns to "Table", whose type for it (any) lets it read any field');
+    expect(indexed.message).toContain('Return the fields it needs as a plain object: ({ text: todos[index]?.text, done: todos[index]?.done })');
+    // The fix: a plain object of the fields, which selects them.
+    expect(reportedDocuments('getterTable.tsx').getterTable_PlainQuery).toMatch(/\btext\b/);
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
