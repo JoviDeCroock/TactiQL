@@ -20,7 +20,7 @@ import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 const again = createAgain(() => undefined as never, { useState: (initial) => [initial(), undefined], useLayoutEffect: () => {} });
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, untypedReadsOnLine, why, whyFile, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
@@ -3074,6 +3074,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       pagesHooksSource_useFeedPagesQuery: expect.stringContaining('todos_fc46b7e2: todos(limit: 2, offset: $offset) {\n    __typename\n    id\n    text\n  }'),
     });
     expect(compilerOf('pagesHooks.ts').check([file('pagesHooks.ts')]).diagnostics).toEqual([]);
+  });
+
+  it("why on a read of another module's value typed any says nothing of this module's TACTIQL1160 at the same offset", () => {
+    const name = 'untypedForeign.ts';
+    // Line 1's own `any`, which schema data is handed to, at the offset of untypedForeignShared.ts's `sharedTodoText: any`.
+    expect(failures(compile(name).diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['1:30 TACTIQL1160']);
+    expect(untypedReadsOnLine(compilerOf(name), file(name), 1).map((read) => [read.text, read.code, read.at])).toEqual([['todo.text', 'TACTIQL1160', { line: 1, column: 30 }]]);
+    // Line 10 reads the other module's value: its declaration's positions are that file's, and no diagnostic here is about it.
+    expect(untypedReadsOnLine(compilerOf(name), file(name), 10)).toEqual([]);
   });
 
   it('says where the compiler loses data it cannot trace, in the module that loses it', async () => {
