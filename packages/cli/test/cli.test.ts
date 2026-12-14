@@ -859,6 +859,15 @@ describe('tactiql CLI', () => {
     expect(explained.status).toBe(0);
     expect(explained.json.codes[0]).toMatchObject({ code: 'TACTIQL1003', title: 'Arguments are not an object literal' });
     expect((await tactiql('explain')).stdout).toContain('TACTIQL2005  One field read with two sets of arguments on one object');
+    // By code, as the guide's table.
+    const listed = (await tactiql('explain')).stdout.trim().split('\n').map((line) => line.split('  ')[0]!);
+    expect(listed).toEqual([...listed].sort());
+    expect(listed).toEqual(Object.keys(registry).sort());
+    // The number alone, as a reader types it.
+    const bare = await tactiql('explain', '1349');
+    expect(bare.status).toBe(0);
+    expect(bare.stdout).toBe((await tactiql('explain', 'TACTIQL1349')).stdout);
+    expect(bare.stdout).toMatch(/^TACTIQL1349: /);
 
     const usage = tactiqlProcess('why', 'src/errors.ts', '--json');
     expect(usage.status).toBe(2);
@@ -1419,9 +1428,9 @@ describe('tactiql agents', () => {
     expect((await tactiql('agents', 'Server Components')).stdout).toMatch(/^# pnpm exec tactiql agents server-components: /);
   });
 
-  it('an unknown topic prints the list and exits 1', async () => {
+  it('an unknown topic prints the list and exits 2, a usage problem', async () => {
     const { status, stdout, stderr } = await tactiql('agents', 'graphql-strings');
-    expect(status).toBe(1);
+    expect(status).toBe(2);
     expect(stderr).toContain('No topic "graphql-strings"');
     expect(stdout).toBe((await tactiql('agents', '--topics')).stdout);
   });

@@ -1144,9 +1144,10 @@ function agents(args: string[], options: { topics?: boolean | undefined; all?: b
   }
   const topic = findTopic(args.join(' '));
   if (!topic) {
+    // A usage problem, as an unknown code or operation name.
     console.error(`No topic "${args.join(' ')}". The topics:`);
     process.stdout.write(topicList());
-    return 1;
+    return 2;
   }
   process.stdout.write(topicAlone(topic, form));
   return 0;
@@ -1154,14 +1155,17 @@ function agents(args: string[], options: { topics?: boolean | undefined; all?: b
 
 function explain(context: Context, code: string | undefined): number {
   if (!code) {
+    // By code, as the guide's table lists them.
+    const codes = Object.entries(registry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     if (context.json) {
-      context.emit({ ok: true, diagnostics: [], codes: Object.entries(registry).map(([key, info]) => ({ code: key, ...info })) });
+      context.emit({ ok: true, diagnostics: [], codes: codes.map(([key, info]) => ({ code: key, ...info })) });
     } else {
-      for (const [key, info] of Object.entries(registry)) console.log(`${key}  ${info.title}`);
+      for (const [key, info] of codes) console.log(`${key}  ${info.title}`);
     }
     return 0;
   }
-  const key = code.toUpperCase();
+  // `TACTIQL1349`, any case, or the number alone.
+  const key = /^\d+$/.test(code) ? `TACTIQL${code}` : code.toUpperCase();
   const info = registry[key];
   if (!info) throw new UsageError(`Unknown code "${code}". Run "tactiql explain" for the list.`);
   if (context.json) context.emit({ ok: true, diagnostics: [], codes: [{ code: key, ...info }] });
