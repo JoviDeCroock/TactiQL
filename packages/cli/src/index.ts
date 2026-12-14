@@ -276,6 +276,11 @@ function help(command?: string): string {
 }
 
 
+/** Diagnostics by file, then line, then column, as an editor lists them. */
+function byPlace(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+  return [...diagnostics].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column));
+}
+
 interface Position {
   line: number;
   column: number;
@@ -367,7 +372,8 @@ class Context {
       title: diagnostic.title,
       message: diagnostic.message,
       help: diagnostic.help,
-      recipe: recipeOf(diagnostic) && (({ id, title, before, after }) => ({ id, title, before, after }))(recipeOf(diagnostic)!),
+      // The site's own example where it has one, as its help shows it.
+      recipe: recipeOf(diagnostic) && (({ id, title, before, after }) => ({ id, title, before: diagnostic.example?.before ?? before, after: diagnostic.example?.after ?? after }))(recipeOf(diagnostic)!),
       ...(topicOf(diagnostic) ? { topic: topicOf(diagnostic) } : {}),
       file: this.display(diagnostic.file),
       range: positions.range(diagnostic.file, diagnostic.start, diagnostic.end),
@@ -387,11 +393,16 @@ class Context {
     };
   }
 
-  /** Human output of diagnostics on stderr; returns whether there were no errors. */
+  /** Diagnostics as `--json` gives them, in the order of their places: by file, line and column. */
+  diagnostics(diagnostics: readonly Diagnostic[]): JsonDiagnostic[] {
+    return byPlace(diagnostics).map((diagnostic) => this.diagnostic(diagnostic));
+  }
+
+  /** Human output of diagnostics on stderr, by file, line and column; returns whether there were no errors. */
   report(diagnostics: readonly Diagnostic[]): boolean {
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error').length;
     if (this.json) return errors === 0;
-    for (const diagnostic of diagnostics) {
+    for (const diagnostic of byPlace(diagnostics)) {
       this.log(formatDiagnostic(diagnostic, { cwd: this.config.root, color: this.color }) + '\n');
     }
     const notes = diagnostics.filter((diagnostic) => diagnostic.severity === 'note').length;
@@ -869,7 +880,7 @@ async function run(
       if (context.json) {
         context.emit({
           ok,
-          diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+          diagnostics: context.diagnostics(diagnostics),
           output: context.display(config.output),
           files: files.map((file) => context.display(file)),
           changed: options.check ? false : stale.length > 0 || !!snapshot?.written,
@@ -914,7 +925,7 @@ async function run(
           envelope: (result, ok, started) => ({
             version: JSON_VERSION,
             ok,
-            diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            diagnostics: context.diagnostics(result.diagnostics),
             operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id, file: context.display(operation.file) })),
             durationMs: Math.round(performance.now() - started),
           }),
@@ -969,7 +980,7 @@ async function run(
             ...(fixed ? { fixed } : {}),
             topics,
             ...(missing || note || unkept || invalid || keyless || finite.length ? { notes: [missing, invalid, note, unkept, keyless, ...finite].filter(Boolean) } : {}),
-            diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            diagnostics: context.diagnostics(diagnostics),
             operations: result.operations.map((operation) => ({
               name: operation.name,
               kind: operation.kind,
@@ -1033,7 +1044,7 @@ async function run(
         if (context.json) {
           context.emit({
             ok,
-            diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            diagnostics: context.diagnostics(result.diagnostics),
             manifest: ok ? context.display(file) : undefined,
             operations: result.operations.filter((operation) => !operation.test).map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id })),
           });
@@ -1370,7 +1381,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     context.emit({
       ok: answered,
       ...(withFields ? { errors: errors.length } : {}),
-      diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+      diagnostics: context.diagnostics(result.diagnostics),
       operations: [...selected.map((operation) => during({ task: 'printing', operation: operation.name, file: operation.file }, () => {
         const after = afterOf(operation);
         return {
@@ -1549,7 +1560,7 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
     if (context.json) {
       context.emit({
         ok,
-        diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+        diagnostics: context.diagnostics(diagnostics),
         file: context.display(path!),
         reads: rows,
         ...(calls.length ? { calls } : {}),
@@ -1575,7 +1586,7 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
     if (column === undefined) {
       context.emit({
         ok,
-        diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+        diagnostics: context.diagnostics(diagnostics),
         file: context.display(path!),
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
@@ -1584,7 +1595,7 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         scope: questionScope(compiler),
       });
     } else {
-      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!), ...guardedJson, scope: questionScope(compiler) });
+      context.emit({ ok, diagnostics: context.diagnostics(diagnostics), ...whyJson(context, results[0]!), ...guardedJson, scope: questionScope(compiler) });
     }
   } else {
     const where = `${context.display(path!)}:${line}`;

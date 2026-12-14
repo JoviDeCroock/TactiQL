@@ -117,6 +117,11 @@ describe('tactiql CLI', () => {
     const { status, json } = await tactiql('check', '--json');
     expect(status).toBe(1);
     expect(json).toMatchObject({ version: 1, ok: false, durationMs: expect.any(Number) });
+    // In the order of their places, as an editor lists them: by file, line and column.
+    type Place = { file: string; range: { start: { line: number; column: number } } };
+    const places = json.diagnostics.map((diagnostic: Place) => [diagnostic.file, diagnostic.range.start.line, diagnostic.range.start.column] as const);
+    expect(places).toEqual([...places].sort((a: readonly [string, number, number], b: readonly [string, number, number]) =>
+      (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || a[2] - b[2])));
     const untraceable = json.diagnostics.find((diagnostic: { file: string }) => diagnostic.file === 'src/errors.ts');
     expect(untraceable).toEqual({
       code: 'TACTIQL1001',
@@ -131,7 +136,7 @@ describe('tactiql CLI', () => {
       // The call the data comes from, which is what to change.
       related: [{ file: 'src/errors.ts', message: 'the data comes from here: "loadTodo()"', range: { start: { ...position, line: 6, column: 16 }, end: position } }],
     });
-    const fixable = json.diagnostics.find((diagnostic: { code: string; fix?: unknown }) => diagnostic.fix && diagnostic.code === 'TACTIQL1002');
+    const fixable = json.diagnostics.find((diagnostic: { code: string; file: string; fix?: unknown }) => diagnostic.fix && diagnostic.code === 'TACTIQL1002' && diagnostic.file === 'src/uncalled.ts');
     expect(fixable).toMatchObject({
       code: 'TACTIQL1002',
       fix: { description: 'Call note() without arguments', edits: [{ file: 'src/uncalled.ts', range: { start: position, end: position }, text: '()' }] },
@@ -1623,22 +1628,22 @@ describe('a guard the query cannot keep (fixtures/guards)', () => {
     const notes = json.diagnostics.filter((diagnostic: { severity: string }) => diagnostic.severity === 'note');
     expect(notes.map((note: { code: string; file: string; range: { start: { line: number } }; recipe: { id: string } }) =>
       `${note.code} ${note.file}:${note.range.start.line} ${note.recipe.id}`)).toEqual([
+      'TACTIQL1342 src/guards/Details.tsx:21 own-query',
       'TACTIQL1342 src/guards/rows.tsx:26 compute-before',
       'TACTIQL1342 src/guards/rows.tsx:35 compute-before',
       'TACTIQL1342 src/guards/rows.tsx:47 own-query',
       'TACTIQL1342 src/guards/rows.tsx:61 own-query',
       'TACTIQL1342 src/guards/rows.tsx:80 own-query',
-      'TACTIQL1342 src/guards/Details.tsx:21 own-query',
       'TACTIQL1342 src/guards/rows.tsx:99 own-query',
       'TACTIQL1342 src/guards/rows.tsx:110 compute-before',
     ]);
     // `detailed={todo.done}`: where it is passed, and the guard it decides.
-    expect(notes[4]).toMatchObject({
+    expect(notes[5]).toMatchObject({
       message: expect.stringContaining('"todo.done", passed for "detailed", is query data'),
       related: [expect.objectContaining({ file: 'src/guards/Details.tsx', message: 'the guard "detailed" it decides' })],
     });
     // A call that could move before the query starts: the note writes the const to declare.
-    expect(notes[1]).toMatchObject({
+    expect(notes[2]).toMatchObject({
       message: expect.stringMatching(/^"isAdmin\(\)" is a call, which the query does not make where it starts, so the query cannot keep it as a condition: what <Details todo=\{todo\} \/> reads \(text, comments\) is fetched for every item of todos whatever it says\. .*\(const ok = isAdmin\(\);\)/),
     });
     expect(json.diagnostics.filter((diagnostic: { code: string }) => diagnostic.code === 'TACTIQL1101')).toEqual([]);

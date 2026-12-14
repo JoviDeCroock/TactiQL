@@ -121,7 +121,7 @@ import {
   SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, THROWS, UNKNOWN_PASSED, VERIFY_BINDING,
   WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
 } from './analyze-tables.ts';
-import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, whyRecipe, laterRefusal } from './analyze-messages.ts';
+import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, whyRecipe, laterRefusal, typeImport } from './analyze-messages.ts';
 import type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
   Lost, LiveQuery, DataContext, OpaqueRun, GuardContext, KeyedQuery, LaterSite, FixtureSite,
@@ -17627,11 +17627,11 @@ export class ModuleAnalysis extends CheckerAccess {
       `"${text}" must be known when ${when}, but it calls ${callee}(), and calls are not moved to where the query starts. ` +
       `Compute the value before ${before} (const ${name} = ${text};) and pass ${name} instead.`,
       {
-        help:
-          `Compute the value before the query starts, and pass the result:\n` +
-          `  - ${start};\n  - ... { ${hint}: ${text} } ...\n` +
-          `  + const ${name} = ${text};\n  + ${start};\n  + ... { ${hint}: ${name} } ...\n` +
-          `When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.`,
+        example: {
+          before: `${start};\n... { ${hint}: ${text} } ...`,
+          after: `const ${name} = ${text};\n${start};\n... { ${hint === name ? name : `${hint}: ${name}`} } ...`,
+          note: 'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
+        },
         recipe: 'compute-before-call',
       });
   }
@@ -22031,6 +22031,12 @@ export class ModuleAnalysis extends CheckerAccess {
     this.selectExpected(here, own, expression, undefined, 0);
   }
 
+  /** ` (import type { Issue } from '../graphql')`: how the module of `file` names the generated types of `type`; empty when it names none. */
+  private importNote(type: string, file: string): string {
+    const line = typeImport(type, file, this.host.generatedFile, (name) => !!this.schema.schema.getType(name) && !name.startsWith('__') && !['String', 'Int', 'Float', 'Boolean', 'ID'].includes(name));
+    return line ? ` (${line})` : '';
+  }
+
   /** For `followHanded`: TACTIQL1160 for a parameter typed any, or with any below it, of a function a call calls with schema data. */
   private anyHanded(node: CallLike, parameter: Ast.ParameterDeclaration, expression: Ast.Node, handed: Sync.Type, own: Sync.Type): void {
     const type = this.checker.typeToString(handed);
@@ -22039,7 +22045,7 @@ export class ModuleAnalysis extends CheckerAccess {
     const typed = own.flags & this.host.backend.sync.TypeFlags.Any ? 'which is typed any' :
       `which is typed ${this.checker.typeToString(own)}, where any stands for it or for data inside it`;
     const message = `"${this.shortText(expression)}" is called by "${callee}" with schema data (${type}) as "${name}", ${typed}, so the ` +
-      `fields it reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
+      `fields it reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}${this.importNote(type, parameter.getSourceFile().fileName)}.`;
     const annotation = parameter.type;
     if (!annotation) {
       this.report('error', codes.typedAny, expression, message, { recipe: 'type-parameter' });
@@ -29011,13 +29017,13 @@ export class ModuleAnalysis extends CheckerAccess {
     if (parent && (parent.kind === k.AsExpression || parent.kind === k.TypeAssertionExpression)) {
       const cast = parent as Ast.AsExpression;
       const removed = parent.kind === k.TypeAssertionExpression ? { start: cast.getStart(this.sourceFile), end: at.getStart(this.sourceFile) } : { start: at.end, end: cast.end };
-      this.report('error', codes.typedAny, cast, `${lost} Remove the cast; to name its type, use ${own}.`,
+      this.report('error', codes.typedAny, cast, `${lost} Remove the cast; to name its type, use ${own}${this.importNote(own, this.file)}.`,
         { recipe: 'remove-any', fix: { description: 'Remove the cast', edits: [{ file: this.file, ...removed, text: '' }] } });
       return;
     }
     if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).type) {
       const declaration = parent as Ast.VariableDeclaration;
-      this.report('error', codes.typedAny, declaration.type!, `${lost} Remove the annotation, or type it as ${own}.`,
+      this.report('error', codes.typedAny, declaration.type!, `${lost} Remove the annotation, or type it as ${own}${this.importNote(own, this.file)}.`,
         { recipe: 'remove-any', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type!.end, text: '' }] } });
       return;
     }
@@ -29026,7 +29032,7 @@ export class ModuleAnalysis extends CheckerAccess {
     // Typed so by type arguments written at the call (`useState<readonly any[]>(todo.steps)`): those are what to change.
     const written = argument && (parent as Ast.CallExpression).typeArguments?.some((each) => this.anyStands(this.typeAt(each)));
     this.report('error', codes.typedAny, at,
-      `${lost} ${written ? `Leave the type arguments out, or write ${own} in them` : argument ? `Type the parameter as ${own}` : `Type it as ${own}`}.`,
+      `${lost} ${written ? `Leave the type arguments out, or write ${own} in them` : argument ? `Type the parameter as ${own}` : `Type it as ${own}`}${this.importNote(own, this.file)}.`,
       { recipe: argument && !written ? 'type-parameter' : 'remove-any' });
   }
 
@@ -29435,7 +29441,7 @@ export class ModuleAnalysis extends CheckerAccess {
       this.report('error', codes.typedAny, cast,
         `"${this.shortText(operand)}" is schema data (${shown(this.typeAt(operand))}) cast to ${into ? `never on its way into ${this.shortText(into.expression)}()` : 'any'} here, ` +
           `so the fields read from it ${into ? 'where the call\'s result is used ' : ''}cannot be followed back to the query and are not fetched. ` +
-          `Remove the cast; to name its type, use ${shown(this.typeAt(operand))}.`,
+          `Remove the cast; to name its type, use ${shown(this.typeAt(operand))}${this.importNote(shown(this.typeAt(operand)), this.file)}.`,
         { recipe: into ? 'remove-never-cast' : 'remove-any', fix: { description: 'Remove the cast', edits: [{ file: this.file, ...removed, text: '' }] } });
     }
     const visit = (node: Ast.Node) => {
@@ -29446,7 +29452,7 @@ export class ModuleAnalysis extends CheckerAccess {
           const type = shown(this.typeAt(initializer));
           this.report('error', codes.typedAny, declaration.type,
             `"${this.text(declaration.name)}" holds schema data (${type}) typed any here, so the fields read from it cannot be followed ` +
-              `back to the query and are not fetched. Remove the annotation, or type it as ${type}.`,
+              `back to the query and are not fetched. Remove the annotation, or type it as ${type}${this.importNote(type, this.file)}.`,
             { recipe: 'remove-any', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: declaration.name.end, end: declaration.type.end, text: '' }] } });
         }
       }
@@ -29468,7 +29474,7 @@ export class ModuleAnalysis extends CheckerAccess {
         if (!this.facts.carried(expected).length) continue;
         this.report('error', codes.typedAny, parameter.type!,
           `"${this.text(parameter.name)}" gets schema data (${shown(expected)}) and is typed any here, so the fields read from it cannot be ` +
-            `followed back to the query and are not fetched. Remove the annotation, or type it as ${shown(expected)}.`,
+            `followed back to the query and are not fetched. Remove the annotation, or type it as ${shown(expected)}${this.importNote(shown(expected), this.file)}.`,
           { recipe: 'type-parameter', fix: { description: 'Remove the annotation', edits: [{ file: this.file, start: parameter.name.end, end: parameter.type!.end, text: '' }] } });
       }
     }
@@ -29719,7 +29725,7 @@ export class ModuleAnalysis extends CheckerAccess {
     if (below) this.anyHandedAt.add(keyOf(expression));
     const typed = below ? `which is typed ${this.checker.typeToString(this.typeAt(parameter))}, where any stands for it or for data inside it` : 'which is typed any';
     const message = `"${this.shortText(expression)}" is ${below ? 'or holds ' : ''}schema data (${type}) passed to "${name}" of ${callee}, ${typed}, so the fields ` +
-      `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}.`;
+      `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}${this.importNote(type, parameter.getSourceFile().fileName)}.`;
     if (here) {
       this.report('error', codes.typedAny, parameter.type, message, { recipe: 'type-parameter' });
     } else {
@@ -31834,6 +31840,33 @@ export class ModuleAnalysis extends CheckerAccess {
   }
 
   /**
+   * TACTIQL1010's recipe written for a field read off an executor, `mutation.closeIssue`: the field as
+   * a function that calls it, its required arguments as parameters typed with the generated types;
+   * in the declaration that stores it, when it is stored.
+   */
+  private wrapExample(access: Ast.Node): { before: string; after: string } | undefined {
+    if (access.kind !== this.kind.PropertyAccessExpression) return undefined;
+    const { expression, name } = access as Ast.PropertyAccessExpression;
+    const kind = this.facts.executorKind(this.typeAt(expression));
+    const root = kind === 'mutation' ? this.schema.mutationType : kind === 'subscription' ? this.schema.subscriptionType : undefined;
+    const field = root && this.schema.field(root, this.text(name));
+    if (!field) return undefined;
+    const BUILTIN: Record<string, string> = { ID: 'string', String: 'string', Int: 'number', Float: 'number', Boolean: 'boolean' };
+    const typeOf = (type: GraphQLInputType): string => {
+      const own = getNullableType(type);
+      return isListType(own) ? `readonly ${typeOf(own.ofType)}[]` : BUILTIN[getNamedType(own).name] ?? getNamedType(own).name;
+    };
+    const required = field.args.filter((arg) => isNonNullType(arg.type) && arg.default === undefined && arg.defaultValue === undefined);
+    const call = `(${required.map((arg) => `${arg.name}: ${typeOf(arg.type)}`).join(', ')}) => ${this.text(access)}(${required.length ? `{ ${required.map((arg) => arg.name).join(', ')} }` : ''})`;
+    const declaration = access.parent;
+    if (declaration.kind === this.kind.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer === access) {
+      const list = this.text(declaration.parent);
+      return { before: `${list};`, after: `${list.replace(this.text(access), call)};` };
+    }
+    return { before: this.text(access), after: call };
+  }
+
+  /**
    * Executor fields compile to operations only where they are called directly; a field
    * read off an executor and called later cannot be tied to a call site.
    */
@@ -31850,7 +31883,7 @@ export class ModuleAnalysis extends CheckerAccess {
         const key = (access as Ast.ElementAccessExpression).argumentExpression;
         if (this.reported.has(`${codes.executorKey}:${key.getStart(this.sourceFile)}:${key.end}`)) continue;
       }
-      this.report('error', codes.executorNotCalled, access, message(this.text(access)));
+      this.report('error', codes.executorNotCalled, access, message(this.text(access)), { example: this.wrapExample(access) });
     }
     for (const binding of bindings) {
       if (!this.facts.executorKind(this.typeAt(binding.parent))) continue;
