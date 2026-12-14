@@ -26053,6 +26053,38 @@ export class ModuleAnalysis extends CheckerAccess {
    * A string there whose value is not known until the program runs is TACTIQL1013. True when the input is at such a
    * position (then nothing else selects on it here); false when it is not, for `sink`.
    */
+  /**
+   * Data at a position of a call out of sight typed by its own type parameters, each constrained to an object type that
+   * names fields (`<T extends { done: boolean }>(rows: readonly T[])`, `<T extends { text: string; author?: { todos?: T[] } }>`):
+   * selected as the position typed by the constraints themselves is (see `selectExpected`, which reads a type parameter
+   * as its constraint, inside the constraint too). A type parameter constrained to nothing that names a field (`object`,
+   * `{}`, `unknown`, an index signature alone, a union) leaves the position as it was.
+   */
+  private constraintFields(at: readonly Sync.Type[], own: readonly number[], targets: readonly Target[], site: Ast.Node, context: SinkContext): void {
+    const { TypeFlags, ObjectFlags } = this.host.backend.sync;
+    const found = new Map<number, Sync.Type>();
+    const visit = (type: Sync.Type, depth: number): void => {
+      if (depth > 6) return;
+      if (type.isTypeParameter()) {
+        if (own.includes(type.id)) found.set(type.id, type);
+        return;
+      }
+      if (type.flags & TypeFlags.UnionOrIntersection) {
+        for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) visit(member, depth + 1);
+      } else if (type.flags & TypeFlags.Object && (type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) {
+        for (const argument of this.facts.typeArguments(type)) visit(argument, depth + 1);
+      }
+    };
+    for (const type of at) visit(type, 0);
+    if (!found.size) return;
+    for (const parameter of found.values()) {
+      const constraint = this.checker.getBaseConstraintOfType(parameter);
+      if (!constraint || constraint.id === parameter.id || !(constraint.flags & TypeFlags.Object) || !this.checker.getPropertiesOfType(constraint).length) return;
+    }
+    const unseen = this.unseen(context);
+    for (const type of at) this.selectExpected(targets, type, site, unseen, 0);
+  }
+
   private libraryKeys(input: Input, context: SinkContext): boolean {
     const k = this.kind;
     const node = context.node;
@@ -26132,6 +26164,9 @@ export class ModuleAnalysis extends CheckerAccess {
     if (!targets.length || !typenames.length) return false;
     // A curried function's own parameter may also take an object (`List<T> | object` of lodash/fp): only a list is its `T`'s.
     if (curried && byAlias && !this.facts.isList(this.withoutNullish(given))) return false;
+    // The fields the constraint of the data's type parameter names (`doneOnly<T extends { done: boolean }>(rows: T[])`):
+    // what the same position typed by the constraint itself selects, `T` inside its own constraint read as it again.
+    if (call && !input.name) this.constraintFields(at, own, targets, input.expression, context);
     // The type parameters a string names a field of the data through: `T`'s own, and those a type alias takes with one
     // of them (`GetFieldType<TObject, TPath>` in what `_.get` returns ties `TPath` to `TObject`).
     const tied = new Set<number>(own);

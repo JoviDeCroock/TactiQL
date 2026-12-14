@@ -2399,6 +2399,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.genericForwarded_MemoOverMapQuery!, 'todos')).toEqual(['text']);
   });
 
+  it("selects on rows handed to a package at a constrained type parameter what the constraint names, as the constraint itself typed there selects, a recursive one to the same depth", () => {
+    // Was: `doneOnly<T extends { done: boolean }>(rows): T[]` selected nothing and said nothing, and the tree whose
+    // constraint holds `T` again stopped there (`todos { id }`) without TACTIQL1017.
+    const result = compile('libraryConstrained.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['13 TACTIQL1017', '16 TACTIQL1017']);
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.libraryConstrained_DoneOnlyQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(all.libraryConstrained_NamedAndIndexedQuery!, 'todos')).toEqual(['done']);
+    expect(all.libraryConstrained_TreeGenericQuery!.replaceAll('TreeGeneric', 'TreeConcrete')).toEqual(all.libraryConstrained_TreeConcreteQuery);
+  });
+
   it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {
     // Was: `kept.push(...xs)` selected nothing and said nothing, where `kept.push(x)` for each item was TACTIQL1007.
     const result = compile('genericSpreadInto.ts');

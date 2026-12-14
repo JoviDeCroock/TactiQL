@@ -1,0 +1,20 @@
+import { doneOnly, treeConcrete, treeGeneric, namedAndIndexed } from 'constrained-package';
+import { startQuery } from '../graphql';
+
+// Rows handed to a package's function at a type parameter with a constraint that names fields: those fields are read,
+// as where the parameter is typed by the constraint itself, whether or not what it returns carries the rows' type. A
+// constraint that refers to its own type parameter (a tree) is read again there, as the same recursive type is, to the
+// same depth and with the same TACTIQL1017 where it stops.
+
+export function DoneOnly() {
+  return doneOnly(startQuery().todos({ limit: 2 })).length;
+}
+export function TreeConcrete() {
+  return treeConcrete(startQuery().todos({ limit: 3 }));
+}
+export function TreeGeneric() {
+  return treeGeneric(startQuery().todos({ limit: 3 }));
+}
+export function NamedAndIndexed() {
+  return namedAndIndexed(startQuery().todos({ limit: 4 })).length;
+}
