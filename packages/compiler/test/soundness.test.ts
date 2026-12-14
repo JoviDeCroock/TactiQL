@@ -3674,6 +3674,33 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said(85)).toContain('and <DoneColumn> is a component of this project the library may hand rows to');
   });
 
+  it('follows schema data handed to the project at a place typed loosely into the body, and says where it leaves for code out of sight', () => {
+    // Was: nothing selected and a warning (TACTIQL1096) that fell quiet once anything else was read, or nothing at all.
+    // Now what the body reads after narrowing is selected (`'text' in x`, `Array.isArray`, a cast inside, a predicate of
+    // its own), what only prints or counts it needs nothing, and every reader out of sight is an error at the hand-off.
+    // Handed alone where a package is generic (`expect(rows)`), it is taken as the data typed would be.
+    expect(errors('looseHandoff.tsx')).toEqual([]);
+    const docs = documents('looseHandoff.tsx');
+    const selects = exported('looseHandoff.tsx').filter((fn) => /\btext\b/.test(docs[`looseHandoff_${fn}Query`] ?? ''));
+    expect(selects).toEqual(exported('looseHandoff.tsx').filter((fn) => fn !== 'Counted'));
+    expect(exported('looseHandoff.tsx')).toHaveLength(14);
+    // To a package's function or element that takes any value: TACTIQL1352 (also through `object`, `{}`, a tuple, a
+    // member with null beside it, a component handed on, React's own type of a chart's props, a cast at the call). To
+    // a reader of every field: TACTIQL1351. A predicate to a schema type keeps TACTIQL1215. Beside a key where the package
+    // is generic (`sortRows(rows as unknown[], 'text')`), nothing ties the key to its fields: TACTIQL1352.
+    expect(errors('looseHandoffErrors.tsx')).toEqual(['190:22 TACTIQL1215', '17:22 TACTIQL1352', '23:23 TACTIQL1352', '27:47 TACTIQL1352',
+      '31:47 TACTIQL1352', '40:22 TACTIQL1352', '49:22 TACTIQL1352', '58:28 TACTIQL1352', '67:27 TACTIQL1352', '76:27 TACTIQL1352', '84:27 TACTIQL1352',
+      '92:23 TACTIQL1352', '100:23 TACTIQL1352', '109:23 TACTIQL1352', '117:24 TACTIQL1352', '125:22 TACTIQL1352', '129:26 TACTIQL1352',
+      '138:22 TACTIQL1351', '147:22 TACTIQL1351', '156:24 TACTIQL1351', '165:25 TACTIQL1351', '176:23 TACTIQL1351', '180:47 TACTIQL1351', '200:19 TACTIQL1352']);
+    const said = (line: number) => compile('looseHandoffErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(17)).toContain('"one" is Todo data handed to "send" as its parameter "x", typed unknown, and "send" hands it to "track" ("x", line 12), which lets it read any field');
+    expect(said(76)).toContain('"[one, 1]" holds Todo data handed to "sendFirst" as its parameter "x", typed readonly [unknown, number]');
+    expect(said(92)).toContain('is Todo data handed to <Chart> as <Chart rows>, typed readonly unknown[], and <Chart> hands it to <BarChart> ("props.rows", line 88)');
+    expect(said(129)).toContain('as a plain object: startQuery().todos({ limit: 5 }).map((todo) => ({');
+    expect(said(138)).toContain('and "json" hands it whole to JSON.stringify() ("x", line 133), which reads every field the object has');
+    expect(said(180)).toContain('calls the function it is given with Todo data at its parameter "row", typed unknown, and the function hands it whole to JSON.stringify()');
+  });
+
   it.each(['byReferenceStructural', 'byReferenceGeneric', 'byReferencePicked', 'byReferenceSchema', 'byReferenceSignature', 'byReferenceHandedOn',
     'byReferenceUnknown'])(
     'follows a function of the project handed by name where rows go as if called with the row: %s (library sweep G)', (module) => {

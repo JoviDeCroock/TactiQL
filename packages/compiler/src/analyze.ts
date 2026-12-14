@@ -52,7 +52,8 @@ import { codes, type Code, type Diagnostic, type ExtraArgs, type RecipeId } from
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { PropertyNames } from './facts.ts';
 import { ANY_NAMES, mergeWrite, unionNames, type FieldWrite, type FieldWriteCycles, type FieldWrites, type HandedArg, type HandedRun } from './field-writes.ts';
-import { checkBody, CALL_DEPTH, type Builtin, type Effects, type EffectKey, type Unresolved } from './generic-effects.ts';
+import { checkBody, CALL_DEPTH, type Builtin, type Effects, type EffectKey, type GenericFn, type LooseRelations, type Relations, type Unresolved } from './generic-effects.ts';
+import { holderStarts } from './loose-flows.ts';
 import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
@@ -298,6 +299,8 @@ export class ModuleAnalysis extends QueriesAsSignals {
   private indexedInputs = new Set<string>();
   /** `genericEffects` by function, parameter and whether the data is its items; null while it is being walked. */
   private genericSummaries = new Map<string, Effects | null>();
+  /** `looseEffects` by function, parameter, path and whether the data is a list; null while it is being walked. */
+  private looseSummaries = new Map<string, Effects | null>();
   /** Data handed to a parameter with any below it that `anyParameter` reported at the parameter: not reported again where it is passed. */
   private anyHandedAt = new Set<string>();
   /** Whether a call may throw (see `callMayThrow`), by call. */
@@ -19753,7 +19756,8 @@ export class ModuleAnalysis extends QueriesAsSignals {
     const registry = this.registryCall(node);
     if (registry) this.spreadRegistry(node as Ast.CallExpression, registry);
     // A callback parameter called with schema data: what the functions bound to it read.
-    const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression);
+    const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression) ||
+      this.looseData(input.expression).length > 0;
     // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
     const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
     const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined = invoked ??
@@ -19764,6 +19768,7 @@ export class ModuleAnalysis extends QueriesAsSignals {
     // (A JSX element's props, spreads included, are each component's it may render: see `spreadTagged`.)
     const relevant = inputs.filter((input) => !(slot && (!input.spread || slot.tagged) && slot.fixed.includes(input.index)) && handsData(input));
     this.spreadsByReference(node, inputs, receiver);
+    if (this.isCallLike(node)) this.looseLiterals(node, inputs, receiver);
     this.passCallbacks(node, inputs, receiver);
     this.bindCallbacks(node, inputs);
     if (node.kind === this.kind.CallExpression && receiver) this.genericItemCallbacks(node as Ast.CallExpression, receiver);
@@ -20483,6 +20488,18 @@ export class ModuleAnalysis extends QueriesAsSignals {
         continue;
       }
       if (this.facts.direct(this.withoutNullish(own)).length) continue;
+      // Typed loosely (`unknown`, `object`, `{}`), each row followed into the body as `followLoose` does for a call. (Not
+      // a type parameter constrained so, `T extends object`: the walk of generic helpers follows that one.)
+      if (!holder && handed.length === 1 && this.looselyTyped(own) && !this.withoutNullish(this.typeAt(parameter)).isTypeParameter() && fn.body && !this.narrows(fn) && !isExternalPath(fn.getSourceFile().fileName)) {
+        const items = this.facts.isList(this.withoutNullish(handed[0]!));
+        const effects = parameter.name.kind === this.kind.Identifier ? this.looseEffectsOf(fn, index, [], items, 0) : undefined;
+        const caller = this.shortText(this.isCallLike(node) ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
+        const named = parameter.name.kind === this.kind.Identifier ? this.shortText(parameter.name) : `#${index + 1}`;
+        const literal = this.isFunctionLiteral(this.skipOuter(input.expression));
+        const name = literal ? 'the function' : `"${this.shortText(input.expression)}"`;
+        if (effects && this.sayLoose(effects, { expression, typenames, targets: rows, name, typeText: this.checker.typeToString(own), list: items, fn,
+          lead: `"${caller}" calls ${literal ? 'the function it is given' : name} with ${typenames.join(' | ')} data at its parameter "${named}", typed ${this.checker.typeToString(own)}` })) continue;
+      }
       if (this.isLoose(own)) {
         const casts = this.castTypesOfParameter(fn, index);
         for (const cast of casts) this.selectExpected(rows, cast, expression, undefined, 0);
@@ -24551,6 +24568,11 @@ export class ModuleAnalysis extends QueriesAsSignals {
     // Handed to a library where its type lets it read anything (`data: any[]`, `value: unknown`): see `libraryReadsAnything`.
     if (!context.fn && this.libraryReadsAnything(input, context, expected)) return;
     if (expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyParameter(context, input.index, input.expression)) return;
+    // Handed to a function or component of the project at a place typed loosely (`unknown`, `object`, `{}`): followed into
+    // its body, which decides (see `followLoose`).
+    if ((carried.length || this.looseData(input.expression).length) && this.followLoose(input, context)) return;
+    // (Data that only its loose type hid until here, `todos as unknown`: said above where it goes, or nowhere, as before.)
+    if (!carried.length && !this.mayHoldSchema(input.expression)) return;
     // Data a member, a tuple's element or a list's item holds where the parameter types it any or unknown (`key(pair)`
     // with `pair: readonly [any, number]` is TACTIQL1160; `(pair[0] as { text: string })` with unknown selects text), as
     // handed by name (`selectHanded`).
@@ -25992,8 +26014,12 @@ export class ModuleAnalysis extends QueriesAsSignals {
     const k = this.kind;
     const node = context.node;
     // (Spread into an object written in the call, `isEqual({ ...todo }, {})`, it hands every field it has, as itself would.)
-    if ((input.spread && (!this.isCallLike(node) || input.name !== undefined)) || !this.readsAnything(expected, 0)) return false;
-    const carried = this.heldData(this.typeAt(input.expression), 0);
+    if (input.spread && (!this.isCallLike(node) || input.name !== undefined)) return false;
+    // (Also data typed so that it says nothing of it where it is handed, `rows as readonly unknown[]`, a const annotated
+    // so: still the data, and whatever the library's own type, what it is handed tells it nothing of the fields.)
+    const typed = this.heldData(this.typeAt(input.expression), 0);
+    if (typed.length && !this.readsAnything(expected, 0)) return false;
+    const carried = typed.length ? typed : this.looseData(input.expression);
     // A live query's signal handed on is TACTIQL1148's (`checkSignalSites`).
     if (!carried.length || this.isSignalType(this.typeAt(input.expression))) return false;
     const signature = this.signatureOf(node);
@@ -26006,6 +26032,13 @@ export class ModuleAnalysis extends QueriesAsSignals {
     // takes it (`checkSerialized`); a read it guards is selected on the type it narrows to.
     if ((declaration as { type?: Ast.Node }).type?.kind === k.TypePredicate) return false;
     const call = this.isCallLike(node);
+    // (Data typed loosely handed alone to a call whose own type there is a type parameter, `expect<T>(actual: T)`: the
+    // package takes it as it takes the data typed, which the test above decides. Not beside other arguments or in an
+    // element, whose keys, `sortBy(rows as unknown[], 'text')`, `<Bar dataKey="text">`, nothing ties to its fields.)
+    if (!typed.length && call && node.kind === k.CallExpression && (node as Ast.CallExpression).arguments.length === 1 && input.name === undefined) {
+      const own = (declaration as Ast.SignatureDeclaration).parameters?.[0];
+      if (own && this.mentionsTypeParameter(this.withoutNullish(this.typeAt(own)), 0)) return false;
+    }
     const calleeNode = call ? this.skipOuter((node as Ast.CallExpression).expression) : (node as Ast.JsxOpeningLikeElement).tagName;
     const owner = calleeNode.kind === k.PropertyAccessExpression ? this.skipOuter((calleeNode as Ast.PropertyAccessExpression).expression) : undefined;
     const member = calleeNode.kind === k.PropertyAccessExpression ? (calleeNode as Ast.PropertyAccessExpression).name.text
@@ -26023,7 +26056,7 @@ export class ModuleAnalysis extends QueriesAsSignals {
     const parameter = call ? (declaration as Ast.SignatureDeclaration).parameters?.[input.index] : undefined;
     const place = input.name !== undefined ? (call ? `"${input.name}" of its argument` : `<${callee} ${input.name}>`)
       : parameter?.name.kind === k.Identifier ? `its parameter "${this.foreignText(parameter.name)}"` : `its argument ${input.index + 1}`;
-    const typeText = this.checker.typeToString(expected);
+    const typeText = this.checker.typeToString(typed.length ? expected : this.typeAt(input.expression));
     const list = this.facts.isList(this.withoutNullish(this.typeAt(input.expression)));
     // The fields the call names beside the data (`dataKey="votes"`), else two of the type's.
     const written = new Set<string>();
@@ -26051,12 +26084,14 @@ export class ModuleAnalysis extends QueriesAsSignals {
     const text = this.shortText(input.expression);
     const item = carried[0]!.charAt(0).toLowerCase() + carried[0]!.slice(1);
     // Data itself, or an object holding it in a property (`{ todo }` kept in a const, a class component's props).
-    const itself = this.facts.carried(this.typeAt(input.expression)).length > 0;
+    const itself = this.facts.carried(this.typeAt(input.expression)).length > 0 || !typed.length;
+    // (Data cast to a loose type where it is handed, `todos as unknown[]`: the fix starts from what is cast.)
+    const base = typed.length ? text : this.shortText(this.skipOuter(input.expression));
     const fix = !itself
       ? `an object of the fields it needs, read by name from "${text}"`
       : list
-        ? `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
-        : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? text : `(${text})`}.${field}`).join(', ')} }`;
+        ? `${base}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
+        : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? base : `(${base})`}.${field}`).join(', ')} }`;
     this.report('error', codes.libraryAny, input.expression,
       `"${text}" ${itself ? 'is' : 'holds'} ${carried.join(' | ')} data ${input.spread ? 'spread into an object ' : ''}handed to "${callee}" as ${place}, typed ${typeText}, which lets it read any field, and the compiler ` +
         'cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
@@ -26963,8 +26998,23 @@ export class ModuleAnalysis extends QueriesAsSignals {
     const item = given && (items ? this.listItemTypes(given)[0] : given);
     const itemId = item && this.withoutNullish(item).isTypeParameter() ? this.withoutNullish(item).id : undefined;
     let height = 0;
-    const isItem = (node: Ast.Node) => itemId !== undefined && this.withoutNullish(this.typeAt(node)).id === itemId;
-    const effects = checkBody(fn, {
+    const effects = checkBody(fn, this.bodyRelations(fn, depth, (node) => itemId !== undefined && this.withoutNullish(this.typeAt(node)).id === itemId,
+      (each) => height = Math.max(height, each)), { index, items });
+    if (effects.unresolved.some((each) => each.capped)) {
+      this.genericSummaries.delete(id);
+      return effects;
+    }
+    const kept = { ...effects, height };
+    this.genericSummaries.set(id, kept);
+    return kept;
+  }
+
+  /**
+   * What `checkBody` asks of the analyzer, for a walk of `fn` `depth` calls deep: `isItem` says which values are one item of the
+   * data, `grew` hears the height of each function the data is handed on to, `loose` is set for data typed loosely.
+   */
+  private bodyRelations(fn: FnNode, depth: number, isItem: (node: Ast.Node) => boolean, grew: (height: number) => void, loose?: LooseRelations): Relations {
+    return {
       isItem,
       kind: this.kind,
       uses: (name) => this.usesOf(name),
@@ -27059,10 +27109,13 @@ export class ModuleAnalysis extends QueriesAsSignals {
         for (const fn of fns) {
           if (!fn.body || isExternalPath(fn.getSourceFile().fileName)) return undefined;
           const flow = this.genericFlow(fn, at);
-          if (!flow || flow.items !== list) return undefined;
-          const effects = fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, at, list, depth + 1) : this.host.genericEffectsFor(fn, at, list, depth + 1);
+          // (Data typed loosely handed on to a parameter typed loosely too: that function's walk, from there.)
+          const place = !flow && loose ? this.loosePlace(fn, at, list) : undefined;
+          if (!place && (!flow || flow.items !== list)) return undefined;
+          const effects = place ? this.looseEffectsOf(fn, at, [], list, depth + 1)
+            : fn.getSourceFile().fileName === this.file ? this.genericEffects(fn, at, list, depth + 1) : this.host.genericEffectsFor(fn, at, list, depth + 1);
           if (!effects) return undefined;
-          height = Math.max(height, (effects.height ?? 0) + 1);
+          grew((effects.height ?? 0) + 1);
           all.push(effects);
         }
         return all.length === 1 ? all[0] : {
@@ -27070,14 +27123,378 @@ export class ModuleAnalysis extends QueriesAsSignals {
           sources: [...new Set(all.flatMap((each) => each.sources))], unresolved: all.flatMap((each) => each.unresolved),
         };
       },
-    }, { index, items });
-    if (effects.unresolved.some((each) => each.capped)) {
-      this.genericSummaries.delete(id);
-      return effects;
+      ...(loose ? { loose } : {}),
+    };
+  }
+
+  /**
+   * The schema types of data a value typed loosely (see `looselyTyped`) holds where it is handed: through a cast
+   * (`todo as unknown`), or what it resolves to (a const of the data annotated `unknown[]`). Empty for anything else.
+   */
+  private looseData(expression: Ast.Node): readonly string[] {
+    // (Asked of every value handed anywhere: what the syntax rules out first, then what the type's flags do.)
+    const inner = this.skipOuter(expression);
+    const named = inner.kind === this.kind.Identifier || inner.kind === this.kind.PropertyAccessExpression;
+    if (inner === expression && !named) return [];
+    const { TypeFlags } = this.host.backend.sync;
+    const own = this.withoutNullish(this.typeAt(expression));
+    if (!(own.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive | TypeFlags.Object))) return [];
+    const item = !this.looselyTyped(own) && this.facts.isList(own) ? this.listItem(own) : undefined;
+    if (!this.looselyTyped(own) && !(item && this.looselyTyped(item))) return [];
+    if (inner !== expression) {
+      const carried = this.carriedAt(inner);
+      if (carried.length) return carried;
     }
-    const kept = { ...effects, height };
-    this.genericSummaries.set(id, kept);
+    if (!named) return [];
+    return [...new Set(this.resolve(expression).targets.map((target) => target.set.type))];
+  }
+
+  /**
+   * Whether a place's type says nothing of the fields of what it holds, so a function or component of the project that
+   * takes data there decides by what it does with it (see loose-flows.ts): `unknown`, `object`, `{}`, an object of any keys
+   * whose values are such (`Record<string, unknown>`), also beside `null` or `undefined`. Not `any` (TACTIQL1160's), nor a
+   * type parameter (a generic helper's, `followGeneric`).
+   */
+  private looselyTyped(type: Sync.Type, depth = 0): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const own = this.withoutNullish(type);
+    if (own.flags & (TypeFlags.Any | TypeFlags.TypeParameter)) return false;
+    if (own.flags & (TypeFlags.Unknown | TypeFlags.NonPrimitive)) return true;
+    if (!(own.flags & TypeFlags.Object) || depth > 3 || this.facts.isList(own) || this.facts.callSignaturesOf(own).length) return false;
+    if (this.checker.getPropertiesOfType(own).length || this.facts.direct(own).length) return false;
+    return this.checker.getIndexInfosOfType(own).every((info) => this.looselyTyped(info.valueType, depth + 1));
+  }
+
+  /**
+   * Where schema data a value of type `given` holds sits at a place typed loosely in `own` (see `looselyTyped`): by the
+   * members down to it, and whether the data there is a list. `deep` where the data sits below a list's items whose own
+   * type is loose there, which the walk does not start from.
+   */
+  private loosePlaces(given: Sync.Type, own: Sync.Type, path: readonly string[], depth: number): { path: string[]; items: boolean }[] | 'deep' {
+    const row = this.withoutNullish(given);
+    const mine = this.withoutNullish(own);
+    if (depth > 4) return [];
+    const list = this.facts.isList(row) && !this.checker.isTupleType(row);
+    const item = list ? this.listItem(row) : undefined;
+    const direct = this.facts.direct(row).length > 0 || (!!item && this.facts.direct(this.withoutNullish(item)).length > 0);
+    if (this.looselyTyped(mine)) return direct ? [{ path: [...path], items: list }] : this.heldTypenames(row).length ? 'deep' : [];
+    if (direct && !list) return [];
+    if (list) {
+      const ownItem = this.listItem(mine);
+      if (!item || !ownItem) return [];
+      if (this.facts.direct(this.withoutNullish(item)).length) return this.looselyTyped(ownItem) ? [{ path: [...path], items: true }] : [];
+      const below = this.loosePlaces(item, ownItem, [], depth + 1);
+      return below === 'deep' || below.length ? 'deep' : [];
+    }
+    if (!this.holdsInMembers(row)) return [];
+    const found: { path: string[]; items: boolean }[] = [];
+    for (const property of this.checker.getPropertiesOfType(row)) {
+      const at = this.facts.propertyType(row, property.name);
+      const typed = this.facts.propertyType(mine, property.name);
+      if (!at || !typed || !this.heldTypenames(at).length) continue;
+      const below = this.loosePlaces(at, typed, [...path, property.name], depth + 1);
+      if (below === 'deep') return below;
+      found.push(...below);
+    }
+    return found;
+  }
+
+  /** For `bodyRelations`' callee: whether `fn` takes data handed at parameter `index` (a list of it: `list`) typed loosely. */
+  private loosePlace(fn: FnNode, index: number, list: boolean): boolean {
+    if (this.narrows(fn)) return false;
+    const parameter = fn.parameters[index];
+    if (!parameter || parameter.dotDotDotToken || parameter.name.kind !== this.kind.Identifier) return false;
+    const own = this.withoutNullish(this.typeAt(parameter));
+    if (this.looselyTyped(own)) return true;
+    const item = list ? this.listItem(own) : undefined;
+    return !!item && this.looselyTyped(item);
+  }
+
+  /**
+   * Whether a function is a type guard or an assertion (`isUser(x: unknown): x is User`): what it says of the value
+   * narrows it where it is called, which is followed there (an inline fragment, TACTIQL1160 for one that narrows to any).
+   */
+  private narrows(fn: FnNode): boolean {
+    return (fn as { type?: Ast.Node }).type?.kind === this.kind.TypePredicate;
+  }
+
+  /** `looseEffects`, asked of the module `fn` is in. */
+  private looseEffectsOf(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {
+    return fn.getSourceFile().fileName === this.file ? this.looseEffects(fn, index, path, items, depth) : this.host.looseEffectsFor(fn, index, path, items, depth);
+  }
+
+  /**
+   * What a function of this module does with schema data at parameter `index`, down `path`, typed loosely there (`items`:
+   * a list of the data), as `checkBody` finds it with `LooseRelations` (see loose-flows.ts). Kept per function and place.
+   */
+  looseEffects(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {
+    const id = `${keyOf(fn)}:${index}:${path.join('.')}:${items}`;
+    const known = this.looseSummaries.get(id);
+    if (depth + (known?.height ?? 0) > CALL_DEPTH) {
+      return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it hands the data on through more functions than the compiler follows', kind: 'unfollowed', capped: true }] };
+    }
+    if (known) return known;
+    if (known === null) return { reads: [], transfers: [], sources: [], unresolved: [{ at: fn, why: 'it calls itself with the data', kind: 'unfollowed' }], recursive: fn };
+    if (!fn.body) return undefined;
+    this.looseSummaries.set(id, null);
+    const role = items ? 'list' : 'item';
+    const parameter = fn.parameters[index];
+    const found = path.length || parameter?.name.kind !== this.kind.Identifier
+      ? holderStarts(fn as GenericFn, index, path, role, { kind: this.kind, uses: (name) => this.usesOf(name), isConst: (name) => this.isConstName(name) })
+      : undefined;
+    let height = 0;
+    const effects = checkBody(fn as GenericFn, this.bodyRelations(fn, depth,
+      (node) => this.looselyTyped(this.typeAt(node)), (each) => height = Math.max(height, each), this.looseRelations(depth)),
+      { index, items, ...(found ? { starts: found.starts } : {}) });
+    const all = found?.unfollowed
+      ? { ...effects, unresolved: [...effects.unresolved, { at: found.unfollowed, why: 'it takes apart the object that holds the data where the compiler does not follow it', kind: 'unfollowed' as const }] }
+      : effects;
+    if (all.unresolved.some((each) => each.capped)) {
+      this.looseSummaries.delete(id);
+      return all;
+    }
+    const kept = { ...all, height };
+    this.looseSummaries.set(id, kept);
     return kept;
+  }
+
+  /** What the walk of data typed loosely asks about the code it is handed to (see `LooseRelations`). */
+  private looseRelations(depth: number): LooseRelations {
+    const k = this.kind;
+    return {
+      handed: (call) => {
+        const signature = this.signatureOf(call);
+        const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+        const node = declaration?.resolve();
+        // A type guard or assertion (`isIssue(value: unknown): value is Issue`) tells what the value is.
+        if ((node as { type?: Ast.Node } | undefined)?.type?.kind === k.TypePredicate) return 'quiet';
+        const callee = this.skipOuter(call.expression);
+        const owner = callee.kind === k.PropertyAccessExpression ? this.skipOuter((callee as Ast.PropertyAccessExpression).expression) : undefined;
+        const member = callee.kind === k.PropertyAccessExpression ? (callee as Ast.PropertyAccessExpression).name.text
+          : callee.kind === k.Identifier ? (callee as Ast.Identifier).text : undefined;
+        const ownerName = owner?.kind === k.Identifier ? (owner as Ast.Identifier).text : undefined;
+        const qualified = ownerName ? `${ownerName}.${member}` : member;
+        const library = !!declaration && /[\\/]lib\.[\w.]+\.d\.ts$/.test(declaration.path);
+        if (library && qualified !== undefined && (QUIET_ANY_CALLEES.has(qualified) || ownerName === 'console')) return 'quiet';
+        // React's and Preact's hooks keep their dependencies to compare them.
+        if (call.kind === k.CallExpression && (this.libraryHook(call as Ast.CallExpression) || (member !== undefined && !owner && HOOKS_THAT_DO_NOT_THROW.has(member)))) return 'quiet';
+        return this.packageCode(call) ? `"${this.shortText(callee)}"` : undefined;
+      },
+      element: (opening, name, role) => {
+        const tag = opening.tagName;
+        // An element of the page (`<p title={x}>`): what it is given is turned into a string, no field read.
+        if (tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text)) return 'quiet';
+        const component = this.tagComponent(opening);
+        if (component.packaged) return { outside: `<${this.shortText(tag)}>` };
+        const fn = component.fn;
+        if (!fn?.body || name === undefined || role === 'box' || isExternalPath(fn.getSourceFile().fileName)) return undefined;
+        const props = fn.parameters[0];
+        if (!props) return 'quiet';
+        const own = this.facts.propertyType(this.withoutNullish(this.typeAt(props)), name);
+        if (!own) return 'quiet';
+        const list = role === 'list';
+        const item = list ? this.listItem(this.withoutNullish(own)) : undefined;
+        if (this.looselyTyped(own) || (item && this.looselyTyped(item))) {
+          const effects = this.looseEffectsOf(fn, 0, [name], list && !this.looselyTyped(own), depth + 1);
+          return effects ? { effects } : undefined;
+        }
+        // Typed any there (read untyped), or by a type parameter: not followed. Typed otherwise, it takes the data only
+        // through a cast, said where the cast is.
+        const { TypeFlags } = this.host.backend.sync;
+        return this.withoutNullish(own).flags & (TypeFlags.Any | TypeFlags.TypeParameter) ? undefined : 'quiet';
+      },
+    };
+  }
+
+  /**
+   * Schema data handed to a function or component of the project at a place typed loosely (see loose-flows.ts): what its
+   * body reads of the data there is selected, and where the body hands it on decides what is said at the hand-off, as for
+   * the same data handed there in typed code: whole to the language's readers of every field, TACTIQL1351; to a package's
+   * function or element, which may read any field, TACTIQL1352; a use the walk does not follow, TACTIQL1007. True when it
+   * selected or said something; false leaves the data to what follows (TACTIQL1096 where nothing reads it).
+   */
+  private followLoose(input: Input, context: SinkContext): boolean {
+    const fn = context.fn;
+    if (!fn?.body || isExternalPath(fn.getSourceFile().fileName) || input.spread || input.nested?.length || this.narrows(fn)) return false;
+    const call = this.isCallLike(context.node);
+    const index = call ? input.index : 0;
+    const parameter = fn.parameters[index];
+    if (!parameter || parameter.dotDotDotToken) return false;
+    let own: Sync.Type | undefined = this.typeAt(parameter);
+    const prefix = input.name !== undefined ? [input.name] : [];
+    if (input.name !== undefined) own = this.facts.propertyType(this.withoutNullish(own), input.name);
+    if (!own) return false;
+    // (Data typed loosely where it is handed, `todo as unknown`: the place takes it whole.)
+    const typed = this.carriedAt(input.expression);
+    const typenames = typed.length ? typed : this.looseData(input.expression);
+    if (!typenames.length) return false;
+    const whole = this.withoutNullish(own);
+    const places = typed.length ? this.loosePlaces(this.typeAt(input.expression), own, prefix, 0)
+      : this.looselyTyped(whole) || (this.facts.isList(whole) && !!this.listItem(whole) && this.looselyTyped(this.listItem(whole)!))
+        ? [{ path: prefix, items: this.facts.isList(this.withoutNullish(this.typeAt(input.expression))) && !this.looselyTyped(whole) }] : [];
+    if (places !== 'deep' && !places.length) return false;
+    const data = this.shortText(input.expression);
+    const callee = call ? `"${this.shortText((context.node as Ast.CallExpression).expression)}"` : `<${this.shortText((context.node as Ast.JsxOpeningLikeElement).tagName)}>`;
+    const tag = call ? undefined : this.shortText((context.node as Ast.JsxOpeningLikeElement).tagName);
+    const place = input.name !== undefined ? (call ? `"${input.name}" of its argument` : `<${tag} ${input.name}>`)
+      : parameter.name.kind === this.kind.Identifier ? `its parameter "${this.shortText(parameter.name)}"` : `its argument ${index + 1}`;
+    const typeText = this.checker.typeToString(own);
+    const where = (at: Ast.Node) => at.getSourceFile().fileName === this.file ? `line ${this.lineOf(at)}` : this.host.position(at);
+    const handed = this.withoutNullish(this.typeAt(input.expression));
+    const list = this.facts.isList(handed) && !this.checker.isTupleType(handed);
+    const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+    if (places === 'deep') {
+      this.report('error', codes.slotNotTraceable, input.expression,
+        `"${data}" holds ${typenames.join(' | ')} data handed to ${callee} as ${place}, typed ${typeText}, below a list's items where the compiler does ` +
+          `not follow what ${callee} does with it, so what is read of it there is not fetched. Type that place with the data's type (${typenames.join(' | ')}), ` +
+          'or hand it the fields it needs as plain objects.',
+        { recipe: 'type-with-fields' });
+      return true;
+    }
+    const targets = this.resolve(input.expression).targets;
+    if (!targets.length) return false;
+    let said = false;
+    for (const { path, items } of places) {
+      const effects = this.looseEffectsOf(fn, index, path, items, 0);
+      if (!effects) continue;
+      // (The data itself at the place, or held below it, `[todo, 1]` at `readonly [unknown, number]`: no fix written for that.)
+      const itself = path.length === prefix.length;
+      const shown = this.fieldsToShow(typenames);
+      const inner = this.skipOuter(input.expression);
+      const base = this.shortText(inner);
+      const fix = !itself ? undefined : list ? `${base}.map((${item}) => ({ ${shown.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
+        : `{ ${shown.map((field) => `${field}: ${this.isPlainOperand(inner) ? base : `(${base})`}.${field}`).join(', ')} }`;
+      said = this.sayLoose(effects, { expression: input.expression, typenames, targets,
+        lead: `"${data}" ${itself ? 'is' : 'holds'} ${typenames.join(' | ')} data handed to ${callee} as ${place}, typed ${typeText}`,
+        name: callee, typeText, list: list && itself, fn, ...(fix ? { fix } : {}), ...(call && context.node.kind === this.kind.CallExpression ? { call: context.node as Ast.CallExpression, input } : {}) }) || said;
+    }
+    return said;
+  }
+
+  /**
+   * A function written as an argument of a call of code out of sight (`todos.map((row: unknown) => track(row))`) whose
+   * parameter the code types loosely: what the call hands it is followed into its body (`followHanded`, `followLoose`).
+   */
+  private looseLiterals(node: Ast.CallExpression | Ast.NewExpression, inputs: readonly Input[], receiver: Ast.Node | undefined): void {
+    const literals = (node.arguments ?? []).flatMap((argument, index) => {
+      const literal = this.skipOuter(argument);
+      return this.isFunctionLiteral(literal) && (literal as FnNode).parameters.some((parameter) => !!parameter.type) ? [{ literal: literal as FnNode, index, argument }] : [];
+    });
+    if (!literals.length || !this.isExternalCallLike(node)) return;
+    const others = inputs.filter((other) => !other.spread && !this.isFunctionLiteral(this.skipOuter(other.expression))).map((other) => other.expression);
+    for (const { literal, index, argument } of literals) {
+      const loose = (at: number) => !!literal.parameters[at]?.type && this.looselyTyped(this.typeAt(literal.parameters[at]!));
+      if (!literal.parameters.some((_, at) => loose(at))) continue;
+      const input: Input = { index, name: undefined, expression: argument, spread: false };
+      this.followHanded(node, input, literal, undefined, this.rowTargets(this.union([receiver, ...others])), argument, loose);
+    }
+  }
+
+  /**
+   * What `followLoose` and `followHanded` say of the effects of a walk of data typed loosely (see loose-flows.ts), at the
+   * data handed: its reads selected, its uses out of sight said as the same data handed there in typed code would be.
+   * `call` and `input`: the call of the project function that takes it, whose arguments bind its keys and escapes. True
+   * when it selected or said something.
+   */
+  private sayLoose(effects: Effects, at: { expression: Ast.Node; typenames: readonly string[]; targets: readonly Target[]; lead: string; name: string;
+    typeText: string; list: boolean; fn: FnNode; fix?: string; call?: Ast.CallExpression; input?: Input }): boolean {
+    const { expression, typenames, targets, lead, name, typeText, list, fn, call, input } = at;
+    const where = (node: Ast.Node) => node.getSourceFile().fileName === this.file ? `line ${this.lineOf(node)}` : this.host.position(node);
+    const typed = `${typenames.join(' | ')}${list ? '[]' : ''}`;
+    const instead = at.fix ? `hand it the fields it needs as a plain object: ${at.fix}` : 'hand it plain objects of the fields it needs';
+    let said = false;
+    let selected = false;
+    // What the body reads of the data (narrowed by `in`, cast): selected, as a read of a parameter typed so would be.
+    for (const read of effects.reads) {
+      const names: string[] = [];
+      for (const step of read.path) {
+        if ('names' in step && step.names.length === 1) names.push(step.names[0]!);
+        else if ('parameter' in step && call) {
+          const bound = this.boundKey(step, call, fn);
+          if (bound?.length !== 1) break;
+          names.push(bound[0]!);
+        } else break;
+      }
+      if (names.length !== read.path.length) {
+        this.report('error', codes.computedKey, expression,
+          `Cannot tell which field is read: ${lead}, and ${name} reads it by a key the compiler cannot tell ("${this.shortText(read.at)}", ${where(read.at)}). ` +
+            `Read it by a literal field name, or ${instead}.`,
+          { recipe: 'type-key' });
+        said = true;
+        continue;
+      }
+      // (Paths below the data, through a list's index: the item's fields.)
+      const fields = names.filter((each, at) => !(list && at === 0 && /^\d+$/.test(each)));
+      let types: readonly string[] = typenames;
+      let ok = fields.length > 0;
+      for (const [at, field] of fields.entries()) {
+        const found = types.map((type) => this.schema.field(type, field));
+        if (found.some((each) => !each || each.args.length > 0)) {
+          ok = false;
+          break;
+        }
+        const composite = this.schema.compositeFieldType(found[0]!);
+        if (!composite) break;
+        if (at === fields.length - 1) {
+          this.report('error', codes.slotNotTraceable, expression,
+            `${lead}, and ${name} reads "${fields.join('.')}" of it ("${this.shortText(read.at)}", ${where(read.at)}), an object whose own reads the compiler ` +
+              `does not follow there, so they are not fetched. Type that place with the data's type (${typed}), or ${instead}.`,
+            { recipe: 'type-with-fields' });
+          said = true;
+          ok = false;
+          break;
+        }
+        types = this.schema.possibleTypes(composite);
+      }
+      if (!ok) continue;
+      this.selectPath(targets, typenames, fields, expression, name, call ?? expression);
+      selected = true;
+    }
+    const whole = effects.unresolved.find((each) => each.kind === 'whole');
+    if (whole) {
+      this.report('error', codes.wholeRead, expression,
+        `${lead}, and ${name} hands it whole to ${whole.reader} ("${this.shortText(whole.at)}", ${where(whole.at)}), ` +
+          `which ${whole.lists ? 'lists' : 'reads'} every field the object has. The query selects the fields code reads by name, and "every field" is no ` +
+          `selection, so it would get only what other code happens to read. Name the fields in ${name}, or ${instead}.`,
+        { recipe: whole.lists ? 'read-fields-by-name' : 'name-the-fields' });
+      said = true;
+    }
+    // (Also a function of the project with no body to look into, given it at a place typed to take anything: `loose`.)
+    const outside = effects.unresolved.find((each) => each.kind === 'outside' || each.kind === 'loose');
+    if (outside) {
+      const reader = outside.kind === 'loose' ? `"${outside.reader}" as ${outside.place}, typed ${outside.typed}` : outside.reader;
+      this.report('error', codes.libraryAny, expression,
+        `${lead}, and ${name} hands it to ${reader} ("${this.shortText(outside.at)}", ${where(outside.at)}), which lets it read any field, and the ` +
+          'compiler cannot see which it reads: only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
+          `Type that place with the data's type (${typed}), or ${instead}.`,
+        { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
+      said = true;
+    }
+    const key = effects.unresolved.find((each) => each.kind === 'key');
+    if (key) {
+      this.report('error', codes.computedKey, expression,
+        `Cannot tell which field is read: ${lead}, and ${name} ${key.why.replace(/^it /, '')} ("${this.shortText(key.at)}", ${where(key.at)}). ` +
+          `Read it by a literal field name, or ${instead}.`,
+        { recipe: 'type-key' });
+      said = true;
+    }
+    if (call && input) {
+      for (const escape of effects.unresolved.filter((each) => each.kind === 'escape')) {
+        this.reportEscape(escape, input, call, fn);
+        said = true;
+      }
+    }
+    // A use the walk does not follow (a function it does not see into, a store): what is read there is not known.
+    const other = whole || outside || key ? undefined
+      : effects.unresolved.find((each) => each.kind === 'unfollowed' || each.kind === 'shape' || each.kind === 'beside' || (each.kind === 'escape' && !call));
+    if (other) {
+      this.report('error', codes.slotNotTraceable, expression,
+        `${lead}, and ${name} ${other.why.replace(/^it /, '')} ("${this.shortText(other.at)}", ${where(other.at)}), where the compiler does not follow it, ` +
+          `so what is read of it there is not fetched. Type that place with the data's type (${typed}), or ${instead}.`,
+        { recipe: 'type-with-fields' });
+      said = true;
+    }
+    return said || selected;
   }
 
   /** Whether a node is a call, with no arguments, of a parameter of `fn` that it never assigns (`make()`). */

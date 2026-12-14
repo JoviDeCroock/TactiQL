@@ -115,6 +115,8 @@ export interface AnalysisHost {
   returnedValues(fn: FnNode, name: string, depth: number): PropertyValues | undefined;
   /** What a function of the project does with data at a position of its type parameters, asked of its module (see `ModuleAnalysis.genericEffects`). */
   genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined;
+  /** What a function of the project does with data at a place typed loosely, asked of its module (see `ModuleAnalysis.looseEffects`). */
+  looseEffectsFor(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined;
   /** The declarations a module exports under a name (`default` too), for the component a loader takes (see `ModuleAnalysis.lazyComponent`). */
   exportsNamed(file: string, name: string): readonly Ast.Node[];
   /**

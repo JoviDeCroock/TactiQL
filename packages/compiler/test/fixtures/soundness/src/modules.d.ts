@@ -1,6 +1,8 @@
 // React's and Preact's modules, for fixtures that import their hooks (under other names too).
 declare module 'react' {
   export type ReactNode = unknown;
+  // A component's props, as React's types infer them (looseHandoff*.tsx: `ComponentProps<typeof BarChart>` types the rows unknown).
+  export type ComponentProps<T> = T extends (props: infer P) => unknown ? P : never;
   export interface Context<T> {
     (props: { value: T; children?: unknown }): JSX.Element;
     readonly Provider: (props: { value: T; children?: unknown }) => JSX.Element;
@@ -209,6 +211,10 @@ declare module 'any-chart' {
   export function BarChart(props: { data: any[]; dataKey: string; width?: number }): JSX.Element;
   export function track(event: unknown): void;
   export function store(key: string, value: object): void;
+  export function plot(rows: readonly unknown[]): void;
+  // Generic in what it is given: alone, as a test's `expect<T>(actual: T)`; beside a key that nothing ties to its fields.
+  export function check<T>(actual: T): { equals(expected: T): boolean };
+  export function sortRows<T>(rows: readonly T[], key: string): T[];
 }
 // A small grid library that calls its callbacks with the rows inside its own types (`info.row.original`, a row's
 // `parent`), the way table libraries do (libraryCallbackReach*.tsx).
