@@ -3444,6 +3444,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.optionBack_NamedQuery).toMatch(/author\s*\{[^}]*\bname\b/);
     expect(docs.optionBack_InlineQuery).toMatch(/\bdone\b/);
   });
+  it('follows rows a package is given inside objects the code makes around them (react-select grouped options)', () => {
+    // Was: TACTIQL1001 at the function's parameter and nothing selected; with nothing beside the groups, silent.
+    expect(errors('optionGroups.tsx')).toEqual(['13:33 TACTIQL1352']);
+    const bare = compile('optionGroups.tsx').diagnostics.find((diagnostic) => diagnostic.line === 13)!;
+    expect(bare.message).toContain('Cannot tell which fields "Select" reads on "todos"');
+    expect(bare.message).toContain('todos.map((todo) => ({');
+    expect(reportedDocuments('optionGroups.tsx').optionGroups_LabelledQuery).toMatch(/\btext\b/);
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();

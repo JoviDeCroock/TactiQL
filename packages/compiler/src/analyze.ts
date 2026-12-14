@@ -17590,6 +17590,47 @@ export class ModuleAnalysis {
     return this.sourceFile.getLineAndCharacterOfPosition(node.getStart(this.sourceFile)).line + 1;
   }
 
+  /**
+   * Whether a list or object written in the code names a value in a member, at any depth (`[{ label: 'Todos', options:
+   * todos }]`), so it may be made around data: told by syntax alone, as column definitions of literals and functions are not.
+   */
+  private madeAround(at: Ast.Node, depth: number): boolean {
+    const k = this.kind;
+    const value = this.skipOuter(at);
+    if (depth > 3 || this.isFunctionLiteral(value) || [k.StringLiteral, k.NumericLiteral, k.NoSubstitutionTemplateLiteral, k.TemplateExpression,
+      k.TrueKeyword, k.FalseKeyword, k.NullKeyword].includes(value.kind)) return false;
+    if (value.kind === k.ObjectLiteralExpression) {
+      return (value as Ast.ObjectLiteralExpression).properties.some((property) => property.kind === k.PropertyAssignment
+        ? this.madeAround((property as Ast.PropertyAssignment).initializer, depth + 1)
+        : property.kind === k.ShorthandPropertyAssignment || property.kind === k.SpreadAssignment);
+    }
+    if (value.kind === k.ArrayLiteralExpression) return (value as Ast.ArrayLiteralExpression).elements.some((element) => this.madeAround(element, depth + 1));
+    // A name or a call at the top is not an object written here (see `writtenValue`); below one, any value it holds.
+    return depth > 0 && !(value.kind === k.Identifier && (value as Ast.Identifier).text === 'undefined');
+  }
+
+  /** What an expression is written as: itself, or the value a `const` of this module is declared with. */
+  private writtenValue(expression: Ast.Node): Ast.Node {
+    const value = this.skipOuter(expression);
+    if (value.kind !== this.kind.Identifier) return value;
+    const declaration = this.declarationOf(value);
+    return declaration?.kind === this.kind.VariableDeclaration && declaration.getSourceFile().fileName === this.file &&
+      this.isConstName((declaration as Ast.VariableDeclaration).name) && (declaration as Ast.VariableDeclaration).initializer
+      ? (declaration as Ast.VariableDeclaration).initializer! : value;
+  }
+
+  /** Data of `typenames` in the members of objects the code made (see `resolveParameter`'s callbacks), a few levels down. */
+  private heldWithin(value: Value, typenames: readonly string[], at: Ast.Node, depth: number): readonly Target[] {
+    const found = [...this.compatible(value.targets, typenames)];
+    if (depth > 3) return found;
+    for (const name of new Set([...(value.members?.keys() ?? []), ...(value.lazy?.keys() ?? [])])) {
+      for (const target of this.heldWithin(this.memberOf(value, name, at, undefined), typenames, at, depth + 1)) {
+        if (!found.includes(target)) found.push(target);
+      }
+    }
+    return found;
+  }
+
   private compatible(targets: readonly Target[], typenames: readonly string[]): readonly Target[] {
     return targets.filter((target) =>
       this.schema.possibleTypes(target.set.type).some((name) => typenames.includes(name)),
@@ -20867,6 +20908,12 @@ export class ModuleAnalysis {
       const cycles = this.cycles;
       const source = this.union([...(callback.sources ?? []), ...accumulated, ...(put ?? [])]);
       const sources = source.targets;
+      // A parameter typed as the data, given objects the code made around it (react-select's groups,
+      // `options={[{ label: 'Todos', options: todos }]}`): the library hands it the data inside, wherever that is in them.
+      if (!sources.length && (source.members || source.lazy) && typenames.length && this.facts.direct(this.withoutNullish(this.typeAt(parameter))).length) {
+        const inside = this.heldWithin(source, typenames, fn, 0);
+        if (inside.length) return { targets: inside };
+      }
       // Objects the code made around the data, with no data of their own (tuples kept by position): each item has their members.
       if (source.page && !sources.length && (source.members || source.lazy) && same(fn.parameters[0], parameter)) return source;
       // In a generic function, the items of a list it is given (`a.map((item) => ...)` in `zip<A, B>(a: A[], ...)`): whatever the caller passes.
@@ -20876,7 +20923,7 @@ export class ModuleAnalysis {
         const type = this.typeAt(parameter);
         const held = this.facts.direct(this.withoutNullish(type)).length ? typenames : this.heldTypenames(type);
         const targets = this.compatible(sources, held);
-        // Resolved again from inside what the callback returns: what it holds is still being found.
+          // Resolved again from inside what the callback returns: what it holds is still being found.
         if (!targets.length && accumulated.length && this.cycles !== cycles) return CYCLE;
         // Elements of data that cannot be traced (what an out-of-sight `getRows()` returns, a rejected field call): the reads say why.
         return targets.length ? { targets } : source.why ? { targets, why: source.why } : EMPTY;
@@ -23281,7 +23328,17 @@ export class ModuleAnalysis {
     const registry = this.registryCall(node);
     if (registry) this.spreadRegistry(node as Ast.CallExpression, registry);
     // A callback parameter called with schema data: what the functions bound to it read.
-    const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression);
+    // (A list written out of objects that may hold some, handed to a package: react-select's groups, `options={[{ label, options: todos }]}`,
+    // whose rows `libraryKeys` finds inside.)
+    // (Asked only of objects with a member that names a value, `madeAround`: column definitions of literals and functions are not.)
+    const listed = (expression: Ast.Node) => {
+      const list = this.skipOuter(expression);
+      if (list.kind !== this.kind.ArrayLiteralExpression || !(list as Ast.ArrayLiteralExpression).elements
+        .some((element) => this.skipOuter(element).kind === this.kind.ObjectLiteralExpression && this.madeAround(element, 0))) return false;
+      const type = this.withoutNullish(this.typeAt(expression));
+      return this.facts.isList(type) && this.listItemTypes(type).some((item) => this.typeHolds(this.withoutNullish(item))) && this.packageCode(node);
+    };
+    const handsData = (input: Input) => input.spread || this.carriedAt(input.expression).length > 0 || this.mayHoldSchema(input.expression) || listed(input.expression);
     // (A method of a class is whatever the receiver's class or subclass declares, not what a caller passes for a parameter.)
     const byType = !registry && node.kind === this.kind.CallExpression && this.dispatchesByType((node as Ast.CallExpression).expression);
     const slot: { param?: ParamPath; fixed: readonly number[]; tagged?: true } | undefined = invoked ??
@@ -28301,13 +28358,32 @@ export class ModuleAnalysis {
     const at = position(input.index, call ? input.name : input.name ?? undefined);
     const own = parameters.filter((parameter) => at.some((type) => this.typeMentions(type, parameter, 0)));
     if (!own.length) return false;
-    const targets = input.held?.targets ?? this.resolve(input.expression).targets;
+    let targets = input.held?.targets ?? this.resolve(input.expression).targets;
+    let rowsInside: Ast.Node | undefined;
     const given = input.held?.type ?? this.typeAt(input.expression);
     let item = this.withoutNullish(given);
     for (let depth = 0; depth < 3 && this.facts.isList(item); depth++) item = this.withoutNullish(this.listItemTypes(item)[0] ?? item);
-    const typenames = this.facts.direct(item);
+    let typenames = this.facts.direct(item);
+    // The rows inside objects the code made around them (react-select's groups, `options={[{ label: 'Todos', options: todos }]}`,
+    // typed `readonly (Option | GroupBase<Option>)[]`): the library reaches them there, and reads them as it reads rows given whole.
+    if (!input.held && !targets.length && !typenames.length && this.madeAround(this.writtenValue(input.expression), 0)) {
+      const made = this.resolve(input.expression);
+      const inside = made.members || made.lazy ? this.heldWithin(made, this.heldTypenames(given), input.expression, 0) : [];
+      if (inside.length) {
+        targets = inside;
+        typenames = [...new Set(inside.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
+        // Named by the list of rows written in them (`todos`), whose items a fix maps.
+        const visit = (at: Ast.Node): Ast.Node | undefined => {
+          const named = at.parent?.kind === k.PropertyAssignment && same((at.parent as Ast.PropertyAssignment).name, at);
+          if (!named && !same(at, input.expression) && [k.Identifier, k.PropertyAccessExpression, k.ElementAccessExpression, k.CallExpression].includes(at.kind) && this.facts.isList(this.withoutNullish(this.typeAt(at))) &&
+            this.carriedAt(at).some((typename) => typenames.includes(typename))) return at;
+          return at.forEachChild(visit);
+        };
+        rowsInside = visit(input.expression);
+      }
+    }
     // The rows as the messages name them: a spread's member by its way (`props.rows`).
-    const rowsText = input.held?.text ?? this.shortText(input.expression);
+    const rowsText = input.held?.text ?? this.shortText(rowsInside ?? input.expression);
     // Columns the code makes (literals, a column helper's calls, `useMemo` of them) handed beside the data: they hold no
     // data, and what they name or read of it is the data's, found by the walk of the data's input in the same call.
     if (!input.held && !targets.length && this.madeColumns(input.expression, 0) && this.callHasData(node, input)) return true;

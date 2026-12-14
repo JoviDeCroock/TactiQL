@@ -566,6 +566,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `returnedToAnything` | 1 | nodes | the declaration a name handed to code out of sight names, for whether it may be a function: a function declaration, or a const whose value is a function, a conditional, a reference or a `useCallback` (kinds and initializer) |
 | `spreadHandedByName` | 1 | type | the callee's declaration, for its generic signature: its type parameters and the declared type of the prop or member a function is given at |
 | `handedBackToPackage` | 4 | path | the package a spread parameter's type and the element or call it is spread into are declared in: the directory under node_modules of each declaration's file, or the module a `declare module` names |
+| `writtenValue` | 1 | path | whether the declaration a name points to is a `const` of this module, and only then its initializer |
 | `libraryColumn` | 2 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
 | `madeColumns` | 1 | path |  |
 | `addedMemberOwner` | 3 | path | whether a member is declared only by signatures of the project's interfaces, and whether the type it is read on is the library's with an interface of the project merged in (paths and kinds) |
