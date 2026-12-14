@@ -12,7 +12,7 @@ import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { build, viewOf, type Framework } from './compiled-project.ts';
 import { CONFIG, SDL, server, subscriptions } from './operation-directives.ts';
@@ -373,6 +373,8 @@ describe.each([
     const loading = inUS ? prices.Loading : prices.LoadingInUS;
     const asked = () => sent.filter((each) => each.operation.endsWith('Query')).map((each) => `${each.operation.replace(/^.*_(\w+)Query$/, '$1')} ${each.country}`);
     const count = (name: string) => asked().filter((each) => each === `${name} ${other}`).length;
+    // What the view library says of the hooks as a reader turns on.
+    const said = vi.spyOn(console, 'error');
     try {
       view.show([toggled, { on: false }], fresh);
       await view.until((parts) => expect(parts.slice(0, 2)).toEqual(['off', `fresh Kettle ${other} 10`]));
@@ -396,7 +398,10 @@ describe.each([
       await view.until((parts) => expect(parts[0]).toBe(`toggled Soon ${other} 10`));
       await new Promise((settle) => setTimeout(settle, 50));
       expect({ product: count('product'), loading: count('Loading') + count('LoadingInUS') }).toEqual({ product: 1, loading: 0 });
+      // Off and on, a call site has the same hooks with the same dependencies.
+      expect(said.mock.calls.map((each) => String(each[0]))).toEqual([]);
     } finally {
+      said.mockRestore();
       held.release();
       heldLoad.release();
       view.unmount();

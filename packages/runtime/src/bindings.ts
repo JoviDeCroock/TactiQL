@@ -1425,7 +1425,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         return () => {};
       }, [site, empty]);
       // In place of the hold of a call site that is sent (below): the same hooks in the same order.
-      useLayoutEffect(() => () => {}, [site, client, key, held]);
+      useLayoutEffect(() => () => {}, [site, client, key, held, parts]);
       const value = handOut(empty, artifact, variables);
       handed.set(value as object, NOT_STALE);
       rememberSkipped(value);
