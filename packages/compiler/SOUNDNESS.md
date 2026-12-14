@@ -21,9 +21,9 @@ A **site** is a line of a file of `src/` that does one of these:
 - reads `signature.declaration`.
 
 `signatureOf`, `prefetchSignatures` and `calleeFunction` are the primitives the sites go through,
-so they are not rows. The table has a heading for each file with a site; a site in a method
-(or, outside `analyze.ts`, a function) is a row under its file's heading. Every site is in
-`analyze.ts` today.
+so they are not rows (the first two are in `checker-access.ts`, the third in `analyze.ts`). The
+table has a heading for each file with a site; a site in a method (or, outside `analyze.ts`, a
+function) is a row under its file's heading. Every site is in `analyze.ts` today.
 
 ## What a place takes
 
@@ -498,7 +498,8 @@ only" or "a fix only" change a diagnostic's text or a recipe, not a document.
 
 ## The reads
 
-A **site** here is a line of `src/analyze.ts`, outside a comment, that reads
+A **site** here is a line of `src/analyze.ts` or of a module moved out of it (see [Holding the
+reads to the code](#holding-the-reads-to-the-code)), outside a comment, that reads
 `.declarations`, `valueDeclaration` or `.declaration`, that calls `declarationOf(` or
 `calleeFunction(`, or that resolves a handle to its node (`.resolve()`), so a helper handed a
 declaration has a row of its own. A line reading a `VariableDeclarationList`'s `.declarations`
@@ -507,7 +508,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 
 | Method | Sites | Reads | What it reads of another file |
 | --- | --- | --- | --- |
-| `refetchFieldOf` | 1 | path | (`declarationKeys`, a function of the module after it) each declaration's path and index |
+| `declarationKeys` | 1 | path | each declaration's path and index |
 | `isLocalBinding` | 2 | own |  |
 | `declarationOf` | 3 | nodes | the gateway: the declaration of a name, in whichever file it is; each caller says what it reads of it |
 | `isExternalCallLike` | 1 | path |  |
@@ -897,7 +898,7 @@ reads no node of another file directly.
 ## Holding the reads to the code
 
 [`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans `src/analyze.ts` and the modules
-moved out of it (`src/builtins.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
+moved out of it (`src/builtins.ts`, `src/checker-access.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
 [The reads](#the-reads), row for row. It also requires one row of [The host](#the-host) for
 each member `hostFor` gives. A new site or member fails until it has a row that says what it
 reads and what records it. The test does not check the **Reads** column. That is the audit, and
