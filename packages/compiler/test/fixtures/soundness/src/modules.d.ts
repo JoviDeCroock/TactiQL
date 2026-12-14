@@ -307,3 +307,7 @@ declare module 'option-select' {
   }): JSX.Element;
   export const components: { Option: <Option>(props: OptionProps<Option>) => JSX.Element };
 }
+// Another package's element given what `option-select` hands an `Option` component.
+declare module 'option-other' {
+  export function Item(props: { data: unknown; label: string; children?: unknown }): JSX.Element;
+}

@@ -27169,6 +27169,7 @@ export class ModuleAnalysis {
     // Resolved only for a property that is passed on: one written after the spread is not read from it.
     let resolved: Value | undefined;
     const valueOf = () => resolved ??= this.resolve(input.expression);
+    let handedBack: boolean | undefined;
     const given = this.withoutNullish(this.typeAt(input.expression));
     const expected = this.expectedAt(context, input.index, undefined, input.expression);
     // Spread into an object written in a call to a library whose type lets it read anything (`isEqual({ ...todo }, {})`):
@@ -27233,6 +27234,9 @@ export class ModuleAnalysis {
         // Columns the code makes, handed to a library beside its rows (`columnDefs: defs`): they hold no data, and what
         // they name or read of the rows is the rows' (see `libraryKeys`).
         if (library && held && this.madeColumns(held, 0)) continue;
+        // What a package handed the function back to an element of the same package (react-select's `components.Option`
+        // given the `props` its `<Select>` passed an `Option` component): the package already holds the data.
+        if (!slot && (handedBack ??= this.handedBackToPackage(input.expression, node))) continue;
         this.report('error', codes.slotNotTraceable, input.expression,
           `Cannot see what "${this.text(input.expression)}" passes as "${name}" here, so the fields read from it cannot be added to the query` +
           `${member.why ? ` (${member.why})` : ''}. Pass "${name}" explicitly${input.spread ? ' after the spread' : ''}.`, { recipe: 'pass-explicitly' });
@@ -27245,6 +27249,82 @@ export class ModuleAnalysis {
       if (!want) continue;
       this.sinkValue(member, want, input.expression, this.unseen(context));
     }
+  }
+
+  /**
+   * Whether a spread's object is the parameter of the function it is written in, typed by the package whose element or
+   * function it is spread into: props that package hands the function (react-select's `OptionProps`, given to an `Option`
+   * component in place or in another module), handed back to it (`<components.Option {...props}>`). Its type is the
+   * only evidence of who calls the function where that is another module.
+   */
+  private handedBackToPackage(expression: Ast.Node, node: CallLike): boolean {
+    const k = this.kind;
+    const spread = this.skipOuter(expression);
+    if (spread.kind !== k.Identifier) return false;
+    const parameter = this.declarationOf(spread);
+    if (parameter?.kind !== k.Parameter || !this.isFnNode(parameter.parent)) return false;
+    // Called by the package, not by the project: a function literal written where the package is handed it (a prop of its
+    // element, a member of an object there, an argument of its call), or a function of this module no code calls or renders
+    // (`onlyHandedOn`), whose props are then not the project's (`<AgWhole rowData={todos} />` renders one typed by AG Grid's).
+    const fn = parameter.parent as FnNode;
+    let site: Ast.Node = fn;
+    while (site.parent && (this.isWrapper(site.parent) || site.parent.kind === k.ConditionalExpression)) site = site.parent;
+    if (this.isFunctionLiteral(fn) && site.parent?.kind !== k.VariableDeclaration) {
+      let at: Ast.Node | undefined = site.parent;
+      for (let depth = 0; at?.kind === k.PropertyAssignment && depth < 4; depth++) at = at.parent?.parent;
+      const owner = at?.kind === k.JsxExpression && at.parent?.kind === k.JsxAttribute ? at.parent.parent.parent
+        : at?.kind === k.CallExpression ? at : undefined;
+      if (!owner || !this.packageCode(owner as CallLike)) return false;
+    } else if (!this.onlyHandedOn(fn, site)) return false;
+    const type = this.withoutNullish(this.typeAt(parameter));
+    const symbol = type.getAliasSymbol() ?? type.getSymbol();
+    const typed = symbol?.declarations[0]?.resolve();
+    const element = this.isCallLike(node) ? this.signatureOf(node).declaration?.resolve()
+      : this.tagComponent(node).fn ?? this.declarationOf((node as Ast.JsxOpeningLikeElement).tagName);
+    const own = typed && this.packageOf(typed);
+    return !!own && !!element && own === this.packageOf(element);
+  }
+
+  /**
+   * For `handedBackToPackage`: whether a function of this module (a declaration, or a `const` of a literal, `site`) is not
+   * exported and no code of the module calls or renders it by its name, so that only what it is handed to calls it. One
+   * another module may import is not known here.
+   */
+  private onlyHandedOn(fn: FnNode, site: Ast.Node): boolean {
+    const k = this.kind;
+    if (fn.getSourceFile().fileName !== this.file) return false;
+    const holder = fn.kind === k.FunctionDeclaration ? fn : site.parent?.kind === k.VariableDeclaration ? site.parent.parent?.parent : undefined;
+    const named = fn.kind === k.FunctionDeclaration ? (fn as Ast.FunctionDeclaration).name : (site.parent as Ast.VariableDeclaration | undefined)?.name;
+    if (!holder || named?.kind !== k.Identifier) return false;
+    if ((holder as Ast.FunctionDeclaration).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) return false;
+    const name = (named as Ast.Identifier).text;
+    let used = false;
+    const visit = (node: Ast.Node): void => {
+      if (used) return;
+      if (node.kind === k.Identifier && (node as Ast.Identifier).text === name && !same(node, named)) {
+        const parent = node.parent;
+        // A call, a render, or a way out of the module (`export { name }`, `export default name`).
+        if ((parent?.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, node)) ||
+          ((parent?.kind === k.JsxOpeningElement || parent?.kind === k.JsxSelfClosingElement) && same((parent as Ast.JsxOpeningElement).tagName, node)) ||
+          parent?.kind === k.ExportSpecifier || parent?.kind === k.ExportAssignment) used = true;
+      }
+      node.forEachChild(visit);
+    };
+    visit(this.sourceFile);
+    return !used;
+  }
+
+  /** The package a declaration is in: its directory under node_modules (`@types/x` is `x`'s), or the module a `declare module 'x'` names. */
+  private packageOf(declared: Ast.Node): string | undefined {
+    const path = declared.getSourceFile().fileName.replace(/\\/g, '/');
+    const found = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(path)?.[1];
+    if (found) return found.startsWith('@types/') ? found.slice(7).replace(/^(.+)__/, '@$1/') : found;
+    for (let at: Ast.Node | undefined = declared.parent; at; at = at.parent) {
+      if (at.kind === this.kind.ModuleDeclaration && (at as Ast.ModuleDeclaration).name.kind === this.kind.StringLiteral) {
+        return ((at as Ast.ModuleDeclaration).name as Ast.StringLiteral).text;
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -28645,6 +28725,8 @@ export class ModuleAnalysis {
             for (const each of names((outer as Ast.VariableDeclaration).name, [])) follow(each, depth + 1);
             continue;
           }
+          // Spread back into an element of the package that typed it (`<components.Option {...props}>`): see `handedBackToPackage`.
+          if (outer?.kind === k.JsxSpreadAttribute && this.handedBackToPackage(at, outer.parent.parent as Ast.JsxOpeningLikeElement)) continue;
           unfollowed(at, !!read && !read.length);
         }
       };

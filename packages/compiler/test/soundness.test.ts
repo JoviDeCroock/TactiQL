@@ -3436,6 +3436,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.optionByName_LabelQuery).toMatch(/author\s*\{[^}]*\bname\b/);
     expect(docs.optionByName_ComponentQuery).toMatch(/\bdone\b/);
   });
+  it('says nothing of props a package hands a function, spread back into an element of the same package (react-select components.Option)', () => {
+    // Was: TACTIQL1007 at each spread. Still said into another package's element, which may read anything of the data, and
+    // for a function the module renders itself or exports, whose props may be the project's.
+    expect(errors('optionBack.tsx')).toEqual(['22:100 TACTIQL1007', '27:33 TACTIQL1007', '34:33 TACTIQL1007']);
+    const docs = reportedDocuments('optionBack.tsx');
+    expect(docs.optionBack_NamedQuery).toMatch(/author\s*\{[^}]*\bname\b/);
+    expect(docs.optionBack_InlineQuery).toMatch(/\bdone\b/);
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
