@@ -29488,6 +29488,9 @@ export class ModuleAnalysis {
       // its own there, the outer factory's state, `cache`, being no store of the caller's; else said here, as for its own.)
       const clean = !own && flow && fn.getSourceFile().fileName === this.file && !this.genericEffects(fn, 0, false, 0)?.unresolved.length;
       if (flow && (own || clean) && this.followGeneric(input, call, fn, given, flow)) continue;
+      // (A type written with one that the walk does not account for, `readonly [U, number]` of `U extends { text: string }`:
+      // left to the analysis before this one, which reads it by what the type says.)
+      if (written) continue;
       this.report('error', codes.slotNotTraceable, receiver,
         `"${this.text(call.expression)}" hands each item of "${this.text(receiver)}" to "${this.shortText(given)}", whose parameter "${this.shortText(parameter.name)}" ` +
           `is typed by a type parameter, and the compiler does not follow what it reads there, so it is not fetched. Type the parameter with the fields it ` +
@@ -29981,6 +29984,8 @@ export class ModuleAnalysis {
         };
         const callee = this.shortText(call.expression);
         const found = this.functionsCalled(call.expression);
+        // (A function of the app with a body, `readRow(value: { row: unknown })`, is looked into: see `plainCallee`.)
+        if (found.fns.length && found.fns.every((each) => !!each.body)) return undefined;
         const declared = found.fns.length === 1 ? found.fns[0]!.parameters[index] : undefined;
         const literal = this.skipOuter(use);
         if (literal.kind === this.kind.ObjectLiteralExpression) {
