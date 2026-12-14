@@ -2389,16 +2389,25 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.genericCurried_CalledWithRowQuery!, 'todo')).toEqual(['done']);
   });
 
-  it("selects what a typed or generic function reads that a generic wrapper hands its rest arguments to whole, says one that keeps them, and says a wrapper's returned function typed by the wrapper's type parameter handed to map", () => {
+  it("selects what a typed or generic function reads that a generic wrapper hands its rest arguments to whole, says one that keeps them, and selects what a memoized typed function handed to map reads", () => {
     const result = compile('genericForwarded.ts');
-    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual([
-      '30 TACTIQL1007 type-with-fields', '43 TACTIQL1007 keep-in-caller',
-    ]);
-    expect(failures(result.diagnostics).find((diagnostic) => diagnostic.line === 30)!.message).toContain('to "textOf", whose parameter "arg" is typed by a type parameter');
-    expect(failures(result.diagnostics).find((diagnostic) => diagnostic.line === 43)!.message).toContain('in "kept", which is declared outside the function');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['43 TACTIQL1007 keep-in-caller']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('in "kept", which is declared outside the function');
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     expect(rootFields(all.genericForwarded_DebouncedQuery!, 'todos')).toEqual(['text']);
     expect(rootFields(all.genericForwarded_DebouncedGenericQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericForwarded_MemoOverMapQuery!, 'todos')).toEqual(['text']);
+  });
+
+  it("selects what the typed function a memoizing wrapper is given reads where its callback only keys the wrapper's own map with the item, and says any other use", () => {
+    const result = compile('genericMemo.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '41 TACTIQL1007 type-with-fields', '52 TACTIQL1007 type-with-fields', '65 TACTIQL1007 type-with-fields', '72 TACTIQL1007 type-with-fields',
+    ]);
+    expect(failures(result.diagnostics)[3]!.message).toContain('to "memo(textOf)", whose parameter "arg" is typed by a type parameter');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericMemo_MemoTextQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericMemo_WeakMemoDoneQuery!, 'todos')).toEqual(['done']);
   });
 
   it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
