@@ -2,7 +2,7 @@
  * The second layer of a module's analysis: what it asks the type checker (types, signatures,
  * symbols, references, a callee's declaration), fetched in batches and kept, and the reads
  * that only need those answers (declared members and calls, how far a use narrows a type).
- * `ModuleAnalysis` extends it; nothing here calls up into it.
+ * Layer 2 of the chain listed at the top of analyze.ts; nothing here calls up into it.
  */
 import type { Ast, Sync } from './backend.ts';
 import type { AnalysisHost, CallLike, Narrowing } from './analyze.ts';
