@@ -66,14 +66,14 @@ export function LaterSpreadFn() {
 
 // A component's parameter's rest (`{ title, ...rest }`) holding the rows its caller gives.
 function Rest({ title, ...rest }: { title: string; rowData: Todo[] }) {
-  return <Grid<Todo> columnDefs={[{ field: 'text', headerName: title }]} {...rest} />;
+  return <><h2>{title}</h2><Grid<Todo> columnDefs={[{ field: 'text', headerName: 'Todos' }]} {...rest} /></>;
 }
 export function RestUser() {
   const todos = startQuery().todos({ limit: 3 });
   return <Rest title="Todos" rowData={[...todos]} />;
 }
 function RestFn({ title, ...rest }: { title: string; rowData: Todo[] }) {
-  return <FunctionGrid<Todo> columnDefs={[{ field: 'text', headerName: title }]} {...rest} />;
+  return <><h2>{title}</h2><FunctionGrid<Todo> columnDefs={[{ field: 'text', headerName: 'Todos' }]} {...rest} /></>;
 }
 export function RestFnUser() {
   const todos = startQuery().todos({ limit: 3 });

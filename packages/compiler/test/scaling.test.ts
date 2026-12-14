@@ -319,7 +319,7 @@ export const entries = [{ render: 1 }, { [key]: 2 }, { ${fields.join(', ')} }, {
         compiler.close();
       }
     };
-    // The members of each type are asked for together: as many round trips for 48 members as for 12 (71 on either backend).
+    // The members of each type are asked for together: as many round trips for 48 members as for 12 (70 on either backend).
     const small = await counted(12);
     const wide = await counted(48);
     expect(wide, `${small} round trips with 12 members, ${wide} with 48`).toBeLessThanOrEqual(small + 5);
