@@ -2452,6 +2452,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it("selects the fields a list of strings names in options typed by the rows' type parameter, and says one it cannot read", () => {
+    // Was: `new ListIndex(rows, { fields: ['text'] })` (minisearch's `fields: string[]` of `Options<T>`) selected nothing
+    // and said nothing, where `{ field: 'text' }` at a member typed `string` selects text.
+    const result = compile('libraryKeyLists.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual(
+      ['23:84', '27:84', '31:67', '36:76', '40:75', '45:65'].map((at) => `${at} TACTIQL1352 plain-rows-that-name-the-fields`).sort());
+    expect(failures(result.diagnostics)[0]!.message).toContain('by the names in "fields", typed string[], which nothing ties to Todo');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const read of [/author \{[^}]*\bname\b/, /\bdone\b/, /\btext\b/]) expect(all.libraryKeyLists_ListedQuery!).toMatch(read);
+    expect(rootFields(all.libraryKeyLists_OptionsAsConstQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.libraryKeyLists_NotKeysQuery!, 'todos')).toEqual(['text']);
+  });
+
   it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
     // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
     // taken for the class, and the import is in sight. So was a class imported under another name.

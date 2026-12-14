@@ -356,11 +356,15 @@ declare module 'keyed-search' {
     add(doc: T): void;
     setCollection(docs: ReadonlyArray<T>): void;
   }
-  export interface IndexOptions<T> { fields: string[]; storeFields?: string[]; extractField?: (document: T, fieldName: string) => unknown }
+  export interface IndexOptions<T> { fields: string[]; storeFields?: readonly string[]; stopWords?: string[]; extractField?: (document: T, fieldName: string) => unknown }
   export class FieldIndex<T = any> {
     constructor(options: IndexOptions<T>);
     add(document: T): void;
     addAll(documents: readonly T[]): void;
+    search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
+  }
+  export class ListIndex<T> {
+    constructor(documents: readonly T[], options: IndexOptions<T>);
     search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
   }
 }
