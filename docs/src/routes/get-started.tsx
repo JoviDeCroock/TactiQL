@@ -33,7 +33,18 @@ node ../TactiQL/scripts/install.mjs`}</Code>
     <p>The schema tells TactiQL which fields exist. The client URL tells urql where to fetch them. If your app already has an urql Provider, keep that client and put <code>QueryRoot</code> around the screen that reads data.</p>
     <Code file="src/main.tsx">{main}</Code>
     <Code file="Terminal">{'npm run dev'}</Code>
-    <p>Open the address Vite prints. The page should show <strong>Belgium</strong>. Change <code>code="BE"</code> to <code>code="JP"</code> and the heading becomes <strong>Japan</strong>.</p>
-    <p>In a second terminal in your app directory, run <code>npx --no -- tactiql print CountryCardQuery</code>. The operation takes a code variable and selects <code>name</code>. Add <code>country.capital</code> to the component to include it in the same request.</p>
+    <p>Open the address Vite prints. The page should show <strong>Belgium</strong>.</p>
+    <h2>Check what you fetched</h2>
+    <p>In a second terminal, run these commands from your app directory.</p>
+    <Code file="Terminal">{`npx --no -- tactiql check
+npx --no -- tactiql print CountryCardQuery`}</Code>
+    <Code file="CountryCardQuery">{`query CountryCardQuery($code: ID!) {
+  country_65e1b068: country(code: $code) {
+    __typename
+    name
+  }
+}`}</Code>
+    <p>The schema lists both <code>name</code> and <code>capital</code>. Your card reads only <code>name</code>, so the query leaves out <code>capital</code>. TactiQL adds <code>__typename</code> to identify the object type. The name before the colon is the response key TactiQL generates for this call.</p>
+    <p>Change <code>code="BE"</code> to <code>code="JP"</code> to see Japan. That changes the value of <code>$code</code>. The query still asks for the same fields.</p>
   </Guide>;
 }

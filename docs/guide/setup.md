@@ -1,14 +1,12 @@
 # Setup and build
 
-Install TactiQL in an app, configure it, and build with Vite, another bundler or Next.js.
+Start with a React app on Vite and your GraphQL schema. If you want to try TactiQL
+before connecting an API, [change a field in the Countries example](../../examples/countries/README.md#change-one-row).
 
 ## Setup
 
-To try the Todos example from a TactiQL checkout, run `pnpm install --frozen-lockfile`,
-`pnpm build`, then `pnpm --filter tactiql-example-todos dev`.
-
-In an existing React and Vite app using npm, run these commands from the app directory
-with Node.js 22.18+ and your `schema.graphql` in place:
+With Node.js 22.18+ and npm, save `schema.graphql` next to your app’s `package.json`.
+Run these commands from that directory.
 
 ```sh
 git clone https://github.com/JoviDeCroock/NoGQL.git ../TactiQL   # or use an existing checkout
@@ -16,7 +14,62 @@ node ../TactiQL/scripts/install.mjs
 npx --no -- tactiql init
 ```
 
-TactiQL ships from source. The installer uses `npx` to run the checkout's pinned pnpm,
+The installer builds TactiQL from source. `tactiql init` generates `src/graphql.ts`
+from your schema, writes `src/QueryRoot.tsx` for loading and retrying, and adds
+`tactiql()` to your Vite plugins. If it can’t edit the config, it prints the change to make.
+
+### Render your first query
+
+Save the component that `tactiql init` prints in the file it suggests. The fields
+depend on your schema. For example, with the [Todos schema](../../examples/todos/schema.graphql)
+you could write a list of the first five todos.
+
+```tsx
+// src/TodoList.tsx
+import { startQuery } from './graphql';
+
+export function TodoList() {
+  const todos = startQuery().todos({ limit: 5 });
+  return <ul>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>;
+}
+```
+
+In your React entry point, replace `/graphql` with your endpoint and `TodoList` with
+your component. If you already have an urql `Provider`, keep it and put `QueryRoot`
+around the component inside it.
+
+```tsx fragment
+// src/main.tsx
+import { Provider } from '@tactiql/runtime/react';
+import { createRoot } from 'react-dom/client';
+import { connect } from './graphql';
+import { QueryRoot } from './QueryRoot';
+import { TodoList } from './TodoList';
+
+const api = connect({ url: '/graphql' });
+
+createRoot(document.getElementById('root')!).render(
+  <Provider value={api.client}>
+    <QueryRoot><TodoList /></QueryRoot>
+  </Provider>,
+);
+```
+
+Check the app and print the query before starting Vite. Substitute the path of your
+component in the second command.
+
+```sh
+npx --no -- tactiql check
+npx --no -- tactiql print src/TodoList.tsx
+npm run dev
+```
+
+The list asks for `id` and `text`, plus `__typename`. Open the URL Vite prints.
+To see how a child component changes this request, continue to [Reading data](queries.md#queries).
+
+### Installation details
+
+The installer uses `npx` to run the checkout's pinned pnpm,
 builds the packages and installs local tarballs with npm. It reads your `package.json`
 and looks for a Vite config to select the integrations for Next.js, Vite or
 [other bundlers](#without-vite). It adds
@@ -30,11 +83,9 @@ Commit the tarballs in `vendor/tactiql/` with your `package.json` and lockfile. 
 and rerun the installer. Changed tarballs get new names. Remove old ones once nothing
 in the app references them.
 
-`tactiql init` finds the schema (or takes it from `--schema`: an SDL file, a saved introspection
-result in `.json`, or an endpoint's `<url>` to introspect), writes `tactiql.config.ts`, generates
-`src/graphql.ts`, adds the Vite plugin and prints every decision it took and the first component
-to write; `--dry-run` writes nothing. In an app that already uses urql, see [Adopting TactiQL in an app that uses
-urql](adopting.md#adopting-tactiql-in-an-app-that-uses-urql); in one on Apollo Client, see
+`tactiql init --schema` also takes an SDL file, a saved introspection result in `.json`, or an
+endpoint's `<url>` to introspect. Use `--dry-run` to preview changes. For an existing app, see
+[Adopting TactiQL in an app that uses urql](adopting.md#adopting-tactiql-in-an-app-that-uses-urql) or
 [Coming from Apollo Client](adopting.md#coming-from-apollo-client).
 
 Run `tactiql` in the package that has the config and depends on `@tactiql/cli`, with your package
@@ -50,6 +101,12 @@ package: `npx --no -- tsc`, `pnpm exec tsc`. In a monorepo, run `tactiql` in the
 the workspace root, where `pnpm exec tactiql` is "command not found" (or
 `pnpm --filter <app> exec tactiql ...`).
 
+### Configuration
+
+Check that `tactiql.config.ts` points to your schema and that your TypeScript project
+includes the generated file. For a Vite project with separate app and tooling configs,
+use `tsconfig: 'tsconfig.app.json'`.
+
 ```ts
 // tactiql.config.ts
 import { defineConfig } from '@tactiql/compiler';
@@ -57,7 +114,6 @@ import { defineConfig } from '@tactiql/compiler';
 export default defineConfig({
   schema: 'schema.graphql',
   output: 'src/graphql.ts', // generated; must be included by your tsconfig
-  persisted: true,
 });
 ```
 
@@ -100,6 +156,7 @@ type-check under 5.x. `backend` in the config picks one.
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see [Fragment arguments](queries.md#fragment-arguments) |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `keys` | `{}` | A type's own key fields where `keyFields` does not fit it, `{ Repository: ['nameWithOwner'] }`, or `null` for a type without one, `{ ReactionGroup: null }` ([the cache](mutations.md#the-cache)) |
+| `embedKeyless` | `false` | With Graphcache, `true`: the object types without key fields that `keys` does not name are kept inside the object that holds them on purpose, and `tactiql check` stops noting them; one with a field of type `ID` is still noted ([the cache](mutations.md#the-cache)) |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@tactiql/runtime/signals` and has `live()`, see [Queries as signals](definitions.md#queries-as-signals) |
 | `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (TACTIQL1185), see [Server components](server.md#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](pagination.md#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
@@ -108,6 +165,7 @@ type-check under 5.x. `backend` in the config picks one.
 | `snapshot` | kept when `tactiql.operations.graphql` is there | The operations snapshot ([What a change costs](costs.md#what-a-change-costs)): `true`, or a path, keeps it (`tactiql check` fails when it is missing or stale); `false`: none |
 | `later` | from the schema | `'defer'`: the server answers `@defer` although its SDL leaves the directive out, so [`<Later>`](later.md#a-slow-part-of-a-page) can ask for a part (the directive counts as declared) |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](mutations.md#the-cache)) |
+| `operationDirectives` | `{}` | Directives of the schema sent on every operation, with the arguments to send: `{ inContext: ['country', 'language'] }`. `connect` takes their values as `directives`, and a call its own ([Operation directives](definitions.md#operation-directives)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
 pointed at it with `--config path/to/tactiql.config.ts`.

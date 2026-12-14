@@ -36,6 +36,9 @@ declare module 'react' {
   export function memo<P>(component: (props: P) => JSX.Element | null): ExoticComponent<P>;
   export function forwardRef<P, R>(render: (props: P, ref: R) => JSX.Element | null): ExoticComponent<P>;
   export function Suspense(props: { fallback?: unknown; children?: unknown }): JSX.Element;
+  // The DOM's attributes, as React declares them (children-columns fixtures: a prop the DOM takes is no key).
+  export interface HTMLAttributes<T> { className?: string | undefined; id?: string | undefined; title?: string | undefined; onClick?: (event: { target: T }) => void }
+  export interface SVGAttributes<T> { fill?: string | undefined; stroke?: string | undefined; name?: string | undefined; onClick?: (event: { target: T }) => void }
 }
 // A package that exports a JSON of its own: not the global (QA13 #3).
 declare module 'json-package' {
@@ -157,6 +160,49 @@ declare module 'recharts' {
     <DataPointType = any, DataValueType = any>(outsideProps: PieProps<DataPointType, DataValueType>): JSX.Element;
     (outsideProps: PieProps<any, any>): JSX.Element;
   };
+}
+// PrimeReact 10.9.9's DataTable and Column, the parts the children-as-columns fixtures use (childColumns*.tsx), as
+// datatable/datatable.d.ts and column/column.d.ts declare them: a table generic in its rows, and a column that is not,
+// naming its field by a plain string and drawing a cell by a function given the row typed any.
+declare module 'column-table' {
+  import { Component, type HTMLAttributes } from 'react';
+  // (React's ReactNode is a union of what renders; this project's react stub types it unknown, which would swallow the
+  // function in `body`'s union.)
+  type ReactNode = string | number | boolean | null | undefined | JSX.Element;
+  export interface ColumnBodyOptions { rowIndex: number; field: string }
+  export interface ColumnSortEvent { data: any; field: string; order: 1 | 0 | -1 | null | undefined }
+  export interface ColumnProps {
+    field?: string | undefined;
+    sortField?: string | undefined;
+    filterField?: string | undefined;
+    sortable?: boolean | undefined;
+    style?: { width?: string; minWidth?: string } | undefined;
+    header?: ReactNode | ((options: { props: ColumnProps }) => ReactNode);
+    body?: ReactNode | ((data: any, options: ColumnBodyOptions) => ReactNode);
+    sortFunction?(event: ColumnSortEvent): any[];
+  }
+  export class Column extends Component<ColumnProps, any> {}
+  interface DataTableValue extends Record<string, any> {}
+  interface DataTableValueArray extends Array<DataTableValue> {}
+  export interface DataTableFilterMetaData { value: any; matchMode: string | undefined }
+  export interface DataTableFilterMeta { [key: string]: DataTableFilterMetaData }
+  interface DataTableBaseProps<TValue extends DataTableValueArray> extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
+    value?: TValue | undefined;
+    children?: ReactNode;
+    className?: string | undefined;
+    dataKey?: string | undefined | ((data: any) => string);
+    sortField?: string | undefined;
+    sortOrder?: 1 | 0 | -1 | null | undefined;
+    groupRowsBy?: string | undefined;
+    rowGroupMode?: string | undefined;
+    globalFilterFields?: string[] | undefined;
+    filters?: DataTableFilterMeta | undefined;
+    exportFilename?: string | undefined;
+    scrollable?: boolean | undefined;
+    tableStyle?: { minWidth?: string; width?: string } | undefined;
+    onRowClick?(event: { data: DataTableValue; index: number }): void;
+  }
+  export class DataTable<TValue extends DataTableValueArray> extends Component<DataTableBaseProps<TValue>, any> {}
 }
 // A chart whose data is typed any[], as recharts 2 types BarChart's (libraryAnyErrors.tsx).
 declare module 'any-chart' {
@@ -349,4 +395,25 @@ declare module 'form-defaults' {
   type DeepPartial<T> = { [K in keyof T]?: Objects<T[K]> extends never ? T[K] : DeepPartial<T[K]> };
   export function useDefaults<T>(options: { defaultValues?: DeepPartial<T> }): { register(name: string): object };
   export function sortMatches<T>(items: readonly T[], query: string, options: { keys: ReadonlyArray<string | ((item: T) => string)> }): T[];
+}
+// A package's functions whose rows are typed by a type parameter with a constraint: what the constraint names is read.
+declare module 'constrained-package' {
+  export function doneOnly<T extends { done: boolean }>(rows: readonly T[]): T[];
+  export interface TreeNode { text: string; author?: { name: string; todos?: TreeNode[] } }
+  export function treeConcrete(rows: readonly TreeNode[]): number;
+  export function treeGeneric<T extends { text: string; author?: { name: string; todos?: T[] } }>(rows: readonly T[]): number;
+  export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
+}
+// A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
+declare module 'box-package' {
+  export interface Boxed<T> {
+    add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
+    // Ways in that are not a row or a list of them: a getter, a part that is filled itself.
+    from(source: () => readonly T[]): void; group(): Boxed<T>; each(visit: (item: T) => void): void;
+  }
+  export function createBox<T>(items: readonly T[]): Boxed<T>;
+  export function addAll<T>(box: Boxed<T>, items: readonly T[]): void;
+  export class Box<T> { constructor(items: readonly T[]); add(item: T): void; first(): T }
+  // As Fuse.js's: what a search finds, with the row it found.
+  export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
 }

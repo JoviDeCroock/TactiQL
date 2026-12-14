@@ -27,7 +27,8 @@ type Bot implements Node & Actor { id: ID! login: String! }
 type Organization implements Node & Actor { id: ID! login: String! }
 "No id: an object with no key."
 type Mannequin implements Actor { login: String! email: String }
-type Team { slug: String! name: String }
+"No id, but a field of type ID: likely a key the config does not name."
+type Team { slug: String! name: String teamId: ID }
 union Assignee = User | Bot | Team
 type Issue implements Node { id: ID! title: String! author: Actor }
 type Repository implements Node { id: ID! name: String! nameWithOwner: String! owner: Actor! issue(number: Int!): Issue assignees: [Assignee!]! }
@@ -139,12 +140,38 @@ describe('keys under an interface or union', () => {
     try {
       expect(withGraphcache.keylessNote(operations)).toBe(
         'Mannequin, Team have no key (no id, and no keys in the config): Graphcache keeps each inside the object that holds it, and ' +
-          'startQuery(object) cannot read one again. Give a type key fields only when they tell it apart from every other one of its ' +
-          "type anywhere in the data, not only from those beside it in the object that holds it, keys: { Mannequin: ['<field>'] }; " +
-          'otherwise say it has none, keys: { Mannequin: null }, which ends this note for it.');
+          'startQuery(object) cannot read one again. Two ways to end this note: where a field tells the objects of a type apart from every ' +
+          'other one of its type anywhere in the data (not only from those beside it in the object that holds it), give the type that key, ' +
+          "keys: { Mannequin: ['<field>'] }; where they are embedded on purpose, set embedKeyless: true in the config, which ends it for every " +
+          'type without a field of type ID. Not Team (teamId): a field of type ID is likely its key; give it the one that tells its objects ' +
+          "apart from every other one of its type anywhere in the data, keys: { Team: ['teamId'] }, or say it has none, keys: { Team: null }.");
+      // A mutation's result or a subscription's event is written under it, never read again by a key: only queries count.
+      expect(withGraphcache.keylessNote(operations.map((operation) => ({ ...operation, kind: 'mutation' as const })))).toBeUndefined();
+      expect(withGraphcache.keylessNote(operations.map((operation) => ({ ...operation, kind: 'subscription' as const })))).toBeUndefined();
     } finally {
       withGraphcache.close();
     }
+  }, COLD_START);
+
+  it('with embedKeyless, names only a type with a field of type ID, which the option leaves to the config', async () => {
+    const embedded = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true, embedKeyless: true }));
+    try {
+      const { operations } = embedded.check();
+      expect(embedded.keylessNote(operations)).toBe(
+        'Team (teamId) has no key (no id, and no keys in the config), and embedKeyless leaves it to you: a field of type ID is likely its key; ' +
+          "give it the one that tells its objects apart from every other one of its type anywhere in the data, keys: { Team: ['teamId'] }, or " +
+          'say it has none, keys: { Team: null }.');
+    } finally {
+      embedded.close();
+    }
+    const settled = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', graphcache: true, embedKeyless: true, keys: { Team: null } }));
+    try {
+      expect(settled.keylessNote(settled.check().operations)).toBeUndefined();
+    } finally {
+      settled.close();
+    }
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', embedKeyless: 'yes' as never })).toThrow(
+      'tactiql: "embedKeyless" is "yes". It is true when the types without key fields are embedded on purpose, else false (the default).');
   }, COLD_START);
 
   it('groups the types by an interface that declares their key fields, when every type of the selection with it has them', () => {

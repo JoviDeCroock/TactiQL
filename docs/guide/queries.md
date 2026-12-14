@@ -1,6 +1,89 @@
 # Reading data
 
-How a component reads data, what a query argument may be, and the patterns that keep reads traceable.
+Start a query where you decide which todos to load. Pass each todo to the component
+that displays it. The generated `Todo` type tells your editor which fields are
+available. Reading a field tells TactiQL to fetch it.
+
+## Queries
+
+Suppose you want the list from [Setup](setup.md#render-your-first-query) to show
+comments on demand. Pass the list a limit and a flag, for example
+`<TodoList limit={5} showComments={false} />`. Call `startQuery()` at the top level,
+like a hook. It suspends while the first result loads. Put the condition around the
+read of `comments`.
+
+```tsx
+// src/TodoList.tsx
+import { startQuery } from './graphql';
+import { TodoItem } from './TodoItem';
+
+export function TodoList({ limit, showComments }: { limit: number; showComments: boolean }) {
+  const query = startQuery();
+  const todos = query.todos({ limit });
+  return <ul>{todos.map((todo) => (
+    <li key={todo.id}>
+      <TodoItem todo={todo} />
+      {showComments && todo.comments({ first: 2 }).map((c) => c.body)}
+    </li>
+  ))}</ul>;
+}
+```
+
+```tsx
+// src/TodoItem.tsx
+import type { Todo } from './graphql';
+
+export function TodoItem({ todo }: { todo: Todo }) {
+  return <span>{todo.text}</span>;
+}
+```
+
+Run `npx --no -- tactiql print TodoListQuery` in the app directory. The list and the row
+share one request. The fragment at the bottom comes from `TodoItem`.
+
+```graphql
+query TodoListQuery($limit: Int, $showComments: Boolean!) {
+  todos_10fafee0: todos(limit: $limit) {
+    __typename
+    comments_f42f3e5c: comments(first: 2) @include(if: $showComments) {
+      __typename
+      body
+      id
+    }
+    id
+    ...TodoItem_todo
+  }
+}
+
+fragment TodoItem_todo on Todo {
+  __typename
+  id
+  text
+}
+```
+
+The names before the colons are GraphQL aliases. TactiQL uses them to tell calls with
+different arguments apart. You keep writing `todo.comments({ first: 2 })`.
+
+### Which fields get fetched?
+
+- `todo.text` puts `text` in the row’s fragment. Add `todo.status` in the row and
+  every query that passes it a todo gets `status`. Remove the last read in a query
+  and `status` drops out of that query.
+- `showComments` is a prop, so its value is known when the query starts.
+  GraphQL’s `@include` skips `comments` when the prop is false. When it’s true,
+  the server returns up to two comments **per todo**.
+- If the condition depends on the response, such as `todo.status === 'OPEN'`,
+  TactiQL has to request comments for every todo. To load comments for just the
+  row someone opens, [pass its ID to a panel with its own query](costs.md#what-a-change-costs).
+- TactiQL adds `__typename` and configured cache keys, by default `id` on types that
+  have one. That’s why each comment includes `id` even though you only read `body`.
+
+To trace a field back to the component that selected it, run
+`npx --no -- tactiql print TodoListQuery --json --fields`. If TactiQL can’t trace a
+schema read to its source, the build reports the location and a suggested fix.
+For a route loader, hover handler or script, see
+[Queries outside components](definitions.md#queries-outside-components).
 
 ## The rules
 
@@ -53,9 +136,8 @@ then follows every read:
    (document and SHA-256 id) and `x.todos({ limit })` becomes a read of the aliased
    response key. Keep local state next to the data (`{ ...todo, editing: true }`).
 
-If the compiler cannot tell which query a read belongs to, that is a compile error,
-never a field that is missing at runtime. Every error is listed in
-[Errors and how to fix them](errors.md#what-is-an-error-and-how-to-fix-it) with its fix.
+See [Errors and how to fix them](errors.md#what-is-an-error-and-how-to-fix-it) for
+the full list of diagnostics.
 
 In development, the runtime also wraps the data it hands out: reading a field that
 is not in the response throws (naming the operation, the field and the path) instead
@@ -87,41 +169,6 @@ behind a condition that changed after the start (`show && q.todos(...)` with `sh
 turned on later) is missing from the response, and the guard says so. Build output is
 unchanged (same documents and ids, plain reads), and `setRuntimeGuard(false)` turns the
 check off too.
-
-## Queries
-
-`startQuery()` runs while rendering, follows the rules of hooks and suspends until the
-data is there. Everything the component and the components it passes data to read is
-one request:
-
-```tsx
-// src/TodoList.tsx
-import { startQuery } from './graphql';
-import { TodoItem } from './TodoItem';
-
-export function TodoList({ limit, showComments }: { limit: number; showComments: boolean }) {
-  const query = startQuery();
-  const todos = query.todos({ limit });            // $limit, computed from the prop
-  return todos.map((todo) => (
-    <li key={todo.id}>
-      <TodoItem todo={todo} />                    {/* spreads TodoItem's fragment */}
-      {showComments && todo.comments({ first: 2 }).map((c) => c.body)}  {/* @include */}
-    </li>
-  ));
-}
-```
-
-```tsx
-// src/TodoItem.tsx
-import type { Todo } from './graphql';
-
-export function TodoItem({ todo }: { todo: Todo }) {
-  return <span>{todo.text}</span>;
-}
-```
-
-To run a query outside a component (a route loader, a hover handler, a script), define
-it with `defineQuery()`: see [Queries outside components](definitions.md#queries-outside-components).
 
 ### What a query argument may be
 
@@ -221,6 +268,12 @@ When an argument changes, the query starts again: the component suspends (the ne
 To keep what is on screen until the new data is in, start it with `keepPrevious: true`
 ([Query options](#query-options)), in React and Preact alike; with React,
 `useDeferredValue(value)` (pattern 7) or `startTransition` (pattern 6) work too.
+
+An argument that changes again while the component is suspended (a search box typed into
+before the first results came) asks for its new value at once; the request for the old one is
+not stopped, and its result is cached for a later reader. In Preact that takes a
+`QueryBoundary` above the component: Preact's own `<Suspense>` renders a suspended component
+with its new props only once the request it waits for has answered.
 
 `tactiql why <file>:<line>:<column>` on an argument says which variable of which operation it
 becomes and the expression computed where the query starts, or the literal it was folded into.

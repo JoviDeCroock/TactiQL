@@ -21,9 +21,9 @@ A **site** is a line of a file of `src/` that does one of these:
 - reads `signature.declaration`.
 
 `signatureOf`, `prefetchSignatures` and `calleeFunction` are the primitives the sites go through,
-so they are not rows. The table has a heading for each file with a site; a site in a method
-(or, outside `analyze.ts`, a function) is a row under its file's heading. Every site is in
-`analyze.ts` today.
+so they are not rows (the first two are in `checker-access.ts`, the third in `analyze.ts`). The
+table has a heading for each file with a site; a site in a method (or, outside `analyze.ts`, a
+function) is a row under its file's heading.
 
 ## What a place takes
 
@@ -75,8 +75,6 @@ The **Takes** column says which of three things a place uses:
 | `spreadsFor` | 1 | code | The fragment slots of the checker's one only where no slot was decided by value (`slot && !slot.param`). `spreadCallees` has spread each before. | `soundness/src/soundness/heldCallbacks.ts` |
 | `resolveCall` | 2 | code | What the call returns: `valueCallees` first (each one's result merged, or "call each by its name"), then the checker's one. | `soundness/src/soundness/returnedFollowed.ts` |
 | `calleesOf` | 2 | code | A conditional, an action's `run`, then `valueCallees`, then the checker's one. | `soundness/src/soundness/returnedFns.ts` |
-| `hooksCalled` | 2 | code | `valueCallees` first; a value it cannot follow runs no hook it knows of. | `soundness/src/soundness/hookBranches.ts` |
-| `calleeBodiesOnce` | 2 | code | (`calleeBodies` finds each call once at a time: a call that comes back to itself gets the functions found so far, and is found again until no more come.) A const of a member (`functionsRun`), a name holding a value (`valueBodies`), the symbol's declarations and reassignments, a class method's overrides, then a non-name callee (`callbacksIn`). The checker's one only for a property or parameter holding a function. | `app/src/soundness/pickedComponents.tsx` |
 | `dispatchedMethods` | 1 | code | Identity only: `functionsRun`'s one function is the declared one, so there is nothing to merge. | `soundness/src/soundness/classForms.ts` |
 | `fillsOf` | 1 | code | What a list is filled with by a helper: `valueCallees` first, each helper's puts (ef52e601: `addSecond`'s were missed). One it cannot follow is a hand-off. | `soundness/src/soundness/grouping.ts` |
 | `transparentlyWrapped` | 1 | code | A higher-order component of the project that renders what it wraps. A callee that is a value (`valueBodies`, `typeOnlyCallee`) is none. | `app/src/soundness/pickedComponents.tsx` |
@@ -93,7 +91,7 @@ The **Takes** column says which of three things a place uses:
 | `spreadHandedByName` | 2 | outside, type | A function declaration of the project given by name as a prop or a member to a call or element out of sight (`getOptionLabel={labelOf}` of react-select, `Option={TodoOption}` reading `props.data`): the checker's signature's declaration, whose own type parameters the declared position must hand to the function's parameter (or that parameter's member), says the package calls it with what it is given beside it, and its fragments are spread there. A value of several functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/optionByName.tsx` |
 | `handedBackToPackage` | 1 | outside | Props spread into a package's element or call that are a parameter typed by that same package (react-select's `OptionProps` spread into its `components.Option`): the checker's signature's declaration names the element's package, and nothing is said of what the spread passes, as the package handed it: to a function literal written where the package is handed it, or to a function of the module that is not exported and that no code of the module calls or renders. A value of several functions takes the checker's one. Not probed for that: open. | `soundness/src/soundness/optionBack.tsx` |
 | `libraryColumn` | 1 | outside, type | A value `libraryKeys` cannot open made by a call of code out of sight (`helper.accessor('text', ...)` of TanStack's column helper): the generic signature the checker's one declares says which arguments are at a `keyof` position, whose strings name fields; a function it is given reads the data as any callback does. A value of several functions, or a project function, is not opened: the value's type says what it holds, as before. | `soundness/src/soundness/tableColumns.tsx` |
-| `childKeys` | 2 | outside, type | The children of a library element given schema data (`<Bar dataKey="done">` in `<BarChart data={todos}>`): the checker's signature of each child, whose own type parameters say which of its props are keys or functions of a data point. Those name fields of data the types do not tie to the element's: TACTIQL1352 naming each. A child that is a value of several components takes the checker's one. Not probed for that: open. | `soundness/src/soundness/rechartsChartsErrors.tsx` |
+| `childInstancesOf` | 2 | outside, type | The children of a library element given schema data (`<Bar dataKey="done">` in `<BarChart data={todos}>`, `<Column field="title">` in PrimeReact's `<DataTable value={issues}>`): the checker's signature of each child, whose own type parameters say which of its props are keys or functions of a data point; a child not generic in its props (a class extending `Component<ColumnProps>`) is read by the props it is checked against. Its props are accounted for one by one (`children-columns.ts`): a key named written out selects, anything the compiler cannot account for is TACTIQL1352 naming that prop. A child that is a value of several components takes the checker's one. Not probed for that: open. | `soundness/src/soundness/childColumns.tsx` |
 | `looseCalledWithData` | 1 | outside, type | A function whose own parameters are typed loose (`matches({ done: true })`, `iteratee('text')`) handed where the call's declared parameter, or the parameter at that place of a sibling overload, takes a function of the data: TACTIQL1055, as a function of the data that cannot be followed. The checker's signature of the call; a value of several library functions takes its one. Not probed for that: open. | `soundness/src/soundness/lodashFormsErrors.ts` |
 | `rowsHandedAt` | 1 | type | The parameters at which the checker's signature of a library call calls the function handed to it with schema data (`todos.map(f)`: `f(todo, index, todos)`). A value of several library functions takes its one. Not probed for that: open. | `soundness/src/soundness/byReferenceStructural.tsx` |
 | `followHanded` | 1 | type | A function of the project handed by name where a call hands it rows is followed as if called with the row: its own parameter types select what they name (one typed unknown, the types it is cast to inside), any is TACTIQL1160. The checker's signature of the call gives the row's type at each parameter. | `soundness/src/soundness/byReferenceGeneric.tsx` |
@@ -106,9 +104,21 @@ The **Takes** column says which of three things a place uses:
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
 | `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
-| `liveHandoff` | 2 | code | Whether a live query is handed to a project function: the same answer for each project function. A value of a project and a library function is not probed: open. | `live/src/liveErrors.tsx` |
-| `valueBodies` | 1 | code | A parameter of a callback whose callee is a project function with code is `unknown`: the same answer for each. A value that may also be a library function is not probed: open. | `soundness/src/soundness/qa9Refused.ts` |
 | `tagComponent` | 1 | code | The props of the component a tag names, for `unreadUse`. A tag that is a value of several takes the checker's one. Not probed: open. A tag with no function (a class) or one without a body, declared in a package, takes no write of its props: a const handed there, or spread there (`gridSpreads.tsx` `Held`), is opened (`classGrid.tsx` `Held`). | `app/src/flows/columns.tsx` |
+
+### `fragment-arguments.ts`
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `hooksCalled` | 2 | code | `valueCallees` first; a value it cannot follow runs no hook it knows of. | `soundness/src/soundness/hookBranches.ts` |
+| `calleeBodiesOnce` | 2 | code | (`calleeBodies` finds each call once at a time: a call that comes back to itself gets the functions found so far, and is found again until no more come.) A const of a member (`functionsRun`), a name holding a value (`valueBodies`), the symbol's declarations and reassignments, a class method's overrides, then a non-name callee (`callbacksIn`). The checker's one only for a property or parameter holding a function. | `app/src/soundness/pickedComponents.tsx` |
+| `valueBodies` | 1 | code | A parameter of a callback whose callee is a project function with code is `unknown`: the same answer for each. A value that may also be a library function is not probed: open. | `soundness/src/soundness/qa9Refused.ts` |
+
+### `queries-as-signals.ts`
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `liveHandoff` | 2 | code | Whether a live query is handed to a project function: the same answer for each project function. A value of a project and a library function is not probed: open. | `live/src/liveErrors.tsx` |
 
 Paths are under `test/fixtures/`. The fixture is the one whose test reaches the site. A fixture
 that pins how a value is handled is named in the value column when it is another one.
@@ -302,9 +312,14 @@ declared function is. Its props are read as a call's arguments are: `<Pie data={
 nameKey="text">` selects both keys, each typed `DataKey<DataPointType>` with the element's own
 `DataPointType`, and a function there (`dataKey={(todo) => todo.tags.length}`) is followed. Children
 read what the element holds by keys of their own: `<Bar dataKey="done">` in `<BarChart data={todos}>`
-is typed by `Bar`'s own type parameter, which nothing ties to the chart's, so it is TACTIQL1352 at the
-chart's data, naming each child's key or key function (`childKeys`), with plain rows of those fields
-as the fix. The fixtures use a copy of recharts' declarations, held to the package by
+is typed by `Bar`'s own type parameter, which nothing ties to the chart's. The element and its
+children are accounted for prop by prop (`childInstancesOf`, `children-columns.ts`): a key written
+out (`dataKey="done"`, PrimeReact's `field="title"`, `sortField`, `globalFilterFields={['title']}`)
+selects its field; what renders, a DOM attribute (`fill`, `className`) or a value that cannot carry a
+string reads nothing; a key known only at run time is TACTIQL1013; a function given a row, a spread it
+cannot read, a component of the project, or a string prop it cannot place is TACTIQL1352 at the
+chart's data naming that prop, with plain rows of the fields as the fix (`childColumns.tsx`,
+`childColumnsErrors.tsx`). The fixtures use a copy of recharts' declarations, held to the package by
 `test/rechartsTypes.test.ts` (a manual check, see CONTRIBUTING): `soundness/src/soundness/rechartsCharts.tsx`,
 `rechartsChartsErrors.tsx`. Fixtures, compiled against `@types/lodash` and `@types/lodash-es` as published (devDependencies of
 this package): `soundness/src/soundness/lodashForms.ts`, `lodashEsForms.tsx`,
@@ -502,7 +517,8 @@ only" or "a fix only" change a diagnostic's text or a recipe, not a document.
 
 ## The reads
 
-A **site** here is a line of `src/analyze.ts`, outside a comment, that reads
+A **site** here is a line of `src/analyze.ts` or of a module moved out of it (see [Holding the
+reads to the code](#holding-the-reads-to-the-code)), outside a comment, that reads
 `.declarations`, `valueDeclaration` or `.declaration`, that calls `declarationOf(` or
 `calleeFunction(`, or that resolves a handle to its node (`.resolve()`), so a helper handed a
 declaration has a row of its own. A line reading a `VariableDeclarationList`'s `.declarations`
@@ -511,7 +527,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 
 | Method | Sites | Reads | What it reads of another file |
 | --- | --- | --- | --- |
-| `refetchFieldOf` | 1 | path | (`declarationKeys`, a function of the module after it) each declaration's path and index |
+| `declarationKeys` | 1 | path | each declaration's path and index |
 | `isLocalBinding` | 2 | own |  |
 | `declarationOf` | 3 | nodes | the gateway: the declaration of a name, in whichever file it is; each caller says what it reads of it |
 | `isExternalCallLike` | 1 | path |  |
@@ -558,7 +574,10 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `libraryType` | 1 | path |  |
 | `assignGivesFunction` | 1 | path |  |
 | `libraryKeys` | 9 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a value holding functions the library calls with the data is another module's list, which `registryHandedOut` says instead (`importedLiteral`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper); the declaration of the call that made a curried function (lodash/fp's), for its generic signature; the function a member names (a declaration, or a const's function), for its parameters and whether its module is this one: another module's is TACTIQL1055, its body not read |
-| `childKeys` | 2 | nodes | the declaration of a library component a child element renders (its generic signature, and that it has no body) |
+| `childInstancesOf` | 2 | nodes | the declaration of a library component a child element renders (its generic signature, and that it has no body) |
+| `domAttribute` | 3 | mixed | the declarations of a library prop: whether one is a member of an interface named `…Attributes` in React's types (its file's path, or a `react` module around it), and the interfaces its props interface extends (nodes) |
+| `mappedItems` | 2 | mixed | whether a prop reads the parameter of a `.map` callback (identity), and the initializer of a const of this module the `.map` runs on, when nothing writes it (own) |
+| `itemMember` | 1 | identity |  |
 | `curriedSource` | 1 | path | whether the name a curried function is called by is declared in another module (then refused by name), else its const's initializer in this module |
 | `sealedHelper` | 2 | mixed | the helper's own declaration, checked to be in M (own), and whether a name is that declaration (identity) |
 | `handsData` | 1 | path | whether a name a function in an argument closes over is declared in M, and only then where in M: inside that function or not |
@@ -907,7 +926,8 @@ reads no node of another file directly.
 ## Holding the reads to the code
 
 [`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans `src/analyze.ts` and the modules
-moved out of it (`src/builtins.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
+moved out of it (`src/builtins.ts`, `src/checker-access.ts`, `src/analysis-surface.ts`, `src/ambient-values.ts`,
+`src/fragment-arguments.ts`, `src/queries-as-signals.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
 [The reads](#the-reads), row for row. It also requires one row of [The host](#the-host) for
 each member `hostFor` gives. A new site or member fails until it has a row that says what it
 reads and what records it. The test does not check the **Reads** column. That is the audit, and

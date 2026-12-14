@@ -1,6 +1,6 @@
 # Definitions, preloading and signals
 
-Definitions, `connect`, preloading, reading an object by its key, and queries held as signals.
+Definitions, `connect`, preloading, reading an object by its key, operation directives, and queries held as signals.
 
 ## Queries outside components
 
@@ -228,6 +228,88 @@ fragment Details_todo on Todo { id text }
   navigation's payload has the list but not what the HTML pass asked. Reading `todo` itself in
   the row fetches it with the list (see `examples/next`).
 - More, for coding agents: `tactiql agents again`.
+
+## Operation directives
+
+Some schemas declare a directive that applies to a whole operation and changes what every field
+of it answers: Shopify's `@inContext(country:, language:)` prices products in a country and
+translates them. Name it in the config, with the arguments to send:
+
+```ts
+// tactiql.config.ts
+import { defineConfig } from '@tactiql/compiler';
+
+export default defineConfig({
+  schema: 'schema.graphql',
+  operationDirectives: { inContext: ['language'] },
+});
+```
+
+Every operation of the kinds the schema declares the directive on carries it, each argument a
+variable: `query PreviewQuery(..., $inContext_language: LanguageCode) @inContext(language: $inContext_language) { ... }`
+(`tactiql print` names where each value comes from). The values come from `connect`, and a
+call can give its own:
+
+```tsx
+// src/api.ts
+import { connect } from './graphql';
+
+// Every operation is sent in English unless its call says otherwise.
+export const api = connect({ url: '/graphql', directives: { inContext: { language: 'EN' } } });
+
+// src/LanguagePicker.tsx
+import { api } from './api';
+
+export function LanguagePicker() {
+  // From now on every operation is sent in the language picked: what is on screen asks again.
+  return (
+    <select onChange={(event) => api.setDirectives({ inContext: { language: event.currentTarget.value === 'FR' ? 'FR' : 'EN' } })}>
+      <option value="EN">English</option>
+      <option value="FR">Français</option>
+    </select>
+  );
+}
+
+// src/Preview.tsx
+import { startQuery, type Todo } from './graphql';
+
+function Author({ todo }: { todo: Todo }) {
+  const more = startQuery(todo); // asked in French, as the todo it was given was
+  return <span>{more.author.name}</span>;
+}
+
+export function Preview({ id }: { id: string }) {
+  // This call's own language: its request and its result are its own, beside the English ones.
+  const todo = startQuery({ directives: { inContext: { language: 'FR' } } }).todo({ id });
+  return todo && <p>{todo.text} <Author todo={todo} /></p>;
+}
+```
+
+- **A call's own values.** `startQuery`, `startPages`, `api.fetch`, `api.preload`, `api.pages`,
+  `api.live`, mutations and subscriptions take a `directives` option: each argument it gives is
+  sent in place of the api's, the others stay the api's. The same query in two languages is two
+  requests, and each reader gets the result in its own.
+- **`api.setDirectives(values)`** replaces all the api's values. Every query, feed, live query
+  and `api.watch` that uses them asks again (the request log's reason is `directives`, see
+  [Why did it fetch?](testing.md#why-did-it-fetch)), and a component suspended for the old values renders with the new ones. Setting the
+  same values again asks nothing. The arguments a call gave of its own stay its own.
+- **Reads under data.** Data a call fetched with its own `directives` keeps them: reading one of
+  its objects again by its key (`startQuery(todo)`) and the later pages of a list that belongs to
+  it are asked with those values, unless that call gives its own. Data fetched with the api's
+  values follows the api's: after `setDirectives()`, reads under it ask in the new values.
+- **Under a normalized cache** (Graphcache), the store holds the results of the values given to
+  `connect` only: it keeps one record per object and cannot tell an English title from a French
+  one. An operation in other values (a call's own, or every operation after `setDirectives()`
+  to other values) goes past it: it neither reads from the store nor writes into it, and its
+  results are kept per request, as urql's document cache keeps them.
+- **A client the app made.** `connect(client, { directives })` with a urql `Client` the app made
+  sends the values given. TactiQL can keep results in other values apart only in a client it
+  makes, so on such a client `api.setDirectives()` and a call's own `directives` throw. Let
+  `connect` make the client from options instead, with the app's own exchanges:
+  `connect({ url, exchanges: [cacheExchange, fetchExchange], directives: { inContext: { language: 'EN' } } })`.
+- **Server rendering.** `<Hydrate api={api}>` then requires `directives`: what the browser's
+  client sends, read where both sides know it (a cookie, the URL), or `directives={false}` for
+  none ([Server components](server.md#server-components)).
 
 ## Queries as signals
 

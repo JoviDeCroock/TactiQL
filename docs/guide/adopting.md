@@ -384,7 +384,7 @@ GraphQL.
 | Client-only fields, client schema extensions, Relay Resolvers | Derived values are functions of the data (`label(issue: Pick<Issue, 'number' \| 'closed'>)`), and the app's own state (a selection, drafts, objects not saved yet) lives in React state, a context or a signal, keyed by the data's ids ([Client state](mutations.md#client-state)) |
 | `@defer` / `@stream` | `@defer`: `<Later>` around the components that may come later ([A slow part of a page](later.md#a-slow-part-of-a-page)); `@stream`: none, a list that arrives in pieces is a feed ([A part that may come later](later.md#a-part-that-may-come-later)) |
 | Persisted queries | `persisted: true` ([Persisted operations](setup.md#persisted-operations)) |
-| An operation directive the schema declares (Shopify's `@inContext(country:)`) | None yet: TactiQL cannot send one, so the server answers with its default (one country's prices) |
+| An operation directive the schema declares (Shopify's `@inContext(country:)`) | `operationDirectives: { inContext: ['country'] }` in the config, the values on `connect({ directives })`, a call's own as its `directives` option ([Operation directives](definitions.md#operation-directives)) |
 | `relay-test-utils` `MockPayloadGenerator` | `mock()` from `@tactiql/runtime/testing` ([Testing](testing.md#testing)) |
 
 ---
