@@ -2518,13 +2518,29 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it("names the argument a package's method puts a row into, not the object the method is called on", () => {
+    // Was: "Cannot see what reads the Todo data put into "adapter"", the adapter, which keeps nothing; the row goes into
+    // the state it is handed (Redux Toolkit's `adapter.addOne(state, action.payload)` in a reducer).
+    const result = compile('libraryAdapter.ts');
+    const said = failures(result.diagnostics);
+    expect(said.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['8:25 TACTIQL1007 keep-the-id']);
+    expect(said[0]!.message).toContain('the Todo data "adapter.addOne" puts into "state" here: "state" is not an object this function makes');
+  });
+
   it("follows a package's object React keeps for the component (useMemo, useRef, useState) or a let set once, and a list of a hook's dependencies is no hand-off", () => {
     // Was: a row put in through `useMemo`'s object or a `let` set once was TACTIQL1007; through `useRef`'s `current` or
     // `useState`'s state, and with no fill at all (`useState(index)`), TACTIQL1001 at the hook; `[box, row]` of `useEffect`
     // was a hand-off (TACTIQL1001); none selected what is read of the rows put in.
     const result = compile('libraryFillsHooks.tsx');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toEqual(
-      ['37:80 TACTIQL1001', '63:17 TACTIQL1007', '69:22 TACTIQL1001', '71:46 TACTIQL1001'].sort());
+      ['37:80 TACTIQL1001', '63:17 TACTIQL1007', '69:22 TACTIQL1001', '71:46 TACTIQL1001', '77:10 TACTIQL1001', '81:27 TACTIQL1001'].sort());
+    // Returned after a test (`ok && ref.current`, `ok || kept`): was "handed on ... Fill it where it is read", the advice for
+    // one handed to a call; said as returned.
+    for (const [line, at] of [[77, 77], [81, 82]] as const) {
+      const said = failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!;
+      expect(said.message, String(line)).toContain(`"index" is returned at line ${at}, and where it goes its methods may put other data into it`);
+      expect(said.recipe, String(line)).not.toBe('fill-where-read');
+    }
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     const fields = (name: string) => rootFields(all[`libraryFillsHooks_${name}`]!, 'todos');
     for (const name of ['Memoized', 'InEffect', 'AssignedOnce']) {

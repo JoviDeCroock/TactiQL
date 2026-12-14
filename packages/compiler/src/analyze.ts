@@ -8376,6 +8376,19 @@ export class ModuleAnalysis extends Operations {
         while (root.kind === k.PropertyAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
         if (root.kind === k.Identifier) this.resolve(root);
         if (this.packageFills.has(keyOf(arg))) return;
+        // (The method puts it into another argument that holds such rows and is not itself put in, `adapter.addOne(state,
+        // row)` of Redux Toolkit: that one holds it, not the object the method is called on.)
+        const into = (call as Ast.CallExpression).arguments.find((other, at) => at !== index && other.kind !== k.SpreadElement &&
+          held.some((each) => this.typeMentions(this.withoutNullish(this.typeAt(other)), each.id, 0)) &&
+          signatures.every((signature) => this.takesIn(this.facts.parameterType(signature, at), held, true, 0) === 'none'));
+        if (into) {
+          const holder = this.text(into);
+          this.report('error', codes.slotNotTraceable, given,
+            `Cannot see what reads the ${data.join(' | ')} data "${this.text(callee)}" puts into "${holder}" here: "${holder}" is not an object this function makes ` +
+            `and keeps in a variable, and reads of what is put into it cannot be followed back to here. Make it and fill it in the function that reads it, or ${this.storageHint()}`,
+            { recipe: 'keep-the-id' });
+          return;
+        }
         const target = this.text((callee as Ast.PropertyAccessExpression).expression);
         this.report('error', codes.slotNotTraceable, given,
           `Cannot see what reads the ${data.join(' | ')} data put into "${target}" here: "${target}" is not an object this function makes with the package's call and ` +
@@ -8619,8 +8632,11 @@ export class ModuleAnalysis extends Operations {
           return;
         }
       }
-      // `(open ? a : b).push(todo)`: either one is filled.
-      while (node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) node = unwrap(node.parent);
+      // `(open ? a : b).push(todo)`: either one is filled. (A package's object after a test, `return ok && box`: where the
+      // whole goes, it goes.)
+      const after = (at: Ast.Node) => !!typedBy && at.parent?.kind === k.BinaryExpression && same((at.parent as Ast.BinaryExpression).right, at) &&
+        [k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes((at.parent as Ast.BinaryExpression).operatorToken.kind);
+      while ((node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) || after(node)) node = unwrap(node.parent!);
       const parent = node.parent;
       if (!parent) return;
       // A list of a hook's dependencies (`useEffect(() => ..., [box])`): React compares what is in it, nothing reads through it.
