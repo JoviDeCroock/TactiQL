@@ -33,11 +33,13 @@ import {
   unconfiguredScalars,
   useColor,
   callsOnLine,
+  untypedReadsOnLine,
   why,
   whyLine,
   guardedFields,
   ambientText,
   type WhyCall,
+  type WhyUntyped,
   writeSchemaModule,
   generatedFiles,
   staleGeneratedFiles,
@@ -1618,11 +1620,16 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
   if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20.\n\n${help('why')}`);
   const [, file, line, column] = match;
   const [path] = modules(context, compiler, [file!]);
+  // A line past the end is a usage problem, as a file that is not there.
+  // As an editor counts them: a last newline starts no line of its own.
+  const lines = (compiler.analyze(path!)?.sourceText.replace(/\n$/, '') ?? '').split('\n').length;
+  if (Number(line) < 1 || Number(line) > lines) throw new UsageError(`${context.display(path!)} has ${lines} line${lines === 1 ? '' : 's'}: line ${line} is past its end.`);
   const results = column === undefined ? whyLine(compiler, path!, Number(line))! : [why(compiler, path!, Number(line), Number(column))!];
   const diagnostics = [...new Set(results.flatMap((result) => result.diagnostics))];
   const ok = !diagnostics.some((diagnostic) => diagnostic.severity === 'error');
-  // A line without reads: what is on it instead.
+  // A line without reads: what is on it instead, first the reads the compiler does not follow (through a value typed any).
   const calls = column === undefined && !results.length ? callsOnLine(compiler, path!, Number(line))! : [];
+  const untyped = column === undefined && !results.length ? untypedReadsOnLine(compiler, path!, Number(line)) : [];
   // A guard at the position that an operation does not keep: what it does not decide.
   const guarded = guardedFields(compiler, path!, Number(line), column === undefined ? undefined : Number(column));
   const guardedJson = guarded.length ? { guarded: guarded.map((entry) => ({ ...entry, guard: displayGuard(context, entry.guard), fields: entry.fields.map((field) => ({ ...field, file: context.display(field.file) })) })) } : {};
@@ -1634,13 +1641,14 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         diagnostics: context.diagnostics(diagnostics),
         file: context.display(path!),
         reads: rows,
+        ...(untyped.length ? { untyped } : {}),
         ...(calls.length ? { calls } : {}),
         ...guardedJson,
         scope: questionScope(compiler),
       });
     } else {
       const where = `${context.display(path!)}:${line}`;
-      if (!results.length && !guarded.length) console.log(formatCalls(where, calls));
+      if (!results.length && !guarded.length) console.log(untyped.length ? formatUntyped(where, untyped) : formatCalls(where, calls));
       if (guarded.length) console.log(formatGuarded(context, guarded));
       for (const row of rows) {
         const at = row.kind === 'argument'
@@ -1661,6 +1669,7 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
         file: context.display(path!),
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
+        ...(untyped.length ? { untyped } : {}),
         ...(calls.length ? { calls } : {}),
         ...guardedJson,
         scope: questionScope(compiler),
@@ -1671,12 +1680,19 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
   } else {
     const where = `${context.display(path!)}:${line}`;
     const guards = guarded.length ? formatGuarded(context, guarded) : '';
-    if (!results.length) console.log(guards || formatCalls(where, calls));
+    if (!results.length) console.log(guards || (untyped.length ? formatUntyped(where, untyped) : formatCalls(where, calls)));
     else if (column !== undefined && results[0]!.kind === 'none' && guards) console.log(guards);
     else console.log([...results.map((result) => formatWhy(context, result)), ...(guards ? [guards] : [])].join('\n\n'));
     context.report(diagnostics);
   }
   return ok ? 0 : 1;
+}
+
+/** The reads on a line the compiler does not follow, and the diagnostic on the type of what they read from. */
+function formatUntyped(where: string, untyped: readonly WhyUntyped[]): string {
+  return untyped.map((read) =>
+    `${where}:${read.column}: ${read.text}: not followed: "${read.name}" is typed any where it is declared (${read.code} at ${read.at.line}:${read.at.column}), ` +
+      'so the fields read from it are not fetched. Type it as that diagnostic says: tactiql check shows it.').join('\n');
 }
 
 /**

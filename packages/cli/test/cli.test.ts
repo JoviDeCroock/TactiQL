@@ -610,6 +610,22 @@ describe('tactiql CLI', () => {
     expect(json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['TACTIQL1001']);
   });
 
+  it('why: a read through a value typed any says it is not followed and names the diagnostic; a line past the end is a usage error', async () => {
+    const untyped = await tactiql('why', 'src/definitions/anyErrors.tsx:25');
+    expect(untyped.stdout).toContain(
+      'src/definitions/anyErrors.tsx:25:13: todo.text: not followed: "todo" is typed any where it is declared (TACTIQL1160 at 24:25), ' +
+        'so the fields read from it are not fetched. Type it as that diagnostic says: pnpm exec tactiql check shows it.\n',
+    );
+    expect(untyped.stdout).toContain('src/definitions/anyErrors.tsx:25:27: todo.done: not followed: "todo" is typed any where it is declared (TACTIQL1160 at 24:25)');
+    expect((await tactiql('why', 'src/definitions/anyErrors.tsx:25', '--json')).json.untyped).toEqual([
+      { line: 25, column: 13, text: 'todo.text', name: 'todo', code: 'TACTIQL1160', at: { line: 24, column: 25 } },
+      { line: 25, column: 27, text: 'todo.done', name: 'todo', code: 'TACTIQL1160', at: { line: 24, column: 25 } },
+    ]);
+    const past = await tactiql('why', 'src/errors.ts:99');
+    expect(past.status).toBe(2);
+    expect(past.stderr).toContain('src/errors.ts has 18 lines: line 99 is past its end.');
+  });
+
   it('why --brief: one row per read and operation; an untraced read names where the data was lost', async () => {
     const { status, json } = await tactiql('why', 'src/TodoItem.tsx:4', '--brief', '--json');
     expect(status).toBe(0);

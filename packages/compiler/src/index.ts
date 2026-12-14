@@ -50,7 +50,7 @@ export type {
 } from './ir.ts';
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
-export { callsOnLine, droppedIn, formatConditions, guardedAt, why, whyFile, whyLine } from './why.ts';
+export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './why.ts';
 export type { WhyOptions } from './why.ts';
 export {
   answerFromProject,
@@ -71,7 +71,7 @@ export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, guardedField
 export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields, ReadBecause, ReadIndex } from './fields.ts';
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
-export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite } from './why.ts';
+export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite, WhyUntyped } from './why.ts';
 export { afterMutation, afterMutationGraphcache, afterMutationLines, compactPlaces, countsAsReturned, eventLines, laterMount, laterMountLine, pagedArguments, mutationAsks, patchAsks, patchLines, patchReaches, queryPlaces, refetchLines, selectionsOn, type LaterMount, type MutationAsk, type MutationCache, type PatchAsk, type PatchCall, type PatchReach } from './refetch-rule.ts';
 export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';
 export {

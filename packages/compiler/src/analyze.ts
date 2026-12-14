@@ -31629,6 +31629,34 @@ export class ModuleAnalysis extends CheckerAccess {
   }
 
   /**
+   * The reads in a range the compiler does not follow because what they read from is declared
+   * with a type a TACTIQL1160 or TACTIQL1215 is reported on (`issue: any`, then `issue.title`), each
+   * with that diagnostic: what `why` says on a line without reads. Asking does not change what the
+   * analysis reported.
+   */
+  untypedReadsIn(start: number, end: number): { at: number; text: string; name: string; diagnostic: Diagnostic }[] {
+    const k = this.kind;
+    const reported = this.diagnostics.filter((diagnostic) => diagnostic.code === codes.typedAny || diagnostic.code === codes.castBack);
+    if (!reported.length) return [];
+    const out: { at: number; text: string; name: string; diagnostic: Diagnostic }[] = [];
+    const visit = (node: Ast.Node): void => {
+      if (node.end < start || node.getStart(this.sourceFile) > end) return;
+      node.forEachChild(visit);
+      if (node.kind !== k.PropertyAccessExpression) return;
+      const receiver = (node as Ast.PropertyAccessExpression).expression;
+      const at = node.getStart(this.sourceFile);
+      if (receiver.kind !== k.Identifier || at < start || at > end) return;
+      const type = (this.declarationOf(receiver) as { type?: Ast.Node } | undefined)?.type;
+      if (!type) return;
+      const from = type.getStart(this.sourceFile);
+      const diagnostic = reported.find((each) => each.start >= from && each.end <= type.end);
+      if (diagnostic) out.push({ at, text: this.text(node), name: this.text(receiver), diagnostic });
+    };
+    visit(this.sourceFile);
+    return out.sort((a, b) => a.at - b.at);
+  }
+
+  /**
    * The calls in a range that are not reads of schema data, for `why` on a line without
    * reads: each with what it is (an array method, a project function, code outside the
    * project), whether schema data goes in or comes out, and whether the compiler follows
