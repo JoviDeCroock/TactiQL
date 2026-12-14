@@ -739,6 +739,58 @@ export class ModuleAnalysis extends Operations {
     return out;
   }
 
+  /**
+   * The rows a package's element is given (`value={rows}`) when `fn` is a prop of that element or of an element among its
+   * children (`<Column body={...} />` in `<DataTable value={rows}>`), and the app types its one parameter that may take
+   * schema data as a row: a row fits the type (`(issue: Issue) => ...`), or one of its members (`(e: { data: Issue }) =>
+   * e.data.title`). The library is taken to call it with a row, as the app says. Undefined for a parameter left untyped,
+   * typed so no row fits, or typed by nothing of the schema (`unknown`, `object`).
+   */
+  private annotatedRowsOf(fn: Ast.ArrowFunction | Ast.FunctionExpression, site: { node: CallLike; path: readonly string[] }): Ast.Node | undefined {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    if (site.path.length !== 1 || (site.node.kind !== k.JsxOpeningElement && site.node.kind !== k.JsxSelfClosingElement)) return undefined;
+    const schema = (parameter: Ast.ParameterDeclaration) => this.carriedAt(parameter).length > 0 || this.heldTypenames(this.typeAt(parameter)).length > 0;
+    const taking = fn.parameters.filter(schema);
+    if (taking.length !== 1 || !taking[0]!.type) return undefined;
+    const annotated = this.withoutNullish(this.typeAt(taking[0]!));
+    const fits = (item: Sync.Type) => this.checker.isTypeAssignableTo(item, annotated) ||
+      this.checker.getPropertiesOfType(annotated).some((property) => {
+        const member = this.facts.propertyType(annotated, property.name);
+        return !!member && !(member.flags & (TypeFlags.Any | TypeFlags.Unknown)) && this.facts.direct(this.withoutNullish(member)).length > 0 &&
+          this.checker.isTypeAssignableTo(item, this.withoutNullish(member));
+      });
+    let opening: Ast.Node | undefined = site.node;
+    for (let depth = 0; depth < 3 && opening; depth++) {
+      if (this.isExternalCallLike(opening as CallLike)) {
+        for (const attribute of (opening as Ast.JsxOpeningLikeElement).attributes.properties) {
+          const value = attribute.kind === k.JsxAttribute ? (attribute as Ast.JsxAttribute).initializer : undefined;
+          const expression = value?.kind === k.JsxExpression ? (value as Ast.JsxExpression).expression : undefined;
+          if (!expression || (expression.pos <= fn.pos && fn.end <= expression.end) || !this.carriedAt(expression).length) continue;
+          const type = this.withoutNullish(this.typeAt(expression));
+          const item = this.facts.isList(type) ? this.listItemTypes(type)[0] : undefined;
+          if (item && fits(this.withoutNullish(item))) return expression;
+        }
+      }
+      // The element whose children it is among, through JSX alone.
+      const element: Ast.Node | undefined = opening.kind === k.JsxOpeningElement ? opening.parent : opening;
+      opening = element?.parent?.kind === k.JsxElement ? (element.parent as Ast.JsxElement).openingElement : undefined;
+    }
+    return undefined;
+  }
+
+  /** A function as written with `parameter` typed `type` (`(row: Todo) => row.text`), or its head alone when it is long. */
+  private typedParameter(fn: Ast.ArrowFunction | Ast.FunctionExpression, parameter: Ast.ParameterDeclaration, type: string): string {
+    const start = fn.getStart(this.sourceFile);
+    const source = this.text(fn);
+    const name = this.text(parameter.name);
+    const from = parameter.name.getStart(this.sourceFile) - start;
+    const to = parameter.name.end - start;
+    const bare = fn.kind === this.kind.ArrowFunction && !source.slice(0, from).includes('(');
+    const whole = bare ? `${source.slice(0, from)}(${name}: ${type})${source.slice(to)}` : `${source.slice(0, to)}: ${type}${source.slice(to)}`;
+    return whole.length <= 80 && !whole.includes('\n') ? whole : `(${name}: ${type}) => ...`;
+  }
+
   /** A call or JSX element whose callee is declared outside the project, or cannot be told. */
   private isExternalCallLike(node: CallLike): boolean {
     const declaration = this.signatureOf(node).declaration;
@@ -838,6 +890,10 @@ export class ModuleAnalysis extends Operations {
         if (why) return why;
         sources.push(...site.siblings.filter(holding));
       }
+      // A prop of a package's element, or of one of its children, whose parameter the app types as a row of what the
+      // element is given (`<Column body={(issue: Issue) => ...} />` in `<DataTable value={rows}>`): called with a row.
+      const rows = sources.length ? undefined : this.annotatedRowsOf(fn, site);
+      if (rows) sources.push(rows);
       return sources.length ? { sources } : undefined;
     }
 
@@ -17618,6 +17674,8 @@ export class ModuleAnalysis extends Operations {
         const instances = this.childInstances(node as Ast.JsxOpeningLikeElement, this.facts.parameterType(declared, 0),
           (name) => name === input.name || position(0, name).some((each) => mentionsTied(each)));
         const columns = childColumns(instances, (name) => typenames.some((typename) => !!this.schema.field(typename, name)));
+        // (A function among them the analysis follows as called with a row: what it reads is selected where it reads it.)
+        if (instances.some((instance) => instance.props.some((prop) => prop.followed))) followedFunction = true;
         const tag = this.shortText((node as Ast.JsxOpeningLikeElement).tagName);
         const blocking = columns.blocking;
         if (!blocking && (columns.keys.length || columns.computed.length) && instances.some((instance) => !instance.parent)) {
@@ -17649,12 +17707,21 @@ export class ModuleAnalysis extends Operations {
           const untyped = fn && this.isFunctionLiteral(fn) ? (fn as Ast.ArrowFunction).parameters.find((parameter) =>
             !parameter.type && parameter.name.kind === this.kind.Identifier && !!(this.typeAt(parameter).flags & this.host.backend.sync.TypeFlags.Any)) : undefined;
           const loose = untyped ? ` Its parameter "${this.shortText(untyped.name)}" has no type, so the library types it any and nothing ties it to these rows.` : '';
+          // Written as a prop (`body={(row) => row.author}`) and reading a field of the rows by name: typed as a row, it is
+          // followed (see `annotatedRowsOf`). (`(v) => v.toFixed(1)` is given no row.)
+          const readsField = (node: Ast.Node): boolean => (node.kind === k.PropertyAccessExpression &&
+            this.skipOuter((node as Ast.PropertyAccessExpression).expression).kind === k.Identifier &&
+            (this.skipOuter((node as Ast.PropertyAccessExpression).expression) as Ast.Identifier).text === this.text(untyped!.name) &&
+            typenames.some((typename) => !!this.schema.field(typename, (node as Ast.PropertyAccessExpression).name.text))) || !!node.forEachChild(readsField);
+          const typed = untyped && fn!.parent?.kind === k.JsxExpression && fn!.parent.parent?.kind === k.JsxAttribute && readsField((fn as Ast.ArrowFunction).body)
+            ? this.typedParameter(fn as Ast.ArrowFunction, untyped, typenames.join(' | ')) : undefined;
+          const change = typed ? `Type it as a row, ${typed}, and what it reads is selected; or hand it` : 'Change that, or hand it';
           this.report('error', codes.libraryAny, input.expression,
             `"${text}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, which with its children reads it by keys ` +
               `of their own, and ${blocking.text} ${why}, so the compiler cannot see every field they read.${loose} Only the fields the code names are ` +
-              'fetched, and a field they read would be missing at run time. Change that, or hand it plain rows of the fields they read: ' +
+              `fetched, and a field they read would be missing at run time. ${change} plain rows of the fields they read: ` +
               `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
-            { recipe: 'rows-for-the-children' });
+            { recipe: typed ? 'type-the-row' : 'rows-for-the-children' });
           return true;
         }
       }
@@ -17958,6 +18025,15 @@ export class ModuleAnalysis extends Operations {
         !!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) && this.checker.getPropertiesOfType(member).some((property) => property.name === 'props') &&
         this.checker.isTypeAssignableTo(elementType, member)));
     };
+    // One the analysis follows as called with a row (see `annotatedRowsOf`): what it reads is selected where it reads it.
+    const held = node.kind === k.Identifier ? this.declarationOf(node) : undefined;
+    const written = this.isFunctionLiteral(node) ? node : held?.kind === k.VariableDeclaration && this.isConstName((held as Ast.VariableDeclaration).name) &&
+      (held as Ast.VariableDeclaration).initializer && this.isFunctionLiteral(this.skipOuter((held as Ast.VariableDeclaration).initializer!))
+      ? this.skipOuter((held as Ast.VariableDeclaration).initializer!) : undefined;
+    if (written) {
+      const site = this.callbackSite(written as FnNode);
+      if (site && this.annotatedRowsOf(written as Ast.ArrowFunction, site)) return { ...base, typedKey: false, inert: true, followed: true };
+    }
     if (this.isFunctionLiteral(node)) return this.functionReadsRow(node) ? { ...base, opaque: 'function' } : { ...base, inert: true };
     if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement || node.kind === k.JsxFragment) {
       // An element handed as a prop (`content={<CustomTooltip />}`): a component of this project there may be given rows.

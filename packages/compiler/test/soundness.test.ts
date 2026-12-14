@@ -3685,12 +3685,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // data, so TACTIQL1352 names each (was TACTIQL1055, "Cannot see which components <BarChart> may render", naming none).
     expect(errors('rechartsCharts.tsx')).toEqual([]);
     expect(fields('rechartsCharts.tsx', 'rechartsCharts')).toEqual({ PieOfTodos: ['done', 'text'], BarOfTodos: ['tags'], Rows: ['done', 'text'] });
-    // Children's keys written as strings select (childColumns.tsx, below); a key that is a function the chart calls with
-    // each row does not.
-    expect(errors('rechartsChartsErrors.tsx')).toEqual(['10:37 TACTIQL1001', '9:21 TACTIQL1352', '17:21 TACTIQL1352']);
-    const chartMessages = compile('rechartsChartsErrors.tsx').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1352').map((diagnostic) => diagnostic.message);
-    expect(chartMessages[0]).toContain('and <Bar dataKey={(todo: Todo) => todo.tags.length}> is a function it calls with a row');
-    expect(chartMessages[0]).toContain('startQuery().todos({ limit: 5 }).map((todo) => ({ text: todo.text, done: todo.done }))');
+    // Children's keys written as strings select (childColumns.tsx, below), and so does a key that is a function the chart
+    // calls with each row, its parameter typed as one (annotatedRows.tsx; was TACTIQL1352 with a TACTIQL1001 at the read).
+    expect(errors('rechartsChartsErrors.tsx')).toEqual(['17:21 TACTIQL1352']);
+    const keyFunction = reportedDocuments('rechartsChartsErrors.tsx').rechartsChartsErrors_KeyFunctionQuery!;
+    expect([...new Set(keyFunction.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id')).toEqual(['tags']);
   });
 
   it('selects the fields a package element given rows and its children name, once everything handed to them is accounted for (children as columns)', () => {
@@ -3732,6 +3731,31 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const docs = documents('renderedSlot.tsx');
     expect(Object.fromEntries(exported('renderedSlot.tsx').map((name) => [name, /\{ __typename ([^{}]*?) \}/.exec(docs[`renderedSlot_${name}Query`]!.replace(/\s+/g, ' '))?.[1]])))
       .toEqual({ FooterTemplate: 'text', FooterConst: 'text', HeaderElement: 'text', HeaderConst: 'text', FooterEither: 'text' });
+  });
+
+  it('follows a function handed to a package element or its children as called with a row where the app types its parameter as one', () => {
+    // Was TACTIQL1352 at the table, with TACTIQL1001 at each read of the parameter: PrimeReact types `body`'s row any, so
+    // nothing but the app's annotation ties it to the rows.
+    expect(errors('annotatedRows.tsx')).toEqual([]);
+    const docs = documents('annotatedRows.tsx');
+    expect(Object.fromEntries(exported('annotatedRows.tsx').map((name) => [name, docs[`annotatedRows_${name}Query`]!.replace(/\s+/g, ' ').trim().replace(/^.*?\{ __typename /, '').replace(/ \} \}$/, '')])))
+      .toEqual({ Body: 'tags text', BodyConst: 'done text', BodyPicked: 'done text', RowEvent: 'author { __typename name } text', ChartKey: 'tags' });
+    // Left untyped, typed so no row fits, typed unknown: the table's TACTIQL1352 names it; untyped and reading a field of
+    // the rows, it says to type it as a row (`type-the-row`).
+    const result = compile('annotatedRowsErrors.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`))
+      .toEqual(['20:54 TACTIQL1001', '9:23 TACTIQL1352', '18:23 TACTIQL1352', '27:23 TACTIQL1352']);
+    const untyped = result.diagnostics.find((diagnostic) => diagnostic.line === 9)!;
+    expect(untyped.recipe).toBe('type-the-row');
+    expect(untyped.message).toContain('Type it as a row, (todo: Todo) => todo.tags.length, and what it reads is selected; or hand it plain rows');
+    expect(result.diagnostics.find((diagnostic) => diagnostic.line === 18)!.message).toContain('and <Column body={(board: Board) => board.name}> is a function it calls with a row');
+    // Beside a label known only at run time (libraryKeysLabels.tsx), each rule says what it says alone: the label at a
+    // member typed plain string is TACTIQL1352, and what the typed function reads is selected.
+    expect(errors('annotatedRowsLabels.tsx')).toEqual(['10:100 TACTIQL1352', '13:77 TACTIQL1352']);
+    const labelled = reportedDocuments('annotatedRowsLabels.tsx');
+    expect(Object.fromEntries(exported('annotatedRowsLabels.tsx').map((name) => [name, [...new Set(labelled[`annotatedRowsLabels_${name}Query`]!
+      .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].sort()])))
+      .toEqual({ GridTyped: ['done', 'text'], SortTyped: ['done', 'id', 'text'], GridWritten: ['tags', 'text'], TableTyped: ['tags', 'text'] });
   });
 
   it('looks for a row a component of the project handed to a chart may be given only in the props it destructures where it is declared', () => {

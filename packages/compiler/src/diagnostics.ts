@@ -4050,6 +4050,16 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-the-row',
+        when: "A child of a library's element is given a function the library calls with a row and types any, its parameter left untyped (PrimeReact's <Column body={(row) => ...}>)",
+        title: "Type the function's parameter as a row: what it reads is selected",
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Table value={todos}><Column field=\"text\" /><Column body={(todo) => String(todo.done)} /></Table>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Table value={todos}><Column field=\"text\" /><Column body={(todo: Todo) => String(todo.done)} /></Table>;",
+        setup: 'declare const Table: <T>(props: { value?: readonly T[]; children?: unknown }) => JSX.Element;\n' +
+          'declare const Column: (props: { field?: string; body?: (row: any) => unknown }) => JSX.Element;\nexport function Page() {\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
         id: 'plain-rows-for-the-library',
         when: 'A component of a package is given the data whole and nothing beside it names a field where the compiler can see it (`field: name`)',
         title: 'Hand it plain rows of the fields it shows',
