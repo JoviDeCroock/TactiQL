@@ -29,14 +29,14 @@ import { isAfterCache } from './reasons.ts';
 const caches = new WeakMap<Client, { index: number }>();
 
 /** The operation's values of the config's directives (see `contextOf`); undefined for one without such a directive. */
-function directedIn(operation: Operation): string | undefined {
+function directedIn(operation: Pick<Operation, 'query' | 'variables'>): string | undefined {
   const definition = operation.query.definitions.find((each) => each.kind === 'OperationDefinition');
   const directed = definition?.kind === 'OperationDefinition' && definition.directives?.some((directive) => directive.arguments?.some((argument) => argument.value.kind === 'Variable'));
   return directed ? contextOf(operation.query, operation.variables) : undefined;
 }
 
 /** Whether an operation (a teardown too: it carries the variables of what it ends) is in other values than the client's home. */
-function away(client: Client, operation: Operation): boolean {
+function away(client: Client, operation: Pick<Operation, 'query' | 'variables'>): boolean {
   const context = directedIn(operation);
   return context !== undefined && context !== homeContextOf(client);
 }
@@ -80,6 +80,15 @@ const isProbe = (operation: Operation) => operation.key === probe().key;
 
 /** By client: the operations in other values that wait until the cache is known, and how they go on. */
 const waiting = new WeakMap<Client, { held: Operation[]; probing: boolean; release(operation: Operation): void }>();
+
+/**
+ * Whether a request in other values than the client's home would wait for the client's cache to
+ * be known (see `holds`): a `cache-only` read of it answers nothing yet, whether there is a cache
+ * or not.
+ */
+export function waitsForCache(client: Client, request: GraphQLRequest): boolean {
+  return waiting.has(client) && !known(client) && away(client, request);
+}
 
 /** The cache is known (at `index`, or none): what waited for it goes on, and the probe is ended. */
 function found(client: Client, index: number | undefined): void {

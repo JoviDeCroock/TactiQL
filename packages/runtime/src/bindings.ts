@@ -63,6 +63,7 @@ import { now } from './clock.ts';
 import { callDirectives, changedBy, contextOf, directivesSeen, onDirectivesChange, sentWith } from './directives.ts';
 import { currentRender } from '@tactiql/runtime/request';
 import * as optimism from './optimistic.ts';
+import { waitsForCache } from './isolation.ts';
 import { createPages, type PageCallback, type PagesThen, type PageVariables } from './pages.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -457,6 +458,10 @@ const PAUSED = Object.freeze({ fetching: false, stale: false }) as { operation?:
 function cacheless(client: Client, query: DocumentInput, variables: Record<string, unknown>): boolean {
   let known = cachelessFrom(client);
   if (known !== undefined) return known;
+  // A read in other values than the client's home, before its cache is known, waits for it (see
+  // isolation.ts): that nothing answers says nothing. The call site subscribes, as under a cache
+  // (without one, its first request is sent twice), and the next call site asks again.
+  if (waitsForCache(client, createRequest(query, variables))) return false;
   const read = (values: Record<string, unknown>) => client.readQuery(query, values, { requestPolicy: 'cache-only' });
   let answer = read(variables);
   // Nothing answered also when a request for these variables is on its way (urql does not

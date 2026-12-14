@@ -321,4 +321,85 @@ describe.each([
       view.unmount();
     }
   }, compileLimit(1));
+
+  it('the first reader of a new api is in other values (the US): the readers mounted after it still hear of their cache', async () => {
+    const { fetch, sent } = server();
+    const api = apiOf(framework, cache, fetch);
+    const { writes, prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      // Mounted before the api sent anything: what its cache is, the api does not know yet.
+      view.show(prices.PriceInUS);
+      await view.until(([us]) => expect(us).toBe('Kettle US 10'));
+      view.show(prices.PriceInUS, prices.Price);
+      await view.until(([us, canada]) => expect([us, canada]).toEqual(['Kettle US 10', 'Kettle CA 10']));
+      await settled(sent);
+      sent.length = 0;
+      expect(await writes.renameHoping(api, 'p1', 'Soon', 'CA soon')).toBe('Soon CA 10');
+      await view.until(([us, canada]) => expect([us, canada]).toEqual(['Soon US 10', 'Soon CA 10']));
+      await new Promise((settle) => setTimeout(settle, 50));
+      // The US reader is asked again, once; the Canadian one is written the answer, in either cache.
+      expect(queriesIn(sent)).toEqual(['p1 US']);
+    } finally {
+      view.unmount();
+    }
+  }, compileLimit(1));
+});
+
+describe.each([
+  ['react', 'document'],
+  ['react', 'graphcache'],
+  ['preact', 'document'],
+  ['preact', 'graphcache'],
+] as const)('%s, %s cache: the other side\u2019s readers that are paused, network-only or still loading when a mutation answers', (framework, cache) => {
+  it.each(['own', 'api\'s'] as const)('a mutation in the %s values', async (values) => {
+    // The mutation's side, and the other side's readers.
+    const inUS = values === 'own';
+    const other = inUS ? 'CA' : 'US';
+    const held = gate();
+    const heldLoad = gate();
+    const { fetch, sent } = server({
+      hold: (request, operation) => {
+        if (operation.includes('rename')) return held.promise;
+        // The other side's reader still loading when the mutation answers: its request is held until after.
+        return operation.endsWith('LoadingQuery') || operation.endsWith('LoadingInUSQuery') ? heldLoad.promise : undefined;
+      },
+    });
+    const api = apiOf(framework, cache, fetch);
+    const { writes, prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    const toggled = inUS ? prices.Toggled : prices.ToggledInUS;
+    const fresh = inUS ? prices.Fresh : prices.FreshInUS;
+    const loading = inUS ? prices.Loading : prices.LoadingInUS;
+    const asked = () => sent.filter((each) => each.operation.endsWith('Query')).map((each) => `${each.operation.replace(/^.*_(\w+)Query$/, '$1')} ${each.country}`);
+    const count = (name: string) => asked().filter((each) => each === `${name} ${other}`).length;
+    try {
+      view.show([toggled, { on: false }], fresh);
+      await view.until((parts) => expect(parts.slice(0, 2)).toEqual(['off', `fresh Kettle ${other} 10`]));
+      // What the readers asked as they mounted has answered: a query still on its way when the mutation answers is not one the cache can ask again.
+      await settled(sent);
+      const renamed = inUS ? writes.renameHopingInUS(api, 'p1', 'Soon', 'US soon') : writes.renameHoping(api, 'p1', 'Soon', 'CA soon');
+      view.show([toggled, { on: false }], fresh, loading);
+      await until(() => expect(asked().at(-1)).toMatch(/^Loading/));
+      sent.length = 0;
+      held.release();
+      await renamed;
+      // The network-only reader: asked once on the mutation's answer, as the document cache asks it.
+      await view.until((parts) => expect(parts[1]).toBe(`fresh Soon ${other} 10`));
+      // Still loading then: its request, answered after the mutation, is what it shows.
+      heldLoad.release();
+      await view.until((parts) => expect(parts[2]).toBe(`loaded Teapot ${other} 20`));
+      await new Promise((settle) => setTimeout(settle, 50));
+      // Paused: nothing asked; turned on, its first load, with the mutation's answer in it.
+      expect(count('Toggled') + count('ToggledInUS')).toBe(0);
+      view.show([toggled, { on: true }], fresh, loading);
+      await view.until((parts) => expect(parts[0]).toBe(`toggled Soon ${other} 10`));
+      await new Promise((settle) => setTimeout(settle, 50));
+      expect({ product: count('product'), loading: count('Loading') + count('LoadingInUS') }).toEqual({ product: 1, loading: 0 });
+    } finally {
+      held.release();
+      heldLoad.release();
+      view.unmount();
+    }
+  }, compileLimit(1));
 });
