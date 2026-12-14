@@ -68,7 +68,8 @@ import {
   type VariableDef,
   type WrittenObject,
 } from './ir.ts';
-import { asSent, Linker, type LinkHost, type LinkResult } from './link.ts';
+import { Linker, type LinkHost, type LinkResult } from './link.ts';
+import { asSent } from './link-functions.ts';
 import { testReadProblems, type TestReadsHost } from './test-reads.ts';
 import { MIN_PREFETCHABLE_STALE } from './next.ts';
 import { keyFragmentsOf, refetchProblem, SchemaModel } from './schema.ts';
