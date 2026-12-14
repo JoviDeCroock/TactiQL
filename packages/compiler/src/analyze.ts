@@ -412,6 +412,8 @@ export class ModuleAnalysis extends CheckerAccess {
   private propertyOrdinals: Map<string, string> | undefined;
   private fillerNames: Set<string> | undefined;
   private fillSearches = new Map<string, 'none' | 'local' | 'references'>();
+  /** What `fillsOf` took as put into a package's object it follows (see `checkPackageFills`). */
+  private readonly packageFills = new Set<string>();
   private readonly takenIn = new Map<string, 'direct' | 'hidden' | 'none'>();
   private variableNames = new Map<Ast.VariableDeclaration, Ast.Node[] | undefined>();
   /** Declarations whose uses are being checked for writes in this module (see `listWrite`). */
@@ -11971,6 +11973,49 @@ export class ModuleAnalysis extends CheckerAccess {
    * what is read from it: what is read there would not be fetched.
    */
   /** Every access of a member the project adds to a library type on schema data (see `reportAddedMember`). */
+  /**
+   * Schema data put into a package's object through its methods (`box.add(todo)`, `box.from(() => todos)`) where the
+   * object is not one the compiler follows (`fillsOf`: a binding of a function made by the package's call): a parameter, a
+   * property, a value a function of the project returns. What reads it reads what is put in, and that cannot be followed
+   * back to here, as with a property set (`storeInProperty`).
+   */
+  private checkPackageFills(calls: readonly CallLike[]): void {
+    const k = this.kind;
+    const { SignatureKind } = this.host.backend.sync;
+    for (const call of calls) {
+      if (call.kind !== k.CallExpression || call.getSourceFile().fileName !== this.file) continue;
+      const callee = this.skipOuter((call as Ast.CallExpression).expression);
+      if (callee.kind !== k.PropertyAccessExpression || !this.packageCode(call)) continue;
+      const receiver = this.withoutNullish(this.typeAt((callee as Ast.PropertyAccessExpression).expression));
+      if (!(receiver.flags & this.host.backend.sync.TypeFlags.Object) || this.isContainerType(receiver) || this.checker.isTupleType(receiver)) continue;
+      const held = this.facts.typeArguments(receiver).filter((argument) => this.facts.direct(this.withoutNullish(argument)).length > 0 || this.heldTypenames(argument).length > 0);
+      if (!held.length) continue;
+      // (A method whose result holds what the object does, `_(todos).sortBy('text')`, hands what it is given on in it: followed there.)
+      const mentions = (type: Sync.Type, depth: number): boolean => held.some((each) => each.id === type.id) || (depth < 3 &&
+        (type.flags & this.host.backend.sync.TypeFlags.UnionOrIntersection ? (type as Sync.UnionOrIntersectionType).getTypes().some((member) => mentions(member, depth + 1))
+          : this.facts.typeArguments(type).some((argument) => mentions(argument, depth + 1))));
+      if (mentions(this.withoutNullish(this.typeAt(call)), 0)) continue;
+      const signatures = this.checker.getSignaturesOfType(this.withoutNullish(this.typeAt(callee)), SignatureKind.Call);
+      (call as Ast.CallExpression).arguments.forEach((arg, index) => {
+        if (this.packageFills.has(keyOf(arg))) return;
+        const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), held, true, 0));
+        const given = arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg;
+        const data = ways.includes('direct') ? this.carriedAt(given) : ways.includes('hidden') ? ['schema'] : [];
+        if (!data.length) return;
+        // (Followed where it is made: what is put in here is counted when what holds it is resolved.)
+        let root: Ast.Node = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+        while (root.kind === k.PropertyAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+        if (root.kind === k.Identifier) this.resolve(root);
+        if (this.packageFills.has(keyOf(arg))) return;
+        const target = this.text((callee as Ast.PropertyAccessExpression).expression);
+        this.report('error', codes.slotNotTraceable, given,
+          `Cannot see what reads the ${data.join(' | ')} data put into "${target}" here: "${target}" is not an object this function makes with the package's call and ` +
+          `keeps in a variable, and reads of what is put into it cannot be followed back to here. Make it and fill it in the function that reads it, or ${this.storageHint()}`,
+          { recipe: 'keep-the-id' });
+      });
+    }
+  }
+
   private checkAddedMembers(): void {
     for (const access of this.propertyAccesses()) this.reportAddedMember(access);
   }
@@ -18054,6 +18099,7 @@ export class ModuleAnalysis extends CheckerAccess {
             const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), typedBy, true, 0));
             if (ways.includes('direct')) filled.push(arg);
             else if (ways.includes('hidden')) hiddenBy ??= call;
+            if (ways.some((way) => way !== 'none')) this.packageFills.add(keyOf(arg));
           });
         } else {
           const set = unwrap(access).parent;
@@ -30256,6 +30302,7 @@ export class ModuleAnalysis extends CheckerAccess {
     for (const operation of this.operations) if (this.operationMeta.get(operation)?.keyed) this.keyedPath(operation);
     this.checkDefinitionUses(calls);
     this.checkSignalSites();
+    this.checkPackageFills(calls);
     this.checkAddedMembers();
     this.checkLater(calls);
 

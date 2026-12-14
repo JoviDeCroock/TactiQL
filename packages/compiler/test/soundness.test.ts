@@ -2418,7 +2418,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // so did rows put in through a getter, a group of it, the list it gives back, or a package's function (68 to 83).
     const result = compile('libraryFills.ts');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
-      ['36 TACTIQL1001', '68 TACTIQL1001', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
+      ['35 TACTIQL1007', '36 TACTIQL1001', '68 TACTIQL1001', '72 TACTIQL1007', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
     const message = (line: number) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(36)).toContain('"box" is returned at line 30');
     expect([message(68), message(73), message(79), message(83)]).toEqual([
@@ -2450,11 +2450,20 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // word; so did the five followed now (Reassignable to Reflected), which select on both.
     const result = compile('libraryFillsEscapes.tsx');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
-      ['14', '19', '25', '30', '36', '42', '47', '53', '59'].map((line) => `${line} TACTIQL1001`));
+      [...['14', '19', '25', '30', '36', '40', '42', '47', '53', '59'].map((line) => `${line} TACTIQL1001`), '46 TACTIQL1007', '52 TACTIQL1007'].sort());
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     for (const name of ['Reassignable', 'Awaited', 'Optional', 'SharedList', 'Reflected']) {
       for (const query of ['Query', 'Query2']) expect(rootFields(all[`libraryFillsEscapes_${name}${query}`]!, 'todos'), name + query).toEqual(['done']);
     }
+  });
+
+  it("says rows put into a package's object the compiler does not follow to where it is read where they are put in, as a property set is", () => {
+    // Was: the row put in selected nothing and said nothing, where the object was a parameter, a property, what a function
+    // of the project returns, or one of two picked by a condition.
+    const result = compile('libraryFillsUnfollowed.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
+      ['8:11', '15:17', '23:11', '28:11'].map((at) => `${at} TACTIQL1007 keep-the-id`));
+    expect(failures(result.diagnostics)[1]!.message).toContain('Cannot see what reads the Todo data put into "props.box" here');
   });
 
   it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {
