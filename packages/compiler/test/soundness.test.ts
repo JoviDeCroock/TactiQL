@@ -2410,6 +2410,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // (Named in an intersection or a union: was nothing, without a word.)
     expect(rootFields(all.libraryConstrained_IntersectedQuery!, 'todos')).toEqual(['done', 'text']);
     expect(rootFields(all.libraryConstrained_EitherOfQuery!, 'todos')).toEqual(['done', 'text']);
+    // (Beside a member no row can be, `{ done: boolean } | undefined`, a function: was nothing, without a word.)
+    expect(rootFields(all.libraryConstrained_MaybeDoneQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(all.libraryConstrained_TextOrCallQuery!, 'todos')).toEqual(['text']);
     expect(all.libraryConstrained_TreeGenericQuery!.replaceAll('TreeGeneric', 'TreeConcrete')).toEqual(all.libraryConstrained_TreeConcreteQuery);
   });
 

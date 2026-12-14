@@ -24618,13 +24618,20 @@ export class ModuleAnalysis extends QueriesAsSignals {
     for (const type of at) visit(type, 0);
     if (!found.size) return;
     // (Named in an intersection or a union too: `Base & { text: string }`, `{ done: boolean } | { text: string }`. A union
-    // one of whose members names nothing, or is a list, `Record<string, X> | readonly X[]`, is not: see AP-b's rule.)
+    // one of whose members names nothing, or is a list, `Record<string, X> | readonly X[]`, is not: see AP-b's rule. A member
+    // no row can be, `undefined`, a string, a function with no fields, is passed over: `{ done: boolean } | undefined`.)
+    const noRow = (type: Sync.Type) => !!(type.flags & (TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Void | TypeFlags.StringLike |
+      TypeFlags.NumberLike | TypeFlags.BooleanLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike)) || (!!(type.flags & TypeFlags.Object) &&
+      !this.checker.getPropertiesOfType(type).length && this.checker.getSignaturesOfType(type, this.host.backend.sync.SignatureKind.Call).length > 0);
     const names = (type: Sync.Type, depth: number): boolean => {
       if (type.flags & TypeFlags.Object) {
         return !(depth && (this.facts.isArray(type) || this.checker.isTupleType(type))) && this.checker.getPropertiesOfType(type).length > 0;
       }
       if (depth >= 4) return false;
-      if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().every((member) => names(member, depth + 1));
+      if (type.flags & TypeFlags.Union) {
+        const members = (type as Sync.UnionOrIntersectionType).getTypes().filter((member) => !noRow(member));
+        return members.length > 0 && members.every((member) => names(member, depth + 1));
+      }
       return !!(type.flags & TypeFlags.Intersection) && (type as Sync.UnionOrIntersectionType).getTypes().some((member) => names(member, depth + 1));
     };
     for (const parameter of found.values()) {

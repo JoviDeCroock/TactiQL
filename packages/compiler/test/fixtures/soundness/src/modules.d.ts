@@ -341,6 +341,8 @@ declare module 'constrained-package' {
   export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
   export function intersected<T extends { done: boolean } & { text: string }>(rows: readonly T[]): number;
   export function eitherOf<T extends { done: boolean } | { text: string }>(rows: readonly T[]): number;
+  export function maybeDone<T extends { done: boolean } | undefined>(rows: readonly T[]): number;
+  export function textOrCall<T extends { text: string } | ((at: number) => number)>(rows: readonly T[]): number;
 }
 // A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
 declare module 'box-package' {
