@@ -293,6 +293,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   /** The documents of a module, whatever it reports, by operation name. */
   const reportedDocuments = (name: string): Record<string, string> =>
     Object.fromEntries(compile(name).operations.map((operation) => [operation.name, operation.document]));
+  /** A document on one line, its selections separated by single spaces, for a pattern that spans nested fields. */
+  const flat = (document: string) => document.replace(/\s+/g, ' ');
 
   /**
    * Compiles a module of plain TypeScript (no JSX, no imports but `../graphql`) and calls
@@ -3560,23 +3562,23 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(reportedDocuments('optionGroups.tsx').optionGroups_LabelledQuery).toMatch(/\btext\b/);
   });
   it('says rows a package call consumes at its own type parameter, where nothing names a field and the result does not hold them (papaparse, useForm values)', () => {
-    // Was: silent for Csv, Editor and ConstrainedOpen. Kept (a result that holds the data) and Compared (an item beside the
-    // rows, a function given them) stay as they were. Constrained (`T extends { done: boolean }`) is not this rule's: the
-    // fields its constraint names are what it reads.
-    expect(errors('consumedWhole.tsx')).toEqual(['8:27 TACTIQL1352', '13:44 TACTIQL1352', '37:26 TACTIQL1352']);
+    // Was: silent for Csv, Editor, ConstrainedOpen and Handled. Kept (a result that holds the data), Compared (an item beside
+    // the rows, a function given them) and Columned (columns that take a row, beside the rows in the same object) stay as they
+    // were. Constrained (`T extends { done: boolean }`) is not this rule's: the fields its constraint names are what it reads.
+    expect(errors('consumedWhole.tsx').sort()).toEqual(['13:44 TACTIQL1352', '37:26 TACTIQL1352', '44:45 TACTIQL1001', '49:31 TACTIQL1352', '8:27 TACTIQL1352']);
     const csv = compile('consumedWhole.tsx').diagnostics.find((diagnostic) => diagnostic.line === 8)!;
     expect(csv.message).toContain('Cannot tell which fields "unparse" reads on "todos"');
     expect(csv.message).toContain('todos.map((todo) => ({');
     const docs = reportedDocuments('consumedWhole.tsx');
     expect(docs.consumedWhole_KeptQuery).toMatch(/\bdone\b[^}]*\btext\b/);
-    expect(docs.consumedWhole_ComparedQuery).toMatch(/author \{ __typename name \}/);
+    expect(flat(docs.consumedWhole_ComparedQuery!)).toMatch(/author \{ __typename name \}/);
   });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
     expect(errors('keysBeside.tsx')).toEqual([]);
     const docs = documents('keysBeside.tsx');
     expect(docs.keysBeside_ColumnsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
-    expect(docs.keysBeside_WeightedQuery).toMatch(/author \{ __typename name \}[^}]*\btext\b/);
+    expect(flat(docs.keysBeside_WeightedQuery!)).toMatch(/author \{ __typename name \}[^}]*\btext\b/);
   });
   it('does not take a handler beside the rows for how a package reads them (Formik onSubmit), and does take a function that returns what it shows', () => {
     // Was: Handler silent, with only what onSubmit reads selected. Fields selects what its child names (see `childColumns`).
@@ -3591,13 +3593,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('reads through a deep mapped type of the data as reads of the data (immer drafts), and says a snapshot hook keeps it across renders (valtio)', () => {
     // Was: the draft's reads selected nothing (text, author.name), and the snapshot's read said nothing.
     const docs = reportedDocuments('draftReads.tsx');
-    expect(docs.draftReads_TrimmedQuery).toMatch(/author \{ __typename name \}[^}]*\bdone\b[^}]*\btext\b/);
+    expect(flat(docs.draftReads_TrimmedQuery!)).toMatch(/author \{ __typename name \}[^}]*\bdone\b[^}]*\btext\b/);
     expect(errors('draftReads.tsx')).toContain('26:28 TACTIQL1001');
   });
   it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
     // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
     expect(errors('packageTexts.tsx')).toEqual(['14:53 TACTIQL1352']);
-    expect(reportedDocuments('packageTexts.tsx').packageTexts_MatchesQuery).toMatch(/author \{ __typename name \}/);
+    expect(flat(reportedDocuments('packageTexts.tsx').packageTexts_MatchesQuery!)).toMatch(/author \{ __typename name \}/);
     // A package element with no place that names a field: the fix is plain rows, not fields written out.
     const bare = compile('optionGroups.tsx').diagnostics.find((diagnostic) => diagnostic.line === 13)!;
     expect(bare.message).not.toContain('Name the fields written out');

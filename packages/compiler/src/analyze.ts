@@ -25629,6 +25629,24 @@ export class ModuleAnalysis extends QueriesAsSignals {
       this.unionMembers([this.facts.parameterType(declared, index)]).some((member) => this.facts.callSignaturesOf(member).some((each) =>
         each.parameters.some((_, at) => [...tied].some((parameter) => this.typeMentions(this.facts.parameterType(each, at), parameter, 0))))));
     if (hands) return false;
+    // The same in the object the data is given in, at a member the call gives (`useReactTable({ data, columns })`, whose
+    // columns take a row in `accessorFn`), in a list or an object there. Not a member it leaves out (react-hook-form's
+    // `resolver`), nor a handler (`onRow`), which do not read the data for what the call makes of it.
+    const argument = call.arguments?.[input.index];
+    if (input.name !== undefined && argument && argument.kind !== k.SpreadElement) {
+      const takesData = (type: Sync.Type, depth: number): boolean => depth <= 3 && this.unionMembers([type]).some((member) => {
+        const signatures = this.facts.callSignaturesOf(member);
+        if (signatures.length) return !this.handlerType([member]) && signatures.some((each) =>
+          each.parameters.some((_, at) => [...tied].some((parameter) => this.typeMentions(this.facts.parameterType(each, at), parameter, 0))));
+        const items = this.listItemTypes(member);
+        if (items.length) return items.some((item) => takesData(item, depth + 1));
+        return !!(member.flags & TypeFlags.Object) &&
+          this.checker.getPropertiesOfType(member).some((property) => takesData(this.withoutNullish(this.checker.getTypeOfSymbol(property)), depth + 1));
+      });
+      const given = this.checker.getPropertiesOfType(this.withoutNullish(this.typeAt(argument))).map((property) => property.name).filter((name) => name !== input.name);
+      const parameter = this.facts.parameterType(declared, input.index);
+      if (given.some((name) => this.genericMember([parameter], name).some((member) => takesData(this.withoutNullish(member), 0)))) return false;
+    }
     // A method of what holds the same data (`expect(todo).toBe(todo)`, `_(todos).includes(todo)`): it compares them.
     if (callee.kind === k.PropertyAccessExpression &&
       this.heldTypenames(this.withoutNullish(this.typeAt((callee as Ast.PropertyAccessExpression).expression))).some((typename) => typenames.includes(typename))) return false;

@@ -370,6 +370,9 @@ declare module 'rows-out' {
   export function doneAndMore<T extends { done: boolean; [key: string]: any }>(todos: readonly T[]): number;
   // papaparse's `unparse({ fields, data })`; Fuse's keys, a string, a path as a list, or an object with a `name` of either.
   export function unparseFields<T>(input: { fields: string[]; data: readonly T[] }): string;
+  // @tanstack/react-table's `useReactTable({ data, columns })` where its result is typed without the rows.
+  export function columnOf<T>(read: (row: T) => unknown, options: { id: string }): { read: (row: T) => unknown };
+  export function useTable<T>(options: { data: readonly T[]; columns?: { read: (row: T) => unknown }[]; onRow?: (row: T) => void; resolver?: (row: T) => Promise<object> }): { count: number };
   export class Finder<T> {
     constructor(list: readonly T[], options?: { keys?: Array<string | string[] | { name: string | string[]; weight?: number; getFn?: (item: T) => string }> });
     search(pattern: string): { item: T; score: number }[];
