@@ -1,0 +1,324 @@
+/**
+ * The config's operation directives under a normalized cache (Graphcache), beside urql's document
+ * cache, in React and Preact: an optimistic value and a subscription's event reach the readers of
+ * the values they were sent in, and never a reader of other values. Both ways: sent with a call's
+ * own values (the US) while the api's are Canada's, and sent in the api's values. A mutation's
+ * answer asks again each mounted reader of the other values whose result holds one of its types,
+ * once (Graphcache as the document cache does), and no reader of other types; an error answer and
+ * a subscription's event ask nothing again.
+ */
+import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
+import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
+import { Window } from 'happy-dom';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { build, viewOf, type Framework } from './compiled-project.ts';
+import { CONFIG, SDL, server, subscriptions } from './operation-directives.ts';
+import { gate, until } from './scenarios.ts';
+
+const window = new Window({ url: 'http://localhost/' });
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'Event'] as const) {
+  Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+}
+
+const FILES: Record<string, string> = {
+  'writes.ts': `import { connect, defineQuery, type Api } from './graphql';
+
+export { connect };
+
+export const product = defineQuery((query, id: string) => {
+  const found = query.product({ id });
+  return found && { title: found.title, price: found.price };
+});
+
+/** Renamed in the api's values, a title and price shown while the mutation runs. */
+export async function renameHoping(api: Api, id: string, title: string, price: string) {
+  const renamed = await api.mutation.rename({ id, title }, { optimistic: { id, title, price } });
+  return renamed && \`\${renamed.title} \${renamed.price}\`;
+}
+
+/** The same in the US, whatever the api's values. */
+export async function renameHopingInUS(api: Api, id: string, title: string, price: string) {
+  const renamed = await api.mutation.rename({ id, title }, {
+    directives: { inContext: { country: 'US' } },
+    optimistic: { id, title, price },
+  });
+  return renamed && \`\${renamed.title} \${renamed.price}\`;
+}
+`,
+  'Prices.tsx': `import { startQuery, startSubscription } from './graphql';
+import { product } from './writes';
+
+export function Price() {
+  const found = startQuery(product, 'p1');
+  return <p>{found?.title} {found?.price};</p>;
+}
+
+/** The same product in the US, whatever the api's values. */
+export function PriceInUS() {
+  const found = startQuery(product, 'p1', { directives: { inContext: { country: 'US' } } });
+  return <p>{found?.title} {found?.price};</p>;
+}
+
+/** A product there is none of: a reader that can hold a Product, with nothing in it. */
+export function Missing() {
+  const found = startQuery(product, 'p9');
+  return <p>{found?.title ?? 'none'};</p>;
+}
+
+export function MissingInUS() {
+  const found = startQuery(product, 'p9', { directives: { inContext: { country: 'US' } } });
+  return <p>{found?.title ?? 'none'};</p>;
+}
+
+/** The shop: a reader of another type than the mutation's. */
+export function ShopName() {
+  return <p>{startQuery().shop?.name};</p>;
+}
+
+export function ShopNameInUS() {
+  return <p>{startQuery({ directives: { inContext: { country: 'US' } } }).shop?.name};</p>;
+}
+
+/** Shown only when on: off, nothing is asked (the hook is paused). */
+export function Toggled({ on }: { on: boolean }) {
+  const query = startQuery();
+  const found = on ? query.product({ id: 'p1' }) : null;
+  return <p>{found ? \`toggled \${found.title} \${found.price}\` : 'off'};</p>;
+}
+
+export function ToggledInUS({ on }: { on: boolean }) {
+  const query = startQuery({ directives: { inContext: { country: 'US' } } });
+  const found = on ? query.product({ id: 'p1' }) : null;
+  return <p>{found ? \`toggled \${found.title} \${found.price}\` : 'off'};</p>;
+}
+
+/** Always from the network. */
+export function Fresh() {
+  const found = startQuery(product, 'p1', { requestPolicy: 'network-only' });
+  return <p>fresh {found?.title} {found?.price};</p>;
+}
+
+export function FreshInUS() {
+  const found = startQuery(product, 'p1', { requestPolicy: 'network-only', directives: { inContext: { country: 'US' } } });
+  return <p>fresh {found?.title} {found?.price};</p>;
+}
+
+/** A reader of its own query, mounted while a mutation is on its way. */
+export function Loading() {
+  const found = startQuery().product({ id: 'p2' });
+  return <p>loaded {found?.title} {found?.price};</p>;
+}
+
+export function LoadingInUS() {
+  const found = startQuery({ directives: { inContext: { country: 'US' } } }).product({ id: 'p2' });
+  return <p>loaded {found?.title} {found?.price};</p>;
+}
+
+/** Price changes in the api's values. */
+export function Watch() {
+  const latest = startSubscription().priceChanged({ id: 'p1' });
+  return <p>{latest ? \`event \${latest.price}\` : 'waiting'};</p>;
+}
+
+/** Price changes in the US, whatever the api's values. */
+export function WatchInUS() {
+  const latest = startSubscription().priceChanged({ id: 'p1' }, { directives: { inContext: { country: 'US' } } });
+  return <p>{latest ? \`event \${latest.price}\` : 'waiting'};</p>;
+}
+`,
+};
+
+type Api = { client: Client };
+type Writes = {
+  connect(options: object): Api;
+  renameHoping(api: Api, id: string, title: string, price: string): Promise<string>;
+  renameHopingInUS(api: Api, id: string, title: string, price: string): Promise<string>;
+};
+type Prices = Record<'Price' | 'PriceInUS' | 'Missing' | 'MissingInUS' | 'ShopName' | 'ShopNameInUS' | 'Toggled' | 'ToggledInUS' | 'Fresh' | 'FreshInUS' | 'Loading' | 'LoadingInUS' | 'Watch' | 'WatchInUS', unknown>;
+
+const projects = new Map<Framework, { writes: Writes; prices: Prices }>();
+beforeAll(async () => {
+  for (const framework of ['react', 'preact'] as const) {
+    const built = await build('directive-graphcache-qa', framework, SDL, FILES, 'writes.ts', CONFIG);
+    const prices = (await import(pathToFileURL(join(built.out, 'Prices.tsx')).href)) as Prices;
+    projects.set(framework, { writes: built.exports as Writes, prices });
+  }
+}, compileLimit(5));
+
+const CANADA = { inContext: { country: 'CA' } };
+
+/** Once no request was sent for a while (what was asked as readers mounted has answered: the fixture's server answers at once). */
+async function settled(sent: readonly unknown[]): Promise<void> {
+  for (let count = -1; count !== sent.length;) {
+    count = sent.length;
+    await new Promise((settle) => setTimeout(settle, 50));
+  }
+}
+
+/** The queries sent, as `p1 CA`. */
+const queriesIn = (sent: { operation: string; variables: Record<string, unknown>; country: string | undefined }[]) =>
+  sent.filter((each) => each.operation.endsWith('Query')).map((each) => `${each.variables.id === undefined ? 'shop' : String(each.variables.id)} ${each.country}`);
+type Cache = 'document' | 'graphcache';
+
+/** An api in Canada's values over the cache, with subscriptions when `streams` are given. */
+function apiOf(framework: Framework, cache: Cache, fetch: typeof globalThis.fetch, streams?: ReturnType<typeof subscriptions>): Api {
+  const exchanges: Exchange[] = [
+    cache === 'graphcache' ? graphcache() : cacheExchange,
+    ...(streams ? [subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never })] : []),
+    fetchExchange,
+  ];
+  return projects.get(framework)!.writes.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA, exchanges });
+}
+
+/**
+ * The components under the client's Provider, each under a boundary, shown again by `show`; every text
+ * the view showed while a check was polled, split at `;` (what a part showed in between is seen,
+ * not only where it ended).
+ */
+async function screen(framework: Framework, client: Client) {
+  const view = await viewOf(framework, window as never);
+  const { Provider, QueryBoundary } = view.bindings;
+  const seen: string[][] = [];
+  return {
+    seen,
+    // Each under its own boundary: one that suspends leaves the others on screen.
+    show: (...components: unknown[]) => view.render(view.h(Provider, { value: client }, ...components.map((component, key) =>
+      view.h(QueryBoundary, { key, pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` },
+        Array.isArray(component) ? view.h(component[0], component[1]) : view.h(component))))),
+    until: (check: (parts: string[]) => void) => until(() => {
+      const parts = view.text().split(';');
+      seen.push(parts);
+      check(parts);
+    }),
+    text: () => view.text(),
+    unmount: () => view.unmount(),
+  };
+}
+
+describe.each([
+  ['react', 'document'],
+  ['react', 'graphcache'],
+  ['preact', 'document'],
+  ['preact', 'graphcache'],
+] as const)('%s, %s cache: a write reaches the readers of its values only', (framework, cache) => {
+  it('an optimistic value sent with the call\'s own values (the US): shown in the US reader while it runs, never in the Canadian one', async () => {
+    const held = gate();
+    const { fetch, sent } = server({ hold: (_request, operation) => (operation.includes('rename') ? held.promise : undefined) });
+    const api = apiOf(framework, cache, fetch);
+    const { writes, prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      view.show(prices.Price, prices.PriceInUS, prices.Missing, prices.MissingInUS, prices.ShopName, prices.ShopNameInUS);
+      await view.until((parts) => expect(parts.slice(0, 6)).toEqual(['Kettle CA 10', 'Kettle US 10', 'none', 'none', 'Shop CA', 'Shop US']));
+      sent.length = 0;
+      const renamed = writes.renameHopingInUS(api, 'p1', 'Soon', 'US soon');
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Soon US soon']));
+      // The optimistic value does not cross: nothing is asked while the mutation runs.
+      expect(queriesIn(sent)).toEqual([]);
+      held.release();
+      expect(await renamed).toBe('Soon US 10');
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Soon CA 10', 'Soon US 10']));
+      await new Promise((settle) => setTimeout(settle, 50));
+      for (const [canada = ''] of view.seen) expect(canada).not.toMatch(/US/);
+      // The Canadian readers that can hold a Product, once each (the one with nothing in it too, as the
+      // document cache's rule is the query's types); the US ones are their own cache's; the shop's never.
+      expect(queriesIn(sent).sort()).toEqual(['p1 CA', 'p9 CA']);
+    } finally {
+      held.release();
+      view.unmount();
+    }
+  }, compileLimit(1));
+
+  it('an optimistic value sent in the api\'s values (Canada): shown in the Canadian reader while it runs, never in the US one', async () => {
+    const held = gate();
+    const { fetch, sent } = server({ hold: (_request, operation) => (operation.includes('rename') ? held.promise : undefined) });
+    const api = apiOf(framework, cache, fetch);
+    const { writes, prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      view.show(prices.Price, prices.PriceInUS, prices.Missing, prices.MissingInUS, prices.ShopName, prices.ShopNameInUS);
+      await view.until((parts) => expect(parts.slice(0, 6)).toEqual(['Kettle CA 10', 'Kettle US 10', 'none', 'none', 'Shop CA', 'Shop US']));
+      sent.length = 0;
+      const renamed = writes.renameHoping(api, 'p1', 'Soon', 'CA soon');
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Soon CA soon', 'Kettle US 10']));
+      expect(queriesIn(sent)).toEqual([]);
+      held.release();
+      expect(await renamed).toBe('Soon CA 10');
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Soon CA 10', 'Soon US 10']));
+      await new Promise((settle) => setTimeout(settle, 50));
+      for (const [, us = ''] of view.seen) expect(us).not.toMatch(/CA/);
+      expect(queriesIn(sent).sort()).toEqual(['p1 US', 'p9 US']);
+    } finally {
+      held.release();
+      view.unmount();
+    }
+  }, compileLimit(1));
+
+  it('a subscription with its own values (the US): its event reaches the US reader, never the Canadian one', async () => {
+    const { fetch, sent } = server();
+    const streams = subscriptions({ priced: (country, id) => `${country ?? 'default'} ${id === 'p1' ? 11 : 21}` });
+    const api = apiOf(framework, cache, fetch, streams);
+    const { prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      view.show(prices.Price, prices.PriceInUS);
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Kettle US 10']));
+      view.show(prices.Price, prices.PriceInUS, prices.WatchInUS);
+      await view.until(([canada, us, event]) => expect([canada, us, event]).toEqual(['Kettle CA 10', 'Kettle US 11', 'event US 11']));
+      await new Promise((settle) => setTimeout(settle, 50));
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Kettle US 11']));
+      for (const [canada = ''] of view.seen) expect(canada).not.toMatch(/US/);
+      expect(streams.sent.map((each) => each.country)).toEqual(['US']);
+      // An event asks no query again, on either side (as in urql's document cache).
+      expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 US']);
+    } finally {
+      view.unmount();
+    }
+  }, compileLimit(1));
+
+  it('a subscription in the api\'s values (Canada): its event reaches the Canadian reader, never the US one', async () => {
+    const { fetch, sent } = server();
+    const streams = subscriptions({ priced: (country, id) => `${country ?? 'default'} ${id === 'p1' ? 11 : 21}` });
+    const api = apiOf(framework, cache, fetch, streams);
+    const { prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      view.show(prices.Price, prices.PriceInUS);
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Kettle US 10']));
+      view.show(prices.Price, prices.PriceInUS, prices.Watch);
+      await view.until(([canada, us, event]) => expect([canada, us, event]).toEqual(['Kettle CA 11', 'Kettle US 10', 'event CA 11']));
+      await new Promise((settle) => setTimeout(settle, 50));
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 11', 'Kettle US 10']));
+      for (const [, us = ''] of view.seen) expect(us).not.toMatch(/CA/);
+      expect(streams.sent.map((each) => each.country)).toEqual(['CA']);
+      expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 US']);
+    } finally {
+      view.unmount();
+    }
+  }, compileLimit(1));
+
+  it.each(['own', 'api\'s'] as const)('a mutation answered with an error, in the %s values: no reader of either side is asked again', async (values) => {
+    const base = server();
+    // The rename fails on the server; the queries are answered.
+    const fetch: typeof globalThis.fetch = async (url, init) => String(init?.body).includes('renameMutation')
+      ? Response.json({ data: null, errors: [{ message: 'not allowed' }] })
+      : base.fetch(url, init);
+    const api = apiOf(framework, cache, fetch);
+    const { writes, prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      view.show(prices.Price, prices.PriceInUS);
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Kettle US 10']));
+      base.sent.length = 0;
+      await expect(values === 'own' ? writes.renameHopingInUS(api, 'p1', 'Soon', 'US soon') : writes.renameHoping(api, 'p1', 'Soon', 'CA soon')).rejects.toThrow(/not allowed/);
+      await new Promise((settle) => setTimeout(settle, 50));
+      await view.until(([canada, us]) => expect([canada, us]).toEqual(['Kettle CA 10', 'Kettle US 10']));
+      expect(queriesIn(base.sent)).toEqual([]);
+    } finally {
+      view.unmount();
+    }
+  }, compileLimit(1));
+});
