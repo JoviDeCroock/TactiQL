@@ -17157,14 +17157,15 @@ export class ModuleAnalysis extends Operations {
     // where it is written, at worst fetched and not read (`headerName: 'title'`). The members that named one, and values
     // there that are no literal (TACTIQL1013 where the same member names a field elsewhere, below).
     const plainNamed = new Set<string>();
-    const plainOther: { name: string; value: Ast.Node }[] = [];
+    const plainOther: { name: string; value: Ast.Node; types: readonly Sync.Type[]; containers: readonly Sync.Type[] }[] = [];
     // A list of such strings (minisearch's `fields: string[]` of `Options<T>`): each string as one at that member, the member
     // naming fields where one of its strings names one. The member a list is walked for (`plainList`), and what is said at
     // the end: a string of such a member not known here or naming no field, and a list the walk does not see.
     let plainList: string | undefined;
     // (`single`: a member typed plain `string` in a value the walk cannot open, said after the functions it may hold.)
     // (`declared`: the member's declared type, named in the message only when one is said.)
-    const listOther: { name: string; declared: Sync.Type | undefined; value: Ast.Node; why: 'unknown' | 'no-field'; whole: boolean; single?: boolean }[] = [];
+    const listOther: { name: string; declared: Sync.Type | undefined; value: Ast.Node; why: 'unknown' | 'no-field'; whole: boolean; single?: boolean; seen?: boolean;
+      containers?: readonly Sync.Type[] }[] = [];
     // A function the walk followed (a column's `render` written in place): what it reads is selected where it is read.
     let followedFunction = false;
     // Whether the call has a place that names a field of the data (a key of `T`, a member typed as a field name): only then
@@ -17353,7 +17354,19 @@ export class ModuleAnalysis extends Operations {
                 const named = [...path, ...texts].join('.');
                 if (!names.has(named)) names.set(named, inner);
               }
-            } else if (text === undefined && !this.isFunctionLiteral(inner)) plainOther.push({ name, value: inner });
+            } else if (text === undefined && !this.isFunctionLiteral(inner)) {
+              // Any other value, by the rules of a package element's props (`childColumns`): the fields a union of string
+              // literals names, nothing for one that cannot carry a field name, and a string known only when the program
+              // runs is `unaccounted` (said at the end).
+              const prop = this.childProp(call ? undefined : node as Ast.JsxOpeningLikeElement, '', type, new Set(), name, initializer);
+              const sorted = childColumns([{ component: '', props: [prop] }], (field) => typenames.some((typename) => !!this.schema.field(typename, field)));
+              for (const { path: field } of sorted.keys) {
+                plainNamed.add(name);
+                const named = [...path, field].join('.');
+                if (!names.has(named)) names.set(named, inner);
+              }
+              if (sorted.unaccounted.length || sorted.opaque.length) plainOther.push({ name, value: inner, types: declaredType, containers: type });
+            }
           }
           if (declaredType.length && declaredType.every((each) => this.plainKeyList(each)) && !declaredType.some((each) => this.keyPosition(each, tied, 0))) {
             const outer = plainList;
@@ -17671,7 +17684,7 @@ export class ModuleAnalysis extends Operations {
                   addName([...path, text].join('.'));
                 }
               } else {
-                listOther.push({ name: property.name, declared: declaredAll[0], value, why: 'unknown', whole: true, single: true });
+                listOther.push({ name: property.name, declared: declaredAll[0], value, why: 'unknown', whole: true, single: true, containers: declaredTypes });
               }
               continue;
             }
@@ -17880,22 +17893,31 @@ export class ModuleAnalysis extends Operations {
     const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
     // A member that names a field by a string in one place and holds a value known only when it runs in another
     // (`[{ field: 'title' }, { field: name }]`): which field the other names is not seen.
-    for (const { name, value } of plainOther) if (plainNamed.has(name)) unknown.push({ value, where: [] });
+    // Otherwise the library may read the rows by it as well as it may show it (`headerName: t('title')`): TACTIQL1352, with
+    // the member that takes a label where the object's type has one.
+    for (const { name, value, types, containers } of plainOther) {
+      if (plainNamed.has(name)) unknown.push({ value, where: [] });
+      else listOther.push({ name, declared: types[0], value, why: 'unknown', whole: true, single: true, seen: true, containers });
+    }
     // A list of strings that name fields (see `plainList`): one of its strings not known here or naming no field, or the list
     // itself not seen, as the strings name what the library reads of the rows.
-    const sayKeys = ({ name, declared, value, why, whole, single }: (typeof listOther)[number]): void => {
+    const sayKeys = ({ name, declared, value, why, whole, single, containers }: (typeof listOther)[number]): void => {
       if ((!whole && !plainNamed.has(name)) || this.reportedKeys.has(keyOf(value))) return;
       this.reportedKeys.add(keyOf(value));
       const typed = declared ? this.checker.typeToString(this.withoutNullish(declared)) : 'string[]';
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const of = typenames.join(' or ');
+      const rendered = single && containers ? this.renderedMembers(containers, name, call ? undefined : node) : [];
       this.report('error', codes.libraryAny, value,
         `Cannot tell which fields "${callee}" reads on "${rowsText}": it reads them by the ${single ? 'name' : 'names'} in "${name}", typed ${typed}, which nothing ties to ` +
           `${typenames.join(' | ')}, and "${this.shortText(value)}" ${why === 'no-field' ? `names no field of ${of}` : 'is not known until the program runs'}. Only the ` +
-          `fields the code names are fetched, so a field it reads would be missing at run time. Write ${single ? `"${name}"` : `each name in "${name}"`} as a field of ${of} ` +
-          `(${this.keyExample(typenames)}), or hand it plain rows that name the fields: ` +
+          `fields the code names are fetched, so a field it reads would be missing at run time. ` +
+          (rendered.length
+            ? `If "${name}" holds a label, give it at ${rendered.map((each) => `"${each}"`).join(' or ')} instead, which ${rendered.length > 1 ? 'take' : 'takes'} what React renders and names no field. ` +
+              'Otherwise hand it plain rows that name the fields: '
+            : `Write ${single ? `"${name}"` : `each name in "${name}"`} as a field of ${of} (${this.keyExample(typenames)}), or hand it plain rows that name the fields: `) +
           `${rowsText}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
-        { recipe: 'plain-rows-that-name-the-fields' });
+        { recipe: rendered.length ? 'label-where-rendered' : 'plain-rows-that-name-the-fields' });
     };
     for (const each of listOther) if (!each.single) sayKeys(each);
     // Functions first: a value that also holds strings not known here is said once, with both (see `keys`).
@@ -17922,7 +17944,7 @@ export class ModuleAnalysis extends Operations {
         { recipe: 'functions-in-sight' });
     }
     // (Not one that also holds functions: said with them above, or by `registryHandedOut`, one cause, one diagnostic.)
-    for (const each of listOther) if (each.single && !opaque.some((other) => keyOf(other.value) === keyOf(each.value))) sayKeys(each);
+    for (const each of listOther) if (each.single && !each.seen && !opaque.some((other) => keyOf(other.value) === keyOf(each.value))) sayKeys(each);
     for (const { value, where } of unknown) {
       if (this.reportedKeys.has(keyOf(value))) continue;
       this.reportedKeys.add(keyOf(value));
@@ -17937,8 +17959,9 @@ export class ModuleAnalysis extends Operations {
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-    if (!call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
-      (!beside.length || beside.some((each) => !each.empty))) {
+    const whole = !call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
+      (!beside.length || beside.some((each) => !each.empty));
+    if (whole) {
       // (At the data where only handlers are beside it: what they read is not the question.)
       const at = plainOther[0]?.value ?? beside.find((each) => !each.empty && !this.isFunctionLiteral(this.skipOuter(each.value)))?.value ?? input.expression;
       if (!this.reportedKeys.has(keyOf(at))) {
@@ -17957,6 +17980,9 @@ export class ModuleAnalysis extends Operations {
           { recipe: 'plain-rows-for-the-library' });
       }
     }
+    // Strings written in place that the library may read the rows by (`headerName: t('title')`, see `plainOther`), where
+    // the element is not said whole above, and nothing that also holds functions said them.
+    if (!whole) for (const each of listOther) if (each.seen && !opaque.some((other) => keyOf(other.value) === keyOf(each.value))) sayKeys(each);
     // A call or `new` of code out of sight given the data whole at a place of its own type parameter, with nothing in the
     // call that names a field or reads one, and a result that does not give the data back (`Papa.unparse(todos)`,
     // `utils.json_to_sheet(todos)`, `useForm({ values: todo })`): the library consumed the data where it may read any field.
@@ -18147,6 +18173,40 @@ export class ModuleAnalysis extends Operations {
   }
 
   /**
+   * For `libraryKeys`: the members of a library's object type (`types`, but `except`) that take what React renders
+   * (`header?: ReactNode`), or a function given no row that returns it (`renderHeader: () => ReactNode`): where a label
+   * goes that names no field. Told by the type: the element type of `element`'s JSX, or React's element type (`props`,
+   * `type` and `key`).
+   */
+  private renderedMembers(types: readonly Sync.Type[], except: string, element: Ast.Node | undefined): string[] {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const elementType = element && (element.kind === k.JsxOpeningElement || element.kind === k.JsxSelfClosingElement)
+      ? this.typeAt(element.parent?.kind === k.JsxElement ? element.parent : element) : undefined;
+    const renders = (type: Sync.Type): boolean => this.unionMembers([this.withoutNullish(type)]).some((member) => {
+      if (member.flags & (TypeFlags.Any | TypeFlags.Unknown) || !(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.callSignaturesOf(member).length) return false;
+      if (elementType && member.id === elementType.id) return true;
+      const names = new Set(this.checker.getPropertiesOfType(member).map((property) => property.name));
+      return names.has('props') && names.has('type') && names.has('key');
+    });
+    const out: string[] = [];
+    for (const container of this.unionMembers(types.map((each) => this.withoutNullish(each)))) {
+      if (!(container.flags & (TypeFlags.Object | TypeFlags.Intersection))) continue;
+      for (const property of this.checker.getPropertiesOfType(container)) {
+        if (property.name === except || out.includes(property.name)) continue;
+        const type = this.withoutNullish(this.facts.propertyType(container, property.name) ?? this.checker.getTypeOfSymbol(property));
+        const signatures = this.facts.callSignaturesOf(type);
+        const label = signatures.length
+          ? signatures.some((signature) => !signature.parameters.some((_, index) => this.reachesRow(this.facts.parameterType(signature, index), 0)) &&
+            renders(this.checker.getReturnTypeOfSignature(signature)))
+          : renders(type);
+        if (label) out.push(property.name);
+      }
+    }
+    return out.slice(0, 2);
+  }
+
+  /**
    * What a package's element given rows hands the library, as `childColumns` (children-columns.ts) sorts it: the
    * element's own props (`parent`; not the rows, nor those typed by its type parameters, which `libraryKeys` walks), and
    * each element inside it: a package's component, one child per item for one made by `.map` over a list the compiler
@@ -18268,13 +18328,18 @@ export class ModuleAnalysis extends Operations {
     return literal.kind === this.kind.StringLiteral || literal.kind === this.kind.NoSubstitutionTemplateLiteral ? (literal as Ast.StringLiteral).text : undefined;
   }
 
-  /** For `childInstances`: what one prop of the element or a child hands the library, by its type and its value (see `childColumns`). */
-  private childProp(element: Ast.JsxOpeningLikeElement, component: string, props: Sync.Type, own: ReadonlySet<number>, name: string, value: Ast.Node,
-    shown?: string): ChildProp<Ast.Node> {
+  /**
+   * For `childInstances`: what one prop of the element or a child hands the library, by its type and its value (see
+   * `childColumns`). Also for `libraryKeys`: a member of an object written in a call or a prop typed by the rows' type
+   * parameter (`props` the types declared there; `element` the element whose prop it is, none in a call).
+   */
+  private childProp(element: Ast.JsxOpeningLikeElement | undefined, component: string, props: Sync.Type | readonly Sync.Type[], own: ReadonlySet<number>,
+    name: string, value: Ast.Node, shown?: string): ChildProp<Ast.Node> {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
     const node = this.skipOuter(value);
-    const types = this.genericMember([props], name);
+    const containers = 'flags' in props ? [props as Sync.Type] : props as readonly Sync.Type[];
+    const types = this.genericMember(containers, name);
     const literal = this.quoted(value);
     const text = `<${component} ${shown ?? (literal !== undefined && value.kind === k.StringLiteral ? `${name}=${this.shortText(value)}` : `${name}={${this.shortText(value)}}`)}>`;
     const typedKey = own.size > 0 && types.some((type) => this.keyPosition(type, own, 0));
@@ -18282,6 +18347,7 @@ export class ModuleAnalysis extends Operations {
     const base = { name, value, literal, typedKey, plainString, inert: false, text };
     // What React renders (`header?: ReactNode`), told by an element of this module's JSX fitting it.
     const renderable = () => {
+      if (!element) return false;
       const elementType = this.typeAt(element.parent.kind === k.JsxElement ? element.parent : element);
       // (The element's type itself, or React's element type it fits, which has `props`: not any object type an empty
       // `JSX.Element` would fit.)
@@ -18298,7 +18364,7 @@ export class ModuleAnalysis extends Operations {
       const reaches = project && this.componentReachesRow(opening);
       return reaches ? { ...base, opaque: 'component' } : { ...base, inert: true };
     }
-    if (literal !== undefined) return { ...base, inert: !typedKey && (renderable() || this.domAttribute([props], name, 0)) };
+    if (literal !== undefined) return { ...base, inert: !typedKey && (renderable() || this.domAttribute(containers, name, 0)) };
     const type = this.withoutNullish(this.typeAt(node));
     // A function by name (`tickFormatter={format}`): what its parameters may hold.
     const signatures = this.facts.callSignaturesOf(type);
@@ -18322,11 +18388,11 @@ export class ModuleAnalysis extends Operations {
       const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
       if (members.every((member) => !!(member.flags & TypeFlags.StringLiteral))) literals = members.map((member) => (member as Sync.StringLiteralType).value);
     }
-    if (literals && !typedKey && (renderable() || this.domAttribute([props], name, 0))) return { ...base, inert: true };
+    if (literals && !typedKey && (renderable() || this.domAttribute(containers, name, 0))) return { ...base, inert: true };
     if (literals) return { ...base, literals };
     if (typedKey) return base;
     // Nothing of a field name it can carry, or what React renders, or the DOM's (`className={styles.table}`, `stroke={color}`).
-    const inert = !this.carriesString(type, 0) || renderable() || this.domAttribute([props], name, 0);
+    const inert = !this.carriesString(type, 0) || renderable() || this.domAttribute(containers, name, 0);
     return { ...base, inert };
   }
 

@@ -20,7 +20,7 @@ import { createAgain, isTemporaryKey } from '../../runtime/src/again.ts';
 const again = createAgain(() => undefined as never, { useState: (initial) => [initial(), undefined], useLayoutEffect: () => {} });
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
-import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, why, whyFile, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
+import { callsOnLine, Compiler, resolveConfig, screenFixtureOf, untypedReadsOnLine, why, whyFile, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
 import { ARGS, cells } from './matrix.ts';
 import { returnedCells } from './returned.ts';
 import { closeJsxParser, jsxToCalls } from './jsxCalls.ts';
@@ -2480,6 +2480,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryKeysUnseen_NarrowedQuery!, 'todos')).toEqual(['done', 'text']);
   });
 
+  it('says a string known only when the program runs at a member typed plain string beside the rows, naming where a label goes, and selects a union of field names', () => {
+    // Was: `headerName: t('title')` beside `field: 'text'`, `{ field: name }` and `{ label: t('done') }` in a call said
+    // nothing, and `{ field: key }` with key typed 'text' | 'done' selected neither (the element was said given rows whole).
+    const result = compile('libraryKeysLabels.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '9:100 TACTIQL1352 label-where-rendered', '12:100 TACTIQL1352 label-where-rendered',
+      '15:62 TACTIQL1352 plain-rows-that-name-the-fields', '18:77 TACTIQL1352 plain-rows-that-name-the-fields']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('If "headerName" holds a label, give it at "header" or "renderHeader" instead');
+    expect(failures(result.diagnostics)[2]!.message).not.toContain('holds a label');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const name of ['Translated', 'FromProp', 'Rendered', 'Written']) expect(rootFields(all[`libraryKeysLabels_${name}Query`]!, 'todos'), name).toEqual(['text']);
+    expect(rootFields(all.libraryKeysLabels_CallLabelQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(all.libraryKeysLabels_UnionQuery!, 'todos')).toEqual(['done', 'text']);
+  });
+
   it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
     // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
     // taken for the class, and the import is in sight. So was a class imported under another name.
@@ -3104,6 +3119,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compilerOf('pagesHooks.ts').check([file('pagesHooks.ts')]).diagnostics).toEqual([]);
   });
 
+  it("why on a read of another module's value typed any says nothing of this module's TACTIQL1160 at the same offset", () => {
+    const name = 'untypedForeign.ts';
+    // Line 1's own `any`, which schema data is handed to, at the offset of untypedForeignShared.ts's `sharedTodoText: any`.
+    expect(failures(compile(name).diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['1:30 TACTIQL1160']);
+    expect(untypedReadsOnLine(compilerOf(name), file(name), 1).map((read) => [read.text, read.code, read.at])).toEqual([['todo.text', 'TACTIQL1160', { line: 1, column: 30 }]]);
+    // Line 10 reads the other module's value: its declaration's positions are that file's, and no diagnostic here is about it.
+    expect(untypedReadsOnLine(compilerOf(name), file(name), 10)).toEqual([]);
+  });
+
   it('says where the compiler loses data it cannot trace, in the module that loses it', async () => {
     const diagnostics = compile('lossErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1001');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column}`)).toEqual(['11:10', '26:10']);
@@ -3644,7 +3668,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
-    expect(errors('keysBeside.tsx')).toEqual([]);
+    // NamedLater and PathLater (a key object's name known only when the program runs): was silent; said once each, by the
+    // rule for strings a package reads the rows by (see \`childColumns\`).
+    expect(errors('keysBeside.tsx')).toEqual(['18:49 TACTIQL1352', '22:49 TACTIQL1352']);
+    const said = compile('keysBeside.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.map((diagnostic) => diagnostic.recipe)).toEqual(['plain-rows-that-name-the-fields', 'plain-rows-that-name-the-fields']);
+    expect(said[1]!.message).toContain(`"['author', field]" is not known until the program runs`);
     const docs = documents('keysBeside.tsx');
     expect(docs.keysBeside_ColumnsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(flat(docs.keysBeside_WeightedQuery!)).toMatch(/author \{ __typename name \}[^}]*\btext\b/);
