@@ -14,7 +14,7 @@
  * returned a type the query can contain.
  */
 import { cacheExchange, fetchExchange, makeOperation, makeResult, type Client, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
-import { answerSince, answersNetwork, keepLedger, onItsWaySince, superseded, type LedgerOf } from './ledger.ts';
+import { answerSince, answersNetwork, keepLedger, onItsWaySince, optimisticForwarded, superseded, type LedgerOf } from './ledger.ts';
 import { inParts, type Payload } from './payloads.ts';
 import { filter, lazy, map, merge, onEnd, onPush, onStart, pipe, share, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
 import { noteRoutes } from './routes.ts';
@@ -516,6 +516,8 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
     }
     const own = tagOf(operation);
     if (own) state.forwarded.add(own);
+    // Graphcache wrote the mutation's optimistic values (its optimistic config) as it forwarded it.
+    if (operation.kind === 'mutation' && operation.context.optimistic === true) optimisticForwarded(client, operation);
     if (operation.kind !== 'query') return;
     state.sending.add(operation.key);
     state.sentSinceMutation.add(operation.key);
