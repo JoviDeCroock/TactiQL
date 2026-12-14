@@ -1,3 +1,24 @@
+/**
+ * A module's analysis: `ModuleAnalysis` follows what each component and function reads and
+ * writes the operations from it. Its class is the top of a chain; each file below holds one
+ * layer, extends the one above it, and declares what it calls further down the list as
+ * abstract members (kept true by each move out of this file):
+ *
+ * 1. `syntax-helpers.ts`, `SyntaxHelpers`: the syntax of the module alone (wrappers, calls,
+ *    function nodes, literal keys, names) and how a diagnostic is reported.
+ * 2. `checker-access.ts`, `CheckerAccess`: what the analysis asks the type checker, fetched in
+ *    batches and kept, and the reads that only need those answers.
+ * 3. `ambient-values.ts`, `AmbientValues`: what every operation can compute for itself (a
+ *    module-level `const` or signal, a context's value, an import).
+ * 4. This file, `ModuleAnalysis`: everything else.
+ *
+ * Modules moved out of this file without a class: `module-names.ts` (the names a module's
+ * operations and fragments start with), `node-keys.ts` (identities of nodes across the
+ * program), `analysis-types.ts` (the analysis's own types), `analysis-results.ts` (what it
+ * hands the compiler, the linker and `tactiql why`), `analyze-tables.ts` (constant tables),
+ * `analyze-functions.ts` (pure helpers), `analyze-messages.ts` (what its diagnostics say),
+ * `builtins.ts` (the language's built-ins as the analysis knows them).
+ */
 import { basename, dirname, relative } from 'node:path';
 import {
   getNamedType,
