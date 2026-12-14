@@ -16,7 +16,7 @@ follows the data back to `startQuery()` and builds the GraphQL document for you.
 | [Reading data](queries.md) | The rules the compiler follows, query arguments, patterns, fragment arguments, query options, refetching, errors |
 | [Mutations, subscriptions and the cache](mutations.md) | `startMutation`, `useAction`, optimistic updates, `patch`/`insert`/`remove`, Graphcache, client state |
 | [Lists and pagination](pagination.md) | Feeds with `startPages()`, lists that belong to an object |
-| [Definitions, preloading and signals](definitions.md) | Queries outside components, `connect`, reading an object by its key, `api.live` |
+| [Definitions, preloading and signals](definitions.md) | Queries outside components, `connect`, reading an object by its key, operation directives, `api.live` |
 | [Parts that come later](later.md) | `<Later>` (`@defer`), a part of a page with its own query |
 | [Server rendering](server.md) | React server components, `<Hydrate>`, server actions, signed-in apps |
 | [Testing and debugging](testing.md) | The fixture client, `requestLog`, components given data, why a query fetched |

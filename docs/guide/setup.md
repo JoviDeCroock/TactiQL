@@ -164,6 +164,7 @@ type-check under 5.x. `backend` in the config picks one.
 | `snapshot` | kept when `tactiql.operations.graphql` is there | The operations snapshot ([What a change costs](costs.md#what-a-change-costs)): `true`, or a path, keeps it (`tactiql check` fails when it is missing or stale); `false`: none |
 | `later` | from the schema | `'defer'`: the server answers `@defer` although its SDL leaves the directive out, so [`<Later>`](later.md#a-slow-part-of-a-page) can ask for a part (the directive counts as declared) |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](mutations.md#the-cache)) |
+| `operationDirectives` | `{}` | Directives of the schema sent on every operation, with the arguments to send: `{ inContext: ['country', 'language'] }`. `connect` takes their values as `directives`, and a call its own ([Operation directives](definitions.md#operation-directives)) |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
 pointed at it with `--config path/to/tactiql.config.ts`.
