@@ -97,12 +97,14 @@ import {
 } from './builtins.ts';
 import { refetchProblem, type SchemaModel } from './schema.ts';
 import { graphqlName, moduleNameOf } from './module-names.ts';
+import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, whyRecipe, laterRefusal } from './analyze-messages.ts';
 import type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
   Lost, LiveQuery, DataContext, OpaqueRun, GuardContext, KeyedQuery, LaterSite, FixtureSite,
   ArgumentSite, ReadProvenance, StructuralSelection, LineCall,
 } from './analysis-results.ts';
 
+export { laterRefusal } from './analyze-messages.ts';
 export { moduleNameOf, moduleNamesFor, moduleParts } from './module-names.ts';
 export type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
@@ -571,18 +573,6 @@ export const MAX_CALLBACK_HOPS = 8;
  * after the code around the call has run, or never call it: handing them one changes
  * nothing while a component renders (see `ModuleAnalysis.handsHidden`).
  */
-/**
- * TACTIQL1346's text: a part of a mutation's or a subscription's result. Its result comes whole, so
- * `<Later>` would wait for all of it: there is nothing to show earlier.
- */
-export function laterRefusal(operation: 'mutation' | 'subscription', name: string, by?: string): string {
-  const whole = operation === 'mutation'
-    ? "a mutation's result is awaited whole (await mutation.addTodo(...) resolves once, with all of it)"
-    : 'each event of a subscription comes whole';
-  return `<${LATER}> cannot defer <${name}> in a ${operation}'s result${by ? ` (${by} renders it there)` : ''}: ${whole}, so nothing could show a part of it earlier. ` +
-    `Render <${name}> outside <${LATER}> (it comes with the result), or start a query for its slow part where it is shown (startQuery(todo) in it).`;
-}
-
 const LATER_BUILTINS = new Set([
   'setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask', 'requestAnimationFrame', 'requestIdleCallback', 'addEventListener',
   'removeEventListener', 'then', 'catch', 'finally', 'defineProperty', 'defineProperties', 'bind', 'MutationObserver',
@@ -1013,29 +1003,6 @@ function outermost(edits: readonly Edit[]): Edit[] {
   return edits.filter((edit) => !edits.some((outer) => inside(edit, outer)));
 }
 
-/** Why data is lost at an expression (see `Lost`), for TACTIQL1001. */
-const LOSS_CAUSES: Record<Lost['cause'], (lost: Lost) => string> = {
-  library: (lost) => `"${lost.callee}" is code the compiler does not see into, so it cannot tell what it returns`,
-  array: (lost) => `".${lost.callee}()" is not an array method the compiler follows`,
-  function: (lost) => `"${lost.callee}" returns data the compiler cannot trace back to what it is given or to its own query`,
-  cast: () => 'a cast hides where the value comes from',
-  key: () => 'the key does not name the property the compiler should follow',
-  value: () => 'its value does not come from a query or a parameter the compiler can follow',
-};
-
-/** What to do about it. */
-const LOSS_HELP: Record<Lost['cause'], (lost: Lost) => string> = {
-  library: (lost) =>
-    `Read the fields where the data is still traced and hand "${lost.callee}" those values (or a plain object of them), ` +
-    'or transform the list with array methods the compiler follows: map, filter, flat, flatMap, slice, at, find, concat, a spread.',
-  array: () => 'Use one the compiler follows (map, filter, flat, flatMap, slice, at, find, concat, reduce, a spread), or copy first: [...list].sort(...).',
-  function: (lost) =>
-    `Fix the error inside "${lost.callee}" (\`tactiql check\` lists it), or have it return the data it is given or reads from its own query unchanged.`,
-  cast: () => 'Remove the cast and type the value with the generated types (Todo, Query[\'todos\']).',
-  key: () => 'Read the property by name, or type the key as the names it can be.',
-  value: () => 'Pass the data in as a parameter, or read it from startQuery() where it is used.',
-};
-
 /**
  * What schema data is kept in across renders (see `groupKept`): a state hook's value
  * (`useState`, with its setter when it has one) or a store (`useStore = create(...)`); or
@@ -1057,31 +1024,6 @@ interface KeptHolder {
   /** State that pages are appended to, one after another (see `accumulates`). */
   pages?: boolean;
 }
-
-/** The codes a state or a store's handoff, reads and actions are reported with (see `groupKept`). */
-const KEPT_CODES = new Set<string>([codes.untraceable, codes.slotNotTraceable, codes.structuralArguments, codes.callbackData, codes.callbackUnbound]);
-
-/** The recipe for each, under TACTIQL1001. */
-const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'TACTIQL1001'>> = {
-  library: 'use-followed-code',
-  array: 'use-followed-code',
-  function: 'return-what-it-is-given',
-  cast: 'drop-the-cast',
-  key: 'read-by-name',
-  value: 'pass-as-parameter',
-};
-
-/** The recipe for a reason TACTIQL1001 gives (see `Value.why`): the phrases are this module's own. */
-const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
-  [/keeps its value across renders/, 'keep-the-id'],
-  [/passes through unknown|a cast hides/, 'drop-the-cast'],
-  [/is filled |Fill it |is handed on at line/, 'fill-where-read'],
-  [/is a field of a class instance|is declared (at module level|in )/, 'local-list'],
-  [/cannot tell what it returns of what it is given/, 'use-followed-code'],
-  [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
-  [/the key does not name/, 'read-by-name'],
-  [/is a parameter of a function put in "/, 'write-in-the-list'],
-];
 
 /**
  * Whether code may throw (see `bodyMayThrow`): `low` is the index of the walk still going on it took not to
@@ -1115,9 +1057,6 @@ const WHOLE_READERS = new Set([
   'Object.getOwnPropertyDescriptors', 'Object.assign',
 ]);
 const QUIET_ITERABLES = new Set(['Set', 'ReadonlySet', 'Map', 'ReadonlyMap', 'SetIterator', 'MapIterator', 'ArrayIterator', 'StringIterator', 'NodeList', 'NodeListOf', 'HTMLCollection', 'HTMLCollectionOf', 'URLSearchParams', 'Headers', 'FormData', 'DOMTokenList', 'FileList']);
-
-const whyRecipe = (why: string | undefined): RecipeId<'TACTIQL1001'> =>
-  WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
 
 /** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
 type Narrowing = 'none' | 'calls' | 'any';
