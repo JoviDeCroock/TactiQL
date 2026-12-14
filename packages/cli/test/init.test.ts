@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { singular } from '../src/init.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'tactiql.js');
@@ -143,6 +144,42 @@ describe('tactiql init in an app that uses urql', () => {
     writeFileSync(join(dir, 'src/BookView.tsx'), json.component.code);
     expect(spawnSync(process.execPath, [bin, 'check'], { cwd: dir, encoding: 'utf8' }).status).toBe(0);
   });
+
+  it('prefers a field the user renders without inventing a value: an object with no required argument, then one with plain props, then any', () => {
+    const book = 'type Book { id: ID! title: String! }\n';
+    const named = (query: string) => {
+      const code = init(urqlApp(`first-${query.length}`, { 'schema.graphql': `type Query { ${query} }\n${book}` }), '--json').json.component.code as string;
+      return code.match(/export function (\w+)\((.*)\) \{/)!.slice(1).join(' ');
+    };
+    expect(named('version: String! book(id: ID!): Book books: [Book!]!')).toBe('Books ');
+    expect(named('version: String! book(id: ID!): Book')).toBe('BookView { id }: { id: string }');
+    // An argument with a default is not a prop: `lang` is left to the schema.
+    expect(named('book(id: ID!, lang: String! = "en"): Book')).toBe('BookView { id }: { id: string }');
+    expect(named('count(min: Int!): Int! version: String')).toBe('Count { min }: { min: number }');
+  });
+
+  it("skips the server's own fields and scalars (federation's) and a field whose required argument is no plain prop", () => {
+    const schema =
+      'scalar _Any\nscalar DateTime\nunion _Entity = Book\ntype _Service { sdl: String }\ninput BookFilter { title: String }\n' +
+      'type Query {\n  _entities(representations: [_Any!]!): [_Entity]!\n  _service: _Service!\n  search(filter: BookFilter!): [Book!]!\n  entities: [Entity!]!\n}\n' +
+      'type Entity { id: ID! name: String! }\ntype Book { id: ID! title: String! published: DateTime }\n';
+    const dir = urqlApp('federation', { 'schema.graphql': schema });
+    const { stdout } = init(dir, '--dry-run');
+    expect(stdout).toContain('Custom scalars typed unknown: DateTime. Give them TypeScript types');
+    expect(stdout).not.toContain('_Any');
+    const json = init(dir, '--json').json;
+    expect(json.component.code).toBe(
+      "import { startQuery } from './graphql';\n\nexport function Entities() {\n  const query = startQuery();\n  const entities = query.entities;\n" +
+        '  return (\n    <ul>\n      {entities.map((entity) => (\n        <li key={entity.id}>{entity.name}</li>\n      ))}\n    </ul>\n  );\n}\n',
+    );
+    writeFileSync(join(dir, 'src/Entities.tsx'), json.component.code);
+    expect(spawnSync(process.execPath, [bin, 'check'], { cwd: dir, encoding: 'utf8' }).status).toBe(0);
+  });
+
+  it.each([['books', 'book'], ['entities', 'entity'], ['addresses', 'address'], ['boxes', 'box'], ['matches', 'match'], ['days', 'day'], ['class', 'item'], ['data', 'item']])(
+    'the item of a list named %s is %s',
+    (name, item) => expect(singular(name)).toBe(item),
+  );
 
   it('a Next.js app: the next steps show one api per request naming the visitor\'s session', () => {
     const dir = urqlApp('next-app');

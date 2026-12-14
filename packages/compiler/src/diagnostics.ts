@@ -51,6 +51,11 @@ export interface Diagnostic {
    * the place that reports a code with several causes names the one that fixes it.
    */
   recipe?: string | undefined;
+  /**
+   * The recipe's before and after written for this site (and a line after them): the help shows
+   * them in place of the registry's, and `--json` gives them as the recipe's, so both show one example.
+   */
+  example?: { before: string; after: string; note?: string | undefined } | undefined;
   related?: RelatedLocation[] | undefined;
   /** Only where the fix is unambiguous. */
   fix?: Fix | undefined;
@@ -4446,7 +4451,7 @@ export type Extra<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related'
   (C extends Code ? (Single<C> extends true ? { recipe?: RecipeId<C> } : { recipe: RecipeId<C> }) : { recipe?: undefined });
 
 /** `[extra?]` for a code with one recipe (or none, for a position), `[extra]` for one with several. */
-export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related' | 'help'>> = C extends Code
+export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related' | 'help' | 'example'>> = C extends Code
   ? Single<C> extends true ? [extra?: Extra<C, Base>] : [extra: Extra<C, Base>]
   : [extra?: Extra<C, Base>];
 
@@ -4496,7 +4501,9 @@ export function enrich(diagnostic: Diagnostic): Diagnostic {
   const recipe = recipeOf(diagnostic);
   if (diagnostic.recipe !== undefined && !recipe) throw new Error(`tactiql: ${diagnostic.code} has no recipe "${diagnostic.recipe}"`);
   if (recipe) diagnostic.recipe = recipe.id;
-  diagnostic.help ??= recipe ? formatRecipe(recipe) : formatRecipes(info);
+  const example = recipe && diagnostic.example;
+  diagnostic.help ??= example ? `${formatRecipe({ ...recipe, before: example.before, after: example.after })}${example.note ? `\n${example.note}` : ''}`
+    : recipe ? formatRecipe(recipe) : formatRecipes(info);
   return diagnostic;
 }
 

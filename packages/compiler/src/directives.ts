@@ -1,6 +1,7 @@
-import { DirectiveLocation, isNonNullType, type GraphQLDirective } from 'graphql';
+import { DirectiveLocation, type GraphQLDirective } from 'graphql';
 import type { OperationType } from './ir.ts';
 import type { SchemaModel } from './schema.ts';
+import { isRequiredInput } from './schema-defaults.ts';
 
 /**
  * A directive of the schema the config's `operationDirectives` writes on every operation of the
@@ -60,7 +61,7 @@ export function operationDirectivesOf(schema: SchemaModel, configured: Readonly<
           `Its arguments: ${directive.args.map((arg) => `${arg.name}: ${String(arg.type)}`).join(', ') || 'none'}.`);
       }
     }
-    const missing = directive.args.filter((arg) => isNonNullType(arg.type) && arg.defaultValue === undefined && !names.includes(arg.name));
+    const missing = directive.args.filter((arg) => isRequiredInput(arg) && !names.includes(arg.name));
     if (missing.length) {
       throw new Error(`tactiql: @${name} requires ${missing.map((arg) => `${arg.name} (${String(arg.type)})`).join(', ')}, which the config's ` +
         `operationDirectives.${name} does not name: an operation without ${missing.length === 1 ? 'it' : 'them'} is invalid. Name ${missing.length === 1 ? 'it' : 'them'}: ` +

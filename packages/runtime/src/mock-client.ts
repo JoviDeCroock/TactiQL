@@ -343,7 +343,7 @@ class Executor {
     const name = nodes[0]!.name!.value;
     if (name === '__typename') return typename;
     const type = this.table.types[typename]?.[name];
-    if (type === undefined) throw this.fail(`tactiql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (tactiql codegen).`);
+    if (type === undefined) throw this.fail(`tactiql: ${run.name} selects ${typename}.${name}, which the schema does not have: regenerate graphql.testing.ts (npx --no -- tactiql codegen).`);
     const at = names.join('.');
     if (!(name in source)) {
       // Where, by field names and list positions: `thread.related[0].author`.
@@ -351,7 +351,7 @@ class Executor {
       throw this.fail(
         `tactiql: the fixture for ${run.name} has no \`${where}\` (${typename}.${name}), which the operation selects. ` +
           `Add ${name} to the ${typename} at ${shownPath(path.slice(0, -1), names.slice(0, -1)) || 'the root'}, or run ` +
-          '`tactiql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.',
+          '`npx --no -- tactiql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.',
       );
     }
     const args = this.argumentsOf(run, typename, nodes[0]!);

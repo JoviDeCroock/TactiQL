@@ -1408,6 +1408,32 @@ export function callsOnLine(compiler: Compiler, file: string, line: number): Why
   });
 }
 
+/** A read on a line the compiler does not follow, and the diagnostic that says why (`untypedReadsIn`), at 1-based positions. */
+export interface WhyUntyped {
+  line: number;
+  column: number;
+  text: string;
+  /** What it reads from, declared with that type. */
+  name: string;
+  code: string;
+  at: { line: number; column: number };
+}
+
+/** The reads on a 1-based line through a value typed any (see `ModuleAnalysis.untypedReadsIn`), with the diagnostic on its type. */
+export function untypedReadsOnLine(compiler: Compiler, file: string, line: number): WhyUntyped[] {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return [];
+  const text = analysis.sourceText;
+  let start = 0;
+  for (let current = 1; current < line && start !== -1; current++) start = text.indexOf('\n', start) + 1 || -1;
+  if (start === -1) return [];
+  const end = text.indexOf('\n', start) === -1 ? text.length : text.indexOf('\n', start);
+  return analysis.untypedReadsIn(start, end).map((read) => {
+    const at = analysis.diagnostic('error', '', read.at, read.at, '');
+    return { line: at.line, column: at.column, text: read.text, name: read.name, code: read.diagnostic.code, at: { line: read.diagnostic.line, column: read.diagnostic.column } };
+  });
+}
+
 /** `why` for every read of a module, schema data or structural, in source order; each one's line and column point at its name. */
 export function whyFile(compiler: Compiler, file: string, options: WhyOptions = {}): WhyResult[] | undefined {
   const analysis = compiler.analyze(file);

@@ -183,6 +183,21 @@ describe('a root field anchors an object only by its key fields', () => {
   });
 });
 
+describe('the lines after a mutation', () => {
+  it('say once what a link to any member of an interface or union the result may name does', () => {
+    const named = (type: string, rule: string) => ({ rule, type, when: `when the result names ${/^[AEIO]/.test(type) ? 'an' : 'a'} ${type}` });
+    const rows = [{
+      query: 'IssueListQuery',
+      outcome: 'asked' as const,
+      why: [named('Bot', 'link to Bot from Issue'), named('Issue', 'list of Issue'), named('Organization', 'link to Organization from Issue'), named('User', 'link to User from Issue')],
+    }];
+    expect(afterMutationLines('addComment', rows, 0)).toEqual([
+      "# after addComment, with urql's document cache (mounted queries):",
+      '#   IssueListQuery: asked again when the result names a Bot, an Organization or a User: link to it from Issue; when the result names an Issue: list of Issue',
+    ]);
+  });
+});
+
 describe('a list of objects says where it is when it is a field without arguments of a keyed object', () => {
   const schema = SchemaModel.fromSDL(`
     type Query { ticket(id: ID!): Ticket, tickets: [Ticket!]!, viewer: Member! }
