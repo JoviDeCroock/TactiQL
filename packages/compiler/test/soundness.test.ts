@@ -2478,6 +2478,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryKeysUnseen_NarrowedQuery!, 'todos')).toEqual(['done', 'text']);
   });
 
+  it('says a string known only when the program runs at a member typed plain string beside the rows, naming where a label goes, and selects a union of field names', () => {
+    // Was: `headerName: t('title')` beside `field: 'text'`, `{ field: name }` and `{ label: t('done') }` in a call said
+    // nothing, and `{ field: key }` with key typed 'text' | 'done' selected neither (the element was said given rows whole).
+    const result = compile('libraryKeysLabels.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '9:100 TACTIQL1352 label-where-rendered', '12:100 TACTIQL1352 label-where-rendered',
+      '15:62 TACTIQL1352 plain-rows-that-name-the-fields', '18:77 TACTIQL1352 plain-rows-that-name-the-fields']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('If "headerName" holds a label, give it at "header" or "renderHeader" instead');
+    expect(failures(result.diagnostics)[2]!.message).not.toContain('holds a label');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const name of ['Translated', 'FromProp', 'Rendered', 'Written']) expect(rootFields(all[`libraryKeysLabels_${name}Query`]!, 'todos'), name).toEqual(['text']);
+    expect(rootFields(all.libraryKeysLabels_CallLabelQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(all.libraryKeysLabels_UnionQuery!, 'todos')).toEqual(['done', 'text']);
+  });
+
   it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
     // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
     // taken for the class, and the import is in sight. So was a class imported under another name.

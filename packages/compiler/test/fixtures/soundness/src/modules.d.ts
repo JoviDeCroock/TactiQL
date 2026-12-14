@@ -389,6 +389,20 @@ declare module 'keyed-search' {
   export function pickBy<T>(rows: readonly T[], options: PickOptions<T>): T[];
   export function pickAll<T>(rows: readonly T[], options: { fields: string[] }): T[];
 }
+// A package's columns that name a field by a plain string beside labels: one typed plain `string` (`headerName`), one that
+// also takes what React renders (`header`), and one rendered by a function (`renderHeader`); and a call's options alike.
+declare module 'label-grid' {
+  export interface LabelColumn<T> {
+    field: string;
+    headerName?: string;
+    header?: JSX.Element | string | null;
+    renderHeader?: () => JSX.Element | string;
+    renderCell?: (row: T) => unknown;
+    width?: number;
+  }
+  export function LabelGrid<T>(props: { rows: readonly T[]; columns: readonly LabelColumn<T>[] }): JSX.Element;
+  export function sortRows<T>(rows: readonly T[], options: { field: string; label?: string; by?: (row: T) => unknown }): T[];
+}
 declare module 'box-package' {
   export interface Boxed<T> {
     add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
