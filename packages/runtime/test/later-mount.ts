@@ -117,25 +117,27 @@ export interface Sent {
 
 /** The server: its data, every request it received (subscriptions too), and a way to send a subscription's event. */
 export function createServer() {
-  const users = new Map([['u1', { id: 'u1', name: 'Ada', todoCount: 2 }], ['u2', { id: 'u2', name: 'Grace', todoCount: 1 }]]);
+  const users = new Map([['u1', 'Ada'], ['u2', 'Grace']]);
   const todos = [
     { id: 't1', text: 'one', done: false, author: 'u1', comments: ['first'] },
     { id: 't2', text: 'two', done: false, author: 'u2', comments: [] as string[] },
     { id: 't3', text: 'three', done: false, author: 'u1', comments: [] as string[] },
   ];
   let added = 0;
+  /** A user, whose todoCount is how many of their todos are open: a toggle changes it, and its result does not carry it. */
+  const user = (id: string) => (users.has(id) ? { id, name: users.get(id), todoCount: todos.filter((each) => each.author === id && !each.done).length } : undefined);
   const todo = (id: string) => {
     const found = todos.find((each) => each.id === id);
     return found && {
       ...found,
-      author: users.get(found.author),
+      author: user(found.author),
       comments: found.comments.map((body, index) => ({ id: `${id}c${index}`, body })),
     };
   };
   const rootValue = {
     todo: ({ id }: { id: string }) => todo(id) ?? null,
     todos: () => todos.map((each) => todo(each.id)),
-    viewer: () => users.get('u1'),
+    viewer: () => user('u1'),
     feed: ({ first, after }: { first: number; after?: string | null }) => {
       const start = after ? todos.findIndex((each) => each.id === after) + 1 : 0;
       const slice = todos.slice(start, start + first);
@@ -153,9 +155,8 @@ export function createServer() {
     setAuthor: ({ id, name }: { id: string; name: string }) => {
       const found = todos.find((each) => each.id === id);
       if (!found) return null;
-      const user = { id: `u-${name}`, name, todoCount: 1 };
-      users.set(user.id, user);
-      found.author = user.id;
+      users.set(`u-${name}`, name);
+      found.author = `u-${name}`;
       return todo(id);
     },
     addTodo: ({ text }: { text: string }) => {

@@ -204,8 +204,8 @@ ROWS.push(
     away: () => [],
     act: async ({ handles }) => void (await handles.toggleUsers('t1')),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('viewer: Ada 2;', 'toggleUsers_toggleMutation t1', 'ViewerQuery') },
-      Graphcache: { later: 'as mounted', mounted: seen('viewer: Ada 2;', 'toggleUsers_toggleMutation t1', 'ViewerQuery') },
+      'document cache': { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'toggleUsers_toggleMutation t1', 'ViewerQuery') },
+      Graphcache: { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'toggleUsers_toggleMutation t1', 'ViewerQuery') },
     },
   },
   {
@@ -221,15 +221,16 @@ ROWS.push(
     },
   },
   {
-    name: 'A5 the viewer, toggle(t1) with a patch of todoCount, a field the result lacks',
+    name: 'A5 the viewer, toggle(t1) with a patch of todoCount (one open todo less), a field the result lacks',
     kind: 'asked',
     caches: both,
     screen: (app) => [[app.Viewer]],
     away: () => [],
-    act: async ({ handles }) => void (await handles.togglePatched('t1', 3)),
+    act: async ({ handles }) => void (await handles.togglePatched('t1', 1)),
     today: {
-      'document cache': { later: 'as mounted', mounted: seen('viewer: Ada 2;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
-      Graphcache: { later: seen('viewer: Ada 2;', 'togglePatched_toggleMutation t1'), mounted: seen('viewer: Ada 2;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
+      'document cache': { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
+      // The later mount shows the count from before the toggle, which neither the patch nor the server says.
+      Graphcache: { later: seen('viewer: Ada 2;', 'togglePatched_toggleMutation t1'), mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
     },
   },
   {
