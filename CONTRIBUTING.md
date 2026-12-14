@@ -13,7 +13,7 @@ Coding agents: [AGENTS.md](AGENTS.md) has the rules for working in this reposito
 | Command | Runs |
 | --- | --- |
 | `pnpm test` | the type check, then every test: before a merge |
-| `pnpm test:changed [base]` | the tests a change since `base` (default `origin/main`) can break, after a build: the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide or doc by path (also through a helper, or by a name they build the path from), and the CLI and config contract tests every time. `--list` prints what it would run, and why; `--audit`, the files a change to which runs no test |
+| `pnpm test:changed [base]` | the tests a change since `base` (default `origin/main`) can break, after a build: the test files changed, the tests importing a changed module, the tests reading a changed fixture, example, README, guide or doc by path (also through a helper, or by a name they build the path from), the tests reading a changed source module as text (they join their package's `src` directory and name it), and the CLI and config contract tests every time. `--list` prints what it would run, and why; `--audit`, the files a change to which runs no test; `--changed=a,b` takes those files as the change in place of git's |
 | `pnpm test:compiler` | the compiler's tests (no build needed: they import its sources) |
 | `pnpm test:runtime` | build the runtime, then run its tests |
 | `pnpm test:cli` | a build, then the CLI's tests |
