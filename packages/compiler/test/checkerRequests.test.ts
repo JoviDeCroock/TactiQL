@@ -10,7 +10,7 @@ import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 describe.each<BackendName>(['typescript', 'tsrs'])('checker requests on %s', (backend) => {
-  async function check(source: string) {
+  async function check(source: string, page = 'Page.ts', more: Record<string, string> = {}) {
     const root = mkdtempSync(join(tmpdir(), 'tactiql-requests-'));
     let compiler: Compiler | undefined;
     try {
@@ -19,7 +19,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('checker requests on %s', (ba
       for (const name of ['schema.graphql', 'tsconfig.json']) {
         copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
       }
-      writeFileSync(join(root, 'src', 'Page.ts'), source);
+      writeFileSync(join(root, 'src', page), source);
+      for (const [name, text] of Object.entries(more)) writeFileSync(join(root, 'src', name), text);
       compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
       const counts = countRequests(compiler);
       const result = compiler.check();
@@ -117,6 +118,47 @@ export function page() {
     expect(result.operations).toHaveLength(1);
     expect(result.operations[0]!.document).toMatch(/\btext\b/);
     expect(requests('getTypeAtLocation', 'getTypeAtLocations')).toBeLessThan(16);
+  }, compileLimit(1));
+
+  // Recharts' tooltip, in brief: styles typed by a CSS type of many members come before `content` (an element, whose
+  // props are unknown) and the `payload` whose items hold the row (`payload?: any`).
+  const css = Array.from({ length: 40 }, (_, i) => `prop${i}?: 'a${i}' | 'b${i}' | { length: number; unit: 'px' | 'em' };`);
+  const recharts = `declare namespace JSX { interface Element { type: unknown; props: unknown } interface IntrinsicElements { [name: string]: unknown } }
+declare module 'recharts' {
+  export interface CSSProperties { ${css.join(' ')} }
+  export interface Payload<V, N> { value?: V; name?: N; color?: string; payload?: any }
+  export interface TooltipProps<V, N> {
+    contentStyle?: CSSProperties; itemStyle?: CSSProperties; labelStyle?: CSSProperties; wrapperStyle?: CSSProperties;
+    active?: boolean; content?: JSX.Element | ((props: TooltipProps<V, N>) => unknown); payload?: readonly Payload<V, N>[]; label?: any;
+  }
+  export const BarChart: <T = any>(props: { data?: readonly T[]; children?: unknown }) => JSX.Element;
+  export const Bar: <T = any>(props: { dataKey?: keyof T | ((row: T) => unknown) }) => JSX.Element;
+  export const Tooltip: <V, N>(props: TooltipProps<V, N>) => JSX.Element;
+}
+`;
+  const chart = (tooltip: string) => `import { Bar, BarChart, Tooltip, type TooltipProps } from 'recharts';
+import { startQuery } from './graphql';
+${tooltip}
+export function Page() {
+  return <BarChart data={startQuery().todos({ limit: 5 })}><Tooltip content={<Shown />} /><Bar dataKey="text" /></BarChart>;
+}`;
+
+  it('looks for a row a component of the project handed to a chart may be given only in the props it names', async () => {
+    // Was 487 type requests: every prop of the tooltip's type walked depth first, its styles' CSS members included, before `content`.
+    const named = await check(chart(`function Shown({ active, payload }: TooltipProps<number, string>) {
+  return active && payload ? <p>{String(payload[0]?.value)}</p> : null;
+}`), 'Page.tsx', { 'recharts.d.ts': recharts });
+    // The row reaches it through `payload`: the chart's TACTIQL1352 stands, naming it.
+    expect(named.result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1352']);
+    expect(named.result.diagnostics[0]!.message).toContain('<Tooltip content={<Shown />}> is a component of this project the library may hand rows to');
+    expect(named.requests('getTypeOfSymbol')).toBeLessThan(10);
+    // Naming only props that hold no row, it reads none: the chart's key is selected.
+    const inert = await check(chart(`function Shown({ active }: TooltipProps<number, string>) {
+  return active ? <p>shown</p> : null;
+}`), 'Page.tsx', { 'recharts.d.ts': recharts });
+    expect(inert.result.diagnostics).toEqual([]);
+    expect(inert.result.operations[0]!.document).toMatch(/\btext\b/);
+    expect(inert.requests('getTypeOfSymbol')).toBeLessThan(10);
   }, compileLimit(1));
 });
 

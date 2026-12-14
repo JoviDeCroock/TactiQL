@@ -158,6 +158,17 @@ declare module 'recharts' {
   export interface PieProps<DataPointType = any, DataValueType = any> extends DataProvider<DataPointType>, DataConsumer<DataPointType, DataValueType> {
     nameKey?: DataKey<DataPointType, DataValueType>;
   }
+  // The tooltip, as recharts types it in brief: `payload`'s items hold the row (`payload?: any`), `content` takes an
+  // element or a function (childColumnsTooltip.tsx).
+  export interface Payload<TValue, TName> { value?: TValue; name?: TName; color?: string; payload?: any }
+  export interface TooltipProps<TValue, TName> {
+    active?: boolean;
+    label?: any;
+    payload?: ReadonlyArray<Payload<TValue, TName>>;
+    content?: JSX.Element | ((props: TooltipProps<TValue, TName>) => unknown);
+    contentStyle?: { color?: string; padding?: number };
+  }
+  export const Tooltip: <TValue = any, TName = any>(props: TooltipProps<TValue, TName>) => JSX.Element;
   export const Pie: {
     <DataPointType = any, DataValueType = any>(outsideProps: PieProps<DataPointType, DataValueType>): JSX.Element;
     (outsideProps: PieProps<any, any>): JSX.Element;
@@ -362,13 +373,35 @@ declare module 'keyed-search' {
     add(doc: T): void;
     setCollection(docs: ReadonlyArray<T>): void;
   }
-  export interface IndexOptions<T> { fields: string[]; storeFields?: string[]; extractField?: (document: T, fieldName: string) => unknown }
+  export interface IndexOptions<T> { fields: string[]; storeFields?: readonly string[]; stopWords?: string[]; extractField?: (document: T, fieldName: string) => unknown }
   export class FieldIndex<T = any> {
     constructor(options: IndexOptions<T>);
     add(document: T): void;
     addAll(documents: readonly T[]): void;
     search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
   }
+  export class ListIndex<T> {
+    constructor(documents: readonly T[], options: IndexOptions<T>);
+    search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
+  }
+  // A field named by a plain string in options typed by the rows' type parameter (MUI's `field: string`), in a call.
+  export interface PickOptions<T> { field: string; descending?: boolean }
+  export function pickBy<T>(rows: readonly T[], options: PickOptions<T>): T[];
+  export function pickAll<T>(rows: readonly T[], options: { fields: string[] }): T[];
+}
+// A package's columns that name a field by a plain string beside labels: one typed plain `string` (`headerName`), one that
+// also takes what React renders (`header`), and one rendered by a function (`renderHeader`); and a call's options alike.
+declare module 'label-grid' {
+  export interface LabelColumn<T> {
+    field: string;
+    headerName?: string;
+    header?: JSX.Element | string | null;
+    renderHeader?: () => JSX.Element | string;
+    renderCell?: (row: T) => unknown;
+    width?: number;
+  }
+  export function LabelGrid<T>(props: { rows: readonly T[]; columns: readonly LabelColumn<T>[] }): JSX.Element;
+  export function sortRows<T>(rows: readonly T[], options: { field: string; label?: string; by?: (row: T) => unknown }): T[];
 }
 declare module 'box-package' {
   export interface Boxed<T> {
