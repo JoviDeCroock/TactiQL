@@ -163,10 +163,13 @@ const queriesIn = (sent: { operation: string; variables: Record<string, unknown>
   sent.filter((each) => each.operation.endsWith('Query')).map((each) => `${each.variables.id === undefined ? 'shop' : String(each.variables.id)} ${each.country}`);
 type Cache = 'document' | 'graphcache';
 
+/** An exchange of the app that is no cache: it passes on what it takes in. */
+const passing: Exchange = ({ forward }) => (operations$) => forward(operations$);
+
 /** An api in Canada's values over the cache, with subscriptions when `streams` are given. */
-function apiOf(framework: Framework, cache: Cache, fetch: typeof globalThis.fetch, streams?: ReturnType<typeof subscriptions>): Api {
+function apiOf(framework: Framework, cache: Cache | 'none', fetch: typeof globalThis.fetch, streams?: ReturnType<typeof subscriptions>): Api {
   const exchanges: Exchange[] = [
-    cache === 'graphcache' ? graphcache() : cacheExchange,
+    cache === 'graphcache' ? graphcache() : cache === 'document' ? cacheExchange : passing,
     ...(streams ? [subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never })] : []),
     fetchExchange,
   ];
@@ -404,6 +407,35 @@ describe.each([
       said.mockRestore();
       held.release();
       heldLoad.release();
+      view.unmount();
+    }
+  }, compileLimit(1));
+});
+
+describe.each(['react', 'preact'] as const)('%s, a client without a cache, with an exchange of the app', (framework) => {
+  it('its first reader in other values (the US) sends its first request twice; every reader after it, once', async () => {
+    const { fetch, sent } = server();
+    const api = apiOf(framework, 'none', fetch);
+    const { prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      // Mounted before anything was sent: whether the client has a cache is not known yet, and a read
+      // in other values waits until it is. The call site subscribes as under a cache, and without one
+      // React's hook, subscribing once the first request ended, sends it again (Preact's subscribes
+      // while it is on its way): the cost of not taking the client for one without a cache when it has
+      // one (Graphcache) and its first reader is in other values.
+      view.show(prices.PriceInUS);
+      await view.until(([us]) => expect(us).toBe('Kettle US 10'));
+      await settled(sent);
+      expect(queriesIn(sent)).toEqual(framework === 'react' ? ['p1 US', 'p1 US'] : ['p1 US']);
+      sent.length = 0;
+      // Known by then (the subscribed request's own result does not count as a cache's): each reader
+      // after it holds its own result, one request each.
+      view.show(prices.PriceInUS, prices.Price, prices.MissingInUS);
+      await view.until((parts) => expect(parts.slice(0, 3)).toEqual(['Kettle US 10', 'Kettle CA 10', 'none']));
+      await settled(sent);
+      expect(queriesIn(sent).sort()).toEqual(['p1 CA', 'p9 US']);
+    } finally {
       view.unmount();
     }
   }, compileLimit(1));
