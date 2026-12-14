@@ -2424,6 +2424,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       ['35 TACTIQL1007', '36 TACTIQL1001', '68 TACTIQL1001', '72 TACTIQL1007', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
     const message = (line: number) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(36)).toContain('"box" is returned at line 30');
+    // (Its recipe was "Receive the data as a parameter", the fallback: the advice is to return what is read of it.)
+    expect(failures(result.diagnostics).find((diagnostic) => diagnostic.line === 36)!.recipe).toBe('return-what-is-read');
     expect([message(68), message(73), message(79), message(83)]).toEqual([
       expect.stringContaining('"box" is given data at line 67 ("box.from(() => other)")'), expect.stringContaining('at line 72 ("box.group()")'),
       expect.stringContaining('at line 77 ("box.all()")'), expect.stringContaining('at line 83 ("boxes.addAll(')]);
@@ -2539,7 +2541,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [line, at] of [[77, 77], [81, 82]] as const) {
       const said = failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!;
       expect(said.message, String(line)).toContain(`"index" is returned at line ${at}, and where it goes its methods may put other data into it`);
-      expect(said.recipe, String(line)).not.toBe('fill-where-read');
+      expect(said.recipe, String(line)).toBe('return-what-is-read');
     }
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     const fields = (name: string) => rootFields(all[`libraryFillsHooks_${name}`]!, 'todos');

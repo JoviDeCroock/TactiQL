@@ -5756,9 +5756,11 @@ export class ModuleAnalysis extends Operations {
       return;
     }
     const where = this.host.locate(at.file, at.start, at.end, `the compiler loses the data here: ${LOSS_CAUSES[at.cause](at)}`);
+    // (A package's object returned, `return { first, box }`: what to change is the return, not where the data comes from.)
+    const returned = why !== undefined && whyRecipe(why) === 'return-what-is-read';
     this.report('error', codes.untraceable, node,
       `${message} "${at.text}" at ${basename(at.file)}:${where.line} is where the compiler loses it: ${LOSS_CAUSES[at.cause](at)}.`,
-      { related: [where], help: LOSS_HELP[at.cause](at), recipe: LOSS_RECIPE[at.cause] });
+      returned ? { related: [where], recipe: 'return-what-is-read' } : { related: [where], help: LOSS_HELP[at.cause](at), recipe: LOSS_RECIPE[at.cause] });
   }
 
   /**
