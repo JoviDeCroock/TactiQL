@@ -67,7 +67,6 @@ The **Takes** column says which of three things a place uses:
 | `sinkInput` | 1 | type | Only whether the checker resolved a signature at all: an input with no parameter to land in is an error or read whole. | `optimistic/src/calls/CallErrors.tsx` |
 | `unseen` | 1 | type | Wording of the error only, for an action's `run` or a callee with no declaration. | `app/src/soundness/declared.ts` |
 | `impossibleCause` | 2 | code | Wording of TACTIQL1085 only: the return type a function declares. | `soundness/src/soundness/narrowedTypeErrors.ts` |
-| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. A function's code is its body and its parameters' defaults and patterns (QA12 #3), walked by the closed list below (`codeMayThrow`). | `soundness/src/soundness/qa10Library.ts` |
 | `valueCallees` | 2 | code | The detector: compares the declaration with what the callee names (`functionsCalled`). | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `typeOnlyCallee` | 1 | code | The detector for a callee that names no function: a value, `list[i]`, `make()()`, a conditional, a loop's binding. | `soundness/src/soundness/valueCalleeSites.tsx` |
 | `spreadCallees` | 3 | code | Each function the value may be is spread (`spreadFunctions`), and one it cannot find is TACTIQL1055. The checker's one is skipped only when it is the one function found. | `soundness/src/soundness/valueCalleeSites.tsx` |
@@ -116,6 +115,12 @@ The **Takes** column says which of three things a place uses:
 | Method | Sites | Takes | A callee that is a value | Pinned by |
 | --- | --- | --- | --- | --- |
 | `liveHandoff` | 2 | code | Whether a live query is handed to a project function: the same answer for each project function. A value of a project and a library function is not probed: open. | `live/src/liveErrors.tsx` |
+
+### `hoisting.ts`
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `callMayThrow` | 2 | code, type | `asserts` throws. A missing declaration throws. A library throws unless it is one of the few that cannot (`quietLibraryCall`). A value throws if the code of any function it may be throws (`valueCandidates`); one it cannot find throws. A function's code is its body and its parameters' defaults and patterns (QA12 #3), walked by the closed list below (`codeMayThrow`). | `soundness/src/soundness/qa10Library.ts` |
 
 Paths are under `test/fixtures/`. The fixture is the one whose test reaches the site. A fixture
 that pins how a value is handled is named in the value column when it is another one.
@@ -920,7 +925,9 @@ reads no node of another file directly.
 
 [`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans `src/analyze.ts` and the modules
 moved out of it (`src/builtins.ts`, `src/checker-access.ts`, `src/analysis-surface.ts`, `src/ambient-values.ts`,
-`src/fragment-arguments.ts`, `src/queries-as-signals.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
+`src/fragment-arguments.ts`, `src/queries-as-signals.ts`,
+`src/places.ts`, `src/write-rule.ts`, `src/hoisting.ts`,
+`src/operations.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
 [The reads](#the-reads), row for row. It also requires one row of [The host](#the-host) for
 each member `hostFor` gives. A new site or member fails until it has a row that says what it
 reads and what records it. The test does not check the **Reads** column. That is the audit, and
