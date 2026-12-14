@@ -21,7 +21,7 @@ import {
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, ERRORS_OF, IS_STALE, LATER, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from './loader.ts';
-import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
+import { codes, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
 import { ANY_NAMES, mergeWrite, unionNames, type FieldWrite, type FieldWriteCycles, type FieldWrites, type HandedArg, type HandedRun } from './field-writes.ts';
@@ -98,6 +98,7 @@ import {
 import { refetchProblem, type SchemaModel } from './schema.ts';
 import { graphqlName, moduleNameOf } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
+import { SyntaxHelpers } from './syntax-helpers.ts';
 import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, whyRecipe, laterRefusal } from './analyze-messages.ts';
 import type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
@@ -1051,9 +1052,7 @@ function mergeFeedOrigins(origins: readonly FeedOrigin[]): FeedOrigin {
   };
 }
 
-export class ModuleAnalysis {
-  readonly file: string;
-  readonly moduleName: string;
+export class ModuleAnalysis extends SyntaxHelpers {
   readonly operations: OperationIR[] = [];
   readonly fragments = new Map<string, FragmentIR>();
   /** Rewrites of field-with-arguments calls into reads of their response key; see `rewrites()` for all of them. */
@@ -1062,7 +1061,6 @@ export class ModuleAnalysis {
   private readonly definitionHandles = new Map<string, string>();
   /** Helper arguments already compiled against a handle. */
   private readonly handledHelpers = new Set<string>();
-  readonly diagnostics: Diagnostic[] = [];
   /**
    * Whether what this module compiles to depends on modules it need not reach through imports: a call runs what every
    * implementation of the project a type admits does (see `memberImplementations`), or a computed key is what the calls of
@@ -1071,8 +1069,6 @@ export class ModuleAnalysis {
   typeDispatched = false;
 
   private readonly host: AnalysisHost;
-  private readonly sourceFile: Ast.SourceFile;
-  private readonly kind: typeof Ast.SyntaxKind;
   private readonly checker: Sync.Checker;
   private readonly schema: SchemaModel;
   private readonly facts: TypeFacts;
@@ -1146,7 +1142,6 @@ export class ModuleAnalysis {
    * into the code: the operations and fragments a checked read names (`verifyEdit`), the labels of `<Later>` parts.
    */
   readonly namesWritten = new Set<string>();
-  private reported = new Set<string>();
   private functions: FnNode[] = [];
   /** Field reads that name a list for `insert.into` (see `listOptions`): not reads, nothing is selected for them. */
   private notReads = new Set<string>();
@@ -1338,12 +1333,9 @@ export class ModuleAnalysis {
   private receiverTypes = new Map<string, Sync.Type | null>();
 
   constructor(host: AnalysisHost, sourceFile: Ast.SourceFile, writeCycles: FieldWriteCycles) {
+    super(host, sourceFile);
     this.writeCycles = writeCycles;
     this.host = host;
-    this.sourceFile = sourceFile;
-    this.file = sourceFile.fileName;
-    this.moduleName = host.moduleName(this.file);
-    this.kind = host.backend.ast.SyntaxKind;
     this.checker = host.checker;
     this.schema = host.schema;
     this.facts = host.facts;
@@ -1813,75 +1805,6 @@ export class ModuleAnalysis {
   // Syntax helpers
   // ---------------------------------------------------------------------------
 
-  /** Parentheses, `!`, `as`, `satisfies` and `<T>`: nothing at runtime but the expression inside (see `skipOuter`). */
-  private isWrapper(node: Ast.Node): boolean {
-    const k = this.kind;
-    return node.kind === k.ParenthesizedExpression || node.kind === k.NonNullExpression || node.kind === k.AsExpression ||
-      node.kind === k.SatisfiesExpression || node.kind === k.TypeAssertionExpression;
-  }
-
-  private skipOuter(node: Ast.Node): Ast.Node {
-    const k = this.kind;
-    for (;;) {
-      switch (node.kind) {
-        case k.ParenthesizedExpression:
-        case k.NonNullExpression:
-        case k.AsExpression:
-        case k.SatisfiesExpression:
-        case k.TypeAssertionExpression:
-          node = (node as Ast.ParenthesizedExpression).expression;
-          continue;
-      }
-      return node;
-    }
-  }
-
-  private isFunctionLiteral(node: Ast.Node): node is Ast.ArrowFunction | Ast.FunctionExpression {
-    return node.kind === this.kind.ArrowFunction || node.kind === this.kind.FunctionExpression;
-  }
-
-  private isFnNode(node: Ast.Node): node is FnNode {
-    const k = this.kind;
-    return (
-      node.kind === k.FunctionDeclaration ||
-      node.kind === k.FunctionExpression ||
-      node.kind === k.ArrowFunction ||
-      node.kind === k.MethodDeclaration
-    );
-  }
-
-  private isFunctionBoundary(node: Ast.Node): boolean {
-    const k = this.kind;
-    return (
-      this.isFnNode(node) ||
-      node.kind === k.Constructor ||
-      node.kind === k.GetAccessor ||
-      node.kind === k.SetAccessor
-    );
-  }
-
-  private isCallLike(node: Ast.Node): node is Ast.CallExpression | Ast.NewExpression {
-    return node.kind === this.kind.CallExpression || node.kind === this.kind.NewExpression;
-  }
-
-  private text(node: Ast.Node): string {
-    return this.sourceFile.text.slice(node.getStart(this.sourceFile), node.end);
-  }
-
-  /** The call a member access is the callee of, e.g. `x.todos` in `x.todos({ ... })`. */
-  private callOf(access: Ast.Node): Ast.CallExpression | undefined {
-    let node = access;
-    let parent = node.parent;
-    while (parent && this.isWrapper(parent)) {
-      node = parent;
-      parent = node.parent;
-    }
-    if (parent && parent.kind === this.kind.CallExpression && same((parent as Ast.CallExpression).expression, node)) {
-      return parent as Ast.CallExpression;
-    }
-    return undefined;
-  }
-
   private nameOfProperty(name: Ast.Node | undefined): string | undefined {
     if (!name) return undefined;
     const k = this.kind;
@@ -1905,37 +1828,10 @@ export class ModuleAnalysis {
     return undefined;
   }
 
-  /**
-   * A member access as a callee or receiver is classified: `o.f`, `o?.f` and `o['f']`
-   * (a literal key) are the same member `f` of `o`. A computed key has no name.
-   */
-  private calleeMember(node: Ast.Node): { receiver: Ast.Node; name: string | undefined; nameNode: Ast.Node } | undefined {
-    const k = this.kind;
-    const member = this.skipOuter(node);
-    if (member.kind === k.PropertyAccessExpression) {
-      const access = member as Ast.PropertyAccessExpression;
-      return { receiver: this.skipOuter(access.expression), name: access.name.text, nameNode: access.name };
-    }
-    if (member.kind !== k.ElementAccessExpression) return undefined;
-    const access = member as Ast.ElementAccessExpression;
-    const key = this.skipOuter(access.argumentExpression);
-    return { receiver: this.skipOuter(access.expression), name: this.literalKey(key), nameNode: key };
-  }
-
   /** The names an access can read: its name, or each name its key's type allows. */
   private accessNames(access: Ast.Node): string[] {
     if (access.kind === this.kind.PropertyAccessExpression) return [(access as Ast.PropertyAccessExpression).name.text];
     return this.keysOf((access as Ast.ElementAccessExpression).argumentExpression, access, false) ?? [];
-  }
-
-  /** A key written as a literal: `x["name"]`, `x[0]`. */
-  private literalKey(node: Ast.Node): string | undefined {
-    const k = this.kind;
-    node = this.skipOuter(node);
-    if (node.kind === k.StringLiteral || node.kind === k.NoSubstitutionTemplateLiteral || node.kind === k.NumericLiteral) {
-      return (node as Ast.StringLiteral).text;
-    }
-    return undefined;
   }
 
   /** Name a function goes by: its own, or that of the variable/property it is assigned to. */
@@ -2020,36 +1916,6 @@ export class ModuleAnalysis {
     const left = this.skipOuter(binary.left);
     if (left.kind === k.PropertyAccessExpression) return this.nameOfProperty((left as Ast.PropertyAccessExpression).name);
     if (left.kind === k.ElementAccessExpression) return this.stringKey((left as Ast.ElementAccessExpression).argumentExpression);
-    return undefined;
-  }
-
-  /**
-   * The function a function literal is returned by, through `?:`, `??`, `||` and the right of
-   * `&&`: `return (todo) => ...`, `() => (todo) => ...`, `return done ? (t) => ... : (t) => ...`.
-   * Not a getter's (named by `functionName`).
-   */
-  private factoryOf(value: Ast.Node): FnNode | undefined {
-    const k = this.kind;
-    let node: Ast.Node = value;
-    for (let depth = 0; node.parent && depth < 16; depth++) {
-      const parent: Ast.Node = node.parent;
-      if (this.isWrapper(parent) || (parent.kind === k.ConditionalExpression && !same((parent as Ast.ConditionalExpression).condition, node))) {
-        node = parent;
-        continue;
-      }
-      if (parent.kind === k.BinaryExpression) {
-        const operator = (parent as Ast.BinaryExpression).operatorToken.kind;
-        if (operator !== k.QuestionQuestionToken && operator !== k.BarBarToken &&
-            !(operator === k.AmpersandAmpersandToken && same((parent as Ast.BinaryExpression).right, node))) return undefined;
-        node = parent;
-        continue;
-      }
-      if (parent.kind === k.ArrowFunction) return same((parent as Ast.ArrowFunction).body, node) ? parent as FnNode : undefined;
-      if (parent.kind !== k.ReturnStatement) return undefined;
-      let owner: Ast.Node | undefined = parent.parent;
-      while (owner && !this.isFunctionBoundary(owner)) owner = owner.parent;
-      return owner && this.isFnNode(owner) ? owner : undefined;
-    }
     return undefined;
   }
 
@@ -2149,15 +2015,6 @@ export class ModuleAnalysis {
     return base && `${base}_${spelled || (position ?? 0) + 1}`;
   }
 
-  /** A class member's name that is no property name, for its fragment: `#title` as `title`, `[renderRow]` (a symbol) as `renderRow`. */
-  private memberSpelling(name: Ast.Node): string | undefined {
-    const k = this.kind;
-    if (name.kind === k.PrivateIdentifier) return (name as Ast.PrivateIdentifier).text.slice(1);
-    if (name.kind !== k.ComputedPropertyName) return undefined;
-    const key = this.skipOuter((name as Ast.ComputedPropertyName).expression);
-    return key.kind === k.Identifier || key.kind === k.PropertyAccessExpression ? this.text(key).replace(/\W+/g, '_') : undefined;
-  }
-
   /**
    * The name of a class for the fragments of its methods: its own, or for a class
    * expression without one, the `const` that holds it (`const Done = class extends Base {}`)
@@ -2178,62 +2035,6 @@ export class ModuleAnalysis {
       return undefined;
     }
     return undefined;
-  }
-
-  /**
-   * `${module}_${name}`, or the module's name for a function named as the module or as its file
-   * (`Page` in `pages/Page.tsx`, named `pages_Page`): `pages_PageQuery`, as `PageQuery` was
-   * before the module's name took a directory.
-   */
-  private qualifiedName(name: string | undefined): string {
-    const safe = name && graphqlName(name);
-    return !safe || safe === this.moduleName || safe === moduleNameOf(this.file) ? this.moduleName : `${this.moduleName}_${safe}`;
-  }
-
-  /**
-   * Builds a diagnostic for a range of this module's source. A code with several causes
-   * names the recipe for this one (`extra.recipe`); an empty code is a position only.
-   */
-  diagnostic<C extends Code | ''>(severity: Severity, code: C, start: number, end: number, message: string, ...[extra]: ExtraArgs<C>): Diagnostic {
-    const position = this.sourceFile.getLineAndCharacterOfPosition(start);
-    const diagnostic: Diagnostic = { severity, code, message, file: this.file, start, end, line: position.line + 1, column: position.character + 1 };
-    for (const [key, value] of Object.entries(extra ?? {})) if (value !== undefined) Object.assign(diagnostic, { [key]: value });
-    return enrich(diagnostic);
-  }
-
-  private report<C extends Code>(severity: Severity, code: C, node: Ast.Node, message: string, ...extra: ExtraArgs<C>): void {
-    const start = node.getStart(this.sourceFile);
-    const id = `${code}:${start}:${node.end}`;
-    if (this.reported.has(id)) return;
-    this.reported.add(id);
-    this.diagnostics.push(this.diagnostic(severity, code, start, node.end, message, ...extra));
-  }
-
-  get sourceText(): string {
-    return this.sourceFile.text;
-  }
-
-  /**
-   * Where module-level declarations can be inserted without changing line numbers or
-   * meaning: after the directive prologue ("use client"), and otherwise right before
-   * the first statement, so a leading shebang or pragma comment such as
-   * `@jsxImportSource` stays the first thing in the file.
-   */
-  get insertion(): { at: number; before: string; after: string } {
-    const statements = this.sourceFile.statements;
-    let prologue: Ast.Node | undefined;
-    for (const statement of statements) {
-      const expression = (statement as Ast.ExpressionStatement).expression;
-      if (statement.kind !== this.kind.ExpressionStatement || expression.kind !== this.kind.StringLiteral) break;
-      prologue = statement;
-    }
-    if (prologue) {
-      // A directive may rely on semicolon insertion; code on the same line needs a real one.
-      const terminated = this.sourceFile.text[prologue.end - 1] === ';';
-      return { at: prologue.end, before: terminated ? ' ' : '; ', after: '' };
-    }
-    const first = statements[0];
-    return { at: first ? first.getStart(this.sourceFile) : this.sourceFile.text.length, before: '', after: ' ' };
   }
 
   // ---------------------------------------------------------------------------
