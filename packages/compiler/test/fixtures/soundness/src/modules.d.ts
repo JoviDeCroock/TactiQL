@@ -338,3 +338,24 @@ declare module 'marker-grids' {
   export function PickGrid<R>(props: { rows: readonly R[]; cell: (row: Pick<R, Extract<'text', keyof R>>) => unknown }): JSX.Element;
   export function MaskGrid<R>(props: { rows: readonly R[]; cell: (row: R, shown: { [K in keyof R]?: boolean }) => unknown }): JSX.Element;
 }
+// A package's functions whose rows are typed by a type parameter with a constraint: what the constraint names is read.
+declare module 'constrained-package' {
+  export function doneOnly<T extends { done: boolean }>(rows: readonly T[]): T[];
+  export interface TreeNode { text: string; author?: { name: string; todos?: TreeNode[] } }
+  export function treeConcrete(rows: readonly TreeNode[]): number;
+  export function treeGeneric<T extends { text: string; author?: { name: string; todos?: T[] } }>(rows: readonly T[]): number;
+  export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
+}
+// A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
+declare module 'box-package' {
+  export interface Boxed<T> {
+    add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
+    // Ways in that are not a row or a list of them: a getter, a part that is filled itself.
+    from(source: () => readonly T[]): void; group(): Boxed<T>; each(visit: (item: T) => void): void;
+  }
+  export function createBox<T>(items: readonly T[]): Boxed<T>;
+  export function addAll<T>(box: Boxed<T>, items: readonly T[]): void;
+  export class Box<T> { constructor(items: readonly T[]); add(item: T): void; first(): T }
+  // As Fuse.js's: what a search finds, with the row it found.
+  export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
+}

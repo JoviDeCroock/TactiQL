@@ -2399,6 +2399,49 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.genericForwarded_MemoOverMapQuery!, 'todos')).toEqual(['text']);
   });
 
+  it("selects on rows handed to a package at a constrained type parameter what the constraint names, as the constraint itself typed there selects, a recursive one to the same depth", () => {
+    // Was: `doneOnly<T extends { done: boolean }>(rows): T[]` selected nothing and said nothing, and the tree whose
+    // constraint holds `T` again stopped there (`todos { id }`) without TACTIQL1017.
+    const result = compile('libraryConstrained.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['13 TACTIQL1017', '16 TACTIQL1017']);
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.libraryConstrained_DoneOnlyQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(all.libraryConstrained_NamedAndIndexedQuery!, 'todos')).toEqual(['done']);
+    expect(all.libraryConstrained_TreeGenericQuery!.replaceAll('TreeGeneric', 'TreeConcrete')).toEqual(all.libraryConstrained_TreeConcreteQuery);
+  });
+
+  it("selects on every query whose rows are put into a package's object through its methods, and says a read off one that is returned", () => {
+    // Was: `box.add(other)` after `createBox(rows)` selected on `rows` alone, and nothing on `other`'s query, without a word;
+    // so did rows put in through a getter, a group of it, the list it gives back, or a package's function (68 to 83).
+    const result = compile('libraryFills.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
+      ['36 TACTIQL1001', '68 TACTIQL1001', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
+    const message = (line: number) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
+    expect(message(36)).toContain('"box" is returned at line 30');
+    expect([message(68), message(73), message(79), message(83)]).toEqual([
+      expect.stringContaining('"box" is given data at line 67 ("box.from(() => other)")'), expect.stringContaining('at line 72 ("box.group()")'),
+      expect.stringContaining('at line 77 ("box.all()")'), expect.stringContaining('at line 83 ("boxes.addAll(')]);
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const name of ['AddedLaterQuery', 'AddedLaterQuery2', 'ResetLaterQuery', 'onReloadQuery', 'HandedOnQuery', 'HandedOnQuery2', 'ResetInHelperQuery', 'ResetInHelperQuery2']) {
+      expect(rootFields(all[`libraryFills_${name}`]!, 'todos'), name).toEqual(['done']);
+    }
+    for (const name of ['AddedInLoopQuery', 'AddedInLoopQuery2', 'VisitedQuery', 'VisitedQuery2']) {
+      expect(rootFields(all[`libraryFills_${name}`]!, 'todos'), name).toEqual(['text']);
+    }
+  });
+
+  it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
+    // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
+    // taken for the class, and the import is in sight. So was a class imported under another name.
+    const result = compile('libraryConstructed.ts');
+    expect(failures(result.diagnostics)).toEqual([]);
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const name of ['SearchedQuery', 'AddedThenSearchedQuery', 'AddedThenSearchedQuery2']) {
+      expect(rootFields(all[`libraryConstructed_${name}`]!, 'todos'), name).toEqual(['text']);
+    }
+    expect(rootFields(all.libraryConstructed_RenamedQuery!, 'todos')).toEqual(['done']);
+  });
+
   it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {
     // Was: `kept.push(...xs)` selected nothing and said nothing, where `kept.push(x)` for each item was TACTIQL1007.
     const result = compile('genericSpreadInto.ts');

@@ -156,6 +156,7 @@ type-check under 5.x. `backend` in the config picks one.
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see [Fragment arguments](queries.md#fragment-arguments) |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `keys` | `{}` | A type's own key fields where `keyFields` does not fit it, `{ Repository: ['nameWithOwner'] }`, or `null` for a type without one, `{ ReactionGroup: null }` ([the cache](mutations.md#the-cache)) |
+| `embedKeyless` | `false` | With Graphcache, `true`: the object types without key fields that `keys` does not name are kept inside the object that holds them on purpose, and `tactiql check` stops noting them; one with a field of type `ID` is still noted ([the cache](mutations.md#the-cache)) |
 | `signals` | `false` | `true`: the generated module's `connect` comes from `@tactiql/runtime/signals` and has `live()`, see [Queries as signals](definitions.md#queries-as-signals) |
 | `serverComponents` | `false` | React server components: a hook in a function the server runs is an error (TACTIQL1185), see [Server components](server.md#server-components); `{ entries: ['src/routes/*.tsx'] }` names more files the framework runs |
 | `refetch` | `{}` | How a type is read again by its key for a [list that belongs to it](pagination.md#a-list-that-belongs-to-something): `{ Board: 'board' }` names a Query field that takes the type's key fields; types that implement `Node` use `node(id:)` |
