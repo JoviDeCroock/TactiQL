@@ -2355,6 +2355,70 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[0]!.message).toMatch(/the key it is given can be any of "__typename", "author", .*"text".*, and "author" is not a field it can read by key/);
   });
 
+  it('selects what a curried prop handed to map, a generic callback, keys given as rest arguments or a list, and rows given as rest arguments read; says a memoizing wrapper at the call', () => {
+    const result = compile('genericKnown.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['49 TACTIQL1007 type-with-fields']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('"memoPick" takes "startQuery().todos({ limit: 2 })" in its rest parameter "args"');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericKnown_PropQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericKnown_WrittenGenericQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericKnown_RestKeysQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.genericKnown_PickManyQuery!, 'todo')).toEqual(['done', 'text']);
+    expect(rootFields(all.genericKnown_RestItemsQuery!, 'todo')).toEqual(['text']);
+    expect(rootFields(all.genericKnown_RestSpreadQuery!, 'todos')).toEqual(['text']);
+  });
+
+  it('says where a generic helper hands the data in an object it makes to a function of the app no type parameter follows it into', () => {
+    const diagnostics = failures(compile('genericHandedErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['13 TACTIQL1007 type-with-fields']);
+    expect(diagnostics[0]!.message).toContain('"wrap" is handed to a function the compiler does not follow');
+  });
+
+  it('says TACTIQL1352 where a generic helper hands the data, alone or in an object, to a function typed to take any value, as plain code says it', () => {
+    const diagnostics = failures(compile('genericOpaqueErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '11 TACTIQL1352 hand-the-fields', '17 TACTIQL1352 hand-the-fields', '21 TACTIQL1352 hand-the-fields',
+    ]);
+    expect(diagnostics[0]!.message).toContain('"wrapInBox" hands to "opaque" as "row" of its argument, typed unknown');
+    expect(diagnostics[1]!.message).toContain('"wrapRow" hands to "opaque" as its argument 1, typed unknown');
+  });
+
+  it('selects what a function returned by another reads by the key the outer call was given: handed to map, or called with the row', () => {
+    const all = documents('genericCurried.ts');
+    expect(rootFields(all.genericCurried_ByKeyQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericCurried_CalledWithRowQuery!, 'todo')).toEqual(['done']);
+  });
+
+  it("selects what a typed or generic function reads that a generic wrapper hands its rest arguments to whole, says one that keeps them, and selects what a memoized typed function handed to map reads", () => {
+    const result = compile('genericForwarded.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['43 TACTIQL1007 keep-in-caller']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('in "kept", which is declared outside the function');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericForwarded_DebouncedQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericForwarded_DebouncedGenericQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericForwarded_MemoOverMapQuery!, 'todos')).toEqual(['text']);
+  });
+
+  it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {
+    // Was: `kept.push(...xs)` selected nothing and said nothing, where `kept.push(x)` for each item was TACTIQL1007.
+    const result = compile('genericSpreadInto.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9 TACTIQL1007 keep-in-caller']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('"keepAll" stores the data it is given in "kept"');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericSpreadInto_CopiedHereQuery!, 'todos')).toEqual(['done']);
+  });
+
+  it("selects what the typed function a memoizing wrapper is given reads where its callback only keys the wrapper's own map with the item, and says any other use", () => {
+    const result = compile('genericMemo.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '41 TACTIQL1007 type-with-fields', '52 TACTIQL1007 type-with-fields', '65 TACTIQL1007 type-with-fields', '72 TACTIQL1007 type-with-fields',
+    ]);
+    expect(failures(result.diagnostics)[3]!.message).toContain('to "memo(textOf)", whose parameter "arg" is typed by a type parameter');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericMemo_MemoTextQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericMemo_WeakMemoDoneQuery!, 'todos')).toEqual(['done']);
+  });
+
   it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
     const deep = compile('genericDepth.ts');
     const shallow = compile('genericDepthShallow.ts');
@@ -3485,11 +3549,43 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // data, so TACTIQL1352 names each (was TACTIQL1055, "Cannot see which components <BarChart> may render", naming none).
     expect(errors('rechartsCharts.tsx')).toEqual([]);
     expect(fields('rechartsCharts.tsx', 'rechartsCharts')).toEqual({ PieOfTodos: ['done', 'text'], BarOfTodos: ['tags'], Rows: ['done', 'text'] });
-    expect(errors('rechartsChartsErrors.tsx')).toEqual(['18:37 TACTIQL1001', '8:21 TACTIQL1352', '17:21 TACTIQL1352', '25:21 TACTIQL1352']);
+    // Children's keys written as strings select (childColumns.tsx, below); a key that is a function the chart calls with
+    // each row does not.
+    expect(errors('rechartsChartsErrors.tsx')).toEqual(['10:37 TACTIQL1001', '9:21 TACTIQL1352', '17:21 TACTIQL1352']);
     const chartMessages = compile('rechartsChartsErrors.tsx').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1352').map((diagnostic) => diagnostic.message);
-    expect(chartMessages[0]).toContain('its children read it by keys their own types do not tie to it (<XAxis dataKey="text">, <Bar dataKey="done">)');
+    expect(chartMessages[0]).toContain('and <Bar dataKey={(todo: Todo) => todo.tags.length}> is a function it calls with a row');
     expect(chartMessages[0]).toContain('startQuery().todos({ limit: 5 }).map((todo) => ({ text: todo.text, done: todo.done }))');
-    expect(chartMessages[1]).toContain('(<Bar dataKey={(todo: Todo) => todo.tags.length}>)');
+  });
+
+  it('selects the fields a package element given rows and its children name, once everything handed to them is accounted for (children as columns)', () => {
+    // Was TACTIQL1352 for each (recharts' `<XAxis dataKey="text">` in a `<BarChart data>`, PrimeReact's `<Column field>` in a
+    // `<DataTable value>`). Each prop is told by its type and value, never by its name (children-columns.ts, rules 1-8).
+    const fields = (file: string, prefix: string) => {
+      const docs = documents(file);
+      return Object.fromEntries(exported(file).map((name) => [name, [...new Set(docs[`${prefix}_${name}Query`]!
+        .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id').sort()]));
+    };
+    expect(errors('childColumns.tsx')).toEqual([]);
+    expect(fields('childColumns.tsx', 'childColumns')).toEqual({
+      ChartOfTodos: ['done', 'text'], TableOfTodos: ['author', 'name', 'text'], TableProps: ['author', 'done', 'name', 'text'], SortByUnion: ['done', 'text'],
+      Filtered: ['author', 'done', 'name', 'text'], Inert: ['text'], Functions: ['text'], DomProps: ['text'], MappedColumns: ['done', 'text'],
+      MappedSeries: ['done', 'tags'],
+    });
+    // A key known only when the program runs: TACTIQL1013 at it. Anything else not accounted for keeps the table's
+    // TACTIQL1352, which names it: a string known only at run time at a prop that is no key, a list or object handed in,
+    // a function that reads a row, a spread it cannot read, a component of this project among the columns.
+    expect(errors('childColumnsErrors.tsx')).toEqual(['10:22 TACTIQL1013', '16:86 TACTIQL1013', '23:23 TACTIQL1352', '32:23 TACTIQL1352', '41:23 TACTIQL1352',
+      '50:23 TACTIQL1352', '59:23 TACTIQL1352', '68:23 TACTIQL1352', '76:28 TACTIQL1352', '85:23 TACTIQL1352']);
+    const said = (line: number) => compile('childColumnsErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(10)).toContain('<Column field={name}> names one by a value not known until the program runs');
+    expect(said(23)).toContain('and <DataTable sortField={by}> may name a field by a value known only when the program runs');
+    expect(said(50)).toContain('and <Column body={(row) => row.tags.length}> is a function it calls with a row');
+    // Its parameter left untyped, typed any by the library: said in one line (the event of line 59 is typed).
+    expect(said(50)).toContain('Its parameter "row" has no type, so the library types it any and nothing ties it to these rows.');
+    expect(said(59)).not.toContain('has no type');
+    expect(said(59)).toContain('and <DataTable onRowClick={(event) => console.log(event.data.text)}> is a function it calls with a row');
+    expect(said(76)).toContain('and <Column {...column}> hands it props the compiler cannot read');
+    expect(said(85)).toContain('and <DoneColumn> is a component of this project the library may hand rows to');
   });
 
   it.each(['byReferenceStructural', 'byReferenceGeneric', 'byReferencePicked', 'byReferenceSchema', 'byReferenceSignature', 'byReferenceHandedOn',
@@ -3571,8 +3667,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // its type names (recharts 3's), MuiDynamic, ChartsMapped and ChartsAlone selected nothing and said nothing.
     const name = 'libraryGrids.tsx';
     const found = errors(name);
-    expect(found.filter((each) => /^(4[2-9]|5\d|6\d):/.test(each))).toEqual(['45:79 TACTIQL1352', '49:98 TACTIQL1013', '58:26 TACTIQL1352', '63:26 TACTIQL1352']);
+    // ChartsMapped (was TACTIQL1352): a chart's children mapped over a list written in this module name their keys by
+    // its items' strings, and those select (children as columns).
+    expect(found.filter((each) => /^(4[2-9]|5\d|6\d):/.test(each))).toEqual(['45:79 TACTIQL1352', '49:98 TACTIQL1013', '63:26 TACTIQL1352']);
     const docs = reportedDocuments(name);
+    expect(docs.libraryGrids_ChartsMappedQuery).toMatch(/\btext\b/);
     expect(['AntdInline', 'MuiInline', 'MuiMixed'].filter((fn) => !/\btext\b/.test(docs[`libraryGrids_${fn}Query`] ?? ''))).toEqual([]);
     // A header that happens to name a field (`headerName: 'done'`) selects it: fetched and not read, at worst.
     expect(docs.libraryGrids_MuiHeaderQuery).toMatch(/\bdone\b/);

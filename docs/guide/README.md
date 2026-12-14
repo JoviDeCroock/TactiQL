@@ -1,7 +1,14 @@
 # TactiQL guide
 
-The full documentation, in reading order. New to TactiQL? Start with the
-[README](../../README.md)'s example, then [Setup and build](setup.md).
+With TactiQL, a component says which fields it needs by reading them. The compiler
+follows the data back to `startQuery()` and builds the GraphQL document for you.
+
+- **Try it in a checkout.** [Change one row](../../examples/countries/README.md#change-one-row)
+  and watch a field appear in the list query and disappear again.
+- **Start with your API.** [Set up TactiQL](setup.md) and render a query against your schema.
+  If you already use urql, [move one screen over](adopting.md) on your existing client.
+- **Check what a screen fetches.** [Follow a read into a query](queries.md#queries)
+  or [review the cost of a change](costs.md#what-a-change-costs).
 
 | Guide | Read it for |
 | --- | --- |
@@ -9,7 +16,7 @@ The full documentation, in reading order. New to TactiQL? Start with the
 | [Reading data](queries.md) | The rules the compiler follows, query arguments, patterns, fragment arguments, query options, refetching, errors |
 | [Mutations, subscriptions and the cache](mutations.md) | `startMutation`, `useAction`, optimistic updates, `patch`/`insert`/`remove`, Graphcache, client state |
 | [Lists and pagination](pagination.md) | Feeds with `startPages()`, lists that belong to an object |
-| [Definitions, preloading and signals](definitions.md) | Queries outside components, `connect`, reading an object by its key, `api.live` |
+| [Definitions, preloading and signals](definitions.md) | Queries outside components, `connect`, reading an object by its key, operation directives, `api.live` |
 | [Parts that come later](later.md) | `<Later>` (`@defer`), a part of a page with its own query |
 | [Server rendering](server.md) | React server components, `<Hydrate>`, server actions, signed-in apps |
 | [Testing and debugging](testing.md) | The fixture client, `requestLog`, components given data, why a query fetched |

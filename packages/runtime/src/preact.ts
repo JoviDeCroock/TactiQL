@@ -1,9 +1,9 @@
-import { Component, h, options, type ComponentChildren } from 'preact';
+import { Component, createContext, h, options, type ComponentChildren } from 'preact';
 import { Suspense } from 'preact/compat';
 import { useContext, useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import type { Client } from '@urql/core';
 import { Context, useQuery } from '@urql/preact';
-import { boundaryRetried, createBindings } from './bindings.ts';
+import { boundaryRenders, boundaryRetried, createBindings, type BoundaryRenders } from './bindings.ts';
 import { noClient } from './index.ts';
 import { laterStatus, onPartsChange, retryParts, type LaterPart } from './parts.ts';
 
@@ -79,9 +79,13 @@ function useClient(entry: string): Client {
   return client;
 }
 
+/** The renders of the `QueryBoundary` above (see `BoundaryRenders`). */
+const BoundaryContext = createContext<BoundaryRenders | undefined>(undefined);
+
 const bindings = createBindings({
   useQuery,
   useClient,
+  useBoundary: () => useContext(BoundaryContext),
   useState,
   useEffect,
   useLayoutEffect,
@@ -133,6 +137,12 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
   };
   /** The client above, from urql's `Provider` (or `<Hydrate>`): an error belongs to the client it came from. */
   static override contextType = Context;
+  /**
+   * Its renders: each settles what the call sites suspended below wait for, so Preact renders them
+   * with the props this render gave them (a reader whose arguments changed asks for the new ones at
+   * once). A plain `Suspense` renders them again only once their request answered.
+   */
+  protected renders = boundaryRenders();
   /** The error shown, and the client above when it came. */
   private shown: { error: Error; client: unknown } | undefined;
   /** Whether the error shown came from another client than the one above now (the Provider's client changed). */
@@ -150,8 +160,9 @@ export class QueryBoundary extends Component<QueryBoundaryProps, { error: Error 
     const { fallback, pending, children } = this.props;
     const moved = this.otherClients(error);
     if (error && !moved) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
+    this.renders.rendered();
     // A new key mounts the children anew on a retry, and under another client.
-    return h(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, children);
+    return h(BoundaryContext.Provider, { value: this.renders }, h(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, children));
   }
 }
 
@@ -216,6 +227,7 @@ export class Later extends QueryBoundary {
     const moved = this.otherClients(error);
     if (error && !moved) return typeof fallback === 'function' ? fallback(error, this.retry) : fallback;
     const parts = (this.props as { $parts?: readonly LaterPart[] }).$parts;
-    return h(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, h(PartsGate, { parts, pending, left: this.left }, children));
+    this.renders.rendered();
+    return h(BoundaryContext.Provider, { value: this.renders }, h(Suspense, { key: moved ? attempt + 1 : attempt, fallback: pending ?? null }, h(PartsGate, { parts, pending, left: this.left }, children)));
   }
 }

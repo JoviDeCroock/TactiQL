@@ -8,7 +8,7 @@ export function head() {
 export function Component() {
   return <Guide path="queries" intro="Suppose you add a capital beneath the country name. The child component that displays it can declare that dependency simply by reading the field.">
     <h2>Pass the country to a child</h2>
-    <p>Starting with the <a href={base + 'get-started'}>Countries app</a>, add a component whose prop uses the generated <code>Country</code> type.</p>
+    <p>Starting with the <a href={base + 'get-started'}>Countries app</a>, create a component whose prop uses the generated <code>Country</code> type. Pass it the country you already loaded.</p>
     <Code file="src/Capital.tsx">{`import type { Country } from './graphql';
 
 export function Capital({ country }: { country: Country }) {
@@ -25,7 +25,23 @@ export function CountryCard({ code }: { code: string }) {
     <Capital country={country} />
   </section>;
 }`}</Code>
-    <p>Belgium now shows Brussels below its name. Run <code>npx --no -- tactiql print CountryCardQuery</code>. The query spreads a fragment on <code>Country</code> containing <code>capital</code>. Rendering the child costs no second request.</p>
+    <p>For Belgium you’ll see Brussels. Print the query again, then trace the new read from the child back to the request.</p>
+    <Code file="Terminal">{`npx --no -- tactiql print CountryCardQuery
+npx --no -- tactiql why src/Capital.tsx:4 --brief`}</Code>
+    <Code file="CountryCardQuery">{`query CountryCardQuery($code: ID!) {
+  country_65e1b068: country(code: $code) {
+    __typename
+    name
+    ...Capital_country
+  }
+}
+
+fragment Capital_country on Country {
+  __typename
+  capital
+}`}</Code>
+    <p>A fragment is a group of fields. TactiQL wrote <code>Capital_country</code> from the child’s reads. The line <code>...Capital_country</code> includes those fields in the card’s request, so the name and capital arrive together.</p>
+    <p>Try replacing the child’s return line with <code>{'return <p>{country.name}</p>;'}</code> and print again. The card still passes the same object, but <code>capital</code> disappears from the query. Undo the edit to bring it back.</p>
     <h2>Change the query input</h2>
     <p>In <code>country({'{ code }'})</code>, the prop becomes a GraphQL variable. If a picker changes the code, TactiQL requests that country. Put <code>useState</code> around the selected code. The returned country stays in the query so a refresh also updates the screen.</p>
     <p>To leave the previous result visible while the next code loads, use <code>startQuery({'{ keepPrevious: true }'})</code>. For an indicator, save the query in a variable and call the generated <code>isStale(query)</code>.</p>

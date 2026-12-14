@@ -168,7 +168,10 @@ function run(dir: string, command: string, ...args: string[]) {
 function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents?: boolean } = {}) {
   const dir = mkdtempSync(join(scratch, 'snippets-'));
   dirs.push(dir);
-  writeFileSync(join(dir, 'schema.graphql'), snippetSchema());
+  // Samples of operation directives: a schema that declares one (Shopify's @inContext), and the config that names it.
+  const directed = [...files.values()].some((text) => text.includes('operationDirectives'));
+  const operationDirectives = directed ? { operationDirectives: { inContext: ['language'] } } : {};
+  writeFileSync(join(dir, 'schema.graphql'), snippetSchema() + (directed ? '\nenum LanguageCode {\n  EN\n  FR\n}\ndirective @inContext(language: LanguageCode) on QUERY | MUTATION | SUBSCRIPTION\n' : ''));
   // Samples of queries as signals: the option, and the signals they import (the runtime's).
   const signals = [...files.values()].some((text) => text.includes('.live('));
   const serverComponents = options.serverComponents ? { serverComponents: true } : {};
@@ -176,7 +179,7 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
   const later = [...files.values()].some((text) => text.includes('<Later')) ? { later: 'defer' } : {};
   // Samples of Graphcache's options from the schema: the module next to the generated one.
   const graphcache = [...files.values()].some((text) => text.includes("from './graphql.cache'")) ? { graphcache: true } : {};
-  writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later, ...graphcache }));
+  writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', backend: 'typescript', ...(signals ? { signals } : {}), ...serverComponents, ...later, ...graphcache, ...operationDirectives }));
   // Next.js and the libraries are not installed next to the example: the types of what the samples import from them.
   mkdirSync(join(dir, 'root'), { recursive: true });
   writeFileSync(join(dir, 'root', 'next.d.ts'), NEXT_TYPES);
