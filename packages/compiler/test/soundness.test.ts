@@ -2430,6 +2430,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
   });
 
+  it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
+    // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
+    // taken for the class, and the import is in sight. So was a class imported under another name.
+    const result = compile('libraryConstructed.ts');
+    expect(failures(result.diagnostics)).toEqual([]);
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const name of ['SearchedQuery', 'AddedThenSearchedQuery', 'AddedThenSearchedQuery2']) {
+      expect(rootFields(all[`libraryConstructed_${name}`]!, 'todos'), name).toEqual(['text']);
+    }
+    expect(rootFields(all.libraryConstructed_RenamedQuery!, 'todos')).toEqual(['done']);
+  });
+
   it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {
     // Was: `kept.push(...xs)` selected nothing and said nothing, where `kept.push(x)` for each item was TACTIQL1007.
     const result = compile('genericSpreadInto.ts');

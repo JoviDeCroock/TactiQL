@@ -14186,7 +14186,9 @@ export class ModuleAnalysis extends CheckerAccess {
       case k.NewExpression: {
         // A built-in container (`new Map(entries)`, `new Set(list)`) holds what it is given.
         const construct = node as Ast.NewExpression;
-        const symbol = this.symbolAt(this.nameNodeOf(construct.expression) ?? construct.expression);
+        let symbol = this.symbolAt(this.nameNodeOf(construct.expression) ?? construct.expression);
+        // (A class imported by name, `new Fuse(rows)`: where it is declared, not the import.)
+        if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
         const declarations = symbol?.declarations ?? [];
         if (!this.outOfSight(declarations)) return EMPTY;
         // A copy of a collection made empty here that nothing is put into or handed on from (`new Map(empty)`): empty too.
