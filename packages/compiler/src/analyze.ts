@@ -8,9 +8,12 @@
  *    function nodes, literal keys, names) and how a diagnostic is reported.
  * 2. `checker-access.ts`, `CheckerAccess`: what the analysis asks the type checker, fetched in
  *    batches and kept, and the reads that only need those answers.
- * 3. `ambient-values.ts`, `AmbientValues`: what every operation can compute for itself (a
+ * 3. `analysis-surface.ts`, `AnalysisSurface`: what two or more of the sections above call
+ *    in the rest of the analysis, declared once (a call only one section makes is declared
+ *    in that section).
+ * 4. `ambient-values.ts`, `AmbientValues`: what every operation can compute for itself (a
  *    module-level `const` or signal, a context's value, an import).
- * 4. This file, `ModuleAnalysis`: everything else.
+ * 5. This file, `ModuleAnalysis`: everything else.
  *
  * Modules moved out of this file without a class: `module-names.ts` (the names a module's
  * operations and fragments start with), `node-keys.ts` (identities of nodes across the

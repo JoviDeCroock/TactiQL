@@ -29,7 +29,7 @@ const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
 /** A function at the top of a module (`copyOf` in builtins.ts, `declarationKeys` in analyze.ts): its sites count as a member's. */
 const FUNCTION = /^(?:export )?(?:(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(|const ([\w$]+) = (?:async )?\()/;
 /** The files of the analysis: analyze.ts and the modules moved out of it. */
-const FILES = ['analyze.ts', 'builtins.ts', 'checker-access.ts', 'ambient-values.ts'];
+const FILES = ['analyze.ts', 'builtins.ts', 'checker-access.ts', 'analysis-surface.ts', 'ambient-values.ts'];
 const READS = new Set(['own', 'path', 'identity', 'type', 'host', 'nodes', 'mixed']);
 
 /**

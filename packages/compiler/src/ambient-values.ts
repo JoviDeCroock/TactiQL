@@ -1,32 +1,25 @@
 /**
- * The section "Ambient values" of a module's analysis: what every operation can compute for
- * itself (a module-level const or signal, a context's value, an import), as a base class of
- * `ModuleAnalysis`. What it asks of the rest of the analysis is declared below as abstract
- * members, which `ModuleAnalysis` implements.
+ * Layer 4 of the chain listed at the top of analyze.ts, the section "Ambient values" of a
+ * module's analysis: what every operation can compute for itself (a module-level const or
+ * signal, a context's value, an import). What it calls in the rest of the analysis is
+ * declared as abstract members in `AnalysisSurface`, or here when no other section calls it.
  */
-import type { DataContext, LiveQuery } from './analysis-results.ts';
+import type { LiveQuery } from './analysis-results.ts';
+import { AnalysisSurface } from './analysis-surface.ts';
 import type { AmbientFail, AmbientRead } from './analysis-types.ts';
 import { joinParts } from './analyze-functions.ts';
-import type { CalleeTarget } from './analyze.ts';
-import type { Ast, Sync } from './backend.ts';
+import type { Ast } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
-import { CheckerAccess } from './checker-access.ts';
 import { ambientBindingKey, type AmbientBinding, type AmbientLive } from './ir.ts';
 import { keyOf, same } from './node-keys.ts';
 
-export abstract class AmbientValues extends CheckerAccess {
+export abstract class AmbientValues extends AnalysisSurface {
   /** `ambientOf` by expression. */
   private ambientReads = new Map<string, AmbientRead | undefined>();
 
-  // What this section calls in the rest of the analysis.
+  // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
+  /** The live query a module-level `const` holds, or one of its signals through module-level aliases (`export const data = current.data`), wherever it is declared. */
   protected abstract liveBehind(variable: Ast.VariableDeclaration, depth?: number): LiveQuery | undefined;
-  abstract dataContext(node: Ast.Node): DataContext | undefined;
-  abstract signalRead(expression: Ast.Node): Ast.Node | undefined;
-  protected abstract isConstName(name: Ast.Node): boolean;
-  protected abstract isModuleLevel(declaration: Ast.VariableDeclaration): boolean;
-  protected abstract nameOfProperty(name: Ast.Node | undefined): string | undefined;
-  protected abstract calleeTarget(callee: Ast.Node, keys?: 'literal' | 'typed', depth?: number): CalleeTarget | undefined;
-  protected abstract outOfSight(handles: Sync.Symbol['declarations']): boolean;
 
   // ---------------------------------------------------------------------------
   // Ambient values: what every operation can compute for itself
