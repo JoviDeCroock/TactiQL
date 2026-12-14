@@ -70,3 +70,14 @@ export function RefHanded(query: string) {
   keepRef(ref);
   return index.search(query).map((result) => result.item.done);
 }
+// Returned after a test (`&&`, `||`, `??`): returned, said as one returned, not as one handed to a call.
+export function RefReturned(query: string) {
+  const index = new Keyed(startQuery().todos({ limit: 14 }), { keys: ['text'] });
+  const ref = useRef(index);
+  return index.search(query)[0]?.item.done && ref.current;
+}
+export function StateReturned(query: string) {
+  const index = new Keyed(startQuery().todos({ limit: 15 }), { keys: ['text'] });
+  const [kept] = useState(index);
+  return index.search(query)[0]?.item.done || kept;
+}

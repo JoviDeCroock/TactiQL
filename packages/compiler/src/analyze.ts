@@ -8632,8 +8632,11 @@ export class ModuleAnalysis extends Operations {
           return;
         }
       }
-      // `(open ? a : b).push(todo)`: either one is filled.
-      while (node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) node = unwrap(node.parent);
+      // `(open ? a : b).push(todo)`: either one is filled. (A package's object after a test, `return ok && box`: where the
+      // whole goes, it goes.)
+      const after = (at: Ast.Node) => !!typedBy && at.parent?.kind === k.BinaryExpression && same((at.parent as Ast.BinaryExpression).right, at) &&
+        [k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes((at.parent as Ast.BinaryExpression).operatorToken.kind);
+      while ((node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) || after(node)) node = unwrap(node.parent!);
       const parent = node.parent;
       if (!parent) return;
       // A list of a hook's dependencies (`useEffect(() => ..., [box])`): React compares what is in it, nothing reads through it.
