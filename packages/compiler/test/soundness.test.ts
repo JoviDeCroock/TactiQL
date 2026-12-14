@@ -2507,14 +2507,35 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it("says a read off a package's object reached another way than a method called on what holds it, and follows one in a let, made with await or Reflect.construct, filled by an optional method or through another made of the same list", () => {
     // Was: each said here selected on the rows the object was made of alone, and nothing on the row put in, without a
-    // word; so did the five followed now (Reassignable to Reflected), which select on both.
+    // word; so did the five followed now (Reassignable to Reflected), which select on both. InRef, the object kept in a
+    // ref React keeps for the component and filled through `ref.current`, is followed as a const (libraryFillsHooks.tsx).
     const result = compile('libraryFillsEscapes.tsx');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
-      [...['14', '19', '25', '30', '36', '40', '42', '47', '53', '59'].map((line) => `${line} TACTIQL1001`), '46 TACTIQL1007', '52 TACTIQL1007'].sort());
+      [...['14', '19', '25', '30', '36', '47', '53', '59'].map((line) => `${line} TACTIQL1001`), '46 TACTIQL1007', '52 TACTIQL1007'].sort());
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
-    for (const name of ['Reassignable', 'Awaited', 'Optional', 'SharedList', 'Reflected']) {
+    for (const name of ['Reassignable', 'Awaited', 'Optional', 'SharedList', 'Reflected', 'InRef']) {
       for (const query of ['Query', 'Query2']) expect(rootFields(all[`libraryFillsEscapes_${name}${query}`]!, 'todos'), name + query).toEqual(['done']);
     }
+  });
+
+  it("follows a package's object React keeps for the component (useMemo, useRef, useState) or a let set once, and a list of a hook's dependencies is no hand-off", () => {
+    // Was: a row put in through `useMemo`'s object or a `let` set once was TACTIQL1007; through `useRef`'s `current` or
+    // `useState`'s state, and with no fill at all (`useState(index)`), TACTIQL1001 at the hook; `[box, row]` of `useEffect`
+    // was a hand-off (TACTIQL1001); none selected what is read of the rows put in.
+    const result = compile('libraryFillsHooks.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toEqual(
+      ['37:80 TACTIQL1001', '63:17 TACTIQL1007', '69:22 TACTIQL1001', '71:46 TACTIQL1001'].sort());
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    const fields = (name: string) => rootFields(all[`libraryFillsHooks_${name}`]!, 'todos');
+    for (const name of ['Memoized', 'InEffect', 'AssignedOnce']) {
+      for (const query of ['Query', 'Query2']) expect(fields(name + query), name + query).toEqual(['done']);
+    }
+    for (const name of ['MemoizedKeys', 'InRef', 'InState']) {
+      for (const query of ['Query', 'Query2']) expect(fields(name + query), name + query).toEqual(['done', 'text']);
+    }
+    // Kept with nothing put in, or replaced: as before objects were followed through their fills.
+    expect(fields('KeptOnlyQuery')).toEqual(['text']);
+    for (const name of ['StateSetQuery', 'StateSetQuery2', 'RefSetQuery']) expect(fields(name), name).toEqual(['done', 'text']);
   });
 
   it("says rows put into a package's object the compiler does not follow to where it is read where they are put in, as a property set is", () => {
