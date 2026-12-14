@@ -23,7 +23,9 @@ const OWN_REFERENCES = /\b(?:referencesTo|getReferencesToSymbolInFile)\(/;
 /** The declarations of a `VariableDeclarationList`: the module's own syntax, not a site. */
 const SYNTAX = /(declarationList|VariableDeclarationList\))\.declarations/g;
 /** A member of a class, at the indentation of `ModuleAnalysis`'s (as `soundnessSites.test.ts` has it). */
-const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get )*([\w$]+)(?:<[^>]*>)?\(/;
+const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get |abstract )*([\w$]+)(?:<[^>]*>)?\(/;
+/** A member declared `abstract` in a base class: a signature with no body, so never a site. */
+const ABSTRACT = /^ {2}(?:private |protected |public )?abstract /;
 /** A function at the top of a module (`copyOf` in builtins.ts, `declarationKeys` in analyze.ts): its sites count as a member's. */
 const FUNCTION = /^(?:export )?(?:(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(|const ([\w$]+) = (?:async )?\()/;
 /** The files of the analysis: analyze.ts and the modules moved out of it. */
@@ -60,7 +62,7 @@ function count(file: string, lines: readonly string[], out: Record<string, numbe
     if (member) [method, start] = [(member[1] ?? member[2])!, index];
     const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '').replace(SYNTAX, '');
     const resolved = [...code.matchAll(RESOLVED)].some(([, name]) => !ownReference(lines, index, start, name!));
-    if (SITE.test(code) || resolved) out[method] = (out[method] ?? 0) + 1;
+    if ((SITE.test(code) || resolved) && !ABSTRACT.test(line)) out[method] = (out[method] ?? 0) + 1;
   });
 }
 
@@ -104,6 +106,21 @@ describe('SOUNDNESS.md: what one module reads of other files', () => {
       if (row.cells[1] === 'nodes' || row.cells[1] === 'mixed') expect([row.name, (row.cells[2] ?? '').length > 0]).toEqual([row.name, true]);
     }
     expect(sites()).toEqual(Object.fromEntries(table.map((row) => [row.name, Number(row.cells[0])])));
+  });
+
+  it('counts no site in an abstract declaration, which ends the member above it', () => {
+    // A base class declares what it calls in `ModuleAnalysis` as abstract: `calleeFunction(` there is a signature, not a site of `read`.
+    const lines = [
+      'export abstract class Section {',
+      '  protected read(node: Ast.Node) {',
+      '    return this.declarationOf(node);',
+      '  }',
+      '  protected abstract calleeFunction(node: CallLike): FnNode | undefined;',
+      '}',
+    ];
+    const out: Record<string, number> = {};
+    count('section.ts', lines, out);
+    expect(out).toEqual({ read: 1 });
   });
 
   it('has a row for each member of the host an analysis asks, saying what it records', () => {
