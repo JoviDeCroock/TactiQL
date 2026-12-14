@@ -28529,7 +28529,9 @@ export class ModuleAnalysis {
       if (same(value, this.skipOuter(input.expression))) return;
       if (this.isFunctionLiteral(value)) {
         // Handed to the call itself, it is a callback, which `callbackAt` gives what is passed beside it (followed there).
-        followedFunction = true;
+        // What it reads is how the library reads the data only where it returns a value (a label, a cell); a handler
+        // (`onSubmit: (values) => void`) is given the data, which the library reads as well (see `handlerType`).
+        if (!this.handlerType(type)) followedFunction = true;
         if (depth > 0) untied(value as FnNode, type);
         return;
       }
@@ -28629,7 +28631,7 @@ export class ModuleAnalysis {
         const takesItem = !!given?.body && !isExternalPath(given.getSourceFile().fileName) &&
           given.parameters.some((parameter) => this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length > 0);
         // (One that takes an item itself is followed where it is handed, `spreadsByReference`: a function beside the data.)
-        if (takesItem) followedFunction = true;
+        if (takesItem && !this.handlerType(type)) followedFunction = true;
         if (depth > 0 && given?.body && !takesItem && !isExternalPath(given.getSourceFile().fileName)) {
           // Of this module: followed as one written in place, and said where it is given.
           if (given.getSourceFile().fileName === this.file) {
@@ -28701,7 +28703,8 @@ export class ModuleAnalysis {
      */
     const untied = (fn: FnNode, declaredTypes: readonly Sync.Type[], written: Ast.Node = fn): void => {
       // A function beside the data, by name too (`cellRenderer: TextCell`): followed or said here, so not the fallback's.
-      followedFunction = true;
+      // (Not a handler: see `handlerType`.)
+      if (!this.handlerType(declaredTypes)) followedFunction = true;
       const typeOf = (at: Ast.Node) => this.withoutNullish(this.typeAt(at));
       const isItem = (at: Ast.Node) => this.facts.direct(typeOf(at)).some((typename) => typenames.includes(typename));
       const holdsData = (at: Ast.Node) => heldIn(typeOf(at)).length > 0;
@@ -29095,7 +29098,8 @@ export class ModuleAnalysis {
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
     if (!call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
       (!beside.length || beside.some((each) => !each.empty))) {
-      const at = plainOther[0]?.value ?? beside.find((each) => !each.empty)?.value ?? input.expression;
+      // (At the data where only handlers are beside it: what they read is not the question.)
+      const at = plainOther[0]?.value ?? beside.find((each) => !each.empty && !this.isFunctionLiteral(this.skipOuter(each.value)))?.value ?? input.expression;
       if (!this.reportedKeys.has(keyOf(at))) {
         this.reportedKeys.add(keyOf(at));
         const text = rowsText;
@@ -29105,8 +29109,10 @@ export class ModuleAnalysis {
         this.report('error', codes.libraryAny, at,
           `Cannot tell which fields "${tag}" reads on "${text}": it is given ${typenames.join(' | ')} data whole, and nothing beside it names a field ` +
             'where the compiler can see it (a field name written out, a function it follows), so only the fields the code names are fetched, ' +
-            `and a field it shows would be missing at run time. Name the fields written out (${this.keyExample(typenames)}), or hand it plain rows ` +
-            `of the fields it shows: ${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+            `and a field it shows would be missing at run time. Name the fields written out (${this.keyExample(typenames)}), or hand it ` +
+            (this.facts.isList(this.withoutNullish(given))
+              ? `plain rows of the fields it shows: ${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`
+              : `a plain object of the fields it shows: { ${fields.map((field) => `${field}: ${text}.${field}`).join(', ')} }.`),
           { recipe: 'plain-rows-for-the-library' });
       }
     }
@@ -29219,6 +29225,25 @@ export class ModuleAnalysis {
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     return members.some((member) => member.flags & TypeFlags.String) && members.every((member) =>
       member.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void));
+  }
+
+  /**
+   * For `libraryKeys`: whether a function's declared type is a handler's, called for what it does and not for a value
+   * (Formik's `onSubmit: (values, helpers) => void | Promise<any>`, `onChange`): every call signature returns `void`,
+   * `undefined`, or a promise of nothing in particular. What such a function reads of the data is not how the library
+   * reads it to show it. False where no type says (a function the library types `any`).
+   */
+  private handlerType(types: readonly Sync.Type[]): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const signatures = this.unionMembers(types).flatMap((member) => this.facts.callSignaturesOf(member));
+    if (!signatures.length) return false;
+    const nothing = (type: Sync.Type) => !!(type.flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Never));
+    return signatures.every((signature) => this.unionMembers([this.checker.getReturnTypeOfSignature(signature)]).every((member) => {
+      if (nothing(member)) return true;
+      const name = member.getSymbol()?.name;
+      if (!member.isTypeReference() || (name !== 'Promise' && name !== 'PromiseLike')) return false;
+      return this.checker.getTypeArguments(member).every((argument) => nothing(argument) || !!(argument.flags & (TypeFlags.Any | TypeFlags.Unknown)));
+    }));
   }
 
   /** For `libraryKeys`: a member type a library reads a list of fields by (papaparse's `fields: string[]`, `string | string[]` of a Fuse key's `name`). */

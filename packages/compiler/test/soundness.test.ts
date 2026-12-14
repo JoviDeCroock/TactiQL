@@ -3471,6 +3471,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.keysBeside_ColumnsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(docs.keysBeside_WeightedQuery).toMatch(/author \{ __typename name \}[^}]*\btext\b/);
   });
+  it('does not take a handler beside the rows for how a package reads them (Formik onSubmit), and does take a function that returns what it shows', () => {
+    // Was: Handler silent, with only what onSubmit reads selected.
+    expect(errors('handlerBeside.tsx')).toEqual(['10:7 TACTIQL1352']);
+    const handler = compile('handlerBeside.tsx').diagnostics.find((diagnostic) => diagnostic.line === 10)!;
+    expect(handler.message).toContain('Cannot tell which fields "Form" reads on "todo"');
+    expect(handler.message).toContain('{ text: todo.text');
+    expect(reportedDocuments('handlerBeside.tsx').handlerBeside_RenderedQuery).toMatch(/\btext\b/);
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();

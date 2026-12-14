@@ -329,3 +329,8 @@ declare module 'rows-out' {
     search(pattern: string): { item: T; score: number }[];
   }
 }
+// A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
+declare module 'form-shell' {
+  export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => JSX.Element; children?: unknown }): JSX.Element;
+  export function Field(props: { name: string }): JSX.Element;
+}
