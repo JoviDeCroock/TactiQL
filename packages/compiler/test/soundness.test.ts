@@ -3464,6 +3464,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.consumedWhole_KeptQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(docs.consumedWhole_ComparedQuery).toMatch(/author \{ __typename name \}/);
   });
+  it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
+    // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
+    expect(errors('keysBeside.tsx')).toEqual([]);
+    const docs = documents('keysBeside.tsx');
+    expect(docs.keysBeside_ColumnsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(docs.keysBeside_WeightedQuery).toMatch(/author \{ __typename name \}[^}]*\btext\b/);
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();

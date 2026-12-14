@@ -28582,13 +28582,29 @@ export class ModuleAnalysis {
             else if (this.isFunctionLiteral(this.skipOuter(initializer))) walk(initializer, [], false, false, path, depth + 1);
             continue;
           }
-          if (declaredType.length && declaredType.every((each) => this.plainKeyType(each)) && !declaredType.some((each) => this.keyPosition(each, tied, 0))) {
+          if (declaredType.length && declaredType.every((each) => this.plainKeyType(each) || this.plainKeyList(each)) && !declaredType.some((each) => this.keyPosition(each, tied, 0))) {
             const inner = this.skipOuter(initializer);
             const text = inner.kind === k.StringLiteral || inner.kind === k.NoSubstitutionTemplateLiteral ? (inner as Ast.StringLiteral).text : undefined;
+            // A list of strings where the member takes one (papaparse's `fields: ['text']`, a Fuse key's `name: ['author',
+            // 'name']`): each that names a field, and the path they make where each step is one. At worst fetched and not read.
+            const texts = text === undefined && inner.kind === k.ArrayLiteralExpression && declaredType.some((each) => this.plainKeyList(each))
+              ? (inner as Ast.ArrayLiteralExpression).elements.map((element) => this.literalKey(element)) : undefined;
             if (text !== undefined && typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) {
               plainNamed.add(name);
               const named = [...path, text].join('.');
               if (!names.has(named)) names.set(named, inner);
+            } else if (texts?.length && texts.every((each) => each !== undefined)) {
+              (inner as Ast.ArrayLiteralExpression).elements.forEach((element, index) => {
+                const each = texts[index]!;
+                if (!typenames.some((typename) => this.schema.field(typename, each.split('.')[0]!))) return;
+                plainNamed.add(name);
+                const named = [...path, each].join('.');
+                if (!names.has(named)) names.set(named, element);
+              });
+              if (texts.length > 1 && this.fieldPath(typenames, texts as string[])) {
+                const named = [...path, ...texts].join('.');
+                if (!names.has(named)) names.set(named, inner);
+              }
             } else if (text === undefined && !this.isFunctionLiteral(inner)) plainOther.push({ name, value: inner });
           }
           walk(initializer, declaredType, false, false, path, depth + 1);
@@ -29203,6 +29219,28 @@ export class ModuleAnalysis {
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     return members.some((member) => member.flags & TypeFlags.String) && members.every((member) =>
       member.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void));
+  }
+
+  /** For `libraryKeys`: a member type a library reads a list of fields by (papaparse's `fields: string[]`, `string | string[]` of a Fuse key's `name`). */
+  private plainKeyList(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = this.unionMembers([type]);
+    const list = (member: Sync.Type) => this.facts.isList(member) && this.listItemTypes(member).length > 0 && this.listItemTypes(member).every((item) => this.plainKeyType(item));
+    return members.some(list) && members.every((member) => list(member) || !!(member.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+  }
+
+  /** Whether names make a path of fields from the data's types (`['author', 'name']`): each a field, each before the last of an object type. */
+  private fieldPath(typenames: readonly string[], parts: readonly string[]): boolean {
+    let types = typenames;
+    for (const [index, part] of parts.entries()) {
+      const field = types.map((type) => this.schema.field(type, part)).find((each) => !!each);
+      if (!field) return false;
+      if (index === parts.length - 1) return true;
+      const named = this.schema.compositeFieldType(field);
+      if (!named) return false;
+      types = this.schema.possibleTypes(named);
+    }
+    return false;
   }
 
   /**

@@ -322,4 +322,10 @@ declare module 'rows-out' {
   export function run<T, R>(data: T, step: (input: T) => R): R;
   export function doneOnly<T extends { done: boolean }>(todos: readonly T[]): number;
   export function doneAndMore<T extends { done: boolean; [key: string]: any }>(todos: readonly T[]): number;
+  // papaparse's `unparse({ fields, data })`; Fuse's keys, a string, a path as a list, or an object with a `name` of either.
+  export function unparseFields<T>(input: { fields: string[]; data: readonly T[] }): string;
+  export class Finder<T> {
+    constructor(list: readonly T[], options?: { keys?: Array<string | string[] | { name: string | string[]; weight?: number; getFn?: (item: T) => string }> });
+    search(pattern: string): { item: T; score: number }[];
+  }
 }
