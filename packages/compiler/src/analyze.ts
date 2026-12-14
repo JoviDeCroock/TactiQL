@@ -97,6 +97,7 @@ import {
 } from './builtins.ts';
 import { refetchProblem, type SchemaModel } from './schema.ts';
 import { graphqlName, moduleNameOf } from './module-names.ts';
+import { keyOf, same } from './node-keys.ts';
 import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, whyRecipe, laterRefusal } from './analyze-messages.ts';
 import type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
@@ -106,6 +107,7 @@ import type {
 
 export { laterRefusal } from './analyze-messages.ts';
 export { moduleNameOf, moduleNamesFor, moduleParts } from './module-names.ts';
+export { same } from './node-keys.ts';
 export type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
   Lost, LiveQuery, DataContext, OpaqueRun, GuardContext, KeyedQuery, LaterSite, FixtureSite,
@@ -871,38 +873,15 @@ function memo<T>(get: () => T): () => T {
   };
 }
 
-/**
- * Identity of a node across the program. An analysis also looks at nodes of other
- * modules (declarations it follows), and nodes of two files can share a span.
- */
-const fileIds = new Map<string, number>();
-/** By source file object: reading `fileName` decodes it from the file's buffer each time. */
-const fileIdOf = new WeakMap<Ast.SourceFile, number>();
-const fileIdOfNode = (node: Ast.Node): number => {
-  const file = node.getSourceFile();
-  let id = fileIdOf.get(file);
-  if (id === undefined) {
-    const name = file.fileName;
-    id = fileIds.get(name);
-    if (id === undefined) fileIds.set(name, (id = fileIds.size));
-    fileIdOf.set(file, id);
-  }
-  return id;
-};
 /** Where the runtime's declarations are: its package, or its sources in this repository. */
 const RUNTIME_PATH = /[\\/](@tactiql[\\/]runtime|packages[\\/]runtime)[\\/]/;
 /** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */
 const PRESENCE = '\u0001';
 const COMPUTED_KEY = '\u0000';
-const keyOf = (node: Ast.Node): string => `${fileIdOfNode(node)}:${node.pos}:${node.end}:${node.kind}`;
 
 /** Identities of a symbol's declarations, comparable between modules of one program. */
 const declarationKeys = (symbol: Sync.Symbol): string[] =>
   symbol.declarations.map((declaration) => `${declaration.path}:${declaration.index}`);
-
-/** The same node: nodes of two files can share a span. */
-export const same = (a: Ast.Node | undefined, b: Ast.Node | undefined): boolean =>
-  !!a && !!b && a.pos === b.pos && a.end === b.end && a.kind === b.kind && fileIdOfNode(a) === fileIdOfNode(b);
 
 const within = (node: Ast.Node, container: Ast.Node): boolean =>
   node.pos >= container.pos && node.end <= container.end;
