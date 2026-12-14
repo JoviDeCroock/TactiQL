@@ -343,3 +343,10 @@ declare module 'draft-kit' {
   export function proxy<T extends object>(value: T): T;
   export function useSnapshot<T extends object>(value: T): Snapshot<T>;
 }
+// react-hook-form's defaults, typed by a deep partial copy of the values; match-sorter's keys, strings and functions of an item.
+declare module 'form-defaults' {
+  type Objects<T> = T extends object ? T : never;
+  type DeepPartial<T> = { [K in keyof T]?: Objects<T[K]> extends never ? T[K] : DeepPartial<T[K]> };
+  export function useDefaults<T>(options: { defaultValues?: DeepPartial<T> }): { register(name: string): object };
+  export function sortMatches<T>(items: readonly T[], query: string, options: { keys: ReadonlyArray<string | ((item: T) => string)> }): T[];
+}

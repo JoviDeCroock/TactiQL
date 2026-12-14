@@ -2804,8 +2804,10 @@ export class ModuleAnalysis {
         if (!path.length) own = [...(this.objectProperties(literal) ?? [])].filter(([other]) => other !== name).map(([, value]) => value);
         path.unshift(name);
         node = literal;
-      } else if (parent.kind === k.ArrayLiteralExpression && (path.length || (!!parent.parent && this.isCallLike(parent.parent)))) {
-        // (Or an element of a list handed to a call itself: remeda's `sortBy(todos, [(todo) => todo.text, 'desc'])`.)
+      } else if (parent.kind === k.ArrayLiteralExpression && (path.length || (!!parent.parent && (this.isCallLike(parent.parent) ||
+        (parent.parent.kind === k.PropertyAssignment && same((parent.parent as Ast.PropertyAssignment).initializer, parent)))))) {
+        // (Or an element of a list handed to a call itself: remeda's `sortBy(todos, [(todo) => todo.text, 'desc'])`; or of a
+        // list in an object handed to it: match-sorter's `{ keys: ['text', (todo) => todo.author.name] }`.)
         path.unshift(ELEMENT);
         node = parent;
       } else if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
@@ -28457,6 +28459,9 @@ export class ModuleAnalysis {
     const plainOther: { name: string; value: Ast.Node }[] = [];
     // A function the walk followed (a column's `render` written in place): what it reads is selected where it is read.
     let followedFunction = false;
+    // Whether the call has a place that names a field of the data (a key of `T`, a member typed as a field name): only then
+    // is writing the field there a fix (see the end).
+    let keyPlace = false;
     // What an element is given beside the data that may name its fields (props typed by `T`, its children), and whether each
     // is written empty (`columns={[]}`): see the end.
     const beside: { value: Ast.Node; empty: boolean }[] = [];
@@ -28536,6 +28541,7 @@ export class ModuleAnalysis {
         return;
       }
       const key = keyed || type.some((each) => this.keyPosition(each, tied, 0));
+      if (key) keyPlace = true;
       if (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) {
         const text = (value as Ast.StringLiteral).text;
         if (key) {
@@ -28585,6 +28591,7 @@ export class ModuleAnalysis {
             continue;
           }
           if (declaredType.length && declaredType.every((each) => this.plainKeyType(each) || this.plainKeyList(each)) && !declaredType.some((each) => this.keyPosition(each, tied, 0))) {
+            keyPlace = true;
             const inner = this.skipOuter(initializer);
             const text = inner.kind === k.StringLiteral || inner.kind === k.NoSubstitutionTemplateLiteral ? (inner as Ast.StringLiteral).text : undefined;
             // A list of strings where the member takes one (papaparse's `fields: ['text']`, a Fuse key's `name: ['author',
@@ -29109,8 +29116,8 @@ export class ModuleAnalysis {
         this.report('error', codes.libraryAny, at,
           `Cannot tell which fields "${tag}" reads on "${text}": it is given ${typenames.join(' | ')} data whole, and nothing beside it names a field ` +
             'where the compiler can see it (a field name written out, a function it follows), so only the fields the code names are fetched, ' +
-            `and a field it shows would be missing at run time. Name the fields written out (${this.keyExample(typenames)}), or hand it ` +
-            (this.facts.isList(this.withoutNullish(given))
+            `and a field it shows would be missing at run time. ${keyPlace ? `Name the fields written out (${this.keyExample(typenames)}), or hand it` : 'Hand it'} ` +
+            (this.facts.isList(this.withoutNullish(rowsInside ? this.typeAt(rowsInside) : given))
               ? `plain rows of the fields it shows: ${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`
               : `a plain object of the fields it shows: { ${fields.map((field) => `${field}: ${text}.${field}`).join(', ')} }.`),
           { recipe: 'plain-rows-for-the-library' });
@@ -30904,6 +30911,9 @@ export class ModuleAnalysis {
   private selectExpected(targets: readonly Target[], expected: Sync.Type, site: Ast.Node, unseen: string | undefined, depth: number, listDepth = 0): void {
     const { TypeFlags } = this.host.backend.sync;
     if (depth > 8) {
+      // (Under TACTIQL1352, a package's type that reads every field: its fix, the fields handed as a plain object, is the one.)
+      const start = site.getStart(this.sourceFile);
+      if (this.diagnostics.some((diagnostic) => diagnostic.code === codes.libraryAny && diagnostic.start <= start && site.end <= diagnostic.end)) return;
       this.report('error', codes.structuralDepth, site,
         `The type "${this.text(site)}" is passed as nests deeper than the compiler follows (it may be recursive). ` +
         'Pass it to a function or component that takes the schema type itself (it gets a fragment), or use a type that stops nesting.');
@@ -30983,6 +30993,10 @@ export class ModuleAnalysis {
         return;
       }
       if (definition.args.length && !readableWithout(definition)) {
+        // (Where TACTIQL1352 stands over it, a package's type that reads every field, `defaultValues: DeepPartial<T>`, the fix
+        // is the fields handed as a plain object, said there; calling a field here is not one the user can make.)
+        const start = site.getStart(this.sourceFile);
+        if (this.diagnostics.some((diagnostic) => diagnostic.code === codes.libraryAny && diagnostic.start <= start && site.end <= diagnostic.end)) return;
         this.report('error', codes.structuralArguments, site,
           `"${this.text(site)}" is passed where "${name}" is read as a plain property, but ${name} takes arguments. ` +
           `Call ${name}({ ... }) here and pass the result instead.`);

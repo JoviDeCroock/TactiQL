@@ -3485,6 +3485,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.draftReads_TrimmedQuery).toMatch(/author \{ __typename name \}[^}]*\bdone\b[^}]*\btext\b/);
     expect(errors('draftReads.tsx')).toContain('26:28 TACTIQL1001');
   });
+  it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
+    // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
+    expect(errors('packageTexts.tsx')).toEqual(['14:53 TACTIQL1352']);
+    expect(reportedDocuments('packageTexts.tsx').packageTexts_MatchesQuery).toMatch(/author \{ __typename name \}/);
+    // A package element with no place that names a field: the fix is plain rows, not fields written out.
+    const bare = compile('optionGroups.tsx').diagnostics.find((diagnostic) => diagnostic.line === 13)!;
+    expect(bare.message).not.toContain('Name the fields written out');
+    expect(bare.message).toContain('Hand it plain rows of the fields it shows: todos.map((todo) => ({');
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
