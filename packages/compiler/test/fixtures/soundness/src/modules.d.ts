@@ -391,6 +391,9 @@ declare module 'draft-kit' {
   export function produce<Base>(base: Base, recipe: (draft: Draft<Base>) => void): Base;
   export function proxy<T extends object>(value: T): T;
   export function useSnapshot<T extends object>(value: T): Snapshot<T>;
+  // Not the data deeper: each field made a stream of it, as the fixture of a subscription is typed.
+  export type Answer<T> = [T] extends [(args: infer A) => infer R] ? AsyncIterable<R> | ((args: A) => AsyncIterable<R>) : AsyncIterable<T>;
+  export type Streams<T> = { [K in keyof T]?: Answer<T[K]> };
 }
 // react-hook-form's defaults, typed by a deep partial copy of the values; match-sorter's keys, strings and functions of an item.
 declare module 'form-defaults' {

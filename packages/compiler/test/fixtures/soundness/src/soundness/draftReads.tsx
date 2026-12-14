@@ -1,5 +1,5 @@
-import { produce, proxy, useSnapshot } from 'draft-kit';
-import { startQuery } from '../graphql';
+import { produce, proxy, type Streams, useSnapshot } from 'draft-kit';
+import { startQuery, type Todo } from '../graphql';
 
 // A read through the draft is a read of the data (a write selects the field too, as a write to a copy of the data does).
 // Was: nothing selected for the draft's reads.
@@ -25,4 +25,9 @@ export function Snapped() {
   const local = useMemo(() => proxy({ todos }), [todos]);
   const snap = useSnapshot(local);
   return <p>{snap.todos[0]?.text}</p>;
+}
+// Not the data: a prop typed by a type that makes a stream of each field is no Todo, so it gets no fragment, and a read of
+// it is no read of a field. Was: a fragment on Todo selecting \`text\` (a fixture printed for it would not type-check).
+export function Streamed({ streams }: { streams: Streams<Todo> }) {
+  return <p>{streams.text ? 'streaming' : ''}</p>;
 }

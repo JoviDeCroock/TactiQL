@@ -3590,11 +3590,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.handlerBeside_FieldsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(docs.handlerBeside_RenderedQuery).toMatch(/\btext\b/);
   });
-  it('reads through a deep mapped type of the data as reads of the data (immer drafts), and says a snapshot hook keeps it across renders (valtio)', () => {
+  it('reads through a deep mapped type of the data as reads of the data (immer drafts), not through one that makes a stream of each field, and says a snapshot hook keeps it across renders (valtio)', () => {
     // Was: the draft's reads selected nothing (text, author.name), and the snapshot's read said nothing.
     const docs = reportedDocuments('draftReads.tsx');
     expect(flat(docs.draftReads_TrimmedQuery!)).toMatch(/author \{ __typename name \}[^}]*\bdone\b[^}]*\btext\b/);
     expect(errors('draftReads.tsx')).toContain('26:28 TACTIQL1001');
+    // A type that makes a stream of each field (a subscription's fixture) is not the data: no fragment for a prop of it.
+    expect([...compilerOf('draftReads.tsx').analyze(file('draftReads.tsx'))!.fragments.values()].map((fragment) => fragment.name))
+      .not.toContain('draftReads_Streamed_streams');
   });
   it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
     // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
