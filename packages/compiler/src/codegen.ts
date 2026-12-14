@@ -97,11 +97,12 @@ function doc(description: string | null | undefined, deprecation: string | null 
 
 /**
  * The custom scalars of a schema that `scalars` gives no TypeScript type: the generated
- * module types them `unknown` until it does.
+ * module types them `unknown` until it does. One whose name starts with `_` is the server's own
+ * (federation's `_Any`, `_FieldSet`), which an app does not read or send.
  */
 export function unconfiguredScalars(model: SchemaModel, scalars: Readonly<Record<string, string>> | undefined): string[] {
   return Object.values(model.schema.getTypeMap())
-    .filter((type) => isScalarType(type) && !type.name.startsWith('__') && !(type.name in BUILTIN_SCALARS) && !(scalars && Object.hasOwn(scalars, type.name)))
+    .filter((type) => isScalarType(type) && !type.name.startsWith('_') && !(type.name in BUILTIN_SCALARS) && !(scalars && Object.hasOwn(scalars, type.name)))
     .map((type) => type.name)
     .sort();
 }

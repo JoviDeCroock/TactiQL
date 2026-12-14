@@ -372,8 +372,19 @@ interface SchemaType {
 interface SchemaField {
   name: string;
   type: SchemaType;
-  args: readonly { name: string; type: SchemaType; defaultValue?: unknown }[];
+  args: readonly SchemaArg[];
 }
+
+/** graphql-js 17 keeps a default from SDL in `default`, earlier versions in `defaultValue`. */
+interface SchemaArg {
+  name: string;
+  type: SchemaType;
+  default?: unknown;
+  defaultValue?: unknown;
+}
+
+/** An argument the call must pass: non-null, without a default. */
+const needed = (arg: SchemaArg): boolean => arg.type.toString().endsWith('!') && arg.default === undefined && arg.defaultValue === undefined;
 
 /** `[Book!]!` → { list: true, item nullable: false, nullable: false, name: 'Book' }. */
 function shape(type: SchemaType): { list: boolean; itemNullable: boolean; nullable: boolean; name: string } {
@@ -394,13 +405,37 @@ function pascal(name: string): string {
   return name.replace(/(^|_)([a-z])/g, (_match, _sep: string, char: string) => char.toUpperCase()).replace(/^[a-z]/, (char) => char.toUpperCase());
 }
 
+/** One of a list's items: `books` → `book`, `entities` → `entity`, `addresses` → `address`; `item` for a name not in -s. */
+export function singular(name: string): string {
+  if (/[^aeiou]ies$/.test(name)) return `${name.slice(0, -3)}y`;
+  if (/(ss|x|z|ch|sh)es$/.test(name)) return name.slice(0, -2);
+  return name.endsWith('s') && !name.endsWith('ss') && name.length > 1 ? name.slice(0, -1) : 'item';
+}
+
 /**
- * The first component to write: the schema's first query field, its required arguments as
- * props, a list rendered with its key and a field to show.
+ * The first component to write: the schema's first query field an app reads, its required arguments
+ * as props, a list rendered with its key and a field to show. A field whose name starts with `_`
+ * is the server's own (federation's `_entities`, `_service`), and one with a required argument the
+ * component cannot take as a plain prop (an input object, a custom scalar) is skipped.
  */
 export function firstComponent(model: SchemaModel, generated: string): { name: string; code: string } | undefined {
   const query = model.queryType ? (model.schema.getType(model.queryType) as SchemaType | undefined) : undefined;
-  const field = Object.values(query?.getFields?.() ?? {}).find((candidate) => !candidate.name.startsWith('__'));
+  const plain = (type: SchemaField['type']) => {
+    const named = model.schema.getType(shape(type).name) as SchemaType | undefined;
+    return shape(type).name in SCALAR_TYPES || !!named?.getValues;
+  };
+  const required = (candidate: SchemaField) => candidate.args.filter(needed);
+  const objects = (candidate: SchemaField) => {
+    const type = model.schema.getType(shape(candidate.type).name) as SchemaType | undefined;
+    return !!type?.getFields || !!type?.getTypes;
+  };
+  // The first field, in the schema's order, the user renders without inventing a value: no required argument,
+  // and an object or a list of them. Only where there is none, one whose required arguments are plain props.
+  const candidates = Object.values(query?.getFields?.() ?? {}).filter((candidate) => !candidate.name.startsWith('_') && required(candidate).every((arg) => plain(arg.type)));
+  const field =
+    candidates.find((candidate) => objects(candidate) && !required(candidate).length) ??
+    candidates.find(objects) ??
+    candidates[0];
   if (!field) return undefined;
   const result = shape(field.type);
   const target = model.schema.getType(result.name) as SchemaType | undefined;
@@ -409,7 +444,7 @@ export function firstComponent(model: SchemaModel, generated: string): { name: s
   if (types.has(name)) name = `${name}View`;
 
   const args: Arg[] = field.args
-    .filter((arg) => arg.type.toString().endsWith('!') && arg.defaultValue === undefined)
+    .filter(needed)
     .map((arg) => {
       const argShape = shape(arg.type);
       const base = SCALAR_TYPES[argShape.name] ?? argShape.name;
@@ -435,7 +470,7 @@ export function firstComponent(model: SchemaModel, generated: string): { name: s
   const label = LABELS.find(scalar) ?? Object.keys(fields).find((key) => key !== 'id' && scalar(key)) ?? (scalar('id') ? 'id' : undefined);
   const hasId = scalar('id');
   const variable = result.list ? (field.name.endsWith('s') ? field.name : `${field.name}List`) : field.name;
-  const item = result.list ? (field.name.endsWith('s') && field.name.length > 1 ? field.name.slice(0, -1) : 'item') : variable;
+  const item = result.list ? singular(field.name) : variable;
   const object = !!target?.getFields || !!target?.getTypes;
   const show = (value: string, nullable: boolean) =>
     object ? (target?.getTypes && !label ? `${value}${nullable ? '?' : ''}.__typename` : `${value}${nullable ? '?' : ''}.${label ?? '__typename'}`) : `String(${value})`;
