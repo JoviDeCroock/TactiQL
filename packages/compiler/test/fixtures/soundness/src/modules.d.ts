@@ -339,6 +339,10 @@ declare module 'constrained-package' {
   export function treeConcrete(rows: readonly TreeNode[]): number;
   export function treeGeneric<T extends { text: string; author?: { name: string; todos?: T[] } }>(rows: readonly T[]): number;
   export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
+  export function intersected<T extends { done: boolean } & { text: string }>(rows: readonly T[]): number;
+  export function eitherOf<T extends { done: boolean } | { text: string }>(rows: readonly T[]): number;
+  export function maybeDone<T extends { done: boolean } | undefined>(rows: readonly T[]): number;
+  export function textOrCall<T extends { text: string } | ((at: number) => number)>(rows: readonly T[]): number;
 }
 // A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
 declare module 'box-package' {
@@ -346,10 +350,15 @@ declare module 'box-package' {
     add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
     // Ways in that are not a row or a list of them: a getter, a part that is filled itself.
     from(source: () => readonly T[]): void; group(): Boxed<T>; each(visit: (item: T) => void): void;
+    // A list of its own, a callback given that list to change, a method it may not have.
+    items: T[]; update(edit: (items: T[]) => void): void; addLater?(item: T): void;
   }
   export function createBox<T>(items: readonly T[]): Boxed<T>;
+  export function openBox<T>(items: readonly T[]): Promise<Boxed<T>>;
+  export function keep<T>(value: T): T;
   export function addAll<T>(box: Boxed<T>, items: readonly T[]): void;
   export class Box<T> { constructor(items: readonly T[]); add(item: T): void; first(): T }
+  export class Indexed<T> { constructor(items: readonly T[]); addNamed<U extends T & { text: string }>(item: U): void; first(): T }
   // As Fuse.js's: what a search finds, with the row it found.
   export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
 }

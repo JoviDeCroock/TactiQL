@@ -83,3 +83,10 @@ export function AddedAll() {
   boxes.addAll(box, startQuery().todos({ limit: 5 }));
   return box.first().done;
 }
+
+// A row put in at a method's own type parameter, constrained to what the object holds.
+export function AddedAsNamed() {
+  const index = new boxes.Indexed(startQuery().todos({ limit: 18 }));
+  index.addNamed(startQuery().todos({ limit: 19 })[0]!);
+  return index.first().done;
+}
