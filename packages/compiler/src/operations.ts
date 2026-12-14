@@ -21,7 +21,8 @@ import { Hoisting } from './hoisting.ts';
 import { createSelectionSet, type Argument, type ArgValue, type FeedOrigin, type FragmentIR, type JsLiteral, type OperationIR, type RootIR, type SelectionSet, type VariableDef } from './ir.ts';
 import { graphqlName } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
-import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { alternatives, listed, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { listOptions } from './optimistic-lists.ts';
 import { printArguments } from './print.ts';
 import { refetchProblem } from './schema.ts';
 
