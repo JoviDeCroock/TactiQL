@@ -508,7 +508,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 
 | Method | Sites | Reads | What it reads of another file |
 | --- | --- | --- | --- |
-| `refetchFieldOf` | 1 | path | (`declarationKeys`, a function of the module after it) each declaration's path and index |
+| `declarationKeys` | 1 | path | each declaration's path and index |
 | `isLocalBinding` | 2 | own |  |
 | `declarationOf` | 3 | nodes | the gateway: the declaration of a name, in whichever file it is; each caller says what it reads of it |
 | `isExternalCallLike` | 1 | path |  |
