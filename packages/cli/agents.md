@@ -1,6 +1,6 @@
 # tactiql: guide for coding agents
 
-This project fetches GraphQL data with tactiql: a compiler writes the queries from what the code reads.
+This project fetches GraphQL data with tactiql: a compiler writes the queries from what the code reads. <!-- tactiql:run -->
 
 ## Topics: `tactiql agents <topic>` prints one, from the installed version (so always current); read it before the task
 

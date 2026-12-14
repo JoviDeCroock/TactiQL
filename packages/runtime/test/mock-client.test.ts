@@ -141,7 +141,7 @@ describe('mockClient', () => {
     const message =
       // By field names, as the code reads them: not the response keys of the compiled document.
       'tactiql: the fixture for ProjectScreenQuery has no `viewer.project.drafts` (Project.drafts), which the operation selects. ' +
-      'Add drafts to the Project at viewer.project, or run `tactiql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.';
+      'Add drafts to the Project at viewer.project, or run `npx --no -- tactiql print --fixture <Screen>`, which prints a fixture with every field the screen\'s queries select.';
     expect(error!.graphQLErrors[0]!.message).toBe(message);
     // Said once, as the request was answered (by default thrown: the test run fails, naming it).
     expect(said).toEqual([message]);

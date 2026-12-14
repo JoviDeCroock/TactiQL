@@ -76,9 +76,9 @@ import {
 } from '@tactiql/compiler';
 import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
-import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
+import { agentGuide, fullGuide, staleGuide, topicAlone, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
-import { runner, runtimeInstall } from './runner.ts';
+import { runnable, runner, runtimeInstall } from './runner.ts';
 import { transform } from './transform.ts';
 import { checkWatch } from './watch.ts';
 
@@ -269,8 +269,9 @@ function help(command?: string): string {
   if (entry) {
     return `${entry.usage}\n\n${entry.summary}.\n${entry.details ? `\n${entry.details}\n` : ''}\nExample:\n  ${entry.example}\n\n${OPTIONS}\n`;
   }
-  const width = Math.max(...Object.values(COMMANDS).map((value) => value.usage.length - 6));
-  const lines = Object.values(COMMANDS).map((value) => `  ${value.usage.slice(6).padEnd(width)}  ${value.summary}`);
+  const name = (usage: string) => usage.slice('tactiql '.length);
+  const width = Math.max(...Object.values(COMMANDS).map((value) => name(value.usage).length));
+  const lines = Object.values(COMMANDS).map((value) => `  ${name(value.usage).padEnd(width)}  ${value.summary}`);
   return `tactiql <command> [options]\n\nCommands:\n${lines.join('\n')}\n\n${OPTIONS}\n\nRun "tactiql <command> --help" for an example.\n`;
 }
 
@@ -485,7 +486,28 @@ function ownerOf(
   };
 }
 
+/**
+ * Runs the CLI. Every command what it prints names is written as this project runs it (`runnable`):
+ * the form of the directory it runs in, the `--cwd` one once the arguments are read.
+ */
 export async function main(argv: string[]): Promise<void> {
+  let form = runner(process.cwd());
+  const saved = { log: console.log, error: console.error, write: process.stdout.write };
+  const rewrite = (values: unknown[]) => values.map((value) => (typeof value === 'string' ? runnable(value, form) : value));
+  console.log = (...values: unknown[]) => saved.log(...rewrite(values));
+  console.error = (...values: unknown[]) => saved.error(...rewrite(values));
+  process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) =>
+    (saved.write as (...args: unknown[]) => boolean).call(process.stdout, typeof chunk === 'string' ? runnable(chunk, form) : chunk, ...rest)) as typeof process.stdout.write;
+  try {
+    await mainIn(argv, (directory) => (form = runner(directory)));
+  } finally {
+    console.log = saved.log;
+    console.error = saved.error;
+    process.stdout.write = saved.write;
+  }
+}
+
+async function mainIn(argv: string[], runsIn: (directory: string) => void): Promise<void> {
   const started = performance.now();
   let context: Context | undefined;
   try {
@@ -522,6 +544,7 @@ export async function main(argv: string[]): Promise<void> {
       },
     });
     const [command, ...rest] = positionals;
+    runsIn(resolve(values.cwd ?? process.cwd()));
     if (!command || values.help) {
       console.log(help(command));
       return;
@@ -814,7 +837,7 @@ async function run(
     case 'explain':
       return explain(context, args[0]);
     case 'agents':
-      return agents(args, options);
+      return agents(args, options, runner(context.cwd));
     case 'init':
       return initProject(context, { agents: options.agents ?? false, dryRun: options.dryRun ?? false, schema: options.schema, headers: options.header ?? [] });
     case 'codegen': {
@@ -1030,9 +1053,9 @@ function testOnlySummary(operations: readonly LinkedOperation[]): string {
 }
 
 /** `tactiql agents [topic] [--topics | --all]`. */
-function agents(args: string[], options: { topics?: boolean | undefined; all?: boolean | undefined }): number {
+function agents(args: string[], options: { topics?: boolean | undefined; all?: boolean | undefined }, form: string): number {
   if (options.all) {
-    process.stdout.write(fullGuide());
+    process.stdout.write(fullGuide(form));
     return 0;
   }
   if (options.topics) {
@@ -1040,7 +1063,7 @@ function agents(args: string[], options: { topics?: boolean | undefined; all?: b
     return 0;
   }
   if (!args.length) {
-    process.stdout.write(agentGuide());
+    process.stdout.write(agentGuide(form));
     return 0;
   }
   const topic = findTopic(args.join(' '));
@@ -1049,7 +1072,7 @@ function agents(args: string[], options: { topics?: boolean | undefined; all?: b
     process.stdout.write(topicList());
     return 1;
   }
-  process.stdout.write(topicGuide(topic));
+  process.stdout.write(topicAlone(topic, form));
   return 0;
 }
 
