@@ -35,7 +35,7 @@ export abstract class FragmentArguments extends AmbientValues {
   protected abstract mayBeProjectFunction(expression: Ast.Node): boolean;
   /** The functions a call of a member of a class, interface or object type of the project may run (`base.render(todo)`, `this.draw(todo)`). */
   protected abstract memberImplementations(callee: Ast.Node): Passed | undefined;
-  /** Whether `fn` changes what `reference` (`x`, `props.x`) holds, by the rule for an argument (see `argumentWrite`), anywhere in it. */
+  /** Whether `fn` changes what `reference` (`x`, `props.x`) holds, by the rule for an argument (see `argumentWrite`), anywhere in it (in `WriteRuleAnalysis`). */
   protected abstract reassignedIn(fn: FnNode, reference: Ast.Node): boolean;
 
   // ---------------------------------------------------------------------------

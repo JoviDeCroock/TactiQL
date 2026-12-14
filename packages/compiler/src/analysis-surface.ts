@@ -23,7 +23,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract nameOfProperty(name: Ast.Node | undefined): string | undefined;
   /** What a callee names, as every classification of calls sees it: the binding or property it reads, with its symbol; undefined for a callee that names nothing the compiler can tell. */
   protected abstract calleeTarget(callee: Ast.Node, keys?: 'literal' | 'typed', depth?: number): CalleeTarget | undefined;
-  /** Whether a symbol's code is out of sight: declared in a package or a declaration file, and in the project only by types an interface adds (as `libraryDeclarations`). */
+  /** Whether a symbol's code is out of sight: declared in a package or a declaration file, and in the project only by types an interface adds (as `libraryDeclarations`) (in `WriteRuleAnalysis`). */
   protected abstract outOfSight(handles: Sync.Symbol['declarations']): boolean;
   /** The project function a call or JSX element runs: what a `const` wrapper wraps, the declaration of its signature, or what its callee names; undefined for a library's. */
   protected abstract calleeFunction(node: CallLike): FnNode | undefined;
@@ -47,4 +47,10 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract writesOf(name: Ast.Node): readonly Write[];
   /** Name a function goes by: its own, or that of the variable/property it is assigned to. */
   protected abstract functionName(fn: FnNode): string | undefined;
+  /** Which entry point of the generated module a call calls (`startQuery`, `refetch`, ...), if any. */
+  protected abstract generatedEntry(call: Ast.CallExpression): string | undefined;
+  /** Whether `name` (the `value` of `count.value`, the `peek` of `count.peek()`) is a member of a `@preact/signals` signal, recognised by the symbol it resolves to. */
+  protected abstract isSignalMember(name: Ast.Node): boolean;
+  /** The parameter of `fn` (and the names below it) an expression reads: as `paramPathOf`, and also for a constructor, whose parameters `paramPathOf` does not know (`constructor(callback) { callback(); }`). */
+  protected abstract ownParamPath(expression: Ast.Node, fn: FnNode): { index: number; path: readonly string[] } | undefined;
 }

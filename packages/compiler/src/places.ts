@@ -56,7 +56,7 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract ambientSource(_root: FragmentIR, read: AmbientValueRead, expression: Ast.Node, hint: string, expr?: string): Omit<AmbientValue, 'name' | 'type'>;
   /** TACTIQL1004 at a write, in the function reading a fragment's data, that runs while it renders and before an ambient value of it is read (`CFG.size = 64; user.avatar({ size: CFG.size })`). */
   protected abstract ambientWritten(expression: Ast.Node, root: FragmentIR): boolean;
-  /** What the built-in classifiers (builtins.ts) ask of this analysis, made once. */
+  /** What the built-in classifiers (builtins.ts) ask of this analysis, made once (in `WriteRuleAnalysis`). */
   protected abstract get builtins(): CopyHooks & LeafHooks;
   /** Whether an expression can be evaluated where the query starts: free of side effects, using only bindings that exist by then, and unchanged before the read (see `writtenAfter`). */
   protected abstract canHoist(expression: Ast.Node, operation: OperationIR, rule?: WriteRule): boolean;
@@ -78,8 +78,6 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract isListValue(node: Ast.Node): boolean;
   /** A literal, under parentheses and `as`. */
   protected abstract isLiteralish(node: Ast.Node): boolean;
-  /** Whether `name` (the `value` of `count.value`, the `peek` of `count.peek()`) is a member of a `@preact/signals` signal, recognised by the symbol it resolves to. */
-  protected abstract isSignalMember(name: Ast.Node): boolean;
   /** The key fields printing selects in each set whatever the code reads (see `withKeys` in print.ts): a read of one behind a guard gets no variable, which would go unused. */
   protected abstract keyedFields(set: SelectionSet, inherited: readonly string[] | undefined): Map<SelectionSet, Set<string>>;
   /** Whether a statement may leave the code after it unrun: it returns, throws, or breaks out of or continues a loop around it. */
@@ -90,13 +88,11 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract noteFragmentGuard(fragment: FragmentIR, key: string, node: Ast.Node): void;
   /** Records the guards a variable (an operation's) or argument (a fragment's) tests (see `guardSourcesOf`). */
   protected abstract noteGuardVariable(root: RootIR, name: string, sites: readonly { start: number; end: number }[]): void;
-  /** The parameter of `fn` (and the names below it) an expression reads: as `paramPathOf`, and also for a constructor, whose parameters `paramPathOf` does not know (`constructor(callback) { callback(); }`). */
-  protected abstract ownParamPath(expression: Ast.Node, fn: FnNode): { index: number; path: readonly string[] } | undefined;
   /** Edits that rename the names a page parameter binds within a range (see `pageParamText`). */
   protected abstract pageParamEdits(root: Ast.Node): Edit[];
   /** The first binding in an expression that is assigned after it is declared, if any. */
   protected abstract reassignedBinding(expression: Ast.Node): Ast.Identifier | undefined;
-  /** Whether the callee of a call declares a function for its parameter `index` (any parameter, for undefined): a callback it may call. */
+  /** Whether the callee of a call declares a function for its parameter `index` (any parameter, for undefined): a callback it may call (in `WriteRuleAnalysis`). */
   protected abstract takesFunctionAt(call: Ast.CallExpression | Ast.NewExpression, index: number | undefined): boolean;
   /** Applies the rewrites that fall inside a range to the source text of that range. */
   protected abstract textWithEdits(start: number, end: number, edits: readonly Edit[]): string;
@@ -108,7 +104,7 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract unknownPart(expression: Ast.Node, fn: FnNode | undefined): string | undefined;
   /** The name of the variable an argument value becomes: that of the expression when it is a plain name or member (`continent`, `props.continent`, a signal's `.value`), else the path of input fields it is written at (`filter_continent_eq`). */
   protected abstract variableHint(expression: Ast.Node, path: readonly string[]): string;
-  /** A write that changes, between the start of the query and the read, what a hoisted expression reads. */
+  /** A write that changes, between the start of the query and the read, what a hoisted expression reads (in `WriteRuleAnalysis`). */
   protected abstract writtenAfter(expression: Ast.Node, meta: OperationMeta, rule: WriteRule): StaleWrite | undefined;
 
   // ---------------------------------------------------------------------------

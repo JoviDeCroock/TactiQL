@@ -50,8 +50,6 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   protected abstract branchName(node: Ast.Node): string | undefined;
   /** How a call runs a definition: `startQuery(def, ...)`, or `preload`, `fetch` or `watch` of what `connect(client)` returned; undefined for any other call. */
   abstract definitionUse(call: Ast.CallExpression): DefinitionUse | undefined;
-  /** Which entry point of the generated module a call calls (`startQuery`, `refetch`, ...), if any. */
-  protected abstract generatedEntry(call: Ast.CallExpression): string | undefined;
   /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures. */
   protected abstract heldTypenames(type: Sync.Type): readonly string[];
   /** A call of `mock()` from `@tactiql/runtime/testing`, recognised by the module that declares it. */
