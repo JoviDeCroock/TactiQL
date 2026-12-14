@@ -48,7 +48,7 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   protected abstract acrossRenders(what: string): string;
   /** The name a callee is known by: `f` for `f`, `o.f`, `o['f']` or `o[key]` (`const key = 'f'`). */
   protected abstract branchName(node: Ast.Node): string | undefined;
-  /** How a call runs a definition: `startQuery(def, ...)`, or `preload`, `fetch` or `watch` of what `connect(client)` returned; undefined for any other call. */
+  /** How a call runs a definition: `startQuery(def, ...)`, or `preload`, `fetch` or `watch` of what `connect(client)` returned; undefined for any other call (in `Operations`). */
   abstract definitionUse(call: Ast.CallExpression): DefinitionUse | undefined;
   /** The schema types a value of a library type may hold: in its type arguments, or else in its properties and index signatures. */
   protected abstract heldTypenames(type: Sync.Type): readonly string[];
@@ -60,16 +60,10 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   protected abstract pagesOfResult(value: Value): Value;
   /** The expression naming the context a JSX element provides, by syntax. */
   protected abstract providerNamed(node: Ast.Node): Ast.Node | undefined;
-  /** Expressions a function can return. */
-  protected abstract returnsOf(fn: FnNode): Ast.Node[];
-  /** An expression's text on one line, cut at 60 characters. */
-  protected abstract shortText(node: Ast.Node): string;
   /** The text of a string literal key (`'fetch'`, `` `fetch` ``), else undefined. */
   protected abstract stringKey(key: Ast.Node): string | undefined;
   /** What a function of this module returns, as far as schema data goes (computed where its parameters resolve to its fragments, replayed by callers). */
   abstract summaryOf(fn: FnNode): readonly Returned[];
-  /** Where a value that may be one of several expressions comes from: untraceable when one of them carries schema data that cannot be traced. */
-  protected abstract union(nodes: readonly (Ast.Node | undefined)[]): Value;
   /** Every member path of a summary that holds the function's own query data. */
   protected abstract visitQueryReturns(items: readonly Returned[], path: readonly string[], found: (path: readonly string[], on: string, split?: true) => void): void;
 

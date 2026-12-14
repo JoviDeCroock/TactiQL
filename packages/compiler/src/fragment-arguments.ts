@@ -27,8 +27,6 @@ export abstract class FragmentArguments extends AmbientValues {
   protected abstract classMethodCall(callee: Ast.Node): boolean;
   /** The function a declaration runs: a function (an overload's implementation), what a variable or `export default` holds, the function `useAction` was given for its `run`. */
   protected abstract functionFromDeclaration(node: Ast.Node | undefined, depth?: number): FnNode | undefined;
-  /** Follows a function value to its implementation, through wrappers declared outside the project (`memo(fn)`). */
-  protected abstract functionFromExpression(expression: Ast.Node, depth?: number): FnNode | undefined;
   /** Which functions a callee may run: the one decision every call, callback, JSX tag and summary of what a function runs goes through. */
   protected abstract functionsRun(callee: Ast.Node): Passed & { unknown?: Ast.Node };
   /** The functions a call of a member of a class, interface or object type of the project may run (`base.render(todo)`, `this.draw(todo)`). */

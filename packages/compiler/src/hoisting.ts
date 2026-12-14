@@ -49,21 +49,17 @@ export abstract class Hoisting extends WriteRuleAnalysis {
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
   /** A call's arguments; a tagged template's are its strings, then each substitution. */
   protected abstract argumentsOf(call: Ast.CallExpression | Ast.TaggedTemplateExpression): readonly Ast.Node[];
-  /** A name compiled code introduces (`$tactiqlVerify`, an artifact, a page parameter), unique in this module */
-  abstract binding(base: string): string;
   /** Whether the `this` an `api.query()` callback reads is the one where the call is made, and that is the instance of a class or an object literal. */
   protected abstract copiedThis(callback: FnNode): boolean;
-  /** Whether a function is the callback of a `defineQuery()` call, in any module. */
+  /** Whether a function is the callback of a `defineQuery()` call, in any module (in `Operations`). */
   protected abstract isDefinitionCallback(fn: FnNode): boolean;
-  /** `Object`, `Array`, `Promise`, `undefined`: the global of that name, not a binding of the project's (a parameter named `undefined`, a local `JSON`) or an import of a package's (`import { Promise } from 'bluebird'`). */
-  protected abstract isGlobalObject(node: Ast.Node, name: string): boolean;
   /** A member of a module-level `const` of the project (`page.limit`, `SIZES['large']`), not a signal's value: the same object wherever it is read, like the const itself. */
   protected abstract moduleConstMember(node: Ast.Node): boolean;
   /** The outermost node with exactly this range. */
   protected abstract nodeAt(start: number, end: number): Ast.Node | undefined;
-  /** The operation a call defines or runs (`defineQuery`, `startQuery`, ...), kept by call. */
+  /** The operation a call defines or runs (`defineQuery`, `startQuery`, ...), kept by call (in `Operations`). */
   protected abstract operationFor(call: Ast.CallExpression): OperationIR | undefined;
-  /** The `startPages()` operation a function is the page function (0) or second function (1) of. */
+  /** The `startPages()` operation a function is the page function (0) or second function (1) of (in `Operations`). */
   protected abstract pagesOf(fn: Ast.Node): { operation: OperationIR; meta: PagesMeta; role: 0 | 1 } | undefined;
   /** Whether `node` reads a property of (or tests a key in) a name an `api.query()` callback uses whole: the object is not copied at the call, so what the property is when the read runs is not what it was then. */
   protected abstract readsWholeCapture(node: Ast.Node, meta: OperationMeta): boolean;
