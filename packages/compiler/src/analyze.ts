@@ -413,8 +413,13 @@ export class ModuleAnalysis extends QueriesAsSignals {
   private propertyOrdinals: Map<string, string> | undefined;
   private fillerNames: Set<string> | undefined;
   private fillSearches = new Map<string, 'none' | 'local' | 'references'>();
-  /** What `fillsOf` took as put into a package's object it follows (see `checkPackageFills`). */
-  private readonly packageFills = new Set<string>();
+  /**
+   * What `fillsOf` took as put into a package's object it follows (see `checkPackageFills`), with the call that made the
+   * object, whose keys are read of it too (see `filledKeys`).
+   */
+  private readonly packageFills = new Map<string, Ast.Node | undefined>();
+  /** The call that made the package's object whose fills `fillsOf` is finding. */
+  private fillMadeBy: Ast.Node | undefined;
   private readonly takenIn = new Map<string, 'direct' | 'hidden' | 'none'>();
   private variableNames = new Map<Ast.VariableDeclaration, Ast.Node[] | undefined>();
   /** Declarations whose uses are being checked for writes in this module (see `listWrite`). */
@@ -16086,7 +16091,10 @@ export class ModuleAnalysis extends QueriesAsSignals {
         const given = this.resolve(arg);
         return given === CYCLE || given.targets.length > 0 || !!given.why || !!given.members || !!given.lazy || !!given.param;
       })) return value;
+      const outer = this.fillMadeBy;
+      this.fillMadeBy = initializer;
       const own = this.fillsOf(name as Ast.Identifier, label, undefined, false, typedBy);
+      this.fillMadeBy = outer;
       if (typeof own === 'string') return { targets: EMPTY.targets, why: own };
       const shared = this.sharedFills(args, name, label);
       if (typeof shared === 'string') return { targets: EMPTY.targets, why: shared };
@@ -16227,7 +16235,10 @@ export class ModuleAnalysis extends QueriesAsSignals {
           return `"${label}" is made of "${this.text(list)}", which is also given to "${this.shortText(made)}" at line ${this.lineOf(made)}, and what that puts into it ` +
             `is not followed. Make "${label}" of a copy ([...${this.text(list)}]), or put the data in through "${label}" alone`;
         }
+        const madeBy = this.fillMadeBy;
+        this.fillMadeBy = made;
         const fills = this.fillsOf(held as Ast.Identifier, this.text(held!), undefined, false, kept);
+        this.fillMadeBy = madeBy;
         if (typeof fills === 'string') return fills;
         out.push(...fills ?? []);
       }
@@ -16362,7 +16373,7 @@ export class ModuleAnalysis extends QueriesAsSignals {
             const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), typedBy, true, 0));
             if (ways.includes('direct')) filled.push(arg);
             else if (ways.includes('hidden')) hiddenBy ??= call;
-            if (ways.some((way) => way !== 'none')) this.packageFills.add(keyOf(arg));
+            if (ways.some((way) => way !== 'none')) this.packageFills.set(keyOf(arg), this.fillMadeBy);
           });
         } else {
           const set = unwrap(access).parent;
@@ -24535,6 +24546,7 @@ export class ModuleAnalysis extends QueriesAsSignals {
     }
     // Handed to a library at a position of a type parameter (`sortBy<T>(collection: List<T>, ...)`): what it reads of the
     // data is what the call's other positions of that parameter name (see `libraryKeys`).
+    if (!context.fn) this.filledKeys(input, context);
     if (!context.fn && this.libraryKeys(input, context)) return;
     // Handed to a library where its type lets it read anything (`data: any[]`, `value: unknown`): see `libraryReadsAnything`.
     if (!context.fn && this.libraryReadsAnything(input, context, expected)) return;
@@ -24645,6 +24657,42 @@ export class ModuleAnalysis extends QueriesAsSignals {
     }
     const unseen = this.unseen(context);
     for (const type of at) this.selectExpected(targets, type, site, unseen, 0);
+  }
+
+  /**
+   * Rows put into a package's object the compiler follows (`fuse.add(todo)`, `fuse.setCollection(todos)` on
+   * `const fuse = new Fuse(rows, { keys: ['text'] })`): the package reads of them what it reads of the rows it was made of,
+   * by the keys the call that made it names. That call's keys (`libraryKeys`), selected on what is put in.
+   */
+  private filledKeys(input: Input, context: SinkContext): void {
+    const k = this.kind;
+    if (input.name !== undefined || input.nested?.length || input.held || context.node.kind !== k.CallExpression) return;
+    const callee = this.skipOuter((context.node as Ast.CallExpression).expression);
+    if (callee.kind !== k.PropertyAccessExpression) return;
+    const arg = (context.node as Ast.CallExpression).arguments[input.index];
+    if (!arg) return;
+    // (Recorded where what holds the object is resolved.)
+    let root: Ast.Node = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+    while (root.kind === k.PropertyAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
+    if (root.kind === k.Identifier) this.resolve(root);
+    const madeBy = this.packageFills.get(keyOf(arg));
+    if (!madeBy) return;
+    let made = this.skipOuter(madeBy);
+    if (made.kind === k.AwaitExpression) made = this.skipOuter((made as Ast.AwaitExpression).expression);
+    if (made.kind !== k.CallExpression && made.kind !== k.NewExpression) return;
+    const given = arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg;
+    const value = this.resolve(given);
+    if (value === CYCLE || !value.targets.length) return;
+    // The rows it was made of: the argument typed by what it holds (`docs` of `new Fuse(docs, options)`).
+    const held = this.facts.typeArguments(this.withoutNullish(this.typeAt(made)));
+    const args = (made as Ast.CallExpression).arguments ?? [];
+    const index = args.findIndex((each) => {
+      const expected = this.checker.getContextualType(each as Ast.Expression);
+      return !!expected && this.takesIn(expected, held, true, 0) === 'direct';
+    });
+    if (index < 0) return;
+    this.libraryKeys({ index, name: undefined, expression: args[index]!, spread: false, held: { targets: value.targets, type: this.typeAt(given), text: this.shortText(given) } },
+      { node: made as CallLike, fn: undefined, entry: undefined });
   }
 
   private libraryKeys(input: Input, context: SinkContext): boolean {

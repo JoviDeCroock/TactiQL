@@ -2439,6 +2439,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryFills_AddedAsNamedQuery2!, 'todos')).toEqual(['done', 'text']);
   });
 
+  it("selects on rows put into a package's object it follows the keys the call that made it names", () => {
+    // Was: `index.add(todo)` after `new Keyed(rows, { keys: ['text'] })` selected on the row what is read off the results
+    // alone, not `text`, which the package reads of every row it holds; so did `setCollection(todos)`.
+    const result = compile('libraryFillKeys.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(['18 TACTIQL1007', '19 TACTIQL1001', '29 TACTIQL1007']);
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.libraryFillKeys_AddedQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.libraryFillKeys_AddedQuery2!, 'todos')).toEqual(['done', 'text']);
+    for (const name of ['ReplacedQuery', 'ReplacedQuery2', 'AliasedQuery', 'AliasedQuery2']) {
+      expect(rootFields(all[`libraryFillKeys_${name}`]!, 'todos'), name).toEqual(['text']);
+    }
+  });
+
   it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
     // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
     // taken for the class, and the import is in sight. So was a class imported under another name.

@@ -345,6 +345,25 @@ declare module 'constrained-package' {
   export function textOrCall<T extends { text: string } | ((at: number) => number)>(rows: readonly T[]): number;
 }
 // A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
+// A package's search object made of rows, whose options name fields of them: keys tied to its type parameter by a union
+// member that mentions it (fuse.js 7's shape), and plain strings in options typed by it (minisearch 7's shape).
+declare module 'keyed-search' {
+  export type KeyObject<T> = { name: string | string[]; weight?: number; getFn?: (item: T) => string };
+  export interface KeyedOptions<T> { keys?: Array<KeyObject<T> | string | string[]>; threshold?: number }
+  export default class Keyed<T> {
+    constructor(docs: ReadonlyArray<T>, options?: KeyedOptions<T>);
+    search(pattern: string): { item: T; refIndex: number }[];
+    add(doc: T): void;
+    setCollection(docs: ReadonlyArray<T>): void;
+  }
+  export interface IndexOptions<T> { fields: string[]; storeFields?: string[]; extractField?: (document: T, fieldName: string) => unknown }
+  export class FieldIndex<T = any> {
+    constructor(options: IndexOptions<T>);
+    add(document: T): void;
+    addAll(documents: readonly T[]): void;
+    search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
+  }
+}
 declare module 'box-package' {
   export interface Boxed<T> {
     add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
