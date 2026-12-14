@@ -27,7 +27,7 @@ const MEMBER = /^ {2}(?:private |protected |public |static |readonly |async |get
 /** A function at the top of a module (`copyOf` in builtins.ts): its sites count as a member's. */
 const FUNCTION = /^(?:export )?(?:async )?function\*? ?([\w$]+)(?:<[^>]*>)?\(/;
 /** The files of the analysis: analyze.ts and the modules moved out of it. */
-const FILES = ['analyze.ts', 'builtins.ts'];
+const FILES = ['analyze.ts', 'builtins.ts', 'checker-access.ts'];
 const READS = new Set(['own', 'path', 'identity', 'type', 'host', 'nodes', 'mixed']);
 
 /**

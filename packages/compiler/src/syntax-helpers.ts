@@ -1,7 +1,7 @@
 /**
  * The bottom layer of a module's analysis: what it asks of the syntax of the module alone
  * (wrappers, calls, function nodes, literal keys, names), and how it reports a diagnostic.
- * `ModuleAnalysis` extends it; nothing here calls up into it.
+ * `CheckerAccess` extends it, and `ModuleAnalysis` that; nothing here calls up into them.
  */
 import type { Ast } from './backend.ts';
 import { enrich, type Code, type Diagnostic, type ExtraArgs, type Severity } from './diagnostics.ts';
