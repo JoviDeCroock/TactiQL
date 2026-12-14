@@ -126,6 +126,15 @@ const networkAnswer = (result: OperationResult): boolean => result.operation.kin
 export interface LedgerOf {
   /** Whether a `network-only` request of the key is on its way, whenever it was sent. */
   onItsWay(key: number): boolean;
+  /** Whether a `network-only` request of the key sent after this client's last write is on its way: its answer shows the write. */
+  onItsWaySinceWrite(key: number): boolean;
+  /** The tick an operation was sent at, by its tag (`context.tactiql`), else the client's tick now: when an ask was made. */
+  askedAt(tag: object): number;
+  /**
+   * With `afterCacheExchange()`: whether the network answer the cache holds for the key answers a
+   * request sent at `tick` or after (the ask itself, its answer in while nothing read the key).
+   */
+  answeredSince(key: number, tick: number): boolean;
 }
 
 /** The newest tick of the key's requests on their way, `undefined` when none is. */
@@ -161,7 +170,19 @@ export interface LedgerOptions {
 
 /** Keeps the client's ledger (see the module comment). Once per client, before any other wrapper. */
 export function keepLedger(client: Client, { observes = () => false, partsEnded = () => false, restComing = () => false, refetches = () => false }: LedgerOptions = {}): LedgerOf {
-  const view: LedgerOf = { onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key) };
+  const view: LedgerOf = {
+    onItsWay: (key) => !!ledgers.get(client)?.onItsWay.has(key),
+    onItsWaySinceWrite: (key) => {
+      const ledger = ledgers.get(client);
+      const newest = ledger && newestOnItsWay(ledger, key);
+      return newest !== undefined && newest > ledger!.wrote;
+    },
+    askedAt: (tag) => {
+      const ledger = ledgers.get(client);
+      return ledger?.sent.get(tag) ?? ledger?.tick ?? 0;
+    },
+    answeredSince: (key, tick) => (ledgers.get(client)?.passed.get(key) ?? -1) >= tick,
+  };
   if (ledgers.has(client)) return view;
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
@@ -174,7 +195,8 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
   // What the client forwards to its exchanges, in order (urql forwards nothing of a key it has on its way).
   pipe(client.operations$, subscribe((operation: Operation) => {
     if (operation.kind === 'teardown') {
-      forget(ledger, operation.key);
+      // An exchange holds this teardown until the answer is in (isolation.ts): still on its way.
+      if (!withheld(client, operation.key)) forget(ledger, operation.key);
       return;
     }
     const tick = ++ledger.tick;
@@ -244,6 +266,23 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
     else if (policy !== 'cache-only') queueMicrotask(() => reread(client, ledger, operation));
   };
   return view;
+}
+
+/** Whether an exchange holds back the teardown of the key's request on its way (see `withheldWhen`). */
+let withheld: (client: Client, key: number) => boolean = () => false;
+
+/**
+ * Tells the ledger which teardowns an exchange holds back until their request's answer is in
+ * (isolation.ts, an ask again after a mutation in other values): the request stays on its way.
+ */
+export function withheldWhen(predicate: (client: Client, key: number) => boolean): void {
+  withheld = predicate;
+}
+
+/** A teardown held back went on after its answer (nothing subscribed again): nothing of the key is on its way. */
+export function teardownWent(client: Client, key: number): void {
+  const ledger = ledgers.get(client);
+  if (ledger) forget(ledger, key);
 }
 
 /** Whether urql holds a key whose response ended (see `heldWhen`). */

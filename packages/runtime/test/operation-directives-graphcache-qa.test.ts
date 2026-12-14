@@ -10,6 +10,7 @@
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { Window } from 'happy-dom';
+import { onPush, pipe } from 'wonka';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -47,12 +48,25 @@ export async function renameHopingInUS(api: Api, id: string, title: string, pric
   });
   return renamed && \`\${renamed.title} \${renamed.price}\`;
 }
+
+/** Renamed in the US, whatever the api's values, with nothing shown while it runs. */
+export async function renameInUS(api: Api, id: string, title: string) {
+  const renamed = await api.mutation.rename({ id, title }, { directives: { inContext: { country: 'US' } } });
+  return renamed && \`\${renamed.title} \${renamed.price}\`;
+}
 `,
   'Prices.tsx': `import { startQuery, startSubscription } from './graphql';
 import { product } from './writes';
 
 export function Price() {
   const found = startQuery(product, 'p1');
+  return <p>{found?.title} {found?.price};</p>;
+}
+
+/** The same, saying when it renders with data (the render that commits it, before its effects). */
+export function PriceShown({ shown }: { shown: () => void }) {
+  const found = startQuery(product, 'p1');
+  if (found) shown();
   return <p>{found?.title} {found?.price};</p>;
 }
 
@@ -117,6 +131,12 @@ export function LoadingInUS() {
   return <p>loaded {found?.title} {found?.price};</p>;
 }
 
+/** Price changes in the api's values; each event asks again the queries that hold a Product. */
+export function WatchRefetching() {
+  const latest = startSubscription().priceChanged({ id: 'p1' }, { refetch: ['Product'] });
+  return <p>{latest ? \`event \${latest.price}\` : 'waiting'};</p>;
+}
+
 /** Price changes in the api's values. */
 export function Watch() {
   const latest = startSubscription().priceChanged({ id: 'p1' });
@@ -136,8 +156,9 @@ type Writes = {
   connect(options: object): Api;
   renameHoping(api: Api, id: string, title: string, price: string): Promise<string>;
   renameHopingInUS(api: Api, id: string, title: string, price: string): Promise<string>;
+  renameInUS(api: Api, id: string, title: string): Promise<string>;
 };
-type Prices = Record<'Price' | 'PriceInUS' | 'Missing' | 'MissingInUS' | 'ShopName' | 'ShopNameInUS' | 'Toggled' | 'ToggledInUS' | 'Fresh' | 'FreshInUS' | 'Loading' | 'LoadingInUS' | 'Watch' | 'WatchInUS', unknown>;
+type Prices = Record<'Price' | 'PriceShown' | 'WatchRefetching' | 'PriceInUS' | 'Missing' | 'MissingInUS' | 'ShopName' | 'ShopNameInUS' | 'Toggled' | 'ToggledInUS' | 'Fresh' | 'FreshInUS' | 'Loading' | 'LoadingInUS' | 'Watch' | 'WatchInUS', unknown>;
 
 const projects = new Map<Framework, { writes: Writes; prices: Prices }>();
 beforeAll(async () => {
@@ -167,10 +188,11 @@ type Cache = 'document' | 'graphcache';
 const passing: Exchange = ({ forward }) => (operations$) => forward(operations$);
 
 /** An api in Canada's values over the cache, with subscriptions when `streams` are given. */
-function apiOf(framework: Framework, cache: Cache | 'none', fetch: typeof globalThis.fetch, streams?: ReturnType<typeof subscriptions>): Api {
+function apiOf(framework: Framework, cache: Cache | 'none', fetch: typeof globalThis.fetch, streams?: Pick<ReturnType<typeof subscriptions>, 'forwardSubscription'>, edge?: Exchange): Api {
   const exchanges: Exchange[] = [
     cache === 'graphcache' ? graphcache() : cache === 'document' ? cacheExchange : passing,
     ...(streams ? [subscriptionExchange({ forwardSubscription: streams.forwardSubscription as never })] : []),
+    ...(edge ? [edge] : []),
     fetchExchange,
   ];
   return projects.get(framework)!.writes.connect({ url: 'http://127.0.0.1:9/graphql', fetch, preferGetMethod: false, directives: CANADA, exchanges });
@@ -185,11 +207,18 @@ async function screen(framework: Framework, client: Client) {
   const view = await viewOf(framework, window as never);
   const { Provider, QueryBoundary } = view.bindings;
   const seen: string[][] = [];
+  // Every render of a boundary's fallback, also one no check was polled during.
+  const fallbacks = { count: 0 };
+  const Pending = () => {
+    fallbacks.count++;
+    return 'loading;';
+  };
   return {
     seen,
+    fallbacks,
     // Each under its own boundary: one that suspends leaves the others on screen.
     show: (...components: unknown[]) => view.render(view.h(Provider, { value: client }, ...components.map((component, key) =>
-      view.h(QueryBoundary, { key, pending: 'loading;', fallback: (error: Error) => `failed: ${error.message};` },
+      view.h(QueryBoundary, { key, pending: view.h(Pending), fallback: (error: Error) => `failed: ${error.message};` },
         Array.isArray(component) ? view.h(component[0], component[1]) : view.h(component))))),
     until: (check: (parts: string[]) => void) => until(() => {
       const parts = view.text().split(';');
@@ -407,6 +436,160 @@ describe.each([
       said.mockRestore();
       held.release();
       heldLoad.release();
+      view.unmount();
+    }
+  }, compileLimit(1));
+});
+
+describe.each(['react', 'preact'] as const)('%s, Graphcache: a mutation in other values answered while a reader of the api\'s values subscribes again', (framework) => {
+  // urql's hook lets go of a reader's request after the render that read it and subscribes again
+  // as it commits (Preact after paint): a re-ask in between is dropped by urql, and the store
+  // still has the older record. The request that subscribes again asks the network, once.
+  it.each(['at once after its first render', 'once what was asked has settled'] as const)('mutated %s: the reader is asked once, its data stays on screen, and it ends on the answer', async (when) => {
+    const { fetch, sent } = server();
+    const api = apiOf(framework, 'graphcache', fetch);
+    const { writes, prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      view.show(prices.Price);
+      await view.until(([canada]) => expect(canada).toBe('Kettle CA 10'));
+      const fallbacks = view.fallbacks.count;
+      if (when === 'once what was asked has settled') await settled(sent);
+      expect(await writes.renameInUS(api, 'p1', 'Soon')).toBe('Soon US 10');
+      await view.until(([canada]) => expect(canada).toBe('Soon CA 10'));
+      await settled(sent);
+      await new Promise((settle) => setTimeout(settle, 100));
+      // At the server: the first load, and once after the mutation's answer. In React, when the
+      // mutation's answer lands before the view registers, the staleness rule asks it too.
+      if (framework === 'react' && queriesIn(sent).length === 3) expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA', 'p1 CA']);
+      else expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA']);
+      // The record it had stays on screen meanwhile: no fallback after the first data.
+      expect(view.fallbacks.count).toBe(fallbacks);
+      expect(view.text().split(';')[0]).toBe('Soon CA 10');
+    } finally {
+      view.unmount();
+    }
+  }, compileLimit(1));
+
+  it('answered as the reader\'s first data is committed: the reader is asked once, and ends on the answer', async () => {
+    const mutation = gate();
+    const { fetch, sent } = server({ hold: (_request, operation) => (operation.includes('rename') ? mutation.promise : undefined) });
+    const api = apiOf(framework, 'graphcache', fetch);
+    const { writes, prices } = projects.get(framework)!;
+    // The mutation is on its way before the reader mounts; its answer comes as the reader renders
+    // its first data (released by that render: it arrives after the commit, before the hook's effects).
+    const renamed = writes.renameInUS(api, 'p1', 'Soon');
+    await until(() => expect(sent.some((each) => each.operation.includes('rename'))).toBe(true));
+    const view = await screen(framework, api.client);
+    try {
+      view.show([prices.PriceShown, { shown: () => mutation.release() }]);
+      expect(await renamed).toBe('Soon US 10');
+      await view.until(([canada]) => expect(canada).toBe('Soon CA 10'));
+      await settled(sent);
+      await new Promise((settle) => setTimeout(settle, 100));
+      // React registers the view as it commits, after the mutation: the staleness rule asks it too,
+      // beside the ask again on its way (stale: patch).
+      expect(queriesIn(sent)).toEqual(framework === 'react' ? ['p1 CA', 'p1 CA', 'p1 CA'] : ['p1 CA', 'p1 CA']);
+      expect(view.text().split(';')[0]).toBe('Soon CA 10');
+    } finally {
+      mutation.release();
+      view.unmount();
+    }
+  }, compileLimit(1));
+
+  it('two mutations answered as the reader\'s first data is committed: one ask is owed to it, paid by one request', async () => {
+    const mutations = gate();
+    const { fetch, sent } = server({ hold: (_request, operation) => (operation.includes('rename') ? mutations.promise : undefined) });
+    const api = apiOf(framework, 'graphcache', fetch);
+    const { writes, prices } = projects.get(framework)!;
+    const first = writes.renameInUS(api, 'p1', 'Soon');
+    const second = writes.renameInUS(api, 'p1', 'Later');
+    await until(() => expect(sent.filter((each) => each.operation.includes('rename'))).toHaveLength(2));
+    const view = await screen(framework, api.client);
+    try {
+      view.show([prices.PriceShown, { shown: () => mutations.release() }]);
+      expect([await first, await second]).toEqual(['Soon US 10', 'Later US 10']);
+      await view.until(([canada]) => expect(canada).toBe('Later CA 10'));
+      await settled(sent);
+      await new Promise((settle) => setTimeout(settle, 100));
+      expect(queriesIn(sent)).toEqual(framework === 'react' ? ['p1 CA', 'p1 CA', 'p1 CA'] : ['p1 CA', 'p1 CA']);
+    } finally {
+      mutations.release();
+      view.unmount();
+    }
+  }, compileLimit(1));
+
+  it('an ask again on its way when the reader unmounts: it ends with its answer, and nothing of the key stays active', async () => {
+    const asked = gate();
+    let queries = 0;
+    const { fetch, sent } = server({ hold: (_request, operation) => (operation.endsWith('productQuery') && ++queries === 2 ? asked.promise : undefined) });
+    // What reaches the network's edge, by key: a query until its teardown.
+    const active = new Set<number>();
+    const edge: Exchange = ({ forward }) => (operations$) => forward(pipe(operations$, onPush((operation) => {
+      if (operation.kind === 'query') active.add(operation.key);
+      else if (operation.kind === 'teardown') active.delete(operation.key);
+    })));
+    const api = apiOf(framework, 'graphcache', fetch, undefined, edge);
+    const { writes, prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    let mounted = true;
+    try {
+      view.show(prices.Price);
+      await view.until(([canada]) => expect(canada).toBe('Kettle CA 10'));
+      await settled(sent);
+      expect(await writes.renameInUS(api, 'p1', 'Soon')).toBe('Soon US 10');
+      await until(() => expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA']));
+      view.unmount();
+      mounted = false;
+      await new Promise((settle) => setTimeout(settle, 50));
+      // Held until its answer: the request is still the network's.
+      expect(active.size).toBe(1);
+      asked.release();
+      await until(() => expect(active.size).toBe(0));
+      await settled(sent);
+      expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA']);
+    } finally {
+      asked.release();
+      if (mounted) view.unmount();
+    }
+  }, compileLimit(1));
+});
+
+describe.each(['react', 'preact'] as const)('%s, document cache: an ask owed to a reader that subscribes again', (framework) => {
+  // An event's refetch asks again without emptying the document cache: the ask owed to the reader is
+  // paid by a request (cache-and-network), not by a read of the cache's older result.
+  it('an event\'s refetch answered as the reader\'s first data is committed: one request, and the server\'s new title shows', async () => {
+    const event = gate();
+    const { fetch, sent, names } = server();
+    let subscribed = false;
+    const streams = {
+      forwardSubscription: () => ({
+        subscribe(observer: { next(result: unknown): void }) {
+          subscribed = true;
+          let closed = false;
+          void event.promise.then(() => closed || observer.next({ data: { priceChanged: { __typename: 'Product', id: 'p1', title: 'Soon', price: 'CA 11' } } }));
+          return { unsubscribe: () => void (closed = true) };
+        },
+      }),
+    };
+    const api = apiOf(framework, 'document', fetch, streams);
+    const { prices } = projects.get(framework)!;
+    const view = await screen(framework, api.client);
+    try {
+      view.show(prices.WatchRefetching);
+      await until(() => expect(subscribed).toBe(true));
+      // Renamed on the server by someone else; the event comes as the reader's first data is committed.
+      view.show(prices.WatchRefetching, [prices.PriceShown, { shown: () => {
+        names.p1 = 'Soon';
+        event.release();
+      } }]);
+      await view.until((parts) => expect(parts[1]).toBe('Soon CA 10'));
+      await settled(sent);
+      await new Promise((settle) => setTimeout(settle, 100));
+      expect(queriesIn(sent)).toEqual(['p1 CA', 'p1 CA']);
+      expect(view.text().split(';')[1]).toBe('Soon CA 10');
+    } finally {
+      event.release();
       view.unmount();
     }
   }, compileLimit(1));

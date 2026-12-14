@@ -228,10 +228,14 @@ interface Tagging {
    * between. The next reader of the key that starts asks for that reason (see `owing`).
    */
   owedAsks: Map<number, Tag>;
+  /** Per key owed, the ledger's tick the ask was made at (sent, or asked when nothing took it): what pays it (see `owing`). */
+  owedAt: Map<number, number>;
   /** Per key, the ask dispatched last, until an answer with data: owed when the key is torn down before it (the teardown in `tagRequests`). */
   asking: Map<number, Tag>;
   /** Tags of asks again (`reexecuteOperation`). */
   asks: WeakSet<object>;
+  /** Those of them that asked the network (`network-only`): what is owed of one is an answer from the network (see `owing`). */
+  networkAsks: WeakSet<object>;
 }
 
 /**
@@ -297,7 +301,7 @@ export function tagRequests(client: Client): void {
     reading: new Map(), readWaiters: new Map(), refreshing: new Set(), owed: new Set(), reexecute: (operation) => reexecute.call(client, operation),
     ledger, partsEnded: new Set(), forwarded: new WeakSet(), sending: new Set(), observes: observing.has(client), resulted: new WeakSet(), mutating: new Set(),
     droppedAsked: new Set(), droppedAnswered: new Set(), inWake: false, carried: new Map(), askedForMutation: new Set(), sentSinceMutation: new Set(),
-    screen: undefined, owedAsks: new Map(), asking: new Map(), asks: new WeakSet(),
+    screen: undefined, owedAsks: new Map(), owedAt: new Map(), asking: new Map(), asks: new WeakSet(), networkAsks: new WeakSet(),
   };
   tagging.set(client, state);
   // What goes out: urql passes on an operation of a key it has on its way already only when
@@ -316,7 +320,7 @@ export function tagRequests(client: Client): void {
       // the screen shows the key.
       const ask = state.asking.get(operation.key);
       state.asking.delete(operation.key);
-      if (ask && !state.answered.has(ask) && state.screen?.shown(operation.key) !== undefined) state.owedAsks.set(operation.key, ask);
+      if (ask && !state.answered.has(ask) && state.screen?.shown(operation.key) !== undefined) owe(state, operation.key, ask);
       return;
     }
     if (operation.kind === 'mutation') {
@@ -341,7 +345,13 @@ export function tagRequests(client: Client): void {
     // hooks make their operation as they render and subscribe to it in an effect after.
     const reading = operation.kind === 'query' ? (lazy(() => {
       const owed = owing(state, tagged);
-      return owed ? execute.call(client, tag(state, operation, owed)) : source;
+      if (!owed) return source;
+      // An answer from the network is owed: a reader that would read the cache asks it beside (a
+      // normalized cache still has the record from before the write; what it has shows meanwhile).
+      const paying = owed.network && operation.context.requestPolicy === 'cache-first'
+        ? makeOperation('query', operation, { ...operation.context, requestPolicy: 'cache-and-network' })
+        : operation;
+      return execute.call(client, tag(state, paying, owed.why));
     }) as unknown as typeof source) : source;
     // Observed always: a log started later hears the answers of the operations the cache asks again.
     return observed(state, tagged, reading);
@@ -388,7 +398,8 @@ function asked(state: Tagging, operation: Operation): Operation {
   const own = tagOf(operation) as Tag | undefined;
   if (!own || operation.kind !== 'query' || operation.context.requestPolicy === 'cache-only') return operation;
   state.asks.add(own);
-  if (!state.reading.get(operation.key) && state.screen?.shown(operation.key) !== undefined) state.owedAsks.set(operation.key, own);
+  if (operation.context.requestPolicy === 'network-only') state.networkAsks.add(own);
+  if (!state.reading.get(operation.key) && state.screen?.shown(operation.key) !== undefined) owe(state, operation.key, own);
   return operation;
 }
 
@@ -398,12 +409,30 @@ function asked(state: Tagging, operation: Operation): Operation {
  * `mount`. The reader's operation may have been read already (urql's hook reads the cache as it
  * renders): the request is an operation of its own, as the ask would have been.
  */
-function owing(state: Tagging, operation: Operation): Why | undefined {
+function owing(state: Tagging, operation: Operation): { why: Why; network: boolean } | undefined {
   const ask = state.owedAsks.get(operation.key);
   if (!ask || operation.context.requestPolicy === 'cache-only') return undefined;
+  // A request of the key sent after the client's last write is on its way (the ask itself, whose
+  // teardown an exchange held back): its answer is what was owed, and comes to this reader.
+  if (state.ledger.onItsWaySinceWrite(operation.key)) return undefined;
+  const at = state.owedAt.get(operation.key) ?? Infinity;
   state.owedAsks.delete(operation.key);
+  state.owedAt.delete(operation.key);
+  // Answered already, nothing reading the key then: the cache holds an answer from the ask or after it.
+  // An ask on its way when urql's hook lets go of its reader's first request (a held teardown) answers
+  // either before the hook subscribes again or after; which one, React's scheduling decides, not the
+  // code. Before it, nothing heard the answer and the ask stays owed: this drops it. Tested by running
+  // that scenario eight times (operation-directives-graphcache-qa.test.ts, 'mutated at once after its
+  // first render'), which fails in about half the runs without this check.
+  if (state.ledger.answeredSince(operation.key, at)) return undefined;
   if (ask === tagOf(operation) || state.screen?.shown(operation.key) === undefined) return undefined;
-  return { reason: ask.reason, cause: ask.cause, after: ask.after, detail: ask.detail, page: ask.page };
+  return { why: { reason: ask.reason, cause: ask.cause, after: ask.after, detail: ask.detail, page: ask.page }, network: state.networkAsks.has(ask) };
+}
+
+/** An ask is owed to the key's next reader (see `Tagging.owedAsks`), as of the tick it was made at. */
+function owe(state: Tagging, key: number, ask: Tag): void {
+  state.owedAsks.set(key, ask);
+  state.owedAt.set(key, state.ledger.askedAt(ask));
 }
 
 /** Clients made with `afterCacheExchange()` (the exchange is made as the client is). */
@@ -927,6 +956,7 @@ function observed(state: Tagging, operation: Operation, source: ReturnType<Clien
     if (result.data != null && !result.stale) {
       state.carried.delete(result.operation.key);
       state.owedAsks.delete(result.operation.key);
+      state.owedAt.delete(result.operation.key);
       state.asking.delete(result.operation.key);
     }
     const { key } = result.operation;
