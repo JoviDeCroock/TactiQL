@@ -349,7 +349,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 ## Workflow
 
 1. Edit, then run `tactiql check <changed files> --json` in the package that has `tactiql.config.*` (a monorepo's
-   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (TACTIQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes` (types without a key, with Graphcache, and keys of enums or Booleans only: the config's `keys`, `tactiql agents mutations`).
+   app, not its root). Exit code 0: done, once each `"severity": "note"` is read (TACTIQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes` (types without a key, with Graphcache: the config's `keys`, or `embedKeyless: true` where they are embedded on purpose; keys of enums or Booleans only: the config's `keys`; `tactiql agents mutations`).
    1: fix every `"severity": "error"`, run it again. 2: the command or config is wrong (`--config`, `--cwd`). Then `tactiql
    codegen` and `tactiql diff`: state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
 2. When a diagnostic has `fix`, apply its `edits` as they are (`tactiql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `tactiql explain <code>` lists them).

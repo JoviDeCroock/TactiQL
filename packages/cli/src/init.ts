@@ -72,7 +72,8 @@ function keylessStep(names: readonly string[], run: string): string {
   const shown = names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
   return `Graphcache keeps an object without a key inside the one that holds it: ${shown} ${names.length > 1 ? 'have' : 'has'} no id. ` +
     `When "${run} check" notes one a screen selects, give it key fields in the config, keys: { ${names[0]}: ['<field>'] }, when they tell it ` +
-    "apart from every other one anywhere in the data, or null for none (the keys row of the config table in the guide's setup.md).";
+    "apart from every other one anywhere in the data; where they are embedded on purpose, embedKeyless: true in the config ends the note " +
+    "(the keys and embedKeyless rows of the config table in the guide's setup.md).";
 }
 
 /** Packages that bring `@preact/signals-core`, which `signals: true` builds on. */
