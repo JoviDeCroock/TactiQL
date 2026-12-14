@@ -1,4 +1,4 @@
-import { doneOnly, treeConcrete, treeGeneric, namedAndIndexed } from 'constrained-package';
+import { doneOnly, treeConcrete, treeGeneric, namedAndIndexed, intersected, eitherOf } from 'constrained-package';
 import { startQuery } from '../graphql';
 
 // Rows handed to a package's function at a type parameter with a constraint that names fields: those fields are read,
@@ -17,4 +17,12 @@ export function TreeGeneric() {
 }
 export function NamedAndIndexed() {
   return namedAndIndexed(startQuery().todos({ limit: 4 })).length;
+}
+
+// Fields named in an intersection or a union of the constraint.
+export function Intersected() {
+  return intersected(startQuery().todos({ limit: 5 }));
+}
+export function EitherOf() {
+  return eitherOf(startQuery().todos({ limit: 6 }));
 }

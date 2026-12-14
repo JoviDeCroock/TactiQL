@@ -26217,9 +26217,19 @@ export class ModuleAnalysis extends CheckerAccess {
     };
     for (const type of at) visit(type, 0);
     if (!found.size) return;
+    // (Named in an intersection or a union too: `Base & { text: string }`, `{ done: boolean } | { text: string }`. A union
+    // one of whose members names nothing, or is a list, `Record<string, X> | readonly X[]`, is not: see AP-b's rule.)
+    const names = (type: Sync.Type, depth: number): boolean => {
+      if (type.flags & TypeFlags.Object) {
+        return !(depth && (this.facts.isArray(type) || this.checker.isTupleType(type))) && this.checker.getPropertiesOfType(type).length > 0;
+      }
+      if (depth >= 4) return false;
+      if (type.flags & TypeFlags.Union) return (type as Sync.UnionOrIntersectionType).getTypes().every((member) => names(member, depth + 1));
+      return !!(type.flags & TypeFlags.Intersection) && (type as Sync.UnionOrIntersectionType).getTypes().some((member) => names(member, depth + 1));
+    };
     for (const parameter of found.values()) {
       const constraint = this.checker.getBaseConstraintOfType(parameter);
-      if (!constraint || constraint.id === parameter.id || !(constraint.flags & TypeFlags.Object) || !this.checker.getPropertiesOfType(constraint).length) return;
+      if (!constraint || constraint.id === parameter.id || !names(constraint, 0)) return;
     }
     const unseen = this.unseen(context);
     for (const type of at) this.selectExpected(targets, type, site, unseen, 0);

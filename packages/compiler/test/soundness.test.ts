@@ -2407,6 +2407,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     expect(rootFields(all.libraryConstrained_DoneOnlyQuery!, 'todos')).toEqual(['done']);
     expect(rootFields(all.libraryConstrained_NamedAndIndexedQuery!, 'todos')).toEqual(['done']);
+    // (Named in an intersection or a union: was nothing, without a word.)
+    expect(rootFields(all.libraryConstrained_IntersectedQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.libraryConstrained_EitherOfQuery!, 'todos')).toEqual(['done', 'text']);
     expect(all.libraryConstrained_TreeGenericQuery!.replaceAll('TreeGeneric', 'TreeConcrete')).toEqual(all.libraryConstrained_TreeConcreteQuery);
   });
 

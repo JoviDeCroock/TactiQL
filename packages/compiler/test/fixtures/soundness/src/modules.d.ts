@@ -339,6 +339,8 @@ declare module 'constrained-package' {
   export function treeConcrete(rows: readonly TreeNode[]): number;
   export function treeGeneric<T extends { text: string; author?: { name: string; todos?: T[] } }>(rows: readonly T[]): number;
   export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
+  export function intersected<T extends { done: boolean } & { text: string }>(rows: readonly T[]): number;
+  export function eitherOf<T extends { done: boolean } | { text: string }>(rows: readonly T[]): number;
 }
 // A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
 declare module 'box-package' {
