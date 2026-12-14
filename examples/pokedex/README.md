@@ -76,7 +76,7 @@ fragment TypeBadge_type on type {
   id  # key
   name
 }
-# why each field: tactiql print usePokedexPagesQuery --json --fields
+# why each field: pnpm exec tactiql print usePokedexPagesQuery --json --fields
 ```
 
 The id a card hands to "Add to team" is read in a click handler; the card is in two queries, so
