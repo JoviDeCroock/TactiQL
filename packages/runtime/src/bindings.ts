@@ -71,6 +71,35 @@ declare const process: { env: { NODE_ENV?: string } };
  * The hooks a view library and its urql binding provide. React with `urql` and Preact
  * with `@urql/preact` share this shape, so one implementation serves both.
  */
+/**
+ * A boundary's renders, as call sites suspended under it hear of them: each render settles
+ * what they suspend on, so they render again with the props the render gave them (see
+ * `orDirectivesChange`). Made by `boundaryRenders()`.
+ */
+export interface BoundaryRenders {
+  /** Calls `listener` at the boundary's next render, once; returns what stops that. */
+  onRender(listener: () => void): () => void;
+  /** The boundary renders: what listened is called and let go. */
+  rendered(): void;
+}
+
+/** What a boundary that renders suspended call sites again keeps (see `BoundaryRenders`). */
+export function boundaryRenders(): BoundaryRenders {
+  let listeners = new Set<() => void>();
+  return {
+    onRender(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    rendered() {
+      // Let go first: a call site that renders again and suspends listens anew, for the next render.
+      const heard = listeners;
+      listeners = new Set();
+      for (const listener of heard) listener();
+    },
+  };
+}
+
 export interface UrqlHooks {
   useQuery(args: {
     query: DocumentInput;
@@ -104,6 +133,12 @@ export interface UrqlHooks {
   isRendering?(): boolean;
   /** Whether this render hydrates HTML a server rendered (React tells by `useSyncExternalStore`'s server snapshot). */
   useHydrating?(): boolean;
+  /**
+   * The boundary above the call site that settles what it suspends on when the boundary renders
+   * again (Preact's `QueryBoundary`): Preact renders a suspended component with its new props only
+   * once what it threw settles. React renders it again on its own: no such hook.
+   */
+  useBoundary?(): BoundaryRenders | undefined;
   /**
    * Whether `useQuery` runs in urql's Suspense mode and suspends until its result is
    * there (the default). When false it does not suspend, and `startQuery` suspends
@@ -609,37 +644,50 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const dataOf = (result: { data?: unknown }): object | undefined =>
     typeof result.data === 'object' && result.data !== null ? result.data : undefined;
 
-  /** By client, by the promise a call site suspends on, its wrapper (see `orDirectivesChange`). */
-  const suspendedOn = new WeakMap<Client, WeakMap<Promise<unknown>, Promise<unknown>>>();
+  /** By client, by the boundary above (or none), by the promise a call site suspends on, its wrapper (see `orDirectivesChange`). */
+  const suspendedOn = new WeakMap<Client, WeakMap<object, WeakMap<Promise<unknown>, Promise<unknown>>>>();
+  /** The key of call sites with no boundary that renders them again (React, a plain `Suspense`). */
+  const unbounded = {};
 
   /**
-   * What a call site suspends on, settled too by the client's next `api.setDirectives()`: Preact
-   * renders a suspended component again only once what it threw settles, and a change of values
-   * while a request of the previous ones is held must ask in the new ones at once (React renders
-   * it again on its own). One wrapper per request on its way, with one listener: the same request
-   * suspends on the same promise. Once the wrapper settled it is let go, so a render that suspends
-   * again on the request still on its way (one the change left as it was) gets a new one, not a
-   * settled promise that would render it again at once, and again.
+   * What a call site suspends on, settled too by the client's next `api.setDirectives()` and by
+   * the next render of the boundary above (`hooks.useBoundary`): Preact renders a suspended
+   * component again only once what it threw settles. A change of values while a request of the
+   * previous ones is held must ask in the new ones at once, and so must a call site the boundary's
+   * render gave new props (another key: the typeahead's next letter), not wait for the old request
+   * (React renders it again on its own). One wrapper per request on its way and boundary, with one
+   * listener each: the same request suspends on the same promise. Once the wrapper settled it is
+   * let go, so a render that suspends again on the request still on its way (one the change left
+   * as it was) gets a new one, not a settled promise that would render it again at once, and again.
    */
-  const orDirectivesChange = (client: Client, waiting: Promise<unknown>): Promise<unknown> => {
-    let byPromise = suspendedOn.get(client);
-    if (!byPromise) suspendedOn.set(client, (byPromise = new WeakMap()));
+  const orDirectivesChange = (client: Client, waiting: Promise<unknown>, boundary?: BoundaryRenders): Promise<unknown> => {
+    let byBoundary = suspendedOn.get(client);
+    if (!byBoundary) suspendedOn.set(client, (byBoundary = new WeakMap()));
+    let byPromise = byBoundary.get(boundary ?? unbounded);
+    if (!byPromise) byBoundary.set(boundary ?? unbounded, (byPromise = new WeakMap()));
     const known = byPromise.get(waiting);
     if (known) return known;
     const each = byPromise;
     const wrapper = new Promise<unknown>((resolve) => {
-      let stop = () => {};
+      let stops: (() => void)[] = [];
       const settle = () => {
-        stop();
+        for (const stop of stops) stop();
+        stops = [];
         if (each.get(waiting) === wrapper) each.delete(waiting);
         resolve(undefined);
       };
-      stop = onDirectivesChange(client, settle);
+      stops = [onDirectivesChange(client, settle), ...(boundary ? [boundary.onRender(settle)] : [])];
       waiting.then(settle, settle);
     });
     byPromise.set(waiting, wrapper);
     return wrapper;
   };
+
+  /**
+   * The boundary above the feed rendering now (see `hooks.useBoundary`), read as its hook takes
+   * the client: what its first page suspends on, in the same render, is settled by that boundary.
+   */
+  let feedBoundary: BoundaryRenders | undefined;
 
   const awaitResult = (
     client: Client,
@@ -908,7 +956,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
   const useLayoutEffect = hooks.useLayoutEffect ?? hooks.useEffect;
 
   const pages = createPages({
-    useClient: hooks.useClient,
+    useClient: (entry) => {
+      const client = hooks.useClient(entry);
+      feedBoundary = hooks.useBoundary?.();
+      return client;
+    },
     useState: hooks.useState,
     useEffect: hooks.useEffect,
     useLayoutEffect,
@@ -917,7 +969,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         return awaitResult(client, query, variables, key, context, false, parts);
       } catch (waiting) {
         // A feed's first page, as a query's (see `orDirectivesChange`).
-        throw waiting instanceof Promise ? orDirectivesChange(client, waiting) : waiting;
+        throw waiting instanceof Promise ? orDirectivesChange(client, waiting, feedBoundary) : waiting;
       }
     },
     release,
@@ -1152,6 +1204,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     handle?: object,
   ): unknown => {
     const client = hooks.useClient('startQuery');
+    // The boundary above, which renders this call site again with new props while it suspends.
+    const boundary = hooks.useBoundary?.();
     // The client's values of the config's operation directives (or the call's own): sent, and in the request's key.
     variables = sentWith(client, artifact, variables, callDirectives(options));
     const query = toDocument(artifact);
@@ -1455,7 +1509,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           awaitedResult = cached ?? because(again ? { reason: 'refetch', cause: { name: 'retry' } } : why, () =>
             awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined, artifact));
         } catch (waiting) {
-          throw waiting instanceof Promise ? orDirectivesChange(client, waiting) : waiting;
+          throw waiting instanceof Promise ? orDirectivesChange(client, waiting, boundary) : waiting;
         }
         const data = dataOf(awaitedResult);
         if (fails(awaitedResult) || !data) {

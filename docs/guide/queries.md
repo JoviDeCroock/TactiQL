@@ -269,6 +269,12 @@ To keep what is on screen until the new data is in, start it with `keepPrevious:
 ([Query options](#query-options)), in React and Preact alike; with React,
 `useDeferredValue(value)` (pattern 7) or `startTransition` (pattern 6) work too.
 
+An argument that changes again while the component is suspended (a search box typed into
+before the first results came) asks for its new value at once; the request for the old one is
+not stopped, and its result is cached for a later reader. In Preact that takes a
+`QueryBoundary` above the component: Preact's own `<Suspense>` renders a suspended component
+with its new props only once the request it waits for has answered.
+
 `tactiql why <file>:<line>:<column>` on an argument says which variable of which operation it
 becomes and the expression computed where the query starts, or the literal it was folded into.
 
