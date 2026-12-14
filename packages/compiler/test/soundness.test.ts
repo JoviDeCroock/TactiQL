@@ -2399,6 +2399,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.genericForwarded_MemoOverMapQuery!, 'todos')).toEqual(['text']);
   });
 
+  it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {
+    // Was: `kept.push(...xs)` selected nothing and said nothing, where `kept.push(x)` for each item was TACTIQL1007.
+    const result = compile('genericSpreadInto.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['9 TACTIQL1007 keep-in-caller']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('"keepAll" stores the data it is given in "kept"');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericSpreadInto_CopiedHereQuery!, 'todos')).toEqual(['done']);
+  });
+
   it("selects what the typed function a memoizing wrapper is given reads where its callback only keys the wrapper's own map with the item, and says any other use", () => {
     const result = compile('genericMemo.ts');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
