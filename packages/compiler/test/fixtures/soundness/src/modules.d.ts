@@ -311,3 +311,15 @@ declare module 'option-select' {
 declare module 'option-other' {
   export function Item(props: { data: unknown; label: string; children?: unknown }): JSX.Element;
 }
+// Generic functions of a package that take the rows at their own type parameter (papaparse's `unparse`, react-hook-form's
+// `useForm({ values })`), next to ones whose result holds them and ones that compare an item with them.
+declare module 'rows-out' {
+  export function unparse<T>(data: readonly T[], config?: { delimiter?: string }): string;
+  export function useEditor<T>(options: { values?: T; mode?: 'onBlur' | 'onChange' }): { register(name: string): object; submit(): void };
+  export function keep<T>(value: T): { value: T; clear(): void };
+  export function hold<T>(value: T): readonly [T, (next: T) => void];
+  export function contains<T>(items: readonly T[], item: T): boolean;
+  export function run<T, R>(data: T, step: (input: T) => R): R;
+  export function doneOnly<T extends { done: boolean }>(todos: readonly T[]): number;
+  export function doneAndMore<T extends { done: boolean; [key: string]: any }>(todos: readonly T[]): number;
+}

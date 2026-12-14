@@ -29094,8 +29094,104 @@ export class ModuleAnalysis {
           { recipe: 'plain-rows-for-the-library' });
       }
     }
+    // A call or `new` of code out of sight given the data whole at a place of its own type parameter, with nothing in the
+    // call that names a field or reads one, and a result that does not give the data back (`Papa.unparse(todos)`,
+    // `utils.json_to_sheet(todos)`, `useForm({ values: todo })`): the library consumed the data where it may read any field.
+    if (call && !curried && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
+      this.consumedWhole(node as Ast.CallExpression, declared, own, tied, input, typenames)) {
+      const list = this.facts.isList(this.withoutNullish(given));
+      const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+      const fields = this.fieldsToShow(typenames);
+      const fix = list
+        ? `${rowsText}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} }))`
+        : `{ ${fields.map((field) => `${field}: ${this.isPlainOperand(this.skipOuter(input.expression)) ? rowsText : `(${rowsText})`}.${field}`).join(', ')} }`;
+      this.report('error', codes.libraryAny, input.expression,
+        `Cannot tell which fields "${callee}" reads on "${rowsText}": it is given ${typenames.join(' | ')} data whole where its type takes any item, ` +
+          'nothing in the call names a field or reads one where the compiler can see it, and what it returns does not give the data back, ' +
+          'so only the fields the code names are fetched, and a field it reads would be missing at run time. ' +
+          `Hand it the fields it needs as ${list ? 'plain rows' : 'a plain object'}: ${fix}.`,
+        { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
+      return true;
+    }
     for (const [name, at] of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name));
     return true;
+  }
+
+  /**
+   * For `libraryKeys`: whether a call of code out of sight that is given schema data at a place of its own type parameter
+   * consumes it there, so whatever it reads of it is not seen: its result does not give the data back (`string`,
+   * `WorkSheet`, an object written out whose members hold only functions and objects of their own, as react-hook-form's
+   * `UseFormReturn`), where a container that holds it (`[S, Dispatch]` of `useState`, `Promise<T>`, `Map<K, V>`, `Fuse<T>`,
+   * `Readonly<T>`, `{ data: T }`) is read where its contents are. Not the language's own functions, React's hooks, a
+   * function that lists every key (TACTIQL1351's), a type parameter constrained to fields of the data, nor a
+   * call that is given an item beside the rows at a place of the same parameter (`includes(todos, todo)`, `indexOf`),
+   * which compares them.
+   */
+  private consumedWhole(call: Ast.CallExpression, declared: Sync.Signature, own: readonly number[], tied: ReadonlySet<number>, input: Input,
+    typenames: readonly string[]): boolean {
+    const k = this.kind;
+    const signature = this.signatureOf(call);
+    const path = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.path;
+    if (!path || path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]|[\\/]lib\.[\w.]+\.d\.ts$/.test(path)) return false;
+    const callee = this.skipOuter(call.expression);
+    if (this.libraryHook(call) || (callee.kind === k.Identifier && HOOKS_THAT_DO_NOT_THROW.has((callee as Ast.Identifier).text))) return false;
+    // (A function that lists every key of it, `keys(todo)`, is TACTIQL1351's: see `checkWholeReads`.)
+    if (input.name === undefined && this.enumeratesArgument(call, input.index)) return false;
+    const { TypeFlags } = this.host.backend.sync;
+    const carries = (type: Sync.Type | undefined, opened: boolean, depth: number): boolean => {
+      if (!type || depth > 5) return false;
+      if (tied.has(type.id)) return true;
+      const next = (each: Sync.Type | undefined) => carries(each, opened, depth + 1);
+      if (type.flags & TypeFlags.UnionOrIntersection) return (type as Sync.UnionOrIntersectionType).getTypes().some(next);
+      if (type.flags & TypeFlags.Substitution) return next((type as Sync.SubstitutionType).getBaseType());
+      if (type.isIndexedAccessType()) return next(type.getObjectType());
+      if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);
+      if (type.isMappedType()) return next(type.getConstraintType()) || next(type.getTemplateType());
+      if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
+      // An object written out (`{ data: T; refetch(): void }`): a member that holds the data, not a function, nor what the
+      // objects in it hold (react-hook-form's `control._options.values`).
+      if (opened || !(type.flags & TypeFlags.Object)) return false;
+      return this.checker.getPropertiesOfType(type).some((property) => {
+        const member = this.checker.getTypeOfSymbol(property);
+        return !this.facts.callSignaturesOf(this.withoutNullish(member)).length && carries(member, true, depth + 1);
+      });
+    };
+    if (carries(this.checker.getReturnTypeOfSignature(declared), false, 0)) return false;
+    // A type parameter constrained to fields of the data (`<T extends { done: boolean }>(todos: T[])`): those are what it
+    // reads, selected where the constraint is taken; with an index signature beside them (`{ done: boolean; [key: string]:
+    // unknown }`) it may read any other field too.
+    const at = input.name === undefined ? [this.facts.parameterType(declared, input.index)] : this.genericMember([this.facts.parameterType(declared, input.index)], input.name);
+    const parameters: Sync.TypeParameter[] = [];
+    const find = (type: Sync.Type, depth: number): void => {
+      if (depth > 4) return;
+      if (type.isTypeParameter()) {
+        if (own.includes(type.id)) parameters.push(type);
+        return;
+      }
+      for (const member of this.unionMembers([type])) {
+        if (member !== type) find(member, depth + 1);
+        else for (const item of this.listItemTypes(member)) find(item, depth + 1);
+      }
+    };
+    for (const type of at) find(type, 0);
+    const namesFields = (constraint: Sync.Type | undefined): boolean => !!constraint &&
+      this.checker.getPropertiesOfType(this.withoutNullish(constraint)).some((property) => typenames.some((typename) => !!this.schema.field(typename, property.name))) &&
+      !this.checker.getIndexInfosOfType(this.withoutNullish(constraint)).length;
+    if (parameters.some((parameter) => namesFields(parameter.getConstraint()))) return false;
+    // A function handed beside the data at a place that takes it (`R.pipe(todos, R.map(...))`): the data goes to it, which
+    // is followed, or said where it is not (TACTIQL1055).
+    const hands = (call.arguments ?? []).some((argument, index) => index !== input.index && argument.kind !== k.SpreadElement &&
+      this.unionMembers([this.facts.parameterType(declared, index)]).some((member) => this.facts.callSignaturesOf(member).some((each) =>
+        each.parameters.some((_, at) => [...tied].some((parameter) => this.typeMentions(this.facts.parameterType(each, at), parameter, 0))))));
+    if (hands) return false;
+    // A method of what holds the same data (`expect(todo).toBe(todo)`, `_(todos).includes(todo)`): it compares them.
+    if (callee.kind === k.PropertyAccessExpression &&
+      this.heldTypenames(this.withoutNullish(this.typeAt((callee as Ast.PropertyAccessExpression).expression))).some((typename) => typenames.includes(typename))) return false;
+    if (input.name !== undefined) return true;
+    // An item of the rows beside them at a place of the same type parameter: the call compares them.
+    return !(call.arguments ?? []).some((argument, index) => index !== input.index && argument.kind !== k.SpreadElement &&
+      own.some((parameter) => this.typeMentions(this.facts.parameterType(declared, index), parameter, 0)) &&
+      this.carriedAt(argument).some((typename) => typenames.includes(typename)));
   }
 
   /**

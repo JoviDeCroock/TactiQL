@@ -3452,6 +3452,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(bare.message).toContain('todos.map((todo) => ({');
     expect(reportedDocuments('optionGroups.tsx').optionGroups_LabelledQuery).toMatch(/\btext\b/);
   });
+  it('says rows a package call consumes at its own type parameter, where nothing names a field and the result does not hold them (papaparse, useForm values)', () => {
+    // Was: silent for Csv, Editor and ConstrainedOpen. Kept (a result that holds the data) and Compared (an item beside the
+    // rows, a function given them) stay as they were. Constrained (`T extends { done: boolean }`) is not this rule's: the
+    // fields its constraint names are what it reads.
+    expect(errors('consumedWhole.tsx')).toEqual(['8:27 TACTIQL1352', '13:44 TACTIQL1352', '37:26 TACTIQL1352']);
+    const csv = compile('consumedWhole.tsx').diagnostics.find((diagnostic) => diagnostic.line === 8)!;
+    expect(csv.message).toContain('Cannot tell which fields "unparse" reads on "todos"');
+    expect(csv.message).toContain('todos.map((todo) => ({');
+    const docs = reportedDocuments('consumedWhole.tsx');
+    expect(docs.consumedWhole_KeptQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(docs.consumedWhole_ComparedQuery).toMatch(/author \{ __typename name \}/);
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
