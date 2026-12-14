@@ -276,6 +276,69 @@ function help(command?: string): string {
 }
 
 
+/** After the queries a mutation's result asks again, what the code can do about them. */
+export function askFewer(rows: readonly { readonly outcome: string }[]): string[] {
+  return rows.some((row) => row.outcome === 'asked')
+    ? ["# to ask fewer: carry in the result what they read, put what the call adds into its list with insert ({ into }), or give the call refetch: false (asks none) or refetch: ['Type'] (only the queries that can hold those types): tactiql agents mutations"]
+    : [];
+}
+
+/**
+ * The operation name a mistyped part of one most likely meant: the one with a stretch of its name
+ * fewest edits away (`IssueLst` → `IssueListQuery`, one edit from `IssueList`), case aside; none
+ * further than a third of what was typed.
+ */
+export function nearestName(typed: string, names: readonly string[]): string | undefined {
+  const want = typed.toLowerCase();
+  const distance = (a: string, b: string) => {
+    let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[b.length]!;
+  };
+  let best: { name: string; edits: number } | undefined;
+  for (const name of names) {
+    const lower = name.toLowerCase();
+    for (let length = Math.max(1, want.length - 2); length <= want.length + 2; length++) {
+      for (let start = 0; start + length <= lower.length; start++) {
+        const edits = distance(want, lower.slice(start, start + length));
+        if (!best || edits < best.edits) best = { name, edits };
+      }
+    }
+  }
+  return best && best.edits <= Math.max(1, Math.floor(want.length / 3)) ? best.name : undefined;
+}
+
+/** Above this many types, an interface or union every one of whose types an operation holds is named, not listed. */
+const LISTED = 12;
+
+/**
+ * An operation's typenames as `print` says them: an interface or union all of whose types it can
+ * hold, when they are many (`node(id:)` holds every Node), as `any Node (290 types)`, the largest
+ * first; the others by name. `--json` lists every one.
+ */
+export function typenamesText(schema: SchemaModel, typenames: readonly string[], operation: string): string {
+  if (typenames.length <= LISTED) return typenames.join(', ');
+  const left = new Set(typenames);
+  const held = new Set(typenames);
+  const groups = Object.values(schema.schema.getTypeMap())
+    .filter((type) => !type.name.startsWith('__') && schema.isAbstract(type.name))
+    .map((type) => ({ name: type.name, types: schema.possibleTypes(type.name) }))
+    .filter(({ types }) => types.length > LISTED && types.every((type) => held.has(type)))
+    .sort((a, b) => b.types.length - a.types.length || (a.name < b.name ? -1 : 1));
+  const named: string[] = [];
+  for (const group of groups) {
+    if (!group.types.some((type) => left.has(type))) continue;
+    named.push(`any ${group.name} (${group.types.length} types)`);
+    for (const type of group.types) left.delete(type);
+  }
+  if (!named.length) return typenames.join(', ');
+  return `${[...named, ...left].join(', ')}; every one: tactiql print ${operation} --json`;
+}
+
 /** Diagnostics by file, then line, then column, as an editor lists them. */
 function byPlace(diagnostics: readonly Diagnostic[]): Diagnostic[] {
   return [...diagnostics].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column));
@@ -1272,10 +1335,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // A feed read again by each parent's path, asked for by name: never sent, so not among `named` (see `unsent`).
   const unsentFiles = names.length ? modulesNamingOperations(compiler, names).filter((file) =>
     compiler.analyze(file)?.operations.some((operation) => operation.derived && names.some((name) => operation.name.includes(name)))) : [];
+  let looked: string | undefined;
   if (names.length && !named && !unsentFiles.length) {
-    const looked = `No module's text makes an operation name containing ${names.map((name) => `"${name}"`).join(', ')}: analysed the whole project to find one.`;
+    looked = `No module's text makes an operation name containing ${names.map((name) => `"${name}"`).join(', ')}: analysed the whole project to find one.`;
     noteProjectScope(compiler, looked);
-    if (!context.json) context.log(looked);
   }
   // Only modules were asked for, or operations found by name: their analysis and what they spread is enough.
   const result = compiler.check(!args.length || (names.length && !named && !unsentFiles.length) ? undefined : [...paths, ...new Set([...(named ?? []).map((operation) => operation.file), ...unsentFiles])]);
@@ -1293,8 +1356,16 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // not compile has no operations.
   const unmatched = names.filter((name) => ![...selected, ...unsent].some((operation) => operation.name.includes(name)));
   if (unmatched.length) {
-    throw new UsageError(`${unmatched.map((name) => `"${name}"`).join(', ')}: no operation's name contains ${unmatched.length === 1 ? 'it' : 'them'}. "tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.`);
+    const all = compiler.check();
+    const known = [...all.operations, ...all.unsent].map((operation) => operation.name);
+    const nearest = unmatched.flatMap((name) => nearestName(name, known) ?? []);
+    const listed = known.length <= 20 ? ` The operations: ${known.join(', ')}.` : ` The project has ${known.length} operations: tactiql print --json lists them.`;
+    throw new UsageError(
+      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}${nearest.length ? ` (did you mean ${nearest.join(', ')}?)` : ''}.${listed} ` +
+        '"tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.',
+    );
   }
+  if (looked && !context.json) context.log(looked);
   // What a module fetches without starting a query is its fragments.
   // Not those no operation can include: a callback's whose reads the compiler follows where
   // it is passed (`pages.flatMap((page) => page.list)`) are in the selection it is called with.
@@ -1420,7 +1491,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
 
   for (const operation of selected) during({ task: 'printing', operation: operation.name, file: operation.file }, () => {
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`, ...variableLines(context, operation)];
-    if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
+    if (operation.typenames.length) lines.push(`# typenames: ${typenamesText(compiler.schema, operation.typenames, operation.name)}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
     if (operation.direction === 'previous') {
       lines.push('# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded');
@@ -1467,7 +1538,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const events = operation.kind === 'subscription' ? eventLines(mutationField, operation) : [];
     // A query with parts: what a `<Later>`'s retry of each asks.
     const retries = (operation.retries ?? []).map((way) => `# ${retryLine(way)}\n`).join('');
-    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others, after.cache).join('\n')}\n` : '') + removed +
+    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${[...afterMutationLines(mutationField, after.rows, after.others, after.cache), ...askFewer(after.rows)].join('\n')}\n` : '') + removed +
       events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: tactiql print ${operation.name} --json --fields\n${asked}`);

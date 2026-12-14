@@ -106,8 +106,8 @@ describe('a path that is not there', () => {
     for (const args of [['print', 'Nope'], ['print', 'Page', 'Nope'], ['print', 'Nope', '--fields']]) {
       const { status, stderr } = tactiql(dir, ...args);
       expect(status, args.join(' ')).toBe(2);
-      // After the note that the whole project was analysed for it.
-      expect(stderr, args.join(' ')).toMatch(/^"Nope": no operation's name contains it\./m);
+      // With the operations there are, to pick from.
+      expect(stderr, args.join(' ')).toMatch(/^No operation's name contains "Nope"\. The operations: \w+/m);
     }
     expect(tactiql(dir, 'print', 'Page').status).toBe(0);
   });

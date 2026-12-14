@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
-import { Compiler, registry, TOPIC_NAMES, type Topic } from '@tactiql/compiler';
+import { Compiler, registry, SchemaModel, TOPIC_NAMES, type Topic } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
-import { main, useCompilerPool } from '../dist/index.js';
+import { askFewer, main, nearestName, typenamesText, useCompilerPool } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { monorepo } from '../../compiler/test/monorepo-world.ts';
 import { copyRuntime, linkRuntime } from '../../compiler/test/projectRuntime.ts';
@@ -873,10 +873,12 @@ describe('tactiql CLI', () => {
     expect((await tactiql('print', 'conditions_ConditionalQuery', '--json')).json.scope).toBe('callers');
     expect((await tactiql('why', 'src/conditions.tsx:10', '--brief', '--json')).json.scope).toBe('callers');
     expect((await tactiql('print', '--fixture', 'Rows', '--json')).json.scope).toBe('callers');
-    // No module's text can make the name: looked for in the whole project, then a usage error (none has it).
+    // No module's text can make the name: looked for in the whole project, then a usage error (none has it), which says it once.
     const missing = await tactiql('print', 'NoSuchOperationAnywhere');
-    expect(missing.stderr).toContain('No module\'s text makes an operation name containing "NoSuchOperationAnywhere": analysed the whole project to find one.');
-    expect(missing.stderr).toContain('"NoSuchOperationAnywhere": no operation\'s name contains it.');
+    expect(missing.stderr).not.toContain('analysed the whole project');
+    expect(missing.stderr).toMatch(/^No operation's name contains "NoSuchOperationAnywhere"\. The project has \d+ operations: pnpm exec tactiql print --json lists them\. /m);
+    // A typo: the name it most likely meant.
+    expect((await tactiql('print', 'conditions_ConditinalQuery')).stderr).toContain('No operation\'s name contains "conditions_ConditinalQuery" (did you mean conditions_ConditionalQuery?).');
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });
@@ -1690,5 +1692,32 @@ describe('a guard the query cannot keep (fixtures/guards)', () => {
         list: 'todos',
       },
     }));
+  });
+});
+
+describe('print, in words an agent acts on', () => {
+  it('names an interface or union whose every type an operation can hold, when they are many, and lists the rest', () => {
+    const members = Array.from({ length: 14 }, (_, index) => `Kind${index}`);
+    const schema = SchemaModel.fromSDL(
+      `interface Node { id: ID! }\n${members.map((name) => `type ${name} implements Node { id: ID! }`).join('\n')}\n` +
+        'type Payload { node: Node }\ntype Query { node(id: ID!): Node }\ntype Mutation { touch: Payload }\n',
+    );
+    expect(typenamesText(schema, [...members, 'Payload'].sort(), 'touchMutation')).toBe('any Node (14 types), Payload; every one: tactiql print touchMutation --json');
+    expect(typenamesText(schema, ['Kind0', 'Payload'], 'touchMutation')).toBe('Kind0, Payload');
+  });
+
+  it('suggests the operation a mistyped name most likely meant, and none for a name far from all', () => {
+    const names = ['IssueListQuery', 'IssuePageQuery', 'ViewerQuery', 'CommentBox_addCommentMutation'];
+    expect(nearestName('IssueLst', names)).toBe('IssueListQuery');
+    expect(nearestName('vewer', names)).toBe('ViewerQuery');
+    expect(nearestName('addComent', names)).toBe('CommentBox_addCommentMutation');
+    expect(nearestName('Billing', names)).toBeUndefined();
+  });
+
+  it('ends what a mutation asks again with what the code can do about it', () => {
+    expect(askFewer([{ outcome: 'patched' }])).toEqual([]);
+    expect(askFewer([{ outcome: 'patched' }, { outcome: 'asked' }])).toEqual([
+      "# to ask fewer: carry in the result what they read, put what the call adds into its list with insert ({ into }), or give the call refetch: false (asks none) or refetch: ['Type'] (only the queries that can hold those types): tactiql agents mutations",
+    ]);
   });
 });
