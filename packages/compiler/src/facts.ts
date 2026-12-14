@@ -371,7 +371,12 @@ export class TypeFacts {
     const template = values.flags & TypeFlags.Union
       ? (values as Sync.UnionOrIntersectionType).getTypes().filter((each) => !(each.flags & (TypeFlags.Undefined | TypeFlags.Null)))
       : [values];
-    const access = template.length === 1 ? template[0]! : undefined;
+    // (Or the deep form, each value a type made of `Todo[K]`: immer's `{ -readonly [K in keyof T]: Draft<T[K]> }`, valtio's
+    // `Snapshot<T[K]>`, react-hook-form's `DeepPartial<T[K]>`.)
+    const deep = (each: Sync.Type | undefined): Sync.Type | undefined => !each || each.isIndexedAccessType() ? each
+      : each.getAliasTypeArguments()[0]?.isIndexedAccessType() ? each.getAliasTypeArguments()[0]
+      : each.isConditionalType() && each.getCheckType().isIndexedAccessType() ? each.getCheckType() : undefined;
+    const access = template.length === 1 ? deep(template[0]) : undefined;
     if (!access?.isIndexedAccessType() || access.getIndexType().id !== type.getTypeParameter().id) return NONE;
     const mapped = access.getObjectType();
     const names = this.direct(mapped);

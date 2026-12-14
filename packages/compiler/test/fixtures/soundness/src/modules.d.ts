@@ -334,3 +334,12 @@ declare module 'form-shell' {
   export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => JSX.Element; children?: unknown }): JSX.Element;
   export function Field(props: { name: string }): JSX.Element;
 }
+// immer's `produce` and valtio's snapshots: the data handed back typed by a deep mapped type of it (`Draft<T>`, `Snapshot<T>`).
+declare module 'draft-kit' {
+  type Primitive = string | number | boolean | bigint | symbol | undefined | null;
+  export type Draft<T> = T extends Primitive ? T : T extends object ? { -readonly [K in keyof T]: Draft<T[K]> } : T;
+  export type Snapshot<T> = T extends Primitive ? T : T extends object ? { readonly [K in keyof T]: Snapshot<T[K]> } : T;
+  export function produce<Base>(base: Base, recipe: (draft: Draft<Base>) => void): Base;
+  export function proxy<T extends object>(value: T): T;
+  export function useSnapshot<T extends object>(value: T): Snapshot<T>;
+}

@@ -3479,6 +3479,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(handler.message).toContain('{ text: todo.text');
     expect(reportedDocuments('handlerBeside.tsx').handlerBeside_RenderedQuery).toMatch(/\btext\b/);
   });
+  it('reads through a deep mapped type of the data as reads of the data (immer drafts), and says a snapshot hook keeps it across renders (valtio)', () => {
+    // Was: the draft's reads selected nothing (text, author.name), and the snapshot's read said nothing.
+    const docs = reportedDocuments('draftReads.tsx');
+    expect(docs.draftReads_TrimmedQuery).toMatch(/author \{ __typename name \}[^}]*\bdone\b[^}]*\btext\b/);
+    expect(errors('draftReads.tsx')).toContain('26:28 TACTIQL1001');
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
