@@ -75,12 +75,6 @@ export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, W
 export { afterMutation, afterMutationGraphcache, afterMutationLines, compactPlaces, countsAsReturned, eventLines, laterMount, laterMountLine, pagedArguments, mutationAsks, patchAsks, patchLines, patchReaches, queryPlaces, refetchLines, selectionsOn, type LaterMount, type MutationAsk, type MutationCache, type PatchAsk, type PatchCall, type PatchReach } from './refetch-rule.ts';
 export type { AfterMutation, CompactPlaces, QueryPlaces } from './refetch-rule.ts';
 export {
-  CHANGE_KINDS,
-  changesOfKinds,
-  diffJson,
-  diffSnapshots,
-  formatDiff,
-  formatDiffMarkdown,
   LIST_ITEM_COST,
   parseSnapshot,
   readSnapshot,
@@ -95,6 +89,8 @@ export {
   snapshotState,
   writeSnapshot,
 } from './snapshot.ts';
-export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, Snapshot, SnapshotState, SnapshotDiff, SnapshotField, SnapshotOperation } from './snapshot.ts';
+export type { Snapshot, SnapshotState, SnapshotField, SnapshotOperation } from './snapshot.ts';
+export { CHANGE_KINDS, changesOfKinds, diffJson, diffSnapshots, formatDiff, formatDiffMarkdown } from './snapshot-diff.ts';
+export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, SnapshotDiff } from './snapshot-diff.ts';
 export type { RefetchOption } from './optimistic.ts';
 export { hasDefault, isRequiredInput, type Defaulted } from './schema-defaults.ts';
