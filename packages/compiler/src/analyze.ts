@@ -99,6 +99,17 @@ import { refetchProblem, type SchemaModel } from './schema.ts';
 import { graphqlName, moduleNameOf } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
 import { CheckerAccess } from './checker-access.ts';
+import {
+  AGAIN_BINDING, ANY_MEMBER, BUILTIN_WRITES, CALLED, CALLS_DEEP, COMPUTED, COMPUTED_KEY, CYCLE,
+  DEPENDENCY_HOOKS, EFFECT_HOOKS, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FEED_MEMBERS, FOLLOWING,
+  HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, HOOK_MODULES, INDEX_NAME, IS_TEMPORARY_BINDING, KEYS_BINDING,
+  LATER_BUILTINS, LATER_HOOKS, LIST_NAMES, LIVE_MEMBERS, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
+  NOTHING_PASSED, NO_DEFAULT, NO_KEYS, NO_NAMES, NO_ROOTS, OPAQUE_DEPTH, OPERATION_ENTRIES,
+  PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROMISE_OWN_MEMBERS, PROTOTYPE, QUIET, QUIET_ANY_CALLEES,
+  QUIET_ITERABLES, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
+  SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, THROWS, UNKNOWN_PASSED, VERIFY_BINDING,
+  WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
+} from './analyze-tables.ts';
 import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, whyRecipe, laterRefusal } from './analyze-messages.ts';
 import type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
@@ -109,6 +120,7 @@ import type {
 export { laterRefusal } from './analyze-messages.ts';
 export { moduleNameOf, moduleNamesFor, moduleParts } from './module-names.ts';
 export { same } from './node-keys.ts';
+export { ELEMENT, PROTOTYPE, ANY_MEMBER, MAX_CALLBACK_HOPS } from './analyze-tables.ts';
 export type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
   Lost, LiveQuery, DataContext, OpaqueRun, GuardContext, KeyedQuery, LaterSite, FixtureSite,
@@ -123,27 +135,8 @@ export type FnNode =
 
 export type CallLike = Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement;
 
-/**
- * The names compiled code introduces, before `ModuleAnalysis.binding` makes them unique
- * in the module: the runtime's `verifyArguments` in development builds, and the
- * variable that holds the receiver of a checked read (see `verifyEdit`), and the copy of
- * `this` an ad-hoc query's read is handed (see `copiedThis`).
- */
-const VERIFY_BINDING = '$tactiqlVerify';
-/** What compiled development code calls the runtime's `verifyHeld` with (see `heldEdits`). */
-const HELD_BINDING = '$tactiqlHeld';
-/** The binding a component takes the hidden prop with the keys of its site in (see `keyParameter`). */
-const KEYS_BINDING = '$tactiqlKeys';
-/** The runtime's `again` and `isTemporaryKey`, which `startQuery(todo)` compiles to (see `buildKeyedPath`). */
-const AGAIN_BINDING = '$tactiqlAgain';
-const IS_TEMPORARY_BINDING = '$tactiqlIsTemporaryKey';
-
-const NO_KEYS: KeyRewrites = { edits: [], lookups: new Map() };
-
 /** The key of a read, renamed when the keys its site passes say so. */
 const lookupText = (binding: string, key: string): string => `${binding}?.${key} ?? ${JSON.stringify(key)}`;
-const RECEIVER_BINDING = '$tactiqlReceiver';
-const THIS_BINDING = '$tactiqlThis';
 
 /**
  * A field read with arguments whose values are hoisted into variables. In development
@@ -316,39 +309,6 @@ export interface PropertyValues {
   definite: boolean;
 }
 
-/** The member path segment for what a returned function returns when it is called. */
-const CALLED = '()';
-/** The member path segment for properties a returned object has under keys the compiler cannot name (`{ [key]: todo }`). */
-const COMPUTED = '[]';
-
-/** The parameter path segment for any element of a list (`props.columns[i].cell`, `columns.map((column) => column.cell)`). */
-export const ELEMENT = '[*]';
-/** The index name (`membersNamed`) of what sets an object's prototype: `Object.setPrototypeOf(r, P)`, `r.__proto__ = P`. */
-export const PROTOTYPE = '__proto__';
-/** The index name of a write of a member whose name the compiler cannot tell (`Object.defineProperty(r, key, ...)`). */
-export const ANY_MEMBER = '\0any';
-/** How many calls deep `callbacksIn` follows what a call returns (`make()` returning `inner()` returning a function). */
-const CALLS_DEEP = 8;
-/**
- * The most fields a key typed as a union of them may name before it is said (TACTIQL1343): a union written by
- * hand names the two or three fields a column or a sort reads; past five it is most often `keyof` the type.
- */
-const WIDE_KEY = 5;
-/** The built-ins that write members onto their first argument (see `builtinMemberWrites`). */
-const BUILTIN_WRITES = new Set(['defineProperty', 'defineProperties', 'assign', 'setPrototypeOf']);
-
-/** Which parameters of an array method's callback get an element of the list. */
-const ELEMENT_PARAMETERS: Record<string, readonly number[]> = {
-  every: [0], filter: [0], find: [0], findIndex: [0], findLast: [0], findLastIndex: [0], flatMap: [0], forEach: [0], map: [0], some: [0],
-  sort: [0, 1], toSorted: [0, 1], reduce: [1], reduceRight: [1],
-};
-
-/** Methods of a list that make a list of the same elements (or some of them). */
-const SAME_ELEMENTS: ReadonlySet<string> = new Set(['filter', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse', 'concat', 'toSpliced']);
-
-/** Methods of a list that return one of its elements. */
-const PICKED_ELEMENT: ReadonlySet<string> = new Set(['find', 'findLast', 'at']);
-
 /** A parameter path for messages: `columns[].cell`. */
 export const pathText = (path: readonly string[]): string => path.join('.').replaceAll(`.${ELEMENT}`, '[]').replaceAll(ELEMENT, '[]');
 
@@ -363,7 +323,7 @@ export const consumerNameOn = (base: string, path: readonly string[], on: string
   on ? `${consumerName(base, path)}_${graphqlName(on)}` : consumerName(base, path);
 
 /** Where selections made on a value end up. */
-interface Target {
+export interface Target {
   set: SelectionSet;
   root: RootIR;
   /**
@@ -384,7 +344,7 @@ interface ParamPath {
  * What the analyzer knows about an expression: the selection sets its schema data
  * reads from, or that it is (part of) a plain props object of a fragment function.
  */
-interface Value {
+export interface Value {
   targets: readonly Target[];
   param?: ParamPath | undefined;
   /** Why there are no targets although the expression carries schema data, for the error. */
@@ -423,9 +383,6 @@ interface Value {
 
 /** The signal of a live query that holds its data: `data`, or a live feed's `pages`. */
 const dataMember = (live: LiveQuery | undefined) => (live?.feed ? 'pages' : 'data');
-/** The members a live query has besides its data signal. */
-const LIVE_MEMBERS: ReadonlySet<string> = new Set(['loading', 'error', 'dispose']);
-const FEED_MEMBERS: ReadonlySet<string> = new Set(['hasMore', 'loading', 'error', 'loadMore', 'retry', 'dispose']);
 
 /** A reference to a live query, or to a module-level `computed()` of another module, and the base name of its reader fragments. */
 interface SignalSite {
@@ -531,15 +488,8 @@ interface Place {
  */
 type WindowCall = Ast.Node;
 
-/** How deep `runsOpaque` follows callees: further, a call counts as one it cannot see into. */
-const OPAQUE_DEPTH = 12;
-
 /** Which question a write is asked about a hoisted value (see `writtenAfter`). */
 type WriteRule = 'argument' | 'guard';
-
-/** Members a promise has, its own and every object's: reading one off a mutation's promise is no mistake (TACTIQL1350). */
-const PROMISE_OWN_MEMBERS = new Set(['then', 'catch', 'finally', 'constructor', 'toString', 'toLocaleString', 'valueOf', 'hasOwnProperty',
-  'isPrototypeOf', 'propertyIsEnumerable', '__proto__', '__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__']);
 
 /** A write found to reach what a hoisted value reads (see `writtenAfter`). */
 interface StaleWrite {
@@ -561,33 +511,6 @@ interface DiffersContext {
   readonly boundary?: Ast.Node;
   readonly start?: number;
 }
-
-/** A property name that is an element of a list. */
-const INDEX_NAME = /^(?:0|[1-9]\d*)$/;
-const NO_NAMES: PropertyNames = { names: new Set() };
-/** What changing a list's elements writes: any element, and its length. */
-const LIST_NAMES: PropertyNames = { names: new Set(['length']), index: true };
-const NO_ROOTS: ReadonlySet<string> = new Set();
-/** How many components or functions a callback may be passed on through before it is called. */
-export const MAX_CALLBACK_HOPS = 8;
-
-/**
- * Built-ins (by name, or method name) that keep a function they are given to call later,
- * after the code around the call has run, or never call it: handing them one changes
- * nothing while a component renders (see `ModuleAnalysis.handsHidden`).
- */
-const LATER_BUILTINS = new Set([
-  'setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask', 'requestAnimationFrame', 'requestIdleCallback', 'addEventListener',
-  'removeEventListener', 'then', 'catch', 'finally', 'defineProperty', 'defineProperties', 'bind', 'MutationObserver',
-  'IntersectionObserver', 'ResizeObserver', 'PerformanceObserver', 'FinalizationRegistry', 'Proxy',
-]);
-/** Hooks that keep the function they are given for after rendering, or never call it (a context is a component type). */
-const LATER_HOOKS = new Set([
-  'useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useImperativeHandle', 'useEffectEvent', 'useActionState',
-  'useContext', 'use', 'useRef', 'useDebugValue',
-]);
-/** The generated module's exports compiled code imports differently (see `importEdits`). */
-const WATCHED_IMPORTS = new Set([DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
 
 /** A guard hoisted to where the query starts: `x` (positive), `!x`, or `x == null` (nullish, for `x ?? ...`). */
 interface HoistedGuard {
@@ -786,8 +709,6 @@ type PropertyEntry =
   /** A spread, or a computed key that can be any name. */
   | { kind: 'spread' };
 
-const NO_DEFAULT: SlotDefault = Object.freeze({ kind: 'none' });
-
 /** One thing a call or JSX element hands over: an argument, or a property of one. */
 interface Input {
   index: number;
@@ -812,47 +733,6 @@ interface SinkContext {
   entry: Entry | undefined;
 }
 
-const EMPTY: Value = Object.freeze({ targets: Object.freeze([]) as readonly Target[] });
-
-/** Library hooks whose result is computed from the current render: they pass data through. */
-const RENDER_HOOKS = new Set(['useMemo', 'useCallback', 'useDeferredValue']);
-/** React's hooks whose second argument is a list of dependencies. */
-const DEPENDENCY_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useMemo', 'useCallback']);
-
-/** Hooks and functions whose callback runs after rendering, never while it runs. */
-const EFFECT_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useSignalEffect', 'effect']);
-
-/** The classes and interfaces of `@preact/signals-core` whose `value` and `peek()` read a signal. */
-const SIGNAL_TYPES = new Set(['Signal', 'ReadonlySignal', 'Computed']);
-const SIGNAL_MODULE = /^@preact\/signals(?:-core|-react)?$/;
-const SIGNAL_PATH = /\/@preact\/signals(?:-core|-react)?\//;
-
-/** Where `mock()` for tests comes from (see `isMock`). */
-const MOCK_MODULE = /^@tactiql\/runtime\/testing$/;
-/** The entries of the generated module that start or define operations: a module that imports one is compiled by them. */
-const OPERATION_ENTRIES: ReadonlySet<string> = new Set([START_QUERY, START_PAGES, START_MUTATION, START_SUBSCRIPTION, DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
-const MOCK_PATH = /\/(?:@tactiql\/runtime|packages\/runtime)\/(?:dist|src)\/testing\.(?:d\.)?ts$/;
-
-/** `why` of a value whose error was reported where it comes from; reads stay quiet. */
-const REPORTED = 'reported';
-/** Argument names that cannot name a variable. */
-const RESERVED = new Set(['break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield', 'let', 'static', 'await']);
-/** The page parameter in the function compiled code passes to compute a page's variables. */
-const PAGE_PARAM = '$tactiql_param';
-
-/** What a value that is still being resolved contributes to itself: nothing. */
-const CYCLE: Value = Object.freeze({ targets: EMPTY.targets });
-
-const NOTHING_PASSED: PassedValues = Object.freeze({
-  values: new Map(),
-  literal: new Set<number>(),
-  open: new Set<number>(),
-  restFrom: undefined,
-});
-
-/** Nothing is known about what is passed: a function handed over by reference. */
-const UNKNOWN_PASSED: PassedValues = Object.freeze({ ...NOTHING_PASSED, restFrom: 0 });
-
 const variableIn = (value: ArgValue): boolean =>
   value.kind === 'variable' ||
   (value.kind === 'list' && value.items.some(variableIn)) ||
@@ -873,12 +753,6 @@ function memo<T>(get: () => T): () => T {
     return value;
   };
 }
-
-/** Where the runtime's declarations are: its package, or its sources in this repository. */
-const RUNTIME_PATH = /[\\/](@tactiql[\\/]runtime|packages[\\/]runtime)[\\/]/;
-/** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */
-const PRESENCE = '\u0001';
-const COMPUTED_KEY = '\u0000';
 
 /** Identities of a symbol's declarations, comparable between modules of one program. */
 const declarationKeys = (symbol: Sync.Symbol): string[] =>
@@ -1009,34 +883,10 @@ interface KeptHolder {
  * Whether code may throw (see `bodyMayThrow`): `low` is the index of the walk still going on it took not to
  * throw (a cycle), Infinity when the answer is final.
  */
-interface Throwing {
+export interface Throwing {
   readonly throws: boolean;
   readonly low: number;
 }
-/** A call whose returned functions are being found (see `returnedFunctions`). */
-const FOLLOWING = Symbol('following');
-const THROWS: Throwing = { throws: true, low: Infinity };
-const QUIET: Throwing = { throws: false, low: Infinity };
-/** A library's iterables whose iterator does not throw (see `codeMayThrow`): what spreads and `for...of` may take as a list. */
-/** React's and Preact's own hooks that do not suspend (not `use()`): see `libraryHook`. */
-const HOOKS_THAT_DO_NOT_THROW = new Set(['useState', 'useReducer', 'useRef', 'useMemo', 'useCallback', 'useContext', 'useId', 'useEffect',
-  'useLayoutEffect', 'useInsertionEffect', 'useDeferredValue', 'useTransition', 'useSyncExternalStore', 'useImperativeHandle', 'useDebugValue']);
-const HOOK_MODULES = new Set(['react', 'preact/hooks', 'preact/compat']);
-/**
- * Built-ins of the language that take `any` or `object` and only compare, keep or convert the reference, or print it
- * (see `libraryReadsAnything`). `String(todo)` gives "[object Object]", which reads no field.
- */
-const QUIET_ANY_CALLEES = new Set([
-  'Object.is', 'Array.isArray', 'Object.freeze', 'Object.isFrozen', 'Object.seal', 'Object.isSealed', 'Object.preventExtensions',
-  'Object.isExtensible', 'Object.getPrototypeOf', 'String', 'Number', 'Boolean', 'isNaN', 'isFinite', 'alert', 'confirm',
-  'queueMicrotask', 'register', 'unregister',
-]);
-/** What TACTIQL1351 says of instead (see `checkWholeReads`). */
-const WHOLE_READERS = new Set([
-  'JSON.stringify', 'Response.json', 'Reflect.ownKeys', 'Object.keys', 'Object.values', 'Object.entries', 'Object.getOwnPropertyNames',
-  'Object.getOwnPropertyDescriptors', 'Object.assign',
-]);
-const QUIET_ITERABLES = new Set(['Set', 'ReadonlySet', 'Map', 'ReadonlyMap', 'SetIterator', 'MapIterator', 'ArrayIterator', 'StringIterator', 'NodeList', 'NodeListOf', 'HTMLCollection', 'HTMLCollectionOf', 'URLSearchParams', 'Headers', 'FormData', 'DOMTokenList', 'FileList']);
 
 /** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
 export type Narrowing = 'none' | 'calls' | 'any';
