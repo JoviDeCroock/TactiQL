@@ -358,6 +358,7 @@ declare module 'box-package' {
   export function keep<T>(value: T): T;
   export function addAll<T>(box: Boxed<T>, items: readonly T[]): void;
   export class Box<T> { constructor(items: readonly T[]); add(item: T): void; first(): T }
+  export class Indexed<T> { constructor(items: readonly T[]); addNamed<U extends T & { text: string }>(item: U): void; first(): T }
   // As Fuse.js's: what a search finds, with the row it found.
   export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
 }

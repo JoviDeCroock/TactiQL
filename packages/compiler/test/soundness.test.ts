@@ -2434,6 +2434,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const name of ['AddedInLoopQuery', 'AddedInLoopQuery2', 'VisitedQuery', 'VisitedQuery2']) {
       expect(rootFields(all[`libraryFills_${name}`]!, 'todos'), name).toEqual(['text']);
     }
+    // (Put in at the method's own type parameter, `addNamed<U extends T & { text: string }>(item: U)`: was text alone, without a word.)
+    expect(rootFields(all.libraryFills_AddedAsNamedQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(all.libraryFills_AddedAsNamedQuery2!, 'todos')).toEqual(['done', 'text']);
   });
 
   it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {

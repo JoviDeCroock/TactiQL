@@ -16169,6 +16169,11 @@ export class ModuleAnalysis extends QueriesAsSignals {
     if (type.flags & TypeFlags.UnionOrIntersection) {
       return strongest((type as Sync.UnionOrIntersectionType).getTypes().map((member) => this.takesIn(member, types, positive, depth + 1, seen)));
     }
+    // A method's own type parameter takes what its constraint does (`addNamed<U extends T & { text: string }>(item: U)`).
+    if (type.isTypeParameter()) {
+      const constraint = this.checker.getBaseConstraintOfType(type);
+      return constraint && constraint.id !== type.id ? this.takesIn(constraint, types, positive, depth + 1, seen) : 'none';
+    }
     if (!(type.flags & TypeFlags.Object)) return 'none';
     if (this.facts.isArray(type) || this.checker.isTupleType(type)) {
       const held = strongest(this.facts.typeArguments(type).map((element) => this.takesIn(element, types, positive, depth + 1, seen)));
