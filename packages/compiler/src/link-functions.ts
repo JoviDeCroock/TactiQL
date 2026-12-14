@@ -1,8 +1,9 @@
 /**
- * Linking's module-level helpers: the fields a validation error points at, flattening a
- * selection, following a fragment's arguments to their values (`follow`, `evaluate`,
- * `substitute`), the variables a document uses, and whether a write reaches a read. Moved
- * from link.ts unchanged; `Linker` and `OperationLink` there import them.
+ * Linking's module-level helpers: the TACTIQL2005 recipe for each reason a site cannot have
+ * keys of its own, the fields a validation error points at, flattening a selection,
+ * following a fragment's arguments to their values (`follow`, `evaluate`, `substitute`), the
+ * variables a document uses, and whether a write reaches a read. Moved from link.ts
+ * unchanged; `Linker` (link.ts) and `OperationLink` (operation-link.ts) import them.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -37,8 +38,20 @@ import {
   type AmbientPlace,
   type AmbientWrite,
 } from './ir.ts';
+import { codes, formatRecipe, infoOf, type RecipeId } from './diagnostics.ts';
 import { printValue } from './print.ts';
-import type { DocumentOrigin } from './link.ts';
+import type { DocumentOrigin, KeyRefusalCause } from './link.ts';
+
+/** The TACTIQL2005 recipe for each cause a site cannot have keys of its own, which its help shows. */
+export const KEY_RECIPES: Readonly<Record<KeyRefusalCause, RecipeId<'TACTIQL2005'>>> = {
+  call: 'render-by-name', whole: 'destructure-props', helper: 'read-in-component', feed: 'one-page-size',
+  insert: 'one-list-arguments', shared: 'read-on-each-prop', readers: 'one-reader', element: 'element-each',
+};
+
+/** The help of a cause's recipe (see `KEY_RECIPES`). */
+export function keyRecipeHelp(cause: KeyRefusalCause): string {
+  return formatRecipe(infoOf(codes.argumentConflict)!.recipes.find((recipe) => recipe.id === KEY_RECIPES[cause])!);
+}
 
 /** The fields and variables a validation error points at, by where they are in the document. */
 const lackingBySchema = new WeakMap<GraphQLSchema, Map<string, string[]>>();

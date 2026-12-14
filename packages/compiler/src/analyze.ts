@@ -2381,7 +2381,7 @@ export class ModuleAnalysis extends Operations {
    * inside (see `providersAround`), the writes `root`'s function does after the start
    * and before it (see `writesBefore`), and the writes of the functions it is rendered
    * through, which run before it renders (see `renderWrites`). One walk for TACTIQL1137
-   * and TACTIQL1004 (see `checkProviders` and `checkWrites` in link.ts).
+   * and TACTIQL1004 (see `checkProviders` and `checkWrites` in operation-link.ts).
    */
   private renderedAround(site: Ast.Node, root: RootIR): { providers: ProviderSite[]; writes: AmbientWrite[] } {
     const through: FnNode[] = [];
@@ -2401,7 +2401,7 @@ export class ModuleAnalysis extends Operations {
    * it there: a project function it is handed to (`wrap(element)`), a component it is
    * the children of (`<Layout>{element}</Layout>`), also through a `const` holding it.
    * `<Ctx.Provider value>` and `<Ctx value>` of a module-level context (see
-   * `checkProviders` in link.ts).
+   * `checkProviders` in operation-link.ts).
    */
   private providersAround(site: Ast.Node, depth = 0, through: FnNode[] = []): ProviderSite[] {
     const k = this.kind;

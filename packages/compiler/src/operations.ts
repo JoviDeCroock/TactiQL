@@ -997,7 +997,7 @@ export abstract class Operations extends Hoisting {
     }
     // No lookup by key: later pages read the entity again by the path each parent's query
     // took to it, replayed with the values that request was sent with (see `derivedRoutes`
-    // in link.ts, which reports TACTIQL1165 for a path it cannot replay). The entity's key
+    // in operation-link.ts, which reports TACTIQL1165 for a path it cannot replay). The entity's key
     // fields are selected on both sides: the runtime checks later pages against page one.
     const candidate = Object.values(this.schema.schema.getQueryType()!.getFields()).find((field) =>
       this.schema.possibleTypes(getNamedType(field.type).name).includes(type));

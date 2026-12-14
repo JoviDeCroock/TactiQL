@@ -206,7 +206,7 @@ export interface LinkedOperation {
 
 /**
  * Where a query selects page one of a nested feed whose entity has no key lookup, and the
- * pages operation that reads later pages by the same path (see `derivedRoutes` in link.ts).
+ * pages operation that reads later pages by the same path (see `derivedRoutes` in operation-link.ts).
  */
 export interface LinkedRoute {
   /** The feed's own pages operation. */
@@ -3795,7 +3795,7 @@ export class Compiler implements AnalysisHost {
     const [first, ...others] = unique;
     if (!first) return undefined;
     const name = operation.name;
-    // A field of an interface a type implementing it lacks (the schema's, see link.ts `incomplete`): at the read.
+    // A field of an interface a type implementing it lacks (the schema's, see operation-link.ts `incomplete`): at the read.
     if (problem.code === codes.incompleteImplementation) {
       const diagnostic = this.analysisOf(first.file)!.diagnostic('error', codes.incompleteImplementation, first.start, first.end,
         `"${first.text}" reads ${problem.message} Read it where the value is narrowed to a type that has the field (by __typename), ` +
