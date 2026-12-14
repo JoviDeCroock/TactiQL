@@ -3669,12 +3669,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
     // NamedLater and PathLater (a key object's name known only when the program runs): was silent; said once each, by the
-    // rule for strings a package reads the rows by (see \`childColumns\`).
+    // rule for strings a package reads the rows by (see `childColumns`).
     expect(errors('keysBeside.tsx')).toEqual(['18:49 TACTIQL1352', '22:49 TACTIQL1352']);
     const said = compile('keysBeside.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
     expect(said.map((diagnostic) => diagnostic.recipe)).toEqual(['plain-rows-that-name-the-fields', 'plain-rows-that-name-the-fields']);
     expect(said[1]!.message).toContain(`"['author', field]" is not known until the program runs`);
-    const docs = documents('keysBeside.tsx');
+    const docs = reportedDocuments('keysBeside.tsx');
     expect(docs.keysBeside_ColumnsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(flat(docs.keysBeside_WeightedQuery!)).toMatch(/author \{ __typename name \}[^}]*\btext\b/);
   });
