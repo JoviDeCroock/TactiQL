@@ -313,7 +313,8 @@ export function Preview({ id }: { id: string }) {
   `connect({ url, exchanges: [cacheExchange, fetchExchange], directives: { inContext: { language: 'EN' } } })`.
 - **Server rendering.** `<Hydrate api={api}>` then requires `directives`: what the browser's
   client sends, read where both sides know it (a cookie, the URL), or `directives={false}` for
-  none ([Server components](server.md#server-components)).
+  none ([Server components](server.md#server-components); from a cookie:
+  [Directive values from a cookie](server.md#directive-values-from-a-cookie)).
 
 ## Queries as signals
 

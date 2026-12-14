@@ -77,6 +77,11 @@ interface Snippets {
   prints: { name: string; lines: string[] }[];
   /** `text` blocks that quote `$ log <name>`: the section's exported function `<name>()`, and the lines (`log.sent`) it returns. */
   logs: { name: string; lines: string[] }[];
+  /**
+   * Blocks marked `example <dir>` (a directory under `examples/`): files of an app that runs, shown
+   * whole. They compile with that app (and its own schema), not here; each is the file it names.
+   */
+  examples: { dir: string; file: string; text: string }[];
 }
 
 /** The `## ` headings of a markdown document, after the introduction (`undefined`). */
@@ -116,6 +121,7 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
   const errors: Snippets['errors'] = [];
   const prints: Snippets['prints'] = [];
   const logs: Snippets['logs'] = [];
+  const examples: Snippets['examples'] = [];
   for (const [, language, info, body] of section.matchAll(/```(\w+)([^\n]*)\n([\s\S]*?)```/g)) {
     const quoted = language === 'text' ? /^\$ tactiql print (\S+)\n/.exec(body!) : null;
     if (quoted) {
@@ -135,6 +141,13 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
     const [kind, code] = info!.trim().split(/\s+/);
     const where = `${heading ?? 'the introduction'}, block starting "${body!.split('\n')[0]}"`;
     if (kind === 'fragment') continue;
+    if (kind === 'example') {
+      if (!code) throw new Error(`${where}: name the example's directory: \`\`\`tsx example next/e2e/countries`);
+      const own = new Map<string, string>();
+      readFiles(body!, own, where);
+      for (const [file, text] of own) examples.push({ dir: code, file, text });
+      continue;
+    }
     if (kind === 'error') {
       if (!/^TACTIQL\d{4}$/.test(code ?? '')) throw new Error(`${where}: name the code: \`\`\`tsx error TACTIQL1001`);
       const own = new Map<string, string>();
@@ -145,7 +158,7 @@ function snippets(markdown: string, heading: string | undefined): Snippets {
     if (kind) throw new Error(`${where}: unknown info string "${info!.trim()}"`);
     readFiles(body!, files, where);
   }
-  return { files, documents, errors, prints, logs };
+  return { files, documents, errors, prints, logs, examples };
 }
 
 /** A document on one line without `__typename`, split into its definitions by name. */
@@ -496,6 +509,18 @@ describe('documented patterns compile and print the documents shown', { timeout:
     const later = doc('docs/guide/later.md');
     expect(snippets(later, '## A part that may come later').files).toEqual(topic.files);
     expect(later).toContain('The part that may come later is a component with its own query, both\npreloaded together; a list that arrives in pieces is a feed');
+  });
+
+  it('a block marked as an example\'s is that example\'s file, whole', () => {
+    const shown = manual.flatMap(({ file, text }) => headings(text).flatMap((heading) => snippets(text, heading).examples.map((example) => ({ ...example, page: file }))));
+    // The recipe of directive values from a cookie (the server rendering guide) is one.
+    expect(shown.filter((example) => example.page === 'docs/guide/server.md').map((example) => example.file)).toEqual(
+      expect.arrayContaining(['src/country.ts', 'src/app/shop/[id]/page.tsx', 'src/app/shop/[id]/Shop.tsx']),
+    );
+    for (const { dir, file, text, page } of shown) {
+      // A file of a block ends with a blank line when one is before the next file (or, the last one, the fence).
+      expect(text.endsWith('\n\n') ? text.slice(0, -1) : text, `${page}: ${file} is not the file of examples/${dir}`).toBe(readFileSync(join(repo, 'examples', dir, file), 'utf8'));
+    }
   });
 
   it('the guide shows the same patterns as the agents guide', () => {
