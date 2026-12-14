@@ -348,8 +348,12 @@ declare module 'box-package' {
     add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
     // Ways in that are not a row or a list of them: a getter, a part that is filled itself.
     from(source: () => readonly T[]): void; group(): Boxed<T>; each(visit: (item: T) => void): void;
+    // A list of its own, a callback given that list to change, a method it may not have.
+    items: T[]; update(edit: (items: T[]) => void): void; addLater?(item: T): void;
   }
   export function createBox<T>(items: readonly T[]): Boxed<T>;
+  export function openBox<T>(items: readonly T[]): Promise<Boxed<T>>;
+  export function keep<T>(value: T): T;
   export function addAll<T>(box: Boxed<T>, items: readonly T[]): void;
   export class Box<T> { constructor(items: readonly T[]); add(item: T): void; first(): T }
   // As Fuse.js's: what a search finds, with the row it found.

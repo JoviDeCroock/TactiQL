@@ -2445,6 +2445,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryConstructed_RenamedQuery!, 'todos')).toEqual(['done']);
   });
 
+  it("says a read off a package's object reached another way than a method called on what holds it, and follows one in a let, made with await or Reflect.construct, filled by an optional method or through another made of the same list", () => {
+    // Was: each said here selected on the rows the object was made of alone, and nothing on the row put in, without a
+    // word; so did the five followed now (Reassignable to Reflected), which select on both.
+    const result = compile('libraryFillsEscapes.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
+      ['14', '19', '25', '30', '36', '42', '47', '53', '59'].map((line) => `${line} TACTIQL1001`));
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const name of ['Reassignable', 'Awaited', 'Optional', 'SharedList', 'Reflected']) {
+      for (const query of ['Query', 'Query2']) expect(rootFields(all[`libraryFillsEscapes_${name}${query}`]!, 'todos'), name + query).toEqual(['done']);
+    }
+  });
+
   it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {
     // Was: `kept.push(...xs)` selected nothing and said nothing, where `kept.push(x)` for each item was TACTIQL1007.
     const result = compile('genericSpreadInto.ts');

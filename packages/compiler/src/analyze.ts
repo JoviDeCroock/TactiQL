@@ -412,6 +412,7 @@ export class ModuleAnalysis extends CheckerAccess {
   private propertyOrdinals: Map<string, string> | undefined;
   private fillerNames: Set<string> | undefined;
   private fillSearches = new Map<string, 'none' | 'local' | 'references'>();
+  private readonly takenIn = new Map<string, 'direct' | 'hidden' | 'none'>();
   private variableNames = new Map<Ast.VariableDeclaration, Ast.Node[] | undefined>();
   /** Declarations whose uses are being checked for writes in this module (see `listWrite`). */
   private checkingListWrites = new Set<string>();
@@ -17819,14 +17820,18 @@ export class ModuleAnalysis extends CheckerAccess {
         return { targets: EMPTY.targets, why: `"${label}" is exported, and another module may put other data into it through its methods. Keep it in the function that reads it` };
       }
       // (Made of rows that are not followed into it, `new Imported(rows)` where the class is not found: as it is, said.)
-      const args = (this.skipOuter(initializer) as Ast.CallExpression).arguments ?? [];
+      const madeBy = this.skipOuter(initializer);
+      const args = ((madeBy.kind === k.AwaitExpression ? this.skipOuter((madeBy as Ast.AwaitExpression).expression) : madeBy) as Ast.CallExpression).arguments ?? [];
       if (!value.targets.length && args.some((arg) => {
         const given = this.resolve(arg);
         return given === CYCLE || given.targets.length > 0 || !!given.why || !!given.members || !!given.lazy || !!given.param;
       })) return value;
-      const fills = this.fillsOf(name as Ast.Identifier, label, undefined, false, typedBy);
-      if (!fills?.length) return value;
-      if (typeof fills === 'string') return { targets: EMPTY.targets, why: fills };
+      const own = this.fillsOf(name as Ast.Identifier, label, undefined, false, typedBy);
+      if (typeof own === 'string') return { targets: EMPTY.targets, why: own };
+      const shared = this.sharedFills(args, name, label);
+      if (typeof shared === 'string') return { targets: EMPTY.targets, why: shared };
+      const fills = [...own ?? [], ...shared];
+      if (!fills.length) return value;
       return this.mergeLost([value, this.union(fills)]);
     }
     if (!this.isContainer(initializer)) return value;
@@ -17852,9 +17857,14 @@ export class ModuleAnalysis extends CheckerAccess {
   private packageContainer(initializer: Ast.Node, name: Ast.Node): readonly Sync.Type[] | undefined {
     const k = this.kind;
     const { TypeFlags, ObjectFlags } = this.host.backend.sync;
-    const inner = this.skipOuter(initializer);
-    if ((inner.kind !== k.CallExpression && inner.kind !== k.NewExpression) || name.kind !== k.Identifier || !this.isConstName(name) ||
-        !this.packageCode(inner as CallLike)) return undefined;
+    let inner = this.skipOuter(initializer);
+    // (`await openStore(rows)`: the object the promise gives.)
+    if (inner.kind === k.AwaitExpression) inner = this.skipOuter((inner as Ast.AwaitExpression).expression);
+    // (`Reflect.construct(Bag, [rows])`: the language's call, the package's object.)
+    const reflected = inner.kind === k.CallExpression && this.text(this.skipOuter((inner as Ast.CallExpression).expression)) === 'Reflect.construct';
+    // (A `let` too: what it is set to later is followed with its writes, and what is put into either counts.)
+    if ((inner.kind !== k.CallExpression && inner.kind !== k.NewExpression) || name.kind !== k.Identifier || name.parent?.kind !== k.VariableDeclaration ||
+        !(reflected || this.packageCode(inner as CallLike))) return undefined;
     // (In a function: one the module holds keeps data across renders and queries, which is said where it is read.)
     let scope: Ast.Node | undefined = name.parent;
     while (scope && !this.isFnNode(scope)) scope = scope.parent;
@@ -17862,7 +17872,8 @@ export class ModuleAnalysis extends CheckerAccess {
     // (A hook's: kept across renders, see `stateHook`.)
     const callee = this.nameNodeOf((inner as Ast.CallExpression).expression);
     if (callee?.kind === k.Identifier && /^use[A-Z]/.test((callee as Ast.Identifier).text)) return undefined;
-    const type = this.withoutNullish(this.typeAt(inner));
+    // (As written: `Reflect.construct(Bag, [rows]) as Bag<Todo>` is a Bag of them.)
+    const type = this.withoutNullish(this.typeAt(initializer));
     if (!(type.flags & TypeFlags.Object) || !((type as Sync.ObjectType).objectFlags & ObjectFlags.Reference) || this.isContainerType(type) ||
         this.checker.isTupleType(type)) return undefined;
     const held = this.facts.typeArguments(type).filter((argument) => this.facts.direct(this.withoutNullish(argument)).length > 0 || this.heldTypenames(argument).length > 0);
@@ -17876,8 +17887,15 @@ export class ModuleAnalysis extends CheckerAccess {
    * a function's result or a property (`from(get: () => T[])`, `merge(other: Box<T>)`, `{ rows: T[] }`); 'none' where
    * it only comes out (`each(visit: (row: T) => void)`: a callback given rows reads them).
    */
-  private takesIn(type: Sync.Type, types: readonly Sync.Type[], positive: boolean, depth: number, seen = new Set<string>()): 'direct' | 'hidden' | 'none' {
+  private takesIn(type: Sync.Type, types: readonly Sync.Type[], positive: boolean, depth: number, seen?: Set<string>): 'direct' | 'hidden' | 'none' {
     const { TypeFlags, SignatureKind } = this.host.backend.sync;
+    // (Asked again of the same types from the top: the answer it gave.)
+    if (!seen) {
+      const asked = `${type.id}:${positive}:${types.map((each) => each.id).join(',')}`;
+      let answer = this.takenIn.get(asked);
+      if (answer === undefined) this.takenIn.set(asked, answer = this.takesIn(type, types, positive, depth, new Set()));
+      return answer;
+    }
     if (depth > 6) return 'none';
     if (types.some((each) => each.id === type.id)) return positive ? 'direct' : 'none';
     const key = `${type.id}:${positive}`;
@@ -17893,7 +17911,12 @@ export class ModuleAnalysis extends CheckerAccess {
     }
     if (!(type.flags & TypeFlags.Object)) return 'none';
     if (this.facts.isArray(type) || this.checker.isTupleType(type)) {
-      return strongest(this.facts.typeArguments(type).map((element) => this.takesIn(element, types, positive, depth + 1, seen)));
+      const held = strongest(this.facts.typeArguments(type).map((element) => this.takesIn(element, types, positive, depth + 1, seen)));
+      // A list that can be changed (`T[]`, not `readonly T[]`) handed to a callback as its own parameter takes in what it
+      // holds (`update((items) => items.push(todo))`). (Deeper, `info.rows` of what a renderer is given, it is read.)
+      if (held === 'none' && !positive && depth <= 1 && type.getSymbol()?.name === 'Array' &&
+          this.facts.typeArguments(type).some((element) => this.takesIn(element, types, true, depth + 1, seen) !== 'none')) return 'hidden';
+      return held;
     }
     for (const kind of [SignatureKind.Call, SignatureKind.Construct]) {
       for (const signature of this.checker.getSignaturesOfType(type, kind)) {
@@ -17907,6 +17930,44 @@ export class ModuleAnalysis extends CheckerAccess {
       if (this.takesIn(this.checker.getTypeOfSymbol(property), types, positive, depth + 1, seen) !== 'none') return 'hidden';
     }
     return 'none';
+  }
+
+  /**
+   * What other package objects made of the same list as this one (`const a = store(list); const b = store(list)`) put in:
+   * one may keep the list it is given and put into it, so what goes into `b` may come out of `a`. Why not, where the
+   * other is not held in a `const` of a function (`store(list).add(todo)`).
+   */
+  private sharedFills(args: readonly Ast.Node[], name: Ast.Node, label: string): Ast.Node[] | string {
+    const k = this.kind;
+    const out: Ast.Node[] = [];
+    for (const arg of args) {
+      const list = this.skipOuter(arg);
+      const symbol = list.kind === k.Identifier ? this.checker.getSymbolAtLocation(list) : undefined;
+      if (!symbol) continue;
+      for (const handle of this.referencesTo(symbol)) {
+        const reference = handle.resolve();
+        if (!reference || same(reference, list)) continue;
+        let at = reference;
+        while (at.parent && (at.parent.kind === k.ParenthesizedExpression || at.parent.kind === k.NonNullExpression || at.parent.kind === k.AsExpression)) at = at.parent;
+        const made = at.parent;
+        if (!made || (made.kind !== k.CallExpression && made.kind !== k.NewExpression) || !(made as Ast.CallExpression).arguments?.some((given) => same(given, at)) ||
+            !this.packageCode(made as CallLike)) continue;
+        const typedBy = this.facts.typeArguments(this.withoutNullish(this.typeAt(made)));
+        if (!typedBy.length || this.takesIn(this.withoutNullish(this.typeAt(made)), typedBy, false, 0) === 'none') continue;
+        let outer: Ast.Node = made;
+        while (outer.parent && (outer.parent.kind === k.ParenthesizedExpression || outer.parent.kind === k.NonNullExpression || outer.parent.kind === k.AsExpression)) outer = outer.parent;
+        const held = outer.parent?.kind === k.VariableDeclaration && same((outer.parent as Ast.VariableDeclaration).initializer, outer) ? (outer.parent as Ast.VariableDeclaration).name : undefined;
+        const kept = held && !same(held, name) ? this.packageContainer(made, held) : undefined;
+        if (!kept) {
+          return `"${label}" is made of "${this.text(list)}", which is also given to "${this.shortText(made)}" at line ${this.lineOf(made)}, and what that puts into it ` +
+            `is not followed. Make "${label}" of a copy ([...${this.text(list)}]), or put the data in through "${label}" alone`;
+        }
+        const fills = this.fillsOf(held as Ast.Identifier, this.text(held!), undefined, false, kept);
+        if (typeof fills === 'string') return fills;
+        out.push(...fills ?? []);
+      }
+    }
+    return out;
   }
 
   /** This filter only inspects the source text. Bindings with the same spelling
@@ -17981,35 +18042,43 @@ export class ModuleAnalysis extends CheckerAccess {
     };
     const putBy = (access: Ast.PropertyAccessExpression) => {
       const call = access.parent;
-      if (call?.kind !== k.CallExpression || !same((call as Ast.CallExpression).expression, access)) return;
-      const method = access.name.text;
-      const args = (call as Ast.CallExpression).arguments;
+      const called = call?.kind === k.CallExpression && same((call as Ast.CallExpression).expression, access);
       // A package's object: what its method takes where its type is what the object holds (`add(doc: T)`, `reset(docs: T[])`).
       // Taken another way (`from(() => docs)`), or given back in something that takes more (`group()`, a builder's `this`,
-      // a list of its own changed in place: `rows().push(doc)`), what goes in is not followed: handed on.
+      // a list of its own changed in place: `rows().push(doc)`, `items.push(doc)`), or a method taken off it (`box.add.bind(box)`,
+      // `const f = box.add`), what goes in is not followed: handed on. (A property set, `box.items = rows`, is said where it is set.)
       if (typedBy) {
-        const signatures = this.checker.getSignaturesOfType(this.typeAt(access), this.host.backend.sync.SignatureKind.Call);
-        args.forEach((arg, index) => {
-          const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), typedBy, true, 0));
-          if (ways.includes('direct')) filled.push(arg);
-          else if (ways.includes('hidden')) hiddenBy ??= call;
-        });
-        const result = this.withoutNullish(this.typeAt(call));
-        if (!this.facts.isArray(result) && !this.checker.isTupleType(result) && this.takesIn(result, typedBy, false, 0) !== 'none') hiddenBy ??= call;
+        if (called) {
+          const signatures = this.checker.getSignaturesOfType(this.withoutNullish(this.typeAt(access)), this.host.backend.sync.SignatureKind.Call);
+          (call as Ast.CallExpression).arguments.forEach((arg, index) => {
+            const ways = signatures.map((signature) => this.takesIn(this.facts.parameterType(signature, index), typedBy, true, 0));
+            if (ways.includes('direct')) filled.push(arg);
+            else if (ways.includes('hidden')) hiddenBy ??= call;
+          });
+        } else {
+          const set = unwrap(access).parent;
+          if (set && this.isAssignment(set) && same(set.left, unwrap(access))) return;
+        }
+        const at = called ? call! : access;
+        const result = this.withoutNullish(this.typeAt(at));
+        if (!this.facts.isArray(result) && !this.checker.isTupleType(result) && this.takesIn(result, typedBy, false, 0) !== 'none') hiddenBy ??= at;
         else if (this.facts.isArray(result) && this.takesIn(result, typedBy, true, 0) !== 'none') {
-          const outer = unwrap(call).parent;
+          const outer = unwrap(at).parent;
           if (outer?.kind === k.PropertyAccessExpression && ['push', 'unshift', 'splice', 'fill', 'copyWithin'].includes((outer as Ast.PropertyAccessExpression).name.text) ||
               outer?.kind === k.ElementAccessExpression && outer.parent && this.isAssignment(outer.parent) && same(outer.parent.left, outer) ||
               outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier && !this.isConstName((outer as Ast.VariableDeclaration).name)) {
-            hiddenBy ??= call;
+            hiddenBy ??= at;
           } else if (outer?.kind === k.VariableDeclaration && (outer as Ast.VariableDeclaration).name.kind === k.Identifier) {
             // `const rows = helper.rows(); rows.push(doc)`: what goes into the list it gives back may go into it.
             const alias = this.checker.getSymbolAtLocation((outer as Ast.VariableDeclaration).name);
-            if (alias && this.fillsOf((outer as Ast.VariableDeclaration).name as Ast.Identifier, label, undefined, true)) hiddenBy ??= call;
+            if (alias && this.fillsOf((outer as Ast.VariableDeclaration).name as Ast.Identifier, label, undefined, true)) hiddenBy ??= at;
           }
         }
         return;
       }
+      if (!called) return;
+      const method = access.name.text;
+      const args = (call as Ast.CallExpression).arguments;
       if (method === 'push' || method === 'unshift' || method === 'add') filled.push(...args);
       else if (method === 'splice') filled.push(...args.slice(2));
       // A Map's keys and values both: `[...map]` hands out pairs of them.
@@ -18098,9 +18167,10 @@ export class ModuleAnalysis extends CheckerAccess {
           (parent.kind === k.BinaryExpression && [k.EqualsEqualsEqualsToken, k.ExclamationEqualsEqualsToken, k.EqualsEqualsToken, k.ExclamationEqualsToken]
             .includes((parent as Ast.BinaryExpression).operatorToken.kind))) return;
       if (parent.kind === k.ElementAccessExpression && same((parent as Ast.ElementAccessExpression).expression, node)) {
-        // `list[i] = todo` puts it in; `list[0]` reads.
+        // `list[i] = todo` puts it in; `list[0]` reads. (A package's object by key, `box['add'](todo)`: not followed.)
         const outer = parent.parent;
         if (!shared && outer && this.isAssignment(outer) && same(outer.left, parent) && outer.operatorToken.kind === k.EqualsToken) filled.push(outer.right);
+        else if (typedBy) hiddenBy ??= parent;
         return;
       }
       // Assigned (`list = list.concat(todo)`): what it is assigned is followed with the binding's writes.
@@ -18114,13 +18184,24 @@ export class ModuleAnalysis extends CheckerAccess {
         returned ??= node;
         return;
       }
+      // (A package's object spread into another, `{ ...box }`: the copy shares what it keeps.)
+      if (typedBy && parent.kind === k.SpreadAssignment) {
+        hiddenBy ??= parent.parent;
+        return;
+      }
       if (parent.kind === k.ForOfStatement || parent.kind === k.ForInStatement || parent.kind === k.SpreadElement || parent.kind === k.SpreadAssignment ||
           parent.kind === k.ReturnStatement) return;
       // Returned as an arrow function's body (`(kept, todo) => (todo.done ? kept : [...kept, todo])`).
       if (parent.kind === k.ArrowFunction && same((parent as Ast.ArrowFunction).body, node)) return;
       // Returned in an object the function makes (`return { open, done }`): read where it is too.
       if ((parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node))) &&
-          this.skipOuterUp(parent.parent?.parent).kind === k.ReturnStatement) return;
+          this.skipOuterUp(parent.parent?.parent).kind === k.ReturnStatement) {
+        if (typedBy) {
+          escape ??= node;
+          returned ??= node;
+        }
+        return;
+      }
       // Kept in an object made here (`const lists = { open, done }`), and filled through it (`lists.open.push(todo)`).
       if (!member && node.kind === k.Identifier &&
           (parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, node)))) {
@@ -18139,8 +18220,11 @@ export class ModuleAnalysis extends CheckerAccess {
       }
       if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, node)) {
         const declared = (parent as Ast.VariableDeclaration).name;
-        // Taken apart (`const [first, ...rest] = list`): read.
-        if (declared.kind === k.ArrayBindingPattern || declared.kind === k.ObjectBindingPattern) return;
+        // Taken apart (`const [first, ...rest] = list`): read. (A package's object's methods taken off it, `const { add } = box`: not followed.)
+        if (declared.kind === k.ArrayBindingPattern || declared.kind === k.ObjectBindingPattern) {
+          if (typedBy) hiddenBy ??= parent;
+          return;
+        }
         // Another name for it (`const out = list`): what goes through that name counts too.
         const alias = !member && declared.kind === k.Identifier && this.isConstName(declared) ? this.checker.getSymbolAtLocation(declared) : undefined;
         if (alias && depth < 8) {
@@ -18182,8 +18266,15 @@ export class ModuleAnalysis extends CheckerAccess {
         const declaration = this.signatureOf(parent as Ast.CallExpression).declaration;
         const fn = declaration && !isExternalPath(declaration.path) ? declaration.resolve() : undefined;
         if (!indirect && (!fn || (this.isFnNode(fn) && !fn.body))) {
-          // A package's object handed to code out of sight with what it holds (`addAll(box, rows)`): that code may put it in.
-          if (typedBy && (parent as Ast.CallExpression).arguments?.some((arg) => !same(arg, node) && this.takesIn(this.typeAt(arg), typedBy, true, 0) !== 'none')) hiddenBy ??= parent;
+          // A package's object handed to code out of sight with what it holds (`addAll(box, rows)`), or that gives it back or
+          // keeps it (`useRef(box)`, `keep(box)`, `list.push(box)`): what goes into it there is not followed.
+          if (typedBy) {
+            const callee = this.skipOuter((parent as Ast.CallExpression).expression);
+            const itself = [this.withoutNullish(this.typeAt(node))];
+            if ((parent as Ast.CallExpression).arguments?.some((arg) => !same(arg, node) && this.takesIn(this.typeAt(arg), typedBy, true, 0) !== 'none') ||
+                this.takesIn(this.typeAt(parent), itself, true, 0) !== 'none' ||
+                (callee.kind === k.PropertyAccessExpression && this.takesIn(this.typeAt((callee as Ast.PropertyAccessExpression).expression), itself, true, 0) !== 'none')) hiddenBy ??= parent;
+          }
           return;
         }
         // A function of this module that fills it (`addTo(groups, key, todo)`): what it puts in, as this call passes it.
@@ -18215,6 +18306,11 @@ export class ModuleAnalysis extends CheckerAccess {
       return put === CYCLE || put.targets.length > 0 || !!put.why || !!put.members || !!put.lazy || !!put.param;
     })) {
       // Typed to hold schema data, and handed on before anything is put in (`fill(list, todo)`): that is where it may be filled.
+      // (A package's object handed on: its methods may put data in where it goes.)
+      if (typedBy && escape) {
+        return `"${label}" is handed on at line ${this.lineOf(escape)} ("${this.shortText(escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), ` +
+          'where its methods may put data into it that the compiler does not follow. Fill it where it is read, with its methods that take the data, and pass on what is read of it';
+      }
       if (!force || !escape) return undefined;
       return `"${label}" is handed on at line ${this.lineOf(escape)} ("${this.shortText(escape.parent!.kind === k.ShorthandPropertyAssignment ? escape.parent!.parent! : escape.parent!)}"), where code may put schema data into it that the compiler does not follow. ` +
         this.fillAdvice(name, label, escape);
