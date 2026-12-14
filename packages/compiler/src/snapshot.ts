@@ -4,7 +4,7 @@
  * how many times it is fetched, why a mutation's response carries it). A `.graphql` file
  * the compiler keeps current (`tactiql codegen`, the dev plugins) and `tactiql check` compares,
  * so that a pull request's own diff shows what a change costs. `tactiql diff` reads two of
- * them (the base's with `git show`) and says the change in words (see `diffSnapshots`).
+ * them (the base's with `git show`) and says the change in words (see `diffSnapshots` in snapshot-diff.ts).
  *
  * The format, which `parseSnapshot` reads back:
  *
@@ -44,8 +44,8 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import type { Compiler, LinkedOperation, ModuleDependencies } from './compiler.ts';
-import { configFileOf, type ResolvedConfig } from './config.ts';
-import { codes, type Diagnostic } from './diagnostics.ts';
+import type { ResolvedConfig } from './config.ts';
+import type { Diagnostic } from './diagnostics.ts';
 import { feedNote, insertReasons, patchAsks, patchReaches, placeOfRemoved, removeReasons } from './refetch-rule.ts';
 import { askedOnce, droppedGuard } from './guard-notes.ts';
 import { keyedSitesIn, type KeyedSite } from './why.ts';
@@ -54,7 +54,6 @@ import { fieldModules, operationFields, readIndex, type FieldBecause, type Field
 import type { SelectionSet, SpreadNode } from './ir.ts';
 import { during } from './doing.ts';
 import { printInline } from './print.ts';
-import { diffSnapshots, type SnapshotDiff } from './snapshot-diff.ts';
 
 /** The label of a snapshot's `# <Later> X: a retry asks ...` line. */
 export const retryLabel = (line: string) => /^<Later> (\S+):/.exec(line)?.[1] ?? line;
@@ -160,115 +159,6 @@ export function writeSnapshot(state: SnapshotState): boolean {
   writeFileSync(state.file, state.text);
   state.current = state.text;
   return true;
-}
-
-/**
- * TACTIQL1340 for a snapshot file that is not what the operations are, at the first line that
- * differs, with the whole file as its fix; TACTIQL1341 at the config for one it asks for that is
- * not there.
- */
-export function snapshotDiagnostic(
-  config: ResolvedConfig,
-  state: SnapshotState,
-  display: (file: string) => string = (file) => file,
-  namesakes?: (file: string) => string[],
-): Diagnostic | undefined {
-  if (state.current === state.text) return undefined;
-  if (state.current === undefined) {
-    const file = configFileOf(config) ?? state.file;
-    return {
-      severity: 'error',
-      code: codes.snapshotMissing,
-      recipe: 'run-codegen',
-      message: `The config asks for the operations snapshot ${display(state.file)}, which is not there. Run "tactiql codegen" and commit it.`,
-      file,
-      start: 0,
-      end: 0,
-      line: 1,
-      column: 1,
-    };
-  }
-  const was = state.current.split('\n');
-  const is = state.text.split('\n');
-  let line = 0;
-  while (line < was.length && was[line] === is[line]) line++;
-  const start = was.slice(0, line).reduce((sum, text) => sum + text.length + 1, 0);
-  const renamed = renamedNote(state, namesakes);
-  return {
-    severity: 'error',
-    code: codes.snapshotStale,
-    recipe: 'run-codegen',
-    message: `${display(state.file)} is not what the operations are (from line ${line + 1}): the pull request's diff would not show what the app sends. ` +
-      'Run "tactiql codegen" and commit it ("tactiql diff" says what changed).' + (renamed ? ` ${renamed}` : ''),
-    file: state.file,
-    start: Math.min(start, state.current.length),
-    end: Math.min(start + (was[line]?.length ?? 0), state.current.length),
-    line: line + 1,
-    column: 1,
-    fix: { description: `Write ${display(state.file)} again`, edits: [{ file: state.file, start: 0, end: state.current.length, text: state.text }] },
-  };
-}
-
-/**
- * What TACTIQL1340, `tactiql codegen` and a build say of a snapshot whose names changed since it was
- * written (see `renameNote`); empty when none did, or the file does not read as a snapshot.
- * `namesakes`: the project's other files of a file's base name, what the note says caused it.
- */
-export function renamedNote(state: SnapshotState, namesakes?: (file: string) => string[]): string {
-  try {
-    return renameNote(diffSnapshots(parseSnapshot(state.current!), parseSnapshot(state.text), namesakes));
-  } catch {
-    return '';
-  }
-}
-
-/** How many renames a note names before it says how many more `tactiql diff` lists. */
-const NOTE_RENAMES = 5;
-
-/**
- * `Renamed, because ...: src/pages/Page.tsx, since src/admin/Page.tsx has the same file name:
- * PageQuery is now pages_PageQuery. ...`: by the module whose name took a directory (or gave it
- * back), the operations renamed, the `<Later>` parts with their retry operations, and the
- * operations that kept their name and got another persisted id with those names. Empty when no
- * name changed.
- */
-export function renameNote(diff: SnapshotDiff): string {
-  const groups = new Map<string, { because?: string[]; items: string[] }>();
-  const add = (file: string, because: string[] | undefined, item: string) => {
-    const group = groups.get(file) ?? { items: [] };
-    if (!group.because?.length && because?.length) group.because = because;
-    if (!group.items.includes(item)) group.items.push(item);
-    groups.set(file, group);
-  };
-  for (const operation of diff.operations) {
-    const renamed = operation.status === 'renamed' ? operation.renamed : undefined;
-    if (!renamed) continue;
-    const own = fileOfPlace(operation.at);
-    if (renamed.from !== operation.name) add(own, renamed.because, `${renamed.from} is now ${operation.name}`);
-    for (const part of renamed.parts ?? []) {
-      add(part.file ?? own, part.because, `<Later> ${part.from} is now ${part.to}${part.retry ? `, its retry ${part.retry.from} now ${part.retry.to}` : ''}`);
-    }
-    if (renamed.from === operation.name && operation.id) {
-      const kept = `${operation.name} keeps its name, its persisted id ${operation.id.before} is now ${operation.id.after}`;
-      const causes = renamed.parts?.length ? renamed.parts.map((part) => ({ file: part.file ?? own, because: part.because })) : renamed.through ?? [];
-      add(causes[0]?.file ?? own, causes[0]?.because, kept);
-    }
-  }
-  if (!groups.size) return '';
-  let left = NOTE_RENAMES;
-  let total = 0;
-  const shown: string[] = [];
-  for (const [file, group] of groups) {
-    total += group.items.length;
-    if (left <= 0) continue;
-    const items = group.items.slice(0, left);
-    left -= items.length;
-    const since = group.because?.length ? `, since ${group.because.join(', ')} ${group.because.length === 1 ? 'has' : 'have'} the same file name` : '';
-    shown.push(`${file}${since}: ${items.join('; ')}`);
-  }
-  const more = total > NOTE_RENAMES ? ` And ${total - NOTE_RENAMES} more; "tactiql diff" lists them.` : '';
-  return `Renamed, because a module's name takes the directories that tell it apart from another module of its file name, and gives them back when that one goes. ` +
-    `${shown.join('. ')}.${more} The persisted ids changed with the names: a server that allows only known ids needs the new manifest.`;
 }
 
 /** The project's other files of a file's base name, both as the snapshot names files (relative to the root): what a rename note says caused it. */
