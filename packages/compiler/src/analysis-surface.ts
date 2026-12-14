@@ -5,6 +5,7 @@
  * does; the class that holds the implementation is named where it is not `ModuleAnalysis`.
  */
 import type { DataContext } from './analysis-results.ts';
+import type { CallLike, FnNode } from './analysis-types.ts';
 import type { CalleeTarget } from './analyze.ts';
 import type { Ast, Sync } from './backend.ts';
 import { CheckerAccess } from './checker-access.ts';
@@ -24,4 +25,8 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract calleeTarget(callee: Ast.Node, keys?: 'literal' | 'typed', depth?: number): CalleeTarget | undefined;
   /** Whether a symbol's code is out of sight: declared in a package or a declaration file, and in the project only by types an interface adds (as `libraryDeclarations`). */
   protected abstract outOfSight(handles: Sync.Symbol['declarations']): boolean;
+  /** The project function a call or JSX element runs: what a `const` wrapper wraps, the declaration of its signature, or what its callee names; undefined for a library's. */
+  protected abstract calleeFunction(node: CallLike): FnNode | undefined;
+  /** `X | null | undefined` as `X` when one type remains; unlike `getNonNullableType`, never `T & {}`. */
+  protected abstract withoutNullish(type: Sync.Type): Sync.Type;
 }

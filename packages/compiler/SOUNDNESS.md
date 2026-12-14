@@ -23,7 +23,7 @@ A **site** is a line of a file of `src/` that does one of these:
 `signatureOf`, `prefetchSignatures` and `calleeFunction` are the primitives the sites go through,
 so they are not rows (the first two are in `checker-access.ts`, the third in `analyze.ts`). The
 table has a heading for each file with a site; a site in a method (or, outside `analyze.ts`, a
-function) is a row under its file's heading. Every site is in `analyze.ts` today.
+function) is a row under its file's heading.
 
 ## What a place takes
 
@@ -102,9 +102,14 @@ The **Takes** column says which of three things a place uses:
 | `contextPathsOf` | 1 | code | The checker's one hook. A hook that is a value of two reading two contexts is followed into both through `resolveCall` (`ContextEither` in valueCalleeSites.tsx). | `soundness/src/soundness/feedContextReaders.tsx` |
 | `feedCalls` | 1 | code | The checker's one hook. A feed made by a value of two hooks is followed through `resolve` (the value's `feed`). Probed, no fixture: open. | `soundness/src/soundness/feedContext.tsx` |
 | `isMockValue` | 1 | code | The checker's one helper. `resolveCall` asks only after `valueCallees`; the other callers ask only for a value with no data in it. Not probed: open. | `soundness/src/soundness/testOnlyRenderers.ts` |
-| `liveHandoff` | 2 | code | Whether a live query is handed to a project function: the same answer for each project function. A value of a project and a library function is not probed: open. | `live/src/liveErrors.tsx` |
 | `valueBodies` | 1 | code | A parameter of a callback whose callee is a project function with code is `unknown`: the same answer for each. A value that may also be a library function is not probed: open. | `soundness/src/soundness/qa9Refused.ts` |
 | `tagComponent` | 1 | code | The props of the component a tag names, for `unreadUse`. A tag that is a value of several takes the checker's one. Not probed: open. A tag with no function (a class) or one without a body, declared in a package, takes no write of its props: a const handed there, or spread there (`gridSpreads.tsx` `Held`), is opened (`classGrid.tsx` `Held`). | `app/src/flows/columns.tsx` |
+
+### `queries-as-signals.ts`
+
+| Method | Sites | Takes | A callee that is a value | Pinned by |
+| --- | --- | --- | --- | --- |
+| `liveHandoff` | 2 | code | Whether a live query is handed to a project function: the same answer for each project function. A value of a project and a library function is not probed: open. | `live/src/liveErrors.tsx` |
 
 Paths are under `test/fixtures/`. The fixture is the one whose test reaches the site. A fixture
 that pins how a value is handled is named in the value column when it is another one.
@@ -906,7 +911,8 @@ reads no node of another file directly.
 ## Holding the reads to the code
 
 [`test/foreignReads.test.ts`](test/foreignReads.test.ts) scans `src/analyze.ts` and the modules
-moved out of it (`src/builtins.ts`, `src/checker-access.ts`, `src/analysis-surface.ts`, `src/ambient-values.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
+moved out of it (`src/builtins.ts`, `src/checker-access.ts`, `src/analysis-surface.ts`, `src/ambient-values.ts`,
+`src/queries-as-signals.ts`) for the sites above and counts them per method or function; that count must equal the `Sites` of
 [The reads](#the-reads), row for row. It also requires one row of [The host](#the-host) for
 each member `hostFor` gives. A new site or member fails until it has a row that says what it
 reads and what records it. The test does not check the **Reads** column. That is the audit, and

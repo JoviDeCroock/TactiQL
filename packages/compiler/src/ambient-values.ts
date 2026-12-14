@@ -18,7 +18,7 @@ export abstract class AmbientValues extends AnalysisSurface {
   private ambientReads = new Map<string, AmbientRead | undefined>();
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
-  /** The live query a module-level `const` holds, or one of its signals through module-level aliases (`export const data = current.data`), wherever it is declared. */
+  /** The live query a module-level `const` holds, or one of its signals through module-level aliases (`export const data = current.data`), wherever it is declared (in `QueriesAsSignals`). */
   protected abstract liveBehind(variable: Ast.VariableDeclaration, depth?: number): LiveQuery | undefined;
 
   // ---------------------------------------------------------------------------
