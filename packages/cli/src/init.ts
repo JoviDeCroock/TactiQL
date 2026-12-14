@@ -4,6 +4,7 @@ import {
   companionPath,
   dependsOnGraphcache,
   generatedFiles,
+  hasDefault,
   introspectSchema,
   keylessInSchema,
   loadConfig,
@@ -11,6 +12,7 @@ import {
   scalarsHint,
   SchemaModel,
   unconfiguredScalars,
+  type Defaulted,
   type ResolvedConfig,
 } from '@tactiql/compiler';
 import { UsageError } from './errors.ts';
@@ -375,16 +377,14 @@ interface SchemaField {
   args: readonly SchemaArg[];
 }
 
-/** graphql-js 17 keeps a default from SDL in `default`, earlier versions in `defaultValue`. */
-interface SchemaArg {
+/** An argument, with its default in either place graphql keeps one (see `hasDefault`). */
+interface SchemaArg extends Defaulted {
   name: string;
   type: SchemaType;
-  default?: unknown;
-  defaultValue?: unknown;
 }
 
 /** An argument the call must pass: non-null, without a default. */
-const needed = (arg: SchemaArg): boolean => arg.type.toString().endsWith('!') && arg.default === undefined && arg.defaultValue === undefined;
+const needed = (arg: SchemaArg): boolean => arg.type.toString().endsWith('!') && !hasDefault(arg);
 
 /** `[Book!]!` → { list: true, item nullable: false, nullable: false, name: 'Book' }. */
 function shape(type: SchemaType): { list: boolean; itemNullable: boolean; nullable: boolean; name: string } {

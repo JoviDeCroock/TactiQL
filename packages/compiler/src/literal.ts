@@ -4,12 +4,12 @@ import {
   isEnumType,
   isInputObjectType,
   isListType,
-  isNonNullType,
   isScalarType,
   print,
   type GraphQLInputType,
 } from 'graphql';
 import type { ArgValue, JsLiteral } from './ir.ts';
+import { isRequiredInput } from './schema-defaults.ts';
 
 /** JavaScript truthiness of a value known at compile time. */
 export function truthy(value: JsLiteral | undefined): boolean {
@@ -44,7 +44,7 @@ export function placeholderFor(type: GraphQLInputType, depth = 0): JsLiteral | u
   if (isInputObjectType(inner)) {
     const fields: Record<string, JsLiteral> = {};
     for (const field of Object.values(inner.getFields())) {
-      if (!isNonNullType(field.type) || field.defaultValue !== undefined) continue;
+      if (!isRequiredInput(field)) continue;
       const value = placeholderFor(field.type, depth + 1);
       if (value === undefined) return undefined;
       fields[field.name] = value;

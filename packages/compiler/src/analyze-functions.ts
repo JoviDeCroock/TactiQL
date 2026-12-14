@@ -10,6 +10,7 @@ import { CALLED, COMPUTED, ELEMENT } from './analyze-tables.ts';
 import type { Ast } from './backend.ts';
 import type { ArgValue, Argument, FeedOrigin, PassedValues, SelectionSet } from './ir.ts';
 import { graphqlName } from './module-names.ts';
+import { isRequiredInput } from './schema-defaults.ts';
 import type { CheckedRead, Target } from './analyze.ts';
 
 /** The key of a read, renamed when the keys its site passes say so. */
@@ -113,7 +114,7 @@ export const constant = (text: string): ArgValue => ({ kind: 'constant', text })
 export const shortHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 8);
 
 /** Whether a field argument may be left out: nullable, or with a default. */
-export const isOptionalArgument = (arg: GraphQLArgument): boolean => !isNonNullType(arg.type) || arg.default !== undefined;
+export const isOptionalArgument = (arg: GraphQLArgument): boolean => !isRequiredInput(arg);
 
 /** A non-null field whose arguments are all optional, read as a property: the field with no arguments (see codegen's `$Field`). */
 /** The edit distance of two short names. */

@@ -17,6 +17,7 @@ import {
 } from 'graphql';
 import { identityFields } from './optimistic.ts';
 import { operationDirectivesOf } from './directives.ts';
+import { isRequiredInput } from './schema-defaults.ts';
 import type { SchemaModel } from './schema.ts';
 
 export interface CodegenOptions {
@@ -168,8 +169,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     return nullable ? `${text} | null` : text;
   };
 
-  const isOptionalInput = (arg: { type: GraphQLInputType; defaultValue?: unknown; default?: unknown }) =>
-    !isNonNullType(arg.type) || arg.defaultValue !== undefined || arg.default !== undefined;
+  const isOptionalInput = (arg: Parameters<typeof isRequiredInput>[0]) => !isRequiredInput(arg);
 
   const args = (list: readonly GraphQLArgument[]): string => {
     const members = list.map((arg) => `${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${input(arg.type)}`);

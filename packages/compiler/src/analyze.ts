@@ -67,6 +67,7 @@ import {
   LATER_PROP,
 } from './ir.ts';
 import { literalToValue, placeholderFor, truthy } from './literal.ts';
+import { isRequiredInput } from './schema-defaults.ts';
 import { printArguments } from './print.ts';
 import { askedAgain } from './again.ts';
 import {
@@ -13401,7 +13402,7 @@ export class ModuleAnalysis extends CheckerAccess {
   private objectArguments(field: GraphQLField<unknown, unknown>, call: Ast.CallExpression, value: Ast.Node, shown: string): Map<string, boolean> | undefined {
     const k = this.kind;
     const { SymbolFlags, TypeFlags } = this.host.backend.sync;
-    const required = field.args.filter((arg) => isNonNullType(arg.type) && arg.defaultValue === undefined);
+    const required = field.args.filter(isRequiredInput);
     const names = new Set(field.args.map((arg) => arg.name));
     const plain = (type: Sync.Type) => !(type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Union | TypeFlags.Intersection | TypeFlags.TypeParameter)) &&
       !!(type.flags & TypeFlags.Object) && !this.checker.getIndexInfosOfType(type).length && !this.checker.getSignaturesOfType(type, this.host.backend.sync.SignatureKind.Call).length;
@@ -13608,7 +13609,7 @@ export class ModuleAnalysis extends CheckerAccess {
 
   /** Calling a field whose arguments are all optional is a certain fix: `todo.comments()`. */
   private callFix(field: GraphQLField<unknown, unknown>, access: Ast.Node): Pick<Diagnostic, 'fix'> | undefined {
-    if (field.args.some((arg) => isNonNullType(arg.type) && arg.default === undefined && arg.defaultValue === undefined)) return undefined;
+    if (field.args.some(isRequiredInput)) return undefined;
     return {
       fix: {
         description: `Call ${field.name}() without arguments`,
@@ -31884,7 +31885,7 @@ export class ModuleAnalysis extends CheckerAccess {
       const own = getNullableType(type);
       return isListType(own) ? `readonly ${typeOf(own.ofType)}[]` : BUILTIN[getNamedType(own).name] ?? getNamedType(own).name;
     };
-    const required = field.args.filter((arg) => isNonNullType(arg.type) && arg.default === undefined && arg.defaultValue === undefined);
+    const required = field.args.filter(isRequiredInput);
     const call = `(${required.map((arg) => `${arg.name}: ${typeOf(arg.type)}`).join(', ')}) => ${this.text(access)}(${required.length ? `{ ${required.map((arg) => arg.name).join(', ')} }` : ''})`;
     const declaration = access.parent;
     if (declaration.kind === this.kind.VariableDeclaration && (declaration as Ast.VariableDeclaration).initializer === access) {
