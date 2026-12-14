@@ -3485,11 +3485,43 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // data, so TACTIQL1352 names each (was TACTIQL1055, "Cannot see which components <BarChart> may render", naming none).
     expect(errors('rechartsCharts.tsx')).toEqual([]);
     expect(fields('rechartsCharts.tsx', 'rechartsCharts')).toEqual({ PieOfTodos: ['done', 'text'], BarOfTodos: ['tags'], Rows: ['done', 'text'] });
-    expect(errors('rechartsChartsErrors.tsx')).toEqual(['18:37 TACTIQL1001', '8:21 TACTIQL1352', '17:21 TACTIQL1352', '25:21 TACTIQL1352']);
+    // Children's keys written as strings select (childColumns.tsx, below); a key that is a function the chart calls with
+    // each row does not.
+    expect(errors('rechartsChartsErrors.tsx')).toEqual(['10:37 TACTIQL1001', '9:21 TACTIQL1352', '17:21 TACTIQL1352']);
     const chartMessages = compile('rechartsChartsErrors.tsx').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1352').map((diagnostic) => diagnostic.message);
-    expect(chartMessages[0]).toContain('its children read it by keys their own types do not tie to it (<XAxis dataKey="text">, <Bar dataKey="done">)');
+    expect(chartMessages[0]).toContain('and <Bar dataKey={(todo: Todo) => todo.tags.length}> is a function it calls with a row');
     expect(chartMessages[0]).toContain('startQuery().todos({ limit: 5 }).map((todo) => ({ text: todo.text, done: todo.done }))');
-    expect(chartMessages[1]).toContain('(<Bar dataKey={(todo: Todo) => todo.tags.length}>)');
+  });
+
+  it('selects the fields a package element given rows and its children name, once everything handed to them is accounted for (children as columns)', () => {
+    // Was TACTIQL1352 for each (recharts' `<XAxis dataKey="text">` in a `<BarChart data>`, PrimeReact's `<Column field>` in a
+    // `<DataTable value>`). Each prop is told by its type and value, never by its name (children-columns.ts, rules 1-8).
+    const fields = (file: string, prefix: string) => {
+      const docs = documents(file);
+      return Object.fromEntries(exported(file).map((name) => [name, [...new Set(docs[`${prefix}_${name}Query`]!
+        .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id').sort()]));
+    };
+    expect(errors('childColumns.tsx')).toEqual([]);
+    expect(fields('childColumns.tsx', 'childColumns')).toEqual({
+      ChartOfTodos: ['done', 'text'], TableOfTodos: ['author', 'name', 'text'], TableProps: ['author', 'done', 'name', 'text'], SortByUnion: ['done', 'text'],
+      Filtered: ['author', 'done', 'name', 'text'], Inert: ['text'], Functions: ['text'], DomProps: ['text'], MappedColumns: ['done', 'text'],
+      MappedSeries: ['done', 'tags'],
+    });
+    // A key known only when the program runs: TACTIQL1013 at it. Anything else not accounted for keeps the table's
+    // TACTIQL1352, which names it: a string known only at run time at a prop that is no key, a list or object handed in,
+    // a function that reads a row, a spread it cannot read, a component of this project among the columns.
+    expect(errors('childColumnsErrors.tsx')).toEqual(['10:22 TACTIQL1013', '16:86 TACTIQL1013', '23:23 TACTIQL1352', '32:23 TACTIQL1352', '41:23 TACTIQL1352',
+      '50:23 TACTIQL1352', '59:23 TACTIQL1352', '68:23 TACTIQL1352', '76:28 TACTIQL1352', '85:23 TACTIQL1352']);
+    const said = (line: number) => compile('childColumnsErrors.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(10)).toContain('<Column field={name}> names one by a value not known until the program runs');
+    expect(said(23)).toContain('and <DataTable sortField={by}> may name a field by a value known only when the program runs');
+    expect(said(50)).toContain('and <Column body={(row) => row.tags.length}> is a function it calls with a row');
+    // Its parameter left untyped, typed any by the library: said in one line (the event of line 59 is typed).
+    expect(said(50)).toContain('Its parameter "row" has no type, so the library types it any and nothing ties it to these rows.');
+    expect(said(59)).not.toContain('has no type');
+    expect(said(59)).toContain('and <DataTable onRowClick={(event) => console.log(event.data.text)}> is a function it calls with a row');
+    expect(said(76)).toContain('and <Column {...column}> hands it props the compiler cannot read');
+    expect(said(85)).toContain('and <DoneColumn> is a component of this project the library may hand rows to');
   });
 
   it.each(['byReferenceStructural', 'byReferenceGeneric', 'byReferencePicked', 'byReferenceSchema', 'byReferenceSignature', 'byReferenceHandedOn',
@@ -3571,8 +3603,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // its type names (recharts 3's), MuiDynamic, ChartsMapped and ChartsAlone selected nothing and said nothing.
     const name = 'libraryGrids.tsx';
     const found = errors(name);
-    expect(found.filter((each) => /^(4[2-9]|5\d|6\d):/.test(each))).toEqual(['45:79 TACTIQL1352', '49:98 TACTIQL1013', '58:26 TACTIQL1352', '63:26 TACTIQL1352']);
+    // ChartsMapped (was TACTIQL1352): a chart's children mapped over a list written in this module name their keys by
+    // its items' strings, and those select (children as columns).
+    expect(found.filter((each) => /^(4[2-9]|5\d|6\d):/.test(each))).toEqual(['45:79 TACTIQL1352', '49:98 TACTIQL1013', '63:26 TACTIQL1352']);
     const docs = reportedDocuments(name);
+    expect(docs.libraryGrids_ChartsMappedQuery).toMatch(/\btext\b/);
     expect(['AntdInline', 'MuiInline', 'MuiMixed'].filter((fn) => !/\btext\b/.test(docs[`libraryGrids_${fn}Query`] ?? ''))).toEqual([]);
     // A header that happens to name a field (`headerName: 'done'`) selects it: fetched and not read, at worst.
     expect(docs.libraryGrids_MuiHeaderQuery).toMatch(/\bdone\b/);

@@ -21,6 +21,7 @@ import {
 import type { Ast, Backend, Sync } from './backend.ts';
 import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, ERRORS_OF, IS_STALE, LATER, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from './loader.ts';
+import { childColumns, type ChildInstance, type ChildProp } from './children-columns.ts';
 import { codes, enrich, type Code, type Diagnostic, type ExtraArgs, type Fix, type RecipeId, type RelatedLocation, type Severity } from './diagnostics.ts';
 import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { ExecutorKind, PropertyNames, TypeFacts } from './facts.ts';
@@ -28807,22 +28808,53 @@ export class ModuleAnalysis {
         const child = (node.parent as Ast.JsxElement).children.find((each) => each.kind !== k.JsxText || (each as Ast.JsxText).text.trim() !== '');
         if (child) beside.push({ value: child, empty: false });
       }
-      // Children that read the data by keys of their own (`<BarChart data={todos}><Bar dataKey="done" /></BarChart>`: recharts
-      // types each child with a type parameter of its own, which nothing ties to the chart's): see `childKeys`.
-      const children = this.childKeys(node as Ast.JsxOpeningLikeElement);
-      if (children.length) {
-        const keys = children.flatMap((child) => child.key !== undefined && typenames.some((typename) => this.schema.field(typename, child.key!.split('.')[0]!)) ? [child.key] : []);
-        const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : this.fieldsToShow(typenames);
-        const text = rowsText;
-        const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+      // Children that read the data by keys of their own (`<BarChart data={todos}><Bar dataKey="done" /></BarChart>`,
+      // `<DataTable value={todos}><Column field="text" />...`): see `childColumns`. When everything handed to the element
+      // and its children is accounted for, the fields named are selected and a key known only when the program runs is
+      // TACTIQL1013; otherwise the prop that keeps it is named in the element's TACTIQL1352.
+      if (!opaque.length && !unknown.length) {
+        const instances = this.childInstances(node as Ast.JsxOpeningLikeElement, this.facts.parameterType(declared, 0),
+          (name) => name === input.name || position(0, name).some((each) => mentionsTied(each)));
+        const columns = childColumns(instances, (name) => typenames.some((typename) => !!this.schema.field(typename, name)));
         const tag = this.shortText((node as Ast.JsxOpeningLikeElement).tagName);
-        this.report('error', codes.libraryAny, input.expression,
-          `"${text}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, and its children read it by keys their own types ` +
-            `do not tie to it (${children.map((child) => child.text).join(', ')}), so the compiler cannot see which fields of the data they are: only the ` +
-            'fields the code names are fetched, and a field they read would be missing at run time. Hand it plain rows of the fields they read: ' +
-            `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
-          { recipe: 'rows-for-the-children' });
-        return true;
+        const blocking = columns.blocking;
+        if (!blocking && (columns.keys.length || columns.computed.length) && instances.some((instance) => !instance.parent)) {
+          for (const prop of columns.computed) {
+            if (this.reportedKeys.has(keyOf(prop.value))) continue;
+            this.reportedKeys.add(keyOf(prop.value));
+            this.report('error', codes.computedKey, prop.value,
+              `Cannot tell which field "${tag}" and its children read on "${rowsText}": ${prop.text} names one by a value ` +
+                'not known until the program runs, and only the fields the code names are fetched. Write the field name out ' +
+                `(${prop.name}="${this.keyExample(typenames).slice(1, -1)}") where the compiler can see it.`,
+              { recipe: 'type-key' });
+          }
+          for (const { path, prop } of columns.keys) {
+            if (!names.has(path)) names.set(path, prop.value);
+            if (!writtenAt.has(path)) writtenAt.set(path, prop.value);
+          }
+        } else if (blocking && instances.some((instance) => !instance.parent)) {
+          const keys = columns.keys.map(({ path }) => path);
+          const fields = keys.length ? [...new Set(keys.map((key) => key.split('.')[0]!))] : this.fieldsToShow(typenames);
+          const text = rowsText;
+          const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+          const why = blocking.opaque === 'function' ? 'is a function it calls with a row, and what that reads of it the compiler does not see'
+            : blocking.opaque === 'spread' ? 'hands it props the compiler cannot read'
+            : blocking.opaque === 'component' ? 'is a component of this project the library may hand rows to, and what it reads of them the compiler does not see'
+            : columns.unaccounted.includes(blocking) ? 'may name a field by a value known only when the program runs'
+            : `names no field of ${typenames.join(' or ')}`;
+          // A function whose row parameter the app left untyped, so the library's `any` types it (PrimeReact's `body`).
+          const fn = blocking.opaque === 'function' ? this.skipOuter(blocking.value) : undefined;
+          const untyped = fn && this.isFunctionLiteral(fn) ? (fn as Ast.ArrowFunction).parameters.find((parameter) =>
+            !parameter.type && parameter.name.kind === this.kind.Identifier && !!(this.typeAt(parameter).flags & this.host.backend.sync.TypeFlags.Any)) : undefined;
+          const loose = untyped ? ` Its parameter "${this.shortText(untyped.name)}" has no type, so the library types it any and nothing ties it to these rows.` : '';
+          this.report('error', codes.libraryAny, input.expression,
+            `"${text}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, which with its children reads it by keys ` +
+              `of their own, and ${blocking.text} ${why}, so the compiler cannot see every field they read.${loose} Only the fields the code names are ` +
+              'fetched, and a field they read would be missing at run time. Change that, or hand it plain rows of the fields they read: ' +
+              `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+            { recipe: 'rows-for-the-children' });
+          return true;
+        }
       }
     }
     const callee = this.shortText(call ? (node as Ast.CallExpression).expression : (node as Ast.JsxOpeningLikeElement).tagName);
@@ -28898,64 +28930,378 @@ export class ModuleAnalysis {
   }
 
   /**
-   * The keys the children of a library element name by types of their own (`<XAxis dataKey="text" />` in a `<BarChart>`,
-   * `dataKey?: DataKey<DataPointType>` with `XAxis`'s own `DataPointType`): a string at a key position of the child's own
-   * type parameters, or a function taking one of them. What the element holds, they read, and nothing in the types says
-   * which of its fields. Children given data of their own tie their keys to it, and are left to their own walk.
+   * What a package's element given rows hands the library, as `childColumns` (children-columns.ts) sorts it: the
+   * element's own props (`parent`; not the rows, nor those typed by its type parameters, which `libraryKeys` walks), and
+   * each element inside it: a package's component, one child per item for one made by `.map` over a list the compiler
+   * sees (written in place, or a const of this module nothing writes), its props those the item holds (`{...column}`,
+   * `dataKey={bar.dataKey}`); a component of this project, whose reads the library may reach, is opaque. A child generic
+   * in its props (recharts' `<Bar>`, `dataKey?: DataKey<T>` with `Bar`'s own `T`) has its keys typed; one given data of
+   * its own at a position of its type parameter (`<Bar data={rows} dataKey="x" />`) reads that data, and is left to its
+   * own walk.
    */
-  private childKeys(element: Ast.JsxOpeningLikeElement): { text: string; key?: string }[] {
+  private childInstances(element: Ast.JsxOpeningLikeElement, props: Sync.Type, skip: (name: string) => boolean): ChildInstance<Ast.Node>[] {
     const k = this.kind;
     if (element.kind !== k.JsxOpeningElement) return [];
-    const out: { text: string; key?: string }[] = [];
+    const out: ChildInstance<Ast.Node>[] = [];
+    const component = this.shortText(element.tagName);
+    const own = this.writtenProps(element).filter(({ name, spread }) => spread || !skip(name));
+    out.push({ component, parent: true, props: own.map(({ name, value, spread }) => spread
+      ? { name: '', value, typedKey: false, plainString: false, inert: false, opaque: 'spread' as const, text: `<${component} {...${this.shortText(value)}}>` }
+      : this.childProp(element, component, props, new Set(), name, value)) });
     const visit = (node: Ast.Node, depth: number): void => {
       if (depth > 12) return;
-      if (node.kind === k.JsxSelfClosingElement || node.kind === k.JsxOpeningElement) {
-        const child = node as Ast.JsxOpeningLikeElement;
-        const signature = this.signatureOf(child);
-        const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
-        const resolved = declaration && !(declaration.resolve() as { body?: Ast.Node } | undefined)?.body ? declaration.resolve() : undefined;
-        const declared = resolved && this.facts.declaredSignature(resolved);
-        const own = new Set<number>(declared?.typeParameters ?? []);
-        const props = declared && own.size ? this.facts.parameterType(declared, 0) : undefined;
-        // (Given data of its own at a position of its type parameter, `<Bar data={rows} dataKey="x" />`: its keys are that data's.)
-        const ownData = !!props && child.attributes.properties.some((attribute) => {
-          const name = attribute.kind === k.JsxAttribute ? this.nameOfProperty((attribute as Ast.JsxAttribute).name) : undefined;
-          const initializer = attribute.kind === k.JsxAttribute ? (attribute as Ast.JsxAttribute).initializer : undefined;
-          const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
-          if (name === undefined || !value) return false;
-          const literal = this.skipOuter(value);
-          if (literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral || this.isFunctionLiteral(literal)) return false;
-          // (A key of it is no data of it: `dataKey={series.key}` is read below.)
-          return this.genericMember([props], name).some((type) => [...own].some((parameter) => this.typeMentions(type, parameter, 0)) &&
-            !this.keyPosition(type, own, 0));
-        });
-        if (props && !ownData) {
-          for (const attribute of child.attributes.properties) {
-            if (attribute.kind !== k.JsxAttribute) continue;
-            const name = this.nameOfProperty((attribute as Ast.JsxAttribute).name);
-            const initializer = (attribute as Ast.JsxAttribute).initializer;
-            const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
-            if (name === undefined || !value) continue;
-            const at = this.genericMember([props], name);
-            const literal = this.skipOuter(value);
-            const quoted = literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral;
-            const text = `<${this.shortText(child.tagName)} ${name}=${quoted ? this.shortText(value) : `{${this.shortText(value)}}`}>`;
-            if ((literal.kind === k.StringLiteral || literal.kind === k.NoSubstitutionTemplateLiteral) && at.some((type) => this.keyPosition(type, own, 0))) {
-              out.push({ text, key: (literal as Ast.StringLiteral).text });
-            } else if (this.isFunctionLiteral(literal) && at.some((type) => [...own].some((parameter) => this.typeMentions(type, parameter, 0)))) {
-              out.push({ text });
-            } else if (!quoted && at.some((type) => this.keyPosition(type, own, 0))) {
-              // Any other value at a key (`dataKey={series.key}`, a key of a list the children are made from): which field it
-              // names is not seen.
-              out.push({ text });
-            }
+      if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement) {
+        const child = (node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node) as Ast.JsxOpeningLikeElement;
+        const tag = child.tagName;
+        const intrinsic = tag.kind === k.Identifier && /^[a-z]/.test((tag as Ast.Identifier).text);
+        if (!intrinsic) {
+          if (this.tagComponent(child).packaged) {
+            const instances = this.childInstancesOf(child);
+            if (instances) out.push(...instances);
+          } else {
+            out.push({ component: this.shortText(tag), props: [{ name: '', value: child, typedKey: false, plainString: false, inert: false, opaque: 'component',
+              text: `<${this.shortText(tag)}>` }] });
           }
         }
+        // Its children (not its props: a function or an element handed there is the prop's, told by `childProp`).
+        if (node.kind === k.JsxElement) for (const each of (node as Ast.JsxElement).children) visit(each, depth + 1);
+        return;
       }
       node.forEachChild((each) => visit(each, depth + 1));
     };
     for (const child of (element.parent as Ast.JsxElement).children) visit(child, 0);
     return out;
+  }
+
+  /** The props an element is written with: by name, those of a spread of an object read where it is written; another spread as itself. */
+  private writtenProps(element: Ast.JsxOpeningLikeElement): { name: string; value: Ast.Node; spread?: boolean }[] {
+    const k = this.kind;
+    const written: { name: string; value: Ast.Node; spread?: boolean }[] = [];
+    for (const attribute of element.attributes.properties) {
+      if (attribute.kind === k.JsxSpreadAttribute) {
+        const expression = (attribute as Ast.JsxSpreadAttribute).expression;
+        const held = this.spreadObject(expression);
+        if (held) for (const [name, value] of held) written.push({ name, value });
+        else written.push({ name: '', value: expression, spread: true });
+        continue;
+      }
+      const name = this.nameOfProperty((attribute as Ast.JsxAttribute).name);
+      const initializer = (attribute as Ast.JsxAttribute).initializer;
+      const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
+      if (name !== undefined && value && name !== 'key' && name !== 'ref') written.push({ name, value });
+    }
+    return written;
+  }
+
+  /** For `childInstances`: one package element inside the rows' element, as one child or one per item of its list. */
+  private childInstancesOf(child: Ast.JsxOpeningLikeElement): ChildInstance<Ast.Node>[] | undefined {
+    const k = this.kind;
+    const signature = this.signatureOf(child);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
+    const declared = declaration && this.facts.declaredSignature(declaration);
+    // Generic in its props by its own signatures (recharts' `<Bar>`), not by those of a class it extends: PrimeReact's
+    // `class Column extends Component<ColumnProps>` resolves to `Component`'s constructor, whose `P` the class fixes.
+    const tag = this.withoutNullish(this.typeAt(child.tagName));
+    const { SignatureKind } = this.host.backend.sync;
+    const generic = [...this.checker.getSignaturesOfType(tag, SignatureKind.Construct), ...this.checker.getSignaturesOfType(tag, SignatureKind.Call)]
+      .some((each) => (each.typeParameters ?? []).length > 0);
+    const own = new Set<number>(generic ? declared?.typeParameters ?? [] : []);
+    // A child not generic in its props: the props the element is checked against.
+    const props = own.size && declared ? this.facts.parameterType(declared, 0) : this.checker.getContextualType(child.attributes as unknown as Ast.Expression);
+    if (!props) return undefined;
+    const component = this.shortText(child.tagName);
+    const written = this.writtenProps(child);
+    // (Given data of its own at a position of its type parameter, `<Bar data={rows} dataKey="x" />`: its keys are that data's.)
+    if (own.size && written.some(({ name, value, spread }) => !spread && this.quoted(value) === undefined && !this.isFunctionLiteral(this.skipOuter(value)) &&
+      this.genericMember([props], name).some((type) => [...own].some((parameter) => this.typeMentions(type, parameter, 0)) && !this.keyPosition(type, own, 0)))) {
+      return undefined;
+    }
+    // Made by `.map` over a list: the item each prop reads (`column` of `columns.map((column) => ...)`).
+    const items = this.mappedItems(written.map((each) => each.value));
+    const instance = (item: ReadonlyMap<string, Ast.Node> | undefined): ChildInstance<Ast.Node> => {
+      const out: ChildProp<Ast.Node>[] = [];
+      for (const { name, value, spread } of written) {
+        if (spread) {
+          const at = items?.parameter && this.skipOuter(value);
+          if (item && at && at.kind === k.Identifier && this.declarationOf(at) === items!.parameter) {
+            for (const [member, held] of item) {
+              if (member !== 'key' && member !== 'ref') out.push(this.childProp(child, component, props, own, member, held, `${member}={${this.shortText(held)}}`));
+            }
+          } else {
+            out.push({ name: '', value, typedKey: false, plainString: false, inert: false, opaque: 'spread', text: `<${component} {...${this.shortText(value)}}>` });
+          }
+          continue;
+        }
+        const member = item && items ? this.itemMember(value, items.parameter) : undefined;
+        if (member !== undefined) {
+          const held = item!.get(member);
+          if (held) out.push(this.childProp(child, component, props, own, name, held, `${name}={${this.shortText(value)}}`));
+          continue;
+        }
+        out.push(this.childProp(child, component, props, own, name, value));
+      }
+      return { component, props: out };
+    };
+    return items?.list ? items.list.map((item) => instance(item)) : [instance(undefined)];
+  }
+
+  /** A string written as one (`"x"`, `'x'`, `` `x` ``), through parentheses and casts. */
+  private quoted(value: Ast.Node): string | undefined {
+    const literal = this.skipOuter(value);
+    return literal.kind === this.kind.StringLiteral || literal.kind === this.kind.NoSubstitutionTemplateLiteral ? (literal as Ast.StringLiteral).text : undefined;
+  }
+
+  /** For `childInstances`: what one prop of the element or a child hands the library, by its type and its value (see `childColumns`). */
+  private childProp(element: Ast.JsxOpeningLikeElement, component: string, props: Sync.Type, own: ReadonlySet<number>, name: string, value: Ast.Node,
+    shown?: string): ChildProp<Ast.Node> {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const node = this.skipOuter(value);
+    const types = this.genericMember([props], name);
+    const literal = this.quoted(value);
+    const text = `<${component} ${shown ?? (literal !== undefined && value.kind === k.StringLiteral ? `${name}=${this.shortText(value)}` : `${name}={${this.shortText(value)}}`)}>`;
+    const typedKey = own.size > 0 && types.some((type) => this.keyPosition(type, own, 0));
+    const plainString = types.some((type) => this.plainKeyType(type));
+    const base = { name, value, literal, typedKey, plainString, inert: false, text };
+    // What React renders (`header?: ReactNode`), told by an element of this module's JSX fitting it.
+    const renderable = () => {
+      const elementType = this.typeAt(element.parent.kind === k.JsxElement ? element.parent : element);
+      // (The element's type itself, or React's element type it fits, which has `props`: not any object type an empty
+      // `JSX.Element` would fit.)
+      return this.unionMembers(types).some((member) => member.id === elementType.id || (!(member.flags & (TypeFlags.Any | TypeFlags.Unknown)) &&
+        !!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) && this.checker.getPropertiesOfType(member).some((property) => property.name === 'props') &&
+        this.checker.isTypeAssignableTo(elementType, member)));
+    };
+    if (this.isFunctionLiteral(node)) return this.functionReadsRow(node) ? { ...base, opaque: 'function' } : { ...base, inert: true };
+    if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement || node.kind === k.JsxFragment) {
+      // An element handed as a prop (`content={<CustomTooltip />}`): a component of this project there may be given rows.
+      const opening = (node.kind === k.JsxElement ? (node as Ast.JsxElement).openingElement : node) as Ast.JsxOpeningLikeElement;
+      const project = node.kind !== k.JsxFragment && !(opening.tagName.kind === k.Identifier && /^[a-z]/.test((opening.tagName as Ast.Identifier).text)) &&
+        !this.tagComponent(opening).packaged;
+      const reaches = project && this.reachesRow(this.checker.getContextualType(opening.attributes as unknown as Ast.Expression) ?? this.typeAt(opening.attributes), 0);
+      return reaches ? { ...base, opaque: 'component' } : { ...base, inert: true };
+    }
+    if (literal !== undefined) return { ...base, inert: !typedKey && (renderable() || this.domAttribute([props], name, 0)) };
+    const type = this.withoutNullish(this.typeAt(node));
+    // A function by name (`tickFormatter={format}`): what its parameters may hold.
+    const signatures = this.facts.callSignaturesOf(type);
+    if (signatures.length && !(type.flags & (TypeFlags.Any | TypeFlags.Unknown))) {
+      const reaches = signatures.some((signature) => signature.parameters.some((_, index) => this.reachesRow(this.facts.parameterType(signature, index), 0)));
+      return reaches ? { ...base, opaque: 'function' } : { ...base, inert: true };
+    }
+    // Strings the compiler sees all of: a list of them, the keys of an object for a prop typed with a string index
+    // signature (`filters={{ title: ... }}`), a union of string literals (`sortKey: 'title' | 'number'`).
+    let literals: string[] | undefined;
+    if (node.kind === k.ArrayLiteralExpression) {
+      const strings = (node as Ast.ArrayLiteralExpression).elements.map((each) => this.quoted(each));
+      if (strings.every((each) => each !== undefined)) literals = strings as string[];
+    } else if (node.kind === k.ObjectLiteralExpression) {
+      // Its keys where the prop is typed with a string index signature (`filters={{ title: ... }}`), and the strings
+      // written as its values (`tableStyle={{ minWidth: '50rem' }}`); a value known only when the program runs that may
+      // be a string leaves it unseen.
+      const keyed = this.unionMembers(types).some((member) => this.checker.getIndexInfosOfType(member).some((info) => !!(info.keyType.flags & TypeFlags.String)));
+      literals = this.writtenStrings(node as Ast.ObjectLiteralExpression, keyed, 0);
+    } else {
+      const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+      if (members.every((member) => !!(member.flags & TypeFlags.StringLiteral))) literals = members.map((member) => (member as Sync.StringLiteralType).value);
+    }
+    if (literals && !typedKey && (renderable() || this.domAttribute([props], name, 0))) return { ...base, inert: true };
+    if (literals) return { ...base, literals };
+    if (typedKey) return base;
+    // Nothing of a field name it can carry, or what React renders, or the DOM's (`className={styles.table}`, `stroke={color}`).
+    const inert = !this.carriesString(type, 0) || renderable() || this.domAttribute([props], name, 0);
+    return { ...base, inert };
+  }
+
+  /**
+   * For `childProp`: the strings an object written in place holds: its keys where `keyed` (a prop typed with a string
+   * index signature), else its values, nested objects and lists of them; undefined when one of those values may be a
+   * string the compiler does not see.
+   */
+  private writtenStrings(node: Ast.ObjectLiteralExpression, keyed: boolean, depth: number): string[] | undefined {
+    const k = this.kind;
+    if (depth > 3) return undefined;
+    const out: string[] = [];
+    const value = (expression: Ast.Node): boolean => {
+      const inner = this.skipOuter(expression);
+      const quoted = this.quoted(inner);
+      if (quoted !== undefined) return out.push(quoted), true;
+      if (inner.kind === k.ObjectLiteralExpression) {
+        const nested = this.writtenStrings(inner as Ast.ObjectLiteralExpression, false, depth + 1);
+        return nested ? (out.push(...nested), true) : false;
+      }
+      if (inner.kind === k.ArrayLiteralExpression) return (inner as Ast.ArrayLiteralExpression).elements.every((each) => value(each));
+      return !this.carriesString(this.withoutNullish(this.typeAt(inner)), 0) || this.isFunctionLiteral(inner) && !this.functionReadsRow(inner);
+    };
+    for (const property of node.properties) {
+      if (property.kind !== k.PropertyAssignment && property.kind !== k.ShorthandPropertyAssignment) return undefined;
+      const name = this.nameOfProperty(property.name!);
+      if (name === undefined) return undefined;
+      // (Keyed, `filters={{ title: { value, matchMode } }}`: its keys name what it reads; what it holds at each is no key.)
+      if (keyed) {
+        out.push(name);
+        continue;
+      }
+      if (!value(property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name)) return undefined;
+    }
+    return out;
+  }
+
+  /**
+   * For `childProp`: whether a function handed to a library reads into a row: a parameter typed so it may hold one (any,
+   * unknown, a type parameter, schema data, or an object with such a member) whose row it reads anything of (`row.x`,
+   * `row[key]`, spread, handed to a function other than `String`, `Number` or `Boolean`, destructured). Formatted,
+   * compared, returned or put in a template, a row is not read; a member of an object that holds one (`event.index` of
+   * `{ data: any; index: number }`) is read only where that member may itself be a row (`event.data.text`).
+   */
+  private functionReadsRow(fn: Ast.ArrowFunction | Ast.FunctionExpression): boolean {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    const isRow = (type: Sync.Type) => !!(type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) || this.heldTypenames(type).length > 0;
+    // Whether a use of a value that may reach a row reads into one.
+    const reads = (value: Ast.Node, type: Sync.Type): boolean => {
+      let use: Ast.Node = value;
+      while (use.parent && this.isWrapper(use.parent)) use = use.parent;
+      const parent = use.parent;
+      if ((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
+        (parent as Ast.PropertyAccessExpression).expression === use) {
+        if (isRow(this.withoutNullish(type))) return true;
+        const member = this.typeAt(parent);
+        return this.reachesRow(member, 0) && reads(parent, member);
+      }
+      return !(parent.kind === k.TemplateSpan || parent.kind === k.BinaryExpression || parent.kind === k.PrefixUnaryExpression ||
+        parent.kind === k.PostfixUnaryExpression || parent.kind === k.TypeOfExpression || parent.kind === k.ReturnStatement ||
+        parent.kind === k.ConditionalExpression || parent === fn ||
+        (parent.kind === k.CallExpression && (parent as Ast.CallExpression).expression !== use &&
+          (parent as Ast.CallExpression).expression.kind === k.Identifier &&
+          ['String', 'Number', 'Boolean'].includes(((parent as Ast.CallExpression).expression as Ast.Identifier).text)));
+    };
+    for (const parameter of fn.parameters) {
+      const type = this.typeAt(parameter.name);
+      if (!this.reachesRow(type, 0)) continue;
+      if (parameter.name.kind !== k.Identifier) return true;
+      const symbol = this.checker.getSymbolAtLocation(parameter.name);
+      let found = false;
+      const visit = (node: Ast.Node): void => {
+        if (found) return;
+        if (node.kind === k.Identifier && node !== parameter.name && (node as Ast.Identifier).text === (parameter.name as Ast.Identifier).text &&
+          this.checker.getSymbolAtLocation(node) === symbol) {
+          if (reads(node, type)) found = true;
+          return;
+        }
+        node.forEachChild(visit);
+      };
+      if (fn.body) visit(fn.body);
+      if (found) return true;
+    }
+    return false;
+  }
+
+  /** For `childProp`: whether a value of this type may hold a row (any, unknown, a type parameter, schema data, or such a member). */
+  private reachesRow(type: Sync.Type, depth: number): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) return true;
+    if (this.heldTypenames(type).length) return true;
+    if (depth > 4) return false;
+    if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.reachesRow(member, depth));
+    if (!(type.flags & TypeFlags.Object) || this.facts.callSignaturesOf(type).length) return false;
+    if (this.facts.isList(type)) return this.listItemTypes(type).some((item) => this.reachesRow(item, depth + 1));
+    if (this.checker.getIndexInfosOfType(type).some((info) => this.reachesRow(info.valueType, depth + 1))) return true;
+    return this.checker.getPropertiesOfType(type).slice(0, 40).some((property) => this.reachesRow(this.checker.getTypeOfSymbol(property), depth + 1));
+  }
+
+  /** For `childProp`: whether a value of this type may hold a string (one that could name a field). */
+  private carriesString(type: Sync.Type, depth: number): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    if (type.flags & (TypeFlags.StringLike | TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) return true;
+    if (depth > 2) return false;
+    if (type.flags & (TypeFlags.Union | TypeFlags.Intersection)) return (type as Sync.UnionOrIntersectionType).getTypes().some((member) => this.carriesString(member, depth + 1));
+    if (!(type.flags & TypeFlags.Object) || this.facts.callSignaturesOf(type).length) return false;
+    if (this.facts.isList(type)) return this.listItemTypes(type).some((item) => this.carriesString(item, depth + 1));
+    if (this.checker.getIndexInfosOfType(type).some((info) => this.carriesString(info.valueType, depth + 1))) return true;
+    return this.checker.getPropertiesOfType(type).slice(0, 40).some((property) => this.carriesString(this.checker.getTypeOfSymbol(property), depth + 1));
+  }
+
+  /**
+   * For `childProp`: whether the props an element takes have `name` from React's DOM attribute types (`HTMLAttributes`,
+   * `SVGAttributes`, ... as React declares them, in `@types/react` or a module `react`), also where the element's own
+   * interface declares it again (PrimeReact's DataTable declares `className` and extends the input's attributes). Read
+   * off the declarations in the program, not a list.
+   */
+  private domAttribute(types: readonly Sync.Type[], name: string, depth: number): boolean {
+    const k = this.kind;
+    const fromReact = (node: Ast.Node | undefined): boolean => {
+      const owner = node?.parent;
+      if (owner?.kind !== k.InterfaceDeclaration || !/Attributes$/.test((owner as Ast.InterfaceDeclaration).name.text)) return false;
+      if (owner.getSourceFile().fileName.includes('/@types/react/')) return true;
+      for (let at: Ast.Node | undefined = owner.parent; at; at = at.parent) {
+        if (at.kind === k.ModuleDeclaration && /^["']?react["']?$/i.test(this.shortText((at as Ast.ModuleDeclaration).name))) return true;
+      }
+      return false;
+    };
+    const members = this.unionMembers(types).flatMap((member) => member.flags & this.host.backend.sync.TypeFlags.Intersection
+      ? [...(member as Sync.UnionOrIntersectionType).getTypes()] : [member]);
+    for (const member of members) {
+      const property = this.checker.getPropertiesOfType(member).find((each) => each.name === name);
+      if (!property) continue;
+      if (property.declarations.some((declaration) => fromReact(declaration.resolve()))) return true;
+      if (depth > 3) continue;
+      for (const declaration of member.getSymbol()?.declarations ?? []) {
+        const node = declaration.resolve();
+        if (node?.kind !== k.InterfaceDeclaration) continue;
+        for (const clause of (node as Ast.InterfaceDeclaration).heritageClauses ?? []) {
+          for (const base of clause.types) if (this.domAttribute([this.typeAt(base)], name, depth + 1)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * For `childInstancesOf`: the parameter of the `.map` callback a child element's props read (`column` of
+   * `columns.map((column) => <Column {...column} />)`), and the items of its list where the compiler reads them: objects
+   * written in a list in place, or in a const of this module nothing writes. Undefined when no prop reads such a parameter;
+   * `list` undefined when its list is out of sight (imported, a parameter).
+   */
+  private mappedItems(values: readonly Ast.Node[]): { parameter: Ast.Node; list?: ReadonlyMap<string, Ast.Node>[] } | undefined {
+    const k = this.kind;
+    for (const value of values) {
+      let node = this.skipOuter(value);
+      if (node.kind === k.PropertyAccessExpression) node = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+      if (node.kind !== k.Identifier) continue;
+      const parameter = this.declarationOf(node);
+      if (parameter?.kind !== k.Parameter) continue;
+      const fn = parameter.parent;
+      if (!fn || !this.isFunctionLiteral(fn) || (fn as Ast.ArrowFunction).parameters[0] !== parameter) continue;
+      let outer: Ast.Node = fn;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      const call = outer.parent;
+      if (call?.kind !== k.CallExpression || (call as Ast.CallExpression).arguments[0] !== outer) continue;
+      const callee = (call as Ast.CallExpression).expression;
+      if (callee.kind !== k.PropertyAccessExpression || (callee as Ast.PropertyAccessExpression).name.text !== 'map') continue;
+      let list = this.skipOuter((callee as Ast.PropertyAccessExpression).expression);
+      if (list.kind === k.Identifier) {
+        const declaration = this.declarationOf(list);
+        const held = declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file &&
+          this.isConstName((declaration as Ast.VariableDeclaration).name) && !this.host.listWriter(declaration as Ast.VariableDeclaration)
+          ? (declaration as Ast.VariableDeclaration).initializer : undefined;
+        if (!held) return { parameter };
+        list = this.skipOuter(held);
+      }
+      if (list.kind !== k.ArrayLiteralExpression) return { parameter };
+      const items = (list as Ast.ArrayLiteralExpression).elements.map((element) => this.spreadObject(element));
+      return items.every((item) => !!item) ? { parameter, list: items as ReadonlyMap<string, Ast.Node>[] } : { parameter };
+    }
+    return undefined;
+  }
+
+  /** For `childInstancesOf`: the member of a `.map` item a prop reads (`bar.dataKey`: `dataKey`). */
+  private itemMember(value: Ast.Node, parameter: Ast.Node): string | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(value);
+    if (node.kind !== k.PropertyAccessExpression) return undefined;
+    const object = this.skipOuter((node as Ast.PropertyAccessExpression).expression);
+    return object.kind === k.Identifier && this.declarationOf(object) === parameter ? (node as Ast.PropertyAccessExpression).name.text : undefined;
   }
 
   /**
