@@ -2494,6 +2494,7 @@ export class Compiler implements AnalysisHost {
       },
       returnedValues: (fn, name, depth) => (analyses.add(fileOf(fn)), compiler.returnedValues(fn, name, depth)),
       genericEffectsFor: (fn, index, items, depth) => (analyses.add(fileOf(fn)), compiler.genericEffectsFor(fn, index, items, depth)),
+      looseEffectsFor: (fn, index, path, items, depth) => (analyses.add(fileOf(fn)), compiler.looseEffectsFor(fn, index, path, items, depth)),
       // Asked after `membersNamed` for the same name, which records the modules writing one.
       writesByType: compiler.writesByType,
       // A module a loader names (`lazy(() => import('./X'))`): what it exports is read from it.
@@ -3286,6 +3287,10 @@ export class Compiler implements AnalysisHost {
 
   genericEffectsFor(fn: FnNode, index: number, items: boolean, depth: number): Effects | undefined {
     return this.analysisOf(fn.getSourceFile().fileName)?.genericEffects(fn, index, items, depth);
+  }
+
+  looseEffectsFor(fn: FnNode, index: number, path: readonly string[], items: boolean, depth: number): Effects | undefined {
+    return this.analysisOf(fn.getSourceFile().fileName)?.looseEffects(fn, index, path, items, depth);
   }
 
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined {
