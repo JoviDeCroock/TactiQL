@@ -2355,6 +2355,52 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(diagnostics[0]!.message).toMatch(/the key it is given can be any of "__typename", "author", .*"text".*, and "author" is not a field it can read by key/);
   });
 
+  it('selects what a curried prop handed to map, a generic callback, keys given as rest arguments or a list, and rows given as rest arguments read; says a memoizing wrapper at the call', () => {
+    const result = compile('genericKnown.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['49 TACTIQL1007 type-with-fields']);
+    expect(failures(result.diagnostics)[0]!.message).toContain('"memoPick" takes "startQuery().todos({ limit: 2 })" in its rest parameter "args"');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericKnown_PropQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericKnown_WrittenGenericQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericKnown_RestKeysQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.genericKnown_PickManyQuery!, 'todo')).toEqual(['done', 'text']);
+    expect(rootFields(all.genericKnown_RestItemsQuery!, 'todo')).toEqual(['text']);
+    expect(rootFields(all.genericKnown_RestSpreadQuery!, 'todos')).toEqual(['text']);
+  });
+
+  it('says where a generic helper hands the data in an object it makes to a function of the app no type parameter follows it into', () => {
+    const diagnostics = failures(compile('genericHandedErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['13 TACTIQL1007 type-with-fields']);
+    expect(diagnostics[0]!.message).toContain('"wrap" is handed to a function the compiler does not follow');
+  });
+
+  it('says TACTIQL1352 where a generic helper hands the data, alone or in an object, to a function typed to take any value, as plain code says it', () => {
+    const diagnostics = failures(compile('genericOpaqueErrors.ts').diagnostics);
+    expect(diagnostics.map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual([
+      '11 TACTIQL1352 hand-the-fields', '17 TACTIQL1352 hand-the-fields', '21 TACTIQL1352 hand-the-fields',
+    ]);
+    expect(diagnostics[0]!.message).toContain('"wrapInBox" hands to "opaque" as "row" of its argument, typed unknown');
+    expect(diagnostics[1]!.message).toContain('"wrapRow" hands to "opaque" as its argument 1, typed unknown');
+  });
+
+  it('selects what a function returned by another reads by the key the outer call was given: handed to map, or called with the row', () => {
+    const all = documents('genericCurried.ts');
+    expect(rootFields(all.genericCurried_ByKeyQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericCurried_CalledWithRowQuery!, 'todo')).toEqual(['done']);
+  });
+
+  it("selects what a typed or generic function reads that a generic wrapper hands its rest arguments to whole, says one that keeps them, and says a wrapper's returned function typed by the wrapper's type parameter handed to map", () => {
+    const result = compile('genericForwarded.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual([
+      '30 TACTIQL1007 type-with-fields', '43 TACTIQL1007 keep-in-caller',
+    ]);
+    expect(failures(result.diagnostics).find((diagnostic) => diagnostic.line === 30)!.message).toContain('to "textOf", whose parameter "arg" is typed by a type parameter');
+    expect(failures(result.diagnostics).find((diagnostic) => diagnostic.line === 43)!.message).toContain('in "kept", which is declared outside the function');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.genericForwarded_DebouncedQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(all.genericForwarded_DebouncedGenericQuery!, 'todos')).toEqual(['text']);
+  });
+
   it('follows the data through a chain of generic helpers six deep and says it past the depth followed, the same whichever call comes first', () => {
     const deep = compile('genericDepth.ts');
     const shallow = compile('genericDepthShallow.ts');
