@@ -406,6 +406,34 @@ it('without a cache among the exchanges, the probe that looks for it is never se
   }
 }, compileLimit(1));
 
+// A decision, not an accident: the first request is not ended. It runs to its answer, which the
+// cache keeps for the next reader of those arguments; the moved reader never shows it.
+it.each(['react', 'preact'] as const)('%s: a reader whose arguments change while its first request is held leaves that request to its answer, never shows it, and a later reader of it gets the cached answer without a request', async (framework) => {
+  const fixture = holding((_operation, country) => country === 'CA');
+  const api = apiOf(framework, fixture);
+  const { Price } = apps.get(framework)!;
+  const view = await screen(framework, api.client);
+  try {
+    view.show(view.h(Price, { country: 'CA' }));
+    await until(() => expect(fixture.sent.map(({ country }) => country)).toEqual(['CA']));
+    view.show(view.h(Price, { country: 'US' }));
+    await new Promise((settle) => setTimeout(settle, 50));
+    // Not ended: the request is still on its way.
+    expect(fixture.aborted('Prices_productQuery', 'CA')).toEqual([false]);
+    fixture.release('Prices_productQuery', 'CA');
+    await until(() => expect(view.text()).toBe('US 10;'));
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(view.text()).toBe('US 10;');
+    view.show(view.h(Price, { country: 'US' }), view.h(Price, { country: 'CA' }));
+    await until(() => expect(view.text()).toBe('US 10;CA 10;'));
+    // (Its signal reads aborted by now: urql's fetch ends with an abort also after a complete answer.)
+    expect(fixture.sent.map(({ country }) => country)).toEqual(['CA', 'US']);
+  } finally {
+    fixture.releaseAll();
+    view.unmount();
+  }
+}, compileLimit(1));
+
 it.each(['react', 'preact'] as const)('%s: a request a directives change leaves as it is stays suspended once, without rendering again and again', async (framework) => {
   const held = gate();
   const fixture = server({ hold: () => held.promise });
