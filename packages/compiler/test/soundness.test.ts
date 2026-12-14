@@ -2410,6 +2410,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(all.libraryConstrained_TreeGenericQuery!.replaceAll('TreeGeneric', 'TreeConcrete')).toEqual(all.libraryConstrained_TreeConcreteQuery);
   });
 
+  it("selects on every query whose rows are put into a package's object through its methods, and says a read off one that is returned", () => {
+    // Was: `box.add(other)` after `createBox(rows)` selected on `rows` alone, and nothing on `other`'s query, without a word;
+    // so did rows put in through a getter, a group of it, the list it gives back, or a package's function (68 to 83).
+    const result = compile('libraryFills.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
+      ['36 TACTIQL1001', '68 TACTIQL1001', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
+    const message = (line: number) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
+    expect(message(36)).toContain('"box" is returned at line 30');
+    expect([message(68), message(73), message(79), message(83)]).toEqual([
+      expect.stringContaining('"box" is given data at line 67 ("box.from(() => other)")'), expect.stringContaining('at line 72 ("box.group()")'),
+      expect.stringContaining('at line 77 ("box.all()")'), expect.stringContaining('at line 83 ("boxes.addAll(')]);
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const name of ['AddedLaterQuery', 'AddedLaterQuery2', 'ResetLaterQuery', 'onReloadQuery', 'HandedOnQuery', 'HandedOnQuery2', 'ResetInHelperQuery', 'ResetInHelperQuery2']) {
+      expect(rootFields(all[`libraryFills_${name}`]!, 'todos'), name).toEqual(['done']);
+    }
+    for (const name of ['AddedInLoopQuery', 'AddedInLoopQuery2', 'VisitedQuery', 'VisitedQuery2']) {
+      expect(rootFields(all[`libraryFills_${name}`]!, 'todos'), name).toEqual(['text']);
+    }
+  });
+
   it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {
     // Was: `kept.push(...xs)` selected nothing and said nothing, where `kept.push(x)` for each item was TACTIQL1007.
     const result = compile('genericSpreadInto.ts');

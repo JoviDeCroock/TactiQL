@@ -340,3 +340,14 @@ declare module 'constrained-package' {
   export function treeGeneric<T extends { text: string; author?: { name: string; todos?: T[] } }>(rows: readonly T[]): number;
   export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
 }
+// A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
+declare module 'box-package' {
+  export interface Boxed<T> {
+    add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
+    // Ways in that are not a row or a list of them: a getter, a part that is filled itself.
+    from(source: () => readonly T[]): void; group(): Boxed<T>; each(visit: (item: T) => void): void;
+  }
+  export function createBox<T>(items: readonly T[]): Boxed<T>;
+  export function addAll<T>(box: Boxed<T>, items: readonly T[]): void;
+  export class Box<T> { constructor(items: readonly T[]); add(item: T): void; first(): T }
+}
