@@ -58,21 +58,21 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract ambientWritten(expression: Ast.Node, root: FragmentIR): boolean;
   /** What the built-in classifiers (builtins.ts) ask of this analysis, made once (in `WriteRuleAnalysis`). */
   protected abstract get builtins(): CopyHooks & LeafHooks;
-  /** Whether an expression can be evaluated where the query starts: free of side effects, using only bindings that exist by then, and unchanged before the read (see `writtenAfter`). */
+  /** Whether an expression can be evaluated where the query starts: free of side effects, using only bindings that exist by then, and unchanged before the read (see `writtenAfter`) (in `Hoisting`). */
   protected abstract canHoist(expression: Ast.Node, operation: OperationIR, rule?: WriteRule): boolean;
   /** The value of an expression made of literals, constants, `+ - / %` and templates. */
   protected abstract fold(expression: Ast.Node, depth: number): string | number | undefined;
-  /** One guard as tested where the query starts, remembering the name its variable gets. */
+  /** One guard as tested where the query starts, remembering the name its variable gets (in `Hoisting`). */
   protected abstract guardPart(expression: Ast.Node, text: string, positive: boolean, nullish: boolean | undefined): string;
-  /** Whether a node holds the call that starts the query (`meta.callStart`): a branch that does was taken when the query started, so what guards it is no condition of the query. */
+  /** Whether a node holds the call that starts the query (`meta.callStart`): a branch that does was taken when the query started, so what guards it is no condition of the query (in `Hoisting`). */
   protected abstract heldAtStart(meta: OperationMeta): (node: Ast.Node) => boolean;
-  /** Source text of an expression evaluated where a page's variables are computed. */
+  /** Source text of an expression evaluated where a page's variables are computed (in `Hoisting`). */
   protected abstract hoistText(expression: Ast.Node): string;
   /** The name a callee is declared with, through imports and re-exports under another name (`useState as state`), namespaces (`R.state`), keys (`R['state']`, `R[key]`) and `const` aliases (see `calleeTarget`). */
   protected abstract hookName(callee: Ast.Node): string | undefined;
-  /** A function literal passed to an array method (`todos.map(...)`), which runs it right away. */
+  /** A function literal passed to an array method (`todos.map(...)`), which runs it right away (in `Hoisting`). */
   protected abstract isArrayCallback(fn: Ast.Node): boolean;
-  /** Whether `child` of `node` runs only under a condition that is not a guard: the body of a loop, a `switch` case, a `try` block (what throws there is caught) or `catch` clause, a labeled statement (it can be left with `break`). */
+  /** Whether `child` of `node` runs only under a condition that is not a guard: the body of a loop, a `switch` case, a `try` block (what throws there is caught) or `catch` clause, a labeled statement (it can be left with `break`) (in `Hoisting`). */
   protected abstract isConditionalStatement(node: Ast.Node, child: Ast.Node): boolean;
   /** Whether the checker types a node, without null and undefined, as a list. */
   protected abstract isListValue(node: Ast.Node): boolean;
@@ -80,25 +80,21 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract isLiteralish(node: Ast.Node): boolean;
   /** The key fields printing selects in each set whatever the code reads (see `withKeys` in print.ts): a read of one behind a guard gets no variable, which would go unused. */
   protected abstract keyedFields(set: SelectionSet, inherited: readonly string[] | undefined): Map<SelectionSet, Set<string>>;
-  /** Whether a statement may leave the code after it unrun: it returns, throws, or breaks out of or continues a loop around it. */
+  /** Whether a statement may leave the code after it unrun: it returns, throws, or breaks out of or continues a loop around it (in `Hoisting`). */
   protected abstract mayLeave(statement: Ast.Node): boolean;
-  /** The name a plain name or member reads (`continent`, `props.continent`, `shown.value`). */
-  protected abstract nameOfValue(expression: Ast.Node): string | undefined;
-  /** Remembers where a guard of a fragment is written (see `guardSourcesOf`). */
+  /** Remembers where a guard of a fragment is written (see `guardSourcesOf`) (in `Hoisting`). */
   protected abstract noteFragmentGuard(fragment: FragmentIR, key: string, node: Ast.Node): void;
-  /** Records the guards a variable (an operation's) or argument (a fragment's) tests (see `guardSourcesOf`). */
+  /** Records the guards a variable (an operation's) or argument (a fragment's) tests (see `guardSourcesOf`) (in `Hoisting`). */
   protected abstract noteGuardVariable(root: RootIR, name: string, sites: readonly { start: number; end: number }[]): void;
-  /** Edits that rename the names a page parameter binds within a range (see `pageParamText`). */
+  /** Edits that rename the names a page parameter binds within a range (see `pageParamText`) (in `Hoisting`). */
   protected abstract pageParamEdits(root: Ast.Node): Edit[];
   /** The first binding in an expression that is assigned after it is declared, if any. */
   protected abstract reassignedBinding(expression: Ast.Node): Ast.Identifier | undefined;
   /** Whether the callee of a call declares a function for its parameter `index` (any parameter, for undefined): a callback it may call (in `WriteRuleAnalysis`). */
   protected abstract takesFunctionAt(call: Ast.CallExpression | Ast.NewExpression, index: number | undefined): boolean;
-  /** Applies the rewrites that fall inside a range to the source text of that range. */
-  protected abstract textWithEdits(start: number, end: number, edits: readonly Edit[]): string;
-  /** The first of the statements run between the query start and a read (see `guardsOnPath`) that may throw (see `codeMayThrow`). */
+  /** The first of the statements run between the query start and a read (see `guardsOnPath`) that may throw (see `codeMayThrow`) (in `Hoisting`). */
   protected abstract throwingCallIn(statements: readonly Ast.Node[]): Ast.Node | undefined;
-  /** Whether evaluating an expression can throw other than by reading a property of null or undefined (see `codeMayThrow`). */
+  /** Whether evaluating an expression can throw other than by reading a property of null or undefined (see `codeMayThrow`) (in `Hoisting`). */
   protected abstract throwsOtherwise(expression: Ast.Node): boolean;
   /** The first part of a value passed on that no query can compute where it starts, when the value has others; undefined when it is all of it or the compiler cannot tell. */
   protected abstract unknownPart(expression: Ast.Node, fn: FnNode | undefined): string | undefined;

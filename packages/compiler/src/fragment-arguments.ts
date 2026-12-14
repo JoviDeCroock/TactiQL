@@ -31,8 +31,6 @@ export abstract class FragmentArguments extends AmbientValues {
   protected abstract functionFromExpression(expression: Ast.Node, depth?: number): FnNode | undefined;
   /** Which functions a callee may run: the one decision every call, callback, JSX tag and summary of what a function runs goes through. */
   protected abstract functionsRun(callee: Ast.Node): Passed & { unknown?: Ast.Node };
-  /** Whether a function value may be one of the project's: its type has a signature declared in the project, or says nothing. */
-  protected abstract mayBeProjectFunction(expression: Ast.Node): boolean;
   /** The functions a call of a member of a class, interface or object type of the project may run (`base.render(todo)`, `this.draw(todo)`). */
   protected abstract memberImplementations(callee: Ast.Node): Passed | undefined;
   /** Whether `fn` changes what `reference` (`x`, `props.x`) holds, by the rule for an argument (see `argumentWrite`), anywhere in it (in `WriteRuleAnalysis`). */
