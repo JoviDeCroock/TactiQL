@@ -18,9 +18,7 @@
  *
  * - Document cache: the later mount asks where its twin is patched in place and sends nothing
  *   (N2, N3, N4, N5, M1, and M3, where another view shows the same todo all along: in React
- *   only by a race, see its row). In M2 it
- *   starts the feed over at page one, and in React the feed's two pages, unmounted, are asked
- *   again by the mutation.
+ *   only by a race, see its row). In M2 it starts the feed over at page one.
  * - Graphcache: the later mount asks where its twin does not (N1, N4, N5, A1) and does not ask
  *   where its twin does (A5, M1).
  */
@@ -263,7 +261,7 @@ ROWS.push(
     },
     act: async ({ handles }) => void (await handles.add('four')),
     today: {
-      'document cache': { react: { later: seen('feed: t1 open, t2 open (more);', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null', 'feedPagesQuery t2'), mounted: seen('feed: t1 open, t2 open, t3 open, n1 open;', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null', 'feedPagesQuery t2') }, preact: { later: seen('feed: t1 open, t2 open (more);', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null'), mounted: seen('feed: t1 open, t2 open, t3 open, n1 open;', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null', 'feedPagesQuery t2') } },
+      'document cache': { later: seen('feed: t1 open, t2 open (more);', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null'), mounted: seen('feed: t1 open, t2 open, t3 open, n1 open;', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null', 'feedPagesQuery t2') },
       Graphcache: { later: seen('feed: t1 open, t2 open (more);', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null'), mounted: seen('feed: t1 open, t2 open, t3 open, n1 open;', 'add_addTodoMutation four', 'ListQuery', 'feedPagesQuery null', 'feedPagesQuery t2') },
     },
   },
@@ -352,12 +350,14 @@ describe.each(frameworks)('a query mounted later: %s', (framework) => {
     const first = () => (document.querySelector('[data-screen]')?.textContent ?? '');
     /** The screen shows its data (`;` ends each component's text), nothing is loading, and nothing more comes for a moment. */
     const settled = async (screenShown = true) => {
-      await until(() => {
-        expect(view.text()).not.toMatch(/Loading/);
-        if (screenShown) expect(first()).toMatch(/;$/);
-      });
-      // Quiet: neither the text nor the requests change for 80 ms (a feed's next page, a refetch).
+      // Quiet: neither the text nor the requests change for 80 ms (a feed's next page, a refetch),
+      // and no fallback is up. React shows a fallback for 300 ms at least, and keeps the screen it
+      // replaces mounted under it until then: a mutation meanwhile reaches the queries of that screen.
       for (let last = ''; ; ) {
+        await until(() => {
+          expect(view.text()).not.toMatch(/Loading/);
+          if (screenShown) expect(first()).toMatch(/;$/);
+        });
         const now = `${view.text()}|${w.server.requests.length}`;
         if (now === last) break;
         last = now;
