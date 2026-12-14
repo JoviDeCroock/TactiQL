@@ -367,6 +367,10 @@ declare module 'keyed-search' {
     constructor(documents: readonly T[], options: IndexOptions<T>);
     search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
   }
+  // A field named by a plain string in options typed by the rows' type parameter (MUI's `field: string`), in a call.
+  export interface PickOptions<T> { field: string; descending?: boolean }
+  export function pickBy<T>(rows: readonly T[], options: PickOptions<T>): T[];
+  export function pickAll<T>(rows: readonly T[], options: { fields: string[] }): T[];
 }
 declare module 'box-package' {
   export interface Boxed<T> {

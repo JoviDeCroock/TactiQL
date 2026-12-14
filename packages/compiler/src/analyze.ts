@@ -24851,7 +24851,8 @@ export class ModuleAnalysis extends QueriesAsSignals {
     // naming fields where one of its strings names one. The member a list is walked for (`plainList`), and what is said at
     // the end: a string of such a member not known here or naming no field, and a list the walk does not see.
     let plainList: string | undefined;
-    const listOther: { name: string; typed: string; value: Ast.Node; why: 'unknown' | 'no-field'; whole: boolean }[] = [];
+    // (`single`: a member typed plain `string` in a value the walk cannot open, said after the functions it may hold.)
+    const listOther: { name: string; typed: string; value: Ast.Node; why: 'unknown' | 'no-field'; whole: boolean; single?: boolean }[] = [];
     // A function the walk followed (a column's `render` written in place): what it reads is selected where it is read.
     let followedFunction = false;
     // What an element is given beside the data that may name its fields (props typed by `T`, its children), and whether each
@@ -25314,6 +25315,23 @@ export class ModuleAnalysis extends QueriesAsSignals {
               } else listOther.push({ name: property.name, typed: typedAs, value, why: 'unknown', whole: true });
               continue;
             }
+            // A plain string (`field: string`, see `plainNamed`): the fields a type of them names (`'text' | 'done'`), each
+            // selected; any other string is not known here (`options` a parameter, a prop, what a call returns).
+            if (declaredAll.length && declaredAll.every((each) => this.plainKeyType(each)) && !declaredAll.some((each) => this.keyPosition(each, tied, 0))) {
+              const held = this.unionMembers([this.withoutNullish(this.facts.propertyType(member, property.name) ?? this.checker.getTypeOfSymbol(property))])
+                .filter((each) => each.flags & TypeFlags.StringLike);
+              if (held.every((each) => each.isStringLiteralType())) {
+                for (const each of held) {
+                  const text = (each as Sync.StringLiteralType).value;
+                  if (!typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) continue;
+                  plainNamed.add(property.name);
+                  addName([...path, text].join('.'));
+                }
+              } else {
+                listOther.push({ name: property.name, typed: this.checker.typeToString(this.withoutNullish(declaredAll[0]!)), value, why: 'unknown', whole: true, single: true });
+              }
+              continue;
+            }
             const declaredMember = declaredAll.filter((each) => mentionsTied(each));
             if (!declaredMember.length) {
               // A member the library types `any` or `unknown` (AG Grid's `cellRenderer?: any`) holding what may be a function: the
@@ -25519,19 +25537,20 @@ export class ModuleAnalysis extends QueriesAsSignals {
     for (const { name, value } of plainOther) if (plainNamed.has(name)) unknown.push({ value, where: [] });
     // A list of strings that name fields (see `plainList`): one of its strings not known here or naming no field, or the list
     // itself not seen, as the strings name what the library reads of the rows.
-    for (const { name, typed, value, why, whole } of listOther) {
-      if ((!whole && !plainNamed.has(name)) || this.reportedKeys.has(keyOf(value))) continue;
+    const sayKeys = ({ name, typed, value, why, whole, single }: (typeof listOther)[number]): void => {
+      if ((!whole && !plainNamed.has(name)) || this.reportedKeys.has(keyOf(value))) return;
       this.reportedKeys.add(keyOf(value));
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       const of = typenames.join(' or ');
       this.report('error', codes.libraryAny, value,
-        `Cannot tell which fields "${callee}" reads on "${rowsText}": it reads them by the names in "${name}", typed ${typed}, which nothing ties to ` +
+        `Cannot tell which fields "${callee}" reads on "${rowsText}": it reads them by the ${single ? 'name' : 'names'} in "${name}", typed ${typed}, which nothing ties to ` +
           `${typenames.join(' | ')}, and "${this.shortText(value)}" ${why === 'no-field' ? `names no field of ${of}` : 'is not known until the program runs'}. Only the ` +
-          `fields the code names are fetched, so a field it reads would be missing at run time. Write each name in "${name}" as a field of ${of} ` +
+          `fields the code names are fetched, so a field it reads would be missing at run time. Write ${single ? `"${name}"` : `each name in "${name}"`} as a field of ${of} ` +
           `(${this.keyExample(typenames)}), or hand it plain rows that name the fields: ` +
           `${rowsText}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
         { recipe: 'plain-rows-that-name-the-fields' });
-    }
+    };
+    for (const each of listOther) if (!each.single) sayKeys(each);
     // Functions first: a value that also holds strings not known here is said once, with both (see `keys`).
     for (const { value } of opaque) {
       if (this.reportedKeys.has(keyOf(value))) continue;
@@ -25544,7 +25563,8 @@ export class ModuleAnalysis extends QueriesAsSignals {
       const members = [...new Set(opaque.filter((each) => keyOf(each.value) === keyOf(value)).map((each) => each.where.join('.')))];
       // Strings it holds that are not known here (`field`, `dataIndex` typed by the row type), said in the same diagnostic:
       // its fix, the value written where the compiler sees it, covers them too.
-      const keys = [...new Set(unknown.filter((each) => keyOf(each.value) === keyOf(value)).map((each) => each.where.join('.') || this.shortText(value)))];
+      const keys = [...new Set([...unknown.filter((each) => keyOf(each.value) === keyOf(value)).map((each) => each.where.join('.') || this.shortText(value)),
+        ...listOther.filter((each) => each.single && keyOf(each.value) === keyOf(value)).map((each) => each.name)])];
       const text = rowsText;
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
       this.report('error', codes.libraryAny, value,
@@ -25554,6 +25574,8 @@ export class ModuleAnalysis extends QueriesAsSignals {
           `changes, where the compiler follows each function${keys.length ? ' and sees each string' : ''}; or hand plain rows of the fields they read: ${text}.map((${item}) => ({ ${this.fieldsToShow(typenames).map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
         { recipe: 'functions-in-sight' });
     }
+    // (Not one that also holds functions: said with them above, or by `registryHandedOut`, one cause, one diagnostic.)
+    for (const each of listOther) if (each.single && !opaque.some((other) => keyOf(other.value) === keyOf(each.value))) sayKeys(each);
     for (const { value, where } of unknown) {
       if (this.reportedKeys.has(keyOf(value))) continue;
       this.reportedKeys.add(keyOf(value));

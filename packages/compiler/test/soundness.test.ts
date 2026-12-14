@@ -2467,6 +2467,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryKeyLists_NotKeysQuery!, 'todos')).toEqual(['text']);
   });
 
+  it("says options a call hands a package that the compiler cannot see, where a member typed plain string names the field it reads, and selects one typed as field names", () => {
+    // Was: a parameter, a prop or another module's value at `options: PickOptions<T>` selected nothing and said nothing,
+    // where `{ field: 'text' }` written in the call selects text; `{ field: 'text' | 'done' }` selected nothing either.
+    const result = compile('libraryKeysUnseen.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual(
+      ['8:51', '11:51', '14:51', '22:52'].map((at) => `${at} TACTIQL1352 plain-rows-that-name-the-fields`).sort());
+    expect(failures(result.diagnostics)[0]!.message).toContain('by the name in "field", typed string, which nothing ties to Todo, and "options" is not known until the program runs');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.libraryKeysUnseen_NarrowedQuery!, 'todos')).toEqual(['done', 'text']);
+  });
+
   it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
     // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
     // taken for the class, and the import is in sight. So was a class imported under another name.
