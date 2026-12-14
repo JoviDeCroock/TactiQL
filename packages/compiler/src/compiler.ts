@@ -33,7 +33,8 @@ import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.t
 import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from './companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
 import { TypeLists, writeArtifact } from './compact.ts';
-import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport } from './checker-failure.ts';
+import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport, type RequestWatch } from './checker-failure.ts';
+import { limitsOf, Watchdog } from './checker-watchdog.ts';
 import { during } from './doing.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
@@ -676,6 +677,10 @@ export class Compiler implements AnalysisHost {
   private analyses = new Map<string, ModuleAnalysis | null>();
   /** How many `analyze` calls are running, one inside another (see `analyze`). */
   private analyzing = 0;
+  /** The analyses running, innermost last: where the watchdog says a slow request was asked. */
+  private running: ModuleAnalysis[] = [];
+  /** Watches each request to the checker and ends the checker when it hangs (checker-watchdog.ts); none under TACTIQL_CHECKER_TIMEOUT=0. */
+  private watchdog: Watchdog | undefined;
   private readonly writeCycles = new FieldWriteCycles();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
@@ -746,9 +751,14 @@ export class Compiler implements AnalysisHost {
     this.config = config;
     this.backend = backend;
     this.schema = schema;
+    // (Before the checker starts: a value that is wrong is said, not taken for the default.)
+    const limits = limitsOf(process.env.TACTIQL_CHECKER_TIMEOUT);
     this.writeSchemaModule();
     this.api = new backend.sync.API({ cwd: config.root });
-    guardTransport((this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport);
+    const transport = (this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport;
+    const pid = transport?.child?.pid;
+    this.watchdog = limits && pid ? new Watchdog(pid, { limits }) : undefined;
+    guardTransport(transport, () => this.watching());
     this.snapshot = this.api.createSnapshot({ openProjects: [config.tsconfig] });
     this.bind();
     this.checkRuntime();
@@ -2223,7 +2233,19 @@ export class Compiler implements AnalysisHost {
     } catch (error) {
       // A checker whose process ended has nothing left to close.
       if (!(error instanceof CheckerEnded)) throw error;
+    } finally {
+      void this.watchdog?.close();
+      this.watchdog = undefined;
     }
+  }
+
+  /** The watchdog for the next request, told where the innermost analysis running last asked the checker. */
+  private watching(): RequestWatch | undefined {
+    const watchdog = this.watchdog;
+    if (!watchdog) return undefined;
+    const analysis = this.running[this.running.length - 1];
+    watchdog.at(analysis?.file, analysis?.askedAt() ?? -1);
+    return watchdog;
   }
 
   private isProjectSource(file: string): boolean {
@@ -2594,6 +2616,7 @@ export class Compiler implements AnalysisHost {
     const analysis = this.analysisOf(file);
     if (!analysis) return undefined;
     this.analyzing++;
+    this.running.push(analysis);
     try {
       return analysis.run();
     } catch (error) {
@@ -2603,6 +2626,7 @@ export class Compiler implements AnalysisHost {
       return this.analysisFailed(file, analysis, error);
     } finally {
       this.analyzing--;
+      this.running.pop();
     }
   }
 
