@@ -1,14 +1,14 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { CheckerEnded } from '../src/checker-failure.ts';
 import {
-  DEFAULT_LIMITS, IDLE, Watchdog, isLate, limitsOf, liveWatchdogs, parseCpuTime, watchTick, type WatchAction, type WatchLimits, type WatchState,
+  DEFAULT_LIMITS, IDLE, Watchdog, isLate, limitsOf, liveWatchdogs, parseCpuTime, startWatchdog, watchTick, type WatchAction, type WatchLimits, type WatchState,
 } from '../src/checker-watchdog.ts';
 
 /** A scratch directory of the test running, removed after it. */
@@ -250,6 +250,21 @@ describe('the watchdog over a stand-in checker', () => {
     await watchdog.close();
     expect(liveWatchdogs()).toBe(before);
   });
+
+  it('lets a worker that fails go: says so once, tells its compiler, releases its count, and its close still settles', { timeout: compileLimit(2) }, async () => {
+    const before = liveWatchdogs();
+    const said: string[] = [];
+    let lost = 0;
+    // (Its source replaced, the worker never looks at the pid.)
+    const watchdog = startWatchdog(process.pid, { limits: small, source: 'throw new Error("refused")' }, () => lost++, (error) => said.push((error as Error).message));
+    expect(watchdog).toBeDefined();
+    await vi.waitFor(() => expect(lost).toBe(1), { timeout: 5000 });
+    expect(said).toEqual(['refused']);
+    expect(liveWatchdogs()).toBe(before);
+    expect(watchdog!.ended()).toBeUndefined();
+    await watchdog!.close();
+    expect(liveWatchdogs()).toBe(before);
+  });
 });
 
 // The fixture app, as checkerFailure.test.ts compiles it.
@@ -335,6 +350,32 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
       off.close();
     }
   }, compileLimit(8));
+
+  it('compiles without its watchdog where a worker thread cannot be started, and says so only under TACTIQL_DEBUG', async () => {
+    // Node's permission model without --allow-worker: `new Worker` throws there, in a process of its own.
+    const index = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.ts')).href;
+    const script = [
+      `const { Compiler, resolveConfig } = await import(${JSON.stringify(index)});`,
+      `const compiler = await Compiler.create(resolveConfig({ root: ${JSON.stringify(app)}, schema: 'schema.graphql', backend: ${JSON.stringify(backend)} }));`,
+      `const file = compiler.sourceFiles().find((each) => each.endsWith('TodoList.tsx'));`,
+      `process.stdout.write(compiler.transform(file).code.includes('todos') ? 'compiled' : 'not compiled');`,
+      `compiler.close();`,
+    ].join('\n');
+    const compile = (debug: string | undefined) => {
+      const env = { ...process.env, TACTIQL_DEBUG: debug };
+      delete env.TACTIQL_CHECKER_TIMEOUT;
+      if (debug === undefined) delete env.TACTIQL_DEBUG;
+      const flags = ['--permission', '--allow-fs-read=*', '--allow-fs-write=*', '--allow-child-process', '--no-warnings'];
+      const out = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', script], { encoding: 'utf8', env });
+      return { status: out.status, stdout: out.stdout, said: out.stderr.split('\n').filter((line) => line.startsWith('tactiql:')) };
+    };
+    expect(compile('1')).toEqual({
+      status: 0,
+      stdout: 'compiled',
+      said: ['tactiql: the TypeScript checker runs without its watchdog, so a request that hangs is not ended: its worker thread did not run: Access to this API has been restricted. Use --allow-worker to manage permissions.'],
+    });
+    expect(compile(undefined)).toEqual({ status: 0, stdout: 'compiled', said: [] });
+  }, compileLimit(4));
 
   it('says a TACTIQL_CHECKER_TIMEOUT that is not a number of seconds before it starts the checker', async () => {
     process.env.TACTIQL_CHECKER_TIMEOUT = '10m';

@@ -156,6 +156,36 @@ export interface WatchOptions {
   manualCpu?: boolean;
   /** Where the slow-request line goes (a file descriptor): stderr unless a test says. */
   fd?: number;
+  /** Told once when the worker fails after it started (its 'error'): the watchdog then watches nothing. */
+  onError?: (error: Error) => void;
+  /** Tests: the worker's code in place of the watchdog's own (a worker that fails). */
+  source?: string;
+}
+
+/**
+ * A watchdog over the checker at `pid`, or none where a worker thread cannot be started (Node's permission model without
+ * --allow-worker, a host that refuses `eval` workers, a limit on threads): a compile goes on without it rather than fail
+ * for its guard. A worker that fails later is let go the same way, and `lost` is told. Either is said once on stderr,
+ * under TACTIQL_DEBUG only (`say`).
+ */
+export function startWatchdog(pid: number, options: WatchOptions, lost: () => void, say: (error: unknown) => void = sayWithout): Watchdog | undefined {
+  try {
+    return new Watchdog(pid, { ...options, onError: (error) => { say(error); lost(); } });
+  } catch (error) {
+    say(error);
+    return undefined;
+  }
+}
+
+let saidWithout = false;
+
+/** The line under TACTIQL_DEBUG that the checker runs without a watchdog, once in a process. */
+function sayWithout(error: unknown): void {
+  const debug = process.env.TACTIQL_DEBUG;
+  if (saidWithout || !debug || debug === '0') return;
+  saidWithout = true;
+  const why = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`tactiql: the TypeScript checker runs without its watchdog, so a request that hangs is not ended: its worker thread did not run: ${why}\n`);
 }
 
 /** A watchdog over one checker process. */
@@ -169,7 +199,7 @@ export class Watchdog {
 
   constructor(pid: number, options: WatchOptions) {
     Atomics.store(this.slots, RUN, 1);
-    this.worker = new Worker(WORKER, {
+    this.worker = new Worker(options.source ?? WORKER, {
       eval: true,
       workerData: { shared: this.shared, pid, limits: options.limits, tickMs: options.tickMs ?? 1000, lateMs: options.lateMs ?? 3000,
         manual: !!options.manual, manualCpu: !!options.manualCpu, watchTick: watchTick.toString(), parseCpuTime: parseCpuTime.toString(),
@@ -179,7 +209,16 @@ export class Watchdog {
     this.worker.unref();
     live++;
     this.worker.once('exit', () => this.release());
+    // (Without a listener, a worker's error is thrown in the compiler's process.)
+    this.worker.on('error', (error) => {
+      if (this.failed) return;
+      this.failed = true;
+      this.release();
+      options.onError?.(error);
+    });
   }
+
+  private failed = false;
 
   private current: string | undefined;
 
