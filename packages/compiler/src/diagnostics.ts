@@ -51,6 +51,11 @@ export interface Diagnostic {
    * the place that reports a code with several causes names the one that fixes it.
    */
   recipe?: string | undefined;
+  /**
+   * The recipe's before and after written for this site (and a line after them): the help shows
+   * them in place of the registry's, and `--json` gives them as the recipe's, so both show one example.
+   */
+  example?: { before: string; after: string; note?: string | undefined } | undefined;
   related?: RelatedLocation[] | undefined;
   /** Only where the fix is unambiguous. */
   fix?: Fix | undefined;
@@ -4035,10 +4040,10 @@ const entries = {
       },
       {
         id: 'rows-for-the-children',
-        when: "A chart's children read its data by keys their own types do not tie to it (recharts' <Bar dataKey>)",
-        title: 'Hand the chart plain rows of the fields its children read',
-        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Chart data={todos}><Series dataKey=\"text\" /></Chart>;",
-        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Chart data={todos.map((todo) => ({ text: todo.text }))}><Series dataKey=\"text\" /></Chart>;",
+        when: "A library's element and its children read its rows where the compiler cannot see: a child's function the library calls with a row (recharts' <Bar dataKey={(row) => ...}>), a key known only when the program runs, a spread, a component of the project among them",
+        title: 'Hand the element plain rows of the fields it and its children read',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Chart data={todos}><Series dataKey={(todo) => todo.text} /></Chart>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Chart data={todos.map((todo) => ({ text: todo.text }))}><Series dataKey={(todo) => todo.text} /></Chart>;",
         setup: 'type Key<T> = keyof T | ((row: T) => unknown);\n' +
           'declare const Chart: <T = any>(props: { data?: readonly T[]; children?: unknown }) => JSX.Element;\n' +
           'declare const Series: <T = any>(props: { dataKey?: Key<T> }) => JSX.Element;\nexport function Page() {\n  {{recipe}}\n}',
@@ -4446,7 +4451,7 @@ export type Extra<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related'
   (C extends Code ? (Single<C> extends true ? { recipe?: RecipeId<C> } : { recipe: RecipeId<C> }) : { recipe?: undefined });
 
 /** `[extra?]` for a code with one recipe (or none, for a position), `[extra]` for one with several. */
-export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related' | 'help'>> = C extends Code
+export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related' | 'help' | 'example'>> = C extends Code
   ? Single<C> extends true ? [extra?: Extra<C, Base>] : [extra: Extra<C, Base>]
   : [extra?: Extra<C, Base>];
 
@@ -4496,7 +4501,9 @@ export function enrich(diagnostic: Diagnostic): Diagnostic {
   const recipe = recipeOf(diagnostic);
   if (diagnostic.recipe !== undefined && !recipe) throw new Error(`tactiql: ${diagnostic.code} has no recipe "${diagnostic.recipe}"`);
   if (recipe) diagnostic.recipe = recipe.id;
-  diagnostic.help ??= recipe ? formatRecipe(recipe) : formatRecipes(info);
+  const example = recipe && diagnostic.example;
+  diagnostic.help ??= example ? `${formatRecipe({ ...recipe, before: example.before, after: example.after })}${example.note ? `\n${example.note}` : ''}`
+    : recipe ? formatRecipe(recipe) : formatRecipes(info);
   return diagnostic;
 }
 

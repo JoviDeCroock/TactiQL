@@ -2,10 +2,11 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { minifyIntrospectionQuery } from '@urql/introspection';
-import { coerceInputLiteral, getNamedType, introspectionFromSchema, isAbstractType, isEnumType, isInputObjectType, isInterfaceType, isObjectType, parse, TypeInfo, visit, visitWithTypeInfo, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
+import { coerceInputLiteral, getNamedType, getNullableType, introspectionFromSchema, isAbstractType, isEnumType, isInputObjectType, isInterfaceType, isListType, isObjectType, parse, TypeInfo, visit, visitWithTypeInfo, type GraphQLArgument, type GraphQLInputField, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { keyFieldsOf } from './optimistic.ts';
 import type { SchemaModel } from './schema.ts';
+import { hasDefault } from './schema-defaults.ts';
 
 /** The package Graphcache comes in, and the first version with `possibleTypes`. */
 export const GRAPHCACHE_PACKAGE = '@urql/exchange-graphcache';
@@ -160,7 +161,9 @@ function keylessCounts(model: SchemaModel, keysOf: (type: string) => readonly st
  * The object types the documents select that have no key fields and that the config's `keys`
  * does not name, sorted: Graphcache keeps each inside the object that holds it. Each type an
  * interface or union can be counts (an `Actor` may be a `Mannequin`); see `keylessCounts` for
- * the ones that do not.
+ * the ones that do not. The caller passes the documents of queries: a type only a mutation's
+ * result or a subscription's event selects (an error result of a union a mutation returns) is
+ * written under it and never read again by a key.
  */
 export function keylessSelected(model: SchemaModel, documents: readonly string[], keysOf: (type: string) => readonly string[], configured: Readonly<Record<string, unknown>>): string[] {
   const counts = keylessCounts(model, keysOf, configured);
@@ -189,14 +192,45 @@ export function keylessInSchema(model: SchemaModel, config: { readonly keyFields
   return Object.values(model.schema.getTypeMap()).filter((type) => isObjectType(type) && !type.name.startsWith('__') && counts(type.name)).map((type) => type.name).sort();
 }
 
-/** The note `tactiql check` prints once for them, in a project that uses Graphcache. */
-export function keylessNote(names: readonly string[]): string | undefined {
-  if (!names.length) return undefined;
+/**
+ * The fields of type `ID` (not lists) of an object type without key fields: likely its key, which
+ * the config does not name (`SearchResult.productVariantId`). `embedKeyless` leaves such a type noted.
+ */
+export function idFieldsOf(model: SchemaModel, type: string): string[] {
+  const named = model.schema.getType(type);
+  if (!isObjectType(named)) return [];
+  return Object.values(named.getFields())
+    .filter((field) => !field.args.length && !isListType(getNullableType(field.type)) && getNamedType(field.type).name === 'ID')
+    .map((field) => field.name);
+}
+
+/**
+ * The note `tactiql check` prints once for the types `keylessSelected` found, in a project that
+ * uses Graphcache, with the two ways out: key fields for a type that has them, or `embedKeyless:
+ * true` for those embedded on purpose. `ids`: each type's `ID` fields (`idFieldsOf`), which the
+ * option leaves noted. With `embed` (the option set), only those are named.
+ */
+export function keylessNote(names: readonly string[], ids: (type: string) => readonly string[] = () => [], embed = false): string | undefined {
+  const withIds = names.filter((name) => ids(name).length);
+  if (!(embed ? withIds : names).length) return undefined;
+  const one = withIds.length === 1;
+  // Each type with ID fields, by name: the option does not cover it.
+  const idText = withIds.map((name) => `${name} (${ids(name).join(', ')})`).join(', ');
+  const first = withIds[0];
+  const idWay = first === undefined ? '' :
+    `${one ? 'a field of type ID is likely its key' : 'a field of type ID is likely the key of each'}; give ${one ? 'it' : 'each'} the one that tells ` +
+    `its objects apart from every other one of its type anywhere in the data, keys: { ${first}: ['${ids(first)[0]}'] }, or say ${one ? 'it has' : 'each has'} ` +
+    `none, keys: { ${first}: null }.`;
+  if (embed) {
+    return `${idText} ${one ? 'has' : 'have'} no key (no id, and no keys in the config), and embedKeyless leaves ${one ? 'it' : 'them'} to you: ${idWay}`;
+  }
   const shown = names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
+  const plain = names.find((name) => !ids(name).length);
   return `${shown} ${names.length > 1 ? 'have' : 'has'} no key (no id, and no keys in the config): Graphcache keeps each inside the object that ` +
-    `holds it, and startQuery(object) cannot read one again. Give a type key fields only when they tell it apart from every other one ` +
-    `of its type anywhere in the data, not only from those beside it in the object that holds it, keys: { ${names[0]}: ['<field>'] }; ` +
-    `otherwise say it has none, keys: { ${names[0]}: null }, which ends this note for it.`;
+    'holds it, and startQuery(object) cannot read one again. Two ways to end this note: where a field tells the objects of a type apart from ' +
+    'every other one of its type anywhere in the data (not only from those beside it in the object that holds it), give the type that key, ' +
+    `keys: { ${plain ?? names[0]}: ['<field>'] }; where they are embedded on purpose, set embedKeyless: true in the config, which ends it ` +
+    `for every type without a field of type ID.${idWay ? ` Not ${idText}: ${idWay}` : ''}`;
 }
 
 /**
@@ -340,7 +374,7 @@ export interface InputSpec { type: string; default?: unknown }
 function defaultsOf(types: readonly GraphQLNamedType[]): Pick<SchemaTableData, 'arguments' | 'inputs'> {
   const inputs = types.filter(isInputObjectType);
   const reaching = new Set<string>();
-  const reaches = (input: GraphQLArgument | GraphQLInputField) => input.default !== undefined || reaching.has(getNamedType(input.type).name);
+  const reaches = (input: GraphQLArgument | GraphQLInputField) => hasDefault(input) || reaching.has(getNamedType(input.type).name);
   for (let grew = true; grew;) {
     grew = false;
     for (const type of inputs) {

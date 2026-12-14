@@ -4485,12 +4485,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
       const message = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
       expect(message(5)).toBe(
         '"todos" holds schema data (readonly Todo[]) typed any here, so the fields read from it cannot be followed back to the query ' +
-          'and are not fetched. Remove the annotation, or type it as readonly Todo[].',
+          "and are not fetched. Remove the annotation, or type it as readonly Todo[] (import type { Todo } from '../graphql').",
       );
       expect(message(10)).toContain('"page" holds schema data (readonly Todo[]) typed any here');
       expect(message(16)).toContain('"todo" gets schema data (Todo) and is typed any here');
       expect(message(20)).toContain('"startQuery().viewer" is schema data (User | null) cast to any here');
       expect(message(24)).toContain('"todo" is schema data (Todo) passed to "todo" of describe, which is typed any');
+      expect(message(24)).toContain('Type "todo" as Todo (import type { Todo } from \'../graphql\').');
       // Removing the annotation or the cast is the fix.
       const fixed = (line: number) => diagnostics.find((diagnostic) => diagnostic.line === line)!.fix!.edits[0]!;
       expect(fixed(5)).toMatchObject({ text: '' });

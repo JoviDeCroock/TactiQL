@@ -257,6 +257,62 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
   });
 });
 
+describe('help written for the site', () => {
+  it('names the import of the type to write, wraps the stored field with its own arguments, and gives one example in help and recipe', { timeout: compileLimit(5) }, async () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-site-help-')));
+    try {
+      writeFileSync(join(project, 'schema.graphql'), readFileSync(join(root, 'schema.graphql')));
+      writeFileSync(join(project, 'tsconfig.json'), readFileSync(join(root, 'tsconfig.json')));
+      mkdirSync(join(project, 'src', 'screens'), { recursive: true });
+      copyFileSync(runtimeStub, join(project, 'src', 'runtime.d.ts'));
+      writeFileSync(join(project, 'src', 'screens', 'list.ts'), [
+        "import { startMutation, startQuery } from '../graphql';",
+        '',
+        'function textOf(todo: any) {',
+        '  return todo.text;',
+        '}',
+        '',
+        'export function useList(count: string) {',
+        '  const mutation = startMutation();',
+        '  const add = mutation.addTodo;',
+        '  return [add, startQuery().todos({ limit: Number(count) }).map((todo) => textOf(todo))];',
+        '}',
+        '',
+      ].join('\n'));
+      const compiler = await Compiler.create(resolveConfig({ root: project, schema: 'schema.graphql', backend: 'typescript' }));
+      try {
+        const diagnostics = compiler.check().diagnostics;
+        const of = (code: string) => diagnostics.find((diagnostic) => diagnostic.code === code)!;
+        expect(diagnostics.map((diagnostic) => diagnostic.code).sort()).toEqual(['TACTIQL1004', 'TACTIQL1010', 'TACTIQL1160']);
+        // TACTIQL1160: the type to write, and where it is imported from, from this module.
+        expect(of('TACTIQL1160').message).toContain('Type "todo" as Todo (import type { Todo } from \'../graphql\').');
+        // TACTIQL1010: the stored field as a function with its required arguments (done has a default).
+        expect(of('TACTIQL1010').example).toEqual({ before: 'const add = mutation.addTodo;', after: 'const add = (text: string) => mutation.addTodo({ text });' });
+        expect(of('TACTIQL1010').help).toBe(
+          'Call the field where it is used; wrap the call in a function to pass it around:\n' +
+            '  - const add = mutation.addTodo;\n  + const add = (text: string) => mutation.addTodo({ text });',
+        );
+        // TACTIQL1004: the value named after the argument, passed by shorthand; the same example in help and recipe.
+        expect(of('TACTIQL1004').example).toEqual({
+          before: 'const query = startQuery();\n... { limit: Number(count) } ...',
+          after: 'const limit = Number(count);\nconst query = startQuery();\n... { limit } ...',
+          note: 'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
+        });
+        expect(of('TACTIQL1004').help).toBe(
+          'Compute the value before the query starts, and pass the result:\n' +
+            '  - const query = startQuery();\n  - ... { limit: Number(count) } ...\n' +
+            '  + const limit = Number(count);\n  + const query = startQuery();\n  + ... { limit } ...\n' +
+            'When it needs data of this query, read that in a child component with a query of its own, and pass it as a prop.',
+        );
+      } finally {
+        compiler.close();
+      }
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('an invalid document', () => {
   it('is reported at the read it comes from, not as a compiler bug, when its fields can be traced', async () => {
     // A field two members of a union return with different types: GraphQL rejects

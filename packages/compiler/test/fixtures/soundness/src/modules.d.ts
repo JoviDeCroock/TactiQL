@@ -1,6 +1,8 @@
 // React's and Preact's modules, for fixtures that import their hooks (under other names too).
 declare module 'react' {
   export type ReactNode = unknown;
+  // A component's props, as React's types infer them (looseHandoff*.tsx: `ComponentProps<typeof BarChart>` types the rows unknown).
+  export type ComponentProps<T> = T extends (props: infer P) => unknown ? P : never;
   export interface Context<T> {
     (props: { value: T; children?: unknown }): JSX.Element;
     readonly Provider: (props: { value: T; children?: unknown }) => JSX.Element;
@@ -36,6 +38,9 @@ declare module 'react' {
   export function memo<P>(component: (props: P) => JSX.Element | null): ExoticComponent<P>;
   export function forwardRef<P, R>(render: (props: P, ref: R) => JSX.Element | null): ExoticComponent<P>;
   export function Suspense(props: { fallback?: unknown; children?: unknown }): JSX.Element;
+  // The DOM's attributes, as React declares them (children-columns fixtures: a prop the DOM takes is no key).
+  export interface HTMLAttributes<T> { className?: string | undefined; id?: string | undefined; title?: string | undefined; onClick?: (event: { target: T }) => void }
+  export interface SVGAttributes<T> { fill?: string | undefined; stroke?: string | undefined; name?: string | undefined; onClick?: (event: { target: T }) => void }
 }
 // A package that exports a JSON of its own: not the global (QA13 #3).
 declare module 'json-package' {
@@ -158,11 +163,58 @@ declare module 'recharts' {
     (outsideProps: PieProps<any, any>): JSX.Element;
   };
 }
+// PrimeReact 10.9.9's DataTable and Column, the parts the children-as-columns fixtures use (childColumns*.tsx), as
+// datatable/datatable.d.ts and column/column.d.ts declare them: a table generic in its rows, and a column that is not,
+// naming its field by a plain string and drawing a cell by a function given the row typed any.
+declare module 'column-table' {
+  import { Component, type HTMLAttributes } from 'react';
+  // (React's ReactNode is a union of what renders; this project's react stub types it unknown, which would swallow the
+  // function in `body`'s union.)
+  type ReactNode = string | number | boolean | null | undefined | JSX.Element;
+  export interface ColumnBodyOptions { rowIndex: number; field: string }
+  export interface ColumnSortEvent { data: any; field: string; order: 1 | 0 | -1 | null | undefined }
+  export interface ColumnProps {
+    field?: string | undefined;
+    sortField?: string | undefined;
+    filterField?: string | undefined;
+    sortable?: boolean | undefined;
+    style?: { width?: string; minWidth?: string } | undefined;
+    header?: ReactNode | ((options: { props: ColumnProps }) => ReactNode);
+    body?: ReactNode | ((data: any, options: ColumnBodyOptions) => ReactNode);
+    sortFunction?(event: ColumnSortEvent): any[];
+  }
+  export class Column extends Component<ColumnProps, any> {}
+  interface DataTableValue extends Record<string, any> {}
+  interface DataTableValueArray extends Array<DataTableValue> {}
+  export interface DataTableFilterMetaData { value: any; matchMode: string | undefined }
+  export interface DataTableFilterMeta { [key: string]: DataTableFilterMetaData }
+  interface DataTableBaseProps<TValue extends DataTableValueArray> extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
+    value?: TValue | undefined;
+    children?: ReactNode;
+    className?: string | undefined;
+    dataKey?: string | undefined | ((data: any) => string);
+    sortField?: string | undefined;
+    sortOrder?: 1 | 0 | -1 | null | undefined;
+    groupRowsBy?: string | undefined;
+    rowGroupMode?: string | undefined;
+    globalFilterFields?: string[] | undefined;
+    filters?: DataTableFilterMeta | undefined;
+    exportFilename?: string | undefined;
+    scrollable?: boolean | undefined;
+    tableStyle?: { minWidth?: string; width?: string } | undefined;
+    onRowClick?(event: { data: DataTableValue; index: number }): void;
+  }
+  export class DataTable<TValue extends DataTableValueArray> extends Component<DataTableBaseProps<TValue>, any> {}
+}
 // A chart whose data is typed any[], as recharts 2 types BarChart's (libraryAnyErrors.tsx).
 declare module 'any-chart' {
   export function BarChart(props: { data: any[]; dataKey: string; width?: number }): JSX.Element;
   export function track(event: unknown): void;
   export function store(key: string, value: object): void;
+  export function plot(rows: readonly unknown[]): void;
+  // Generic in what it is given: alone, as a test's `expect<T>(actual: T)`; beside a key that nothing ties to its fields.
+  export function check<T>(actual: T): { equals(expected: T): boolean };
+  export function sortRows<T>(rows: readonly T[], key: string): T[];
 }
 // A small grid library that calls its callbacks with the rows inside its own types (`info.row.original`, a row's
 // `parent`), the way table libraries do (libraryCallbackReach*.tsx).
@@ -285,4 +337,53 @@ declare module 'marker-grids' {
   export function SimplifyGrid<R>(props: { rows: readonly R[]; cell: (row: Simplify<R>) => unknown }): JSX.Element;
   export function PickGrid<R>(props: { rows: readonly R[]; cell: (row: Pick<R, Extract<'text', keyof R>>) => unknown }): JSX.Element;
   export function MaskGrid<R>(props: { rows: readonly R[]; cell: (row: R, shown: { [K in keyof R]?: boolean }) => unknown }): JSX.Element;
+}
+// A package's functions whose rows are typed by a type parameter with a constraint: what the constraint names is read.
+declare module 'constrained-package' {
+  export function doneOnly<T extends { done: boolean }>(rows: readonly T[]): T[];
+  export interface TreeNode { text: string; author?: { name: string; todos?: TreeNode[] } }
+  export function treeConcrete(rows: readonly TreeNode[]): number;
+  export function treeGeneric<T extends { text: string; author?: { name: string; todos?: T[] } }>(rows: readonly T[]): number;
+  export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
+  export function intersected<T extends { done: boolean } & { text: string }>(rows: readonly T[]): number;
+  export function eitherOf<T extends { done: boolean } | { text: string }>(rows: readonly T[]): number;
+  export function maybeDone<T extends { done: boolean } | undefined>(rows: readonly T[]): number;
+  export function textOrCall<T extends { text: string } | ((at: number) => number)>(rows: readonly T[]): number;
+}
+// A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
+// A package's search object made of rows, whose options name fields of them: keys tied to its type parameter by a union
+// member that mentions it (fuse.js 7's shape), and plain strings in options typed by it (minisearch 7's shape).
+declare module 'keyed-search' {
+  export type KeyObject<T> = { name: string | string[]; weight?: number; getFn?: (item: T) => string };
+  export interface KeyedOptions<T> { keys?: Array<KeyObject<T> | string | string[]>; threshold?: number }
+  export default class Keyed<T> {
+    constructor(docs: ReadonlyArray<T>, options?: KeyedOptions<T>);
+    search(pattern: string): { item: T; refIndex: number }[];
+    add(doc: T): void;
+    setCollection(docs: ReadonlyArray<T>): void;
+  }
+  export interface IndexOptions<T> { fields: string[]; storeFields?: string[]; extractField?: (document: T, fieldName: string) => unknown }
+  export class FieldIndex<T = any> {
+    constructor(options: IndexOptions<T>);
+    add(document: T): void;
+    addAll(documents: readonly T[]): void;
+    search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
+  }
+}
+declare module 'box-package' {
+  export interface Boxed<T> {
+    add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
+    // Ways in that are not a row or a list of them: a getter, a part that is filled itself.
+    from(source: () => readonly T[]): void; group(): Boxed<T>; each(visit: (item: T) => void): void;
+    // A list of its own, a callback given that list to change, a method it may not have.
+    items: T[]; update(edit: (items: T[]) => void): void; addLater?(item: T): void;
+  }
+  export function createBox<T>(items: readonly T[]): Boxed<T>;
+  export function openBox<T>(items: readonly T[]): Promise<Boxed<T>>;
+  export function keep<T>(value: T): T;
+  export function addAll<T>(box: Boxed<T>, items: readonly T[]): void;
+  export class Box<T> { constructor(items: readonly T[]); add(item: T): void; first(): T }
+  export class Indexed<T> { constructor(items: readonly T[]); addNamed<U extends T & { text: string }>(item: U): void; first(): T }
+  // As Fuse.js's: what a search finds, with the row it found.
+  export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
 }

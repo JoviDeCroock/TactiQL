@@ -952,8 +952,12 @@ updates them.
   objects such a key can tell apart (`ReactionGroup` by `content`: at most 8).
   Selections, `graphql.cache.ts`, optimistic values, printed fixtures and
   `startQuery(object)` all read it, so the cache's keys and the documents agree. In a project
-  with Graphcache, `tactiql check` notes once the types the operations select that have no key
-  and no entry in `keys`, until each has one.
+  with Graphcache, `tactiql check` notes once the types the queries select that have no key
+  and no entry in `keys` (a type only a mutation's result or a subscription's event selects,
+  such as an error result, is not read again by a key). Give a type its key where a field
+  tells its objects apart; where they are embedded on purpose, `embedKeyless: true` ends the
+  note for every such type without a field of type `ID`. A type with one, like a search result's
+  `productVariantId`, is still named: give it that key, or `null`.
 
 - **Results patch what is on screen.** A keyed object in a mutation's result or a
   subscription's event is applied at once to the same object in every mounted query and
