@@ -185,11 +185,11 @@ function message(key: string, origin: Origin, object?: object): string {
     'the compiler did not see this read, so the operation does not select it. ' +
     (inTestRun() ? `If this read is in a test: ${testReadAdvice(artifact.name)} ` : '') +
     'Reads the compiler cannot trace usually go through `any`, a cast, or code outside the TypeScript project. ' +
-    'Type the value with the generated types so the read is traced (`tactiql why <file>:<line>:<column>` shows where a read ends up). ' +
+    'Type the value with the generated types so the read is traced (`npx --no -- tactiql why <file>:<line>:<column>` shows where a read ends up). ' +
     `If "${key}" is local state rather than data from the server, keep it on a plain object: { ...data, ${key}: value }. ` +
     // The guard only exists in development builds, where a build or test cache can hold a module compiled before.
     'Or the running code was compiled before this read was written (a stale build or test cache): restart the dev ' +
-    'server, or clear the test cache (vitest --clearCache); `tactiql print` shows the document as the source is now.'
+    'server, or clear the test cache (vitest --clearCache); `npx --no -- tactiql print` shows the document as the source is now.'
   );
 }
 

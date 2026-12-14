@@ -98,7 +98,7 @@ function wrap(value: unknown, path: readonly string[], fields: readonly string[]
       const name = field === undefined ? `"${key}"` : `"${field}" (read with arguments, as ${key})`;
       throw new Error(
         `tactiql: the component reads ${name}${where}, but the fixture passed to mock() has no "${field ?? key}". ` +
-          'Add it to the fixture: `tactiql print --fixture <Component>` prints every field the component reads.',
+          'Add it to the fixture: `npx --no -- tactiql print --fixture <Component>` prints every field the component reads.',
       );
     },
   });

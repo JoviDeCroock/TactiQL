@@ -18,7 +18,9 @@ type Query {
   node(id: ID!): Node
   product(id: ID!): Product
   products(first: Int!, after: String): ProductConnection!
+  shop: Shop
 }
+type Shop { name: String! }
 type Product implements Node { id: ID! title: String! price: String! reviews(first: Int!, offset: Int): [Review!]! }
 type Review { id: ID! body: String! }
 type ProductConnection { edges: [ProductEdge!]! pageInfo: PageInfo! }
@@ -176,6 +178,7 @@ export function server(options: { failReviews?: (request: number) => boolean; ho
     const rootValue = {
       node: ({ id }: { id: string }) => product(id),
       product: ({ id }: { id: string }) => product(id),
+      shop: () => ({ name: `Shop ${country ?? 'default'}` }),
       products: ({ first, after }: { first: number; after?: string | null }) => {
         const start = after ? ids.indexOf(after) + 1 : 0;
         const slice = ids.slice(start, start + first);

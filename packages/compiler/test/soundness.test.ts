@@ -2407,6 +2407,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     expect(rootFields(all.libraryConstrained_DoneOnlyQuery!, 'todos')).toEqual(['done']);
     expect(rootFields(all.libraryConstrained_NamedAndIndexedQuery!, 'todos')).toEqual(['done']);
+    // (Named in an intersection or a union: was nothing, without a word.)
+    expect(rootFields(all.libraryConstrained_IntersectedQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.libraryConstrained_EitherOfQuery!, 'todos')).toEqual(['done', 'text']);
+    // (Beside a member no row can be, `{ done: boolean } | undefined`, a function: was nothing, without a word.)
+    expect(rootFields(all.libraryConstrained_MaybeDoneQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(all.libraryConstrained_TextOrCallQuery!, 'todos')).toEqual(['text']);
     expect(all.libraryConstrained_TreeGenericQuery!.replaceAll('TreeGeneric', 'TreeConcrete')).toEqual(all.libraryConstrained_TreeConcreteQuery);
   });
 
@@ -2415,7 +2421,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // so did rows put in through a getter, a group of it, the list it gives back, or a package's function (68 to 83).
     const result = compile('libraryFills.ts');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
-      ['36 TACTIQL1001', '68 TACTIQL1001', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
+      ['35 TACTIQL1007', '36 TACTIQL1001', '68 TACTIQL1001', '72 TACTIQL1007', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
     const message = (line: number) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(36)).toContain('"box" is returned at line 30');
     expect([message(68), message(73), message(79), message(83)]).toEqual([
@@ -2428,6 +2434,48 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const name of ['AddedInLoopQuery', 'AddedInLoopQuery2', 'VisitedQuery', 'VisitedQuery2']) {
       expect(rootFields(all[`libraryFills_${name}`]!, 'todos'), name).toEqual(['text']);
     }
+    // (Put in at the method's own type parameter, `addNamed<U extends T & { text: string }>(item: U)`: was text alone, without a word.)
+    expect(rootFields(all.libraryFills_AddedAsNamedQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(all.libraryFills_AddedAsNamedQuery2!, 'todos')).toEqual(['done', 'text']);
+  });
+
+  it("selects on rows put into a package's object it follows the keys the call that made it names", () => {
+    // Was: `index.add(todo)` after `new Keyed(rows, { keys: ['text'] })` selected on the row what is read off the results
+    // alone, not `text`, which the package reads of every row it holds; so did `setCollection(todos)`.
+    // One made of no rows beside options (`new Keyed<Todo>([], { keys })`) was not followed: TACTIQL1001 at its reads.
+    const result = compile('libraryFillKeys.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['29 TACTIQL1007']);
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.libraryFillKeys_AddedQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.libraryFillKeys_AddedQuery2!, 'todos')).toEqual(['done', 'text']);
+    for (const name of ['ReplacedQuery', 'ReplacedQuery2', 'MadeEmptyQuery', 'AliasedQuery', 'AliasedQuery2']) {
+      expect(rootFields(all[`libraryFillKeys_${name}`]!, 'todos'), name).toEqual(['text']);
+    }
+    for (const name of ['FieldsOfFilledQuery', 'FieldsOfFilledQuery2']) expect(rootFields(all[`libraryFillKeys_${name}`]!, 'todos'), name).toEqual(['done', 'text']);
+  });
+
+  it("selects the fields a list of strings names in options typed by the rows' type parameter, and says one it cannot read", () => {
+    // Was: `new ListIndex(rows, { fields: ['text'] })` (minisearch's `fields: string[]` of `Options<T>`) selected nothing
+    // and said nothing, where `{ field: 'text' }` at a member typed `string` selects text.
+    const result = compile('libraryKeyLists.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual(
+      ['23:84', '27:84', '31:67', '36:76', '40:75', '45:65'].map((at) => `${at} TACTIQL1352 plain-rows-that-name-the-fields`).sort());
+    expect(failures(result.diagnostics)[0]!.message).toContain('by the names in "fields", typed string[], which nothing ties to Todo');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const read of [/author \{[^}]*\bname\b/, /\bdone\b/, /\btext\b/]) expect(all.libraryKeyLists_ListedQuery!).toMatch(read);
+    expect(rootFields(all.libraryKeyLists_OptionsAsConstQuery!, 'todos')).toEqual(['done', 'text']);
+    expect(rootFields(all.libraryKeyLists_NotKeysQuery!, 'todos')).toEqual(['text']);
+  });
+
+  it("says options a call hands a package that the compiler cannot see, where a member typed plain string names the field it reads, and selects one typed as field names", () => {
+    // Was: a parameter, a prop or another module's value at `options: PickOptions<T>` selected nothing and said nothing,
+    // where `{ field: 'text' }` written in the call selects text; `{ field: 'text' | 'done' }` selected nothing either.
+    const result = compile('libraryKeysUnseen.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual(
+      ['8:51', '11:51', '14:51', '22:52'].map((at) => `${at} TACTIQL1352 plain-rows-that-name-the-fields`).sort());
+    expect(failures(result.diagnostics)[0]!.message).toContain('by the name in "field", typed string, which nothing ties to Todo, and "options" is not known until the program runs');
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    expect(rootFields(all.libraryKeysUnseen_NarrowedQuery!, 'todos')).toEqual(['done', 'text']);
   });
 
   it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
@@ -2440,6 +2488,27 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       expect(rootFields(all[`libraryConstructed_${name}`]!, 'todos'), name).toEqual(['text']);
     }
     expect(rootFields(all.libraryConstructed_RenamedQuery!, 'todos')).toEqual(['done']);
+  });
+
+  it("says a read off a package's object reached another way than a method called on what holds it, and follows one in a let, made with await or Reflect.construct, filled by an optional method or through another made of the same list", () => {
+    // Was: each said here selected on the rows the object was made of alone, and nothing on the row put in, without a
+    // word; so did the five followed now (Reassignable to Reflected), which select on both.
+    const result = compile('libraryFillsEscapes.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
+      [...['14', '19', '25', '30', '36', '40', '42', '47', '53', '59'].map((line) => `${line} TACTIQL1001`), '46 TACTIQL1007', '52 TACTIQL1007'].sort());
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    for (const name of ['Reassignable', 'Awaited', 'Optional', 'SharedList', 'Reflected']) {
+      for (const query of ['Query', 'Query2']) expect(rootFields(all[`libraryFillsEscapes_${name}${query}`]!, 'todos'), name + query).toEqual(['done']);
+    }
+  });
+
+  it("says rows put into a package's object the compiler does not follow to where it is read where they are put in, as a property set is", () => {
+    // Was: the row put in selected nothing and said nothing, where the object was a parameter, a property, what a function
+    // of the project returns, or one of two picked by a condition.
+    const result = compile('libraryFillsUnfollowed.ts');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
+      ['8:11', '15:17', '23:11', '28:11'].map((at) => `${at} TACTIQL1007 keep-the-id`));
+    expect(failures(result.diagnostics)[1]!.message).toContain('Cannot see what reads the Todo data put into "props.box" here');
   });
 
   it('says where a generic helper spreads the list it is given into a list declared outside it, and follows one it makes and returns', () => {

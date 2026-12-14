@@ -51,6 +51,11 @@ export interface Diagnostic {
    * the place that reports a code with several causes names the one that fixes it.
    */
   recipe?: string | undefined;
+  /**
+   * The recipe's before and after written for this site (and a line after them): the help shows
+   * them in place of the registry's, and `--json` gives them as the recipe's, so both show one example.
+   */
+  example?: { before: string; after: string; note?: string | undefined } | undefined;
   related?: RelatedLocation[] | undefined;
   /** Only where the fix is unambiguous. */
   fix?: Fix | undefined;
@@ -4055,6 +4060,16 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'plain-rows-that-name-the-fields',
+        when: "A package reads the rows by field names in a list of strings in its options (minisearch's `fields: string[]`), and a name there is not known until the program runs or names no field",
+        title: 'Hand it plain rows that name the fields',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <p>{new Index(todos, { fields: names }).search('a').length}</p>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <p>{new Index(todos.map((todo) => ({ id: todo.id, text: todo.text })), { fields: names }).search('a').length}</p>;",
+        setup: 'declare class Index<T> { constructor(documents: readonly T[], options: { fields: string[]; extractField?: (document: T, field: string) => unknown }); search(query: string): { id: unknown }[] }\n' +
+          'export function Page({ names }: { names: string[] }) {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'functions-in-sight',
         when: "A value the compiler cannot open (a call's result, a prop) may hold functions a library calls with the data (antd's column `render`)",
         title: 'Write the functions where the compiler can follow them',
@@ -4446,7 +4461,7 @@ export type Extra<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related'
   (C extends Code ? (Single<C> extends true ? { recipe?: RecipeId<C> } : { recipe: RecipeId<C> }) : { recipe?: undefined });
 
 /** `[extra?]` for a code with one recipe (or none, for a position), `[extra]` for one with several. */
-export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related' | 'help'>> = C extends Code
+export type ExtraArgs<C extends Code | '', Base = Pick<Diagnostic, 'fix' | 'related' | 'help' | 'example'>> = C extends Code
   ? Single<C> extends true ? [extra?: Extra<C, Base>] : [extra: Extra<C, Base>]
   : [extra?: Extra<C, Base>];
 
@@ -4496,7 +4511,9 @@ export function enrich(diagnostic: Diagnostic): Diagnostic {
   const recipe = recipeOf(diagnostic);
   if (diagnostic.recipe !== undefined && !recipe) throw new Error(`tactiql: ${diagnostic.code} has no recipe "${diagnostic.recipe}"`);
   if (recipe) diagnostic.recipe = recipe.id;
-  diagnostic.help ??= recipe ? formatRecipe(recipe) : formatRecipes(info);
+  const example = recipe && diagnostic.example;
+  diagnostic.help ??= example ? `${formatRecipe({ ...recipe, before: example.before, after: example.after })}${example.note ? `\n${example.note}` : ''}`
+    : recipe ? formatRecipe(recipe) : formatRecipes(info);
   return diagnostic;
 }
 

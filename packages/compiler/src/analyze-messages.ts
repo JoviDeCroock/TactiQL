@@ -2,6 +2,7 @@
  * What the analysis says in its diagnostics: TACTIQL1001's causes, help and recipes, the codes a
  * kept value's reads are reported with, and TACTIQL1346's text.
  */
+import { dirname, relative, sep } from 'node:path';
 import type { Lost } from './analysis-results.ts';
 import { LATER } from './codegen.ts';
 import { codes, type RecipeId } from './diagnostics.ts';
@@ -68,3 +69,14 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
 
 export const whyRecipe = (why: string | undefined): RecipeId<'TACTIQL1001'> =>
   WHY_RECIPE.find(([pattern]) => why !== undefined && pattern.test(why))?.[1] ?? 'pass-as-parameter';
+
+/**
+ * The import a module needs to name the generated types a type's text names, from where `file` is:
+ * `import type { Issue } from '../graphql'`; undefined when it names none.
+ */
+export function typeImport(typeText: string, file: string, generated: string, isSchemaType: (name: string) => boolean): string | undefined {
+  const names = [...new Set(typeText.match(/\b[A-Za-z_]\w*\b/g) ?? [])].filter(isSchemaType);
+  if (!names.length) return undefined;
+  const path = relative(dirname(file), generated).split(sep).join('/').replace(/(\.d)?\.[mc]?tsx?$/, '');
+  return `import type { ${names.join(', ')} } from '${path.startsWith('.') ? path : `./${path}`}'`;
+}

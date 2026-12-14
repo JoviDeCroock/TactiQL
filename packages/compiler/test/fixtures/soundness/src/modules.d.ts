@@ -356,17 +356,53 @@ declare module 'constrained-package' {
   export function treeConcrete(rows: readonly TreeNode[]): number;
   export function treeGeneric<T extends { text: string; author?: { name: string; todos?: T[] } }>(rows: readonly T[]): number;
   export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
+  export function intersected<T extends { done: boolean } & { text: string }>(rows: readonly T[]): number;
+  export function eitherOf<T extends { done: boolean } | { text: string }>(rows: readonly T[]): number;
+  export function maybeDone<T extends { done: boolean } | undefined>(rows: readonly T[]): number;
+  export function textOrCall<T extends { text: string } | ((at: number) => number)>(rows: readonly T[]): number;
 }
 // A package's objects made of the rows they are given, with methods that put more in (`add`, `reset`).
+// A package's search object made of rows, whose options name fields of them: keys tied to its type parameter by a union
+// member that mentions it (fuse.js 7's shape), and plain strings in options typed by it (minisearch 7's shape).
+declare module 'keyed-search' {
+  export type KeyObject<T> = { name: string | string[]; weight?: number; getFn?: (item: T) => string };
+  export interface KeyedOptions<T> { keys?: Array<KeyObject<T> | string | string[]>; threshold?: number }
+  export default class Keyed<T> {
+    constructor(docs: ReadonlyArray<T>, options?: KeyedOptions<T>);
+    search(pattern: string): { item: T; refIndex: number }[];
+    add(doc: T): void;
+    setCollection(docs: ReadonlyArray<T>): void;
+  }
+  export interface IndexOptions<T> { fields: string[]; storeFields?: readonly string[]; stopWords?: string[]; extractField?: (document: T, fieldName: string) => unknown }
+  export class FieldIndex<T = any> {
+    constructor(options: IndexOptions<T>);
+    add(document: T): void;
+    addAll(documents: readonly T[]): void;
+    search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
+  }
+  export class ListIndex<T> {
+    constructor(documents: readonly T[], options: IndexOptions<T>);
+    search(query: string): { id: unknown; score: number; [key: string]: unknown }[];
+  }
+  // A field named by a plain string in options typed by the rows' type parameter (MUI's `field: string`), in a call.
+  export interface PickOptions<T> { field: string; descending?: boolean }
+  export function pickBy<T>(rows: readonly T[], options: PickOptions<T>): T[];
+  export function pickAll<T>(rows: readonly T[], options: { fields: string[] }): T[];
+}
 declare module 'box-package' {
   export interface Boxed<T> {
     add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;
     // Ways in that are not a row or a list of them: a getter, a part that is filled itself.
     from(source: () => readonly T[]): void; group(): Boxed<T>; each(visit: (item: T) => void): void;
+    // A list of its own, a callback given that list to change, a method it may not have.
+    items: T[]; update(edit: (items: T[]) => void): void; addLater?(item: T): void;
   }
   export function createBox<T>(items: readonly T[]): Boxed<T>;
+  export function openBox<T>(items: readonly T[]): Promise<Boxed<T>>;
+  export function keep<T>(value: T): T;
   export function addAll<T>(box: Boxed<T>, items: readonly T[]): void;
   export class Box<T> { constructor(items: readonly T[]); add(item: T): void; first(): T }
+  export class Indexed<T> { constructor(items: readonly T[]); addNamed<U extends T & { text: string }>(item: U): void; first(): T }
   // As Fuse.js's: what a search finds, with the row it found.
   export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
 }

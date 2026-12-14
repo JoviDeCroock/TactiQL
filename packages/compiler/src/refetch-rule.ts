@@ -929,6 +929,39 @@ const isScalarLike = (schema: SchemaModel, name: string): boolean => {
   return !!type && !isObjectType(type) && !isAbstractType(type);
 };
 
+/** `a Bot`, `an EnterpriseUserAccount`. */
+const named = (type: string) => `${/^[AEIO]/.test(type) ? 'an' : 'a'} ${type}`;
+
+/**
+ * The clauses on each member of an interface or union the result may name, with the same rule
+ * but for the member (`when the result names a Bot: link to Bot from Issue`, the same for a User):
+ * one clause, `when the result names a Bot or a User: link to it from Issue`.
+ */
+function mergeNamed<R extends { readonly rule: string; readonly when?: string | undefined; readonly type: string }>(why: readonly R[]): R[] {
+  const out: R[] = [];
+  const groups = new Map<string, { types: string[]; index: number }>();
+  for (const reason of why) {
+    const at = new RegExp(`\\b${reason.type}\\b`);
+    if (reason.when !== resultNames(reason.type) || !at.test(reason.rule)) {
+      out.push(reason);
+      continue;
+    }
+    const template = reason.rule.replace(at, '\u0000');
+    const group = groups.get(template);
+    if (group) group.types.push(reason.type);
+    else {
+      groups.set(template, { types: [reason.type], index: out.length });
+      out.push(reason);
+    }
+  }
+  for (const [template, { types, index }] of groups) {
+    if (types.length < 2) continue;
+    const listed = `${types.slice(0, -1).map(named).join(', ')} or ${named(types.at(-1)!)}`;
+    out[index] = { ...out[index]!, when: `when the result names ${listed}`, rule: template.replace('\u0000', 'it') };
+  }
+  return out;
+}
+
 /** The lines `tactiql print <mutation>` prints after the document. */
 export function afterMutationLines(field: string, rows: readonly AfterMutation[], others: number, cache: MutationCache = 'document'): string[] {
   if (!rows.length) return [];
@@ -941,7 +974,7 @@ export function afterMutationLines(field: string, rows: readonly AfterMutation[]
     }
     // One line per query: the reasons that always hold first, then each condition with its reasons.
     const groups = new Map<string, string[]>();
-    for (const reason of row.why) {
+    for (const reason of mergeNamed(row.why)) {
       const rules = groups.get(reason.when ?? '') ?? [];
       if (!rules.includes(reason.rule)) rules.push(reason.rule);
       groups.set(reason.when ?? '', rules);

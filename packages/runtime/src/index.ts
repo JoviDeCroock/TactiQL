@@ -499,7 +499,7 @@ export function noClient(entry: string, framework: 'react' | 'preact'): Error {
     `tactiql: ${entry}() needs a urql client, and no Provider above this component gives one. ` +
       `Render it inside <Provider value={client}> (Provider from @tactiql/runtime/${framework}). ` +
       'In a test: <Provider value={mockClient({ query: { ... } })}>, mockClient from the generated graphql.testing.ts; ' +
-      '"tactiql print --fixture <Component>" prints the fixture for a component and everything it renders.',
+      '"npx --no -- tactiql print --fixture <Component>" prints the fixture for a component and everything it renders.',
   );
 }
 

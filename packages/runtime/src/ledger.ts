@@ -16,7 +16,9 @@
  *    of the key sent before this client's last write is on its way (`fromBefore`), a
  *    `network-only` ask it forwarded nothing for is forwarded all the same (`ensure`, `force`),
  *    and a cache that reads the query again from its own data (Graphcache after the mutation)
- *    has the network asked beside it (`reread`). The earlier answer falls under 1.
+ *    has the network asked beside it (`reread`), once the mutations whose optimistic values the
+ *    cache shows settled. The earlier answer falls under 1, and is dropped already while that
+ *    ask is on its way.
  * 3. `refetch()` shares only what is as new as this client's last write: a request on its
  *    way is shared when it was sent after the latest mutation event known at the call
  *    (`answerSince`), and what a refetch resolves with is an answer to such a request
@@ -59,6 +61,13 @@ interface Ledger {
   readonly streaming: Map<number, number>;
   /** Per key, the write (`wrote`) a cache's own re-read of it was asked of the network after, once (see `reread`). */
   readonly reread: Map<number, number>;
+  /**
+   * The mutations on their way whose optimistic values the cache wrote (Graphcache forwards them
+   * marked `optimistic`), by key: how many of each. While one is, `reread` waits.
+   */
+  readonly layered: Map<number, number>;
+  /** Per key, the cache's re-read `reread` waits to ask of the network until no mutation is `layered`. */
+  readonly deferred: Map<number, Operation>;
   /** Per key, the latest `network-only` ask of it: urql's queue keeps only the latest of a key, and so does `ensure`. */
   readonly asked: Map<number, Operation>;
   /** How many times each operation (by tag) was forwarded, and how many network answers came out with it (see `arrived`). */
@@ -157,7 +166,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
   const execute = client.executeRequestOperation;
   const reexecute = client.reexecuteOperation;
   const ledger: Ledger = {
-    tick: 0, sent: new WeakMap(), wrote: 0, latest: new Map(), onItsWay: new Map(), streaming: new Map(), reread: new Map(), asked: new Map(), waiting: new Map(), passed: new Map(),
+    tick: 0, sent: new WeakMap(), wrote: 0, latest: new Map(), onItsWay: new Map(), streaming: new Map(), reread: new Map(), layered: new Map(), deferred: new Map(), asked: new Map(), waiting: new Map(), passed: new Map(),
     reexecute: (operation) => reexecute.call(client, operation), superseded: new Set(), partsEnded, restComing, holds: (operation) => held(client, operation.key) && refetches(operation),
     forwards: new WeakMap(), answered: new WeakMap(), counted: new WeakSet(), observes, told: false,
   };
@@ -188,6 +197,7 @@ export function keepLedger(client: Client, { observes = () => false, partsEnded 
         if (settled) return;
         settled = true;
         ledger.wrote = ++ledger.tick;
+        unlayer(client, ledger, operation.key);
       };
       // Let go of before its result (its caller left): it may have run on the server all the same.
       return withPromise(pipe(source, onPush((result) => !result.hasNext && settles()), onEnd(settles)));
@@ -294,10 +304,45 @@ function ensure(ledger: Ledger, operation: Operation): void {
 function reread(client: Client, ledger: Ledger, operation: Operation): void {
   // Once per write: what this ask brings is from after it, and the cache reads again as it comes.
   if (ledger.reread.get(operation.key) === ledger.wrote || !fromBefore(ledger, operation.key)) return;
+  // A mutation's optimistic values are in the cache (Graphcache's optimistic config). Graphcache
+  // layers the results of queries by when they were sent, and a query sent now lies above those
+  // values: its answer, read by the server before the mutation, would cover them until the
+  // mutation answers. Asked once no such mutation is on its way (see `unlayer`); the answer from
+  // before is dropped already when this ask is on its way (`superseded`).
+  if (ledger.layered.size) {
+    ledger.deferred.set(operation.key, operation);
+    return;
+  }
   ledger.reread.set(operation.key, ledger.wrote);
   const { tactiql: _tag, tactiqlStamp: _stamp, tactiqlSent: _sent, meta: _meta, ...context } = operation.context as Operation['context'] & Record<string, unknown>;
   // Through the client's own method: tagged as a request of its own (its line in the log).
   client.reexecuteOperation(makeOperation('query', operation, { ...context, requestPolicy: 'network-only' }));
+}
+
+/**
+ * `afterCacheExchange()` saw the cache forward a mutation marked `optimistic`: it wrote the
+ * mutation's optimistic values (Graphcache's optimistic config), which lie under every query sent
+ * from now until the mutation settles.
+ */
+export function optimisticForwarded(client: Client, operation: Operation): void {
+  const ledger = ledgers.get(client);
+  if (!ledger || operation.kind !== 'mutation') return;
+  ledger.layered.set(operation.key, (ledger.layered.get(operation.key) ?? 0) + 1);
+}
+
+/** A mutation settled: once none whose optimistic values the cache shows is on its way, the re-reads that waited are asked. */
+function unlayer(client: Client, ledger: Ledger, key: number): void {
+  const count = ledger.layered.get(key);
+  if (count === undefined) return;
+  if (count > 1) ledger.layered.set(key, count - 1);
+  else ledger.layered.delete(key);
+  if (ledger.layered.size || !ledger.deferred.size) return;
+  const waited = [...ledger.deferred.values()];
+  ledger.deferred.clear();
+  // After the cache's own reads of the mutation's result, as `reread` runs (once per write either way).
+  queueMicrotask(() => {
+    for (const operation of waited) reread(client, ledger, operation);
+  });
 }
 
 /**
@@ -520,7 +565,11 @@ export function superseded(client: Client, result: OperationResult): boolean {
   const { key } = result.operation;
   const tick = ledger.sent.get(idOf(result.operation));
   if (tick === undefined) return false;
-  const newest = ledger.passed.get(key);
+  // From before the client's last write, while an ask of the key sent after the write is on its
+  // way (`reread`, `ensure`, a refetch): that one answers with the write, and this one, passed,
+  // would show the data from before it until then.
+  const coming = newestOnItsWay(ledger, key);
+  const newest = tick < ledger.wrote && coming !== undefined && coming > ledger.wrote ? coming : ledger.passed.get(key);
   if (newest !== undefined && tick < newest) {
     // A response in parts: every payload of it is dropped, its first one too (a cache would store
     // it over the newer answer); the log hears of it once, and it is answered with its last one.
