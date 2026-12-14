@@ -17,6 +17,7 @@ import {
 } from 'graphql';
 import { identityFields } from './optimistic.ts';
 import { operationDirectivesOf } from './directives.ts';
+import { isRequiredInput } from './schema-defaults.ts';
 import type { SchemaModel } from './schema.ts';
 
 export interface CodegenOptions {
@@ -97,11 +98,12 @@ function doc(description: string | null | undefined, deprecation: string | null 
 
 /**
  * The custom scalars of a schema that `scalars` gives no TypeScript type: the generated
- * module types them `unknown` until it does.
+ * module types them `unknown` until it does. One whose name starts with `_` is the server's own
+ * (federation's `_Any`, `_FieldSet`), which an app does not read or send.
  */
 export function unconfiguredScalars(model: SchemaModel, scalars: Readonly<Record<string, string>> | undefined): string[] {
   return Object.values(model.schema.getTypeMap())
-    .filter((type) => isScalarType(type) && !type.name.startsWith('__') && !(type.name in BUILTIN_SCALARS) && !(scalars && Object.hasOwn(scalars, type.name)))
+    .filter((type) => isScalarType(type) && !type.name.startsWith('_') && !(type.name in BUILTIN_SCALARS) && !(scalars && Object.hasOwn(scalars, type.name)))
     .map((type) => type.name)
     .sort();
 }
@@ -167,8 +169,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     return nullable ? `${text} | null` : text;
   };
 
-  const isOptionalInput = (arg: { type: GraphQLInputType; defaultValue?: unknown; default?: unknown }) =>
-    !isNonNullType(arg.type) || arg.defaultValue !== undefined || arg.default !== undefined;
+  const isOptionalInput = (arg: Parameters<typeof isRequiredInput>[0]) => !isRequiredInput(arg);
 
   const args = (list: readonly GraphQLArgument[]): string => {
     const members = list.map((arg) => `${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${input(arg.type)}`);

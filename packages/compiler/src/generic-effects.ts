@@ -15,6 +15,11 @@ import type { Ast } from './backend.ts';
 export interface Flow {
   readonly index: number;
   readonly items: boolean;
+  /**
+   * The uses the walk starts from, in place of the parameter's own: where a parameter holds the data below a member
+   * (`props.data` of `props: { data: readonly unknown[] }`), found by `holderStarts` (loose-flows.ts).
+   */
+  readonly starts?: readonly { readonly node: Ast.Node; readonly role: 'item' | 'list' | 'box' }[];
 }
 
 /**
@@ -36,9 +41,11 @@ export interface EffectRead {
  * value the function puts beside the data that nothing follows (`beside`), the data handed whole to code that reads or
  * lists every field it has (`whole`: `JSON.stringify`, `Object.keys`, `for...in`), a use the walk knows it cannot follow
  * and the rest of the analysis does not see either (`unfollowed`: a function that calls this one back), or a use the
- * walk does not know (`shape`), which leaves the call to the rest of the analysis.
+ * walk does not know (`shape`), which leaves the call to the rest of the analysis; handed to a place typed to take any
+ * value (`loose`, see `Relations.looseAt`). With `Relations.loose`, the data handed
+ * to code out of sight that may read any field of it (`outside`: a package's function or element, `reader` naming it).
  */
-export type UnresolvedKind = 'escape' | 'key' | 'beside' | 'whole' | 'loose' | 'unfollowed' | 'shape';
+export type UnresolvedKind = 'escape' | 'key' | 'beside' | 'whole' | 'loose' | 'unfollowed' | 'shape' | 'outside';
 
 export interface Unresolved {
   readonly at: Ast.Node;
@@ -126,6 +133,27 @@ export interface Relations {
   isItem(node: Ast.Node): boolean;
   /** What a project function the body calls does with its argument at `index` (undefined: not followed). */
   callee(call: Ast.CallExpression, index: number, items: boolean): Effects | undefined;
+  /**
+   * Set where the data is typed loosely where the function takes it (`unknown`, `object`, `{}`): its type says nothing,
+   * so where it goes decides (see loose-flows.ts). Absent for data typed by a type parameter, whose walk is unchanged.
+   */
+  readonly loose?: LooseRelations;
+}
+
+/** What a walk of data typed loosely asks of the analyzer about the code the data is handed to. */
+export interface LooseRelations {
+  /**
+   * A call the data is handed to, other than a project function followed by `callee`: `quiet` where it only compares,
+   * keeps or prints it (`String`, `console.log`, `Array.isArray`), else how to name code out of sight that may read any
+   * field of it (`"track"`); undefined for a function of the project the walk does not follow.
+   */
+  handed(call: Ast.CallExpression | Ast.NewExpression): string | undefined;
+  /**
+   * The element the data is handed to as an attribute (`name`) or in a spread (`name` undefined): `{ outside }` naming a
+   * package's element, `{ effects }` of a component of the project whose prop there is typed loosely, `quiet` where the
+   * prop is typed so that it reads nothing of it; undefined where the walk does not follow it.
+   */
+  element(opening: Ast.JsxOpeningLikeElement, name: string | undefined, role: 'item' | 'list' | 'box'): { outside: string } | { effects: Effects } | 'quiet' | undefined;
 }
 
 export type GenericFn = Ast.FunctionDeclaration | Ast.FunctionExpression | Ast.ArrowFunction | Ast.MethodDeclaration;
@@ -177,7 +205,7 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
   const unresolved: Unresolved[] = [];
   const parameter = fn.parameters[flow.index];
   // (A rest parameter is the list of the arguments from there on, `...items: T[]`: followed as a list.)
-  if (!fn.body || !parameter || parameter.name.kind !== k.Identifier || (parameter.dotDotDotToken && !flow.items)) {
+  if (!fn.body || !parameter || (!flow.starts && parameter.name.kind !== k.Identifier) || (parameter.dotDotDotToken && !flow.items)) {
     return { reads, transfers, sources: [], unresolved: [{ at: parameter ?? fn, why: 'the parameter is not one name', kind: 'shape' }] };
   }
   const seen = new Set<string>();
@@ -796,6 +824,10 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
       case k.CallExpression:
       case k.NewExpression:
         return argument(parent as Ast.CallExpression | Ast.NewExpression, use, role);
+      case k.JsxExpression:
+      case k.JsxSpreadAttribute:
+        if (relations.loose && role !== 'pairs' && role !== 'pair') return jsx(parent, use, role);
+        break;
     }
     fail(use, 'it is used in a way the compiler does not follow');
   };
@@ -902,7 +934,19 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
         if (builtin.name === 'Array.from' && mapper) return fail(call, '"Array.from" maps the items');
         return push(call, builtin.name === 'Array.from' && role === 'list' ? 'list' : 'box');
       }
+      if (relations.loose && role !== 'pairs' && role !== 'pair') {
+        // (A copy of what it is given, followed as the data itself.)
+        if (builtin.name === 'structuredClone' && index === 0) return push(call, role);
+        const handed = relations.loose.handed(call);
+        if (handed === 'quiet') return;
+        if (handed) return fail(use, `it hands it to ${handed}`, 'outside', { reader: handed });
+      }
       return fail(use, `it is handed to "${builtin.name}"`);
+    }
+    if (relations.loose && role !== 'pairs' && role !== 'pair') {
+      const handed = relations.loose.handed(call);
+      if (handed === 'quiet') return;
+      if (handed) return fail(use, `it hands it to ${handed}`, 'outside', { reader: handed });
     }
     if (call.kind !== k.CallExpression || role === 'pairs' || role === 'pair') return fail(use, 'it is handed to a function the compiler does not follow');
     // `key(item)` with `key: (item: T) => string` a parameter: the caller's function, followed there with the data.
@@ -944,6 +988,36 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     // (What it returns: the item handed, the list, or a container of them, `pass(item)[key]` reading the item.)
     if (effects.transfers.length) push(call, effects.returns === 'item' || effects.returns === 'list' ? effects.returns : 'box');
   };
+  /**
+   * Data typed loosely in JSX: rendered as a child (which reads no field: an object there throws), or handed to an element
+   * as an attribute or in a spread, where `LooseRelations.element` says what the element does with it.
+   */
+  const jsx = (parent: Ast.Node, use: Ast.Node, role: 'item' | 'list' | 'box'): void => {
+    let opening: Ast.Node | undefined;
+    let name: string | undefined;
+    if (parent.kind === k.JsxSpreadAttribute) opening = parent.parent?.parent;
+    else {
+      const attribute = parent.parent;
+      if (attribute?.kind !== k.JsxAttribute) return;
+      const written = (attribute as Ast.JsxAttribute).name;
+      name = written.kind === k.Identifier ? (written as Ast.Identifier).text : undefined;
+      if (name === undefined) return fail(use, 'it is handed to an attribute the compiler does not follow');
+      opening = attribute.parent?.parent;
+    }
+    if (!opening || (opening.kind !== k.JsxOpeningElement && opening.kind !== k.JsxSelfClosingElement)) return fail(use, 'it is used in a way the compiler does not follow');
+    const found = relations.loose!.element(opening as Ast.JsxOpeningLikeElement, name, role);
+    if (found === 'quiet') return;
+    if (!found) return fail(use, 'it is handed to an element the compiler does not follow');
+    if ('outside' in found) return fail(use, `it hands it to ${found.outside}`, 'outside', { reader: found.outside });
+    for (const each of found.effects.reads) {
+      if (each.path.some((step) => !('names' in step))) return fail(use, 'it hands it on to a component that reads it by a key it is given', 'key');
+      reads.push({ path: each.path, at: use });
+    }
+    for (const each of found.effects.unresolved) {
+      if (each.parameter === undefined) unresolved.push(each);
+      else fail(use, 'it hands it on to a component that puts it where its props are given', 'unfollowed');
+    }
+  };
   /** Data handed to a call the walk does not follow: a function the caller passes is an escape, any other call is left to the analysis. */
   const handedOff = (call: Ast.CallExpression, use: Ast.Node): void => {
     // (Handed to a place typed to take anything, `opaque(value: unknown)`: what it reads is out of sight, as in plain code.)
@@ -964,8 +1038,11 @@ export function checkBody(fn: GenericFn, relations: Relations, flow: Flow): Effe
     fail(use, why, kind);
   };
 
-  push(parameter.name, flow.items ? 'list' : 'item');
-  bind(parameter.name, flow.items ? 'list' : 'item', parameter);
+  if (flow.starts) for (const start of flow.starts) push(start.node, start.role);
+  else {
+    push(parameter.name, flow.items ? 'list' : 'item');
+    bind(parameter.name, flow.items ? 'list' : 'item', parameter);
+  }
   let visits = 0;
   for (let next = work.pop(); next; next = work.pop()) {
     // (The declared names themselves are bound above; their uses are visited.)

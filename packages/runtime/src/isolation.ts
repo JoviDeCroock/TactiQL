@@ -10,6 +10,15 @@
  * operation after `api.setDirectives()`) goes past it, through a document cache of its own
  * for the client, to what comes after the normalized cache (the network): it never reads from
  * the normalized cache nor writes into it.
+ *
+ * Each side hears of the other's writes as urql's document cache hears of them all: a mutation's
+ * answer (not its optimistic value, not an error) asks again the mounted readers of the other
+ * side whose last result holds one of its types, once each, as the document cache would. A
+ * mutation in the home values is handed to the document cache of the other values (which asks its
+ * readers again); one in other values asks again the home readers the normalized cache answers.
+ * A side's own readers are left to its own cache: the normalized cache updates the home ones from
+ * the result, the document cache asks its own again. A subscription's event asks nothing again on
+ * either side, as in urql's document cache.
  */
 import { cacheExchange, createRequest, fetchExchange, makeOperation, type Client, type GraphQLRequest, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
 import { filter, makeSubject, merge, onPush, pipe, share, subscribe, type Source } from 'wonka';
@@ -20,17 +29,36 @@ import { isAfterCache } from './reasons.ts';
 const caches = new WeakMap<Client, { index: number }>();
 
 /** The operation's values of the config's directives (see `contextOf`); undefined for one without such a directive. */
-function directedIn(operation: Operation): string | undefined {
+function directedIn(operation: Pick<Operation, 'query' | 'variables'>): string | undefined {
   const definition = operation.query.definitions.find((each) => each.kind === 'OperationDefinition');
   const directed = definition?.kind === 'OperationDefinition' && definition.directives?.some((directive) => directive.arguments?.some((argument) => argument.value.kind === 'Variable'));
   return directed ? contextOf(operation.query, operation.variables) : undefined;
 }
 
 /** Whether an operation (a teardown too: it carries the variables of what it ends) is in other values than the client's home. */
-function away(client: Client, operation: Operation): boolean {
+function away(client: Client, operation: Pick<Operation, 'query' | 'variables'>): boolean {
   const context = directedIn(operation);
   return context !== undefined && context !== homeContextOf(client);
 }
+
+/** The typenames of a result's data, with the ones its operation names (`additionalTypenames`): what urql's document cache invalidates by. */
+function typesOf(result: OperationResult): Set<string> {
+  const types = new Set<string>(result.operation.context.additionalTypenames ?? []);
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) for (const each of value) visit(each);
+    else if (typeof value === 'object' && value !== null) {
+      for (const [name, field] of Object.entries(value)) {
+        if (name === '__typename' && typeof field === 'string') types.add(field);
+        else visit(field);
+      }
+    }
+  };
+  visit(result.data);
+  return types;
+}
+
+/** A mutation's answer that changed something: data, no error (an error asks nothing again). */
+const wrote = (result: OperationResult) => result.operation.kind === 'mutation' && !result.error && result.data != null;
 
 /** What a cache marks the queries it forwards (and answers) with. */
 const marked = (operation: Operation) => operation.context.meta?.cacheOutcome !== undefined;
@@ -52,6 +80,15 @@ const isProbe = (operation: Operation) => operation.key === probe().key;
 
 /** By client: the operations in other values that wait until the cache is known, and how they go on. */
 const waiting = new WeakMap<Client, { held: Operation[]; probing: boolean; release(operation: Operation): void }>();
+
+/**
+ * Whether a request in other values than the client's home would wait for the client's cache to
+ * be known (see `holds`): a `cache-only` read of it answers nothing yet, whether there is a cache
+ * or not.
+ */
+export function waitsForCache(client: Client, request: GraphQLRequest): boolean {
+  return waiting.has(client) && !known(client) && away(client, request);
+}
 
 /** The cache is known (at `index`, or none): what waited for it goes on, and the probe is ended. */
 function found(client: Client, index: number | undefined): void {
@@ -121,6 +158,13 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
     const asideKeys = new Set<number>();
     const onItsWay = new Set<number>();
     const results = makeSubject<OperationResult>();
+    // The home values' mutations, handed to the document cache of the other values: it asks its readers of their types again.
+    const homeWrites = makeSubject<OperationResult>();
+    // Their keys, while handed: what that cache passes on of them went to the readers already, through the normalized cache.
+    const handed = new Set<number>();
+    // The home queries the normalized cache answered, by key, with the types of their last result:
+    // what a mutation in other values asks again. Let go when torn down (unmounted, paused).
+    const homeReaders = new Map<number, { operation: Operation; types: Set<string> }>();
     let answers$: Source<OperationResult> | undefined;
     let started = false;
     const goPast = (operation: Operation) => {
@@ -140,14 +184,28 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
               }
               asideForwarded.next(each);
             }));
-            return pipe(
-              answered$,
-              filter((result: OperationResult) => asideKeys.has(result.operation.key)),
-              onPush((result: OperationResult) => void (!result.hasNext && onItsWay.delete(result.operation.key))),
-            );
+            return merge([
+              pipe(
+                answered$,
+                filter((result: OperationResult) => asideKeys.has(result.operation.key)),
+                onPush((result: OperationResult) => void (!result.hasNext && onItsWay.delete(result.operation.key))),
+              ),
+              homeWrites.source,
+            ]);
           },
         });
-        pipe(aside(toAside.source), subscribe((result: OperationResult) => results.next(result)));
+        pipe(aside(toAside.source), subscribe((result: OperationResult) => {
+          // A home mutation it heard of went to its readers already, through the normalized cache.
+          if (result.operation.kind === 'mutation' && handed.delete(result.operation.key)) return;
+          // A mutation in other values: the home readers of its types ask again, once each.
+          if (wrote(result)) {
+            const types = typesOf(result);
+            for (const { operation } of [...homeReaders.values()].filter((reader) => [...reader.types].some((type) => types.has(type)))) {
+              client.reexecuteOperation(makeOperation('query', operation, { requestPolicy: 'network-only' }));
+            }
+          }
+          results.next(result);
+        }));
       }
       toAside.next(operation);
     };
@@ -182,6 +240,7 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
       merge([pipe(operations$, filter((operation: Operation) => !holds(operation))), released.source]),
       onPush((operation: Operation) => {
         if (operation.kind === 'query' && !marked(operation)) unmarked.add(operation.key);
+        if (operation.kind === 'teardown') homeReaders.delete(operation.key);
       }),
       filter((operation: Operation) => {
         if (!passing() || !away(client, operation)) return true;
@@ -202,6 +261,15 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
             if (!isProbe(result.operation)) return true;
             if (marked(result.operation)) found(client, index);
             return false;
+          }),
+          // What the normalized cache answers is in the home values: its readers, and its writes for the other side.
+          onPush((result: OperationResult) => {
+            if (!passing()) return;
+            if (result.operation.kind === 'query' && result.data != null) homeReaders.set(result.operation.key, { operation: result.operation, types: typesOf(result) });
+            else if (wrote(result) && started) {
+              handed.add(result.operation.key);
+              homeWrites.next(result);
+            }
           }),
         ),
         results.source,

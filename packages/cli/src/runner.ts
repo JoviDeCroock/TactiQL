@@ -79,3 +79,23 @@ function formOf(manager: string): string {
       return 'npx --no -- tactiql';
   }
 }
+
+/** The commands of the CLI, and the `<command>` of its usage line. */
+const COMMAND_NAMES = ['init', 'codegen', 'diff', 'check', 'print', 'why', 'transform', 'persist', 'agents', 'explain', '<command>'];
+
+/**
+ * A command named bare, `tactiql print X` or plain `npx tactiql print X`: not after a runner's own
+ * form (`npx --no -- tactiql`, `pnpm exec tactiql`, `yarn tactiql`, `bunx --no-install tactiql`), nor
+ * inside a name (`@tactiql/cli`, `tactiql.config.ts`), nor the subject of a sentence that names the tool
+ * (the diff's title `tactiql diff against main …`, `tactiql check stopped on an error …`): none is a command to run.
+ */
+const BARE = new RegExp(`(?<![\\w@/.-]|exec |yarn |-- |install )(?:npx )?tactiql (?=(?:${COMMAND_NAMES.map((name) => name.replace(/[<>]/g, '\\$&')).join('|')})(?![\\w-])(?! (?:against|stopped) ))`, 'g');
+
+/**
+ * `text` with every command it names written as `form` runs it (`runner(directory)`), so what an agent
+ * copies from the output runs in this project and never downloads a package: what the CLI prints
+ * goes through it, the guide for agents included.
+ */
+export function runnable(text: string, form: string): string {
+  return text.replace(BARE, `${form} `);
+}

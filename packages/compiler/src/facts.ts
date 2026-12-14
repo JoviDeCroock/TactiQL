@@ -66,11 +66,11 @@ export class TypeFacts {
     this.generatedPath = generatedPath;
   }
 
-  /** The checker's array test is remote. Its tuple test reads a flag on the type. */
+  /** The checker's array test is remote. Its tuple test reads a flag on the type. (No array is anything but an object.) */
   isArray(type: Sync.Type): boolean {
     let array = this.arrays.get(type.id);
     if (array === undefined) {
-      array = this.checker.isArrayType(type);
+      array = !!(type.flags & this.backend.sync.TypeFlags.Object) && this.checker.isArrayType(type);
       this.arrays.set(type.id, array);
     }
     return array;

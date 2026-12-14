@@ -63,6 +63,7 @@ import { now } from './clock.ts';
 import { callDirectives, changedBy, contextOf, directivesSeen, onDirectivesChange, sentWith } from './directives.ts';
 import { currentRender } from '@tactiql/runtime/request';
 import * as optimism from './optimistic.ts';
+import { waitsForCache } from './isolation.ts';
 import { createPages, type PageCallback, type PagesThen, type PageVariables } from './pages.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -452,16 +453,21 @@ const PAUSED = Object.freeze({ fetching: false, stale: false }) as { operation?:
  * miss included; without one, the read goes on to the fetch exchange, which it leaves before
  * anything is sent (urql's fetch waits a tick first), and nothing answers. A read that finds
  * data says nothing (`ssrExchange` answers what the server rendered, with or without a
- * cache): then it is asked with variables nothing is kept for.
+ * cache; urql hands a request that is still subscribed its last result, a cache's or the
+ * network's): then it is asked with variables nothing is kept or subscribed for.
  */
 function cacheless(client: Client, query: DocumentInput, variables: Record<string, unknown>): boolean {
   let known = cachelessFrom(client);
   if (known !== undefined) return known;
+  // A read in other values than the client's home, before its cache is known, waits for it (see
+  // isolation.ts): that nothing answers says nothing. The call site subscribes, as under a cache
+  // (without one, React sends its first request twice), and the next call site asks again.
+  if (waitsForCache(client, createRequest(query, variables))) return false;
   const read = (values: Record<string, unknown>) => client.readQuery(query, values, { requestPolicy: 'cache-only' });
   let answer = read(variables);
   // Nothing answered also when a request for these variables is on its way (urql does not
-  // send the read then): asked again with variables nothing is sent for.
-  if (!answer || answer.operation.context.meta?.cacheOutcome === 'hit') answer = read({ ...variables, $tactiqlProbe: true });
+  // send the read then), and data says nothing (above): asked again with variables nothing is sent for.
+  if (!answer || answer.data != null) answer = read({ ...variables, $tactiqlProbe: true });
   known = answer === null;
   cachelessFrom(client, known);
   return known;
@@ -1420,7 +1426,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         return () => {};
       }, [site, empty]);
       // In place of the hold of a call site that is sent (below): the same hooks in the same order.
-      useLayoutEffect(() => () => {}, [site, client, key, held]);
+      useLayoutEffect(() => () => {}, [site, client, key, held, parts]);
       const value = handOut(empty, artifact, variables);
       handed.set(value as object, NOT_STALE);
       rememberSkipped(value);

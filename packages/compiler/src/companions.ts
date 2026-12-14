@@ -6,6 +6,7 @@ import { coerceInputLiteral, getNamedType, getNullableType, introspectionFromSch
 import { codes, type Diagnostic } from './diagnostics.ts';
 import { keyFieldsOf } from './optimistic.ts';
 import type { SchemaModel } from './schema.ts';
+import { hasDefault } from './schema-defaults.ts';
 
 /** The package Graphcache comes in, and the first version with `possibleTypes`. */
 export const GRAPHCACHE_PACKAGE = '@urql/exchange-graphcache';
@@ -373,7 +374,7 @@ export interface InputSpec { type: string; default?: unknown }
 function defaultsOf(types: readonly GraphQLNamedType[]): Pick<SchemaTableData, 'arguments' | 'inputs'> {
   const inputs = types.filter(isInputObjectType);
   const reaching = new Set<string>();
-  const reaches = (input: GraphQLArgument | GraphQLInputField) => input.default !== undefined || reaching.has(getNamedType(input.type).name);
+  const reaches = (input: GraphQLArgument | GraphQLInputField) => hasDefault(input) || reaching.has(getNamedType(input.type).name);
   for (let grew = true; grew;) {
     grew = false;
     for (const type of inputs) {

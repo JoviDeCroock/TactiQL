@@ -33,11 +33,13 @@ import {
   unconfiguredScalars,
   useColor,
   callsOnLine,
+  untypedReadsOnLine,
   why,
   whyLine,
   guardedFields,
   ambientText,
   type WhyCall,
+  type WhyUntyped,
   writeSchemaModule,
   generatedFiles,
   staleGeneratedFiles,
@@ -76,9 +78,9 @@ import {
 } from '@tactiql/compiler';
 import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
-import { agentGuide, fullGuide, staleGuide, topicGuide, topicList, VERSION as CLI_VERSION } from './guide.ts';
+import { agentGuide, fullGuide, staleGuide, topicAlone, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
-import { runner, runtimeInstall } from './runner.ts';
+import { runnable, runner, runtimeInstall } from './runner.ts';
 import { transform } from './transform.ts';
 import { checkWatch } from './watch.ts';
 
@@ -269,11 +271,80 @@ function help(command?: string): string {
   if (entry) {
     return `${entry.usage}\n\n${entry.summary}.\n${entry.details ? `\n${entry.details}\n` : ''}\nExample:\n  ${entry.example}\n\n${OPTIONS}\n`;
   }
-  const width = Math.max(...Object.values(COMMANDS).map((value) => value.usage.length - 6));
-  const lines = Object.values(COMMANDS).map((value) => `  ${value.usage.slice(6).padEnd(width)}  ${value.summary}`);
+  const name = (usage: string) => usage.slice('tactiql '.length);
+  const width = Math.max(...Object.values(COMMANDS).map((value) => name(value.usage).length));
+  const lines = Object.values(COMMANDS).map((value) => `  ${name(value.usage).padEnd(width)}  ${value.summary}`);
   return `tactiql <command> [options]\n\nCommands:\n${lines.join('\n')}\n\n${OPTIONS}\n\nRun "tactiql <command> --help" for an example.\n`;
 }
 
+
+/** After the queries a mutation's result asks again, what the code can do about them. */
+export function askFewer(rows: readonly { readonly outcome: string }[]): string[] {
+  return rows.some((row) => row.outcome === 'asked')
+    ? ["# to ask fewer: carry in the result what they read, put what the call adds into its list with insert ({ into }), or give the call refetch: false (asks none) or refetch: ['Type'] (only the queries that can hold those types): tactiql agents mutations"]
+    : [];
+}
+
+/**
+ * The operation name a mistyped part of one most likely meant: the one with a stretch of its name
+ * fewest edits away (`IssueLst` → `IssueListQuery`, one edit from `IssueList`), case aside; none
+ * further than a third of what was typed.
+ */
+export function nearestName(typed: string, names: readonly string[]): string | undefined {
+  const want = typed.toLowerCase();
+  const distance = (a: string, b: string) => {
+    let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[b.length]!;
+  };
+  let best: { name: string; edits: number } | undefined;
+  for (const name of names) {
+    const lower = name.toLowerCase();
+    for (let length = Math.max(1, want.length - 2); length <= want.length + 2; length++) {
+      for (let start = 0; start + length <= lower.length; start++) {
+        const edits = distance(want, lower.slice(start, start + length));
+        if (!best || edits < best.edits) best = { name, edits };
+      }
+    }
+  }
+  return best && best.edits <= Math.max(1, Math.floor(want.length / 3)) ? best.name : undefined;
+}
+
+/** Above this many types, an interface or union every one of whose types an operation holds is named, not listed. */
+const LISTED = 12;
+
+/**
+ * An operation's typenames as `print` says them: an interface or union all of whose types it can
+ * hold, when they are many (`node(id:)` holds every Node), as `any Node (290 types)`, the largest
+ * first; the others by name. `--json` lists every one.
+ */
+export function typenamesText(schema: SchemaModel, typenames: readonly string[], operation: string): string {
+  if (typenames.length <= LISTED) return typenames.join(', ');
+  const left = new Set(typenames);
+  const held = new Set(typenames);
+  const groups = Object.values(schema.schema.getTypeMap())
+    .filter((type) => !type.name.startsWith('__') && schema.isAbstract(type.name))
+    .map((type) => ({ name: type.name, types: schema.possibleTypes(type.name) }))
+    .filter(({ types }) => types.length > LISTED && types.every((type) => held.has(type)))
+    .sort((a, b) => b.types.length - a.types.length || (a.name < b.name ? -1 : 1));
+  const named: string[] = [];
+  for (const group of groups) {
+    if (!group.types.some((type) => left.has(type))) continue;
+    named.push(`any ${group.name} (${group.types.length} types)`);
+    for (const type of group.types) left.delete(type);
+  }
+  if (!named.length) return typenames.join(', ');
+  return `${[...named, ...left].join(', ')}; every one: tactiql print ${operation} --json`;
+}
+
+/** Diagnostics by file, then line, then column, as an editor lists them. */
+function byPlace(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+  return [...diagnostics].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column));
+}
 
 interface Position {
   line: number;
@@ -366,7 +437,8 @@ class Context {
       title: diagnostic.title,
       message: diagnostic.message,
       help: diagnostic.help,
-      recipe: recipeOf(diagnostic) && (({ id, title, before, after }) => ({ id, title, before, after }))(recipeOf(diagnostic)!),
+      // The site's own example where it has one, as its help shows it.
+      recipe: recipeOf(diagnostic) && (({ id, title, before, after }) => ({ id, title, before: diagnostic.example?.before ?? before, after: diagnostic.example?.after ?? after }))(recipeOf(diagnostic)!),
       ...(topicOf(diagnostic) ? { topic: topicOf(diagnostic) } : {}),
       file: this.display(diagnostic.file),
       range: positions.range(diagnostic.file, diagnostic.start, diagnostic.end),
@@ -386,11 +458,16 @@ class Context {
     };
   }
 
-  /** Human output of diagnostics on stderr; returns whether there were no errors. */
+  /** Diagnostics as `--json` gives them, in the order of their places: by file, line and column. */
+  diagnostics(diagnostics: readonly Diagnostic[]): JsonDiagnostic[] {
+    return byPlace(diagnostics).map((diagnostic) => this.diagnostic(diagnostic));
+  }
+
+  /** Human output of diagnostics on stderr, by file, line and column; returns whether there were no errors. */
   report(diagnostics: readonly Diagnostic[]): boolean {
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error').length;
     if (this.json) return errors === 0;
-    for (const diagnostic of diagnostics) {
+    for (const diagnostic of byPlace(diagnostics)) {
       this.log(formatDiagnostic(diagnostic, { cwd: this.config.root, color: this.color }) + '\n');
     }
     const notes = diagnostics.filter((diagnostic) => diagnostic.severity === 'note').length;
@@ -485,7 +562,28 @@ function ownerOf(
   };
 }
 
+/**
+ * Runs the CLI. Every command what it prints names is written as this project runs it (`runnable`):
+ * the form of the directory it runs in, the `--cwd` one once the arguments are read.
+ */
 export async function main(argv: string[]): Promise<void> {
+  let form = runner(process.cwd());
+  const saved = { log: console.log, error: console.error, write: process.stdout.write };
+  const rewrite = (values: unknown[]) => values.map((value) => (typeof value === 'string' ? runnable(value, form) : value));
+  console.log = (...values: unknown[]) => saved.log(...rewrite(values));
+  console.error = (...values: unknown[]) => saved.error(...rewrite(values));
+  process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) =>
+    (saved.write as (...args: unknown[]) => boolean).call(process.stdout, typeof chunk === 'string' ? runnable(chunk, form) : chunk, ...rest)) as typeof process.stdout.write;
+  try {
+    await mainIn(argv, (directory) => (form = runner(directory)));
+  } finally {
+    console.log = saved.log;
+    console.error = saved.error;
+    process.stdout.write = saved.write;
+  }
+}
+
+async function mainIn(argv: string[], runsIn: (directory: string) => void): Promise<void> {
   const started = performance.now();
   let context: Context | undefined;
   try {
@@ -522,6 +620,7 @@ export async function main(argv: string[]): Promise<void> {
       },
     });
     const [command, ...rest] = positionals;
+    runsIn(resolve(values.cwd ?? process.cwd()));
     if (!command || values.help) {
       console.log(help(command));
       return;
@@ -814,7 +913,7 @@ async function run(
     case 'explain':
       return explain(context, args[0]);
     case 'agents':
-      return agents(args, options);
+      return agents(args, options, runner(context.cwd));
     case 'init':
       return initProject(context, { agents: options.agents ?? false, dryRun: options.dryRun ?? false, schema: options.schema, headers: options.header ?? [] });
     case 'codegen': {
@@ -846,7 +945,7 @@ async function run(
       if (context.json) {
         context.emit({
           ok,
-          diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+          diagnostics: context.diagnostics(diagnostics),
           output: context.display(config.output),
           files: files.map((file) => context.display(file)),
           changed: options.check ? false : stale.length > 0 || !!snapshot?.written,
@@ -891,7 +990,7 @@ async function run(
           envelope: (result, ok, started) => ({
             version: JSON_VERSION,
             ok,
-            diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            diagnostics: context.diagnostics(result.diagnostics),
             operations: result.operations.map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id, file: context.display(operation.file) })),
             durationMs: Math.round(performance.now() - started),
           }),
@@ -946,7 +1045,7 @@ async function run(
             ...(fixed ? { fixed } : {}),
             topics,
             ...(missing || note || unkept || invalid || keyless || finite.length ? { notes: [missing, invalid, note, unkept, keyless, ...finite].filter(Boolean) } : {}),
-            diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            diagnostics: context.diagnostics(diagnostics),
             operations: result.operations.map((operation) => ({
               name: operation.name,
               kind: operation.kind,
@@ -1010,7 +1109,7 @@ async function run(
         if (context.json) {
           context.emit({
             ok,
-            diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+            diagnostics: context.diagnostics(result.diagnostics),
             manifest: ok ? context.display(file) : undefined,
             operations: result.operations.filter((operation) => !operation.test).map((operation) => ({ name: operation.name, kind: operation.kind, id: operation.id })),
           });
@@ -1030,9 +1129,9 @@ function testOnlySummary(operations: readonly LinkedOperation[]): string {
 }
 
 /** `tactiql agents [topic] [--topics | --all]`. */
-function agents(args: string[], options: { topics?: boolean | undefined; all?: boolean | undefined }): number {
+function agents(args: string[], options: { topics?: boolean | undefined; all?: boolean | undefined }, form: string): number {
   if (options.all) {
-    process.stdout.write(fullGuide());
+    process.stdout.write(fullGuide(form));
     return 0;
   }
   if (options.topics) {
@@ -1040,29 +1139,33 @@ function agents(args: string[], options: { topics?: boolean | undefined; all?: b
     return 0;
   }
   if (!args.length) {
-    process.stdout.write(agentGuide());
+    process.stdout.write(agentGuide(form));
     return 0;
   }
   const topic = findTopic(args.join(' '));
   if (!topic) {
+    // A usage problem, as an unknown code or operation name.
     console.error(`No topic "${args.join(' ')}". The topics:`);
     process.stdout.write(topicList());
-    return 1;
+    return 2;
   }
-  process.stdout.write(topicGuide(topic));
+  process.stdout.write(topicAlone(topic, form));
   return 0;
 }
 
 function explain(context: Context, code: string | undefined): number {
   if (!code) {
+    // By code, as the guide's table lists them.
+    const codes = Object.entries(registry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     if (context.json) {
-      context.emit({ ok: true, diagnostics: [], codes: Object.entries(registry).map(([key, info]) => ({ code: key, ...info })) });
+      context.emit({ ok: true, diagnostics: [], codes: codes.map(([key, info]) => ({ code: key, ...info })) });
     } else {
-      for (const [key, info] of Object.entries(registry)) console.log(`${key}  ${info.title}`);
+      for (const [key, info] of codes) console.log(`${key}  ${info.title}`);
     }
     return 0;
   }
-  const key = code.toUpperCase();
+  // `TACTIQL1349`, any case, or the number alone.
+  const key = /^\d+$/.test(code) ? `TACTIQL${code}` : code.toUpperCase();
   const info = registry[key];
   if (!info) throw new UsageError(`Unknown code "${code}". Run "tactiql explain" for the list.`);
   if (context.json) context.emit({ ok: true, diagnostics: [], codes: [{ code: key, ...info }] });
@@ -1238,10 +1341,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // A feed read again by each parent's path, asked for by name: never sent, so not among `named` (see `unsent`).
   const unsentFiles = names.length ? modulesNamingOperations(compiler, names).filter((file) =>
     compiler.analyze(file)?.operations.some((operation) => operation.derived && names.some((name) => operation.name.includes(name)))) : [];
+  let looked: string | undefined;
   if (names.length && !named && !unsentFiles.length) {
-    const looked = `No module's text makes an operation name containing ${names.map((name) => `"${name}"`).join(', ')}: analysed the whole project to find one.`;
+    looked = `No module's text makes an operation name containing ${names.map((name) => `"${name}"`).join(', ')}: analysed the whole project to find one.`;
     noteProjectScope(compiler, looked);
-    if (!context.json) context.log(looked);
   }
   // Only modules were asked for, or operations found by name: their analysis and what they spread is enough.
   const result = compiler.check(!args.length || (names.length && !named && !unsentFiles.length) ? undefined : [...paths, ...new Set([...(named ?? []).map((operation) => operation.file), ...unsentFiles])]);
@@ -1259,8 +1362,16 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // not compile has no operations.
   const unmatched = names.filter((name) => ![...selected, ...unsent].some((operation) => operation.name.includes(name)));
   if (unmatched.length) {
-    throw new UsageError(`${unmatched.map((name) => `"${name}"`).join(', ')}: no operation's name contains ${unmatched.length === 1 ? 'it' : 'them'}. "tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.`);
+    const all = compiler.check();
+    const known = [...all.operations, ...all.unsent].map((operation) => operation.name);
+    const nearest = unmatched.flatMap((name) => nearestName(name, known) ?? []);
+    const listed = known.length <= 20 ? ` The operations: ${known.join(', ')}.` : ` The project has ${known.length} operations: tactiql print --json lists them.`;
+    throw new UsageError(
+      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}${nearest.length ? ` (did you mean ${nearest.join(', ')}?)` : ''}.${listed} ` +
+        '"tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.',
+    );
   }
+  if (looked && !context.json) context.log(looked);
   // What a module fetches without starting a query is its fragments.
   // Not those no operation can include: a callback's whose reads the compiler follows where
   // it is passed (`pages.flatMap((page) => page.list)`) are in the selection it is called with.
@@ -1347,7 +1458,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     context.emit({
       ok: answered,
       ...(withFields ? { errors: errors.length } : {}),
-      diagnostics: result.diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+      diagnostics: context.diagnostics(result.diagnostics),
       operations: [...selected.map((operation) => during({ task: 'printing', operation: operation.name, file: operation.file }, () => {
         const after = afterOf(operation);
         return {
@@ -1386,7 +1497,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
 
   for (const operation of selected) during({ task: 'printing', operation: operation.name, file: operation.file }, () => {
     const lines = [`# ${operation.name} (${operation.kind}) in ${context.display(operation.file)}`, `# id: ${operation.id}`, ...variableLines(context, operation)];
-    if (operation.typenames.length) lines.push(`# typenames: ${operation.typenames.join(', ')}`);
+    if (operation.typenames.length) lines.push(`# typenames: ${typenamesText(compiler.schema, operation.typenames, operation.name)}`);
     if (operation.skip) lines.push(`# not sent when ${skipCondition(operation.skip, expressionsOf(operation))}`);
     if (operation.direction === 'previous') {
       lines.push('# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded');
@@ -1433,7 +1544,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const events = operation.kind === 'subscription' ? eventLines(mutationField, operation) : [];
     // A query with parts: what a `<Later>`'s retry of each asks.
     const retries = (operation.retries ?? []).map((way) => `# ${retryLine(way)}\n`).join('');
-    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${afterMutationLines(mutationField, after.rows, after.others, after.cache).join('\n')}\n` : '') + removed +
+    const asked = (refetched ? `${refetched.join('\n')}\n` : after ? `${[...afterMutationLines(mutationField, after.rows, after.others, after.cache), ...askFewer(after.rows)].join('\n')}\n` : '') + removed +
       events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: tactiql print ${operation.name} --json --fields\n${asked}`);
@@ -1513,11 +1624,16 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
   if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20.\n\n${help('why')}`);
   const [, file, line, column] = match;
   const [path] = modules(context, compiler, [file!]);
+  // A line past the end is a usage problem, as a file that is not there.
+  // As an editor counts them: a last newline starts no line of its own.
+  const lines = (compiler.analyze(path!)?.sourceText.replace(/\n$/, '') ?? '').split('\n').length;
+  if (Number(line) < 1 || Number(line) > lines) throw new UsageError(`${context.display(path!)} has ${lines} line${lines === 1 ? '' : 's'}: line ${line} is past its end.`);
   const results = column === undefined ? whyLine(compiler, path!, Number(line))! : [why(compiler, path!, Number(line), Number(column))!];
   const diagnostics = [...new Set(results.flatMap((result) => result.diagnostics))];
   const ok = !diagnostics.some((diagnostic) => diagnostic.severity === 'error');
-  // A line without reads: what is on it instead.
+  // A line without reads: what is on it instead, first the reads the compiler does not follow (through a value typed any).
   const calls = column === undefined && !results.length ? callsOnLine(compiler, path!, Number(line))! : [];
+  const untyped = column === undefined && !results.length ? untypedReadsOnLine(compiler, path!, Number(line)) : [];
   // A guard at the position that an operation does not keep: what it does not decide.
   const guarded = guardedFields(compiler, path!, Number(line), column === undefined ? undefined : Number(column));
   const guardedJson = guarded.length ? { guarded: guarded.map((entry) => ({ ...entry, guard: displayGuard(context, entry.guard), fields: entry.fields.map((field) => ({ ...field, file: context.display(field.file) })) })) } : {};
@@ -1526,16 +1642,17 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
     if (context.json) {
       context.emit({
         ok,
-        diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+        diagnostics: context.diagnostics(diagnostics),
         file: context.display(path!),
         reads: rows,
+        ...(untyped.length ? { untyped } : {}),
         ...(calls.length ? { calls } : {}),
         ...guardedJson,
         scope: questionScope(compiler),
       });
     } else {
       const where = `${context.display(path!)}:${line}`;
-      if (!results.length && !guarded.length) console.log(formatCalls(where, calls));
+      if (!results.length && !guarded.length) console.log(untyped.length ? formatUntyped(where, untyped) : formatCalls(where, calls));
       if (guarded.length) console.log(formatGuarded(context, guarded));
       for (const row of rows) {
         const at = row.kind === 'argument'
@@ -1552,26 +1669,34 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
     if (column === undefined) {
       context.emit({
         ok,
-        diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)),
+        diagnostics: context.diagnostics(diagnostics),
         file: context.display(path!),
         line: Number(line),
         reads: results.map((result) => ({ line: result.line, column: result.column, ...whyJson(context, result) })),
+        ...(untyped.length ? { untyped } : {}),
         ...(calls.length ? { calls } : {}),
         ...guardedJson,
         scope: questionScope(compiler),
       });
     } else {
-      context.emit({ ok, diagnostics: diagnostics.map((diagnostic) => context.diagnostic(diagnostic)), ...whyJson(context, results[0]!), ...guardedJson, scope: questionScope(compiler) });
+      context.emit({ ok, diagnostics: context.diagnostics(diagnostics), ...whyJson(context, results[0]!), ...guardedJson, scope: questionScope(compiler) });
     }
   } else {
     const where = `${context.display(path!)}:${line}`;
     const guards = guarded.length ? formatGuarded(context, guarded) : '';
-    if (!results.length) console.log(guards || formatCalls(where, calls));
+    if (!results.length) console.log(guards || (untyped.length ? formatUntyped(where, untyped) : formatCalls(where, calls)));
     else if (column !== undefined && results[0]!.kind === 'none' && guards) console.log(guards);
     else console.log([...results.map((result) => formatWhy(context, result)), ...(guards ? [guards] : [])].join('\n\n'));
     context.report(diagnostics);
   }
   return ok ? 0 : 1;
+}
+
+/** The reads on a line the compiler does not follow, and the diagnostic on the type of what they read from. */
+function formatUntyped(where: string, untyped: readonly WhyUntyped[]): string {
+  return untyped.map((read) =>
+    `${where}:${read.column}: ${read.text}: not followed: "${read.name}" is typed any where it is declared (${read.code} at ${read.at.line}:${read.at.column}), ` +
+      'so the fields read from it are not fetched. Type it as that diagnostic says: tactiql check shows it.').join('\n');
 }
 
 /**
