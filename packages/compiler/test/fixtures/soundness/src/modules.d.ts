@@ -295,3 +295,15 @@ declare module 'getter-table' {
   export function pick(choose: () => unknown): void;
   export function subscribe(listener: (...args: any[]) => void): void;
 }
+// A select that calls functions it is given with its options (react-select's `getOptionLabel`, an `Option` component
+// given the option's props), has its own `components.Option`, and takes its options in groups (`{ label, options }`).
+declare module 'option-select' {
+  export interface OptionProps<Option> { data: Option; label: string; children?: unknown }
+  export interface GroupBase<Option> { readonly label?: string; readonly options: readonly Option[] }
+  export function Select<Option>(props: {
+    options: readonly (Option | GroupBase<Option>)[];
+    getOptionLabel?: (option: Option) => string;
+    Option?: (props: OptionProps<Option>) => JSX.Element;
+  }): JSX.Element;
+  export const components: { Option: <Option>(props: OptionProps<Option>) => JSX.Element };
+}

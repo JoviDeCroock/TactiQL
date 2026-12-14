@@ -23740,8 +23740,11 @@ export class ModuleAnalysis {
       const others = inputs.filter((other) => other !== input && !other.spread && !this.isFunctionLiteral(other.expression)).map((other) => other.expression);
       external ??= this.isExternalCallLike(node);
       if (external) {
-        // Library callees: what they call it with is what they were given.
-        if (!this.isCallLike(node) || input.name !== undefined || input.nested) continue;
+        // Library callees: what they call it with is what they were given. A prop or a member by name too (see `spreadHandedByName`).
+        if (!this.isCallLike(node) || input.name !== undefined || input.nested) {
+          this.spreadHandedByName(node, input, fn, entry, expression, [receiver, ...others]);
+          continue;
+        }
         const targets = this.rowTargets(this.union([receiver, ...others.filter((other) => !this.isFunctionLiteral(other))]));
         for (const slot of entry.slots) if (!slot.path.length) this.addSpread(targets, slot, entry, node, undefined);
         this.followHanded(node, input, fn!, entry, targets, expression);
@@ -23793,6 +23796,53 @@ export class ModuleAnalysis {
         this.addSpread(this.compatible(this.union(sources).targets, this.schema.possibleTypes(slot.on)), slot, entry, node, undefined);
       }
       this.followThroughGeneric(node, input, fn!, entry, expression, [receiver, ...others]);
+    }
+  }
+
+  /**
+   * A function of the project with fragments given by name to code out of sight as a prop or a member of an object
+   * (react-select's `getOptionLabel={labelOf}`, `Option={TodoOption}` reading `props.data`): the package calls it with what
+   * it was given beside it, as at a call's place (`todos.map(byName)`), where the package's type for it hands the data to
+   * that parameter (or to its member, for a slot one member down). Was: passed over, and what it reads not fetched. When
+   * nothing beside it carries the data, TACTIQL1018 at the name.
+   */
+  private spreadHandedByName(node: CallLike, input: Input, fn: FnNode | undefined, entry: Entry, expression: Ast.Node, others: readonly (Ast.Node | undefined)[]): void {
+    // Followed already by `libraryKeys`' walk: a `const` of a function literal, through its value, and a function inside an
+    // object below a prop or member (`components={{ Option: TodoOption }}`, said there of another module's).
+    if (!fn || this.isFunctionLiteral(fn) || input.nested || input.name === undefined) return;
+    // Only where the package's declared type hands that parameter its own type parameter (`getOptionLabel: (option: Option)
+    // => string` of `Select<Option>`), which it fills with what it is given here: not a type the code named (a context's
+    // `value: (todo: Todo) => unknown`), nor a value it only copies (`Object.assign(r, { render })`).
+    const signature = this.signatureOf(node);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
+    if (!declaration) return;
+    const declared = this.facts.declaredSignature(declaration);
+    const own = declared.typeParameters ?? [];
+    if (!own.length) return;
+    const callables = this.unionMembers(this.genericMember([this.facts.parameterType(declared, input.index)], input.name)
+      .map((type) => this.withoutNullish(type))).flatMap((type) => this.facts.callSignaturesOf(type));
+    const handed = (index: number, path: readonly string[]) => callables.some((callable) => {
+      if (index >= callable.parameters.length) return false;
+      let type: Sync.Type | undefined = this.facts.parameterType(callable, index);
+      if (path.length) type = this.facts.propertyType(this.withoutNullish(type), path[0]!);
+      return !!type && own.some((parameter) => this.typeMentions(type!, parameter, 0));
+    });
+    const slots = entry.slots.filter((slot) => slot.path.length <= 1 && handed(slot.index, slot.path));
+    if (!slots.length) return;
+    const sources = others.filter((other): other is Ast.Node => !!other && (this.carriedAt(other).length > 0 || this.heldTypenames(this.typeAt(other)).length > 0));
+    const targets = sources.length ? this.rowTargets(this.union(sources)) : [];
+    for (const slot of slots) {
+      const rows = this.compatible(targets, this.schema.possibleTypes(slot.on));
+      if (!rows.length) {
+        const callee = this.calleeText(node);
+        const label = this.text(expression);
+        this.report('error', codes.callbackData, expression,
+          `"${callee}" may call "${label}" with ${slot.on} data from anywhere: nothing passed to it alongside carries that data, and its code ` +
+          `is out of sight. Pass the data to the same ${this.isCallLike(node) ? 'call' : 'element'}, or call "${label}" here with it.`,
+          { recipe: 'call-where-data' });
+        return;
+      }
+      this.addSpread(rows, slot, entry, node, undefined);
     }
   }
 
@@ -28404,8 +28454,11 @@ export class ModuleAnalysis {
         // analysis follows (or refuses) where it is handed.
         const given = declaration?.kind === k.FunctionDeclaration ? declaration as FnNode
           : variable?.initializer && this.isFunctionLiteral(this.skipOuter(variable.initializer)) ? this.skipOuter(variable.initializer) as FnNode : undefined;
-        if (depth > 0 && given?.body && !isExternalPath(given.getSourceFile().fileName) &&
-          given.parameters.every((parameter) => !this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length)) {
+        const takesItem = !!given?.body && !isExternalPath(given.getSourceFile().fileName) &&
+          given.parameters.some((parameter) => this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length > 0);
+        // (One that takes an item itself is followed where it is handed, `spreadsByReference`: a function beside the data.)
+        if (takesItem) followedFunction = true;
+        if (depth > 0 && given?.body && !takesItem && !isExternalPath(given.getSourceFile().fileName)) {
           // Of this module: followed as one written in place, and said where it is given.
           if (given.getSourceFile().fileName === this.file) {
             untied(given, type, value);

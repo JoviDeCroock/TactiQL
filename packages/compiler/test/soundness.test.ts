@@ -3429,6 +3429,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // The fix: a plain object of the fields, which selects them.
     expect(reportedDocuments('getterTable.tsx').getterTable_PlainQuery).toMatch(/\btext\b/);
   });
+  it('selects what a function of the module given by name to a package element reads of the rows beside it (react-select getOptionLabel, Option)', () => {
+    // Was: silent, nothing selected, for a function declaration at a prop (a const of a function literal was followed).
+    expect(errors('optionByName.tsx')).toEqual(['22:53 TACTIQL1018']);
+    const docs = reportedDocuments('optionByName.tsx');
+    expect(docs.optionByName_LabelQuery).toMatch(/author\s*\{[^}]*\bname\b/);
+    expect(docs.optionByName_ComponentQuery).toMatch(/\bdone\b/);
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
