@@ -7,7 +7,8 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
-import { afterAll, describe, expect, it } from 'vitest';
+import { liveWatchdogs } from '@tactiql/compiler';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
 import { viteBuildWatch } from './watching.ts';
@@ -47,6 +48,8 @@ interface Watcher {
 describe('vite build --watch', { timeout: compileLimit(7) }, () => {
   it('transforms a definition and a parent again when a reader, a child or the schema changes, or a module starts reading', async () => {
     const root = project('build-watch');
+    // The compiler's watchdog of the checker (a thread), which closing the watcher ends.
+    const watchdogs = liveWatchdogs();
     const begun = Date.now();
     /** Each build's start and end, and each change the watcher reported, in ms since the test began: a failure shows them. */
     const journal: string[] = [];
@@ -141,5 +144,6 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
     } finally {
       await watcher.close();
     }
+    await vi.waitFor(() => expect(liveWatchdogs()).toBe(watchdogs), { timeout: 5000 });
   });
 });

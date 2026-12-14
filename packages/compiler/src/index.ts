@@ -1,5 +1,6 @@
 export { Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
 export { doingOf, during } from './doing.ts';
+export { liveWatchdogs } from './checker-watchdog.ts';
 export type { Doing } from './doing.ts';
 export { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, keylessInSchema, schemaTable, installedGraphcache } from './companions.ts';
 export type { GraphcacheOptions, SchemaTableData } from './companions.ts';

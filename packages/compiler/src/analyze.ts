@@ -28768,6 +28768,11 @@ export class ModuleAnalysis extends QueriesAsSignals {
     return this.collected;
   }
 
+  /** Where the analysis last asked the checker, for the watchdog's line about a slow request: the node's `pos` (before its trivia), or -1. */
+  askedAt(): number {
+    return this.lastAsked?.pos ?? -1;
+  }
+
   /** Where the analysis was when the checker failed: the node it last asked about, or the start of the module. */
   failurePlace(): { start: number; end: number } {
     const node = this.lastAsked;
