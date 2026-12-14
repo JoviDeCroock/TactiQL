@@ -8,13 +8,15 @@ const root = join(fileURLToPath(import.meta.url), '..', '..');
 const args = process.argv.slice(2);
 const list = args.includes('--list');
 const base = args.find((arg) => !arg.startsWith('--')) ?? 'origin/main';
+/** `--changed=a,b`: these files in place of git's (what the script's own test gives it). */
+const given = args.find((arg) => arg.startsWith('--changed='))?.slice('--changed='.length).split(',').filter(Boolean);
 
 /** Always run: the CLI's commands and the config, which any compiler change can move. */
 const CONTRACT = ['packages/cli/test/cli.test.ts', 'packages/compiler/test/config.test.ts'];
 
 const git = (...rest) => execFileSync('git', rest, { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
 // A deleted file counts too: the tests that read a fixture's module that is gone.
-const changed = [...new Set([...git('diff', '--name-only', '--no-renames', base), ...git('ls-files', '--others', '--exclude-standard')])];
+const changed = given ?? [...new Set([...git('diff', '--name-only', '--no-renames', base), ...git('ls-files', '--others', '--exclude-standard')])];
 const exists = (file) => existsSync(join(root, file));
 
 /** How tests run: a vitest config, a package's manifest or tsconfig (`pnpm test` type-checks first), the lockfile, the workspace. */
@@ -100,6 +102,19 @@ function readersOf(file) {
 }
 
 /**
+ * The tests that read a package's source module as text, by its path: a test (or a helper it
+ * imports) that joins its own package's `src` directory (`join(here, '..', 'src')`) and names the
+ * module (`'analyze.ts'`), as foreignReads.test.ts and soundnessSites.test.ts read the analysis
+ * for SOUNDNESS.md's tables. `vitest related` follows imports only, and these import nothing of it.
+ */
+function pathReadersOf(file) {
+  const source = /^packages\/([^/]+)\/src\/(.+)$/.exec(file);
+  if (!source || !isModule(file)) return [];
+  const [, pkg, rest] = source;
+  return all.filter((test) => test.startsWith(`packages/${pkg}/test/`) && /join\([^)]*'\.\.', 'src'\)/.test(textOf(test)) && textOf(test).includes(`'${rest}'`));
+}
+
+/**
  * Why a change runs the whole edit matrix, if it does: the build session (`build.ts`), the
  * compiler's dependency code (a change to `compiler.ts` whose lines or functions name it), a
  * plugin's code, or the matrix itself.
@@ -136,11 +151,13 @@ const setup = changed.filter(isSetup);
 const unread = [];
 for (const file of changed) {
   if (file === 'scripts/install.mjs') add('packages/cli/test/install.test.ts', 'runs the source installer');
+  if (file === 'scripts/test-changed.mjs') add('packages/cli/test/test-changed.test.ts', 'runs this script');
   if (setup.includes(file) || file.startsWith('scripts/')) continue;
   if (isTest(file)) {
     if (exists(file)) add(file, 'changed');
     continue;
   }
+  for (const test of pathReadersOf(file)) add(test, `reads ${file} by its path`);
   const readers = readersOf(file);
   // The README and the guide link to headings and files across the repository.
   if (file.endsWith('.md') || file.startsWith('skills/')) add('packages/cli/test/guide-links.test.ts', `links to ${file}`);
@@ -151,7 +168,7 @@ for (const file of changed) {
   for (const test of readers) add(test, `reads ${file}`);
 }
 
-console.log(`Changed since ${base}: ${changed.length} file(s), ${sources.length} source module(s).`);
+console.log(`Changed ${given ? '(--changed)' : `since ${base}`}: ${changed.length} file(s), ${sources.length} source module(s).`);
 if (setup.length) console.log(`  ${setup.join(', ')} changed: that concerns every test, run pnpm test.`);
 for (const [test, why] of reasons) console.log(`  ${test}  (${why})`);
 if (sources.length) console.log(`  and the tests importing: ${sources.join(', ')}`);
