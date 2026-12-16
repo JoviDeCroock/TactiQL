@@ -6,7 +6,9 @@
  * each tool then holds of every module (its code, map and diagnostics: see
  * `describeResult`), and the operations snapshot and manifest, are compared byte for byte
  * with a cold build of the same files. Then the edit is undone, and all of it compared
- * with the cold build from before it.
+ * with the cold build from before it. After each step the session's compiler is also checked as
+ * an editor and `tactiql check --watch` check it (`check([file])` of each file the step wrote,
+ * then `check()`: see `checkText`), against the same checks of the cold build.
  *
  * A cold build of a fixture project takes about ten seconds, and the matrix makes a few
  * thousand edits: each module is edited in a project of its own (`groupsOf`) that holds it,
@@ -27,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { buildSchema, getNamedType, isEnumType, isListType, isNonNullType, isObjectType, isScalarType, type GraphQLNamedType, type GraphQLObjectType } from 'graphql';
 import { SyntaxKind, type Node, type SourceFile } from 'typescript/ast';
-import { BuildSession, type BackendName } from '../src/index.ts';
+import { BuildSession, type BackendName, type CheckResult } from '../src/index.ts';
 import { closeJsxParser, withTsx } from './jsxCalls.ts';
 
 export { closeJsxParser as closeMatrixParser };
@@ -428,6 +430,28 @@ function describeResult(root: string, result: SessionResultLike | undefined): st
 
 type SessionResultLike = NonNullable<ReturnType<BuildSession['transform']>>;
 
+/**
+ * What a check gives, as text with the project's root as `<root>`: its diagnostics, its
+ * operations and those it feeds, the operations no one sends, and the manifest. Operations by name and diagnostics as text are sorted: the order a check lists them
+ * in follows the order the session met the modules in, which the matrix does not compare.
+ */
+function checkText(root: string, result: CheckResult): string {
+  // All of an operation but the modules it depends on, which follow what the session was asked before (see `describeResult`).
+  const operation = ({ dependencies: _, ...rest }: CheckResult['operations'][number]) => rest;
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const kept = {
+    diagnostics: result.diagnostics.map((diagnostic) => JSON.stringify(diagnostic)).sort(),
+    operations: result.operations.map(operation).sort(byName),
+    fed: result.fed.map(operation).sort(byName),
+    unsent: result.unsent.map((unsent) => JSON.stringify(unsent)).sort(),
+    manifest: result.manifest,
+  };
+  return JSON.stringify(kept, null, 1).split(root).join('<root>');
+}
+
+/** The checks compared after a step: `check()`, and `check([file])` by file. */
+type Checks = { readonly whole: string; readonly scoped: ReadonlyMap<string, string> };
+
 /** What a build tool holds of a module: its result as text, and what decides when it compiles it again. */
 interface Held {
   readonly output: string;
@@ -491,19 +515,28 @@ class Build {
     }
     return `${snapshot}\n--- manifest\n${manifest}`.split(this.root).join('<root>');
   }
+  /** `check([file])` of each of these files that is a module of the project, then `check()`. */
+  checks(files: readonly string[]): Checks {
+    const compiler = this.session.compiler!;
+    const scoped = new Map<string, string>();
+    for (const file of files) if (SOURCE.test(file) && !SHARED.test(file) && existsSync(file)) scoped.set(file, checkText(this.root, compiler.check([file])));
+    return { whole: checkText(this.root, compiler.check()), scoped };
+  }
   close(): void {
     this.session.close();
   }
 }
 
-type Cold = { outputs: Outputs; snapshot: string; depends: Build['depends'] };
+type Cold = { outputs: Outputs; snapshot: string; depends: Build['depends']; checks: Checks };
 
 async function coldBuild(root: string, backend: BackendName, scratch: string, config: MatrixConfig, inspect?: (session: BuildSession) => void): Promise<Cold> {
   const build = new Build(root, backend, join(scratch, 'cold.operations.graphql'), config);
   try {
     await build.start();
     inspect?.(build.session);
-    return { outputs: build.outputs, snapshot: build.snapshotText(), depends: build.depends };
+    const snapshot = build.snapshotText();
+    // Every module's scoped check: an edit's undoing compares with this build, whichever files it wrote.
+    return { outputs: build.outputs, snapshot, depends: build.depends, checks: build.checks(listSources(root)) };
   } finally {
     build.close();
   }
@@ -677,7 +710,7 @@ function compiledAgain(tool: Tool, held: ReadonlyMap<string, Held>, events: read
 }
 
 /** Compares what each tool holds, and the snapshot, with a cold build. */
-function compare(where: MatrixFinding['where'], edit: string, step: MatrixFinding['step'], tools: ReadonlyMap<Tool, ReadonlyMap<string, Held>>, snapshot: string, cold: Pick<Cold, 'outputs' | 'snapshot'>, counts: MatrixCounts, report: (finding: MatrixFinding) => void): void {
+function compare(where: MatrixFinding['where'], edit: string, step: MatrixFinding['step'], tools: ReadonlyMap<Tool, ReadonlyMap<string, Held>>, snapshot: string, checks: Checks, cold: Pick<Cold, 'outputs' | 'snapshot' | 'checks'>, counts: MatrixCounts, report: (finding: MatrixFinding) => void): void {
   for (const [tool, held] of tools) {
     for (const module of new Set([...held.keys(), ...cold.outputs.keys()])) {
       counts.outputs++;
@@ -688,19 +721,24 @@ function compare(where: MatrixFinding['where'], edit: string, step: MatrixFindin
   }
   if (!cold.snapshot.startsWith('none')) counts.snapshots++;
   if (snapshot !== cold.snapshot) report({ where, edit, step, module: '(snapshot)', what: 'operations snapshot', session: snapshot, cold: cold.snapshot });
+  for (const [module, mine] of checks.scoped) {
+    const theirs = cold.checks.scoped.get(module) ?? 'not in the project';
+    if (mine !== theirs) report({ where, edit, step, module, what: 'check([file])', session: mine, cold: theirs });
+  }
+  if (checks.whole !== cold.checks.whole) report({ where, edit, step, module: '(project)', what: 'check()', session: checks.whole, cold: cold.checks.whole });
 }
 
 /** Runs the steps of edits in one project: what each tool holds after each, against a cold build. */
-async function editProject(where: MatrixFinding['where'], root: string, scratch: string, backend: BackendName, edits: readonly { name: string; steps: readonly (readonly Write[])[] }[], baseline: Pick<Cold, 'outputs' | 'snapshot'>, counts: MatrixCounts, report: (finding: MatrixFinding) => void, config: MatrixConfig): Promise<void> {
+async function editProject(where: MatrixFinding['where'], root: string, scratch: string, backend: BackendName, edits: readonly { name: string; steps: readonly (readonly Write[])[] }[], baseline: Pick<Cold, 'outputs' | 'snapshot' | 'checks'>, counts: MatrixCounts, report: (finding: MatrixFinding) => void, config: MatrixConfig): Promise<void> {
   const build = new Build(root, backend, join(scratch, 'session.operations.graphql'), config);
   try {
     await build.start();
     const tools = new Map<Tool, Map<string, Held>>(TOOLS.map((tool) => [tool, new Map(build.held)]));
-    compare(where, '(none)', 0, tools, build.snapshotText(), baseline, counts, report);
+    compare(where, '(none)', 0, tools, build.snapshotText(), build.checks([]), baseline, counts, report);
     for (const edit of edits) {
       const touched = new Map<string, string | null>();
       for (const step of edit.steps) for (const { file } of step) if (!touched.has(file)) touched.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
-      const advance = async (writes: readonly Write[], step: MatrixFinding['step'], cold: () => Promise<Pick<Cold, 'outputs' | 'snapshot'>>) => {
+      const advance = async (writes: readonly Write[], step: MatrixFinding['step'], cold: () => Promise<Pick<Cold, 'outputs' | 'snapshot' | 'checks'>>) => {
         const events = writeAll(writes);
         const affected = build.session.changed(events);
         // Each module compiled once in this step, for whichever tool asks first.
@@ -716,7 +754,8 @@ async function editProject(where: MatrixFinding['where'], root: string, scratch:
           }
         }
         counts.steps++;
-        compare(where, edit.name, step, tools, build.snapshotText(), await cold(), counts, report);
+        const snapshot = build.snapshotText();
+        compare(where, edit.name, step, tools, snapshot, build.checks(writes.map(({ file }) => file)), await cold(), counts, report);
       };
       let index = 0;
       for (const step of edit.steps) await advance(step, ++index, () => coldBuild(root, backend, scratch, config));

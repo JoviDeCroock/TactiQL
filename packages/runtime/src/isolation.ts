@@ -19,14 +19,35 @@
  * A side's own readers are left to its own cache: the normalized cache updates the home ones from
  * the result, the document cache asks its own again. A subscription's event asks nothing again on
  * either side, as in urql's document cache.
+ *
+ * A home reader on screen is torn down between two subscriptions too (urql's hook lets go of its
+ * request after the render that read it and subscribes again as it commits): it is asked again all
+ * the same, and urql drops that ask, which reasons.ts keeps owed to the key's next reader (`owing`).
+ * A hook that subscribes again also tears down the ask on its way: that teardown is held until its
+ * answer is in (`withholds`), and the request that subscribes again takes the answer.
  */
 import { cacheExchange, createRequest, fetchExchange, makeOperation, type Client, type GraphQLRequest, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
 import { filter, makeSubject, merge, onPush, pipe, share, subscribe, type Source } from 'wonka';
 import { contextOf, homeContextOf } from './directives.ts';
+import { teardownWent, withheldWhen } from './ledger.ts';
 import { isAfterCache } from './reasons.ts';
 
 /** By client, the index of its cache in the exchanges, once seen. */
 const caches = new WeakMap<Client, { index: number }>();
+
+/** By client, the keys whose ask again is on its way: a teardown of one waits for its answer. */
+const askingBy = new WeakMap<Client, Set<number>>();
+
+/**
+ * Whether a home query's ask again, after a mutation in other values, is on its way for the key with
+ * its teardown held (see the module comment): what subscribes to the key next gets that answer, and
+ * nothing is owed to it.
+ */
+export function withholds(client: Client, key: number): boolean {
+  // Asked as the teardown goes out, before this exchange takes it in (the ledger hears it first).
+  return !!askingBy.get(client)?.has(key);
+}
+withheldWhen(withholds);
 
 /** The operation's values of the config's directives (see `contextOf`); undefined for one without such a directive. */
 function directedIn(operation: Pick<Operation, 'query' | 'variables'>): string | undefined {
@@ -163,8 +184,17 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
     // Their keys, while handed: what that cache passes on of them went to the readers already, through the normalized cache.
     const handed = new Set<number>();
     // The home queries the normalized cache answered, by key, with the types of their last result:
-    // what a mutation in other values asks again. Let go when torn down (unmounted, paused).
-    const homeReaders = new Map<number, { operation: Operation; types: Set<string> }>();
+    // what a mutation in other values asks again. A torn down one stays (`active` false) until the
+    // next such mutation: a reader on screen is torn down between two subscriptions too, and the
+    // ask is owed to it then (reasons.ts); an unmounted one owes nothing, its next reader is a mount.
+    const homeReaders = new Map<number, { operation: Operation; types: Set<string>; active: boolean }>();
+    // The keys asked again after a mutation in other values, until the network answers: once such an
+    // ask is on its way (`asking`), its teardown waits for the answer (`withheld`).
+    const reasked = new Set<number>();
+    const withheld = new Set<number>();
+    // One per client, whichever watched exchange turns out to be the cache.
+    const asking = askingBy.get(client) ?? new Set<number>();
+    askingBy.set(client, asking);
     let answers$: Source<OperationResult> | undefined;
     let started = false;
     const goPast = (operation: Operation) => {
@@ -200,8 +230,13 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
           // A mutation in other values: the home readers of its types ask again, once each.
           if (wrote(result)) {
             const types = typesOf(result);
-            for (const { operation } of [...homeReaders.values()].filter((reader) => [...reader.types].some((type) => types.has(type)))) {
-              client.reexecuteOperation(makeOperation('query', operation, { requestPolicy: 'network-only' }));
+            for (const [key, reader] of [...homeReaders]) {
+              const matches = [...reader.types].some((type) => types.has(type));
+              if (!reader.active) homeReaders.delete(key);
+              if (!matches) continue;
+              // Torn down too: urql drops the ask, and it is owed to the key's next reader (reasons.ts).
+              reasked.add(key);
+              client.reexecuteOperation(makeOperation('query', reader.operation, { requestPolicy: 'network-only' }));
             }
           }
           results.next(result);
@@ -240,7 +275,18 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
       merge([pipe(operations$, filter((operation: Operation) => !holds(operation))), released.source]),
       onPush((operation: Operation) => {
         if (operation.kind === 'query' && !marked(operation)) unmarked.add(operation.key);
-        if (operation.kind === 'teardown') homeReaders.delete(operation.key);
+        const reader = operation.kind === 'teardown' ? homeReaders.get(operation.key) : undefined;
+        if (reader) reader.active = false;
+        if (operation.kind !== 'query') return;
+        // The ask again on its way; a request that subscribes again takes it (its teardown is let go of).
+        if (operation.context.requestPolicy === 'network-only' && reasked.delete(operation.key)) asking.add(operation.key);
+        withheld.delete(operation.key);
+      }),
+      // The teardown of an ask again on its way waits for its answer (see the module comment).
+      filter((operation: Operation) => {
+        if (operation.kind !== 'teardown' || !asking.has(operation.key)) return true;
+        withheld.add(operation.key);
+        return false;
       }),
       filter((operation: Operation) => {
         if (!passing() || !away(client, operation)) return true;
@@ -265,7 +311,16 @@ export function withDirectiveIsolation(exchanges: readonly Exchange[]): Exchange
           // What the normalized cache answers is in the home values: its readers, and its writes for the other side.
           onPush((result: OperationResult) => {
             if (!passing()) return;
-            if (result.operation.kind === 'query' && result.data != null) homeReaders.set(result.operation.key, { operation: result.operation, types: typesOf(result) });
+            const { key } = result.operation;
+            // The network's answer to an ask again: a teardown that waited for it goes on.
+            if (result.operation.kind === 'query' && asking.has(key) && !result.stale && result.operation.context.requestPolicy === 'network-only') {
+              asking.delete(key);
+              if (withheld.delete(key)) {
+                released.next(makeOperation('teardown', result.operation, result.operation.context));
+                teardownWent(client, key);
+              }
+            }
+            if (result.operation.kind === 'query' && result.data != null) homeReaders.set(key, { operation: result.operation, types: typesOf(result), active: true });
             else if (wrote(result) && started) {
               handed.add(result.operation.key);
               homeWrites.next(result);

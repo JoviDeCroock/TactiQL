@@ -132,5 +132,5 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the edit matrix, cut, on %s'
     } finally {
       rmSync(cut, { recursive: true, force: true });
     }
-  }, compileLimit(60));
+  }, compileLimit(80));
 });
