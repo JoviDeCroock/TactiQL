@@ -2495,16 +2495,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryKeysLabels_UnionQuery!, 'todos')).toEqual(['done', 'text']);
   });
 
-  it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
+  it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`), also under another name in a const or taken out of a module loaded when it runs", () => {
     // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
-    // taken for the class, and the import is in sight. So was a class imported under another name.
+    // taken for the class, and the import is in sight. So was a class imported under another name. So, TACTIQL1001 and
+    // TACTIQL1007, were one under another name in a const (LocalName) and one taken out of `await import(...)` (Loaded):
+    // the const was taken for the class. One of several or annotated as another (EitherClass, AnnotatedClass) is still said.
     const result = compile('libraryConstructed.ts');
-    expect(failures(result.diagnostics)).toEqual([]);
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['43 TACTIQL1001', '48 TACTIQL1001']);
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
-    for (const name of ['SearchedQuery', 'AddedThenSearchedQuery', 'AddedThenSearchedQuery2']) {
+    for (const name of ['SearchedQuery', 'AddedThenSearchedQuery', 'AddedThenSearchedQuery2', 'LoadedQuery', 'LoadedQuery2']) {
       expect(rootFields(all[`libraryConstructed_${name}`]!, 'todos'), name).toEqual(['text']);
     }
-    expect(rootFields(all.libraryConstructed_RenamedQuery!, 'todos')).toEqual(['done']);
+    for (const name of ['RenamedQuery', 'LocalNameQuery', 'LocalNameQuery2']) expect(rootFields(all[`libraryConstructed_${name}`]!, 'todos'), name).toEqual(['done']);
   });
 
   it("says a read off a package's object reached another way than a method called on what holds it, and follows one in a let, made with await or Reflect.construct, filled by an optional method or through another made of the same list", () => {
