@@ -144,6 +144,6 @@ describe('vite build --watch', { timeout: compileLimit(7) }, () => {
     } finally {
       await watcher.close();
     }
-    await vi.waitFor(() => expect(liveWatchdogs()).toBe(watchdogs), { timeout: 5000 });
+    await vi.waitFor(() => expect(liveWatchdogs()).toBe(watchdogs), { timeout: compileLimit(1) });
   });
 });
