@@ -5,9 +5,9 @@
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
-import { Compiler, generatedFiles, liveWatchdogs, loadConfig, type Diagnostic } from '@tactiql/compiler';
-import { keyOf, kindOf } from './stages.ts';
-import { wireOf, type FromWorker, type Job, type JobResult, type ToWorker, type WireDiagnostic } from './wire.ts';
+import { Compiler, generatedFiles, liveWatchdogs, loadConfig } from '@tactiql/compiler';
+import { runJob } from './jobs.ts';
+import type { FromWorker, ToWorker } from './wire.ts';
 
 const port = parentPort!;
 const { root, configFile } = workerData as { root: string; configFile: string };
@@ -15,45 +15,6 @@ const post = (message: FromWorker) => port.postMessage(message);
 
 let compiler: Compiler | undefined;
 let closing = false;
-
-function run(job: Job): JobResult {
-  const started = performance.now();
-  const c = compiler!;
-  if (Object.keys(job.overlay).length || job.restored.length || job.changed.length || job.created.length || job.deleted.length) {
-    c.update({ overlay: job.overlay, restored: job.restored, changed: job.changed, created: job.created, deleted: job.deleted });
-  }
-  const wire = wireOf((file) => c.sourceTextOf(file));
-  const covered: string[] = [];
-  const outside: string[] = [];
-  const diagnostics: WireDiagnostic[] = [];
-  // The file a module is known by in the project (its analysis's).
-  const modules = (files: readonly string[]) => files.flatMap((file) => {
-    const analysis = c.analyze(file);
-    if (!analysis) outside.push(file);
-    return analysis ? [analysis.file] : [];
-  });
-  if (job.stage === 'module') {
-    for (const file of modules(job.files)) {
-      covered.push(file);
-      for (const diagnostic of c.moduleDiagnostics(file) ?? []) if (diagnostic.file === file) diagnostics.push(wire(diagnostic, 'module'));
-    }
-  } else {
-    const files = job.stage === 'file' ? [...new Set(modules(job.files))] : undefined;
-    if (!files || files.length) {
-      const checked = c.check(files);
-      const found: Diagnostic[] = [...checked.diagnostics, ...c.checkedNotes(checked, files)];
-      const own = new Map<string, Set<string>>();
-      const ownOf = (file: string) => {
-        let keys = own.get(file);
-        if (!keys) own.set(file, (keys = new Set((c.moduleDiagnostics(file) ?? []).map(keyOf))));
-        return keys;
-      };
-      for (const diagnostic of found) diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(diagnostic.file))));
-      covered.push(...(files ?? c.sourceFiles()));
-    }
-  }
-  return { type: 'result', stage: job.stage, generation: job.generation, covered, outside, diagnostics, ms: performance.now() - started };
-}
 
 async function close(): Promise<void> {
   closing = true;
@@ -80,7 +41,7 @@ port.on('message', (message: ToWorker) => {
   }
   if (!compiler) return;
   try {
-    post(run(message));
+    post(runJob(compiler, message));
   } catch (error) {
     post({
       type: 'error',

@@ -1,0 +1,68 @@
+/**
+ * One job of the server on a project's compiler: the changes since the last one given to it, then
+ * the stage's check, its diagnostics with ranges in the text checked and the kind of each (see
+ * stages.ts). Runs in the project's worker thread.
+ */
+import type { Compiler, Diagnostic } from '@tactiql/compiler';
+import { keyOf, kindOf } from './stages.ts';
+import { wireOf, type Job, type JobResult, type WireDiagnostic } from './wire.ts';
+
+export function runJob(c: Compiler, job: Job): JobResult {
+  const started = performance.now();
+  if (Object.keys(job.overlay).length || job.restored.length || job.changed.length || job.created.length || job.deleted.length) {
+    c.update({ overlay: job.overlay, restored: job.restored, changed: job.changed, created: job.created, deleted: job.deleted });
+  }
+  const wire = wireOf((file) => c.sourceTextOf(file));
+  const covered: string[] = [];
+  const outside: string[] = [];
+  const diagnostics: WireDiagnostic[] = [];
+  // The file a module is known by in the project (its analysis's).
+  const modules = (files: readonly string[]) => files.flatMap((file) => {
+    const analysis = c.analyze(file);
+    if (!analysis) outside.push(file);
+    return analysis ? [analysis.file] : [];
+  });
+  // What a module's own analysis finds, and what a check of the module alone finds (with its
+  // notes): the stages that can know a diagnostic (see stages.ts). After a check, the scoped check
+  // of one module is mostly what that check already linked.
+  const own = new Map<string, Set<string>>();
+  const ownOf = (file: string) => {
+    let keys = own.get(file);
+    if (!keys) own.set(file, (keys = new Set((c.moduleDiagnostics(file) ?? []).map(keyOf))));
+    return keys;
+  };
+  const scoped = new Map<string, Diagnostic[]>();
+  const scopedOf = (file: string) => {
+    let found = scoped.get(file);
+    if (!found) {
+      const checked = c.check([file]);
+      scoped.set(file, (found = [...checked.diagnostics, ...c.checkedNotes(checked, [file])].filter((diagnostic) => diagnostic.file === file)));
+    }
+    return found;
+  };
+  if (job.stage === 'module') {
+    for (const file of modules(job.files)) {
+      covered.push(file);
+      for (const diagnostic of c.moduleDiagnostics(file) ?? []) if (diagnostic.file === file) diagnostics.push(wire(diagnostic, 'module'));
+    }
+  } else if (job.stage === 'file') {
+    for (const file of new Set(modules(job.files))) {
+      covered.push(file);
+      for (const diagnostic of scopedOf(file)) diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(file), undefined)));
+    }
+  } else {
+    const checked = c.check();
+    const keysOf = new Map<string, Set<string>>();
+    const scopedKeys = (file: string) => {
+      let keys = keysOf.get(file);
+      // A file no module of the project (a package.json the installed Graphcache is read from): no check of its own finds it.
+      if (!keys) keysOf.set(file, (keys = new Set(c.analyze(file) ? scopedOf(file).map(keyOf) : [])));
+      return keys;
+    };
+    for (const diagnostic of [...checked.diagnostics, ...c.checkedNotes(checked)]) {
+      diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(diagnostic.file), scopedKeys(diagnostic.file))));
+    }
+    covered.push(...c.sourceFiles());
+  }
+  return { type: 'result', stage: job.stage, generation: job.generation, covered, outside, diagnostics, ms: performance.now() - started };
+}

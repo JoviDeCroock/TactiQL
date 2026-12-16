@@ -77,14 +77,18 @@ describe('stages', () => {
     expect(merged(previous, [], 'module').map((each) => each.code)).toEqual(['F', 'P']);
   });
 
-  it("tell a module's own diagnostic from one found linking, and from one only the whole project can tell", () => {
+  it("tell a module's own diagnostic from one a check of its module finds, and from one only the whole check finds", () => {
     const own = diagnostic('TACTIQL1002', 3);
+    const linked = diagnostic('TACTIQL1011', 3);
     const keys = new Set([keyOf(own)]);
-    expect(kindOf(own, keys)).toBe('module');
-    expect(kindOf(diagnostic('TACTIQL1002', 9), keys)).toBe('file');
-    expect(kindOf(diagnostic('TACTIQL1011', 3), keys)).toBe('file');
-    expect(kindOf(diagnostic('TACTIQL2001', 3), keys)).toBe('project');
-    expect(kindOf(diagnostic('TACTIQL1094', 3), keys)).toBe('project');
+    expect(kindOf(own, keys, undefined)).toBe('module');
+    expect(kindOf(own, keys, new Set())).toBe('module');
+    // Found by a file stage: what it found.
+    expect(kindOf(linked, keys, undefined)).toBe('file');
+    // Found by the whole check: what a check of its module alone finds, or not.
+    expect(kindOf(linked, keys, new Set([keyOf(linked)]))).toBe('file');
+    expect(kindOf(linked, keys, new Set())).toBe('project');
+    expect(kindOf(diagnostic('TACTIQL1137', 3), keys, new Set([keyOf(linked)]))).toBe('project');
   });
 });
 

@@ -4,9 +4,8 @@
  * - `module`, after each change: the edited module's own analysis and its parse error
  *   (`Compiler.moduleDiagnostics`). It knows nothing of the operations the module's reads are
  *   part of.
- * - `file`, when the editor is idle and on save: `check([file])` with its notes. It knows the
- *   module's operations and those of other modules its reads are part of, not the project-wide
- *   comparisons (two operations or definitions of one name, the installed Graphcache).
+ * - `file`, when the editor is idle and on save: `check([module])` with its notes, for each open
+ *   module. It knows the module's operations and those of other modules its reads are part of.
  * - `full`, on save: `check()` with its notes. It knows everything, for every file.
  *
  * Each diagnostic published for a file has the kind of the stage that first knows it. A stage
@@ -24,9 +23,6 @@ const REPLACES: Record<Stage, readonly Kind[]> = {
   full: ['module', 'file', 'project'],
 };
 
-/** What only a check of the whole project can tell: a name also used in a module not checked, the installed Graphcache. */
-export const PROJECT_CODES: ReadonlySet<string> = new Set(['TACTIQL2001', 'TACTIQL1094', 'TACTIQL1250']);
-
 /** A module that does not parse: the editor's own TypeScript says so where it is. */
 export const UNPARSABLE = 'TACTIQL2008';
 
@@ -35,10 +31,16 @@ export function keyOf(diagnostic: Pick<Diagnostic, 'code' | 'file' | 'start' | '
   return `${diagnostic.code}\u0000${diagnostic.file}\u0000${diagnostic.start}\u0000${diagnostic.end}\u0000${diagnostic.message}`;
 }
 
-/** The kind of a diagnostic a `file` or `full` stage found: `module` when the module's own analysis finds it too. */
-export function kindOf(diagnostic: Diagnostic, own: ReadonlySet<string>): Kind {
+/**
+ * The kind of a diagnostic a `file` or `full` stage found, by what found it: `module` when its
+ * module's own analysis does, `file` when a check of its module alone does (`scoped`; undefined: the
+ * stage is that check), else `project`. Not by its code: whether a check of one module finds a
+ * diagnostic depends on where it is found (a context a component reads, computed where a query in
+ * a module that imports it starts, is found linking that module's operation), not on what it is.
+ */
+export function kindOf(diagnostic: Diagnostic, own: ReadonlySet<string>, scoped: ReadonlySet<string> | undefined): Kind {
   if (own.has(keyOf(diagnostic))) return 'module';
-  return PROJECT_CODES.has(diagnostic.code) ? 'project' : 'file';
+  return !scoped || scoped.has(keyOf(diagnostic)) ? 'file' : 'project';
 }
 
 /** A file's diagnostics after a stage: those of the kinds it knows from `next`, the others from `previous`. */
