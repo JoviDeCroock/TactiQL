@@ -1,0 +1,103 @@
+/**
+ * The language server's parts that need no checker: positions in UTF-16 against the exact text
+ * (CRLF, a lone CR, an emoji), changes applied as an editor sends them, offsets moved to a newer
+ * text, which stage replaces what, and the protocol's framing.
+ */
+import { PassThrough } from 'node:stream';
+import { describe, expect, it } from 'vitest';
+import { Connection, type Message } from '../src/lsp/jsonrpc.ts';
+import { kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
+import { applyChanges, LineIndex, offsetMapper } from '../src/lsp/text.ts';
+import type { Diagnostic } from '@tactiql/compiler';
+
+describe('positions', () => {
+  it('counts lines ended by \\n, \\r\\n and \\r, and characters in UTF-16 code units', () => {
+    const text = 'a\r\nb🎉c\rd\ne';
+    const index = new LineIndex(text);
+    expect(index.position(text.indexOf('b'))).toEqual({ line: 1, character: 0 });
+    // The emoji is two code units.
+    expect(index.position(text.indexOf('c'))).toEqual({ line: 1, character: 3 });
+    expect(index.position(text.indexOf('d'))).toEqual({ line: 2, character: 0 });
+    expect(index.position(text.indexOf('e'))).toEqual({ line: 3, character: 0 });
+    expect(index.position(text.length + 5)).toEqual({ line: 3, character: 1 });
+    for (let offset = 0; offset <= text.length; offset++) {
+      // Inside a \r\n is no position of its own.
+      if (text[offset - 1] === '\r' && text[offset] === '\n') continue;
+      expect(index.offset(index.position(offset))).toBe(offset);
+    }
+    // A character past the end of its line is the end of the line, before its ending.
+    expect(index.offset({ line: 0, character: 9 })).toBe(1);
+    expect(index.offset({ line: 9, character: 0 })).toBe(text.length);
+    expect(index.range(text.indexOf('🎉'), text.indexOf('c'))).toEqual({ start: { line: 1, character: 1 }, end: { line: 1, character: 3 } });
+  });
+
+  it('applies changes in order, each against the text the one before made', () => {
+    const text = 'const a = 1;\r\n// 🎉\r\nconst b = 2;\r\n';
+    const out = applyChanges(text, [
+      { range: { start: { line: 1, character: 3 }, end: { line: 1, character: 5 } }, text: 'party' },
+      { range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } }, text: '' },
+      { range: { start: { line: 1, character: 6 }, end: { line: 1, character: 7 } }, text: 'c' },
+    ]);
+    expect(out).toBe('// party\r\nconst c = 2;\r\n');
+    expect(applyChanges(out, [{ text: 'whole' }])).toBe('whole');
+  });
+
+  it('moves offsets to a newer text: before and after the change they keep their place, inside it they go to its ends', () => {
+    const before = 'one two three';
+    const after = 'one 2 three';
+    const move = offsetMapper(before, after);
+    expect(move(2, 'start')).toBe(2);
+    expect(move(before.indexOf('three'), 'start')).toBe(after.indexOf('three'));
+    expect(move(before.indexOf('wo'), 'start')).toBe(4);
+    expect(move(before.indexOf('wo'), 'end')).toBe(5);
+    expect(offsetMapper(before, before)(7, 'end')).toBe(7);
+    // A line inserted above: everything after it moves down by its length.
+    const above = offsetMapper('x = 1;\n', '// new\nx = 1;\n');
+    expect(above(4, 'start')).toBe(11);
+  });
+});
+
+describe('stages', () => {
+  const diagnostic = (code: string, start: number): Diagnostic => ({ severity: 'error', code, message: code, file: '/p/a.ts', start, end: start + 1, line: 1, column: start + 1 });
+  const entry = (kind: Kind, code: string) => ({ kind, code });
+
+  it('replace only the kinds each stage knows', () => {
+    const previous = [entry('module', 'M'), entry('file', 'F'), entry('project', 'P')];
+    const next = [entry('module', 'M2'), entry('file', 'F2'), entry('project', 'P2')];
+    expect(merged(previous, next, 'module').map((each) => each.code)).toEqual(['F', 'P', 'M2']);
+    expect(merged(previous, next, 'file').map((each) => each.code)).toEqual(['P', 'M2', 'F2']);
+    expect(merged(previous, next, 'full').map((each) => each.code)).toEqual(['M2', 'F2', 'P2']);
+    // A stage that found nothing clears what it knows, and only that.
+    expect(merged(previous, [], 'module').map((each) => each.code)).toEqual(['F', 'P']);
+  });
+
+  it("tell a module's own diagnostic from one found linking, and from one only the whole project can tell", () => {
+    const own = diagnostic('TACTIQL1002', 3);
+    const keys = new Set([keyOf(own)]);
+    expect(kindOf(own, keys)).toBe('module');
+    expect(kindOf(diagnostic('TACTIQL1002', 9), keys)).toBe('file');
+    expect(kindOf(diagnostic('TACTIQL1011', 3), keys)).toBe('file');
+    expect(kindOf(diagnostic('TACTIQL2001', 3), keys)).toBe('project');
+    expect(kindOf(diagnostic('TACTIQL1094', 3), keys)).toBe('project');
+  });
+});
+
+describe('framing', () => {
+  it('reads messages split across chunks and several in one, counting the length in bytes, and answers what is not JSON', () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const read: Message[] = [];
+    new Connection(input, output, (message) => read.push(message), () => {});
+    const frame = (body: string) => `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+    const one = frame(JSON.stringify({ jsonrpc: '2.0', method: 'a', params: { text: '🎉 é' } }));
+    const two = frame(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'b' }));
+    const bytes = Buffer.from(one + two + frame('{ not json'));
+    input.write(bytes.subarray(0, 10));
+    input.write(bytes.subarray(10, 40));
+    expect(read).toEqual([]);
+    input.write(bytes.subarray(40));
+    expect(read).toEqual([{ jsonrpc: '2.0', method: 'a', params: { text: '🎉 é' } }, { jsonrpc: '2.0', id: 1, method: 'b' }]);
+    const answer = output.read() as Buffer;
+    expect(answer.toString('utf8')).toMatch(/^Content-Length: \d+\r\n\r\n\{"jsonrpc":"2.0","id":null,"error":\{"code":-32700/);
+  });
+});

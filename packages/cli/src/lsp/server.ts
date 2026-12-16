@@ -1,0 +1,262 @@
+/**
+ * `tactiql lsp --stdio`: a language server that publishes TactiQL's diagnostics for the
+ * documents an editor has open, unsaved text included, and offers the compiler's fixes as code
+ * actions. Each project (the nearest tactiql config above a document) gets a checker of its own,
+ * started when its first document opens and stopped a while after its last one closes. It
+ * writes nothing into the project.
+ */
+import { existsSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import type { Readable, Writable } from 'node:stream';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Connection, ErrorCodes, type Id, type Message } from './jsonrpc.ts';
+import { Project, type Document, type ProjectHost } from './project.ts';
+import {
+  MessageType,
+  TextDocumentSyncKind,
+  type CodeActionParams,
+  type DidChangeParams,
+  type FileEvent,
+  type InitializeParams,
+  type LspDiagnostic,
+  type TextDocumentItem,
+} from './protocol.ts';
+import { applyChanges } from './text.ts';
+
+const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config.mjs', 'tactiql.config.js', 'tactiql.config.json'];
+
+/** A module the compiler can read: TypeScript or JavaScript, not a declaration file, not a package's. */
+const SOURCE = /\.[cm]?[jt]sx?$/;
+
+/** The config of the project a file is in: the nearest tactiql.config.* above it. */
+export function configAbove(file: string): string | undefined {
+  for (let directory = dirname(file); ; directory = dirname(directory)) {
+    for (const name of CONFIG_FILES) {
+      const candidate = join(directory, name);
+      if (existsSync(candidate)) return candidate;
+    }
+    if (dirname(directory) === directory) return undefined;
+  }
+}
+
+/** The path of a file URI as the checker names it (symbolic links resolved, also of a file not yet on disk). */
+function pathOf(uri: string): string | undefined {
+  if (!uri.startsWith('file:')) return undefined;
+  const path = fileURLToPath(uri);
+  try {
+    return realpathSync.native(path);
+  } catch {
+    try {
+      return join(realpathSync.native(dirname(path)), basename(path));
+    } catch {
+      return path;
+    }
+  }
+}
+
+/** Serves the protocol on `input` and `output` until `exit`; resolves with the exit code (0 after `shutdown`). */
+export function serve(input: Readable, output: Writable, version: string): Promise<number> {
+  return new Promise((resolve) => {
+    new Server(input, output, version, resolve);
+  });
+}
+
+class Server {
+  private readonly connection: Connection;
+  private readonly version: string;
+  private readonly done: (code: number) => void;
+  private readonly projects = new Map<string, Project>();
+  /** Projects stopped, as `tactiql/status` reports them. */
+  private readonly stopped: ReturnType<Project['status']>[] = [];
+  private readonly documents = new Map<string, Document & { project: Project | undefined }>();
+  private initialized = false;
+  private shuttingDown = false;
+  private finished = false;
+  private options = { debounce: 30, idle: 500, closeDelay: 30_000, holdJobs: false };
+  private documentChanges = false;
+  private watchFiles = false;
+
+  constructor(input: Readable, output: Writable, version: string, done: (code: number) => void) {
+    this.version = version;
+    this.done = done;
+    this.connection = new Connection(input, output, (message) => this.received(message), () => void this.finish(1));
+  }
+
+  private received(message: Message): void {
+    if (!('method' in message)) return;
+    if ('id' in message && message.id !== undefined) {
+      void this.request(message.id, message.method, message.params);
+      return;
+    }
+    try {
+      this.notification(message.method, message.params);
+    } catch (error) {
+      this.log(`tactiql: ${message.method} failed: ${(error as Error).stack ?? error}`);
+    }
+  }
+
+  private async request(id: Id, method: string, params: unknown): Promise<void> {
+    if (!this.initialized && method !== 'initialize') return this.connection.fail(id, ErrorCodes.ServerNotInitialized, 'The server is not initialized.');
+    if (this.shuttingDown) return this.connection.fail(id, ErrorCodes.InvalidRequest, 'The server is shutting down.');
+    try {
+      switch (method) {
+        case 'initialize':
+          return this.connection.reply(id, this.initialize(params as InitializeParams));
+        case 'shutdown':
+          this.shuttingDown = true;
+          await Promise.all([...this.projects.values()].map((project) => project.shutdown()));
+          return this.connection.reply(id, null);
+        case 'textDocument/codeAction':
+          return this.connection.reply(id, this.codeActions(params as CodeActionParams));
+        case 'tactiql/status':
+          return this.connection.reply(id, { projects: [...this.projects.values()].map((project) => project.status()), stopped: this.stopped, pid: process.pid });
+        case 'tactiql/release':
+          return this.connection.reply(id, [...this.projects.values()].filter((project) => project.releaseHeld()).length);
+        default:
+          return this.connection.fail(id, ErrorCodes.MethodNotFound, `Unknown method ${method}.`);
+      }
+    } catch (error) {
+      this.connection.fail(id, ErrorCodes.InternalError, `tactiql: ${method} failed: ${(error as Error).message}`);
+    }
+  }
+
+  private initialize(params: InitializeParams) {
+    this.initialized = true;
+    const given = params.initializationOptions ?? {};
+    const number = (value: unknown, fallback: number) => (typeof value === 'number' && value >= 0 ? value : fallback);
+    this.options = {
+      debounce: number(given.debounce, this.options.debounce),
+      idle: number(given.idle, this.options.idle),
+      closeDelay: number(given.closeDelay, this.options.closeDelay),
+      holdJobs: given.holdJobs === true,
+    };
+    this.documentChanges = params.capabilities?.workspace?.workspaceEdit?.documentChanges === true;
+    this.watchFiles = params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
+    return {
+      capabilities: {
+        positionEncoding: 'utf-16',
+        textDocumentSync: { openClose: true, change: TextDocumentSyncKind.Incremental, save: { includeText: false } },
+        codeActionProvider: { codeActionKinds: ['quickfix'] },
+      },
+      serverInfo: { name: 'tactiql', version: this.version },
+    };
+  }
+
+  private notification(method: string, params: unknown): void {
+    switch (method) {
+      case 'initialized':
+        if (this.watchFiles) {
+          // Modules, schemas, configs and tsconfigs changed by something else than the editor (git, codegen).
+          const globs = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', '**/*.{graphql,gql,json}', '**/tactiql.config.*'];
+          this.connection.request('client/registerCapability', {
+            registrations: [{ id: 'tactiql-files', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: globs.map((globPattern) => ({ globPattern })) } }],
+          });
+        }
+        return;
+      case 'exit':
+        void this.finish(this.shuttingDown ? 0 : 1);
+        return;
+      case 'textDocument/didOpen':
+        return this.opened((params as { textDocument: TextDocumentItem }).textDocument);
+      case 'textDocument/didChange': {
+        const { textDocument, contentChanges } = params as DidChangeParams;
+        const document = this.document(textDocument.uri);
+        if (!document) return;
+        document.text = applyChanges(document.text, contentChanges);
+        document.version = textDocument.version;
+        document.project?.change(document);
+        return;
+      }
+      case 'textDocument/didSave': {
+        const document = this.document((params as { textDocument: { uri: string } }).textDocument.uri);
+        document?.project?.save(document);
+        return;
+      }
+      case 'textDocument/didClose': {
+        const document = this.document((params as { textDocument: { uri: string } }).textDocument.uri);
+        if (!document) return;
+        this.documents.delete(document.path);
+        document.project?.close(document);
+        return;
+      }
+      case 'workspace/didChangeWatchedFiles':
+        for (const change of (params as { changes: FileEvent[] }).changes) {
+          const path = pathOf(change.uri);
+          if (!path || path.includes('/node_modules/')) continue;
+          for (const project of this.projects.values()) {
+            if (path === project.configFile || path.startsWith(project.root + '/')) project.fileChanged(path, change.type);
+          }
+        }
+        return;
+    }
+  }
+
+  private document(uri: string) {
+    const path = pathOf(uri);
+    return path === undefined ? undefined : this.documents.get(path);
+  }
+
+  private opened(item: TextDocumentItem): void {
+    const path = pathOf(item.uri);
+    if (!path) return;
+    const document = { uri: item.uri, path, version: item.version, text: item.text, overlaid: false, project: undefined as Project | undefined };
+    this.documents.set(path, document);
+    if (!SOURCE.test(path) || /\.d\.[cm]?ts$/.test(path) || path.includes('/node_modules/')) return;
+    const configFile = configAbove(path);
+    if (!configFile) return;
+    let project = this.projects.get(configFile);
+    if (!project) {
+      project = new Project(configFile, dirname(configFile), this.host());
+      this.projects.set(configFile, project);
+    }
+    document.project = project;
+    project.open(document);
+  }
+
+  private host(): ProjectHost {
+    return {
+      debounce: this.options.debounce,
+      idle: this.options.idle,
+      closeDelay: this.options.closeDelay,
+      holdJobs: this.options.holdJobs,
+      documentChanges: this.documentChanges,
+      publish: (uri, version, diagnostics: LspDiagnostic[]) => {
+        if (!this.finished) this.connection.notify('textDocument/publishDiagnostics', { uri, ...(version === undefined ? {} : { version }), diagnostics });
+      },
+      notify: (method, params) => {
+        if (!this.finished) this.connection.notify(method, params);
+      },
+      log: (message) => this.log(message),
+      error: (message) => {
+        if (this.finished) return;
+        this.connection.notify('window/showMessage', { type: MessageType.Error, message });
+        this.log(message);
+      },
+      uriOf: (path) => this.documents.get(path)?.uri ?? pathToFileURL(path).href,
+      closed: (project) => {
+        this.stopped.push(project.status());
+        if (this.projects.get(project.configFile) === project) this.projects.delete(project.configFile);
+        for (const document of this.documents.values()) if (document.project === project) document.project = undefined;
+      },
+    };
+  }
+
+  private codeActions(params: CodeActionParams) {
+    if (params.context.only && !params.context.only.some((kind) => kind === 'quickfix' || kind === '')) return [];
+    const document = this.document(params.textDocument.uri);
+    if (!document?.project) return [];
+    const ids = new Set((params.context.diagnostics ?? []).flatMap((diagnostic) => (typeof diagnostic.data?.id === 'number' ? [diagnostic.data.id] : [])));
+    return document.project.codeActions(document.path, params.range, ids);
+  }
+
+  private log(message: string): void {
+    if (!this.finished) this.connection.notify('window/logMessage', { type: MessageType.Log, message });
+  }
+
+  private async finish(code: number): Promise<void> {
+    if (this.finished) return;
+    this.finished = true;
+    await Promise.all([...this.projects.values()].map((project) => project.shutdown()));
+    this.done(code);
+  }
+}

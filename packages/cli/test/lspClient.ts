@@ -1,0 +1,240 @@
+/**
+ * A small language server client for the tests: starts `tactiql lsp --stdio`, frames JSON-RPC
+ * messages, keeps every message the server sent, and waits for the next one that matches.
+ */
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const bin = join(here, '..', 'bin', 'tactiql.js');
+export const todos = join(here, '..', '..', '..', 'examples', 'todos');
+
+export interface Position {
+  line: number;
+  character: number;
+}
+export interface Range {
+  start: Position;
+  end: Position;
+}
+export interface Diagnostic {
+  range: Range;
+  severity: number;
+  code: string;
+  source: string;
+  message: string;
+  relatedInformation?: { location: { uri: string; range: Range }; message: string }[];
+  data?: { id: number };
+}
+export interface Published {
+  uri: string;
+  version?: number;
+  diagnostics: Diagnostic[];
+}
+export interface Checked {
+  project: string;
+  stage: 'module' | 'file' | 'full';
+  generation: number;
+  dropped: boolean;
+  uris: string[];
+  ms: number;
+}
+interface Message {
+  jsonrpc: '2.0';
+  id?: number | string | null;
+  method?: string;
+  params?: unknown;
+  result?: unknown;
+  error?: { code: number; message: string };
+}
+
+/** A copy of the todos example to edit, its packages linked, with a JSON config naming the backend. */
+export function copyTodos(root: string, backend: string): string {
+  cpSync(todos, root, { recursive: true, filter: (path) => !relative(todos, path).split('/').includes('node_modules') });
+  symlinkSync(join(todos, 'node_modules'), join(root, 'node_modules'));
+  rmSync(join(root, 'tactiql.config.ts'));
+  writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend }));
+  return root;
+}
+
+export const uriOf = (path: string) => pathToFileURL(path).href;
+
+/** The text a range of a text covers, counted independently of the server: lines split at \r\n, \r or \n, UTF-16 characters. */
+export function textAt(text: string, range: Range): string {
+  const offset = ({ line, character }: Position) => {
+    let at = 0;
+    for (let index = 0; index < line; index++) {
+      const match = /\r\n|\r|\n/g;
+      match.lastIndex = at;
+      const found = match.exec(text);
+      if (!found) return text.length;
+      at = found.index + found[0].length;
+    }
+    return at + character;
+  };
+  return text.slice(offset(range.start), offset(range.end));
+}
+
+/** The position of an offset, counted the same way. */
+export function positionAt(text: string, offset: number): Position {
+  const lines = text.slice(0, offset).split(/\r\n|\r|\n/);
+  return { line: lines.length - 1, character: lines[lines.length - 1]!.length };
+}
+
+/** A text with LSP text edits applied (as an editor applies a workspace edit). */
+export function applyEdits(text: string, edits: readonly { range: Range; newText: string }[]): string {
+  const offset = (position: Position) => {
+    const lines = text.split(/(?<=\r\n|\r(?!\n)|\n)/);
+    let at = 0;
+    for (let index = 0; index < position.line; index++) at += lines[index]?.length ?? 0;
+    return at + position.character;
+  };
+  const sorted = edits.map((edit) => ({ start: offset(edit.range.start), end: offset(edit.range.end), text: edit.newText })).sort((a, b) => b.start - a.start);
+  return sorted.reduce((out, edit) => out.slice(0, edit.start) + edit.text + out.slice(edit.end), text);
+}
+
+export class LspClient {
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly received: Message[] = [];
+  stderr = '';
+  readonly exited: Promise<number | null>;
+  private buffer = Buffer.alloc(0);
+  private nextId = 1;
+  private readonly waiting = new Set<() => void>();
+
+  constructor(cwd: string) {
+    this.child = spawn(process.execPath, [bin, 'lsp', '--stdio'], { cwd, env: { ...process.env, NO_COLOR: '1' } });
+    this.child.stderr.on('data', (chunk) => (this.stderr += chunk));
+    this.child.stdout.on('data', (chunk: Buffer) => {
+      this.buffer = Buffer.concat([this.buffer, chunk]);
+      for (;;) {
+        const end = this.buffer.indexOf('\r\n\r\n');
+        if (end < 0) break;
+        const length = Number(/Content-Length: (\d+)/.exec(this.buffer.subarray(0, end).toString('ascii'))![1]);
+        if (this.buffer.length < end + 4 + length) break;
+        const message = JSON.parse(this.buffer.subarray(end + 4, end + 4 + length).toString('utf8')) as Message;
+        this.buffer = this.buffer.subarray(end + 4 + length);
+        this.received.push(message);
+        // A request of the server (client/registerCapability) is answered.
+        if (message.method && message.id !== undefined && message.id !== null) this.send({ jsonrpc: '2.0', id: message.id, result: null });
+      }
+      for (const wake of [...this.waiting]) wake();
+    });
+    this.exited = new Promise((resolve) => this.child.on('exit', (code) => {
+      for (const wake of [...this.waiting]) wake();
+      resolve(code);
+    }));
+  }
+
+  private send(message: Message): void {
+    const body = Buffer.from(JSON.stringify(message), 'utf8');
+    this.child.stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]));
+  }
+
+  /** Waits until a message from `from` on matches (the server ended: an error with what it printed). */
+  async next<T>(find: (message: Message, index: number) => T | undefined, from = 0): Promise<T> {
+    for (;;) {
+      for (let index = from; index < this.received.length; index++) {
+        const found = find(this.received[index]!, index);
+        if (found !== undefined) return found;
+      }
+      if (this.child.exitCode !== null) throw new Error(`The server ended (${this.child.exitCode}).\n${this.stderr}`);
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          this.waiting.delete(wake);
+          resolve();
+        };
+        this.waiting.add(wake);
+      });
+    }
+  }
+
+  async request<T = unknown>(method: string, params: unknown): Promise<T> {
+    const id = this.nextId++;
+    const from = this.received.length;
+    this.send({ jsonrpc: '2.0', id, method, params });
+    const reply = await this.next((message) => (message.id === id && !message.method ? message : undefined), from);
+    if (reply.error) throw new Error(`${method}: ${reply.error.message}`);
+    return reply.result as T;
+  }
+
+  notify(method: string, params: unknown): void {
+    this.send({ jsonrpc: '2.0', method, params });
+  }
+
+  async initialize(options: Record<string, unknown> = {}): Promise<{ capabilities: Record<string, unknown> }> {
+    const result = await this.request<{ capabilities: Record<string, unknown> }>('initialize', {
+      processId: process.pid,
+      rootUri: null,
+      capabilities: { workspace: { workspaceEdit: { documentChanges: true } } },
+      initializationOptions: options,
+    });
+    this.notify('initialized', {});
+    return result;
+  }
+
+  open(path: string, text = readFileSync(path, 'utf8'), version = 1): void {
+    this.notify('textDocument/didOpen', { textDocument: { uri: uriOf(path), languageId: path.endsWith('x') ? 'typescriptreact' : 'typescript', version, text } });
+  }
+
+  change(path: string, version: number, text: string): void {
+    this.notify('textDocument/didChange', { textDocument: { uri: uriOf(path), version }, contentChanges: [{ text }] });
+  }
+
+  /** Index of the next message, to wait for what comes after it. */
+  get mark(): number {
+    return this.received.length;
+  }
+
+  published(uri: string, from = 0): Published[] {
+    return this.received.slice(from).filter((message) => message.method === 'textDocument/publishDiagnostics' && (message.params as Published).uri === uri)
+      .map((message) => message.params as Published);
+  }
+
+  checks(from = 0): Checked[] {
+    return this.received.slice(from).filter((message) => message.method === 'tactiql/checked').map((message) => message.params as Checked);
+  }
+
+  /** The next `tactiql/checked` of a stage (not dropped) from `from` on. */
+  checked(stage: Checked['stage'], from = 0, dropped = false): Promise<Checked> {
+    return this.next((message) => (message.method === 'tactiql/checked' && (message.params as Checked).stage === stage && (message.params as Checked).dropped === dropped
+      ? message.params as Checked : undefined), from);
+  }
+
+  /** The next `tactiql/checked` of a stage that published a document, from `from` on. */
+  covered(stage: Checked['stage'], uri: string, from = 0): Promise<Checked> {
+    return this.next((message) => {
+      const checked = message.params as Checked;
+      return message.method === 'tactiql/checked' && checked.stage === stage && !checked.dropped && checked.uris.includes(uri) ? checked : undefined;
+    }, from);
+  }
+
+  /** The last publication of a document's diagnostics from `from` on (it must have one). */
+  last(uri: string, from = 0): Published {
+    const all = this.published(uri, from);
+    if (!all.length) throw new Error(`No diagnostics of ${uri} were published.`);
+    return all[all.length - 1]!;
+  }
+
+  async stop(): Promise<number | null> {
+    if (this.child.exitCode === null) {
+      await this.request('shutdown', null);
+      this.notify('exit', null);
+    }
+    return this.exited;
+  }
+}
+
+/** Whether a process is running, by its pid (`ps`, no signal sent). */
+export function running(pid: number): boolean {
+  return spawnSync('ps', ['-o', 'pid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim() !== '';
+}
+
+export function writeProjectFile(root: string, file: string, text: string): string {
+  const path = join(root, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+  return path;
+}

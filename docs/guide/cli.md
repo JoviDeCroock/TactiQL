@@ -28,6 +28,8 @@ tactiql why <file>:<line>[:<col>]  where the reads on a line or at a position en
 tactiql persist [file]             write the persisted operations manifest
 tactiql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 tactiql explain [code]             explain a diagnostic and how to fix it
+tactiql lsp --stdio                the language server for an editor: diagnostics of unsaved edits as you type,
+                                 each diagnostic's fix as a quick fix; writes nothing into the project
 tactiql agents [topic]             print the guide for coding agents, or one topic (--topics, --all)
 ```
 
@@ -43,6 +45,33 @@ looks, every second or every `--poll <ms>`.
 A compiler start (`check`, a dev server, a build) generates the schema module only when the
 schema, the config or TactiQL changed, or the file is not as it was written: a record in
 `node_modules/.cache/tactiql` says so. `tactiql codegen --check` always generates and compares.
+
+### In your editor
+
+`tactiql lsp --stdio` is a language server. An editor that runs it for TypeScript and TSX files,
+beside its own TypeScript server, shows TactiQL's diagnostics while you type, in files you have not
+saved, and offers each diagnostic's fix (what `check --fix` applies) as a quick fix. It checks in
+three steps: after each change, what the module you edit reads (a field with arguments read
+without calling it, data cast to `any`); when you stop typing, what its queries fetch, with the
+queries of other modules its reads are part of; on save, the whole project. A step shows only what
+it can know: a problem only a later step sees stays until that step runs, and a file that does not
+parse keeps its diagnostics until it parses again.
+
+Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
+when its first file opens and stopped 30 seconds after its last one closes. The server writes
+nothing into the project: when the schema module on disk is missing or out of date, it checks
+against the one `tactiql codegen` would write, from memory.
+
+There is no editor extension yet. To start it by hand, give your editor's language client the
+command, run in the package that depends on `@tactiql/cli`. In Neovim (0.10 or later):
+
+```lua
+vim.lsp.start({
+  name = 'tactiql',
+  cmd = { 'npx', '--no', '--', 'tactiql', 'lsp', '--stdio' },
+  root_dir = vim.fs.root(0, { 'tactiql.config.ts', 'tactiql.config.json' }),
+})
+```
 
 Every command has `--help` with an example. Run it in the package that has the config
 and depends on `@tactiql/cli`; elsewhere it says where it looked, names the directories below
