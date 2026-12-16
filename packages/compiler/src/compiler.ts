@@ -415,6 +415,21 @@ export interface UpdateOptions {
   deleted?: readonly string[];
   /** In-memory contents that take precedence over what is on disk. */
   overlay?: Readonly<Record<string, string>>;
+  /**
+   * Files whose in-memory contents end (an editor closed their buffer): the checker reads them
+   * from disk again, and a later `changed` of them is seen. One that is not on disk leaves the
+   * project, as a deleted file does.
+   */
+  restored?: readonly string[];
+}
+
+export interface CompilerOptions {
+  /**
+   * `false`: the compiler writes nothing (an editor's server). The schema module and its
+   * companions, when what is on disk is not what codegen would write, are given to the checker
+   * from memory, and no record of them is kept in `node_modules/.cache`. Default `true`.
+   */
+  writes?: boolean;
 }
 
 /**
@@ -697,6 +712,16 @@ export class Compiler implements AnalysisHost {
   /** The fragments `emptied` made, to the ones they stand in for. */
   private readonly standIns = new WeakMap<FragmentIR, FragmentIR>();
   private overlay = new Map<string, string>();
+  /**
+   * Files that were overlaid and are no longer: the snapshot keeps the text it was given last, even
+   * after the file is deleted (a file created again there would have it), so what is on disk is
+   * given to it again at each change.
+   */
+  private readonly shadowed = new Set<string>();
+  /** Without writes: the generated files the checker gets from memory, which no change on disk replaces. */
+  private readonly generatedInMemory = new Set<string>();
+  /** Whether the compiler writes the generated files (see `CompilerOptions.writes`). */
+  readonly writes: boolean;
   private binders = new Map<string, Binders>();
   /** `returnedUse`, by function; null for none, and while it is being found (a function returning what it returns). */
   private returnedUses = new Map<string, Ast.Node | null>();
@@ -748,19 +773,24 @@ export class Compiler implements AnalysisHost {
   /** Per snapshot: the modules that import each file, directly or not (see `importersOf`). */
   private reverseImports: Map<string, Set<string>> | undefined;
 
-  private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel) {
+  private constructor(config: ResolvedConfig, backend: Backend, schema: SchemaModel, options: CompilerOptions = {}) {
     this.config = config;
     this.backend = backend;
     this.schema = schema;
+    this.writes = options.writes ?? true;
     // (Before the checker starts: a value that is wrong is said, not taken for the default.)
     const limits = limitsOf(process.env.TACTIQL_CHECKER_TIMEOUT);
-    this.writeSchemaModule();
+    if (this.writes) this.writeSchemaModule();
+    else this.generateInMemory();
     this.api = new backend.sync.API({ cwd: config.root });
     const transport = (this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport;
     const pid = transport?.child?.pid;
     this.watchdog = limits && pid ? new Watchdog(pid, { limits }) : undefined;
     guardTransport(transport, () => this.watching());
-    this.snapshot = this.api.createSnapshot({ openProjects: [config.tsconfig] });
+    this.snapshot = this.api.createSnapshot({
+      openProjects: [config.tsconfig],
+      fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
+    });
     this.bind();
     this.checkRuntime();
     this.checkRefetch();
@@ -849,9 +879,9 @@ export class Compiler implements AnalysisHost {
   }
 
   /** `schema`: already built from this config's schema files (`tactiql codegen` builds it once). */
-  static async create(config: ResolvedConfig, schema?: SchemaModel): Promise<Compiler> {
+  static async create(config: ResolvedConfig, schema?: SchemaModel, options: CompilerOptions = {}): Promise<Compiler> {
     const backend = await loadBackend(config.backend, config.root);
-    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later));
+    return new Compiler(config, backend, schema ?? SchemaModel.fromFiles(config.schema, config.later), options);
   }
 
   /**
@@ -864,7 +894,7 @@ export class Compiler implements AnalysisHost {
       throw new Error(`tactiql: the config's backend changed to "${config.backend}": restart to use it.`);
     }
     try {
-      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later));
+      return new Compiler(config, this.backend, SchemaModel.fromFiles(config.schema, config.later), { writes: this.writes });
     } catch (error) {
       // It may have written its schema module: this compiler's is the one in use.
       this.writeSchemaModule();
@@ -872,9 +902,25 @@ export class Compiler implements AnalysisHost {
     }
   }
 
-  /** Writes the generated schema module; returns whether its contents changed. */
+  /** Writes the generated schema module; returns whether its contents changed. Without writes, writes nothing (false). */
   writeSchemaModule(): boolean {
+    if (!this.writes) return false;
     return writeSchemaModule(this.config, this.schema);
+  }
+
+  /**
+   * Without writes: the generated files whose contents on disk are not what codegen would write
+   * (or that are missing), overlaid with what it would write. Returns them, by path.
+   */
+  private generateInMemory(): Record<string, string> {
+    const generated: Record<string, string> = {};
+    for (const { path, code } of generatedFiles(this.config, this.schema)) {
+      if (!this.generatedInMemory.has(path) && existsSync(path) && readFileSync(path, 'utf8') === code) continue;
+      this.overlay.set(path, code);
+      this.generatedInMemory.add(path);
+      generated[path] = code;
+    }
+    return generated;
   }
 
   private bind(): void {
@@ -2176,28 +2222,56 @@ export class Compiler implements AnalysisHost {
 
   /** Brings the compiler up to date with file changes. Invalidates all analyses. */
   update(options: UpdateOptions = {}): void {
-    for (const [file, text] of Object.entries(options.overlay ?? {})) this.overlay.set(file, text);
-    // Snapshots keep earlier overlays, so a file that changed on disk has to be
-    // overlaid again with what is there now.
-    for (const file of options.deleted ?? []) this.overlay.delete(file);
-    for (const file of options.changed ?? []) {
-      if (!this.overlay.has(file)) continue;
-      if (existsSync(file)) this.overlay.set(file, readFileSync(file, 'utf8'));
-      else this.overlay.delete(file);
+    // Without writes, the generated files in memory stay what codegen writes, whatever happens on disk.
+    const onDisk = (files: readonly string[] | undefined) => (files ?? []).filter((file) => !this.generatedInMemory.has(file));
+    const created = onDisk(options.created);
+    const deleted = onDisk(options.deleted);
+    let changed = onDisk(options.changed);
+    for (const [file, text] of Object.entries(options.overlay ?? {})) {
+      this.overlay.set(file, text);
+      this.shadowed.delete(file);
     }
-    const edited = [...(options.changed ?? []), ...Object.keys(options.overlay ?? {})];
-    const local = edited.length > 0 && !options.created?.length && !options.deleted?.length && edited.every((file) => this.isProjectSource(file));
+    // Snapshots keep earlier overlays, so a file that changed on disk has to be
+    // overlaid again with what is there now: in this update only, when it is no longer overlaid.
+    const once = new Map<string, string>();
+    for (const file of onDisk(options.restored)) {
+      if (!this.overlay.delete(file)) continue;
+      this.shadowed.add(file);
+      if (existsSync(file)) once.set(file, readFileSync(file, 'utf8'));
+      else if (!deleted.includes(file)) deleted.push(file);
+    }
+    for (const file of deleted) if (this.overlay.delete(file)) this.shadowed.add(file);
+    for (const file of created) if (this.shadowed.has(file) && existsSync(file)) once.set(file, readFileSync(file, 'utf8'));
+    const gone: string[] = [];
+    for (const file of changed) {
+      if (!this.overlay.has(file) && !this.shadowed.has(file)) continue;
+      if (existsSync(file)) {
+        if (this.overlay.has(file)) this.overlay.set(file, readFileSync(file, 'utf8'));
+        else once.set(file, readFileSync(file, 'utf8'));
+      } else {
+        // The snapshot would keep the last text it was given: the file is deleted.
+        if (this.overlay.delete(file)) this.shadowed.add(file);
+        gone.push(file);
+      }
+    }
+    if (gone.length) {
+      changed = changed.filter((file) => !gone.includes(file));
+      deleted.push(...gone);
+    }
+    const edited = [...changed, ...Object.keys(options.overlay ?? {}), ...once.keys()];
+    const local = edited.length > 0 && !created.length && !deleted.length && edited.every((file) => this.isProjectSource(file));
     const changes = local ? edited : [];
     // Both sides of an import edit count: a caller may stop reading one module and start reading another.
     this.invalidateFieldContributions(changes);
     const previousFiles = this.queryFields.initialized ? this.programFiles() : undefined;
     const previous = this.snapshot;
+    const layer = [...this.overlay, ...once];
     this.snapshot = previous.update({
       fileNotifications:
-        options.changed?.length || options.created?.length || options.deleted?.length
-          ? { changed: [...(options.changed ?? [])], created: [...(options.created ?? [])], deleted: [...(options.deleted ?? [])] }
+        changed.length || created.length || deleted.length
+          ? { changed: [...changed], created: [...created], deleted: [...deleted] }
           : undefined,
-      fileSystem: this.overlay.size ? this.backend.fs.createFileSystemLayer([...this.overlay]) : undefined,
+      fileSystem: layer.length ? this.backend.fs.createFileSystemLayer(layer) : undefined,
       ensurePrograms: true,
     });
     previous.dispose();
@@ -2222,6 +2296,10 @@ export class Compiler implements AnalysisHost {
   /** Re-reads the schema and regenerates the schema module. */
   reloadSchema(): void {
     this.schema = SchemaModel.fromFiles(this.config.schema, this.config.later);
+    if (!this.writes) {
+      this.update({ overlay: this.generateInMemory() });
+      return;
+    }
     this.writeSchemaModule();
     // The companions (graphql.cache.ts) change with the schema too.
     this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
@@ -4928,6 +5006,18 @@ export class Compiler implements AnalysisHost {
     if (analysis.keyedQueries().length) found.push('again');
     if (analysis.laterSites.length || analysis.operations.some((operation) => this.link(operation).parts?.length)) found.push('later-parts');
     return found;
+  }
+
+  /**
+   * What `check` reports of one module before it links any operation: what its own analysis
+   * finds, and its parse error. An editor's first answer while typing; `check([file])` also has
+   * the problems of its operations and of those its reads are part of. Undefined when the file is
+   * not a module of the project.
+   */
+  moduleDiagnostics(file: string): Diagnostic[] | undefined {
+    const analysis = this.analyze(file);
+    if (!analysis) return undefined;
+    return this.shown(unique([...this.parseDiagnostics(analysis), ...analysis.diagnostics]));
   }
 
   check(files?: readonly string[]): CheckResult {
