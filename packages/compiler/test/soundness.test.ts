@@ -2429,6 +2429,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([message(68), message(73), message(79), message(83)]).toEqual([
       expect.stringContaining('"box" is given data at line 67 ("box.from(() => other)")'), expect.stringContaining('at line 72 ("box.group()")'),
       expect.stringContaining('at line 77 ("box.all()")'), expect.stringContaining('at line 83 ("boxes.addAll(')]);
+    // (Was the fallback, "Receive the data as a parameter": the advice is to put the data in where it is read.)
+    expect([68, 73, 79, 83].map((line) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.recipe)).toEqual(Array(4).fill('fill-where-read'));
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     for (const name of ['AddedLaterQuery', 'AddedLaterQuery2', 'ResetLaterQuery', 'onReloadQuery', 'HandedOnQuery', 'HandedOnQuery2', 'ResetInHelperQuery', 'ResetInHelperQuery2']) {
       expect(rootFields(all[`libraryFills_${name}`]!, 'todos'), name).toEqual(['done']);
@@ -4868,6 +4870,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
     expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001']);
     expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
+    // (Through any or an index signature of any, as through unknown: was the fallback, "Receive the data as a parameter".)
+    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(['drop-the-cast', 'drop-the-cast', 'drop-the-cast']);
     expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
   });
 
