@@ -818,6 +818,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 
 | Member | Records |
 | --- | --- |
+| `frame` | not a question: the frame its reads of other files' text are recorded in (text-reads.ts) |
 | `backend` | nothing: every module depends on the program and the config |
 | `checker` | nothing: answers are of types (see **type** above) |
 | `schema` | nothing: every module depends on the schema |
@@ -850,7 +851,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `contextFunctionsOf` | importers: the context's file; analyses: each provider, and each function found |
 | `membersNamed` | names: the name; analyses: each member's file |
 | `memberFunctions` | analyses: the member's file, and each function found |
-| `implementationsByType` | `get`: names, the test files among the members' holders as importers, analyses of each member; `has` and `set`: nothing (a map shared by all analyses) |
+| `implementationsByType` | `get` of an answer another module computed: names, the test files among the members' holders as importers, analyses of each member, and the files computing it read (a `ReadingCache`); of one it computes: what computing it asks |
 | `testOnlyForDispatch` | importers: the file, when it is a test |
 | `signalsFix` | nothing: the config |
 | `keysPassed` | importers: the function's file; analyses: each caller |
@@ -858,12 +859,13 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `returnedValues` | analyses: the function's file |
 | `genericEffectsFor` | analyses: the function's file |
 | `looseEffectsFor` | analyses: the function's file |
-| `writesByType` | nothing: a map shared by all analyses, asked after `membersNamed` for the same name |
+| `writesByType` | the files computing the answer read (a `ReadingCache`); asked after `membersNamed` for the same name, which records the rest |
 | `exportsNamed` | analyses: the loaded module |
 
 The members that record nothing but read another module's code are the gaps a kept analysis
-must close first: `heldValues`, `implementationsByType.has`, `writesByType`, and the
-positions `locate` and `position` give. Today the import closures cover them.
+must close first: `heldValues`, and the positions `locate` and `position` give. Today the
+import closures cover them. Whatever they read of another file's text is also recorded in the
+analysis's frame, where the checker hands out the file's nodes (text-reads.ts).
 
 A dev server asks the session what a change affects (`BuildSession.changed`), and the session
 holds every use. Webpack, Rspack and Next's loader hold only the files a module's output

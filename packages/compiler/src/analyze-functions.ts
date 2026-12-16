@@ -12,6 +12,7 @@ import type { ArgValue, Argument, FeedOrigin, PassedValues, SelectionSet } from 
 import { graphqlName } from './module-names.ts';
 import { isRequiredInput } from './schema-defaults.ts';
 import type { CheckedRead, Target } from './analyze.ts';
+import { framed, type Lazy } from './text-reads.ts';
 
 /** The key of a read, renamed when the keys its site passes say so. */
 export const lookupText = (binding: string, key: string): string => `${binding}?.${key} ?? ${JSON.stringify(key)}`;
@@ -94,6 +95,11 @@ export const variableIn = (value: ArgValue): boolean =>
 export const dependsOnVariable = (argument: Argument): boolean => variableIn(argument.value);
 
 /** A thunk that computes its value once. */
+/** `memo` of a value an analysis hands out to run later: under the frame that made it (see text-reads.ts). */
+export function lazyValue<T>(get: () => T): Lazy<T> {
+  return framed(memo(get));
+}
+
 export function memo<T>(get: () => T): () => T {
   let done = false;
   let value: T;
