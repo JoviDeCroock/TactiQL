@@ -161,6 +161,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('server components on %s', (b
       'TACTIQL1270 app/visitor/api.ts:15:3 warning',
       'TACTIQL1270 app/visitor/api.ts:8:25 warning',
     ]);
+    // use() of a promise kept where it cannot be followed: the recipe is what its sentence says, start the promise where it is
+    // followed and pass it as a prop (was the recipe of the reason it quotes, local-list).
+    expect(diagnostics.find((diagnostic) => diagnostic.file.endsWith('promise/Lost.tsx') && diagnostic.line === 10)!.recipe).toBe('pass-as-parameter');
     // connect(signal) is a browser session's: what a server does instead.
     const session = diagnostics.find((diagnostic) => diagnostic.file.endsWith('session/page.tsx'))!;
     expect(session.message).toContain('connect(signal) is for a browser session');
