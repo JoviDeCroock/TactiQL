@@ -22,7 +22,7 @@ const schema = buildSchema(SDL);
 export const CONFIG = { operationDirectives: { inContext: ['country'] } };
 
 export const FILES: Record<string, string> = {
-  'App.tsx': `import { connect, definePages, startMutation, startPages, startQuery, startSubscription, temporaryId } from './graphql';
+  'App.tsx': `import { connect, definePages, refetch, startMutation, startPages, startQuery, startSubscription, temporaryId } from './graphql';
 
 export { connect };
 
@@ -35,11 +35,14 @@ export const handles: {
   setAuthor?: (id: string, name: string) => Promise<unknown>;
   add?: (text: string) => Promise<unknown>;
   more?: () => void;
+  refetchById?: Record<string, () => Promise<unknown>>;
 } = {};
 
 /** A todo by id: its text, whether done, and its author's name. */
 export function ById({ id }: { id: string }) {
-  const todo = startQuery().todo({ id });
+  const query = startQuery();
+  const todo = query.todo({ id });
+  (handles.refetchById ??= {})[id] = () => refetch(query);
   return <p>{todo ? \`\${todo.id} \${todo.text} \${todo.done ? 'done' : 'open'} by \${todo.author.name}\` : 'none'};</p>;
 }
 
@@ -107,6 +110,8 @@ export type Handles = {
   setAuthor(id: string, name: string): Promise<unknown>;
   add(text: string): Promise<unknown>;
   more(): void;
+  /** `refetch()` of the ById of each id. */
+  refetchById: Record<string, () => Promise<unknown>>;
 };
 
 /** One request the server received: the operation's name and its variables. */
@@ -115,13 +120,17 @@ export interface Sent {
   variables: Record<string, unknown>;
 }
 
-/** The server: its data, every request it received (subscriptions too), and a way to send a subscription's event. */
-export function createServer() {
+/**
+ * The server: its data, every request it received (subscriptions too), and a way to send a
+ * subscription's event. `more` todos after the three (t4, t5, ...: Grace's, open).
+ */
+export function createServer(more = 0) {
   const users = new Map([['u1', 'Ada'], ['u2', 'Grace']]);
   const todos = [
     { id: 't1', text: 'one', done: false, author: 'u1', comments: ['first'] },
     { id: 't2', text: 'two', done: false, author: 'u2', comments: [] as string[] },
     { id: 't3', text: 'three', done: false, author: 'u1', comments: [] as string[] },
+    ...Array.from({ length: more }, (_, index) => ({ id: `t${index + 4}`, text: `todo ${index + 4}`, done: false, author: 'u2', comments: [] as string[] })),
   ];
   let added = 0;
   /** A user, whose todoCount is how many of their todos are open: a toggle changes it, and its result does not carry it. */
