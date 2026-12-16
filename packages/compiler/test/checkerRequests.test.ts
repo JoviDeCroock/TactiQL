@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
-import type { Sync } from '../src/backend.ts';
+import type { Ast, Sync } from '../src/backend.ts';
 import { TypeFacts } from '../src/facts.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { runtimeStub } from './projectRuntime.ts';
@@ -160,6 +160,110 @@ export function Page() {
     expect(inert.result.operations[0]!.document).toMatch(/\btext\b/);
     expect(inert.requests('getTypeOfSymbol')).toBeLessThan(10);
   }, compileLimit(1));
+
+  it("asks a project generic's members for their signatures, and the signatures for their returns, in a batch each", async () => {
+    // Was: one getSignaturesOfType per member and one getReturnTypeOfSignature per signature: for the 64 members of Box<Todo>,
+    // 143 of the requests counted here.
+    const members = Array.from({ length: 63 }, (_, i) => `f${i}(): ${i};`);
+    const { result, requests } = await check(`import { startQuery, type Todo } from './graphql';
+interface Box<T> { ${members.join(' ')} f63(): T }
+declare function boxOf<T>(rows: readonly T[]): Box<T>;
+function show(box: Box<Todo>) { return box.f63().text; }
+export function page() { return show(boxOf(startQuery().todos({ limit: 1 }))); }`);
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1001', 'TACTIQL1001']);
+    expect(requests('getSignaturesOfType', 'getReturnTypeOfSignature', 'batchRequests')).toBeLessThan(24);
+  }, compileLimit(1));
+
+  it("asks a file for a binding's references once, however many calls follow it", async () => {
+    // Was: the references to `todo` in label and keep, and to `copy`, asked again at each of the three calls, 9 requests.
+    const { result, requests } = await check(`import { startQuery, type Todo } from './graphql';
+function label(todo: Todo) { return todo.text; }
+function keep(todo: Todo) { const copy = todo; return copy.done; }
+export function a() { return label(startQuery().todo({ id: 'a' })!) + keep(startQuery().todo({ id: 'a' })!); }
+export function b() { return label(startQuery().todo({ id: 'b' })!) + keep(startQuery().todo({ id: 'b' })!); }
+export function c() { return label(startQuery().todo({ id: 'c' })!) + keep(startQuery().todo({ id: 'c' })!); }`);
+    expect(result.diagnostics).toEqual([]);
+    // (One query per call: three of them select text in label's fragment, three done in keep's.)
+    expect(result.operations.map((operation) => /fragment \w+ on Todo \{[^}]*\b(text|done)\b/.exec(operation.document)?.[1]).sort())
+      .toEqual(['done', 'done', 'done', 'text', 'text', 'text']);
+    expect(requests('getReferencesToSymbolInFile')).toBe(3);
+  }, compileLimit(1));
+});
+
+describe.each<BackendName>(['typescript', 'tsrs'])('held types on %s', (backend) => {
+  it("are what each member of a project generic returns, or the member where it is no function, in order, from two batches", async () => {
+    // Each shape the batches must answer as one request per member and signature did: members with no signature, overloads,
+    // index signatures, optional and union members, the same type in several members, a type that holds itself, one with no
+    // member, and a wide one: 3000 members in one batch each. (The transport has no limit to hit there: neither backend's
+    // client asks for pages unless given maxResponseBytesPerPage, which the compiler does not give, and a batch has no
+    // count limit.)
+    const wide = Array.from({ length: 3000 }, (_, i) => `w${i}(): ${i % 7 ? `'w${i}'` : 'T'};`);
+    const root = mkdtempSync(join(tmpdir(), 'tactiql-held-'));
+    let compiler: Compiler | undefined;
+    try {
+      mkdirSync(join(root, 'src'));
+      copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
+      for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(root, name));
+      writeFileSync(join(root, 'src', 'Shapes.ts'), `import type { Todo } from './graphql';
+interface Wide<T> { ${wide.join(' ')} }
+interface Mixed<T> { name: string; row: T; get(): T; maybe?: () => T; either: (() => T) | T; take(row: T): void; [index: number]: T }
+interface Over<T> { pick(): T; pick(index: number): readonly T[]; pick(id: string, all: true): T[] }
+interface Same<T> { a(): T; b(): T; c: () => T; d: () => T }
+interface Tree<T> { value: T; children(): Tree<T>[]; parent?: Tree<T>; walk(visit: (node: Tree<T>) => void): Tree<T> }
+interface Indexed<T> { [key: string]: T | (() => T) }
+interface Plain<T> { first: T; count: number }
+interface Bare<T> { size: number; marker?: T extends never ? never : unknown }
+interface Empty<T> {}
+declare const wide: Wide<Todo>;
+declare const mixed: Mixed<Todo>;
+declare const over: Over<Todo>;
+declare const same: Same<Todo>;
+declare const tree: Tree<Todo>;
+declare const indexed: Indexed<Todo>;
+declare const plain: Plain<Todo>;
+declare const bare: Bare<Todo>;
+declare const empty: Empty<Todo>;
+`);
+      compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      const { checker, facts } = compiler;
+      const file = compiler.sourceFileOf(join(root, 'src', 'Shapes.ts'))!;
+      const types = new Map<string, Sync.Type>();
+      file.forEachChild((statement) => {
+        const declaration = (statement as Ast.VariableStatement).declarationList?.declarations[0];
+        if (declaration) types.set((declaration.name as Ast.Identifier).text, checker.getTypeAtLocation(declaration.name));
+      });
+      const { SignatureKind } = compiler.backend.sync;
+      // What one request per member and per signature gives.
+      const oneByOne = (type: Sync.Type) => {
+        const [properties, indexes] = facts.recordMembers(type);
+        const members = [...(properties.length ? facts.typesOfSymbols(properties) : []), ...indexes.map((info) => info.valueType)];
+        return members.filter((member) => !!member).flatMap((member) => {
+          const signatures = checker.getSignaturesOfType(member, SignatureKind.Call);
+          return signatures.length ? signatures.map((signature) => checker.getReturnTypeOfSignature(signature)) : [member];
+        });
+      };
+      const held = (type: Sync.Type) => (facts as unknown as { heldTypes(type: Sync.Type): readonly Sync.Type[] }).heldTypes(type);
+      for (const [name, type] of types) {
+        // (Its members' own types first, as heldTypes asks them: what is counted is the members' signatures and returns.)
+        const [properties] = facts.recordMembers(type);
+        if (properties.length) facts.typesOfSymbols(properties);
+        const counts = countRequests(compiler);
+        const first = held(type);
+        // Two batches at most (was a request per member and one per signature: 6000 for the wide one); none for no member.
+        expect([...counts.values()].reduce((sum, count) => sum + count, 0), name).toBeLessThanOrEqual(name === 'empty' ? 0 : 2);
+        counts.clear();
+        // Asked again: the same answer, with no request.
+        expect(held(type), name).toBe(first);
+        expect(counts.size, name).toBe(0);
+        // (The client keeps what the checker answered: one by one after the batches, the answers are the batches' own,
+        // so this compares the order and the grouping, which is what the batches could get wrong.)
+        expect(first.map((each) => checker.typeToString(each)), name).toEqual(oneByOne(type).map((each) => checker.typeToString(each)));
+      }
+    } finally {
+      compiler?.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, compileLimit(2));
 });
 
 describe('type arguments', () => {
