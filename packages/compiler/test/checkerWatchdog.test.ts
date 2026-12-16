@@ -258,7 +258,7 @@ describe('the watchdog over a stand-in checker', () => {
     // (Its source replaced, the worker never looks at the pid.)
     const watchdog = startWatchdog(process.pid, { limits: small, source: 'throw new Error("refused")' }, () => lost++, (error) => said.push((error as Error).message));
     expect(watchdog).toBeDefined();
-    await vi.waitFor(() => expect(lost).toBe(1), { timeout: 5000 });
+    await vi.waitFor(() => expect(lost).toBe(1), { timeout: compileLimit(1) });
     expect(said).toEqual(['refused']);
     expect(liveWatchdogs()).toBe(before);
     expect(watchdog!.ended()).toBeUndefined();
