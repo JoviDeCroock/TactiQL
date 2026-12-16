@@ -93,6 +93,7 @@ export class Project {
   private watched: Set<string>;
   private generated = new Set<string>();
   private closing: Promise<void> | undefined;
+  private restarting: Promise<void> | undefined;
   private release: (() => void) | undefined;
 
   constructor(configFile: string, root: string, host: ProjectHost) {
@@ -428,19 +429,31 @@ export class Project {
     return actions;
   }
 
-  /** The config, schema or tsconfig changed: a new compiler, the open documents checked again. */
-  private async restart(): Promise<void> {
-    if (this.state === 'closed') return;
+  /**
+   * The config, schema or tsconfig changed: a new compiler, the open documents checked again.
+   * One at a time: a restart asked while one stops the old worker joins it, since the worker it
+   * starts reads the files as they are then. One asked once the new worker has started (it may
+   * have read them already) stops that one in turn.
+   */
+  private restart(): Promise<void> {
+    if (this.state === 'closed') return Promise.resolve();
     // What the old compiler still finishes is of another config: dropped.
     this.generation++;
-    await this.stopWorker();
-    // Shut down while the old one stopped.
-    if ((this.state as Project['state']) === 'closed') return;
-    for (const path of this.documents.keys()) this.queue(path);
-    this.sent.clear();
-    this.busy = undefined;
-    this.held = undefined;
-    this.start();
+    this.restarting ??= (async () => {
+      try {
+        await this.stopWorker();
+      } finally {
+        this.restarting = undefined;
+      }
+      // Shut down while the old one stopped.
+      if ((this.state as Project['state']) === 'closed') return;
+      for (const path of this.documents.keys()) this.queue(path);
+      this.sent.clear();
+      this.busy = undefined;
+      this.held = undefined;
+      this.start();
+    })();
+    return this.restarting;
   }
 
   /**

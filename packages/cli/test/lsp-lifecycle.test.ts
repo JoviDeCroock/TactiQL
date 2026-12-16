@@ -49,6 +49,55 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     }
   }
 
+  it('starts one checker for restarts that come together: two watched files in one notification, two documents opened in one read after a crash', { timeout: compileLimit(8) }, async () => {
+    const root = project('single');
+    // A config that ends the worker it is loaded in once a file named crash is there.
+    rmSync(join(root, 'tactiql.config.json'));
+    writeFileSync(join(root, 'tactiql.config.mjs'), [
+      "import { existsSync } from 'node:fs';",
+      "const crash = new URL('./crash', import.meta.url);",
+      'setInterval(() => { if (existsSync(crash)) process.exit(3); }, 10).unref();',
+      `export default { schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true, backend: '${backend}' };`,
+      '',
+    ].join('\n'));
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const list = join(root, 'src', 'TodoList.tsx');
+    const app = join(root, 'src', 'App.tsx');
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(item);
+      await client.covered('file', uriOf(item), mark);
+      const { pid: server, projects: [first] } = await client.request<Status>('tactiql/status', null);
+
+      // A checkout changes the schema and the tsconfig: one notification, two restarts asked.
+      mark = client.mark;
+      client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uriOf(join(root, 'schema.graphql')), type: 2 }, { uri: uriOf(join(root, 'tsconfig.json')), type: 2 }] });
+      await client.covered('file', uriOf(item), mark);
+      const restarted = await client.request<Status>('tactiql/status', null);
+      expect(restarted.projects).toEqual([expect.objectContaining({ state: 'ready' })]);
+      const second = restarted.projects[0]!.checkerPid;
+      expect(second).not.toBe(first!.checkerPid);
+      expect(live(server)).toEqual([second]);
+
+      // The worker ends on its own; two documents opened in one read start it again, once.
+      writeFileSync(join(root, 'crash'), '');
+      await until(client, (status) => status.projects[0]?.state === 'failed');
+      rmSync(join(root, 'crash'));
+      expect(live(server)).toEqual([]);
+      mark = client.mark;
+      client.notifyAll([LspClient.opening(list), LspClient.opening(app)]);
+      await client.covered('file', uriOf(list), mark);
+      await client.covered('file', uriOf(app), mark);
+      const revived = await client.request<Status>('tactiql/status', null);
+      expect(revived.projects).toEqual([expect.objectContaining({ state: 'ready' })]);
+      expect(live(server)).toEqual([revived.projects[0]!.checkerPid]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
   it('ends a check that runs when the project restarts or shuts down: nothing of it is published, no checker is left', { timeout: compileLimit(4) }, async () => {
     const root = project('cut');
     const item = join(root, 'src', 'TodoItem.tsx');
