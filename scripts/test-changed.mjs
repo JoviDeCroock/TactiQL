@@ -8,13 +8,15 @@ const root = join(fileURLToPath(import.meta.url), '..', '..');
 const args = process.argv.slice(2);
 const list = args.includes('--list');
 const base = args.find((arg) => !arg.startsWith('--')) ?? 'origin/main';
+/** `--changed=a,b`: these files in place of git's (what the script's own test gives it). */
+const given = args.find((arg) => arg.startsWith('--changed='))?.slice('--changed='.length).split(',').filter(Boolean);
 
 /** Always run: the CLI's commands and the config, which any compiler change can move. */
 const CONTRACT = ['packages/cli/test/cli.test.ts', 'packages/compiler/test/config.test.ts'];
 
 const git = (...rest) => execFileSync('git', rest, { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
 // A deleted file counts too: the tests that read a fixture's module that is gone.
-const changed = [...new Set([...git('diff', '--name-only', '--no-renames', base), ...git('ls-files', '--others', '--exclude-standard')])];
+const changed = given ?? [...new Set([...git('diff', '--name-only', '--no-renames', base), ...git('ls-files', '--others', '--exclude-standard')])];
 const exists = (file) => existsSync(join(root, file));
 
 /** How tests run: a vitest config, a package's manifest or tsconfig (`pnpm test` type-checks first), the lockfile, the workspace. */
@@ -47,9 +49,12 @@ const isModule = (file) => /\.(ts|tsx|mts|js|mjs)$/.test(file) && !file.endsWith
  * deps fixture).
  */
 const texts = new Map();
+/** The test and the helpers it imports, directly or not. */
+const helpers = new Map();
 function textOf(test) {
   if (texts.has(test)) return texts.get(test);
   const seen = new Set();
+  helpers.set(test, seen);
   const parts = [];
   const visit = (file) => {
     if (seen.has(file)) return;
@@ -100,6 +105,190 @@ function readersOf(file) {
 }
 
 /**
+ * The tests that read a package's source module as text, by its path: a test (or a helper it
+ * imports) that joins its own package's `src` directory (`join(here, '..', 'src')`) and names the
+ * module (`'analyze.ts'`), as foreignReads.test.ts and soundnessSites.test.ts read the analysis
+ * for SOUNDNESS.md's tables. `vitest related` follows imports only, and these import nothing of it.
+ */
+function pathReadersOf(file) {
+  const source = /^packages\/([^/]+)\/src\/(.+)$/.exec(file);
+  if (!source || !isModule(file)) return [];
+  const [, pkg, rest] = source;
+  return all.filter((test) => test.startsWith(`packages/${pkg}/test/`) && /join\([^)]*'\.\.', 'src'\)/.test(textOf(test)) && textOf(test).includes(`'${rest}'`));
+}
+
+/**
+ * The modules a package's build is made of, as a test that runs the build reaches them: its
+ * entries (each `exports` target and `bin`, from `dist` back to `src`) and what they import,
+ * transitively, through other packages of the workspace too (`@tactiql/compiler`). Imports are
+ * read from the head of each module, where they stand: an `import` in a template literal further
+ * down (the code `tactiql init` writes) is text, not one.
+ */
+const builds = new Map();
+function buildOf(pkg) {
+  if (builds.has(pkg)) return builds.get(pkg);
+  const modules = new Set();
+  builds.set(pkg, modules);
+  const visit = (file) => {
+    if (!file || modules.has(file)) return;
+    modules.add(file);
+    for (const specifier of headImports(readFileSync(join(root, file), 'utf8'))) {
+      const workspace = /^@tactiql\/([^/]+)(\/.+)?$/.exec(specifier);
+      if (workspace) {
+        if (exists(`packages/${workspace[1]}/package.json`)) for (const entry of entriesOf(workspace[1], workspace[2] ? `.${workspace[2]}` : '.')) visit(entry);
+      } else if (specifier.startsWith('.')) visit(sourceAt(relative(root, join(root, dirname(file), specifier))));
+    }
+  };
+  for (const entry of entriesOf(pkg)) visit(entry);
+  return modules;
+}
+
+/** A package's entry modules in `src`: those of one export (`.`, `./react`), or of every export and bin. */
+function entriesOf(pkg, only) {
+  const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
+  const targets = [];
+  const collect = (value) => (typeof value === 'string' ? targets.push(value) : value && typeof value === 'object' && Object.values(value).forEach(collect));
+  for (const [path, value] of Object.entries(manifest.exports ?? {})) if (only === undefined || path === only) collect(value);
+  if (only === undefined) collect(manifest.bin);
+  const entries = new Set();
+  for (const target of targets) {
+    const file = `packages/${pkg}/${target.replace(/^\.\//, '')}`;
+    if (file.startsWith(`packages/${pkg}/bin/`)) {
+      entries.add(file);
+      for (const specifier of headImports(readFileSync(join(root, file), 'utf8'))) if (specifier.startsWith('.')) entries.add(sourceAt(relative(root, join(root, dirname(file), specifier))));
+    } else entries.add(sourceAt(file.replace(`packages/${pkg}/dist/`, `packages/${pkg}/src/`)));
+  }
+  return [...entries].filter(Boolean);
+}
+
+/** The source module a path names: `x.js` of `dist` or `src` as `x.ts`/`x.tsx`, a directory as its index. */
+function sourceAt(path) {
+  const bare = path.replace(/\.d\.ts$|\.(js|mjs|ts|tsx)$/, '');
+  return [path, `${bare}.ts`, `${bare}.tsx`, `${bare}.mjs`, `${bare}.js`, join(bare, 'index.ts')].find((candidate) => !candidate.endsWith('.d.ts') && isModule(candidate) && exists(candidate));
+}
+
+/** The specifiers of the `import` and `export ... from` statements a module starts with (comments between them). */
+function headImports(text) {
+  const out = [];
+  let at = 0;
+  for (;;) {
+    const rest = text.slice(at);
+    const space = /^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|#![^\n]*)*/.exec(rest)[0].length;
+    at += space;
+    if (!/^(import|export)\b/.test(text.slice(at))) break;
+    const end = text.indexOf(';', at);
+    const statement = text.slice(at, end < 0 ? undefined : end);
+    const specifier = /\bfrom\s*['"]([^'"]+)['"]\s*$/.exec(statement)?.[1] ?? /^import\s*['"]([^'"]+)['"]/.exec(statement)?.[1];
+    if (!specifier) break;
+    out.push(specifier);
+    at = end < 0 ? text.length : end + 1;
+  }
+  return out;
+}
+
+/**
+ * The packages a test runs as built (their `dist`), which `vitest related` cannot follow back to
+ * their sources, each with how: it runs the CLI's `bin/tactiql.js` (spawned, or an app's installed
+ * copy), imports its own package's `../dist/`, copies a package's `dist` into a project, names
+ * `@tactiql/<name>` (an import, or the code of a project it writes and builds), or is a test of an
+ * example, whose code and bundler config load the packages it depends on.
+ */
+function builtFor(test) {
+  const text = textOf(test);
+  const out = new Map();
+  const reach = (pkg, how) => exists(`packages/${pkg}/package.json`) && !out.has(pkg) && !!out.set(pkg, how);
+  if (/bin\/tactiql\.js|'bin', 'tactiql\.js'/.test(text)) reach('cli', 'runs bin/tactiql.js');
+  const own = /^packages\/([^/]+)\/test\//.exec(test)?.[1];
+  if (own && /['"]\.\.\/dist\//.test(text)) reach(own, `imports ../dist`);
+  for (const [, pkg] of text.matchAll(/'\.\.', '([\w-]+)'\)/g)) if (text.includes("'dist'")) reach(pkg, `copies packages/${pkg}/dist, compiles against packages/${pkg}'s built declarations`);
+  for (const file of helpers.get(test)) {
+    for (const specifier of headImports(readFileSync(join(root, file), 'utf8'))) {
+      const pkg = /^@tactiql\/([^/]+)/.exec(specifier)?.[1];
+      if (pkg) reach(pkg, `imports @tactiql/${pkg}`);
+    }
+  }
+  const example = /^examples\/([^/]+)\/test\//.exec(test)?.[1];
+  if (example) {
+    // Its app, configs and scripts (`tactiql codegen`) load what the example depends on.
+    const manifest = JSON.parse(readFileSync(join(root, 'examples', example, 'package.json'), 'utf8'));
+    for (const name of Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })) {
+      const pkg = /^@tactiql\/([^/]+)$/.exec(name)?.[1];
+      if (pkg) reach(pkg, `a test of examples/${example}, which depends on ${name}`);
+    }
+  }
+  // A project of the test directory with a bundler's config (vitest-fixture, deps-fixture): the test runs it.
+  if (own) {
+    for (const project of projectsOf(own)) {
+      const name = project.slice(project.lastIndexOf('/') + 1);
+      if (!text.includes(`'${name}'`) && !text.includes(`${name}/`)) continue;
+      for (const [pkg, file] of loadsOf(project)) reach(pkg, `runs ${project}, whose ${file} imports @tactiql/${pkg}`);
+    }
+  }
+  // Fail safe: a package named any other way (in a string, a template, a spawn's argument, a config
+  // the test names) is one the test may run as built, by a way the rules above do not follow.
+  const names = [...text.matchAll(/@tactiql\/([\w-]+)|\bpackages\/([\w-]+)|'\.\.', '([\w-]+)'/g)].map((match) => match[1] ?? match[2] ?? match[3]);
+  for (const pkg of names) if (reach(pkg, `names ${pkg} in a way the script does not follow`)) unfollowed.set(test, [...(unfollowed.get(test) ?? []), pkg]);
+  return out;
+}
+
+/** The tests that name a package in a way `builtFor` does not follow, with the packages (`--list`'s summary, `--unfollowed`). */
+const unfollowed = new Map();
+
+/** The directories of a package's tests (`test/<name>`, `test/fixtures/<name>`) with a vite, vitest or next config. */
+function projectsOf(pkg) {
+  const dirs = [];
+  const look = (dir) => {
+    if (!existsSync(join(root, dir))) return;
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      const path = `${dir}/${entry.name}`;
+      if (readdirSync(join(root, path)).some((file) => /^(vite|vitest|next)\.config\.[cm]?[jt]s$/.test(file))) dirs.push(path);
+    }
+  };
+  look(`packages/${pkg}/test`);
+  look(`packages/${pkg}/test/fixtures`);
+  return dirs;
+}
+
+/** The packages a project's own modules and configs import (its app, its vite or vitest config), each with one module that does. */
+const projects = new Map();
+function loadsOf(project) {
+  if (projects.has(project)) return projects.get(project);
+  const loads = new Map();
+  projects.set(project, loads);
+  const walk = (dir) => {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (!['node_modules', 'dist', 'test', '.next', 'out'].includes(entry.name) && !entry.name.startsWith('.')) walk(path);
+      } else if (isModule(path)) {
+        for (const specifier of headImports(readFileSync(join(root, path), 'utf8'))) {
+          const pkg = /^@tactiql\/([^/]+)/.exec(specifier)?.[1];
+          if (pkg && !loads.has(pkg)) loads.set(pkg, path.slice(project.length + 1));
+        }
+      }
+    }
+  };
+  walk(project);
+  return loads;
+}
+
+/** The tests that run a build a changed source module is part of, with how they run it. */
+function buildRunnersOf(file) {
+  if (!/^packages\/[^/]+\/(src|bin)\//.test(file) || !isModule(file)) return [];
+  const out = [];
+  for (const test of all) {
+    for (const [pkg, how] of builtFor(test)) {
+      if (buildOf(pkg).has(file)) {
+        out.push([test, `${how}: built from ${file}`]);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Why a change runs the whole edit matrix, if it does: the build session (`build.ts`), the
  * compiler's dependency code (a change to `compiler.ts` whose lines or functions name it), a
  * plugin's code, or the matrix itself.
@@ -136,11 +325,14 @@ const setup = changed.filter(isSetup);
 const unread = [];
 for (const file of changed) {
   if (file === 'scripts/install.mjs') add('packages/cli/test/install.test.ts', 'runs the source installer');
+  if (file === 'scripts/test-changed.mjs') add('packages/cli/test/test-changed.test.ts', 'runs this script');
   if (setup.includes(file) || file.startsWith('scripts/')) continue;
   if (isTest(file)) {
     if (exists(file)) add(file, 'changed');
     continue;
   }
+  for (const test of pathReadersOf(file)) add(test, `reads ${file} by its path`);
+  for (const [test, why] of buildRunnersOf(file)) add(test, why);
   const readers = readersOf(file);
   // The README and the guide link to headings and files across the repository.
   if (file.endsWith('.md') || file.startsWith('skills/')) add('packages/cli/test/guide-links.test.ts', `links to ${file}`);
@@ -151,11 +343,14 @@ for (const file of changed) {
   for (const test of readers) add(test, `reads ${file}`);
 }
 
-console.log(`Changed since ${base}: ${changed.length} file(s), ${sources.length} source module(s).`);
+console.log(`Changed ${given ? '(--changed)' : `since ${base}`}: ${changed.length} file(s), ${sources.length} source module(s).`);
 if (setup.length) console.log(`  ${setup.join(', ')} changed: that concerns every test, run pnpm test.`);
 for (const [test, why] of reasons) console.log(`  ${test}  (${why})`);
 if (sources.length) console.log(`  and the tests importing: ${sources.join(', ')}`);
 if (unread.length) console.log(`  read by no test: ${unread.join(', ')}`);
+for (const test of all) builtFor(test);
+if (unfollowed.size) console.log(`  ${unfollowed.size} test(s) name a package in a way the script does not follow, and run for any change of its build (--unfollowed lists them).`);
+if (args.includes('--unfollowed')) for (const [test, packages] of unfollowed) console.log(`    ${test}: ${packages.join(', ')}`);
 if (matrixReasons.length) console.log(`  and the edit matrix (pnpm test:matrix, hours: run it alone on a quiet machine; not run here), for: ${matrixReasons.join(', ')}`);
 if (list) process.exit(0);
 

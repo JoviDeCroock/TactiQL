@@ -93,7 +93,7 @@ fragment TodoItem_todo on Todo {
   status
   text
 }
-# why each field: tactiql print TodoListQuery --json --fields
+# why each field: pnpm exec tactiql print TodoListQuery --json --fields
 ```
 
 The row's `todo.author.id === viewer?.id` reads from two places, a fragment and a context;

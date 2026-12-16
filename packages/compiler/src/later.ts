@@ -27,7 +27,7 @@ import {
 } from 'graphql';
 import { createHash } from 'node:crypto';
 import { askedAgain } from './again.ts';
-import { asSent } from './link.ts';
+import { asSent } from './link-functions.ts';
 import type { FragmentIR, SelectionSet } from './ir.ts';
 import type { SchemaModel } from './schema.ts';
 

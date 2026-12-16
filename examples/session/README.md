@@ -45,9 +45,10 @@ mutation Notes_add_addNoteMutation($text: String!) {
     }
   }
 }
-# why each field: tactiql print Notes_add_addNoteMutation --json --fields
+# why each field: pnpm exec tactiql print Notes_add_addNoteMutation --json --fields
 # after addNote, with urql's document cache (mounted queries):
 #   session_viewerQuery: asked again: list of Note
+# to ask fewer: carry in the result what they read, put what the call adds into its list with insert ({ into }), or give the call refetch: false (asks none) or refetch: ['Type'] (only the queries that can hold those types): pnpm exec tactiql agents mutations
 
 # Notes_viewer in src/Notes.tsx (merged into the query of the definition viewer: its fields are in session_viewerQuery; not sent as a fragment)
 fragment Notes_viewer on User {

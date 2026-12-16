@@ -64,7 +64,7 @@ import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { FieldWriteCycles } from './field-writes.ts';
 import { checkBody, CALL_DEPTH, type Builtin, type Effects, type EffectKey, type GenericFn, type LooseRelations, type Relations, type Unresolved } from './generic-effects.ts';
 import { holderStarts } from './loose-flows.ts';
-import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { alternatives, listed, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -2381,7 +2381,7 @@ export class ModuleAnalysis extends Operations {
    * inside (see `providersAround`), the writes `root`'s function does after the start
    * and before it (see `writesBefore`), and the writes of the functions it is rendered
    * through, which run before it renders (see `renderWrites`). One walk for TACTIQL1137
-   * and TACTIQL1004 (see `checkProviders` and `checkWrites` in link.ts).
+   * and TACTIQL1004 (see `checkProviders` and `checkWrites` in operation-link.ts).
    */
   private renderedAround(site: Ast.Node, root: RootIR): { providers: ProviderSite[]; writes: AmbientWrite[] } {
     const through: FnNode[] = [];
@@ -2401,7 +2401,7 @@ export class ModuleAnalysis extends Operations {
    * it there: a project function it is handed to (`wrap(element)`), a component it is
    * the children of (`<Layout>{element}</Layout>`), also through a `const` holding it.
    * `<Ctx.Provider value>` and `<Ctx value>` of a module-level context (see
-   * `checkProviders` in link.ts).
+   * `checkProviders` in operation-link.ts).
    */
   private providersAround(site: Ast.Node, depth = 0, through: FnNode[] = []): ProviderSite[] {
     const k = this.kind;
@@ -21365,6 +21365,11 @@ export class ModuleAnalysis extends Operations {
       if (operation.operation === 'mutation' && meta?.executor) this.promiseTyped(meta.call);
     }
     return this.collected;
+  }
+
+  /** Where the analysis last asked the checker, for the watchdog's line about a slow request: the node's `pos` (before its trivia), or -1. */
+  askedAt(): number {
+    return this.lastAsked?.pos ?? -1;
   }
 
   /** Where the analysis was when the checker failed: the node it last asked about, or the start of the module. */
