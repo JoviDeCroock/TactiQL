@@ -173,6 +173,21 @@ export function page() { return show(boxOf(startQuery().todos({ limit: 1 }))); }
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1001', 'TACTIQL1001']);
     expect(requests('getSignaturesOfType', 'getReturnTypeOfSignature', 'batchRequests')).toBeLessThan(24);
   }, compileLimit(1));
+
+  it("asks a file for a binding's references once, however many calls follow it", async () => {
+    // Was: the references to `todo` in label and keep, and to `copy`, asked again at each of the three calls, 9 requests.
+    const { result, requests } = await check(`import { startQuery, type Todo } from './graphql';
+function label(todo: Todo) { return todo.text; }
+function keep(todo: Todo) { const copy = todo; return copy.done; }
+export function a() { return label(startQuery().todo({ id: 'a' })!) + keep(startQuery().todo({ id: 'a' })!); }
+export function b() { return label(startQuery().todo({ id: 'b' })!) + keep(startQuery().todo({ id: 'b' })!); }
+export function c() { return label(startQuery().todo({ id: 'c' })!) + keep(startQuery().todo({ id: 'c' })!); }`);
+    expect(result.diagnostics).toEqual([]);
+    // (One query per call: three of them select text in label's fragment, three done in keep's.)
+    expect(result.operations.map((operation) => /fragment \w+ on Todo \{[^}]*\b(text|done)\b/.exec(operation.document)?.[1]).sort())
+      .toEqual(['done', 'done', 'done', 'text', 'text', 'text']);
+    expect(requests('getReferencesToSymbolInFile')).toBe(3);
+  }, compileLimit(1));
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('held types on %s', (backend) => {

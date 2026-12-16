@@ -2514,7 +2514,7 @@ export class ModuleAnalysis extends Operations {
   protected usesOf(name: Ast.Identifier): Ast.Node[] {
     const symbol = this.symbolAt(name);
     if (!symbol) return [];
-    return this.checker.getReferencesToSymbolInFile(name.getSourceFile().fileName, symbol)
+    return this.referencesTo(symbol, name.getSourceFile().fileName)
       .map((handle) => handle.resolve())
       .filter((use): use is Ast.Node => !!use && !same(use, name));
   }
@@ -10986,7 +10986,7 @@ export class ModuleAnalysis extends Operations {
       for (const bound of this.namesBound(name)) {
         const symbol = this.symbolAt(bound);
         if (!symbol) return bound;
-        for (const handle of this.checker.getReferencesToSymbolInFile(bound.getSourceFile().fileName, symbol)) {
+        for (const handle of this.referencesTo(symbol, bound.getSourceFile().fileName)) {
           const reference = handle.resolve();
           if (!reference || same(reference, bound)) continue;
           const use = next(reference);
@@ -11259,7 +11259,7 @@ export class ModuleAnalysis extends Operations {
     if (props.name.kind !== k.Identifier) return props;
     const symbol = this.symbolAt(props.name);
     if (!symbol) return props;
-    for (const handle of this.checker.getReferencesToSymbolInFile(props.getSourceFile().fileName, symbol)) {
+    for (const handle of this.referencesTo(symbol, props.getSourceFile().fileName)) {
       const reference = handle.resolve();
       if (!reference || same(reference, props.name)) continue;
       let node = reference;

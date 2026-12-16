@@ -51,6 +51,8 @@ export class TypeFacts {
   private executorKinds = new Map<number, ExecutorKind | null>();
   private arrays = new Map<number, boolean>();
   private symbolTypes = new WeakMap<Sync.Symbol, Sync.Type>();
+  /** The references to a symbol in a file, by file and symbol id: of this snapshot only, as its handles are. */
+  private referencesByFile = new Map<string, Map<number, readonly Sync.NodeHandle[]>>();
   private parameterTypes = new Map<number, Map<number, Sync.Type>>();
   private aliases = new WeakMap<Sync.Symbol, Sync.Symbol>();
   private ownNames = new Map<number, OwnNames>();
@@ -172,6 +174,19 @@ export class TypeFacts {
     const signatures = members.flatMap((member) => this.checker.getSignaturesOfType(member, SignatureKind.Call));
     this.callSignatures.set(type.id, signatures);
     return signatures;
+  }
+
+  /**
+   * The references to a symbol in one file, asked once per snapshot for every module that asks: a module's own
+   * (`referencesTo`) and those it follows into another file (`usesOf`, `unreadUse`, a component's props). What each use
+   * is (passed on, kept, called) is read from its parent, not from this list.
+   */
+  referencesInFile(file: string, symbol: Sync.Symbol): readonly Sync.NodeHandle[] {
+    let bySymbol = this.referencesByFile.get(file);
+    if (!bySymbol) this.referencesByFile.set(file, bySymbol = new Map());
+    let uses = bySymbol.get(symbol.id);
+    if (!uses) bySymbol.set(symbol.id, uses = this.checker.getReferencesToSymbolInFile(file, symbol));
+    return uses;
   }
 
   /** Declared types of symbols can be shared across all modules in this checker snapshot. */
