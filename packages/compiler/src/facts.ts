@@ -505,7 +505,9 @@ export class TypeFacts {
    * The types an instance of a project generic holds: those of its properties and index
    * signatures, and what its methods and function-typed properties return. A type
    * argument that only appears where a function takes it (`cell: (row: Row) => string`
-   * of `Column<Row>`) is consumed, not held. One round trip for the property types.
+   * of `Column<Row>`) is consumed, not held. One round trip for the property types, one
+   * for every member's signatures, one for every signature's return type: in order, a
+   * member with no signature standing for itself.
    */
   private heldTypes(type: Sync.Type): readonly Sync.Type[] {
     const known = this.held.get(type.id);
@@ -514,11 +516,18 @@ export class TypeFacts {
     const [properties, indexes] = this.recordMembers(type);
     const types: (Sync.Type | undefined)[] = properties.length ? [...this.typesOfSymbols(properties)] : [];
     for (const info of indexes) types.push(info.valueType);
-    for (const member of types) {
-      if (!member) continue;
-      const signatures = this.checker.getSignaturesOfType(member, this.backend.sync.SignatureKind.Call);
-      if (signatures.length) for (const signature of signatures) out.push(this.checker.getReturnTypeOfSignature(signature));
-      else out.push(member);
+    const members = types.filter((member): member is Sync.Type => !!member);
+    if (members.length) {
+      const { SignatureKind } = this.backend.sync;
+      const groups = this.api.batch(...members.map((member) => this.checker.getSignaturesOfType.gen(member, SignatureKind.Call)));
+      const signatures = groups.flat();
+      const returns = signatures.length ? this.api.batch(...signatures.map((signature) => this.checker.getReturnTypeOfSignature.gen(signature))) : [];
+      let next = 0;
+      members.forEach((member, index) => {
+        const group = groups[index]!;
+        if (group.length) for (let each = 0; each < group.length; each++) out.push(returns[next++]!);
+        else out.push(member);
+      });
     }
     this.held.set(type.id, out);
     return out;
