@@ -8,6 +8,7 @@
  * what had not started. Every change to the text the checker reads (a buffer edited, closed, a
  * file changed on disk) is a new generation: a result of an older one is dropped, never published.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { DiagnosticSeverity, FileChangeType, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
@@ -66,6 +67,8 @@ export class Project {
   checkerPid: number | undefined;
   /** Live watchdogs in the worker when it closed (0: none left running). */
   watchdogsAtClose: number | undefined;
+  /** Checks cut short: a restart or shutdown that found one running ended its checker. */
+  interrupted = 0;
   readonly documents = new Map<string, Document>();
 
   private readonly host: ProjectHost;
@@ -107,6 +110,7 @@ export class Project {
 
   private start(): void {
     this.state = 'starting';
+    this.checkerPid = undefined;
     const url = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
     // The worker's console would be the server's stdout, which carries the protocol.
     const worker = new Worker(url, { workerData: { root: this.root, configFile: this.configFile }, stdout: true, stderr: true });
@@ -117,6 +121,8 @@ export class Project {
     worker.on('exit', () => {
       if (this.worker !== worker) return;
       this.worker = undefined;
+      // Ended on its own (or terminated): its checker is not closed by it.
+      if (!this.release) endChecker(this.checkerPid);
       this.release?.();
       if (this.state !== 'closed') {
         this.state = 'failed';
@@ -132,8 +138,8 @@ export class Project {
       this.watchdogsAtClose = message.watchdogs;
       return;
     }
-    // Stopping: what it still finishes is not published.
-    if (this.state === 'closed') return;
+    // Stopping (shut down, or for a restart): what it still finishes, or fails, is of no use.
+    if (this.state === 'closed' || this.closing) return;
     switch (message.type) {
       case 'ready':
         this.state = 'ready';
@@ -437,11 +443,21 @@ export class Project {
     this.start();
   }
 
+  /**
+   * Closes the worker and its checker. A check that runs is not waited for (what it finds is
+   * dropped): its checker is ended at once, by the pid the worker reported, which fails the check;
+   * the worker then closes as it does when idle. A worker that does not close in time is
+   * terminated, its checker ended the same way.
+   */
   private stopWorker(): Promise<void> {
     const worker = this.worker;
     if (!worker) return Promise.resolve();
     this.closing ??= new Promise<void>((resolve) => {
-      const timer = setTimeout(() => void worker.terminate(), 10_000);
+      const pid = this.checkerPid;
+      const timer = setTimeout(() => {
+        endChecker(pid);
+        void worker.terminate();
+      }, 10_000);
       this.release = () => {
         clearTimeout(timer);
         this.release = undefined;
@@ -449,6 +465,10 @@ export class Project {
         resolve();
       };
       worker.postMessage({ type: 'close' });
+      if (this.busy && this.busy !== this.held) {
+        this.interrupted++;
+        endChecker(pid);
+      }
     });
     return this.closing;
   }
@@ -475,7 +495,23 @@ export class Project {
       generation: this.generation,
       documents: [...this.documents.keys()],
       watchdogsAtClose: this.watchdogsAtClose,
+      interrupted: this.interrupted,
     };
+  }
+}
+
+/**
+ * Ends a checker process this server started (a worker of it did), by the pid the worker
+ * reported: only while that pid is still a child of this process, never by name.
+ */
+function endChecker(pid: number | undefined): void {
+  if (!pid) return;
+  const parent = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).stdout?.trim();
+  if (Number(parent) !== process.pid) return;
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    // Ended already.
   }
 }
 

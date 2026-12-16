@@ -65,7 +65,8 @@ async function close(): Promise<void> {
   }
   compiler = undefined;
   // Closed is said once the checker's process is gone.
-  if (checker) await Promise.race([checker.exited, sleep(5000)]);
+  // (A timer that does not keep the thread alive once the checker has ended.)
+  if (checker) await Promise.race([checker.exited, sleep(5000, undefined, { ref: false })]);
   // The compiler's watchdog thread ends after it is closed.
   for (let waited = 0; liveWatchdogs() > 0 && waited < 5000; waited += 20) await sleep(20);
   post({ type: 'closed', watchdogs: liveWatchdogs() });

@@ -164,6 +164,19 @@ export class LspClient {
     this.send({ jsonrpc: '2.0', method, params });
   }
 
+  /** Notifications in one write: the server reads them in one chunk, handled in one turn of its event loop. */
+  notifyAll(messages: readonly { method: string; params: unknown }[]): void {
+    this.child.stdin.write(Buffer.concat(messages.map(({ method, params }) => {
+      const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', method, params }), 'utf8');
+      return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
+    })));
+  }
+
+  /** The `textDocument/didOpen` notification of a file, to send with others (`notifyAll`). */
+  static opening(path: string, text = readFileSync(path, 'utf8'), version = 1) {
+    return { method: 'textDocument/didOpen', params: { textDocument: { uri: uriOf(path), languageId: path.endsWith('x') ? 'typescriptreact' : 'typescript', version, text } } };
+  }
+
   async initialize(options: Record<string, unknown> = {}): Promise<{ capabilities: Record<string, unknown> }> {
     const result = await this.request<{ capabilities: Record<string, unknown> }>('initialize', {
       processId: process.pid,
@@ -176,7 +189,8 @@ export class LspClient {
   }
 
   open(path: string, text = readFileSync(path, 'utf8'), version = 1): void {
-    this.notify('textDocument/didOpen', { textDocument: { uri: uriOf(path), languageId: path.endsWith('x') ? 'typescriptreact' : 'typescript', version, text } });
+    const { method, params } = LspClient.opening(path, text, version);
+    this.notify(method, params);
   }
 
   change(path: string, version: number, text: string): void {
@@ -230,6 +244,14 @@ export class LspClient {
 /** Whether a process is running, by its pid (`ps`, no signal sent). */
 export function running(pid: number): boolean {
   return spawnSync('ps', ['-o', 'pid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim() !== '';
+}
+
+/** The child processes of a process (a server's checkers), with their state: `Z` is one that ended and was not reaped. */
+export function childrenOf(pid: number): { pid: number; stat: string; command: string }[] {
+  return spawnSync('ps', ['-A', '-o', 'pid=,ppid=,stat=,command='], { encoding: 'utf8' }).stdout.split('\n').flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    return match && Number(match[2]) === pid ? [{ pid: Number(match[1]), stat: match[3]!, command: match[4]! }] : [];
+  });
 }
 
 export function writeProjectFile(root: string, file: string, text: string): string {
