@@ -36,6 +36,8 @@ export interface TactiqlConfig {
   scalars?: Record<string, string>;
   /** Persisted operations: `true` for the defaults. */
   persisted?: boolean | PersistedConfig;
+  /** Inline single-use fragments and combine matching selections in shorter query documents. Off by default. */
+  optimizeQueries?: boolean;
   /**
    * How fragments with arguments are written. `inline` (the default) compiles them
    * away into plain GraphQL. `native` also prints the fragment arguments RFC syntax
@@ -168,6 +170,7 @@ export interface ResolvedConfig {
   runtime: string;
   scalars: Record<string, string>;
   persisted: Required<PersistedConfig> | undefined;
+  optimizeQueries: boolean;
   fragmentArguments: 'inline' | 'native';
   keyFields: readonly string[];
   /** The config's `keys`: per type, its key fields, or `null` for none. */
@@ -234,6 +237,9 @@ export function defineConfig(config: TactiqlConfig): TactiqlConfig {
 export function resolveConfig(config: TactiqlConfig, cwd: string = process.cwd(), next?: NextOptions): ResolvedConfig {
   const root = resolve(cwd, config.root ?? '.');
   const abs = (path: string) => (isAbsolute(path) ? path : resolve(root, path));
+  if (config.optimizeQueries !== undefined && typeof config.optimizeQueries !== 'boolean') {
+    throw new Error('tactiql: "optimizeQueries" must be true or false.');
+  }
   const persisted = config.persisted === true ? {} : config.persisted || undefined;
   const schema = (Array.isArray(config.schema) ? config.schema : [config.schema]).map(abs);
   const output = abs(config.output ?? 'src/graphql.ts');
@@ -259,6 +265,7 @@ export function resolveConfig(config: TactiqlConfig, cwd: string = process.cwd()
       manifest: abs(persisted.manifest ?? 'persisted-operations.json'),
       stripDocuments: persisted.stripDocuments ?? false,
     },
+    optimizeQueries: config.optimizeQueries ?? false,
     fragmentArguments: config.fragmentArguments ?? 'inline',
     keyFields: config.keyFields === false ? [] : (config.keyFields ?? ['id']),
     keys: keysOf(config.keys),
