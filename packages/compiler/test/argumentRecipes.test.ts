@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/backend.ts';
 import { Compiler, infoOf, resolveConfig, type Diagnostic } from '../src/index.ts';
-import { KEY_RECIPES } from '../src/link.ts';
+import { KEY_RECIPES } from '../src/link-functions.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const SDL = `

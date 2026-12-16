@@ -21,7 +21,7 @@ import {
 } from '../src/index.ts';
 import { guardData } from '../../runtime/src/guard.ts';
 import { jsxToCalls } from './jsxCalls.ts';
-import { asSent } from '../src/link.ts';
+import { asSent } from '../src/link-functions.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'later');
 const module = (name: string) => join(root, 'src', 'later', `${name}.tsx`);

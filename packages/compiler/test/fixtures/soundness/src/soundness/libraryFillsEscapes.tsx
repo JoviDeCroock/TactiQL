@@ -5,7 +5,7 @@ import { startQuery, type Todo } from '../graphql';
 // A package's object a function makes, reached another way than a method called on what holds it (a method taken off
 // it, by key, its own list changed in place, a copy of it, handed to code that keeps it or gives it back, held in a list,
 // a callback given its list): what is read off it is said. Held in a `let`, made with `await` or `Reflect.construct`, an
-// optional method, two objects made of one list: followed, and selected on each query whose rows are put in.
+// optional method, two objects made of one list, a ref filled through `current`: followed, selected on each query's rows.
 
 export function Destructured() {
   const box = createBox(startQuery().todos({ limit: 2 }));

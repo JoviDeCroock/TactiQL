@@ -105,7 +105,7 @@ export interface SpreadNode {
   through?: string | undefined;
   /**
    * Spread where a callback is called with the data: the compiler's own bookkeeping of
-   * what the callback reads, merged into the set when it can be (see `isMerged` in link.ts).
+   * what the callback reads, merged into the set when it can be (see `isMerged` in operation-link.ts).
    */
   merge?: true | undefined;
   /**
@@ -122,7 +122,7 @@ export interface SpreadNode {
   /**
    * Writes to module-level values the root's function does while it renders, after its
    * query starts and before the site renders: an ambient value of the fragment that reads
-   * one was computed before it (see `checkWrites` in link.ts).
+   * one was computed before it (see `checkWrites` in operation-link.ts).
    */
   writes?: readonly AmbientWrite[] | undefined;
 }
@@ -489,7 +489,7 @@ export interface OperationIR {
    * Set on the pages operation of a nested feed whose entity has no key lookup (`via:
    * 'path'`): later pages read it again by the path each parent query took to it. The
    * operation itself is never sent; linking a parent builds one per route (see
-   * `derivedRoutes` in link.ts) from `entity`, what the page function reads of the entity.
+   * `derivedRoutes` in operation-link.ts) from `entity`, what the page function reads of the entity.
    * `advice` is what TACTIQL1165 says to write when a route cannot be replayed.
    */
   derived?: { entity: SelectionSet; advice: string } | undefined;
