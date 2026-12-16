@@ -49,6 +49,7 @@ import {
   fieldModules,
   formatConditions,
   operationFields,
+  queryOpportunities,
   readIndex,
   type FieldRow,
   graphcacheVersionDiagnostic,
@@ -163,7 +164,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'tactiql check src/TodoList.tsx --json',
   },
   print: {
-    usage: 'tactiql print [files-or-names...] [--json --fields] | tactiql print [files...] --fixture <Component> [--type <Name>]',
+    usage: 'tactiql print [files-or-names...] [--json --fields] [--opportunities] | tactiql print [files...] --fixture <Component> [--type <Name>]',
     summary: 'Print the GraphQL documents: what each component fetches',
     details:
       'Arguments that are files select the operations and fragments of those modules; other arguments select\n' +
@@ -179,6 +180,8 @@ const COMMANDS: Record<string, Command> = {
       `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it. With --fields the exit\n` +
       'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
       'count), 1 when none matches or a module they are built from has an error.\n' +
+      '--opportunities compares the selected queries. It shows matching root fields and lists needed by only some readers of a shared definition.\n' +
+      'Check runtime values, cache policy and error boundaries before combining requests.\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
       '(with the fragments it spreads), as a mock() call of @tactiql/runtime/testing to paste into a test; for a live\n' +
       'query the component reads itself, a mockLive(current, mock<T>(...)) call. A value of\n' +
@@ -601,6 +604,7 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         header: { type: 'string', multiple: true },
         brief: { type: 'boolean' },
         fields: { type: 'boolean' },
+        opportunities: { type: 'boolean' },
         'out-dir': { type: 'string' },
         stdout: { type: 'boolean' },
         verify: { type: 'boolean' },
@@ -892,6 +896,7 @@ async function run(
     header?: string[] | undefined;
     brief?: boolean | undefined;
     fields?: boolean | undefined;
+    opportunities?: boolean | undefined;
     outDir?: string | undefined;
     stdout?: boolean | undefined;
     verify?: boolean | undefined;
@@ -909,6 +914,9 @@ async function run(
     poll?: string | undefined;
   },
 ): Promise<number> {
+  if (options.opportunities && (command !== 'print' || options.fixture !== undefined)) {
+    throw new UsageError('Use --opportunities with tactiql print [files-or-names...] without --fixture.');
+  }
   switch (command) {
     case 'explain':
       return explain(context, args[0]);
@@ -1085,7 +1093,7 @@ async function run(
       return withCompiler(context, options.config, (compiler) => diffCommand(context, compiler, options));
     case 'print':
       if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
-      return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false));
+      return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false, options.opportunities ?? false));
     case 'transform':
       return withCompiler(context, options.config, (compiler) =>
         transform(context, compiler, args, { outDir: options.outDir, stdout: options.stdout ?? false, verify: options.verify ?? false }));
@@ -1328,7 +1336,7 @@ function feedOperations(compiler: Compiler, operation: { file: string; feed?: Li
   return inProjectOrder(compiler, [...named, ...operationsIncluding(compiler, fragments)]);
 }
 
-function print(context: Context, compiler: Compiler, args: readonly string[], withFields: boolean): number {
+function print(context: Context, compiler: Compiler, args: readonly string[], withFields: boolean, withOpportunities: boolean): number {
   const files = args.filter((arg) => existsSync(resolve(context.cwd, arg)));
   const names = args.filter((arg) => !files.includes(arg));
   // An operation's name is a GraphQL name: anything else is a path, and one that is not there.
@@ -1426,7 +1434,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // where they land in operations of these names (the index is by name).
   const built = fieldModules(selected);
   const sameNames = () => inProjectOrder(compiler, [...selected, ...(operationsNamed(compiler, [...new Set(selected.map((operation) => operation.name))], true) ?? [])]);
-  const reads = !context.json || withFields ? readIndex(compiler, built, { operations: sameNames() }) : undefined;
+  const reads = !context.json || withFields || withOpportunities ? readIndex(compiler, built, { operations: sameNames() }) : undefined;
   const fieldsOf = (operation: LinkedOperation) => operationFields(compiler, operation, reads!);
   // After a mutation: what each query of the project that can hold its types does (see refetch-rule.ts).
   let queries: readonly LinkedOperation[] | undefined;
@@ -1454,9 +1462,11 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // when a module they are built from (theirs, their fragments') has an error.
   const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
   const answered = withFields ? selected.length > 0 && !errors.some((diagnostic) => built.includes(diagnostic.file)) : ok;
+  const opportunities = withOpportunities && answered ? queryOpportunities(compiler, selected, reads!) : undefined;
   if (context.json) {
     context.emit({
       ok: answered,
+      ...(opportunities ? { opportunities } : {}),
       ...(withFields ? { errors: errors.length } : {}),
       diagnostics: context.diagnostics(result.diagnostics),
       operations: [...selected.map((operation) => during({ task: 'printing', operation: operation.name, file: operation.file }, () => {
@@ -1580,6 +1590,15 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     for (const { document, operations } of fragment.sent) {
       console.log(`# ${fragment.name} in ${fragment.file}, as ${operations.join(', ')} send${operations.length > 1 ? '' : 's'} it\n${document}\n`);
     }
+  }
+  if (opportunities) {
+    for (const { field, operations } of opportunities.sharedRoots) {
+      console.log(`# ${operations.join(', ')} ask for ${field}. Consider sharing a definition if the values, timing, cache policy and error boundaries agree.`);
+    }
+    for (const { operation, field, readBy, otherReaders } of opportunities.readerLists) {
+      console.log(`# ${operation} fetches ${field} for ${otherReaders.join(', ')} because ${readBy.join(', ')} ${readBy.length === 1 ? 'reads' : 'read'} it. Consider separate definitions if the list is expensive.`);
+    }
+    if (!opportunities.sharedRoots.length && !opportunities.readerLists.length) console.log('# No matching roots or lists specific to some readers among the selected queries.');
   }
   if (!selected.length && !unsent.length && !fragments.length) context.log('No operations or fragments match.');
   if (withFields && answered && errors.length) context.log(`${errors.length} error(s) in modules these operations are not built from: tactiql check`);
