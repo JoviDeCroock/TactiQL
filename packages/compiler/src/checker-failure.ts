@@ -7,6 +7,8 @@
  *   with `CheckerEnded`, a `tactiql:` error that says which module it was compiling and to run it again.
  * An error of tactiql itself is still thrown (the CLI's internal error, exit 2).
  */
+import type { CheckerTransport } from './backend.ts';
+
 export interface CheckerFailure {
   /** The first line of the checker's message (`panic: runtime error: invalid memory address ...`). */
   summary: string;
@@ -27,9 +29,7 @@ export class CheckerEnded extends Error {
   }
 }
 
-type Transport = Partial<Record<'requestSync' | 'requestBinarySync', (...args: unknown[]) => unknown>> & {
-  child?: { exitCode: number | null; signalCode: string | null; pid?: number | undefined };
-};
+type Transport = CheckerTransport;
 
 /** What watches each request (`Watchdog`, checker-watchdog.ts): begun before it is sent, ended after it; why it ended the checker, if it did. */
 export interface RequestWatch {

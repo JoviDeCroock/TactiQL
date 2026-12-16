@@ -28,7 +28,7 @@ import {
   moduleParts,
 } from './analyze.ts';
 import { CallerIndex, DEFAULT_READ, isIdentifierName } from './callers.ts';
-import { loadBackend, type Ast, type Backend, type Sync } from './backend.ts';
+import { checkerProcessOf, loadBackend, transportOf, type Ast, type Backend, type CheckerProcess, type Sync } from './backend.ts';
 import { CORE_RUNTIME, generateSchemaModule, SIGNALS_RUNTIME } from './codegen.ts';
 import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcacheModule, generateTestingModule, graphcacheVersionDiagnostic, idFieldsOf, keylessNote, keylessSelected } from './companions.ts';
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
@@ -697,6 +697,8 @@ export class Compiler implements AnalysisHost {
   private running: ModuleAnalysis[] = [];
   /** Watches each request to the checker and ends the checker when it hangs (checker-watchdog.ts); none under TACTIQL_CHECKER_TIMEOUT=0. */
   private watchdog: Watchdog | undefined;
+  /** The checker's process (see `checkerProcess`). */
+  private readonly checkerChild: CheckerProcess | undefined;
   private readonly writeCycles = new FieldWriteCycles();
   private links = new Map<OperationIR, LinkedOperation>();
   /** Fragment argument values of each linked operation, for development builds (see `verify.ts`). */
@@ -783,8 +785,9 @@ export class Compiler implements AnalysisHost {
     if (this.writes) this.writeSchemaModule();
     else this.generateInMemory();
     this.api = new backend.sync.API({ cwd: config.root });
-    const transport = (this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport;
-    const pid = transport?.child?.pid;
+    const transport = transportOf(this.api);
+    this.checkerChild = checkerProcessOf(transport);
+    const pid = this.checkerChild?.pid;
     this.watchdog = limits && pid ? new Watchdog(pid, { limits }) : undefined;
     guardTransport(transport, () => this.watching());
     this.snapshot = this.api.createSnapshot({
@@ -2303,6 +2306,15 @@ export class Compiler implements AnalysisHost {
     this.writeSchemaModule();
     // The companions (graphql.cache.ts) change with the schema too.
     this.update({ changed: generatedFiles(this.config, this.schema).map((file) => file.path).filter((path) => existsSync(path)) });
+  }
+
+  /**
+   * The checker's process: its pid, and a promise that settles once it has ended (seen when the
+   * event loop of the thread that made the compiler runs). Undefined when the backend does not
+   * say. For a host that must end the checker itself when this thread cannot (a worker it stops).
+   */
+  checkerProcess(): CheckerProcess | undefined {
+    return this.checkerChild;
   }
 
   close(): void {

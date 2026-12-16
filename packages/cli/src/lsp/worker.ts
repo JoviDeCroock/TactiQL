@@ -16,18 +16,6 @@ const post = (message: FromWorker) => port.postMessage(message);
 let compiler: Compiler | undefined;
 let closing = false;
 
-interface Child {
-  pid?: number;
-  exitCode: number | null;
-  signalCode: string | null;
-  once(event: 'exit', listener: () => void): void;
-}
-
-/** The checker's process (the compiler does not say: its API's transport does). */
-function checkerOf(c: Compiler): Child | undefined {
-  return (c as unknown as { api?: { client?: { transport?: { child?: Child } } } }).api?.client?.transport?.child;
-}
-
 function run(job: Job): JobResult {
   const started = performance.now();
   const c = compiler!;
@@ -69,7 +57,7 @@ function run(job: Job): JobResult {
 
 async function close(): Promise<void> {
   closing = true;
-  const child = compiler && checkerOf(compiler);
+  const checker = compiler?.checkerProcess();
   try {
     compiler?.close();
   } catch {
@@ -77,9 +65,7 @@ async function close(): Promise<void> {
   }
   compiler = undefined;
   // Closed is said once the checker's process is gone.
-  if (child && child.exitCode === null && child.signalCode === null) {
-    await Promise.race([new Promise<void>((resolve) => child.once('exit', resolve)), sleep(5000)]);
-  }
+  if (checker) await Promise.race([checker.exited, sleep(5000)]);
   // The compiler's watchdog thread ends after it is closed.
   for (let waited = 0; liveWatchdogs() > 0 && waited < 5000; waited += 20) await sleep(20);
   post({ type: 'closed', watchdogs: liveWatchdogs() });
@@ -118,7 +104,7 @@ try {
   post({
     type: 'ready',
     backend: compiler.backend.name,
-    checkerPid: checkerOf(compiler)?.pid,
+    checkerPid: compiler.checkerProcess()?.pid,
     watched: compiler.configFiles().filter((file) => !generated.includes(file)),
     generated,
   });

@@ -1,8 +1,10 @@
 /**
  * What an editor's server needs of a compiler: one that writes nothing (the schema module comes
  * from memory when the file on disk is not what codegen writes), a buffer that ends and leaves
- * the file as it is on disk (`restored`), and the diagnostics of one module before linking.
+ * the file as it is on disk (`restored`), the diagnostics of one module before linking, and the
+ * checker's process.
  */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -64,6 +66,15 @@ function contents(root: string): Record<string, string> {
 /** Where a compiler that writes keeps the record of what it generated (see generated-record.ts). */
 const recordOf = (config: ResolvedConfig) =>
   join(todos, 'node_modules', '.cache', 'tactiql', `${createHash('sha256').update(config.output).digest('hex').slice(0, 16)}.json`);
+
+/** Whether a process is running (not ended, not a zombie), by `ps`. */
+const running = (pid: number) => {
+  try {
+    return !execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim().startsWith('Z');
+  } catch {
+    return false;
+  }
+};
 
 const codes = (compiler: Compiler, file: string) => (compiler.moduleDiagnostics(file) ?? []).map((diagnostic) => diagnostic.code);
 
@@ -140,6 +151,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a compiler for an editor on 
     } finally {
       compiler.close();
     }
+  });
+
+  it('checkerProcess: the pid of the checker, and a promise that settles when it ends', { timeout: compileLimit(6) }, async () => {
+    const config = project(`process-${backend}`);
+    const compiler = await Compiler.create(config, undefined, { writes: false });
+    const checker = compiler.checkerProcess()!;
+    expect(typeof checker.pid).toBe('number');
+    expect(running(checker.pid!)).toBe(true);
+    compiler.close();
+    await checker.exited;
+    expect(running(checker.pid!)).toBe(false);
   });
 
   it("moduleDiagnostics: the module's own diagnostics as check reports them, and its parse error", { timeout: compileLimit(6) }, async () => {

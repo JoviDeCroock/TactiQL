@@ -21,6 +21,35 @@ export interface Backend {
   readonly fs: typeof Fs;
 }
 
+/** The checker's process: its pid, and a promise that settles once it has ended. */
+export interface CheckerProcess {
+  readonly pid: number | undefined;
+  readonly exited: Promise<void>;
+}
+
+/** The channel to the checker's process, as both backends' synchronous API keep it. */
+export type CheckerTransport = Partial<Record<'requestSync' | 'requestBinarySync', (...args: unknown[]) => unknown>> & {
+  child?: { exitCode: number | null; signalCode: string | null; pid?: number | undefined; once?(event: 'exit', listener: () => void): unknown };
+};
+
+/**
+ * The channel an API talks to its checker on. Neither backend's API says it in its types: both
+ * keep it as `client.transport`, a child process they started (`child`). Undefined if not there.
+ */
+export function transportOf(api: Sync.API): CheckerTransport | undefined {
+  return (api as unknown as { client?: { transport?: CheckerTransport } }).client?.transport;
+}
+
+/** The checker process of an API's channel, watched from now on (its exit is seen when the event loop runs). */
+export function checkerProcessOf(transport: CheckerTransport | undefined): CheckerProcess | undefined {
+  const child = transport?.child;
+  if (!child) return undefined;
+  const exited = child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => child.once?.('exit', () => resolve()));
+  return { pid: child.pid, exited };
+}
+
 interface Found {
   /** The package's own `package.json` version, when it could be read. */
   version: string | undefined;

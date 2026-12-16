@@ -49,7 +49,7 @@ export type {
   SpreadNode,
   VariableDef,
 } from './ir.ts';
-export type { BackendName } from './backend.ts';
+export type { BackendName, CheckerProcess } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './why.ts';
 export type { WhyOptions } from './why.ts';
