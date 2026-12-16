@@ -513,6 +513,7 @@ class Context {
       // Test modules' reads of its data, checked against the document instead of added to it.
       ...(operation.leftOut?.length ? { leftOut: operation.leftOut.map((fragment) => ({ name: fragment.name, file: this.display(fragment.file) })) } : {}),
       document: operation.document,
+      ...(operation.optimized ? { sentDocument: operation.sent } : {}),
       ...(operation.persistedDocument !== operation.sent ? { persistedDocument: operation.persistedDocument } : {}),
       variables: this.variables(operation.variables),
       // The config's operation directives: each argument a variable whose value is the client's `directives`.
@@ -1385,8 +1386,11 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
     const uses = including.flatMap((operation) =>
       operation.fragments.filter((used) => used.name === fragment.name && used.file === fragment.file).map((used) => ({ operation, used })));
     const sent = new Map<string, string[]>();
+    const inlinedIn: string[] = [];
     for (const { operation } of uses) {
-      for (const definition of sentDefinitions(operation.document, fragment.name)) {
+      const definitions = sentDefinitions(operation.optimized ? operation.sent : operation.document, fragment.name);
+      if (operation.optimized && definitions.length < sentDefinitions(operation.document, fragment.name).length) inlinedIn.push(operation.name);
+      for (const definition of definitions) {
         sent.set(definition, [...(sent.get(definition) ?? []), operation.name]);
       }
     }
@@ -1405,6 +1409,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       // As written; `sent` holds it as the operations that include it send it.
       document: printFragment(fragment, { keyFields: (type) => compiler.keyFieldsOf(type), keyFragments: (type) => compiler.keyFragmentsOf(type) }),
       sent: [...sent].map(([document, operations]) => ({ document, operations })),
+      ...(inlinedIn.length ? { inlinedIn } : {}),
       // What a call reads of a hook's data: merged into the hook's query, not spread.
       ...(fragment.consumer ? { mergedInto: owner.readsFrom ?? fragment.consumer } : {}),
       // The query merged into is a definition's (`defineQuery()`), not a function's.
@@ -1548,6 +1553,7 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       events.map((line) => `${line}\n`).join('') +
       (patched?.length ? `${patchLines(mutationField, patched, operation, typenamesOf).join('\n')}\n` : '') + later.map((line) => `${line}\n`).join('') + retries;
     console.log(`${lines.join('\n')}\n${fields.annotated.trimEnd()}\n${ignored}# why each field: tactiql print ${operation.name} --json --fields\n${asked}`);
+    if (operation.optimized) console.log(`# sent after query optimization\n${operation.sent}\n`);
     // With `fragmentArguments: 'native'` the persisted document differs from what the client sends.
     if (operation.persistedDocument !== operation.sent) {
       console.log(`# persisted (fragment arguments)\n${operation.persistedDocument}`);
@@ -1572,6 +1578,10 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
       : fragment.calledBy
         ? ` (merged where ${fragment.calledBy.function} calls ${fragment.calledBy.as}${into}; not sent as a fragment)`
         : fragment.into ? ` (merged where it is spread${into}; not sent as a fragment)` : '';
+    if (fragment.inlinedIn) {
+      console.log(`# ${fragment.name} in ${fragment.file}, inlined in ${fragment.inlinedIn.join(', ')} (as written)\n${fragment.document}\n`);
+      if (!fragment.sent.length) continue;
+    }
     if (merged || !fragment.sent.length) {
       const unused = merged ? '' : ' (no operation includes it yet; as written)';
       console.log(`# ${fragment.name} in ${fragment.file}${merged}${unused}\n${fragment.document}\n`);
@@ -1616,7 +1626,7 @@ function ownVariableLines(context: Context, variables: LinkedOperation['variable
 function sentDefinitions(document: string, name: string): string[] {
   const escaped = name.replace(/[$]/g, '\\$&');
   const head = new RegExp(`^fragment ${escaped}(?:_[0-9a-f]{8,})? on `);
-  return document.split(/\n\n(?=fragment )/).filter((part) => head.test(part)).map((part) => part.trimEnd());
+  return document.split(/\n+(?=fragment )/).filter((part) => head.test(part)).map((part) => part.trimEnd());
 }
 
 function explainRead(context: Context, compiler: Compiler, spec: string | undefined, brief: boolean): number {

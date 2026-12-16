@@ -14,6 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PROJECTS = {
   'the fixture app': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app'), keyFields: false },
   'the soundness fixtures': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'soundness'), keyFields: false },
+  'examples/todos optimized': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined },
   'examples/todos': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined },
 } as const;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -74,11 +75,12 @@ describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s
   const operations = new Map<string, WireOperation>();
   for (const backend of ['typescript', 'tsrs'] as const) {
     beforeAll(async () => {
-      const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend, ...(keyFields === undefined ? {} : { keyFields }) }));
+      const compiler = await Compiler.create(resolveConfig({ root, optimizeQueries: project === 'examples/todos optimized', schema: 'schema.graphql', backend, ...(keyFields === undefined ? {} : { keyFields }) }));
       try {
         const checked = compiler.check();
         const artifacts = sentOperations(checked.operations);
-        expect(artifacts.length, backend).toBeGreaterThan(project === 'examples/todos' ? 5 : 50);
+        expect(artifacts.length, backend).toBeGreaterThan(project.startsWith('examples/todos') ? 5 : 50);
+        if (project === 'examples/todos optimized') expect(artifacts.some(op => op.optimized)).toBe(true);
         for (const { kind, name, id, sent, persistedDocument, test } of artifacts) {
           // Test modules send requests too, but their operations stay out of the production manifest.
           if (!test) expect(checked.manifest[id], name).toBe(persistedDocument);
