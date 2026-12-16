@@ -2,8 +2,9 @@
 // (`update` with the edited text, then `check([file])`), as `tactiql check --watch` does
 // (`BuildSession.changed`, then `check()`), and as a dev server does (`changed`, then the
 // transforms it asks for). Each must give what a compiler started after the edit gives: a kept
-// result that fetches less than the code reads is a bug. Two edits, one after the other: one
-// changes what the component reads, one changes only text it renders.
+// result that fetches less than the code reads is a bug. Four edits, one after the other: what
+// the component reads changes, only text it renders changes, it starts importing a helper and
+// reads through it, and the helper's body changes what it reads (the component's text stays).
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -18,25 +19,50 @@ afterAll(() => {
   for (const root of projects) rmSync(root, { recursive: true, force: true });
 });
 
-/** The edits, in order: each replaces one text of `src/TodoItem.tsx` as the one before left it. */
-const EDITS = [
-  { name: 'an argument it reads a field with dropped', from: 'user.avatar({ size: 24 })', to: 'user.avatar' },
-  { name: 'only text it renders changed', from: "' (yours)'", to: "' (mine)'" },
-] as const;
+/** A module of the copy that no module imports before the third edit. */
+const HELPER = `import type { Todo } from './graphql';
 
-/** A copy of the todos example that shares its dependencies, and the component the edits change. */
+export function label(todo: Todo): string {
+  return todo.text;
+}
+`;
+
+/** The edits, in order: each replaces texts of one module (from `src/`) as the edit before left it; `changes`: whether the component's operations change. */
+const EDITS: readonly { name: string; module: string; replace: readonly (readonly [string, string])[]; changes: boolean }[] = [
+  { name: 'an argument it reads a field with dropped', module: 'TodoItem.tsx', replace: [['user.avatar({ size: 24 })', 'user.avatar']], changes: true },
+  { name: 'only text it renders changed', module: 'TodoItem.tsx', replace: [["' (yours)'", "' (mine)'"]], changes: false },
+  {
+    name: 'a helper imported and read through',
+    module: 'TodoItem.tsx',
+    replace: [
+      ["import { ViewerContext } from './viewer';", "import { label } from './labels';\nimport { ViewerContext } from './viewer';"],
+      ['<s>{todo.text}</s> : todo.text}', '<s>{label(todo)}</s> : label(todo)}'],
+    ],
+    // The helper's fragment is spread where the component read the field itself.
+    changes: true,
+  },
+  { name: "the helper's body reading one more field", module: 'labels.ts', replace: [['return todo.text;', 'return `${todo.text} (${todo.comments({ first: 1 }).length})`;']], changes: true },
+];
+
+/** A copy of the todos example that shares its dependencies, with the helper; the component the edits are about. */
 function copy() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-one-edit-')));
   projects.push(root);
   cpSync(example, root, { recursive: true, filter: (path) => !relative(example, path).startsWith('node_modules') });
   symlinkSync(join(example, 'node_modules'), join(root, 'node_modules'));
-  return { root, file: join(root, 'src', 'TodoItem.tsx') };
+  writeFileSync(join(root, 'src', 'labels.ts'), HELPER);
+  return { root, component: join(root, 'src', 'TodoItem.tsx') };
 }
 
-/** The component's text after the edit. */
-function edited(file: string, edit: (typeof EDITS)[number], text = readFileSync(file, 'utf8')): string {
-  expect(text).toContain(edit.from);
-  return text.replace(edit.from, edit.to);
+/** The edited module and its text after the edit. */
+function edited(root: string, edit: (typeof EDITS)[number]): { file: string; text: string } {
+  const file = join(root, 'src', edit.module);
+  let text = readFileSync(file, 'utf8');
+  for (const [from, to] of edit.replace) {
+    expect(text).toContain(from);
+    text = text.replace(from, to);
+  }
+  return { file, text };
 }
 
 /** What a check gives, with operations by name and diagnostics as sorted text. */
@@ -63,31 +89,39 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
     }
   }
 
-  it('checks the edited component in an editor as a cold compiler does', async () => {
-    const { root, file } = copy();
+  it('checks the edited module and the component in an editor as a cold compiler does', async () => {
+    const { root, component } = copy();
     const compiler = await Compiler.create(resolveConfig({ root, backend, ...settings }));
     try {
-      compiler.check();
+      let before = outcome(compiler.check([component]));
       for (const edit of EDITS) {
-        const text = edited(file, edit);
+        const { file, text } = edited(root, edit);
         compiler.update({ overlay: { [file]: text } });
-        const result = outcome(compiler.check([file]));
+        // The module edited, and the component when the edit is in the helper it reads through.
+        const files = [...new Set([file, component])];
+        const result = outcome(compiler.check(files));
         writeFileSync(file, text);
-        expect(result, edit.name).toEqual(await cold(root, [file]));
+        expect(result, edit.name).toEqual(await cold(root, files));
+        // Each edit does what it is named for: the component's operations change, or stay as they were.
+        const now = outcome(compiler.check([component]));
+        if (edit.changes) expect([now.operations, now.fed], edit.name).not.toEqual([before.operations, before.fed]);
+        else expect([now.operations, now.fed], edit.name).toEqual([before.operations, before.fed]);
+        before = now;
       }
     } finally {
       compiler.close();
     }
-  }, compileLimit(8));
+  }, compileLimit(10));
 
   it('checks the project after the edit under check --watch as a cold compiler does', async () => {
-    const { root, file } = copy();
+    const { root } = copy();
     const session = new BuildSession({ config: { root, backend, ...settings } });
     try {
       await session.start(root, { serve: false, production: false });
       session.compiler!.check();
       for (const edit of EDITS) {
-        writeFileSync(file, edited(file, edit));
+        const { file, text } = edited(root, edit);
+        writeFileSync(file, text);
         session.changed([{ file, event: 'update' }]);
         expect(outcome(session.compiler!.check()), edit.name).toEqual(await cold(root));
       }
@@ -97,7 +131,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
   }, compileLimit(8));
 
   it('serves every module after the edit in dev as a cold session does', async () => {
-    const { root, file } = copy();
+    const { root } = copy();
     const served = (session: BuildSession, module: string) => {
       const result = session.transform(module, readFileSync(module, 'utf8'));
       return JSON.stringify({ code: result?.code, diagnostics: result?.diagnostics });
@@ -107,7 +141,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
       await session.start(root, { serve: true, production: false });
       const held = new Map(session.compiler!.sourceFiles().map((module) => [module, served(session, module)]));
       for (const edit of EDITS) {
-        writeFileSync(file, edited(file, edit));
+        const { file, text } = edited(root, edit);
+        writeFileSync(file, text);
         for (const module of [file, ...session.changed([{ file, event: 'update' }])]) held.set(module, served(session, module));
         const fresh = new BuildSession({ config: { root, backend, ...settings } });
         try {
