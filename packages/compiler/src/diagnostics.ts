@@ -4322,7 +4322,7 @@ const entries = {
           'function Item({ todo }: { todo: Todo }) {\n  return {{recipe}};\n}' + page('Item', 'todo', "todo({ id: '1' })"),
         reads: ['Todo.comments', 'Comment.body'],
       },
-      // One recipe per reason a site cannot have keys of its own (`KEY_RECIPES` in link.ts), shown in the
+      // One recipe per reason a site cannot have keys of its own (`KEY_RECIPES` in link-functions.ts), shown in the
       // help with the others: written against one world (argumentRecipes.test.ts), Chip reads user.avatar({ size }).
       {
         id: 'render-by-name',

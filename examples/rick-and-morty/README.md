@@ -63,7 +63,7 @@ fragment CharacterCard_character on Character {
   species
   status
 }
-# why each field: tactiql print queries_characterListPagesQuery --json --fields
+# why each field: pnpm exec tactiql print queries_characterListPagesQuery --json --fields
 ```
 
 `CharacterDetails` reads a signal it was given as a prop, two modules from the definition;

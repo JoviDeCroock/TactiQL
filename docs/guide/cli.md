@@ -65,14 +65,23 @@ context, one library call), TACTIQL1001 is at the first, and the others are list
 related locations, which the same fix resolves.
 
 With `--json`, a command prints exactly one JSON object on stdout, with `durationMs`,
-and nothing on stderr unless it failed to run. The exit code is 0 without errors, 1
+and nothing on stderr unless it failed to run or the checker is slow (below). The exit code is 0 without errors, 1
 with errors, 2 for a usage or config problem, and 2 for an error in tactiql itself. A usage
 or config problem is in the same envelope: `ok: false`, `operations: []`, `durationMs`,
-`error` (the message) and one diagnostic whose `code` is `usage`, `config` or `internal`,
+`error` (the message) and one diagnostic whose `code` is `usage`, `config`, `checker` or `internal`,
 with `file` (the config file of a config problem, else `null`), `range: null` and
 `related: []`. An `internal` one is a bug in tactiql: its message says what the command was
 doing, the operation and the module, and `file` is that module. Report it with the
 message; `TACTIQL_DEBUG=1` adds where it was thrown on stderr.
+
+The compiler asks the TypeScript checker about your code while it compiles. When one
+question takes 30 seconds, one line on stderr says the module and the place it was about
+and whether the checker is working on it. A checker that gives no answer for 60 seconds while
+it uses no CPU has hung: tactiql ends it, and the command stops with an error that says so
+(`checker` with `--json`). One that is still working is ended after 600 seconds.
+`TACTIQL_CHECKER_TIMEOUT=<seconds>` sets that limit, and the wait for a hang is a fifth of
+it, at least 30 seconds; `0` never ends the checker. Time the machine sleeps does not count.
+Where the checker's CPU time cannot be read (Windows), only the limit ends it.
 
 ```json
 { "version": 1, "ok": false,

@@ -28,26 +28,38 @@ export class CheckerEnded extends Error {
 }
 
 type Transport = Partial<Record<'requestSync' | 'requestBinarySync', (...args: unknown[]) => unknown>> & {
-  child?: { exitCode: number | null; signalCode: string | null };
+  child?: { exitCode: number | null; signalCode: string | null; pid?: number | undefined };
 };
+
+/** What watches each request (`Watchdog`, checker-watchdog.ts): begun before it is sent, ended after it; why it ended the checker, if it did. */
+export interface RequestWatch {
+  begin(): void;
+  end(): void;
+  ended(): string | undefined;
+}
 
 /**
  * Makes every request through the checker's channel throw `CheckerEnded` once its process is gone, instead of the
  * pipe's error (`EBADF: bad file descriptor, write`, an unexpected end of file): the process's exit is only seen when the
- * event loop runs, which a synchronous compile does not let it do, so the channel's own errors say it first.
+ * event loop runs, which a synchronous compile does not let it do, so the channel's own errors say it first. `watch`
+ * gives what watches each request, if anything does: when it ended the checker, its reason is what `CheckerEnded` says.
  */
-export function guardTransport(transport: Transport | undefined): void {
+export function guardTransport(transport: Transport | undefined, watch?: () => RequestWatch | undefined): void {
   if (!transport) return;
   for (const name of ['requestSync', 'requestBinarySync'] as const) {
     const request = transport[name];
     if (!request) continue;
     const send = request.bind(transport);
     transport[name] = (...args: unknown[]) => {
+      const watching = watch?.();
+      watching?.begin();
       try {
         return send(...args);
       } catch (error) {
-        const ended = channelEnded(error, transport.child);
+        const ended = watching?.ended() ?? channelEnded(error, transport.child);
         throw ended ? new CheckerEnded(ended) : error;
+      } finally {
+        watching?.end();
       }
     };
   }

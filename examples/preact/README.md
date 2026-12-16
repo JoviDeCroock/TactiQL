@@ -59,7 +59,7 @@ fragment TodoItem_todo_cbe8fda7 on Todo {
   status
   text
 }
-# why each field: tactiql print TodoListQuery --json --fields
+# why each field: pnpm exec tactiql print TodoListQuery --json --fields
 ```
 
 `todo.author.name` is read under a prop; `tactiql why` says what guards it and where that comes from:

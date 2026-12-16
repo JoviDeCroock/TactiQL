@@ -2509,14 +2509,51 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it("says a read off a package's object reached another way than a method called on what holds it, and follows one in a let, made with await or Reflect.construct, filled by an optional method or through another made of the same list", () => {
     // Was: each said here selected on the rows the object was made of alone, and nothing on the row put in, without a
-    // word; so did the five followed now (Reassignable to Reflected), which select on both.
+    // word; so did the five followed now (Reassignable to Reflected), which select on both. InRef, the object kept in a
+    // ref React keeps for the component and filled through `ref.current`, is followed as a const (libraryFillsHooks.tsx).
     const result = compile('libraryFillsEscapes.tsx');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
-      [...['14', '19', '25', '30', '36', '40', '42', '47', '53', '59'].map((line) => `${line} TACTIQL1001`), '46 TACTIQL1007', '52 TACTIQL1007'].sort());
+      [...['14', '19', '25', '30', '36', '47', '53', '59'].map((line) => `${line} TACTIQL1001`), '46 TACTIQL1007', '52 TACTIQL1007'].sort());
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
-    for (const name of ['Reassignable', 'Awaited', 'Optional', 'SharedList', 'Reflected']) {
+    for (const name of ['Reassignable', 'Awaited', 'Optional', 'SharedList', 'Reflected', 'InRef']) {
       for (const query of ['Query', 'Query2']) expect(rootFields(all[`libraryFillsEscapes_${name}${query}`]!, 'todos'), name + query).toEqual(['done']);
     }
+  });
+
+  it("names the argument a package's method puts a row into, not the object the method is called on", () => {
+    // Was: "Cannot see what reads the Todo data put into "adapter"", the adapter, which keeps nothing; the row goes into
+    // the state it is handed (Redux Toolkit's `adapter.addOne(state, action.payload)` in a reducer).
+    const result = compile('libraryAdapter.ts');
+    const said = failures(result.diagnostics);
+    expect(said.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(['8:25 TACTIQL1007 keep-the-id']);
+    expect(said[0]!.message).toContain('the Todo data "adapter.addOne" puts into "state" here: "state" is not an object this function makes');
+  });
+
+  it("follows a package's object React keeps for the component (useMemo, useRef, useState) or a let set once, and a list of a hook's dependencies is no hand-off", () => {
+    // Was: a row put in through `useMemo`'s object or a `let` set once was TACTIQL1007; through `useRef`'s `current` or
+    // `useState`'s state, and with no fill at all (`useState(index)`), TACTIQL1001 at the hook; `[box, row]` of `useEffect`
+    // was a hand-off (TACTIQL1001); none selected what is read of the rows put in.
+    const result = compile('libraryFillsHooks.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`).sort()).toEqual(
+      ['37:80 TACTIQL1001', '63:17 TACTIQL1007', '69:22 TACTIQL1001', '71:46 TACTIQL1001', '77:10 TACTIQL1001', '81:27 TACTIQL1001'].sort());
+    // Returned after a test (`ok && ref.current`, `ok || kept`): was "handed on ... Fill it where it is read", the advice for
+    // one handed to a call; said as returned.
+    for (const [line, at] of [[77, 77], [81, 82]] as const) {
+      const said = failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!;
+      expect(said.message, String(line)).toContain(`"index" is returned at line ${at}, and where it goes its methods may put other data into it`);
+      expect(said.recipe, String(line)).not.toBe('fill-where-read');
+    }
+    const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    const fields = (name: string) => rootFields(all[`libraryFillsHooks_${name}`]!, 'todos');
+    for (const name of ['Memoized', 'InEffect', 'AssignedOnce']) {
+      for (const query of ['Query', 'Query2']) expect(fields(name + query), name + query).toEqual(['done']);
+    }
+    for (const name of ['MemoizedKeys', 'InRef', 'InState']) {
+      for (const query of ['Query', 'Query2']) expect(fields(name + query), name + query).toEqual(['done', 'text']);
+    }
+    // Kept with nothing put in, or replaced: as before objects were followed through their fills.
+    expect(fields('KeptOnlyQuery')).toEqual(['text']);
+    for (const name of ['StateSetQuery', 'StateSetQuery2', 'RefSetQuery']) expect(fields(name), name).toEqual(['done', 'text']);
   });
 
   it("says rows put into a package's object the compiler does not follow to where it is read where they are put in, as a property set is", () => {
