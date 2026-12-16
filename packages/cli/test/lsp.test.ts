@@ -6,7 +6,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -274,7 +274,69 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     }
   });
 
-  it('drops the result of a check of an older text, and publishes nothing of it', { timeout: compileLimit(12) }, async () => {
+  it('follows the disk: a change under an edited buffer does not replace it, a closed buffer is the file again, files created, renamed, deleted', { timeout: compileLimit(20) }, async () => {
+    const root = project('disk');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const list = join(root, 'src', 'TodoList.tsx');
+    const broken = join(root, 'src', 'Broken.tsx');
+    const renamed = join(root, 'src', 'Renamed.tsx');
+    const BROKEN = "import { startQuery } from './graphql';\n\nexport function Broken() {\n  return startQuery().viewer.avatar;\n}\n";
+    const watched = (...changes: [string, number][]) =>
+      client.notify('workspace/didChangeWatchedFiles', { changes: changes.map(([path, type]) => ({ uri: uriOf(path), type })) });
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(list);
+      client.open(item);
+      await client.covered('file', uriOf(item), mark);
+      mark = client.mark;
+      client.change(item, 2, UNCALLED);
+      await client.checked('module', mark);
+
+      // Saved by another program while the buffer has edits: the buffer is what is checked.
+      writeFileSync(item, CAST);
+      watched([item, 2]);
+      mark = client.mark;
+      client.change(item, 3, `${UNCALLED}// more\n`);
+      await client.covered('file', uriOf(item), mark);
+      expect(codes(client.last(uriOf(item), mark).diagnostics)).toEqual(['TACTIQL1002']);
+      // Closed: the file on disk is checked again.
+      mark = client.mark;
+      client.notify('textDocument/didClose', { textDocument: { uri: uriOf(item) } });
+      await client.covered('file', uriOf(item), mark);
+      expect(codes(client.last(uriOf(item), mark).diagnostics)).toEqual(['TACTIQL1160']);
+
+      // A module created on disk is checked with the project at the next save.
+      writeFileSync(broken, BROKEN);
+      watched([broken, 1]);
+      mark = client.mark;
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(list) } });
+      await client.checked('full', mark);
+      expect(codes(client.last(uriOf(broken), mark).diagnostics)).toEqual(['TACTIQL1002']);
+      // Renamed: nothing of the old name is left; the new one is checked at the next save.
+      renameSync(broken, renamed);
+      mark = client.mark;
+      watched([broken, 3], [renamed, 1]);
+      await client.next((message) => (message.method === 'textDocument/publishDiagnostics' && client.published(uriOf(broken), mark).length ? true : undefined), mark);
+      expect(client.last(uriOf(broken), mark).diagnostics).toEqual([]);
+      mark = client.mark;
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(list) } });
+      await client.checked('full', mark);
+      expect(codes(client.last(uriOf(renamed), mark).diagnostics)).toEqual(['TACTIQL1002']);
+      expect(client.published(uriOf(broken), mark)).toEqual([]);
+      // Deleted: cleared.
+      rmSync(renamed);
+      mark = client.mark;
+      watched([renamed, 3]);
+      await client.next((message) => (message.method === 'textDocument/publishDiagnostics' && client.published(uriOf(renamed), mark).length ? true : undefined), mark);
+      expect(client.last(uriOf(renamed), mark).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('drops the result of a check of an older text, and publishes nothing of it',{ timeout: compileLimit(12) }, async () => {
     const root = project('stale');
     const item = join(root, 'src', 'TodoItem.tsx');
     const uri = uriOf(item);
