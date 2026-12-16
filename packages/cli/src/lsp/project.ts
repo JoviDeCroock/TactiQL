@@ -128,6 +128,12 @@ export class Project {
 
   private received(worker: Worker, message: FromWorker): void {
     if (worker !== this.worker) return;
+    if (message.type === 'closed') {
+      this.watchdogsAtClose = message.watchdogs;
+      return;
+    }
+    // Stopping: what it still finishes is not published.
+    if (this.state === 'closed') return;
     switch (message.type) {
       case 'ready':
         this.state = 'ready';
@@ -149,10 +155,9 @@ export class Project {
       case 'error':
         this.busy = undefined;
         this.host.log(`tactiql: the ${message.stage} check of ${this.configFile} failed: ${message.message}`);
-        this.pump();
-        return;
-      case 'closed':
-        this.watchdogsAtClose = message.watchdogs;
+        // The checker's process ended: a new one, and the open documents checked again.
+        if (message.ended) void this.restart();
+        else this.pump();
         return;
     }
   }
@@ -212,7 +217,8 @@ export class Project {
       void this.restart();
       return;
     }
-    if (this.generated.has(path)) return;
+    // Not a module (a package.json, a fixture's JSON): nothing the checker reads.
+    if (this.generated.has(path) || !/\.[cm]?[jt]sx?$/.test(path)) return;
     const document = this.documents.get(path);
     // The buffer is what the editor shows: a change of the file does not replace it.
     if (document?.overlaid) return;
@@ -419,11 +425,15 @@ export class Project {
   /** The config, schema or tsconfig changed: a new compiler, the open documents checked again. */
   private async restart(): Promise<void> {
     if (this.state === 'closed') return;
+    // What the old compiler still finishes is of another config: dropped.
+    this.generation++;
     await this.stopWorker();
+    // Shut down while the old one stopped.
+    if ((this.state as Project['state']) === 'closed') return;
+    for (const path of this.documents.keys()) this.queue(path);
     this.sent.clear();
     this.busy = undefined;
     this.held = undefined;
-    this.generation++;
     this.start();
   }
 

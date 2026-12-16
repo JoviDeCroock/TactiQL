@@ -62,7 +62,7 @@ export type FromWorker =
   | Ready
   | JobResult
   | { type: 'failed'; message: string }
-  | { type: 'error'; message: string; generation: number; stage: Stage }
+  | { type: 'error'; message: string; generation: number; stage: Stage; ended: boolean }
   | { type: 'closed'; watchdogs: number };
 
 export type ToWorker = Job | { type: 'close' };

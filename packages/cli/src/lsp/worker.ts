@@ -95,7 +95,13 @@ port.on('message', (message: ToWorker) => {
   try {
     post(run(message));
   } catch (error) {
-    post({ type: 'error', message: error instanceof Error ? error.message : String(error), generation: message.generation, stage: message.stage });
+    post({
+      type: 'error',
+      message: error instanceof Error ? error.message : String(error),
+      generation: message.generation,
+      stage: message.stage,
+      ended: (error as Error)?.name === 'CheckerEnded',
+    });
   }
 });
 

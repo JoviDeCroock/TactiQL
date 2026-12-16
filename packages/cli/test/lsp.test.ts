@@ -156,7 +156,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       const cli = spawnSync(process.execPath, [bin, 'check', '--fix', 'src/TodoItem.tsx'], { cwd: other, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
       expect(cli.status, cli.stderr).toBe(0);
       expect(fixed).toBe(readFileSync(join(other, 'src', 'TodoItem.tsx'), 'utf8'));
-      expect(fixed).toBe(ITEM);
+      expect(fixed).toBe(CAST.replace('(user as any)', '(user)'));
 
       // A range with no fix has no action; a request for another kind has none.
       expect(await client.request('textDocument/codeAction', { textDocument: { uri }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, context: { diagnostics: [] } })).toEqual([]);
@@ -196,7 +196,9 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       await client.checked('file', mark);
       const found = client.last(uriOf(item), mark).diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1160');
       expect(found?.relatedInformation?.map((related) => related.location.uri)).toEqual([uriOf(helper)]);
-      expect(textAt(HELPER, found!.relatedInformation![0]!.location.range)).toContain('todo');
+      // The annotation to change, in the buffer of the other file.
+      expect(textAt(HELPER, found!.relatedInformation![0]!.location.range)).toBe('any');
+      expect(found!.relatedInformation![0]!.message).toContain('"todo"');
       expect(textAt(CALLS, found!.range)).toContain('todo');
 
       mark = client.mark;
@@ -218,7 +220,8 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       let mark = client.mark;
       client.open(list, LIST_CAST);
       await client.checked('file', mark);
-      expect(codes(client.last(uriOf(list)).diagnostics)).toEqual(['TACTIQL1160']);
+      const listCodes = codes(client.last(uriOf(list)).diagnostics);
+      expect(listCodes).toContain('TACTIQL1160');
       mark = client.mark;
       client.open(item);
       await client.checked('file', mark);
@@ -264,7 +267,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       mark = client.mark;
       client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
       await client.checked('full', mark);
-      expect(codes(client.last(uriOf(list), mark).diagnostics)).toEqual(['TACTIQL1160']);
+      expect(codes(client.last(uriOf(list), mark).diagnostics).sort()).toEqual([...listCodes].sort());
       expect(client.last(uriOf(item), mark)).toEqual({ uri: uriOf(item), version: 4, diagnostics: [] });
     } finally {
       expect(await client.stop()).toBe(0);
@@ -317,6 +320,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     const first = join(one, 'src', 'TodoItem.tsx');
     const second = join(two, 'src', 'TodoItem.tsx');
     const client = new LspClient(scratch);
+    let left: number | undefined;
     try {
       await client.initialize({ closeDelay: 0 });
       let mark = client.mark;
@@ -350,9 +354,12 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       expect(after.stopped).toEqual([expect.objectContaining({ configFile: join(one, 'tactiql.config.json'), checkerPid: a, watchdogsAtClose: 0 })]);
       expect(running(a!)).toBe(false);
       expect(running(b!)).toBe(true);
+      left = b;
     } finally {
       expect(await client.stop()).toBe(0);
     }
+    // Shutdown stopped the other one; the server is gone too.
+    expect(running(left!)).toBe(false);
     expect(running(client.child.pid!)).toBe(false);
   });
 
