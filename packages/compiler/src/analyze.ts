@@ -8199,11 +8199,6 @@ export class ModuleAnalysis extends Operations {
     // methods that take what it holds (`box.add(row)`, `fuse.setCollection(rows)`).
     const typedBy = this.packageContainer(initializer, name);
     if (typedBy) {
-      // (Exported: another module's code may put more in.)
-      const statement = name.parent?.parent?.parent;
-      if (statement?.kind === k.VariableStatement && (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) {
-        return { targets: EMPTY.targets, why: `"${label}" is exported, and another module may put other data into it through its methods. Keep it in the function that reads it` };
-      }
       // (Made of rows that are not followed into it, `new Imported(rows)` where the class is not found: as it is, said. Not
       // options beside no rows, `new MiniSearch<Todo>({ fields: ['text'] })`, at a position that takes none of what it holds.)
       const args = (this.makingCall(initializer) as Ast.CallExpression).arguments ?? [];
