@@ -24,13 +24,13 @@ const named = (...files: string[]) =>
   run('--list', `--changed=${files.join(',')}`).split('\n').map((line) => /^ {2}(\S+\.test\.ts) {2}\((.*)\)$/.exec(line)).filter((match) => match !== null).map(([, test, why]) => [test, why]);
 
 describe('test-changed', () => {
-  it('names the tests that read a source module by its path: SOUNDNESS.md\'s tables of analyze.ts, and fields.test.ts of link.ts', () => {
+  it('names the tests that read a source module by its path: SOUNDNESS.md\'s tables of analyze.ts, and fields.test.ts of operation-link.ts', () => {
     expect(named('packages/compiler/src/analyze.ts')).toEqual(expect.arrayContaining([
       ['packages/compiler/test/foreignReads.test.ts', 'reads packages/compiler/src/analyze.ts by its path'],
       ['packages/compiler/test/soundnessSites.test.ts', 'reads packages/compiler/src/analyze.ts by its path'],
     ]));
-    expect(named('packages/compiler/src/link.ts')).toEqual(expect.arrayContaining([
-      ['packages/compiler/test/fields.test.ts', 'reads packages/compiler/src/link.ts by its path'],
+    expect(named('packages/compiler/src/operation-link.ts')).toEqual(expect.arrayContaining([
+      ['packages/compiler/test/fields.test.ts', 'reads packages/compiler/src/operation-link.ts by its path'],
     ]));
     // Not every test of the package: one that names no module of its src directory is left to `vitest related`.
     expect(named('packages/compiler/src/analyze.ts').map(([test]) => test)).not.toContain('packages/compiler/test/fixtures.test.ts');
