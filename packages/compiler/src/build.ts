@@ -11,7 +11,6 @@ import {
   namesakesIn,
   parseSnapshot,
   readSnapshot,
-  renamedNote,
   renderSnapshot,
   retryNameOf,
   snapshotFile,
@@ -19,6 +18,7 @@ import {
   SnapshotTracker,
   writeSnapshot as writeSnapshotFile,
 } from './snapshot.ts';
+import { renamedNote } from './snapshot-diff.ts';
 
 /**
  * What bundler plugins share: `@tactiql/vite-plugin` and `@tactiql/unplugin` (esbuild,

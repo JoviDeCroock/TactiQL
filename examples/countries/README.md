@@ -73,7 +73,7 @@ fragment CountryRow_country on Country {
   emoji
   name
 }
-# why each field: tactiql print useCountriesQuery --json --fields
+# why each field: pnpm exec tactiql print useCountriesQuery --json --fields
 ```
 
 `code` is read in a click handler, two components away from the hook; `tactiql why` follows it:

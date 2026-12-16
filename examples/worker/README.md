@@ -35,7 +35,7 @@ query queries_todosByStatusQuery($status: Status) {
     text
   }
 }
-# why each field: tactiql print queries_todosByStatusQuery --json --fields
+# why each field: pnpm exec tactiql print queries_todosByStatusQuery --json --fields
 
 # queries_viewerQuery (query) in src/queries.ts
 # id: 04c4fde08b401b13bbc6ceb12ca2b81c070288c787bcabe4cec15f1f001ae926
@@ -48,7 +48,7 @@ query queries_viewerQuery {
     name
   }
 }
-# why each field: tactiql print queries_viewerQuery --json --fields
+# why each field: pnpm exec tactiql print queries_viewerQuery --json --fields
 ```
 
 `text` and `name` are read in another module, at the end of `report()`, from what `api.fetch`
