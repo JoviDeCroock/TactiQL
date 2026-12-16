@@ -298,8 +298,10 @@ const TANSTACK_TABLE_TYPES = `declare module '@tanstack/react-table' {
 
 /**
  * What the samples use of libraries that read fields by name, trimmed from their published types: lodash 4's
- * shorthands, a chart typed to take any rows, AG Grid 37's class component and column paths, and react-data-grid 7's
- * columns typed with `NoInfer<R>`.
+ * shorthands, a chart typed to take any rows, AG Grid 37's class component and column paths, react-data-grid 7's
+ * columns typed with `NoInfer<R>`, and libraries that take their columns or series as children: PrimeReact 10's
+ * `DataTable` and `Column` (a cell's `body` given the row typed any), recharts 3's `BarChart`, `Bar` and `XAxis` (each
+ * child's keys typed by its own type parameter, a tick's formatter given the value).
  */
 const LIBRARY_TYPES = `declare module 'lodash' {
   type Many<T> = T | readonly T[];
@@ -343,6 +345,39 @@ declare module 'ag-grid-react' {
   import type { ColDef } from 'ag-grid-community';
   export interface AgGridReactProps<TData = any> { rowData?: TData[] | null; columnDefs?: ColDef<TData>[] | null }
   export class AgGridReact<TData = any> extends Component<AgGridReactProps<TData>> {}
+}
+declare module 'primereact/column' {
+  import { Component, type ReactNode } from 'react';
+  export interface ColumnBodyOptions { rowIndex: number; field: string }
+  export interface ColumnProps {
+    field?: string | undefined;
+    header?: ReactNode | ((options: { props: ColumnProps }) => ReactNode);
+    body?: ReactNode | ((data: any, options: ColumnBodyOptions) => ReactNode);
+  }
+  export class Column extends Component<ColumnProps, any> {}
+}
+declare module 'primereact/datatable' {
+  import { Component, type ReactNode } from 'react';
+  interface DataTableValue extends Record<string, any> {}
+  interface DataTableValueArray extends Array<DataTableValue> {}
+  export interface DataTableProps<TValue extends DataTableValueArray> { value?: TValue | undefined; children?: ReactNode }
+  export class DataTable<TValue extends DataTableValueArray> extends Component<DataTableProps<TValue>, any> {}
+}
+declare module 'recharts' {
+  import type { ReactElement } from 'react';
+  type TypedDataKey<DataPointType = any, DataValueType = unknown> = unknown extends DataPointType ? string | number | ((obj: DataPointType) => DataValueType) : string extends keyof DataPointType ? string | number | ((obj: DataPointType) => DataValueType) : {
+    [K in keyof DataPointType]: DataPointType[K] extends DataValueType ? K extends string | number ? K : never : never;
+  }[keyof DataPointType] | (DataPointType extends ReadonlyArray<infer E> ? (E extends DataValueType ? \`\${number}\` : never) : never) | ((obj: DataPointType) => DataValueType);
+  export type DataKey<DataPointType, DataValueType = any> = TypedDataKey<DataPointType, DataValueType>;
+  export interface CartesianChartProps<DataPointType = unknown> { data?: ReadonlyArray<DataPointType>; children?: unknown }
+  export const BarChart: <DataPointType = any>(props: CartesianChartProps<DataPointType>) => ReactElement;
+  export interface BarProps<DataPointType, ValueAxisType> { data?: ReadonlyArray<DataPointType>; dataKey?: DataKey<DataPointType, ValueAxisType>; fill?: string }
+  export const Bar: <DataPointType = any, ValueAxisType = any>(props: BarProps<DataPointType, ValueAxisType>) => ReactElement;
+  export interface XAxisProps<DataPointType = any, DataValueType = any> {
+    dataKey?: DataKey<DataPointType, DataValueType>;
+    tickFormatter?: (value: any, index: number) => string;
+  }
+  export const XAxis: <DataPointType = any, DataValueType = any>(props: XAxisProps<DataPointType, DataValueType>) => ReactElement;
 }
 declare module 'react-data-grid' {
   export interface RenderCellProps<TRow> { row: TRow; rowIdx: number }
