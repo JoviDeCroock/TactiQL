@@ -659,6 +659,7 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `isMock` | 1 | nodes | the path of `mock`'s declarations, and through `declaredInModule` whether one sits inside `declare module '@tactiql/runtime/testing'` |
 | `declaredInModule` | 1 | nodes | the ancestors of a declaration handed to it, up to a `declare module '…'` and its name. A project file declaring an ambient module or augmenting one is a global file, which every module depends on |
 | `memberOf` | 1 | path |  |
+| `namedClass` | 1 | own |  |
 | `resolveUncached` | 3 | mixed | the declaration of a name (a live query's, in any file); whether a collection is a library's (path); this module's own copies |
 | `keysOfType` | 1 | own |  |
 | `keysPassed` | 1 | own |  |
