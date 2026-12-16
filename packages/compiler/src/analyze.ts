@@ -64,7 +64,7 @@ import type { KeyRefusal, KeyRefusalCause } from './link.ts';
 import type { FieldWriteCycles } from './field-writes.ts';
 import { checkBody, CALL_DEPTH, type Builtin, type Effects, type EffectKey, type GenericFn, type LooseRelations, type Relations, type Unresolved } from './generic-effects.ts';
 import { holderStarts } from './loose-flows.ts';
-import { alternatives, listed, listOptions, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
+import { alternatives, listed, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import {
   artifactBinding,
   createSelectionSet,
@@ -2381,7 +2381,7 @@ export class ModuleAnalysis extends Operations {
    * inside (see `providersAround`), the writes `root`'s function does after the start
    * and before it (see `writesBefore`), and the writes of the functions it is rendered
    * through, which run before it renders (see `renderWrites`). One walk for TACTIQL1137
-   * and TACTIQL1004 (see `checkProviders` and `checkWrites` in link.ts).
+   * and TACTIQL1004 (see `checkProviders` and `checkWrites` in operation-link.ts).
    */
   private renderedAround(site: Ast.Node, root: RootIR): { providers: ProviderSite[]; writes: AmbientWrite[] } {
     const through: FnNode[] = [];
@@ -2401,7 +2401,7 @@ export class ModuleAnalysis extends Operations {
    * it there: a project function it is handed to (`wrap(element)`), a component it is
    * the children of (`<Layout>{element}</Layout>`), also through a `const` holding it.
    * `<Ctx.Provider value>` and `<Ctx value>` of a module-level context (see
-   * `checkProviders` in link.ts).
+   * `checkProviders` in operation-link.ts).
    */
   private providersAround(site: Ast.Node, depth = 0, through: FnNode[] = []): ProviderSite[] {
     const k = this.kind;
@@ -7766,6 +7766,11 @@ export class ModuleAnalysis extends Operations {
     if (declaration.kind === k.VariableDeclaration && source) value = this.withFills(value, name, source);
     const writes = this.writesOf(name);
     if (!writes.length) return value;
+    // Declared without a value and set once (`let box; box = createBox(rows)`): what is put into what it is set to counts,
+    // as for one declared with it.
+    if (declaration.kind === k.VariableDeclaration && !source && writes.length === 1 && writes[0]!.kind === 'value') {
+      return this.withFills(this.withWrites(value, name as Ast.Identifier, writes), name, writes[0]!.node);
+    }
     // What the declaration starts out with cannot be traced: neither can the binding.
     if (!value.targets.length && !value.param && source && this.carriedAt(source).length) return value;
     return this.withWrites(value, name as Ast.Identifier, writes);
@@ -8163,8 +8168,7 @@ export class ModuleAnalysis extends Operations {
       }
       // (Made of rows that are not followed into it, `new Imported(rows)` where the class is not found: as it is, said. Not
       // options beside no rows, `new MiniSearch<Todo>({ fields: ['text'] })`, at a position that takes none of what it holds.)
-      const madeBy = this.skipOuter(initializer);
-      const args = ((madeBy.kind === k.AwaitExpression ? this.skipOuter((madeBy as Ast.AwaitExpression).expression) : madeBy) as Ast.CallExpression).arguments ?? [];
+      const args = (this.makingCall(initializer) as Ast.CallExpression).arguments ?? [];
       const { TypeFlags } = this.host.backend.sync;
       if (!value.targets.length && args.some((arg) => {
         const expected = this.checker.getContextualType(arg as Ast.Expression);
@@ -8199,6 +8203,19 @@ export class ModuleAnalysis extends Operations {
   }
 
   /**
+   * The call that makes what a binding is given (`createBox(rows)`): through `await` (the object the promise gives) and
+   * `useMemo(() => createBox(rows), [rows])` (the object React keeps for the component, made by the function it is given).
+   */
+  private makingCall(initializer: Ast.Node): Ast.Node {
+    const k = this.kind;
+    let inner = this.skipOuter(initializer);
+    const memo = inner.kind === k.CallExpression ? this.memoValue(inner as Ast.CallExpression) : undefined;
+    if (memo) inner = this.skipOuter(memo);
+    if (inner.kind === k.AwaitExpression) inner = this.skipOuter((inner as Ast.AwaitExpression).expression);
+    return inner;
+  }
+
+  /**
    * The types a package's object held in a `const` holds of the data it is made of (`createBox(rows)`, `new Fuse(rows)`:
    * `Todo` of `Box<Todo>`), where its methods that take one of them put more in (see `fillsOf`). Undefined for anything
    * else: a value the project makes, a package's value whose type arguments hold no schema data, or one the module holds.
@@ -8206,9 +8223,7 @@ export class ModuleAnalysis extends Operations {
   private packageContainer(initializer: Ast.Node, name: Ast.Node): readonly Sync.Type[] | undefined {
     const k = this.kind;
     const { TypeFlags, ObjectFlags } = this.host.backend.sync;
-    let inner = this.skipOuter(initializer);
-    // (`await openStore(rows)`: the object the promise gives.)
-    if (inner.kind === k.AwaitExpression) inner = this.skipOuter((inner as Ast.AwaitExpression).expression);
+    const inner = this.makingCall(initializer);
     // (`Reflect.construct(Bag, [rows])`: the language's call, the package's object.)
     const reflected = inner.kind === k.CallExpression && this.text(this.skipOuter((inner as Ast.CallExpression).expression)) === 'Reflect.construct';
     // (A `let` too: what it is set to later is followed with its writes, and what is put into either counts.)
@@ -8361,6 +8376,19 @@ export class ModuleAnalysis extends Operations {
         while (root.kind === k.PropertyAccessExpression) root = this.skipOuter((root as Ast.PropertyAccessExpression).expression);
         if (root.kind === k.Identifier) this.resolve(root);
         if (this.packageFills.has(keyOf(arg))) return;
+        // (The method puts it into another argument that holds such rows and is not itself put in, `adapter.addOne(state,
+        // row)` of Redux Toolkit: that one holds it, not the object the method is called on.)
+        const into = (call as Ast.CallExpression).arguments.find((other, at) => at !== index && other.kind !== k.SpreadElement &&
+          held.some((each) => this.typeMentions(this.withoutNullish(this.typeAt(other)), each.id, 0)) &&
+          signatures.every((signature) => this.takesIn(this.facts.parameterType(signature, at), held, true, 0) === 'none'));
+        if (into) {
+          const holder = this.text(into);
+          this.report('error', codes.slotNotTraceable, given,
+            `Cannot see what reads the ${data.join(' | ')} data "${this.text(callee)}" puts into "${holder}" here: "${holder}" is not an object this function makes ` +
+            `and keeps in a variable, and reads of what is put into it cannot be followed back to here. Make it and fill it in the function that reads it, or ${this.storageHint()}`,
+            { recipe: 'keep-the-id' });
+          return;
+        }
         const target = this.text((callee as Ast.PropertyAccessExpression).expression);
         this.report('error', codes.slotNotTraceable, given,
           `Cannot see what reads the ${data.join(' | ')} data put into "${target}" here: "${target}" is not an object this function makes with the package's call and ` +
@@ -8368,6 +8396,63 @@ export class ModuleAnalysis extends Operations {
           { recipe: 'keep-the-id' });
       });
     }
+  }
+
+  /**
+   * For `fillsOf`: a package's object kept by React for the component, in a binding of its own (`const ref = useRef(box)`,
+   * `const [kept] = useState(box)`): the same object under another name, followed as a const is. Through the ref, what
+   * `ref.current` is used for (`ref.current.add(row)`); through the state, its first element. Where the ref leaves (handed
+   * on, returned, kept), what goes into it is not followed (`hidden`). False where the call is no such hook, for the
+   * caller to go on.
+   */
+  private keptByHook(call: Ast.CallExpression, depth: number, to: { put(current: Ast.Node): void; held(binding: Ast.Node, symbol: Sync.Symbol): void; hidden(at: Ast.Node): void }): boolean {
+    const k = this.kind;
+    if (depth >= 8) return false;
+    const hook = this.hookName(call.expression);
+    if ((hook !== 'useRef' && hook !== 'useState') || !this.isExternalCall(call)) return false;
+    let made: Ast.Node = call;
+    while (made.parent && (made.parent.kind === k.ParenthesizedExpression || made.parent.kind === k.NonNullExpression || made.parent.kind === k.AsExpression ||
+      made.parent.kind === k.SatisfiesExpression)) made = made.parent;
+    const declaration = made.parent;
+    if (declaration?.kind !== k.VariableDeclaration || !same((declaration as Ast.VariableDeclaration).initializer, made)) return false;
+    const bound = (declaration as Ast.VariableDeclaration).name;
+    const outer = (at: Ast.Node) => {
+      let node = at;
+      while (node.parent && (node.parent.kind === k.ParenthesizedExpression || node.parent.kind === k.NonNullExpression || node.parent.kind === k.AsExpression ||
+        node.parent.kind === k.SatisfiesExpression)) node = node.parent;
+      return node;
+    };
+    if (hook === 'useRef' && bound.kind === k.Identifier) {
+      const ref = this.checker.getSymbolAtLocation(bound);
+      if (!ref) return false;
+      for (const handle of this.referencesTo(ref)) {
+        const reference = handle.resolve();
+        if (!reference || same(reference, bound)) continue;
+        const at = outer(reference);
+        const access = at.parent;
+        if (access?.kind === k.PropertyAccessExpression && same((access as Ast.PropertyAccessExpression).expression, at) && (access as Ast.PropertyAccessExpression).name.text === 'current') {
+          // (Set to another object, `ref.current = other`: that one is the ref's from then on, and this one holds what it did.)
+          const current = outer(access);
+          const set = current.parent;
+          if (!(set && this.isAssignment(set) && same(set.left, current))) to.put(current);
+        } else if (!this.isDependencyList(access)) to.hidden(call);
+      }
+      return true;
+    }
+    if (hook === 'useState' && bound.kind === k.ArrayBindingPattern) {
+      // (Its setter puts another object in its place, followed as the state's values are; one changed in an updater,
+      // `setKept((prev) => (prev.add(row), prev))`, is said there, as a parameter's is.)
+      const first = (bound as Ast.ArrayBindingPattern).elements[0];
+      const named = (element: Ast.Node | undefined) => {
+        const name = element?.kind === k.BindingElement ? (element as Ast.BindingElement).name : undefined;
+        return name?.kind === k.Identifier ? name : undefined;
+      };
+      const firstName = named(first);
+      const held = firstName && this.checker.getSymbolAtLocation(firstName);
+      if (held) to.held(firstName, held);
+      return true;
+    }
+    return false;
   }
 
   /** This filter only inspects the source text. Bindings with the same spelling
@@ -8547,10 +8632,15 @@ export class ModuleAnalysis extends Operations {
           return;
         }
       }
-      // `(open ? a : b).push(todo)`: either one is filled.
-      while (node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) node = unwrap(node.parent);
+      // `(open ? a : b).push(todo)`: either one is filled. (A package's object after a test, `return ok && box`: where the
+      // whole goes, it goes.)
+      const after = (at: Ast.Node) => !!typedBy && at.parent?.kind === k.BinaryExpression && same((at.parent as Ast.BinaryExpression).right, at) &&
+        [k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes((at.parent as Ast.BinaryExpression).operatorToken.kind);
+      while ((node.parent?.kind === k.ConditionalExpression && !same((node.parent as Ast.ConditionalExpression).condition, node)) || after(node)) node = unwrap(node.parent!);
       const parent = node.parent;
       if (!parent) return;
+      // A list of a hook's dependencies (`useEffect(() => ..., [box])`): React compares what is in it, nothing reads through it.
+      if (this.isDependencyList(parent)) return;
       if (parent.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, node)) {
         if (shared) return;
         // `rec.own = todo` on a record puts it in, as `rec[key] = todo` does.
@@ -8644,6 +8734,11 @@ export class ModuleAnalysis extends Operations {
         else use(copy, depth + 1, true);
         return;
       }
+      if (typedBy && parent.kind === k.CallExpression && same((parent as Ast.CallExpression).arguments[0], node) && this.keptByHook(parent as Ast.CallExpression, depth, {
+        put: (current) => use(current, depth + 1),
+        held: (binding, symbol) => scan(binding, symbol, depth + 1),
+        hidden: (at) => { hiddenBy ??= at; },
+      })) return;
       if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && !same((parent as Ast.CallExpression).expression, node)) {
         // `Array.prototype.push.call(list, todo)`: a method run on it, which may put data in.
         const callee = this.skipOuter((parent as Ast.CallExpression).expression);
@@ -16783,8 +16878,7 @@ export class ModuleAnalysis extends Operations {
     if (root.kind === k.Identifier) this.resolve(root);
     const madeBy = this.packageFills.get(keyOf(arg));
     if (!madeBy) return;
-    let made = this.skipOuter(madeBy);
-    if (made.kind === k.AwaitExpression) made = this.skipOuter((made as Ast.AwaitExpression).expression);
+    const made = this.makingCall(madeBy);
     if (made.kind !== k.CallExpression && made.kind !== k.NewExpression) return;
     const given = arg.kind === k.SpreadElement ? (arg as Ast.SpreadElement).expression : arg;
     const value = this.resolve(given);
@@ -21235,6 +21329,11 @@ export class ModuleAnalysis extends Operations {
       if (operation.operation === 'mutation' && meta?.executor) this.promiseTyped(meta.call);
     }
     return this.collected;
+  }
+
+  /** Where the analysis last asked the checker, for the watchdog's line about a slow request: the node's `pos` (before its trivia), or -1. */
+  askedAt(): number {
+    return this.lastAsked?.pos ?? -1;
   }
 
   /** Where the analysis was when the checker failed: the node it last asked about, or the start of the module. */

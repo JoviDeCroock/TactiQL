@@ -403,6 +403,17 @@ declare module 'label-grid' {
   export function LabelGrid<T>(props: { rows: readonly T[]; columns: readonly LabelColumn<T>[] }): JSX.Element;
   export function sortRows<T>(rows: readonly T[], options: { field: string; label?: string; by?: (row: T) => unknown }): T[];
 }
+// A package's object that keeps nothing itself, whose methods put rows into a state they are handed and change in place
+// (Redux Toolkit's entity adapter in a reducer: `adapter.addOne(state, row)` on the reducer's draft).
+declare module 'entity-adapter' {
+  export interface EntityState<T> { ids: string[]; entities: Record<string, T> }
+  export interface EntityAdapter<T> {
+    getInitialState(): EntityState<T>;
+    addOne(state: EntityState<T>, entity: T): void;
+    selectAll(state: EntityState<T>): T[];
+  }
+  export function createEntityAdapter<T>(): EntityAdapter<T>;
+}
 declare module 'box-package' {
   export interface Boxed<T> {
     add(item: T): void; reset(items: readonly T[]): void; first(): T; all(): T[]; size(): number;

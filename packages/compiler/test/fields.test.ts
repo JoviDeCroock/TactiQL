@@ -54,7 +54,7 @@ describe('every kind of because is one the sources add', () => {
         ...[...text.matchAll(/cond: null, note: (['`])(.*?)\1/g)].map((match) => match[2]!),
         ...[...text.matchAll(/\bnote = `(first page[^`]*)`/g)].map((match) => match[1]!),
         ...[...text.matchAll(/\bnote: `(own key of the site at [^`]*)`/g)].map((match) => match[1]!),
-        ...(file === 'link.ts' ? [...text.matchAll(/\badd\([^;]*?, '([^']+)'\);/g)].map((match) => match[1]!) : []),
+        ...(file === 'operation-link.ts' ? [...text.matchAll(/\badd\([^;]*?, '([^']+)'\);/g)].map((match) => match[1]!) : []),
       ];
       return found.map((note) => note.replace(/\$\{[^}]+\}/g, 'Name'));
     });

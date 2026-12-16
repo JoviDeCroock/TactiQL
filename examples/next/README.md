@@ -85,7 +85,7 @@ fragment TodoCard_todo on Todo {
   text
   ...Author_todo
 }
-# why each field: tactiql print queries_todoByIdQuery --json --fields
+# why each field: pnpm exec tactiql print queries_todoByIdQuery --json --fields
 ```
 
 `status` is read only in the browser, in a client component, yet it is in the query the server
