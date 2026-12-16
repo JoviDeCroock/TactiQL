@@ -1,11 +1,17 @@
 /**
  * The language server's parts that need no checker: positions in UTF-16 against the exact text
  * (CRLF, a lone CR, an emoji), changes applied as an editor sends them, offsets moved to a newer
- * text, which stage replaces what, and the protocol's framing.
+ * text, which stage replaces what, the protocol's framing, and what the server takes before and
+ * around initialize.
  */
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { Connection, type Message } from '../src/lsp/jsonrpc.ts';
+import { serve } from '../src/lsp/server.ts';
 import { kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
 import { applyChanges, LineIndex, offsetMapper } from '../src/lsp/text.ts';
 import type { Diagnostic } from '@tactiql/compiler';
@@ -99,5 +105,56 @@ describe('framing', () => {
     expect(read).toEqual([{ jsonrpc: '2.0', method: 'a', params: { text: '🎉 é' } }, { jsonrpc: '2.0', id: 1, method: 'b' }]);
     const answer = output.read() as Buffer;
     expect(answer.toString('utf8')).toMatch(/^Content-Length: \d+\r\n\r\n\{"jsonrpc":"2.0","id":null,"error":\{"code":-32700/);
+  });
+});
+
+describe('the protocol before and around initialize', () => {
+  it('drops notifications before initialize, refuses a second initialize, and ignores $/ notifications without a log line', async () => {
+    // A project whose config names no schema on disk: were a document taken, its project would start (and fail).
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-proto-')));
+    try {
+      writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'missing.graphql' }));
+      const file = join(root, 'Page.tsx');
+      const input = new PassThrough();
+      const output = new PassThrough();
+      const exited = serve(input, output, '0.0.0');
+      const read: Message[] = [];
+      let wake = () => {};
+      new Connection(output, new PassThrough(), (message) => {
+        read.push(message);
+        wake();
+      }, () => {});
+      const client = new Connection(new PassThrough(), input, () => {}, () => {});
+      const reply = async (id: number) => {
+        for (;;) {
+          const found = read.find((message) => 'id' in message && message.id === id && !('method' in message));
+          if (found) return found as { result?: unknown; error?: { code: number } };
+          await new Promise<void>((resolve) => (wake = resolve));
+        }
+      };
+      const open = { textDocument: { uri: pathToFileURL(file).href, languageId: 'typescriptreact', version: 1, text: 'export {};\n' } };
+
+      client.notify('textDocument/didOpen', open);
+      client.send({ jsonrpc: '2.0', id: 1, method: 'tactiql/status', params: null });
+      expect((await reply(1)).error?.code).toBe(-32002);
+      client.send({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } });
+      expect((await reply(2)).result).toMatchObject({ capabilities: { positionEncoding: 'utf-16' } });
+      client.send({ jsonrpc: '2.0', id: 3, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } });
+      expect((await reply(3)).error?.code).toBe(-32600);
+      client.notify('initialized', {});
+      client.notify('$/cancelRequest', { id: 3 });
+      client.notify('$/setTrace', { value: 'off' });
+      client.notify('$/someone/else', {});
+      client.send({ jsonrpc: '2.0', id: 4, method: 'tactiql/status', params: null });
+      // The document opened before initialize was not taken: no project.
+      expect((await reply(4)).result).toMatchObject({ projects: [], stopped: [] });
+      expect(read.filter((message) => 'method' in message && message.method === 'window/logMessage')).toEqual([]);
+      client.send({ jsonrpc: '2.0', id: 5, method: 'shutdown', params: null });
+      await reply(5);
+      client.notify('exit', null);
+      expect(await exited).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

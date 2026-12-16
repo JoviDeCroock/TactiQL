@@ -88,6 +88,9 @@ class Server {
       void this.request(message.id, message.method, message.params);
       return;
     }
+    // Before initialize a notification is dropped, as the protocol says, but exit. So is one of the
+    // protocol's own ($/cancelRequest, $/setTrace) the server has no use for.
+    if ((!this.initialized && message.method !== 'exit') || message.method.startsWith('$/')) return;
     try {
       this.notification(message.method, message.params);
     } catch (error) {
@@ -98,6 +101,7 @@ class Server {
   private async request(id: Id, method: string, params: unknown): Promise<void> {
     if (!this.initialized && method !== 'initialize') return this.connection.fail(id, ErrorCodes.ServerNotInitialized, 'The server is not initialized.');
     if (this.shuttingDown) return this.connection.fail(id, ErrorCodes.InvalidRequest, 'The server is shutting down.');
+    if (this.initialized && method === 'initialize') return this.connection.fail(id, ErrorCodes.InvalidRequest, 'The server is initialized already.');
     try {
       switch (method) {
         case 'initialize':
