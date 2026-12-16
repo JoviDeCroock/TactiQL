@@ -205,7 +205,8 @@ class Server {
     const configFile = configAbove(path);
     if (!configFile) return;
     let project = this.projects.get(configFile);
-    if (!project) {
+    // One that shuts down takes no document: a new one is made, and replaces it.
+    if (!project || project.state === 'closed') {
       project = new Project(configFile, dirname(configFile), this.host());
       this.projects.set(configFile, project);
     }

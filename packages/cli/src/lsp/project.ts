@@ -486,16 +486,19 @@ export class Project {
     return this.closing;
   }
 
-  /** Stops the checker; what was published is cleared. */
+  /**
+   * Stops the checker; what was published is cleared first, so that it does not clear what a new
+   * project of the same config (a document opened while this one stops) publishes meanwhile.
+   */
   async shutdown(): Promise<void> {
     if (this.state === 'closed') return;
     this.state = 'closed';
     clearTimeout(this.debounceTimer);
     clearTimeout(this.idleTimer);
     clearTimeout(this.closeTimer);
-    await this.stopWorker();
     for (const path of this.published.keys()) this.host.publish(this.documents.get(path)?.uri ?? this.host.uriOf(path), undefined, []);
     this.published.clear();
+    await this.stopWorker();
     this.host.closed(this);
   }
 

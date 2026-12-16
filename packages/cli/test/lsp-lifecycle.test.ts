@@ -98,6 +98,39 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     }
   });
 
+  it('gives a document opened while its project shuts down a new project, whose diagnostics the old one does not clear', { timeout: compileLimit(8) }, async () => {
+    const root = project('reopen');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const uri = uriOf(item);
+    const client = new LspClient(root);
+    try {
+      await client.initialize({ closeDelay: 0 });
+      let mark = client.mark;
+      client.open(item);
+      await client.covered('file', uri, mark);
+      const { projects: [old] } = await client.request<Status>('tactiql/status', null);
+
+      // Its last document closed: the project shuts down. Opened again before it has stopped.
+      client.notify('textDocument/didClose', { textDocument: { uri } });
+      await until(client, (status) => status.projects[0]?.state === 'closed');
+      mark = client.mark;
+      client.open(item, UNCALLED);
+      await until(client, (status) => status.stopped.length === 1);
+      const status = await client.request<Status>('tactiql/status', null);
+      expect(status.stopped).toEqual([expect.objectContaining({ checkerPid: old!.checkerPid })]);
+      expect(status.projects).toEqual([expect.objectContaining({ documents: [item] })]);
+      expect(status.projects[0]!.state).not.toBe('closed');
+      await client.covered('file', uri, mark);
+      // The old project cleared what it published when it began to shut down, before the open: every word since is the new one's.
+      expect(client.published(uri, mark).map((published) => [published.version, codes(published.diagnostics)])).toEqual([
+        [1, ['TACTIQL1002']],
+        [1, ['TACTIQL1002']],
+      ]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
   it('ends a check that runs when the project restarts or shuts down: nothing of it is published, no checker is left', { timeout: compileLimit(4) }, async () => {
     const root = project('cut');
     const item = join(root, 'src', 'TodoItem.tsx');
