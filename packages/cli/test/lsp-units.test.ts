@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { Connection, type Message } from '../src/lsp/jsonrpc.ts';
 import { serve } from '../src/lsp/server.ts';
-import { kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
+import { added, kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
 import { applyChanges, LineIndex, offsetMapper } from '../src/lsp/text.ts';
 import type { Diagnostic } from '@tactiql/compiler';
 
@@ -75,6 +75,11 @@ describe('stages', () => {
     expect(merged(previous, next, 'full').map((each) => each.code)).toEqual(['M2', 'F2', 'P2']);
     // A stage that found nothing clears what it knows, and only that.
     expect(merged(previous, [], 'module').map((each) => each.code)).toEqual(['F', 'P']);
+    // One the whole check alone found, that a file stage now finds too: once, as the file stage has it.
+    const code = (each: { code: string }) => each.code;
+    expect(merged([entry('project', 'X'), entry('file', 'F')], [entry('file', 'X')], 'file', code)).toEqual([entry('file', 'X')]);
+    // In a file the stage did not check: added, nothing cleared, nothing twice.
+    expect(added([entry('project', 'P'), entry('file', 'F')], [entry('file', 'F'), entry('file', 'G')], code).map(code)).toEqual(['P', 'F', 'G']);
   });
 
   it("tell a module's own diagnostic from one a check of its module finds, and from one only the whole check finds", () => {

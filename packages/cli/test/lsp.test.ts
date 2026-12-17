@@ -110,8 +110,8 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       expect(diagnostic?.code).toBe('TACTIQL1002');
       expect(textAt(text, diagnostic!.range)).toBe('user.avatar');
       expect(diagnostic!.range.start).toEqual(positionAt(text, text.indexOf('user.avatar}')));
-      // Only the changed document is published again.
-      expect(client.published(uriOf(list), mark)).toEqual([]);
+      // The other open document is checked with it (a change may reach it): still nothing there.
+      expect(client.published(uriOf(list), mark).every((published) => !published.diagnostics.length)).toBe(true);
       expect(client.last(uriOf(list)).diagnostics).toEqual([]);
 
       // An incremental change at the range: the call written in.
@@ -261,8 +261,10 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       await client.checked('file', mark);
       expect(client.last(uriOf(item), mark)).toEqual({ uri: uriOf(item), version: 4, diagnostics: [] });
 
-      // No stage of TodoItem covered TodoList: nothing of it was published again, its problem stays.
-      expect(client.published(uriOf(list)).length).toBe(listAfterOpen);
+      // Each linked stage checked TodoList too, which is open: its problem stayed in every publication.
+      const since = client.published(uriOf(list)).slice(listAfterOpen);
+      expect(since.length).toBeGreaterThan(0);
+      for (const published of since) expect(codes(published.diagnostics).sort()).toEqual([...listCodes].sort());
       // A save checks the whole project: TodoList is covered, and its problem is still there.
       mark = client.mark;
       client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });

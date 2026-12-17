@@ -12,11 +12,81 @@ import { copyTodos, LspClient, todos, uriOf, writeProjectFile, type Diagnostic }
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-qa-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-export const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
+const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
+/** TodoItem takes the avatar's size as a prop: its callers that do not pass it (TodoList) get TACTIQL1011. */
+const SIZE_PROP = ITEM.replace('function Avatar({ user }: { user: User })', 'function Avatar({ user, size }: { user: User; size: number })')
+  .replace('user.avatar({ size: 24 })', 'user.avatar({ size })')
+  .replace('TodoItem({ todo, onToggle }: { todo: Todo; onToggle?: (todo: Todo) => void })', 'TodoItem({ todo, onToggle, size }: { todo: Todo; onToggle?: (todo: Todo) => void; size: number })')
+  .replace('<Avatar user={todo.author} />', '<Avatar user={todo.author} size={size} />');
+/** A component whose field argument is a value of its module that a query elsewhere cannot import: TACTIQL1135 where that query renders it. */
+const reader = (name: string) => `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
+const ENTRY = "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
+const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
 const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 
 describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+
+  it('checks every open document when one is edited: an edit in one adds and removes diagnostics of another, without a save', { timeout: compileLimit(8) }, async () => {
+    const root = project('others');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const list = join(root, 'src', 'TodoList.tsx');
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(item);
+      client.open(list);
+      await client.covered('file', uriOf(list), mark);
+      expect(client.last(uriOf(list), mark).diagnostics).toEqual([]);
+      // TodoItem now needs a size its caller in TodoList does not pass.
+      mark = client.mark;
+      client.change(item, 2, SIZE_PROP);
+      await client.covered('file', uriOf(list), mark);
+      expect(codes(client.last(uriOf(list), mark).diagnostics)).toContain('TACTIQL1011');
+      expect(client.checks(mark).map((check) => check.stage)).not.toContain('full');
+      // Undone: gone again, without a save.
+      mark = client.mark;
+      client.change(item, 3, ITEM);
+      await client.covered('file', uriOf(list), mark);
+      expect(client.last(uriOf(list), mark).diagnostics).toEqual([]);
+      expect(client.checks(mark).map((check) => check.stage)).not.toContain('full');
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('publishes what an edit makes true in a closed file, and clears it when the edit is undone, without a save', { timeout: compileLimit(8) }, async () => {
+    const root = project('dependents');
+    const one = writeProjectFile(root, 'src/QAOne.tsx', reader('QAOne'));
+    const two = writeProjectFile(root, 'src/QATwo.tsx', reader('QATwo'));
+    const entry = writeProjectFile(root, 'src/QAEntry.tsx', ENTRY);
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(one);
+      client.open(entry);
+      await client.covered('file', uriOf(entry), mark);
+      await client.covered('file', uriOf(one), mark);
+      // QAEntry's query now renders both: QAOne (open) and QATwo (closed) get TACTIQL1135.
+      mark = client.mark;
+      client.change(entry, 2, RENDERS);
+      await client.covered('file', uriOf(entry), mark);
+      expect(codes(client.last(uriOf(one), mark).diagnostics)).toEqual(['TACTIQL1135']);
+      expect(codes(client.last(uriOf(two), mark).diagnostics)).toEqual(['TACTIQL1135']);
+      expect(client.last(uriOf(two), mark).version).toBeUndefined();
+      // Undone: both gone after the idle stage, no save.
+      mark = client.mark;
+      client.change(entry, 3, ENTRY);
+      await client.covered('file', uriOf(entry), mark);
+      expect(client.last(uriOf(one), mark).diagnostics).toEqual([]);
+      expect(client.last(uriOf(two), mark).diagnostics).toEqual([]);
+      expect(client.checks(mark).map((check) => check.stage)).not.toContain('full');
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
 
   it('publishes a duplicate fragment name that linking the edited module finds, before a save', { timeout: compileLimit(8) }, async () => {
     const root = project('duplicate');

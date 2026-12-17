@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { FileChangeType, type CodeAction, type LspDiagnostic, type Range } from './protocol.ts';
 import { codeActionsOf, currentEntries, lspDiagnostic, type Entry, type Published } from './published.ts';
-import { merged, UNPARSABLE, type Kind, type Stage } from './stages.ts';
+import { added, keyOf, merged, UNPARSABLE, type Stage } from './stages.ts';
 import type { FromWorker, Job, JobResult, WireDiagnostic } from './wire.ts';
 
 export interface Document {
@@ -260,7 +260,7 @@ export class Project {
       this.moduleQueue.clear();
     } else if (this.idleDue && this.fileQueue.size) {
       stage = 'file';
-      files = [...this.fileQueue];
+      files = [...this.fileSet()];
       this.fileQueue.clear();
     } else if (this.idleDue && this.fullWanted) {
       stage = 'full';
@@ -287,6 +287,22 @@ export class Project {
       return;
     }
     this.worker.postMessage(job);
+  }
+
+  /**
+   * What a `file` stage checks: the files changed, every open document, and every file with a
+   * diagnostic of kind `file` with the modules of the stage that found it (see `Entry.scope`).
+   */
+  private fileSet(): Set<string> {
+    const set = new Set([...this.fileQueue, ...this.documents.keys()]);
+    for (const [path, state] of this.published) {
+      for (const entry of state.entries) {
+        if (entry.kind !== 'file') continue;
+        set.add(path);
+        for (const file of entry.scope) set.add(file);
+      }
+    }
+    return set;
   }
 
   /** For tests (`holdJobs`): starts the job that waits. */
@@ -320,6 +336,9 @@ export class Project {
     }
     const covered = new Set(result.covered);
     if (result.stage === 'full') for (const path of [...byFile.keys(), ...this.published.keys()]) covered.add(path);
+    // A file stage's own modules: what it finds in a file it did not check is added there, nothing cleared.
+    const scope = result.stage === 'file' ? result.covered : [];
+    const key = (entry: Entry) => keyOf(entry.wire.diagnostic);
     const uris: string[] = [];
     // No module of the project (a buffer that ended before it was saved): nothing of it is known.
     for (const path of result.outside) {
@@ -333,12 +352,20 @@ export class Project {
       // While an open module does not parse, what it had stays: the editor's TypeScript says where it does not.
       if (document && found.some((wire) => wire.diagnostic.code === UNPARSABLE)) continue;
       const previous = this.current(path);
-      const entries = merged(previous, found.map((wire) => this.entry(wire)), result.stage);
+      const entries = merged(previous, found.map((wire) => this.entry(wire, result.stage === 'full' ? [path] : scope)), result.stage, key);
       if (!entries.length && !this.published.has(path) && !document) continue;
       this.published.set(path, { base: document?.text, entries });
-      const uri = document?.uri ?? this.host.uriOf(path);
-      this.host.publish(uri, document?.version, entries.map((entry) => this.lsp(entry)));
-      uris.push(uri);
+      uris.push(this.publishFile(path, entries));
+    }
+    if (result.stage === 'file') {
+      for (const [path, found] of byFile) {
+        if (covered.has(path) || result.outside.includes(path)) continue;
+        const previous = this.current(path);
+        const entries = added(previous, found.map((wire) => this.entry(wire, scope)), key);
+        if (entries.length === previous.length) continue;
+        this.published.set(path, { base: this.documents.get(path)?.text, entries });
+        uris.push(this.publishFile(path, entries));
+      }
     }
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: false, uris, ms: Math.round(result.ms) });
   }
@@ -358,10 +385,18 @@ export class Project {
     return codeActionsOf(this.current(path), range, ids, (file) => this.documents.get(file)?.version ?? null, this.host.uriOf, this.host.documentChanges);
   }
 
-  private entry(wire: WireDiagnostic): Entry {
+  /** Publishes a file's entries, under the open document's version if it is open; returns its URI. */
+  private publishFile(path: string, entries: readonly Entry[]): string {
+    const document = this.documents.get(path);
+    const uri = document?.uri ?? this.host.uriOf(path);
+    this.host.publish(uri, document?.version, entries.map((entry) => this.lsp(entry)));
+    return uri;
+  }
+
+  private entry(wire: WireDiagnostic, scope: readonly string[]): Entry {
     const versions = new Map<string, number | null>();
     for (const edit of wire.edits) versions.set(edit.file, this.documents.get(edit.file)?.version ?? null);
-    return { id: nextEntry++, kind: wire.kind, wire, moved: false, versions };
+    return { id: nextEntry++, kind: wire.kind, wire, moved: false, versions, scope: wire.kind === 'file' ? scope : [] };
   }
 
   /**

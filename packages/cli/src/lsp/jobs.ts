@@ -46,9 +46,13 @@ export function runJob(c: Compiler, job: Job): JobResult {
       for (const diagnostic of c.moduleDiagnostics(file) ?? []) if (diagnostic.file === file) diagnostics.push(wire(diagnostic, 'module'));
     }
   } else if (job.stage === 'file') {
-    for (const file of new Set(modules(job.files))) {
-      covered.push(file);
-      for (const diagnostic of scopedOf(file)) diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(file), undefined)));
+    const files = [...new Set(modules(job.files))];
+    if (files.length) {
+      const checked = c.check(files);
+      for (const diagnostic of [...checked.diagnostics, ...c.checkedNotes(checked, files)]) {
+        diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(diagnostic.file), undefined)));
+      }
+      covered.push(...files);
     }
   } else {
     const checked = c.check();

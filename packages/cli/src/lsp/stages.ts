@@ -4,8 +4,10 @@
  * - `module`, after each change: the edited module's own analysis and its parse error
  *   (`Compiler.moduleDiagnostics`). It knows nothing of the operations the module's reads are
  *   part of.
- * - `file`, when the editor is idle and on save: `check([module])` with its notes, for each open
- *   module. It knows the module's operations and those of other modules its reads are part of.
+ * - `file`, when the editor is idle and on save: one `check([...])` with its notes of the edited
+ *   modules, every open document, and every file with a diagnostic of kind `file` (with the modules
+ *   of the stage that found it). It knows their operations and those of other modules their reads
+ *   are part of; what it finds in a file it did not check is added there, never clearing anything.
  * - `full`, on save: `check()` with its notes. It knows everything, for every file.
  *
  * Each diagnostic published for a file has the kind of the stage that first knows it. A stage
@@ -43,8 +45,20 @@ export function kindOf(diagnostic: Diagnostic, own: ReadonlySet<string>, scoped:
   return !scoped || scoped.has(keyOf(diagnostic)) ? 'file' : 'project';
 }
 
-/** A file's diagnostics after a stage: those of the kinds it knows from `next`, the others from `previous`. */
-export function merged<T extends { kind: Kind }>(previous: readonly T[], next: readonly T[], stage: Stage): T[] {
+/**
+ * A file's diagnostics after a stage: those of the kinds it knows from `next`, the others from
+ * `previous`. One of `previous` that `next` has too (by `key`: a stage that found it where an
+ * earlier one could not) is kept once, as `next` has it.
+ */
+export function merged<T extends { kind: Kind }>(previous: readonly T[], next: readonly T[], stage: Stage, key?: (entry: T) => string): T[] {
   const kinds = REPLACES[stage];
-  return [...previous.filter((entry) => !kinds.includes(entry.kind)), ...next.filter((entry) => kinds.includes(entry.kind))];
+  const found = next.filter((entry) => kinds.includes(entry.kind));
+  const again = key ? new Set(found.map(key)) : new Set<string>();
+  return [...previous.filter((entry) => !kinds.includes(entry.kind) && !(key && again.has(key(entry)))), ...found];
+}
+
+/** What a stage adds to a file it did not check (a closed file the edited query reaches): nothing there is cleared. */
+export function added<T>(previous: readonly T[], next: readonly T[], key: (entry: T) => string): T[] {
+  const had = new Set(previous.map(key));
+  return [...previous, ...next.filter((entry) => !had.has(key(entry)))];
 }

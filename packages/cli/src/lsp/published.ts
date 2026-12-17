@@ -16,6 +16,11 @@ export interface Entry {
   moved: boolean;
   /** The version of each open document its fix edits, when it was found. */
   versions: Map<string, number | null>;
+  /**
+   * For one a `file` stage found: the modules it checked. The next one checks them again, so that
+   * what one of them made true elsewhere (in a closed file) is found again, or cleared.
+   */
+  scope: readonly string[];
 }
 
 export interface Published {

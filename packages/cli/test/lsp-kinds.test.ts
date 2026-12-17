@@ -39,7 +39,7 @@ async function changedByStages(config: ResolvedConfig): Promise<string[]> {
       const before = full.get(module) ?? [];
       for (const stage of ['module', 'file'] as const) {
         const found = job(stage, [module]).diagnostics.filter((wire) => wire.diagnostic.file === module);
-        const after = keys(merged(before, found, stage));
+        const after = keys(merged(before, found, stage, (wire) => keyOf(wire.diagnostic)));
         const was = keys(before);
         for (const key of was) if (!after.includes(key)) changed.push(`${stage} removes ${key.split('\u0000')[0]} in ${relative(config.root, module)}`);
         for (const key of after) if (!was.includes(key)) changed.push(`${stage} adds ${key.split('\u0000')[0]} in ${relative(config.root, module)}`);
