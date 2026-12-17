@@ -136,7 +136,7 @@ import {
   MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
   NOTHING_PASSED, NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROTOTYPE, QUIET_ANY_CALLEES,
-  RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
+  ASSERTION_PATH, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
   SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, UNKNOWN_PASSED, VERIFY_BINDING,
   WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
 } from './analyze-tables.ts';
@@ -18246,11 +18246,22 @@ export class ModuleAnalysis extends Operations {
     const signature = this.signatureOf(call);
     const path = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.path;
     if (!path || path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]|[\\/]lib\.[\w.]+\.d\.ts$/.test(path)) return false;
+    // A test's assertion (`expect(todo)`): it compares what it is given, and a field missing there fails the test.
+    if (ASSERTION_PATH.test(path)) return false;
     const callee = this.skipOuter(call.expression);
     if (this.libraryHook(call) || (callee.kind === k.Identifier && HOOKS_THAT_DO_NOT_THROW.has((callee as Ast.Identifier).text))) return false;
     // (A function that lists every key of it, `keys(todo)`, is TACTIQL1351's: see `checkWholeReads`.)
     if (input.name === undefined && this.enumeratesArgument(call, input.index)) return false;
     const { TypeFlags } = this.host.backend.sync;
+    const mentions = (type: Sync.Type) => [...tied].some((parameter) => this.typeMentions(type, parameter, 0));
+    // A function, or an object of functions (rxjs's `Partial<Observer<T>>`), that is called with the data.
+    const calledWith = (type: Sync.Type, depth: number): boolean => depth <= 2 && this.unionMembers([this.withoutNullish(type)]).some((member) => {
+      const signatures = this.facts.callSignaturesOf(member);
+      if (signatures.length) return signatures.some((each) => each.parameters.some((_, at) => mentions(this.facts.parameterType(each, at))));
+      return !!(member.flags & TypeFlags.Object) && !this.facts.isList(member) &&
+        this.checker.getPropertiesOfType(member).some((property) => calledWith(this.checker.getTypeOfSymbol(property), depth + 1));
+    });
+    const opening = new Set<number>();
     const carries = (type: Sync.Type | undefined, opened: boolean, depth: number): boolean => {
       if (!type || depth > 5) return false;
       if (tied.has(type.id)) return true;
@@ -18260,7 +18271,26 @@ export class ModuleAnalysis extends Operations {
       if (type.isIndexedAccessType()) return next(type.getObjectType());
       if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);
       if (type.isMappedType()) return next(type.getConstraintType()) || next(type.getTemplateType());
-      if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
+      if (type.isTypeReference()) {
+        if (!this.checker.getTypeArguments(type).some(next)) return false;
+        // The language's own containers (`Promise<T>`, `Map<K, V>`, a list, a tuple) hold what they are made of. A class
+        // or interface of a package (`Fuse<T>`, `Exporter<T>`) gives the data back only through its members: one that
+        // holds it, a method that returns it or calls back with it, an index signature of it. One that only takes it and
+        // gives back strings (`new Exporter(todos).toCsv()`) consumed it where it may read any field.
+        const declarations = type.getSymbol()?.declarations ?? [];
+        if (this.facts.isList(type) || this.checker.isTupleType(type) || !declarations.length ||
+          declarations.every((declaration) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(declaration.path))) return true;
+        if (opening.has(type.id)) return false;
+        opening.add(type.id);
+        const gives = (member: Sync.Type): boolean => {
+          const signatures = this.facts.callSignaturesOf(this.withoutNullish(member));
+          if (!signatures.length) return carries(member, false, depth + 1);
+          return signatures.some((each) => carries(this.checker.getReturnTypeOfSignature(each), false, depth + 1) ||
+            each.parameters.some((_, at) => calledWith(this.facts.parameterType(each, at), 0)));
+        };
+        return this.checker.getPropertiesOfType(type).some((property) => gives(this.checker.getTypeOfSymbol(property))) ||
+          this.checker.getIndexInfosOfType(type).some((info) => carries(info.valueType, false, depth + 1));
+      }
       // An object written out (`{ data: T; refetch(): void }`): a member that holds the data, not a function, nor what the
       // objects in it hold (react-hook-form's `control._options.values`).
       if (opened || !(type.flags & TypeFlags.Object)) return false;

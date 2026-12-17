@@ -3734,6 +3734,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.consumedWhole_KeptQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(flat(docs.consumedWhole_ComparedQuery!)).toMatch(/author \{ __typename name \}/);
   });
+  it('says rows a package class takes when nothing it gives back holds them, and stays quiet where a member, a method or a callback gives them back', () => {
+    // Was: silent for Exported, Renamed, Returned and Printed, with nothing selected: the class's type names the rows'
+    // type, which was taken for holding them. Picked (a method returns a row), Held (a public member holds the rows) and
+    // Fed (an interface calls back with them) stay as they were.
+    expect(errors('classCarries.tsx').sort()).toEqual(['13:30 TACTIQL1352', '17:30 TACTIQL1352', '22:26 TACTIQL1352', '7:32 TACTIQL1352']);
+    const said = compile('classCarries.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.map((diagnostic) => diagnostic.recipe)).toEqual(['map-to-fields', 'map-to-fields', 'map-to-fields', 'hand-the-fields']);
+    expect(said[1]!.message).toContain('Cannot tell which fields "Export" reads on "todos"');
+    const docs = reportedDocuments('classCarries.tsx');
+    expect(rootFields(docs.classCarries_PickedQuery!, 'todos')).toEqual(['text']);
+    expect(rootFields(docs.classCarries_HeldQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(docs.classCarries_FedQuery!, 'todos')).toEqual(['text']);
+  });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
     // NamedLater and PathLater (a key object's name known only when the program runs): was silent; said once each, by the

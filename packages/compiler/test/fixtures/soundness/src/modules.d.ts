@@ -401,6 +401,33 @@ declare module 'rows-out' {
     search(pattern: string): { item: T; score: number }[];
   }
 }
+// Classes and interfaces a package hands back around the rows it is given: what their members and methods give back.
+declare module 'row-classes' {
+  export class Exporter<T> {
+    constructor(rows: readonly T[]);
+    toCsv(): string;
+    download(name: string): void;
+  }
+  export class Picker<T> {
+    constructor(rows: readonly T[]);
+    first(): T | undefined;
+  }
+  export class Holder<T> {
+    constructor(rows: readonly T[]);
+    readonly rows: readonly T[];
+    count(): number;
+  }
+  export class Printer<T> {
+    constructor(row: T);
+    line(): string;
+  }
+  export interface Feed<T> {
+    each(callback: (row: T) => void): void;
+    readonly size: number;
+  }
+  export function feedOf<T>(rows: readonly T[]): Feed<T>;
+  export function exportRows<T>(rows: readonly T[]): Exporter<T>;
+}
 // A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
 declare module 'form-shell' {
   export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => JSX.Element; children?: unknown }): JSX.Element;

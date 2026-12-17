@@ -145,6 +145,11 @@ export const NOTHING_PASSED: PassedValues = Object.freeze({
 /** Nothing is known about what is passed: a function handed over by reference. */
 export const UNKNOWN_PASSED: PassedValues = Object.freeze({ ...NOTHING_PASSED, restFrom: 0 });
 
+/**
+ * A test's assertion packages (vitest's and Jest's `expect`, chai): what they are given they compare, and a field missing
+ * there fails the test, not the app. See `consumedWhole`.
+ */
+export const ASSERTION_PATH = /[\\/]node_modules[\\/](?:@vitest[\\/]expect|@jest[\\/]expect|expect|chai|@types[\\/]chai)[\\/]/;
 /** Where the runtime's declarations are: its package, or its sources in this repository. */
 export const RUNTIME_PATH = /[\\/](@tactiql[\\/]runtime|packages[\\/]runtime)[\\/]/;
 /** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */
