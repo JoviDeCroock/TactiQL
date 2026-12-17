@@ -525,7 +525,19 @@ reads to the code](#holding-the-reads-to-the-code)), outside a comment, that rea
 `calleeFunction(`, or that resolves a handle to its node (`.resolve()`), so a helper handed a
 declaration has a row of its own. A line reading a `VariableDeclarationList`'s `.declarations`
 (syntax of M itself) is not a site, nor one resolving a handle that `referencesTo` or
-`getReferencesToSymbolInFile` gave (a reference in M's own file). Sites are counted per method, as in [The table](#the-table).
+`getReferencesToSymbolInFile` gave. Sites are counted per method, as in [The table](#the-table).
+
+Those handles are not always in M's own file. `referencesTo(symbol)` answers in M's file, but
+`usesOf`, `unreadUse` (its `through`) and `propUse` pass the file of the binding they start from,
+and that binding may be another module's: the parameter of an imported function, or the props of
+an imported component, that M hands a value to. Then the references resolved are that file's
+nodes, and M's analysis has read that file's text: a **nodes** read, by the definition above,
+though no row counts it. `columnsChangedElsewhere.tsx` in the soundness fixture project is one:
+whether its columns get TACTIQL1055 depends on what `ColumnAdder` and `addColumn`, in another
+module, do with them (`propUse` and `through`). `usesOf` crosses files in many fixtures
+(`dataGridErrors.tsx` into `dataGridColumns.ts`). That file is in the import closure of M or of
+a module it reached, so `depends.files` covers its text, and today `update` drops every
+analysis.
 
 | Method | Sites | Reads | What it reads of another file |
 | --- | --- | --- | --- |

@@ -3640,6 +3640,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('dataGridErrors.tsx').diagnostics[0]!.recipe).toBe('plain-rows');
   });
 
+  it("says a list is changed where a component or function of another module adds to it, from that module's text", () => {
+    // The props parameter of ColumnAdder (propUse) and the parameter of addColumn (unreadUse's `through`) are another
+    // module's: their references are asked in that file, and what is done there decides what is said here. With no push
+    // there, both pages select text.
+    expect(errors('columnsChangedElsewhere.tsx')).toEqual(['10:34 TACTIQL1055', '10:64 TACTIQL1352', '15:13 TACTIQL1055', '16:29 TACTIQL1352']);
+    const message = (line: number) => failures(compile('columnsChangedElsewhere.tsx').diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
+    expect([message(10), message(15)]).toEqual([expect.stringContaining('"ColumnAdder" calls'), expect.stringContaining('"addColumn" calls')]);
+  });
+
   it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
     // Was: nothing selected and nothing said for each, the function component's and the class component's alike.
     const fields = (file: string, operation: string) => [...new Set(documents(file)[operation]!
