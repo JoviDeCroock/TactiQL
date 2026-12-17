@@ -37,11 +37,12 @@ if (text === undefined || state.base === undefined || state.base === text) retur
 const move = offsetMapper(state.base, text);
 const index = new LineIndex(text);
   state.entries = state.entries.map((entry): Entry => {
-    const diagnostic = { ...entry.wire.diagnostic, start: move(entry.wire.diagnostic.start, 'start'), end: move(entry.wire.diagnostic.end, 'end') };
-    const related = entry.wire.related.map((related, at) => {
-      const original = entry.wire.diagnostic.related?.[at];
-      if (related.file !== path || !original) return related;
-      return { ...related, range: index.range(move(original.start, 'start'), move(original.end, 'end')) };
+    // Every offset it holds moves, and is kept as moved: the next move starts from there.
+    const offsets = entry.wire.diagnostic.related?.map((each) => (each.file === path ? { ...each, start: move(each.start, 'start'), end: move(each.end, 'end') } : each));
+    const diagnostic = { ...entry.wire.diagnostic, start: move(entry.wire.diagnostic.start, 'start'), end: move(entry.wire.diagnostic.end, 'end'), ...(offsets ? { related: offsets } : {}) };
+    const related = entry.wire.related.map((each, at) => {
+      const moved = offsets?.[at];
+      return each.file === path && moved ? { ...each, range: index.range(moved.start, moved.end) } : each;
     });
     const moved = { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related };
     return { ...entry, wire: moved, moved: true };

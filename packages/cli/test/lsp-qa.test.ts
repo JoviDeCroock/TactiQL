@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { copyTodos, LspClient, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
+import { copyTodos, LspClient, textAt, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-qa-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -22,7 +22,13 @@ const SIZE_PROP = ITEM.replace('function Avatar({ user }: { user: User })', 'fun
 const reader = (name: string) => `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
 const ENTRY = "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
 const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
+/** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, related to Avatar's definition, found only linking. */
+const SIZED = ITEM.replace('function Avatar({ user }: { user: User })', 'function Avatar({ user, size }: { user: User; size: number })')
+  .replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
 const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
+/** What a published diagnostic and its related locations in the same document cover of a text. */
+const covers = (text: string, diagnostic: Diagnostic, uri: string) =>
+  [textAt(text, diagnostic.range), ...(diagnostic.relatedInformation ?? []).filter((each) => each.location.uri === uri).map((each) => textAt(text, each.location.range))];
 
 describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
@@ -86,6 +92,40 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     } finally {
       expect(await client.stop()).toBe(0);
     }
+  });
+
+  describe('a diagnostic kept from a stage that has not run again', () => {
+    /** TodoItem open with SIZED, its linked stage done: the 1011 and what it covers. */
+    async function linked(name: string) {
+      const root = project(name);
+      const item = join(root, 'src', 'TodoItem.tsx');
+      const client = new LspClient(root);
+      await client.initialize();
+      const mark = client.mark;
+      client.open(item, SIZED);
+      await client.covered('file', uriOf(item), mark);
+      const [diagnostic] = client.last(uriOf(item), mark).diagnostics;
+      expect(diagnostic?.code).toBe('TACTIQL1011');
+      return { client, item, uri: uriOf(item), was: covers(SIZED, diagnostic!, uriOf(item)) };
+    }
+
+    it('moves its related location with each edit, not from where it was first (QA finding 15)', { timeout: compileLimit(8) }, async () => {
+      const { client, item, uri, was } = await linked('related');
+      try {
+        const four = `// above\n${SIZED}`;
+        let mark = client.mark;
+        client.change(item, 4, four);
+        await client.checked('module', mark);
+        expect(covers(four, client.last(uri, mark).diagnostics[0]!, uri)).toEqual(was);
+        const five = `// newer\n${four}`;
+        mark = client.mark;
+        client.change(item, 5, five);
+        await client.checked('module', mark);
+        expect(covers(five, client.last(uri, mark).diagnostics[0]!, uri)).toEqual(was);
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
   });
 
   it('publishes a duplicate fragment name that linking the edited module finds, before a save', { timeout: compileLimit(8) }, async () => {
