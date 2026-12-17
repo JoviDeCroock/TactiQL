@@ -694,6 +694,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(tagged!.recipe).toBe('call-it-by-name');
   });
 
+  it('follows a tag named where it is used that starts its own query as a call by name: what is read of it is added to that query', async () => {
+    // Was: TACTIQL1001 on each, '"firstTodo" may run "firstTodo" (or any function of its type)': a tag got no consumer
+    // fragment, though its function is named, as `firstTodo(strings)`'s is.
+    expect(errors('taggedByName.ts')).toEqual([]);
+    for (const [name, value] of [['ByName', 'todo 1'], ['ByConst', false], ['Imported', 'todo 2']] as const) {
+      expect([name, (await runProgram('taggedByName.ts', 'taggedByName.ts', name)).value]).toEqual([name, value]);
+    }
+  });
+
   it('says to call a function chosen by ?: where it is chosen, and the advice runs', async () => {
     expect(compile('chosenFunction.ts').diagnostics[0]!.message).toContain(
       '"t" is a parameter of one of the two functions "pick" chooses between with "flag ? ... : ...", and a call of "pick" is not followed into a function chosen that way. ' +
