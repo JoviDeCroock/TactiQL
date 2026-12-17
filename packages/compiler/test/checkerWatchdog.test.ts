@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { setPriority, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,8 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { CheckerEnded } from '../src/checker-failure.ts';
 import {
-  DEFAULT_LIMITS, IDLE, Watchdog, isLate, limitsOf, liveWatchdogs, parseCpuTime, startWatchdog, watchTick, type WatchAction, type WatchLimits, type WatchState,
+  DEFAULT_LIMITS, IDLE, Watchdog, isLate, limitsOf, liveWatchdogs, parseCpuTime, parseReading, startWatchdog, watchTick, type WatchAction, type WatchLimits,
+  type WatchState,
 } from '../src/checker-watchdog.ts';
 
 /** A scratch directory of the test running, removed after it. */
@@ -18,13 +19,19 @@ afterEach(() => {
   dir = undefined;
 });
 
-const small: WatchLimits = { idleTicks: 3, idleCpu: 0.05, ceilingTicks: 20, warnTicks: 100, settleTicks: 2 };
+/** A night with the lid closed, in milliseconds. */
+const NIGHT = 8 * 3600_000 + 20 * 60_000;
 
-/** Runs ticks through `watchTick` for one request: each tick's CPU seconds (NaN: unreadable) and whether it came late. */
-function run(ticks: readonly { cpu: number; late?: boolean }[], limits: WatchLimits = small): WatchAction[] {
+const small: WatchLimits = { idleTicks: 3, idleCpu: 0.05, ceiling: 20, warnTicks: 100, settleTicks: 2 };
+
+/**
+ * Runs ticks through `watchTick` for one request: each tick's CPU seconds (NaN: unreadable), whether the checker is seen
+ * runnable then, and whether the tick came late.
+ */
+function run(ticks: readonly { cpu: number; runnable?: boolean; late?: boolean }[], limits: WatchLimits = small): WatchAction[] {
   let state: WatchState = IDLE;
-  return ticks.map(({ cpu, late = false }) => {
-    const out = watchTick(state, 1, late, () => (Number.isNaN(cpu) ? undefined : cpu), limits);
+  return ticks.map(({ cpu, runnable = false, late = false }) => {
+    const out = watchTick(state, 1, late, () => (Number.isNaN(cpu) ? undefined : { cpu, runnable }), limits);
     state = out.state;
     return out.action;
   });
@@ -37,33 +44,47 @@ describe('the watchdog of the checker, tick by tick', () => {
     const actions = run(steady(10));
     // CPU is first read at tick 2 (settle), the window is 3 ticks: the end is at tick 5.
     expect(ends(actions)).toBe(5);
-    expect(actions[4]).toEqual({ kind: 'end', reason: 'idle', ticks: 5, cpuRead: true });
+    expect(actions[4]).toEqual({ kind: 'end', reason: 'idle', ticks: 5, cpu: 0 });
   });
 
-  it('does not end a checker that answers slowly while it works, until the ceiling', () => {
-    const working = Array.from({ length: 30 }, (_, tick) => ({ cpu: tick * 0.1 }));
-    const actions = run(working);
-    expect(ends(actions)).toBe(20);
-    expect(actions[19]).toEqual({ kind: 'end', reason: 'ceiling', ticks: 20, cpuRead: true });
-  });
-
-  it('ends a checker that spins at the ceiling', () => {
-    expect(run(Array.from({ length: 30 }, (_, tick) => ({ cpu: tick })))[19]).toMatchObject({ kind: 'end', reason: 'ceiling' });
+  it('does not end a checker that works on a request, however many ticks it takes, until it used the ceiling\'s CPU on it', () => {
+    // A tenth of a CPU second a tick (a loaded machine): 100 ticks are 10 s of CPU, under the ceiling of 20.
+    expect(ends(run(Array.from({ length: 100 }, (_, tick) => ({ cpu: tick * 0.1 }))))).toBe(0);
+    // One a tick (a loop): first read at tick 2, so 20 s of CPU at tick 22.
+    const spinning = run(Array.from({ length: 40 }, (_, tick) => ({ cpu: tick })));
+    expect(ends(spinning)).toBe(22);
+    expect(spinning[21]).toEqual({ kind: 'end', reason: 'ceiling', ticks: 22, cpu: 20 });
   });
 
   it('counts a tick that came late (the machine slept) as one tick and starts the idle window again', () => {
     // Without the sleep the end is at tick 5; the late tick 4 starts the window again, so it is at tick 7.
     const slept = [...steady(3), { cpu: 1, late: true }, ...steady(10)];
     expect(ends(run(slept))).toBe(7);
-    // A request that spans a sleep of any length is still one tick nearer the ceiling, never more.
-    const working = Array.from({ length: 30 }, (_, tick) => ({ cpu: tick, late: tick % 2 === 0 }));
-    expect(ends(run(working))).toBe(20);
+    // A checker suspended with the machine uses no CPU meanwhile: the sleeps bring it no nearer the ceiling.
+    const working = Array.from({ length: 40 }, (_, tick) => ({ cpu: tick, late: tick % 2 === 0 }));
+    expect(ends(run(working))).toBe(22);
+    // Where the CPU time cannot be read, a request that spans a sleep of any length is one tick nearer it, never more.
+    expect(ends(run(Array.from({ length: 30 }, (_, tick) => ({ cpu: Number.NaN, late: tick % 2 === 0 }))))).toBe(20);
+  });
+
+  it('does not end a checker seen runnable in the window, however little CPU it got: it is starved, not hung', () => {
+    // Runnable at tick 4 only: the window that ends at tick 5 is not idle; the next one (ticks 6 to 8) is.
+    const once = [...steady(3), { cpu: 1, runnable: true }, ...steady(10)];
+    expect(ends(run(once))).toBe(8);
+    expect(run(once)[7]).toEqual({ kind: 'end', reason: 'idle', ticks: 8, cpu: 0 });
+    // Runnable at every read and given no core: neither the idle rule nor the ceiling, which counts its CPU, ends it.
+    expect(ends(run(Array.from({ length: 100 }, () => ({ cpu: 1, runnable: true }))))).toBe(0);
+  });
+
+  it('starts the idle window again after a read that fails', () => {
+    // Unreadable at tick 4: the window starts again at tick 5, the next read, and ends idle at tick 8.
+    expect(ends(run([...steady(3), { cpu: Number.NaN }, ...steady(10)]))).toBe(8);
   });
 
   it('where the CPU time cannot be read, has no idle rule, only the ceiling', () => {
     const actions = run(steady(30, Number.NaN));
     expect(ends(actions)).toBe(20);
-    expect(actions[19]).toEqual({ kind: 'end', reason: 'ceiling', ticks: 20, cpuRead: false });
+    expect(actions[19]).toEqual({ kind: 'end', reason: 'ceiling', ticks: 20, cpu: undefined });
   });
 
   it('says once that a request is slow, and whether the checker is working on it', () => {
@@ -73,11 +94,12 @@ describe('the watchdog of the checker, tick by tick', () => {
 
   it('starts again for each request, and stops counting when none is pending', () => {
     let state: WatchState = IDLE;
-    for (let tick = 0; tick < 4; tick++) state = watchTick(state, 1, false, () => 1, small).state;
+    const read = () => ({ cpu: 1, runnable: false });
+    for (let tick = 0; tick < 4; tick++) state = watchTick(state, 1, false, read, small).state;
     expect(state.ticks).toBe(4);
-    state = watchTick(state, 2, false, () => 1, small).state;
+    state = watchTick(state, 2, false, read, small).state;
     expect(state).toMatchObject({ request: 2, ticks: 1 });
-    expect(watchTick(state, 0, false, () => 1, small)).toEqual({ state: IDLE, action: { kind: 'none' } });
+    expect(watchTick(state, 0, false, read, small)).toEqual({ state: IDLE, action: { kind: 'none' } });
   });
 
   it('tells a late tick by the gap since the one before', () => {
@@ -85,6 +107,14 @@ describe('the watchdog of the checker, tick by tick', () => {
     expect(isLate(0, 3999, 1000, 3000)).toBe(false);
     expect(isLate(0, 4001, 1000, 3000)).toBe(true);
     expect(isLate(0, 8 * 3600_000, 1000, 3000)).toBe(true);
+  });
+
+  it('reads the CPU time and the state ps prints: runnable only for R', () => {
+    expect(parseReading('  0:01.25 R+\n')).toEqual({ cpu: 1.25, runnable: true });
+    expect(parseReading('00:00:03 R')).toEqual({ cpu: 3, runnable: true });
+    for (const state of ['S', 'Ss', 'I', 'U', 'D', 'T', 'Z']) expect(parseReading(`1:02:03 ${state}`), state).toEqual({ cpu: 3723, runnable: false });
+    expect(parseReading('0:01.25')).toBeUndefined();
+    expect(parseReading('')).toBeUndefined();
   });
 
   it('reads the CPU time ps prints', () => {
@@ -100,12 +130,12 @@ describe('TACTIQL_CHECKER_TIMEOUT', () => {
   it('sets the ceiling in seconds and the idle window to a fifth of it, at least 30 seconds; 0 turns the watchdog off', () => {
     expect(limitsOf(undefined)).toEqual(DEFAULT_LIMITS);
     expect(limitsOf('')).toEqual(DEFAULT_LIMITS);
-    expect(DEFAULT_LIMITS).toMatchObject({ idleTicks: 60, ceilingTicks: 600, warnTicks: 30 });
+    expect(DEFAULT_LIMITS).toMatchObject({ idleTicks: 60, ceiling: 600, warnTicks: 30 });
     expect(limitsOf('0')).toBeUndefined();
-    expect(limitsOf('1200')).toMatchObject({ ceilingTicks: 1200, idleTicks: 240, warnTicks: 30 });
-    expect(limitsOf('100')).toMatchObject({ ceilingTicks: 100, idleTicks: 30 });
-    expect(limitsOf('10')).toMatchObject({ ceilingTicks: 10, idleTicks: 30, warnTicks: 10 });
-    expect(limitsOf(' 90.5 ')).toMatchObject({ ceilingTicks: 91 });
+    expect(limitsOf('1200')).toMatchObject({ ceiling: 1200, idleTicks: 240, warnTicks: 30 });
+    expect(limitsOf('100')).toMatchObject({ ceiling: 100, idleTicks: 30 });
+    expect(limitsOf('10')).toMatchObject({ ceiling: 10, idleTicks: 30, warnTicks: 10 });
+    expect(limitsOf(' 90.5 ')).toMatchObject({ ceiling: 91 });
   });
 
   it('is an error naming the variable when it is not a non-negative number', () => {
@@ -136,10 +166,10 @@ describe('the watchdog over a stand-in checker', () => {
     watchdogs.push(watchdog);
     return watchdog;
   };
-  /** One tick, and the wait until the worker took it (by its count, not by time). */
-  const tick = async (watchdog: Watchdog, cpu?: number, late = false) => {
+  /** One tick, and the wait until the worker took it (by its count, not by time); `afterMs` moves the test's clock. */
+  const tick = async (watchdog: Watchdog, cpu?: number, afterMs?: number) => {
     const before = watchdog.taken();
-    watchdog.tick(cpu, late);
+    watchdog.tick(cpu, afterMs);
     while (watchdog.taken() === before) await new Promise((resolve) => setTimeout(resolve, 2));
   };
   const exited = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => child.once('exit', resolve));
@@ -158,43 +188,64 @@ describe('the watchdog over a stand-in checker', () => {
     expect(child.signalCode).toBe('SIGKILL');
   });
 
-  it('lets a checker that works on a request go on until the ceiling, and then kills it', { timeout: compileLimit(3) }, async () => {
+  it('lets a checker that works on a request go on until it used the ceiling\'s CPU on it, and then kills it', { timeout: compileLimit(3) }, async () => {
     const child = await stand('for (;;) {}');
-    const watchdog = watch(child.pid!, { ...small, ceilingTicks: 12 });
+    // A ceiling of three CPU seconds, counted from the settle tick (the second).
+    const watchdog = watch(child.pid!, { ...small, ceiling: 3 });
     watchdog.begin();
-    for (let count = 1; count < 12; count++) {
-      // Each tick once the checker has used more CPU than the idle limit since the one before: counted, not timed.
+    // Each tick once the checker has used a fifth of a CPU second more (more than the idle limit): counted, not timed.
+    // The end comes within 2 + 15 ticks.
+    for (let count = 1; !watchdog.ended(); count++) {
+      expect(count, 'ticks').toBeLessThanOrEqual(18);
       const cpu = cpuOf(child.pid!);
-      while (cpuOf(child.pid!) - cpu < small.idleCpu * 2) await new Promise((resolve) => setTimeout(resolve, 10));
+      while (cpuOf(child.pid!) - cpu < 0.2) await new Promise((resolve) => setTimeout(resolve, 10));
       await tick(watchdog);
-      expect(watchdog.ended(), `tick ${count}`).toBeUndefined();
     }
-    await tick(watchdog);
-    expect(watchdog.ended()).toMatch(/^tactiql ended it: no answer for 12 s while it kept working; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer/);
+    expect(watchdog.ended()).toMatch(/^tactiql ended it: no answer for \d+ s, in which it used [34] s of CPU; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer/);
     await exited(child);
     expect(child.signalCode).toBe('SIGKILL');
+  });
+
+  it('tells a checker that spins at low priority from one that sleeps, given the same CPU time: it ends only the one that sleeps', { timeout: compileLimit(2) }, async () => {
+    // The CPU seconds stand still for both (manualCpu), as for a checker that gets no core; the state is what ps reads.
+    const spinning = await stand('for (;;) {}');
+    setPriority(spinning.pid!, 19);
+    const sleeping = await stand('setInterval(() => {}, 1000);');
+    const starved = watch(spinning.pid!, small, { manualCpu: true });
+    const waiting = watch(sleeping.pid!, small, { manualCpu: true });
+    starved.begin();
+    waiting.begin();
+    for (let count = 1; count < 20; count++) {
+      await tick(starved, 1);
+      expect(starved.ended(), `tick ${count}`).toBeUndefined();
+    }
+    for (let count = 1; count <= 5; count++) await tick(waiting, 1);
+    expect(waiting.ended()).toMatch(/^tactiql ended it: no answer for 5 s while it used no CPU, so it hung/);
+    await exited(sleeping);
+    expect(spinning.exitCode).toBeNull();
+    expect(spinning.signalCode).toBeNull();
   });
 
   it('where the CPU time cannot be read, ends the checker only at the ceiling', { timeout: compileLimit(2) }, async () => {
     const child = await stand('setInterval(() => {}, 1000);');
     const watchdog = watch(child.pid!, small, { manualCpu: true });
     watchdog.begin();
-    for (let count = 1; count < 20; count++) await tick(watchdog, Number.NaN);
+    // A night asleep at tick 10 is one tick: the end is still at tick 20.
+    for (let count = 1; count < 20; count++) await tick(watchdog, Number.NaN, count === 10 ? NIGHT : undefined);
     expect(watchdog.ended()).toBeUndefined();
     await tick(watchdog, Number.NaN);
     expect(watchdog.ended()).toBe('tactiql ended it: no answer for 20 s; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer, 0 turns it off');
     await exited(child);
   });
 
-  it('starts the idle window again after a sleep', { timeout: compileLimit(2) }, async () => {
+  it('does not end a checker suspended with the machine when it wakes: the jump of the clock starts the idle window again', { timeout: compileLimit(2) }, async () => {
     const child = await stand('setInterval(() => {}, 1000);');
     const watchdog = watch(child.pid!, small, { manualCpu: true });
     watchdog.begin();
-    // The clock paused (the machine asleep): no tick comes, whatever the time on the wall; the first one after comes late.
-    for (const late of [false, false, false, true, false, false]) {
-      if (late) await new Promise((resolve) => setTimeout(resolve, 300));
+    // The machine asleep for a night at tick 4: no tick comes meanwhile, and the first one after finds the clock 8 h on.
+    for (const after of [undefined, undefined, undefined, NIGHT, undefined, undefined]) {
       expect(watchdog.ended()).toBeUndefined();
-      await tick(watchdog, 1, late);
+      await tick(watchdog, 1, after);
       expect(watchdog.ended()).toBeUndefined();
     }
     await tick(watchdog, 1);
@@ -239,7 +290,7 @@ describe('the watchdog over a stand-in checker', () => {
       closeSync(fd);
     }
     expect(readFileSync(log, 'utf8')).toBe(`tactiql: one request to the TypeScript checker has taken 3 s while analysing ${module}:4:21; the checker uses no CPU. ` +
-      'It is ended after 20 s (TACTIQL_CHECKER_TIMEOUT=<seconds> sets that, 0 never ends it).\n');
+      'It is ended after 20 s of CPU on it (TACTIQL_CHECKER_TIMEOUT=<seconds> sets that, 0 never ends it).\n');
   });
 
   it('keeps no thread once closed', { timeout: compileLimit(2) }, async () => {
@@ -293,7 +344,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
       // The compiler's watchdog with ticks of 20 ms, and its line in a file: the limits are counted in ticks.
       const slot = watchdogOf(compiler);
       await slot.watchdog!.close();
-      slot.watchdog = new Watchdog(pid, { limits: { idleTicks: 5, idleCpu: 0.05, ceilingTicks: 100_000, warnTicks: 3, settleTicks: 2 }, tickMs: 20, lateMs: 2000, fd });
+      slot.watchdog = new Watchdog(pid, { limits: { idleTicks: 5, idleCpu: 0.05, ceiling: 100_000, warnTicks: 3, settleTicks: 2 }, tickMs: 20, lateMs: 2000, fd });
       // Past the transform's first requests, into the module's analysis, the checker stops: it answers nothing and uses no CPU.
       let armed = 20;
       const transport = transportOf(compiler);

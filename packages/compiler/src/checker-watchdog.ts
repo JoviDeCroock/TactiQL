@@ -4,31 +4,36 @@
  * request while the compiler waits on it, and ends the checker (SIGKILL) when it is hung; the compile then stops with
  * `CheckerEnded` (checker-failure.ts), saying why.
  *
- * - Idle: a request pending while the checker uses (almost) no CPU, over a window of ticks (60 by default, a tick about a
- *   second): it waits on something that will not come. Only where the checker's CPU time can be read (`ps`).
- * - Ceiling: a request pending for 600 ticks even while the checker works (an endless loop).
+ * - Idle: a request pending while the checker uses (almost) no CPU and is never seen runnable, over a window of ticks (60
+ *   by default, a tick about a second): it waits on something that will not come. A checker that is runnable but gets
+ *   no core (a loaded machine) is starved, not hung: one read of it as runnable (`R`) in a window keeps that window from
+ *   being idle. Only where the checker's CPU time and state can be read (`ps`); elsewhere only the ceiling ends it.
+ * - Ceiling: a request on which the checker has used 600 s of CPU (an endless loop), counted from the settle tick. The
+ *   longest request of a real project takes the checker under a second of CPU, so only a loop gets there, however
+ *   loaded the machine is. Where the CPU time cannot be read, 600 ticks instead.
  * - Time is counted in the worker's ticks, not on the clock: a tick that comes late (the machine slept, or the process was
- *   stopped) restarts the idle window and counts as one tick, so a sleeping laptop never looks like a hang.
+ *   stopped) restarts the idle window and counts as one tick, so a sleeping laptop never looks like a hang; a checker
+ *   suspended with the machine uses no CPU meanwhile, so the ceiling does not move either.
  * - After 30 ticks one line goes to stderr: what is analysed, for how long, and the variable that sets the limit.
  * TACTIQL_CHECKER_TIMEOUT=<seconds> sets the ceiling (the idle window is a fifth of it, at least 30 s); 0 turns it off.
  */
 import { Worker } from 'node:worker_threads';
 
-/** The limits, in ticks. */
+/** The limits, in ticks and CPU seconds. */
 export interface WatchLimits {
   /** Ticks without CPU progress that make a hang. */
   idleTicks: number;
   /** CPU seconds under which a window is idle. */
   idleCpu: number;
-  /** Ticks after which even a working checker is ended. */
-  ceilingTicks: number;
+  /** CPU seconds of the checker on one request after which even a working checker is ended; ticks where they cannot be read. */
+  ceiling: number;
   /** Ticks after which one line says the checker is slow. */
   warnTicks: number;
   /** Ticks into a request before CPU time is first read (a request this short is no question). */
   settleTicks: number;
 }
 
-export const DEFAULT_LIMITS: WatchLimits = { idleTicks: 60, idleCpu: 1, ceilingTicks: 600, warnTicks: 30, settleTicks: 10 };
+export const DEFAULT_LIMITS: WatchLimits = { idleTicks: 60, idleCpu: 1, ceiling: 600, warnTicks: 30, settleTicks: 10 };
 
 /**
  * The limits TACTIQL_CHECKER_TIMEOUT sets: undefined when it turns the watchdog off (0), the defaults when unset. Any
@@ -41,8 +46,14 @@ export function limitsOf(value: string | undefined): WatchLimits | undefined {
     throw new Error(`tactiql: TACTIQL_CHECKER_TIMEOUT must be a number of seconds (0 turns the watchdog of the checker off), not "${value}".`);
   }
   if (seconds === 0) return undefined;
-  const ceilingTicks = Math.max(1, Math.round(seconds));
-  return { ...DEFAULT_LIMITS, ceilingTicks, idleTicks: Math.max(30, Math.round(ceilingTicks / 5)), warnTicks: Math.min(DEFAULT_LIMITS.warnTicks, ceilingTicks) };
+  const ceiling = Math.max(1, Math.round(seconds));
+  return { ...DEFAULT_LIMITS, ceiling, idleTicks: Math.max(30, Math.round(ceiling / 5)), warnTicks: Math.min(DEFAULT_LIMITS.warnTicks, ceiling) };
+}
+
+/** One read of the checker: its CPU seconds, and whether it was runnable (running, or waiting for a core). */
+export interface CheckerReading {
+  cpu: number;
+  runnable: boolean;
 }
 
 /** What the watchdog keeps of the request it watches. */
@@ -54,55 +65,79 @@ export interface WatchState {
   /** Ticks into the current idle window, and the checker's CPU seconds at its start (undefined: not read, or unreadable). */
   windowTicks: number;
   windowCpu: number | undefined;
-  /** CPU seconds when the request was first read, to tell a busy checker in the slow-request line. */
+  /** Whether a read in the current idle window saw the checker runnable: then the window is not idle. */
+  windowRan: boolean;
+  /** CPU seconds when the request was first read: what it used since is counted to the ceiling and told in the slow-request line. */
   firstCpu: number | undefined;
   warned: boolean;
 }
 
-export const IDLE: WatchState = { request: 0, ticks: 0, windowTicks: 0, windowCpu: undefined, firstCpu: undefined, warned: false };
+export const IDLE: WatchState = { request: 0, ticks: 0, windowTicks: 0, windowCpu: undefined, windowRan: false, firstCpu: undefined, warned: false };
 
 export type WatchAction =
   | { kind: 'none' }
   | { kind: 'warn'; ticks: number; busy: boolean | undefined }
-  | { kind: 'end'; reason: 'idle' | 'ceiling'; ticks: number; cpuRead: boolean };
+  /** `cpu`: the CPU seconds the checker used on the request since it was first read (undefined: never read). */
+  | { kind: 'end'; reason: 'idle' | 'ceiling'; ticks: number; cpu: number | undefined };
 
 /**
- * One tick of the watchdog: the request pending now (0: none), whether this tick came late (the machine slept), and the
- * checker's CPU seconds, read only when asked (`cpu()`, undefined when it cannot be read). Pure: the worker's loop and the
- * tests call it the same way.
+ * One tick of the watchdog: the request pending now (0: none), whether this tick came late (the machine slept), and a
+ * read of the checker (`read()`, undefined when it cannot be read), asked at most once a tick, and only from the
+ * settle tick on. Pure: the worker's loop and the tests call it the same way.
  */
-export function watchTick(state: WatchState, request: number, late: boolean, cpu: () => number | undefined, limits: WatchLimits): { state: WatchState; action: WatchAction } {
+export function watchTick(state: WatchState, request: number, late: boolean, read: () => CheckerReading | undefined, limits: WatchLimits): { state: WatchState; action: WatchAction } {
   // (No name from outside the function: the worker gets it as source.)
-  const fresh: WatchState = { request, ticks: 0, windowTicks: 0, windowCpu: undefined, firstCpu: undefined, warned: false };
+  const fresh: WatchState = { request, ticks: 0, windowTicks: 0, windowCpu: undefined, windowRan: false, firstCpu: undefined, warned: false };
   if (!request) return { state: { ...fresh, request: 0 }, action: { kind: 'none' } };
-  let next: WatchState = state.request === request ? { ...state } : fresh;
+  const next: WatchState = state.request === request ? { ...state } : fresh;
   next.ticks++;
+  let reading: CheckerReading | undefined;
+  let asked = false;
+  const now = () => {
+    if (!asked) reading = read();
+    asked = true;
+    return reading;
+  };
+  // The idle window starts at this tick's read: from it on, the CPU the checker uses and whether it is ever runnable.
+  const restart = () => {
+    const at = now();
+    next.windowTicks = 0;
+    next.windowCpu = at?.cpu;
+    next.windowRan = at?.runnable ?? false;
+  };
   if (late) {
     // A sleep or a stop: what the checker did meanwhile says nothing about a hang. The idle window starts again here.
-    next.windowTicks = 0;
-    next.windowCpu = next.ticks >= limits.settleTicks ? cpu() : undefined;
+    if (next.ticks >= limits.settleTicks) restart();
+    else next.windowTicks = 0;
     next.firstCpu ??= next.windowCpu;
   } else if (next.ticks === limits.settleTicks) {
-    next.windowCpu = cpu();
+    restart();
     next.firstCpu = next.windowCpu;
-    next.windowTicks = 0;
   } else if (next.ticks > limits.settleTicks) {
+    const at = now();
     next.windowTicks++;
+    if (at) next.firstCpu ??= at.cpu;
+    // A read that fails ends the window: the next one that does not starts another.
+    if (!at || next.windowCpu === undefined) restart();
+    else if (at.runnable) next.windowRan = true;
   }
-  if (next.ticks >= limits.ceilingTicks) {
-    return { state: next, action: { kind: 'end', reason: 'ceiling', ticks: next.ticks, cpuRead: next.windowCpu !== undefined } };
+  // Once the CPU time was read, the ceiling is the CPU the checker used on the request (a read that fails moves nothing);
+  // until then, and where it never can be, the ticks.
+  const used = next.firstCpu === undefined ? undefined : (now()?.cpu ?? next.firstCpu) - next.firstCpu;
+  if (used === undefined ? next.ticks >= limits.ceiling : used >= limits.ceiling) {
+    return { state: next, action: { kind: 'end', reason: 'ceiling', ticks: next.ticks, cpu: used } };
   }
   if (next.windowCpu !== undefined && next.windowTicks >= limits.idleTicks) {
-    const now = cpu();
-    if (now !== undefined && now - next.windowCpu < limits.idleCpu) {
-      return { state: next, action: { kind: 'end', reason: 'idle', ticks: next.ticks, cpuRead: true } };
+    const at = now()!;
+    if (at.cpu - next.windowCpu < limits.idleCpu && !next.windowRan) {
+      return { state: next, action: { kind: 'end', reason: 'idle', ticks: next.ticks, cpu: used } };
     }
-    next = { ...next, windowTicks: 0, windowCpu: now };
+    restart();
   }
   if (!next.warned && next.ticks >= limits.warnTicks) {
     next.warned = true;
-    const now = next.firstCpu !== undefined ? cpu() : undefined;
-    return { state: next, action: { kind: 'warn', ticks: next.ticks, busy: now === undefined || next.firstCpu === undefined ? undefined : now > next.firstCpu } };
+    const at = next.firstCpu !== undefined ? now() : undefined;
+    return { state: next, action: { kind: 'warn', ticks: next.ticks, busy: at === undefined || next.firstCpu === undefined ? undefined : at.cpu > next.firstCpu } };
   }
   return { state: next, action: { kind: 'none' } };
 }
@@ -123,8 +158,22 @@ export function parseCpuTime(text: string): number | undefined {
   return ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds.replace(',', '.'));
 }
 
+/**
+ * A read of the checker from what `ps -o time=,state=` prints (`0:01.25 R+`), or undefined. Runnable is `R` (running, or
+ * waiting for a core); `S`, `I`, `U`, `D` wait on something, `T` is stopped. `cpuOf` is `parseCpuTime`, handed in (the
+ * worker gets both as source).
+ */
+export function parseReading(text: string, cpuOf: (time: string) => number | undefined = parseCpuTime): CheckerReading | undefined {
+  const [time = '', state = ''] = text.trim().split(/\s+/);
+  const cpu = cpuOf(time);
+  if (cpu === undefined || !/^[A-Z]/.test(state)) return undefined;
+  return { cpu, runnable: state[0] === 'R' };
+}
+
 // The slots of the shared memory: the request pending (0: none), its place (an offset into `file`), what ended the
-// checker (0: nothing; 1: idle; 2: the ceiling), the ticks it took, and the worker's own state (1: running, 2: stopping).
+// checker (0: nothing; 1: idle; 2: the ceiling), the ticks it took and the CPU seconds it used (-1: not read), and the
+// worker's own state (1: running, 2: stopping). Then two numbers for tests: the CPU seconds (manualCpu) and the clock
+// in milliseconds (manual).
 const REQUEST = 0;
 const OFFSET = 1;
 const ENDED = 2;
@@ -133,7 +182,6 @@ const ENDED_CPU = 4;
 const RUN = 5;
 const TICK = 6;
 const TAKEN = 7;
-const LATE = 8;
 const SLOTS = 10;
 const FILE_BYTES = 4096;
 
@@ -150,9 +198,9 @@ export interface WatchOptions {
   tickMs?: number;
   /** A tick later than this by more than this many milliseconds is a sleep. */
   lateMs?: number;
-  /** Ticks only when the test says (`tick()`), at no time of the clock's: for tests. */
+  /** Ticks only when the test says (`tick()`), on a clock the test moves (a jump of it is a sleep): for tests. */
   manual?: boolean;
-  /** The CPU seconds of the child, instead of `ps` (tests): a shared slot the test sets, NaN for unreadable. */
+  /** The CPU seconds of the child, instead of what `ps` says (tests; its state is still read): a shared slot the test sets, NaN for unreadable. */
   manualCpu?: boolean;
   /** Where the slow-request line goes (a file descriptor): stderr unless a test says. */
   fd?: number;
@@ -190,20 +238,23 @@ function sayWithout(error: unknown): void {
 
 /** A watchdog over one checker process. */
 export class Watchdog {
-  private readonly shared = new SharedArrayBuffer(SLOTS * 4 + 8 + FILE_BYTES);
+  private readonly shared = new SharedArrayBuffer(SLOTS * 4 + 16 + FILE_BYTES);
   private readonly slots = new Int32Array(this.shared, 0, SLOTS);
-  private readonly cpu = new Float64Array(this.shared, SLOTS * 4, 1);
-  private readonly file = new Uint8Array(this.shared, SLOTS * 4 + 8, FILE_BYTES);
+  /** Tests: the CPU seconds (manualCpu) and the clock in milliseconds (manual). */
+  private readonly numbers = new Float64Array(this.shared, SLOTS * 4, 2);
+  private readonly file = new Uint8Array(this.shared, SLOTS * 4 + 16, FILE_BYTES);
+  private readonly tickMs: number;
   private readonly worker: Worker;
   private request = 0;
 
   constructor(pid: number, options: WatchOptions) {
     Atomics.store(this.slots, RUN, 1);
+    this.tickMs = options.tickMs ?? 1000;
     this.worker = new Worker(options.source ?? WORKER, {
       eval: true,
-      workerData: { shared: this.shared, pid, limits: options.limits, tickMs: options.tickMs ?? 1000, lateMs: options.lateMs ?? 3000,
-        manual: !!options.manual, manualCpu: !!options.manualCpu, watchTick: watchTick.toString(), parseCpuTime: parseCpuTime.toString(),
-        isLate: isLate.toString(), fd: options.fd ?? 2, slots: { REQUEST, OFFSET, ENDED, ENDED_TICKS, ENDED_CPU, RUN, TICK, TAKEN, LATE, SLOTS },
+      workerData: { shared: this.shared, pid, limits: options.limits, tickMs: this.tickMs, lateMs: options.lateMs ?? 3000,
+        manual: !!options.manual, manualCpu: !!options.manualCpu, watchTick: watchTick.toString(), parseCpuTime: parseCpuTime.toString(), parseReading: parseReading.toString(),
+        isLate: isLate.toString(), fd: options.fd ?? 2, slots: { REQUEST, OFFSET, ENDED, ENDED_TICKS, ENDED_CPU, RUN, TICK, TAKEN, SLOTS },
         fileBytes: FILE_BYTES },
     });
     this.worker.unref();
@@ -252,14 +303,17 @@ export class Watchdog {
     if (!reason) return undefined;
     const ticks = Atomics.load(this.slots, ENDED_TICKS);
     if (reason === 1) return `tactiql ended it: no answer for ${ticks} s while it used no CPU, so it hung; TACTIQL_CHECKER_TIMEOUT=<seconds> sets the limit, 0 turns it off`;
-    const cpuRead = Atomics.load(this.slots, ENDED_CPU) === 1;
-    return `tactiql ended it: no answer for ${ticks} s${cpuRead ? ' while it kept working' : ''}; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer, 0 turns it off`;
+    const cpu = Atomics.load(this.slots, ENDED_CPU);
+    return `tactiql ended it: no answer for ${ticks} s${cpu >= 0 ? `, in which it used ${cpu} s of CPU` : ''}; TACTIQL_CHECKER_TIMEOUT=<seconds> gives it longer, 0 turns it off`;
   }
 
-  /** Tests: one tick, the CPU seconds the next read gives (NaN: unreadable), and whether it comes late (a sleep). */
-  tick(cpu?: number, late = false): void {
-    if (cpu !== undefined) this.cpu[0] = cpu;
-    Atomics.store(this.slots, LATE, late ? 1 : 0);
+  /**
+   * Tests: one tick, the CPU seconds the next read gives (NaN: unreadable), and the milliseconds on the clock since the
+   * tick before (a tick's length unless said: more, and the worker takes it for a sleep as it does the clock's jump).
+   */
+  tick(cpu?: number, afterMs = this.tickMs): void {
+    if (cpu !== undefined) this.numbers[0] = cpu;
+    this.numbers[1] = this.numbers[1]! + afterMs;
     Atomics.add(this.slots, TICK, 1);
     Atomics.notify(this.slots, TICK);
   }
@@ -297,16 +351,20 @@ const { readFileSync, writeSync } = require('node:fs');
 const { shared, pid, limits, tickMs, lateMs, manual, manualCpu, fd, slots: S, fileBytes } = workerData;
 const watchTick = (0, eval)('(' + workerData.watchTick + ')');
 const parseCpuTime = (0, eval)('(' + workerData.parseCpuTime + ')');
+const parseReading = (0, eval)('(' + workerData.parseReading + ')');
 const isLate = (0, eval)('(' + workerData.isLate + ')');
 const slots = new Int32Array(shared, 0, S.SLOTS);
-const cpuSlot = new Float64Array(shared, S.SLOTS * 4, 1);
-const fileSlot = new Uint8Array(shared, S.SLOTS * 4 + 8, fileBytes);
-const readCpu = () => {
-  if (manualCpu) return Number.isNaN(cpuSlot[0]) ? undefined : cpuSlot[0];
+const numbers = new Float64Array(shared, S.SLOTS * 4, 2);
+const fileSlot = new Uint8Array(shared, S.SLOTS * 4 + 16, fileBytes);
+// The checker's CPU seconds and state, from one \`ps\` (the test's CPU seconds in their place under manualCpu).
+const read = () => {
   if (process.platform === 'win32') return undefined;
+  let reading;
   try {
-    return parseCpuTime(execFileSync('ps', ['-o', 'time=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }));
+    reading = parseReading(execFileSync('ps', ['-o', 'time=,state=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }), parseCpuTime);
   } catch { return undefined; }
+  if (!reading || !manualCpu) return reading;
+  return Number.isNaN(numbers[0]) ? undefined : { cpu: numbers[0], runnable: reading.runnable };
 };
 const place = () => {
   const end = fileSlot.indexOf(0);
@@ -335,29 +393,31 @@ const ours = () => {
 let state = watchTick(undefined, 0, false, () => undefined, limits).state;
 // (From 0: a tick given before the worker started is taken too.)
 let seen = 0;
-let last = performance.now();
+// (The test's clock under manual: a sleep is a jump of it, told the same way.)
+const clock = () => manual ? numbers[1] : performance.now();
+let last = clock();
 for (;;) {
   if (manual) Atomics.wait(slots, S.TICK, seen);
   else Atomics.wait(slots, S.TICK, seen, tickMs);
   seen = Atomics.load(slots, S.TICK);
   if (Atomics.load(slots, S.RUN) !== 1) break;
-  const now = performance.now();
-  const late = manual ? Atomics.load(slots, S.LATE) === 1 : isLate(last, now, tickMs, lateMs);
+  const now = clock();
+  const late = isLate(last, now, tickMs, lateMs);
   last = now;
   const request = Atomics.load(slots, S.REQUEST);
-  const out = watchTick(state, request, late, readCpu, limits);
+  const out = watchTick(state, request, late, read, limits);
   state = out.state;
   if (out.action.kind === 'warn' && Atomics.load(slots, S.REQUEST) === request) {
     const where = place();
     const busy = out.action.busy === true ? 'the checker is working on it' : out.action.busy === false ? 'the checker uses no CPU' : 'the checker has not answered';
     try {
       writeSync(fd, 'tactiql: one request to the TypeScript checker has taken ' + out.action.ticks + ' s' + (where ? ' while analysing ' + where : '') +
-        '; ' + busy + '. It is ended after ' + limits.ceilingTicks + ' s (TACTIQL_CHECKER_TIMEOUT=<seconds> sets that, 0 never ends it).\\n');
+        '; ' + busy + '. It is ended after ' + limits.ceiling + (out.action.busy === undefined ? ' s' : ' s of CPU on it') + ' (TACTIQL_CHECKER_TIMEOUT=<seconds> sets that, 0 never ends it).\\n');
     } catch {}
   }
   if (out.action.kind === 'end' && Atomics.load(slots, S.REQUEST) === request && ours()) {
     Atomics.store(slots, S.ENDED_TICKS, out.action.ticks);
-    Atomics.store(slots, S.ENDED_CPU, out.action.cpuRead ? 1 : 0);
+    Atomics.store(slots, S.ENDED_CPU, out.action.cpu === undefined ? -1 : Math.round(out.action.cpu));
     Atomics.store(slots, S.ENDED, out.action.reason === 'idle' ? 1 : 2);
     try { process.kill(pid, 'SIGKILL'); } catch {}
     Atomics.add(slots, S.TAKEN, 1);
