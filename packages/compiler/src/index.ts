@@ -52,7 +52,7 @@ export type {
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './why.ts';
-export { readAt, readsIn, type FieldCoordinate, type ReadAt, type ReadDiagnostic, type ReadRoot } from './reads.ts';
+export { readAt, readsIn, type FieldCoordinate, type ReadAt, type ReadDiagnostic, type ReadOperation, type ReadOptions, type ReadRoot } from './reads.ts';
 export type { WhyOptions } from './why.ts';
 export {
   answerFromProject,

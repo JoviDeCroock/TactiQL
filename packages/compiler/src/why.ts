@@ -1434,6 +1434,26 @@ export function untypedReadsOnLine(compiler: Compiler, file: string, line: numbe
   });
 }
 
+/** `why` at an offset of a module, as `why` at its line and that column (for reads.ts). */
+export function whyAtOffset(compiler: Compiler, file: string, offset: number, options: WhyOptions = {}): WhyResult | undefined {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return undefined;
+  const context = new Why(compiler, analysis, options);
+  return context.at(context.position(offset).line, offset, true);
+}
+
+/** Where the name of each read that starts in a range of a module is, schema data or structural, as `whyFile` takes them (for reads.ts). */
+export function whyReadOffsets(compiler: Compiler, file: string, start: number, end: number): number[] {
+  const analysis = compiler.analyze(file);
+  return analysis ? new Why(compiler, analysis).readsIn(start, end) : [];
+}
+
+/** The operations that include the field of a root of a module at a response path, as `structuralSites` gives them (for reads.ts). */
+export function whyIncludedIn(compiler: Compiler, file: string, root: RootIR, path: string[], options: WhyOptions = {}): WhyInclusion[] {
+  const analysis = compiler.analyze(file);
+  return analysis ? new Why(compiler, analysis, options).includedIn(root, path) : [];
+}
+
 /** `why` for every read of a module, schema data or structural, in source order; each one's line and column point at its name. */
 export function whyFile(compiler: Compiler, file: string, options: WhyOptions = {}): WhyResult[] | undefined {
   const analysis = compiler.analyze(file);

@@ -4,13 +4,18 @@
  * `tactiql why` and `print --fields` compute (why.ts), so they agree. Offsets are into the text the compiler has for
  * the module (`ModuleAnalysis.sourceText`, overlays included).
  *
- * This stage answers from the module's analysis alone: what is read, where it lands, the module's own diagnostics.
+ * Two stages. Without `operations`, from the module's analysis alone: what is read, where it lands, the module's own
+ * diagnostics. With it, also every operation that fetches the field because of the read, which links the module's
+ * operations and, for a read in a fragment, walks up the modules that can include it (a scoped check, see scope.ts). An
+ * editor shows the first and completes it with the second. A read of a value typed like `{ name: string }` is selected
+ * where callers hand schema data in: it is found only with `operations`.
  */
 import type { ReadProvenance, StructuralSelection } from './analysis-results.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
+import { formatConditions, whyAtOffset, whyIncludedIn, whyReadOffsets, type WhyInclusion, type WhyResult } from './why.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
 export interface FieldCoordinate {
@@ -27,6 +32,24 @@ export interface ReadRoot {
   name: string;
   file: string;
   path: string[];
+}
+
+/** An operation that fetches a field because of a read, as `print --fields` names it. */
+export interface ReadOperation {
+  name: string;
+  kind: string;
+  file: string;
+  /** The call it starts at (`startQuery()`, `executor.field(...)`); absent for a feed's pages operation, which no call of the module starts. */
+  start?: number;
+  end?: number;
+  /** The fragments from the operation to the read, outermost first. */
+  via: string[];
+  /** Response keys from the operation's data to the field. */
+  path: string[];
+  /** When it fetches it (`$detailed and not $done`, as `why --brief` says it); absent when always. */
+  when?: string;
+  /** The arguments it sends the field with (`size: 24`, `first: $first = props.first`). */
+  sent?: string[];
 }
 
 export interface ReadDiagnostic {
@@ -60,31 +83,108 @@ export interface ReadAt {
   argumentOf?: { argument: string; root: { kind: 'operation' | 'fragment'; name: string }; start: number; end: number; text: string };
   /** Fragments of functions the read hands data to here (`fullName(todo.author)`): their names and where they are spread. */
   passes?: { fragment: string; file: string; start: number; end: number }[];
-  /** The module's diagnostics over the read. */
+  /** The module's diagnostics over the read; with `operations`, also what linking its operations reported there. */
   diagnostics: ReadDiagnostic[];
+  /** With `operations`: every operation that fetches the field because of this read. */
+  operations?: ReadOperation[];
 }
 
-/** The innermost read at an offset of a module, from its analysis; undefined where nothing is read. */
-export function readAt(compiler: Compiler, file: string, offset: number): ReadAt | undefined {
+export interface ReadOptions {
+  /** Also every operation that fetches the field because of the read (the second stage: links them, see above). */
+  operations?: boolean;
+}
+
+/** The innermost read at an offset of a module; undefined where nothing is read. */
+export function readAt(compiler: Compiler, file: string, offset: number, options: ReadOptions = {}): ReadAt | undefined {
   const analysis = compiler.analyze(file);
   if (!analysis) return undefined;
   const read = analysis.readAt(offset);
-  if (read) return describeRead(compiler, analysis, read);
+  if (read) {
+    const described = describeRead(compiler, analysis, read);
+    if (!options.operations) return described;
+    // As `why` at the read's name, which `whyFile` and `print --fields` take it at.
+    const result = whyAtOffset(compiler, file, read.at);
+    return {
+      ...described,
+      diagnostics: result ? result.diagnostics.filter((diagnostic) => diagnostic.file === file).map(plainDiagnostic) : described.diagnostics,
+      operations: operationsOf(compiler, result?.operations ?? []),
+    };
+  }
   const site = innermostSite(analysis.structural, offset);
-  return site && describeSite(compiler, analysis, site);
+  if (site) return withSiteOperations(compiler, analysis, describeSite(compiler, analysis, site), site, options);
+  if (!options.operations) return undefined;
+  const result = whyAtOffset(compiler, file, offset);
+  return result?.kind === 'structural' && result.read ? describePlain(compiler, analysis, result, offset) : undefined;
 }
 
 /** Every read that starts in a range of a module (a selection, a component), in source order. */
-export function readsIn(compiler: Compiler, file: string, start: number, end: number): ReadAt[] {
+export function readsIn(compiler: Compiler, file: string, start: number, end: number, options: ReadOptions = {}): ReadAt[] {
   const analysis = compiler.analyze(file);
   if (!analysis) return [];
   const out: ReadAt[] = [];
-  for (const offset of new Set(analysis.readsIn(start, end).map((read) => read.at))) {
-    const read = readAt(compiler, file, offset);
-    if (read) out.push(read);
+  const offsets = options.operations ? whyReadOffsets(compiler, file, start, end) : analysis.readsIn(start, end).map((read) => read.at);
+  for (const offset of new Set(offsets)) {
+    const read = readAt(compiler, file, offset, options);
+    // (A structural site found at the name of a read is listed below, once.)
+    if (read && read.at === offset) out.push(read);
   }
-  for (const site of analysis.structural) if (site.start >= start && site.start <= end) out.push(describeSite(compiler, analysis, site));
+  for (const site of analysis.structural) {
+    if (site.start >= start && site.start <= end) out.push(withSiteOperations(compiler, analysis, describeSite(compiler, analysis, site), site, options));
+  }
   return out.sort((a, b) => a.at - b.at || a.start - b.start);
+}
+
+/** A read of a structurally typed value, from `why`: selected where callers hand schema data in (`selectedAt`). */
+function describePlain(compiler: Compiler, analysis: ModuleAnalysis, result: WhyResult, at: number): ReadAt {
+  const coordinates: FieldCoordinate[] = [];
+  const roots: ReadRoot[] = [];
+  for (const selected of result.selectedAt) {
+    addCoordinate(compiler, coordinates, selected.on, selected.field, undefined);
+    addRoot(roots, { kind: selected.root.kind, name: selected.root.name, file: selected.root.file, path: selected.path });
+  }
+  const read = result.read!;
+  return {
+    file: analysis.file,
+    start: read.start,
+    end: read.end,
+    at,
+    text: read.text,
+    kind: 'structural',
+    coordinates,
+    roots,
+    diagnostics: result.diagnostics.filter((diagnostic) => diagnostic.file === analysis.file).map(plainDiagnostic),
+    operations: operationsOf(compiler, result.operations),
+  };
+}
+
+function withSiteOperations(compiler: Compiler, analysis: ModuleAnalysis, read: ReadAt, site: StructuralSelection, options: ReadOptions): ReadAt {
+  if (!options.operations) return read;
+  const path = read.roots[0]?.path;
+  return { ...read, operations: path ? operationsOf(compiler, whyIncludedIn(compiler, analysis.file, site.root, path)) : [] };
+}
+
+/** The operations `why` says include a read, each once, with where it starts. */
+function operationsOf(compiler: Compiler, inclusions: readonly WhyInclusion[]): ReadOperation[] {
+  const out: ReadOperation[] = [];
+  const seen = new Set<string>();
+  for (const inclusion of inclusions) {
+    const key = JSON.stringify([inclusion.operation.file, inclusion.operation.name, inclusion.via, inclusion.path]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const ir = compiler.analyze(inclusion.operation.file)?.operations.find((operation) => operation.name === inclusion.operation.name);
+    const when = formatConditions(inclusion.conditions);
+    out.push({
+      name: inclusion.operation.name,
+      kind: inclusion.operation.kind,
+      file: inclusion.operation.file,
+      ...(ir ? { start: ir.start, end: ir.end } : {}),
+      via: [...inclusion.via],
+      path: [...inclusion.path],
+      ...(when ? { when } : {}),
+      ...(inclusion.sent?.length ? { sent: [...inclusion.sent] } : {}),
+    });
+  }
+  return out;
 }
 
 function describeRead(compiler: Compiler, analysis: ModuleAnalysis, read: ReadProvenance): ReadAt {

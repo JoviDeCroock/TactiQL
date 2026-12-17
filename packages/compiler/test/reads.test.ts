@@ -54,6 +54,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the reads of a module, from 
     expect(read.passes).toEqual([expect.objectContaining({ fragment: 'TodoItem_Avatar_user', file: item })]);
   });
 
+  it('adds, when asked, every operation that fetches the field because of the read, with what it sends', () => {
+    const at = offsetOf(item, 'avatar({ size: 24 })');
+    const fast = readAt(compiler, item, at)!;
+    expect(fast.operations).toBeUndefined();
+    const read = readAt(compiler, item, at, { operations: true })!;
+    expect({ ...read, operations: undefined, diagnostics: [] }).toEqual({ ...fast, operations: undefined, diagnostics: [] });
+    const list = join(todos, 'src', 'TodoList.tsx');
+    expect(read.operations).toContainEqual({
+      name: 'TodoListQuery',
+      kind: 'query',
+      file: list,
+      start: offsetOf(list, 'startQuery()'),
+      end: offsetOf(list, 'startQuery()', 'startQuery()'.length),
+      via: ['TodoItem_todo', 'TodoItem_Avatar_user'],
+      path: [expect.stringMatching(/^todos_/), 'author', expect.stringMatching(/^avatar_/)],
+      sent: ['size: 24'],
+    });
+    expect(JSON.parse(JSON.stringify(read))).toEqual(read);
+    expect(readsIn(compiler, item, 0, 1e9, { operations: true }).every((each) => each.operations!.length > 0)).toBe(true);
+  });
+
   it('gives every read in a range, in source order', () => {
     const text = compiler.analyze(item)!.sourceText;
     const reads = readsIn(compiler, item, 0, text.length);
@@ -75,6 +96,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads an editor asks about i
         text: 'todo.id',
         argumentOf: { argument: 'id', root: { kind: 'operation', name: 'actionHooks_useRemoveTodo_deleteTodoMutation' }, text: "todo.done ? todo.id : ''" },
       });
+      // A read behind a guard: when its operation fetches it, as `why --brief` and `print --fields` say it.
+      const conditions = join(app, 'src', 'conditions.tsx');
+      const guarded = readAt(own, conditions, offsetOf(conditions, 'todo.author?.name', 'todo.author?.'.length), { operations: true })!;
+      expect(guarded.text).toBe('todo.author?.name');
+      expect(guarded.operations).toEqual([expect.objectContaining({
+        name: 'conditions_ConditionalQuery',
+        via: [],
+        path: ['todos_63f06fd0', 'author', 'name'],
+        when: '($showAuthor) or ($details)',
+      })]);
+      expect(readAt(own, conditions, offsetOf(conditions, 'todo.text', 5), { operations: true })!.operations).toEqual([
+        expect.not.objectContaining({ when: expect.anything() }),
+      ]);
     } finally {
       own.close();
     }
