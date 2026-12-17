@@ -21,7 +21,7 @@
  *   (N2, N3, N4, N5, M1, M3), what the view showed when it left answers the next mount, with the
  *   patches over it (`Retired` in optimistic.ts).
  * - Graphcache: the later mount asks where its twin does not (N1, N4, N5, A1) and does not ask
- *   where its twin does (A5, M1).
+ *   where its twin does (M1).
  */
 import { cacheExchange, fetchExchange, subscriptionExchange, type Client, type Exchange } from '@urql/core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
@@ -229,8 +229,7 @@ ROWS.push(
     act: async ({ handles }) => void (await handles.togglePatched('t1', 1)),
     today: {
       'document cache': { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
-      // The later mount shows the count from before the toggle, which neither the patch nor the server says.
-      Graphcache: { later: seen('viewer: Ada 2;', 'togglePatched_toggleMutation t1'), mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
+      Graphcache: { later: 'as mounted', mounted: seen('viewer: Ada 1;', 'togglePatched_toggleMutation t1', 'ViewerQuery') },
     },
   },
   {
