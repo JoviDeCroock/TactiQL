@@ -68,7 +68,6 @@ import {
   type ScreenFixture,
   type ResolvedConfig,
   type WhyResult,
-  snapshotDiagnostic,
   namesakesIn,
   renamedNote,
   snapshotFile,
@@ -82,6 +81,7 @@ import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicAlone, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
 import { runnable, runner, runtimeInstall } from './runner.ts';
+import { snapshotCheck } from './snapshot-check.ts';
 import { transform } from './transform.ts';
 import { checkWatch } from './watch.ts';
 
@@ -814,7 +814,10 @@ async function fixProject(context: Context, configFile: string | undefined, args
       }
       const files = args.length ? modules(context, compiler, args) : undefined;
       for (; round < 10; round++) {
-        const fixable = compiler.check(files).diagnostics.filter((diagnostic) => diagnostic.fix?.edits.length);
+        // The whole project's check adds the snapshot's diagnostic, as `tactiql check` reports it.
+        const checked = compiler.check(files);
+        const diagnostics = files ? checked.diagnostics : [...checked.diagnostics, ...snapshotCheck(compiler, checked, (file) => context.display(file))];
+        const fixable = diagnostics.filter((diagnostic) => diagnostic.fix?.edits.length);
         const changes = applyFixes(fixable, (file) => readFileSync(file, 'utf8'));
         if (!changes.length) return;
         for (const { file, text } of changes) {
@@ -1018,10 +1021,7 @@ async function run(
         let diagnostics = result.diagnostics;
         let unkept: string | undefined;
         if (!files) {
-          const errors = diagnostics.some((diagnostic) => diagnostic.severity === 'error');
-          const state = errors ? undefined : snapshotState(compiler, result.operations);
-          const stale = state && snapshotDiagnostic(compiler.config, state, (file) => context.display(file), namesakesIn(compiler));
-          if (stale) diagnostics = [...diagnostics, stale];
+          diagnostics = [...diagnostics, ...snapshotCheck(compiler, result, (file) => context.display(file))];
           const asked = compiler.config.snapshot;
           if (asked && !asked.explicit && !snapshotFile(compiler.config)) {
             unkept = `no operations snapshot: "tactiql codegen --snapshot" writes ${context.display(asked.file)} (every request, field by field, ` +

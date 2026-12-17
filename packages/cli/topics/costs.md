@@ -33,7 +33,7 @@ ListQuery   src/List.tsx:9
   functions; `tactiql diff` gives lines), where a list's item came from, a guard the query cannot keep (TACTIQL1342).
   A mutation ends with what each query does after it (`asked again: list of Todo`, `patch writes Todo.done`).
 - `tactiql codegen` and the dev plugins (Vite, the unplugin in watch mode) write it; `tactiql check` fails when it is
-  stale (TACTIQL1340). Never edit it; after a merge conflict in it, run `tactiql codegen`. Commit it with the change.
+  stale (TACTIQL1340), and `tactiql check --fix` writes it. Never edit it; after a merge conflict in it, run `tactiql codegen`. Commit it with the change.
 - `tactiql check <files>` does not look at it: a snapshot is of the whole project, and a check of some files is not.
 - The first time: `tactiql codegen --snapshot`, then commit the file (until then `tactiql check` notes the command);
   `snapshot: false` in the config turns it off. Operations only tests start are left out.
