@@ -4,6 +4,7 @@
  * also how the compiler counts its offsets. Every position is computed against the exact text
  * that was checked.
  */
+import { createHash } from 'node:crypto';
 
 export interface Position {
   line: number;
@@ -67,6 +68,11 @@ export class LineIndex {
     if (end > start && this.text.charCodeAt(end - 1) === 13) end--;
     return Math.min(start + Math.max(0, position.character), end);
   }
+}
+
+/** What a fix is checked against before it is offered: the text of a file it edits, hashed. */
+export function textHash(text: string): string {
+  return createHash('sha1').update(text).digest('base64');
 }
 
 /** One replacement in a text: `[start, end)` of the text before it became `length` code units. */

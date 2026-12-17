@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { copyTodos, LspClient, positionAt, textAt, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
+import { applyEdits, copyExample, copyTodos, LspClient, positionAt, textAt, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-qa-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -29,6 +29,10 @@ const SIZED = ITEM.replace('function Avatar({ user }: { user: User })', 'functio
 const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
 /** TodoItem casting the user to `any` before the call: TACTIQL1160. */
 const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
+/** A client made in a module of its own, used by a server component: TACTIQL1186, whose fix edits the component too. */
+const CONNECT = "import { connect } from './graphql';\nexport const qaApi = connect({ url: 'http://127.0.0.1:9' });\n";
+const PAGE = "import { qaApi } from '../../qa1186';\nimport { todoById } from '../../queries';\nexport default async function Page() { return <p>{(await qaApi.fetch(todoById, '1'))?.text}</p>; }\n";
+type Action = { title: string; diagnostics: Diagnostic[]; edit: { documentChanges: { textDocument: { uri: string; version: number | null }; edits: { range: Diagnostic['range']; newText: string }[] }[] } };
 const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 /** What a published diagnostic and its related locations in the same document cover of a text. */
 const covers = (text: string, diagnostic: Diagnostic, uri: string) =>
@@ -243,6 +247,41 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
         expect(await client.stop()).toBe(0);
       }
     });
+  });
+
+  it('offers a fix that edits a closed file only while the file is the text the fix was made for (QA finding 7)', { timeout: compileLimit(16) }, async () => {
+    const root = copyExample('next', join(scratch, `${backend}-closed-fix`));
+    const config = join(root, 'tactiql.config.ts');
+    writeFileSync(config, readFileSync(config, 'utf8').replace('serverComponents: true,', `serverComponents: true, snapshot: false, backend: '${backend}',`));
+    const connect = writeProjectFile(root, 'src/qa1186.ts', CONNECT);
+    const page = writeProjectFile(root, 'src/app/qa1186/page.tsx', PAGE);
+    const client = new LspClient(root);
+    const pageEdits = async () => {
+      const diagnostic = client.last(uriOf(connect)).diagnostics.find((each) => each.code === 'TACTIQL1186');
+      expect(diagnostic).toBeDefined();
+      const actions = await client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(connect) }, range: diagnostic!.range, context: { diagnostics: [diagnostic] } });
+      return actions.flatMap((action) => action.edit.documentChanges).filter((change) => change.textDocument.uri === uriOf(page));
+    };
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(connect);
+      await client.covered('file', uriOf(connect), mark);
+      const [made] = await pageEdits();
+      expect(made?.textDocument.version).toBeNull();
+      expect(applyEdits(PAGE, made!.edits)).toContain('(await qaApi().fetch(');
+      // The page changes on disk: the fix made for its old text is not offered; the one the next stage makes is.
+      const moved = `// editor elsewhere inserted a line\n${PAGE}`;
+      writeFileSync(page, moved);
+      mark = client.mark;
+      client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uriOf(page), type: 2 }] });
+      expect(await pageEdits()).toEqual([]);
+      await client.covered('file', uriOf(connect), mark);
+      const [again] = await pageEdits();
+      expect(applyEdits(moved, again!.edits)).toContain('(await qaApi().fetch(');
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
   });
 
   it('publishes a duplicate fragment name that linking the edited module finds, before a save', { timeout: compileLimit(8) }, async () => {

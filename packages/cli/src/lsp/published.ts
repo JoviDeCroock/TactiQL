@@ -1,21 +1,17 @@
 /**
- * What a project published for a file: each diagnostic as found (an entry, with its kind and the
- * versions of the documents its fix edits), moved through each change of the open document before
- * a stage checks it again, as the protocol's diagnostics, and its fix as a code action.
+ * What a project published for a file: each diagnostic as found (an entry, with its kind), moved
+ * through each change of the open document before a stage checks it again, as the protocol's
+ * diagnostics, and its fix as a code action while the files it edits are the text it was made for.
  */
 import { DiagnosticSeverity, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
 import type { Kind } from './stages.ts';
-import { LineIndex, moveOffset, touches, type Edit } from './text.ts';
+import { LineIndex, moveOffset, textHash, touches, type Edit } from './text.ts';
 import type { WireDiagnostic } from './wire.ts';
 
 export interface Entry {
   id: number;
   kind: Kind;
   wire: WireDiagnostic;
-  /** Moved to a newer text than the one it was found in: its fix is not offered. */
-  moved: boolean;
-  /** The version of each open document its fix edits, when it was found. */
-  versions: Map<string, number | null>;
   /**
    * For one a `file` stage found: the modules it checked. The next one checks them again, so that
    * what one of them made true elsewhere (in a closed file) is found again, or cleared.
@@ -50,7 +46,7 @@ export function moveEntries(entries: readonly Entry[], path: string, edits: read
       const moved = diagnostic.related?.[at];
       return each.file === path && moved ? { ...each, range: index.range(moved.start, moved.end) } : each;
     });
-    return [{ ...entry, moved: true, wire: { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related } }];
+    return [{ ...entry, wire: { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related } }];
   });
 }
 
@@ -70,18 +66,25 @@ export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string): Ls
 
 /**
  * The fixes of a document's diagnostics at a range (or named by id), as code actions. `versionOf`:
- * the version of an open document (null: not open); `documentChanges`: what the client takes.
+ * the version of an open document (null: not open); `textOf`: a file's text now (the open
+ * document's, else the disk's); `documentChanges`: what the client takes.
  */
 export function codeActionsOf(entries: readonly Entry[], range: Range, ids: ReadonlySet<number>, versionOf: (file: string) => number | null,
-uriOf: (path: string) => string, documentChanges: boolean): CodeAction[] {
+textOf: (file: string) => string | undefined, uriOf: (path: string) => string, documentChanges: boolean): CodeAction[] {
   const actions: CodeAction[] = [];
   const seen = new Set<string>();
+  const hashes = new Map<string, string>();
+  const hashOf = (file: string) => {
+    let hash = hashes.get(file);
+    if (hash === undefined) hashes.set(file, (hash = textHash(textOf(file) ?? '')));
+    return hash;
+  };
   for (const entry of entries) {
     const { wire } = entry;
-    if (!wire.edits.length || entry.moved || !wire.diagnostic.fix) continue;
+    if (!wire.edits.length || !wire.diagnostic.fix) continue;
     if (!ids.has(entry.id) && !overlaps(wire.range, range)) continue;
-    // Made for the text as it was: a document it edits that changed since (or closed) gets no edit.
-    if ([...entry.versions].some(([file, version]) => versionOf(file) !== version)) continue;
+    // Made for the text the checker had: a file it edits (open or not) that is other text now gets no edit.
+    if (Object.entries(wire.texts).some(([file, hash]) => hashOf(file) !== hash)) continue;
     const key = JSON.stringify(wire.edits);
     if (seen.has(key)) continue;
     seen.add(key);

@@ -59,6 +59,14 @@ export function copyTodos(root: string, backend: string): string {
   return root;
 }
 
+/** A copy of an example to edit, its packages linked. */
+export function copyExample(name: string, root: string): string {
+  const from = join(todos, '..', name);
+  cpSync(from, root, { recursive: true, filter: (path) => !relative(from, path).split('/').some((part) => part === 'node_modules' || part === '.next') });
+  symlinkSync(join(from, 'node_modules'), join(root, 'node_modules'));
+  return root;
+}
+
 export const uriOf = (path: string) => pathToFileURL(path).href;
 
 /** The text a range of a text covers, counted independently of the server: lines split at \r\n, \r or \n, UTF-16 characters. */

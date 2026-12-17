@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import type { Diagnostic } from '@tactiql/compiler';
 import type { Kind, Stage } from './stages.ts';
-import { LineIndex, type Range } from './text.ts';
+import { LineIndex, textHash, type Range } from './text.ts';
 
 export interface Job {
   type: 'job';
@@ -35,6 +35,8 @@ export interface WireDiagnostic {
   range: Range;
   related: { file: string; range: Range; message: string }[];
   edits: WireEdit[];
+  /** Of each file its fix edits, the text the checker had, hashed (`textHash`): the fix is offered only while the file is that text. */
+  texts: Record<string, string>;
 }
 
 export interface JobResult {
@@ -69,9 +71,9 @@ export type ToWorker = Job | { type: 'close' };
 
 /** The worker's side: ranges for one result, each file's text read once (the checker's, else the disk's). */
 export function wireOf(textOf: (file: string) => string | undefined) {
-  const indexes = new Map<string, LineIndex>();
-  const index = (file: string) => {
-    let found = indexes.get(file);
+  const texts = new Map<string, { index: LineIndex; hash: string | undefined; text: string }>();
+  const read = (file: string) => {
+    let found = texts.get(file);
     if (!found) {
       let text = textOf(file);
       if (text === undefined) {
@@ -81,9 +83,14 @@ export function wireOf(textOf: (file: string) => string | undefined) {
           text = '';
         }
       }
-      indexes.set(file, (found = new LineIndex(text)));
+      texts.set(file, (found = { index: new LineIndex(text), hash: undefined, text }));
     }
     return found;
+  };
+  const index = (file: string) => read(file).index;
+  const hash = (file: string) => {
+    const found = read(file);
+    return (found.hash ??= textHash(found.text));
   };
   return (diagnostic: Diagnostic, kind: Kind): WireDiagnostic => ({
     kind,
@@ -91,5 +98,6 @@ export function wireOf(textOf: (file: string) => string | undefined) {
     range: index(diagnostic.file).range(diagnostic.start, diagnostic.end),
     related: (diagnostic.related ?? []).map((related) => ({ file: related.file, message: related.message, range: index(related.file).range(related.start, related.end) })),
     edits: (diagnostic.fix?.edits ?? []).map((edit) => ({ file: edit.file, text: edit.text, range: index(edit.file).range(edit.start, edit.end) })),
+    texts: Object.fromEntries([...new Set((diagnostic.fix?.edits ?? []).map((edit) => edit.file))].map((file) => [file, hash(file)])),
   });
 }

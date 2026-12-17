@@ -445,7 +445,9 @@ export class Project {
   /** The fixes of the diagnostics at a range of an open document (the one its file is checked as), as code actions. */
   codeActions(document: Document, range: Range, ids: ReadonlySet<number>): CodeAction[] {
     if (this.documents.get(document.path) !== document) return [];
-    return codeActionsOf(this.current(document.path), range, ids, (file) => this.documents.get(file)?.version ?? null, this.uriOf, this.host.documentChanges);
+    const versionOf = (file: string) => this.documents.get(file)?.version ?? null;
+    const textOf = (file: string) => (this.documents.has(file) ? this.documents.get(file)!.text : readText(file));
+    return codeActionsOf(this.current(document.path), range, ids, versionOf, textOf, this.uriOf, this.host.documentChanges);
   }
 
   /**
@@ -474,9 +476,7 @@ export class Project {
   }
 
   private entry(wire: WireDiagnostic, scope: readonly string[]): Entry {
-    const versions = new Map<string, number | null>();
-    for (const edit of wire.edits) versions.set(edit.file, this.documents.get(edit.file)?.version ?? null);
-    return { id: nextEntry++, kind: wire.kind, wire, moved: false, versions, scope: wire.kind === 'file' ? scope : [] };
+    return { id: nextEntry++, kind: wire.kind, wire, scope: wire.kind === 'file' ? scope : [] };
   }
 
   /**
