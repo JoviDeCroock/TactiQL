@@ -69,40 +69,56 @@ export class LineIndex {
   }
 }
 
-/** A document's text after the changes of one `didChange`, in order. */
-export function applyChanges(text: string, changes: readonly ContentChange[]): string {
+/** One replacement in a text: `[start, end)` of the text before it became `length` code units. */
+export interface Edit {
+  start: number;
+  end: number;
+  length: number;
+}
+
+/** What one text became of another, as one edit: the part between their longest common start and end (undefined: the same). */
+export function editBetween(before: string, after: string): Edit | undefined {
+  if (before === after) return undefined;
+  const shorter = Math.min(before.length, after.length);
+  let prefix = 0;
+  while (prefix < shorter && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
+  let suffix = 0;
+  while (suffix < shorter - prefix && before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)) suffix++;
+  return { start: prefix, end: before.length - suffix, length: after.length - prefix - suffix };
+}
+
+/**
+ * A document's text after the changes of one `didChange`, in order, and the edit each made, in
+ * the text before it. A change of the whole text is the part it differs in.
+ */
+export function applyChanges(text: string, changes: readonly ContentChange[]): { text: string; edits: Edit[] } {
   let out = text;
+  const edits: Edit[] = [];
   for (const change of changes) {
     if (!change.range) {
+      const edit = editBetween(out, change.text);
+      if (edit) edits.push(edit);
       out = change.text;
       continue;
     }
     const index = new LineIndex(out);
     const start = index.offset(change.range.start);
     const end = Math.max(start, index.offset(change.range.end));
+    edits.push({ start, end, length: change.text.length });
     out = out.slice(0, start) + change.text + out.slice(end);
   }
-  return out;
+  return { text: out, edits };
 }
 
 /**
- * Moves offsets of one text to the text it became: what is before or after the part that
- * changed (the longest common start and end) keeps its place; an offset inside the changed part
- * goes to its start (`'start'`) or its end (`'end'`). For diagnostics kept from an earlier stage
- * while a later one runs.
+ * Where an offset of the text before an edit is after it, for what a stage found before the
+ * edit: before the edit it keeps its place, after it moves by what the edit added; inside the
+ * replaced part it goes to the edit's start (`'start'`) or the end of what replaced it (`'end'`).
+ * An end at the point of an insertion stays: typing just after a range does not make it longer.
  */
-export function offsetMapper(before: string, after: string): (offset: number, side: 'start' | 'end') => number {
-  if (before === after) return (offset) => offset;
-  const shorter = Math.min(before.length, after.length);
-  let prefix = 0;
-  while (prefix < shorter && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
-  let suffix = 0;
-  while (suffix < shorter - prefix && before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)) suffix++;
-  const changedEnd = before.length - suffix;
-  const delta = after.length - before.length;
-  return (offset, side) => {
-    if (offset <= prefix) return offset;
-    if (offset >= changedEnd) return offset + delta;
-    return side === 'start' ? prefix : after.length - suffix;
-  };
+export function moveOffset(offset: number, edit: Edit, side: 'start' | 'end'): number {
+  const delta = edit.length - (edit.end - edit.start);
+  if (side === 'end' ? offset <= edit.start : offset < edit.start) return offset;
+  if (offset >= edit.end) return offset + delta;
+  return side === 'start' ? edit.start : edit.start + edit.length;
 }

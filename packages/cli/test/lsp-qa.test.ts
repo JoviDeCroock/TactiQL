@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { copyTodos, LspClient, textAt, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
+import { copyTodos, LspClient, positionAt, textAt, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-qa-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -122,6 +122,28 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
         client.change(item, 5, five);
         await client.checked('module', mark);
         expect(covers(five, client.last(uri, mark).diagnostics[0]!, uri)).toEqual(was);
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
+
+    it('moves it through each change of one notification, in order (QA finding 14)', { timeout: compileLimit(8) }, async () => {
+      const { client, item, uri, was } = await linked('changes');
+      try {
+        const end = positionAt(SIZED, SIZED.length);
+        const mark = client.mark;
+        client.notify('textDocument/didChange', {
+          textDocument: { uri, version: 2 },
+          contentChanges: [
+            { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, text: '// above\n' },
+            { range: { start: { line: end.line + 1, character: 0 }, end: { line: end.line + 1, character: 0 } }, text: '// bottom\n' },
+          ],
+        });
+        await client.checked('module', mark);
+        const text = `// above\n${SIZED}// bottom\n`;
+        const kept = client.last(uri, mark);
+        expect(kept.version).toBe(2);
+        expect(covers(text, kept.diagnostics[0]!, uri)).toEqual(was);
       } finally {
         expect(await client.stop()).toBe(0);
       }

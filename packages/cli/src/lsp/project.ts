@@ -12,7 +12,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { FileChangeType, type CodeAction, type LspDiagnostic, type Range } from './protocol.ts';
-import { codeActionsOf, currentEntries, lspDiagnostic, type Entry, type Published } from './published.ts';
+import { codeActionsOf, lspDiagnostic, moveEntries, type Entry, type Published } from './published.ts';
+import { editBetween, type Edit } from './text.ts';
 import { added, keyOf, merged, UNPARSABLE, type Stage } from './stages.ts';
 import type { FromWorker, Job, JobResult, WireDiagnostic } from './wire.ts';
 
@@ -157,9 +158,10 @@ export class Project {
     this.closeTimer = undefined;
     this.documents.set(document.path, document);
     const disk = readText(document.path);
-    // What was published while it was closed is in the file on disk.
+    // What was published while it was closed is in the text the checker had: the file's.
     const published = this.published.get(document.path);
-    if (published && published.base === undefined) published.base = disk ?? document.text;
+    const edit = published && editBetween(disk ?? '', document.text);
+    if (published && edit) published.entries = moveEntries(published.entries, document.path, [edit], document.text);
     if (disk !== document.text && !this.generated.has(document.path)) {
       document.overlaid = true;
       this.generation++;
@@ -168,8 +170,11 @@ export class Project {
     this.now();
   }
 
-  change(document: Document): void {
+  /** The document changed by `edits` (each in the text before it, in order): what is published of it moves with them. */
+  change(document: Document, edits: readonly Edit[]): void {
     this.revive();
+    const published = this.published.get(document.path);
+    if (published) published.entries = moveEntries(published.entries, document.path, edits, document.text);
     if (this.generated.has(document.path)) return;
     document.overlaid = true;
     this.generation++;
@@ -354,7 +359,7 @@ export class Project {
       const previous = this.current(path);
       const entries = merged(previous, found.map((wire) => this.entry(wire, result.stage === 'full' ? [path] : scope)), result.stage, key);
       if (!entries.length && !this.published.has(path) && !document) continue;
-      this.published.set(path, { base: document?.text, entries });
+      this.published.set(path, { entries });
       uris.push(this.publishFile(path, entries));
     }
     if (result.stage === 'file') {
@@ -363,17 +368,16 @@ export class Project {
         const previous = this.current(path);
         const entries = added(previous, found.map((wire) => this.entry(wire, scope)), key);
         if (entries.length === previous.length) continue;
-        this.published.set(path, { base: this.documents.get(path)?.text, entries });
+        this.published.set(path, { entries });
         uris.push(this.publishFile(path, entries));
       }
     }
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: false, uris, ms: Math.round(result.ms) });
   }
 
-  /** What is published of a file, moved to the open document's text when it changed since. */
+  /** What is published of a file, in the text of its open document. */
   private current(path: string): Entry[] {
-    const state = this.published.get(path);
-    return state ? currentEntries(state, path, this.documents.get(path)?.text) : [];
+    return this.published.get(path)?.entries ?? [];
   }
 
   private lsp(entry: Entry): LspDiagnostic {

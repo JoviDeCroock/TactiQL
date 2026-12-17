@@ -1,11 +1,11 @@
 /**
  * What a project published for a file: each diagnostic as found (an entry, with its kind and the
- * versions of the documents its fix edits), moved along when the open document changes before a
- * stage checks it again, as the protocol's diagnostics, and its fix as a code action.
+ * versions of the documents its fix edits), moved through each change of the open document before
+ * a stage checks it again, as the protocol's diagnostics, and its fix as a code action.
  */
 import { DiagnosticSeverity, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
 import type { Kind } from './stages.ts';
-import { LineIndex, offsetMapper } from './text.ts';
+import { LineIndex, moveOffset, type Edit } from './text.ts';
 import type { WireDiagnostic } from './wire.ts';
 
 export interface Entry {
@@ -24,31 +24,31 @@ export interface Entry {
 }
 
 export interface Published {
-  /** The text of an open document the entries' offsets are in (undefined: the file on disk). */
-  base: string | undefined;
+  /** In the text of the open document, else in the text the checker had of the file. */
   entries: Entry[];
 }
 
 const SEVERITY = { error: DiagnosticSeverity.Error, warning: DiagnosticSeverity.Warning, note: DiagnosticSeverity.Information } as const;
 
-/** What is published of a file, its offsets moved to the open document's text (`text`) when it changed since. */
-export function currentEntries(state: Published, path: string, text: string | undefined): Entry[] {
-if (text === undefined || state.base === undefined || state.base === text) return state.entries;
-const move = offsetMapper(state.base, text);
-const index = new LineIndex(text);
-  state.entries = state.entries.map((entry): Entry => {
-    // Every offset it holds moves, and is kept as moved: the next move starts from there.
-    const offsets = entry.wire.diagnostic.related?.map((each) => (each.file === path ? { ...each, start: move(each.start, 'start'), end: move(each.end, 'end') } : each));
-    const diagnostic = { ...entry.wire.diagnostic, start: move(entry.wire.diagnostic.start, 'start'), end: move(entry.wire.diagnostic.end, 'end'), ...(offsets ? { related: offsets } : {}) };
+/**
+ * Entries of a file, moved through edits of its text in order (`text`: the text after them):
+ * every offset each holds, its related locations in the file included.
+ */
+export function moveEntries(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string): Entry[] {
+  if (!edits.length) return [...entries];
+  const index = new LineIndex(text);
+  return entries.map((entry): Entry => {
+    let diagnostic = entry.wire.diagnostic;
+    for (const edit of edits) {
+      const related = diagnostic.related?.map((each) => (each.file === path ? { ...each, start: moveOffset(each.start, edit, 'start'), end: moveOffset(each.end, edit, 'end') } : each));
+      diagnostic = { ...diagnostic, start: moveOffset(diagnostic.start, edit, 'start'), end: moveOffset(diagnostic.end, edit, 'end'), ...(related ? { related } : {}) };
+    }
     const related = entry.wire.related.map((each, at) => {
-      const moved = offsets?.[at];
+      const moved = diagnostic.related?.[at];
       return each.file === path && moved ? { ...each, range: index.range(moved.start, moved.end) } : each;
     });
-    const moved = { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related };
-    return { ...entry, wire: moved, moved: true };
+    return { ...entry, moved: true, wire: { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related } };
   });
-  state.base = text;
-  return state.entries;
 }
 
 export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string): LspDiagnostic {

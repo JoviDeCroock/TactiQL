@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { Connection, type Message } from '../src/lsp/jsonrpc.ts';
 import { serve } from '../src/lsp/server.ts';
 import { added, kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
-import { applyChanges, LineIndex, offsetMapper } from '../src/lsp/text.ts';
+import { applyChanges, editBetween, LineIndex, moveOffset } from '../src/lsp/text.ts';
 import type { Diagnostic } from '@tactiql/compiler';
 
 describe('positions', () => {
@@ -39,27 +39,33 @@ describe('positions', () => {
 
   it('applies changes in order, each against the text the one before made', () => {
     const text = 'const a = 1;\r\n// 🎉\r\nconst b = 2;\r\n';
-    const out = applyChanges(text, [
+    const { text: out, edits } = applyChanges(text, [
       { range: { start: { line: 1, character: 3 }, end: { line: 1, character: 5 } }, text: 'party' },
       { range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } }, text: '' },
       { range: { start: { line: 1, character: 6 }, end: { line: 1, character: 7 } }, text: 'c' },
     ]);
     expect(out).toBe('// party\r\nconst c = 2;\r\n');
-    expect(applyChanges(out, [{ text: 'whole' }])).toBe('whole');
+    // Each change's edit, in the text before it.
+    expect(edits).toEqual([{ start: 17, end: 19, length: 5 }, { start: 0, end: 14, length: 0 }, { start: 16, end: 17, length: 1 }]);
+    expect(applyChanges(out, [{ text: 'whole' }]).text).toBe('whole');
   });
 
-  it('moves offsets to a newer text: before and after the change they keep their place, inside it they go to its ends', () => {
+  it('moves offsets through an edit: before and after it they keep their place, inside it they go to its ends', () => {
     const before = 'one two three';
     const after = 'one 2 three';
-    const move = offsetMapper(before, after);
-    expect(move(2, 'start')).toBe(2);
-    expect(move(before.indexOf('three'), 'start')).toBe(after.indexOf('three'));
-    expect(move(before.indexOf('wo'), 'start')).toBe(4);
-    expect(move(before.indexOf('wo'), 'end')).toBe(5);
-    expect(offsetMapper(before, before)(7, 'end')).toBe(7);
+    const edit = editBetween(before, after)!;
+    expect(edit).toEqual({ start: 4, end: 7, length: 1 });
+    expect(moveOffset(2, edit, 'start')).toBe(2);
+    expect(moveOffset(before.indexOf('three'), edit, 'start')).toBe(after.indexOf('three'));
+    expect(moveOffset(before.indexOf('wo'), edit, 'start')).toBe(4);
+    expect(moveOffset(before.indexOf('wo'), edit, 'end')).toBe(5);
+    expect(editBetween(before, before)).toBeUndefined();
     // A line inserted above: everything after it moves down by its length.
-    const above = offsetMapper('x = 1;\n', '// new\nx = 1;\n');
-    expect(above(4, 'start')).toBe(11);
+    expect(moveOffset(4, editBetween('x = 1;\n', '// new\nx = 1;\n')!, 'start')).toBe(11);
+    // Typed right after a range: its end stays, its start does not move either; typed right before it: both move.
+    const typed = { start: 5, end: 5, length: 2 };
+    expect([moveOffset(2, typed, 'start'), moveOffset(5, typed, 'end')]).toEqual([2, 5]);
+    expect([moveOffset(5, typed, 'start'), moveOffset(9, typed, 'end')]).toEqual([7, 11]);
   });
 });
 
