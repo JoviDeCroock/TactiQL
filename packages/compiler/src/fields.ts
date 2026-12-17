@@ -24,7 +24,8 @@
  * note it does not know is an error, so a new way of adding a field gets a kind.
  */
 import { relative } from 'node:path';
-import { getNamedType, Kind, parse, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import { getNamedType, getNullableType, isListType, Kind, parse, visit, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
+import { printInline } from './print.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import { conditionsOf, implied } from './later.ts';
 import { conditionsAt, formatConditions, guardedAt, structuralSites, whyFile, type WhyDroppedGuard, type WhyGuarded, type WhyOptions } from './why.ts';
@@ -262,6 +263,89 @@ export interface OperationFields {
   ignoredGuards: number;
   /** Those guards, each with the paths of the fields it does not decide, in the order of the rows. */
   guards: { guard: IgnoredGuard; paths: string[] }[];
+}
+
+export interface QueryOpportunities {
+  /** Direct roots with the same arguments and variable declarations. Values and lifetimes may differ. */
+  sharedRoots: { field: string; operations: string[] }[];
+  /** A shared definition selects this list for every reader. Names refer to its consumer fragments. */
+  readerLists: { operation: string; path: string; field: string; readBy: string[]; otherReaders: string[] }[];
+}
+
+/** Advice only. Neither a shared field nor the same variable spelling proves two requests interchangeable. */
+export function queryOpportunities(compiler: Compiler, operations: readonly LinkedOperation[], reads: ReadIndex): QueryOpportunities {
+  const roots = new Map<string, { field: string; operations: Set<string> }>();
+  const readerLists: QueryOpportunities['readerLists'] = [];
+  const labelOf = (node: FieldNode) => node.name.value + (node.arguments?.length ? `(${node.arguments.map(printInline).join(', ')})` : '');
+  for (const op of operations) {
+    if (op.kind !== 'query' || op.test || op.derived || op.feed || op.pagedBy || op.parts?.length ||
+        op.diagnostics.some(d => d.severity === 'error')) continue;
+    const document = parse(op.document, { noLocation: true });
+    const query = document.definitions.find(d => d.kind === Kind.OPERATION_DEFINITION);
+    if (!query || query.directives?.length) continue;
+    for (const node of query.selectionSet.selections) {
+      if (node.kind !== Kind.FIELD || node.directives?.length || node.name.value === '__typename') continue;
+      const variables = new Set<string>();
+      for (const argument of node.arguments ?? []) visit(argument, { Variable(v) { variables.add(v.name.value); } });
+      const declarations = (query.variableDefinitions ?? []).filter(v => variables.has(v.variable.name.value)).map(printInline).sort();
+      const field = labelOf(node);
+      const key = JSON.stringify([field, declarations]);
+      const group = roots.get(key) ?? { field, operations: new Set<string>() };
+      group.operations.add(op.name);
+      roots.set(key, group);
+    }
+
+    const index = reads.get(op.name);
+    if (!index) continue;
+    const readers = new Set<string>();
+    for (const fragment of op.fragments) {
+      if (!fragment.merged) continue;
+      const analysis = compiler.analyze(fragment.file);
+      const ir = analysis?.fragments.get(fragment.name);
+      if (analysis && ir && analysis.ownerOf(ir).definition) readers.add(fragment.name);
+    }
+    if (readers.size < 2) continue;
+    // A deeply nested read belongs to the outermost definition reader on its path.
+    // A list selected directly by the definition, or reached through ambiguous paths,
+    // is not a cost we can attribute exclusively to some of its readers.
+    const lists = new Map<string, string | undefined>();
+    for (const { on, node, path, conditions } of occurrences(document, compiler.schema.queryType!, compiler.schema)) {
+      const type = compiler.schema.field(on, node.name.value)?.type;
+      if (!type || !isListType(getNullableType(type))) continue;
+      const key = path.join('.');
+      const field = `${on}.${labelOf(node)}`;
+      const ambiguous = lists.has(key) && lists.get(key) !== field;
+      lists.set(key, conditions.length || ambiguous ? undefined : field);
+    }
+    if (!lists.size) continue;
+    // Index each read under its enclosing lists once, including a read of the list itself.
+    const byList = new Map<string, Set<string>>();
+    for (const [place, reasons] of index) {
+      for (let path = place; path; path = path.slice(0, Math.max(0, path.lastIndexOf('.')))) {
+        if (!lists.get(path)) continue;
+        const owners = byList.get(path) ?? new Set<string>();
+        for (const reason of reasons) {
+          if (reason.kind === 'read' || reason.kind === 'structural') owners.add(reason.via[0] ?? '');
+        }
+        byList.set(path, owners);
+      }
+    }
+    for (const [path, owners] of byList) {
+      const field = lists.get(path)!;
+      if (!index.has(path)) continue;
+      if (!owners.size || [...owners].some(name => !readers.has(name))) continue;
+      const otherReaders = [...readers].filter(name => !owners.has(name)).sort();
+      if (otherReaders.length) readerLists.push({ operation: op.name, path, field, readBy: [...owners].sort(), otherReaders });
+    }
+  }
+  const sharedRoots = [...roots.values()].filter(group => group.operations.size > 1)
+    .map(({ field, operations }) => ({ field, operations: [...operations].sort() }));
+  readerLists.sort((a, b) => {
+    const left = `${a.operation}.${a.path}`;
+    const right = `${b.operation}.${b.path}`;
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  return { sharedRoots, readerLists };
 }
 
 /** Why each field of an operation's document is there (see the module's comment). */

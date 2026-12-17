@@ -20,6 +20,7 @@ tactiql check --watch              check the project again on every change: prin
                                  --poll [ms]: no file system events, look every ms (1000) instead
 tactiql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --json --fields: why each field is there;
+                                 --opportunities compares roots and shows which readers add lists
                                  --fixture <Component>: a mock() to paste
                                  (--type <Name>: an interface or union value printed as that object type)
 tactiql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
@@ -46,32 +47,24 @@ A compiler start (`check`, a dev server, a build) generates the schema module on
 schema, the config or TactiQL changed, or the file is not as it was written: a record in
 `node_modules/.cache/tactiql` says so. `tactiql codegen --check` always generates and compares.
 
-### In your editor
+Run `tactiql print --opportunities` to compare all queries, or give it two or
+more operation names to compare just those. It adds advice to the printout.
+With `--json`, look under `opportunities` for two lists.
 
-`tactiql lsp --stdio` is a language server. An editor that runs it for TypeScript and TSX files,
-beside its own TypeScript server, shows TactiQL's diagnostics while you type, in files you have not
-saved, and offers each diagnostic's fix (what `check --fix` applies) as a quick fix. It checks in
-three steps: after each change, what the module you edit reads (a field with arguments read
-without calling it, data cast to `any`); when you stop typing, what its queries fetch, with the
-queries of other modules its reads are part of; on save, the whole project. A step shows only what
-it can know: a problem only a later step sees stays until that step runs, and a file that does not
-parse keeps its diagnostics until it parses again.
+- `sharedRoots` groups operations that ask for the same direct root field with
+  the same printed arguments and variable declarations. The same `$id` can
+  hold different values in two calls. Check the values, loading and error
+  boundaries, cache policy and when each request runs before sharing a definition.
+- `readerLists` shows which readers of a shared definition add a list. In
+  [the todos app](../../examples/todos/src/TodoPage.tsx), the page reads the
+  title from `todoDetails`. It also fetches `comments(first: 5)` because
+  [the panel](../../examples/todos/src/TodoDetails.tsx) reads them. Use
+  `readBy` and `otherReaders` to look up the fragments in the same printout.
+  Consider a separate definition if fetching the list costs more than reusing
+  a cached result saves.
 
-Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
-when its first file opens and stopped 30 seconds after its last one closes. The server writes
-nothing into the project: when the schema module on disk is missing or out of date, it checks
-against the one `tactiql codegen` would write, from memory.
-
-There is no editor extension yet. To start it by hand, give your editor's language client the
-command, run in the package that depends on `@tactiql/cli`. In Neovim (0.10 or later):
-
-```lua
-vim.lsp.start({
-  name = 'tactiql',
-  cmd = { 'npx', '--no', '--', 'tactiql', 'lsp', '--stdio' },
-  root_dir = vim.fs.root(0, { 'tactiql.config.ts', 'tactiql.config.json' }),
-})
-```
+The report skips test operations, feeds, deferred queries, operations with
+directives and guarded roots or lists. It changes no requests or persisted ids.
 
 Every command has `--help` with an example. Run it in the package that has the config
 and depends on `@tactiql/cli`; elsewhere it says where it looked, names the directories below
@@ -241,6 +234,33 @@ src/TodoItem.tsx:5:57: user.name
 
 `console.log(todo)` prints what the query fetched: the fields the code reads by name, not every field of the type. To see
 where a read lands, ask `tactiql why`; handing the data whole to `JSON.stringify()` or `Object.keys()` is an error (TACTIQL1351).
+
+### In your editor
+
+`tactiql lsp --stdio` is a language server. An editor that runs it for TypeScript and TSX files,
+beside its own TypeScript server, shows TactiQL's diagnostics while you type, in files you have not
+saved, and offers each diagnostic's fix (what `check --fix` applies) as a quick fix. It checks in
+three steps: after each change, what the module you edit reads (a field with arguments read
+without calling it, data cast to `any`); when you stop typing, what its queries fetch, with the
+queries of other modules its reads are part of; on save, the whole project. A step shows only what
+it can know: a problem only a later step sees stays until that step runs, and a file that does not
+parse keeps its diagnostics until it parses again.
+
+Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
+when its first file opens and stopped 30 seconds after its last one closes. The server writes
+nothing into the project: when the schema module on disk is missing or out of date, it checks
+against the one `tactiql codegen` would write, from memory.
+
+There is no editor extension yet. To start it by hand, give your editor's language client the
+command, run in the package that depends on `@tactiql/cli`. In Neovim (0.10 or later):
+
+```lua
+vim.lsp.start({
+  name = 'tactiql',
+  cmd = { 'npx', '--no', '--', 'tactiql', 'lsp', '--stdio' },
+  root_dir = vim.fs.root(0, { 'tactiql.config.ts', 'tactiql.config.json' }),
+})
+```
 
 ## Working with coding agents
 

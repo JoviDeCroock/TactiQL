@@ -68,8 +68,8 @@ export {
   resetQuestionScope,
 } from './scope.ts';
 export type { QuestionScope } from './scope.ts';
-export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, guardedFields, operationFields, readIndex } from './fields.ts';
-export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields, ReadBecause, ReadIndex } from './fields.ts';
+export { BECAUSE_KINDS, BECAUSE_NOTES, becauseOfNote, fieldModules, guardedFields, operationFields, queryOpportunities, readIndex } from './fields.ts';
+export type { BecauseKind, FieldBecause, FieldRow, IgnoredGuard, OperationFields, QueryOpportunities, ReadBecause, ReadIndex } from './fields.ts';
 export { fixtureCode, fixtureOf, fixturesOf, screenFixtureOf } from './fixture.ts';
 export type { Fixture, ScreenFixture, ScreenFixtureOptions } from './fixture.ts';
 export type { WhyArgument, WhyCall, WhyCondition, WhyDroppedGuard, WhyGuarded, WhyInclusion, WhyKind, WhyLanding, WhyResult, WhySite, WhyUntyped } from './why.ts';
