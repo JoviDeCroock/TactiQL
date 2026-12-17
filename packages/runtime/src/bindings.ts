@@ -55,7 +55,7 @@ import {
 } from './client.ts';
 import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, restComing, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, peeking, readingNow, restComing, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
 import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
@@ -706,9 +706,16 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     parts?: OperationArtifact,
     /** The query's artifact: the refetch rule says whether a mutation that settled meanwhile makes its answer older (see `stale` in optimistic.ts). */
     places?: OperationArtifact,
+    /**
+     * The call site's hook reads this request (it subscribes as the render commits): the read
+     * of the cache below is a look ahead of it, no request of its own (see `peeking`). Outside
+     * Suspense mode (Preact) the hook has no result for new variables yet; its own operation,
+     * answered by the cache too, is the read.
+     */
+    hooked = false,
   ): OperationResult => {
     // After the first fetch the cache usually has it; reading it does not hit the network.
-    const cached = readCached(client, query, variables, context);
+    const cached = readCached(client, query, variables, hooked ? peeking(context) : context);
     if (cached) return cached;
 
     let requests = awaited.get(client);
@@ -1495,7 +1502,9 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // A first load on its way: what it answers may be older than a mutation that settles meanwhile.
       if (!answered && !had) firstLoad(client, key);
       const previous = site.good ?? site.shown;
-      const cached = keep && previous && sameShape(artifact, previous.variables, variables) ? readCached(client, query, variables, context) : undefined;
+      // A look at the cache ahead of the call site's hook, which reads the request as the render
+      // commits (see `peeking`); a held call site has no hook, its read is its own.
+      const cached = keep && previous && sameShape(artifact, previous.variables, variables) ? readCached(client, query, variables, held ? context : peeking(context)) : undefined;
       if (keep && previous && !cached && sameShape(artifact, previous.variables, variables)) {
         // `keepPrevious`: the data of the previous variables stays while urql's hook loads
         // these. It has the same shape (no condition differs), so the reads find their fields.
@@ -1513,7 +1522,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         let awaitedResult: OperationResult;
         try {
           awaitedResult = cached ?? because(again ? { reason: 'refetch', cause: { name: 'retry' } } : why, () =>
-            awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined, artifact));
+            awaitResult(client, query, variables, key, again ? { ...context, requestPolicy: 'network-only' } : context, again, parts ? artifact : undefined, artifact, !held));
         } catch (waiting) {
           throw waiting instanceof Promise ? orDirectivesChange(client, waiting, boundary) : waiting;
         }
