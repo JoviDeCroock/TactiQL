@@ -240,25 +240,25 @@ where a read lands, ask `tactiql why`; handing the data whole to `JSON.stringify
 `tactiql lsp --stdio` is a language server. An editor that runs it for TypeScript and TSX files,
 beside its own TypeScript server, shows TactiQL's diagnostics while you type, in files you have not
 saved, and offers each diagnostic's fix (what `check --fix` applies) as a quick fix. It checks in
-three steps: after each change, what the module you edit reads (a field with arguments read
-without calling it, data cast to `any`); when you stop typing, what its queries fetch, with the
-queries of other modules its reads are part of; on save, the whole project. A step shows only what
-it can know: a problem only a later step sees stays until that step runs, and a file that does not
-parse keeps its diagnostics until it parses again. A diagnostic kept that way follows the text it
-points at, and goes away as soon as you edit that text; the step that found it shows it again if it
-is still true.
+three steps: after each change, what the module you edit reads (a field with arguments read without
+calling it, data cast to `any`); when you stop typing, what the queries of every open file fetch,
+with the queries of other modules their reads are part of, so that an edit in one file shows and
+clears problems in another, open or not; on save, the whole project. A step shows only what it can
+know: a problem only a later step sees stays until that step runs, and a file that does not parse
+keeps its diagnostics until it parses again. A diagnostic kept that way follows the text it points
+at, and goes away as soon as you edit that text; the step that found it shows it again if it is
+still true.
 
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server loads the
 config as the CLI and the plugins do, running a `tactiql.config.ts` as code: start it for projects
-you would run. The server writes
-nothing into the project: when the schema module on disk is missing or out of date, it checks
-against the one `tactiql codegen` would write, from memory, and warns as it starts, since your
-editor's TypeScript reads the file on disk: the warning names the file and the codegen command to
-run. A change of the config, the schema or a tsconfig starts the project's checker again. For a
-tsconfig extended from outside the workspace, the server asks the editor to watch that file; an
-editor that cannot watch files outside its workspace does not tell it, so restart the server after
-changing one.
+you would run. The server writes nothing into the project: when the schema module on disk is
+missing or out of date, it checks against the one `tactiql codegen` would write, from memory, and
+warns as it starts, since your editor's TypeScript reads the file on disk: the warning names the
+file and the codegen command to run. A change of the config, the schema or a tsconfig starts the
+project's checker again. For a tsconfig extended from outside the workspace, the server asks the
+editor to watch that file; an editor that cannot watch files outside its workspace does not tell
+it, so restart the server after changing one.
 
 There is no editor extension yet. To start it by hand, give your editor's language client the
 command, run in the package that depends on `@tactiql/cli`. In Neovim (0.10 or later):
