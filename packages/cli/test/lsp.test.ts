@@ -411,7 +411,9 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       mark = client.mark;
       client.notify('textDocument/didClose', { textDocument: { uri: uriOf(first) } });
       await client.next((message) => (message.method === 'textDocument/publishDiagnostics' && client.published(uriOf(first), mark).some((published) => !published.diagnostics.length) ? true : undefined), mark);
-      const after = await client.request<Status>('tactiql/status', null);
+      // Cleared as it begins to stop; stopped once its checker is gone (each poll one round trip).
+      let after = await client.request<Status>('tactiql/status', null);
+      while (!after.stopped.length) after = await client.request<Status>('tactiql/status', null);
       expect(after.projects.map((each) => each.configFile)).toEqual([join(two, 'tactiql.config.json')]);
       expect(after.stopped).toEqual([expect.objectContaining({ configFile: join(one, 'tactiql.config.json'), checkerPid: a, watchdogsAtClose: 0 })]);
       expect(running(a!)).toBe(false);
