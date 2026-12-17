@@ -107,7 +107,10 @@ import {
   OBJECT_MUTATORS,
   ONE_ITEM,
   REFLECT_MUTATORS,
+  ROW_MEMBERS,
   SAME_ITEMS,
+  isLanguageLibPath,
+  takesAsValue,
 } from './builtins.ts';
 import { graphqlName, moduleNameOf } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
@@ -137,7 +140,7 @@ import {
   SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, UNKNOWN_PASSED, VERIFY_BINDING,
   WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
 } from './analyze-tables.ts';
-import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, whyRecipe, laterRefusal, typeImport } from './analyze-messages.ts';
+import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, WRITE_IN_SIGHT, whyRecipe, laterRefusal, typeImport } from './analyze-messages.ts';
 import type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
   Lost, DataContext, GuardContext, LaterSite, FixtureSite,
@@ -742,6 +745,58 @@ export class ModuleAnalysis extends Operations {
     return out;
   }
 
+  /**
+   * The rows a package's element is given (`value={rows}`) when `fn` is a prop of that element or of an element among its
+   * children (`<Column body={...} />` in `<DataTable value={rows}>`), and the app types its one parameter that may take
+   * schema data as a row: a row fits the type (`(issue: Issue) => ...`), or one of its members (`(e: { data: Issue }) =>
+   * e.data.title`). The library is taken to call it with a row, as the app says. Undefined for a parameter left untyped,
+   * typed so no row fits, or typed by nothing of the schema (`unknown`, `object`).
+   */
+  private annotatedRowsOf(fn: Ast.ArrowFunction | Ast.FunctionExpression, site: { node: CallLike; path: readonly string[] }): Ast.Node | undefined {
+    const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
+    if (site.path.length !== 1 || (site.node.kind !== k.JsxOpeningElement && site.node.kind !== k.JsxSelfClosingElement)) return undefined;
+    const schema = (parameter: Ast.ParameterDeclaration) => this.carriedAt(parameter).length > 0 || this.heldTypenames(this.typeAt(parameter)).length > 0;
+    const taking = fn.parameters.filter(schema);
+    if (taking.length !== 1 || !taking[0]!.type) return undefined;
+    const annotated = this.withoutNullish(this.typeAt(taking[0]!));
+    const fits = (item: Sync.Type) => this.checker.isTypeAssignableTo(item, annotated) ||
+      this.checker.getPropertiesOfType(annotated).some((property) => {
+        const member = this.facts.propertyType(annotated, property.name);
+        return !!member && !(member.flags & (TypeFlags.Any | TypeFlags.Unknown)) && this.facts.direct(this.withoutNullish(member)).length > 0 &&
+          this.checker.isTypeAssignableTo(item, this.withoutNullish(member));
+      });
+    let opening: Ast.Node | undefined = site.node;
+    for (let depth = 0; depth < 3 && opening; depth++) {
+      if (this.isExternalCallLike(opening as CallLike)) {
+        for (const attribute of (opening as Ast.JsxOpeningLikeElement).attributes.properties) {
+          const value = attribute.kind === k.JsxAttribute ? (attribute as Ast.JsxAttribute).initializer : undefined;
+          const expression = value?.kind === k.JsxExpression ? (value as Ast.JsxExpression).expression : undefined;
+          if (!expression || (expression.pos <= fn.pos && fn.end <= expression.end) || !this.carriedAt(expression).length) continue;
+          const type = this.withoutNullish(this.typeAt(expression));
+          const item = this.facts.isList(type) ? this.listItemTypes(type)[0] : undefined;
+          if (item && fits(this.withoutNullish(item))) return expression;
+        }
+      }
+      // The element whose children it is among, through JSX alone.
+      const element: Ast.Node | undefined = opening.kind === k.JsxOpeningElement ? opening.parent : opening;
+      opening = element?.parent?.kind === k.JsxElement ? (element.parent as Ast.JsxElement).openingElement : undefined;
+    }
+    return undefined;
+  }
+
+  /** A function as written with `parameter` typed `type` (`(row: Todo) => row.text`), or its head alone when it is long. */
+  private typedParameter(fn: Ast.ArrowFunction | Ast.FunctionExpression, parameter: Ast.ParameterDeclaration, type: string): string {
+    const start = fn.getStart(this.sourceFile);
+    const source = this.text(fn);
+    const name = this.text(parameter.name);
+    const from = parameter.name.getStart(this.sourceFile) - start;
+    const to = parameter.name.end - start;
+    const bare = fn.kind === this.kind.ArrowFunction && !source.slice(0, from).includes('(');
+    const whole = bare ? `${source.slice(0, from)}(${name}: ${type})${source.slice(to)}` : `${source.slice(0, to)}: ${type}${source.slice(to)}`;
+    return whole.length <= 80 && !whole.includes('\n') ? whole : `(${name}: ${type}) => ...`;
+  }
+
   /** A call or JSX element whose callee is declared outside the project, or cannot be told. */
   private isExternalCallLike(node: CallLike): boolean {
     const declaration = this.signatureOf(node).declaration;
@@ -841,6 +896,10 @@ export class ModuleAnalysis extends Operations {
         if (why) return why;
         sources.push(...site.siblings.filter(holding));
       }
+      // A prop of a package's element, or of one of its children, whose parameter the app types as a row of what the
+      // element is given (`<Column body={(issue: Issue) => ...} />` in `<DataTable value={rows}>`): called with a row.
+      const rows = sources.length ? undefined : this.annotatedRowsOf(fn, site);
+      if (rows) sources.push(rows);
       return sources.length ? { sources } : undefined;
     }
 
@@ -6443,7 +6502,12 @@ export class ModuleAnalysis extends Operations {
                 ? `the code of "${callee}" is out of sight, so the compiler cannot tell what it returns of what it is given. Transform the data ` +
                   'with code the compiler follows instead (array methods such as toSorted, filter and map; a loop; Map.groupBy), or hand ' +
                   `"${callee}" plain values read from it (todos.map((todo) => ({ id: todo.id, text: todo.text })))`
-                : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
+                : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere. ` +
+                  // (What to do first by what it returns: schema data, `loadTodo()`, is to come from a query or a parameter;
+                  // anything else, `columns={makeColumns()}`, from a function whose code is in sight.)
+                  (this.returnsSchemaData(call)
+                    ? `Read the data from startQuery() where it is used or receive it as a parameter, or ${WRITE_IN_SIGHT}`
+                    : `${WRITE_IN_SIGHT[0]!.toUpperCase()}${WRITE_IN_SIGHT.slice(1)}, or read the data from startQuery() where it is used or receive it as a parameter`),
         };
       }
     }
@@ -7042,8 +7106,11 @@ export class ModuleAnalysis extends Operations {
         opaque(`"${name}" returns data it does not get through its parameters`);
         continue;
       }
-      if (steps.some((step) => step.args.some(dependsOnVariable))) {
-        opaque(`"${name}" returns a field read with arguments that depend on its parameters`);
+      const variable = steps.find((step) => step.args.some(dependsOnVariable));
+      if (variable) {
+        // (Passing constants does not help: the arguments are its parameters wherever it is called.)
+        opaque(`"${name}" returns a field read with arguments that depend on its parameters ("${variable.name}"). Read "${variable.name}" ` +
+          `where "${name}" is called, in place of the call, or give it arguments in "${name}" that do not depend on its parameters`);
         continue;
       }
       out.push({ kind: 'slot', index: slot.index, path: slot.path, steps });
@@ -7162,6 +7229,18 @@ export class ModuleAnalysis extends Operations {
       why: `it is what "${this.shortText(call.expression)}" returns, which may also be "${this.shortText(beside.at)}" (${where}), a value the compiler ` +
         `cannot follow. Pass that value to "${this.shortText(call.expression)}" as a parameter, or read the fields before the call`,
     };
+  }
+
+  /**
+   * Whether a call returns schema data, or a list, promise or other container of it (`loadTodo()`, `getRows()`), and not
+   * a value that holds something else (`makeColumns()`'s columns). From what `carriedAt` asked of the call's type: its
+   * union's members, and each reference's type arguments.
+   */
+  private returnsSchemaData(call: Ast.CallExpression): boolean {
+    const type = this.typeAt(call);
+    const members = type.flags & this.host.backend.sync.TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    return members.some((member) => this.facts.direct(member).length > 0 ||
+      (member.isTypeReference() && this.facts.typeArguments(member).some((argument) => this.facts.direct(argument).length > 0)));
   }
 
   /**
@@ -17356,11 +17435,25 @@ export class ModuleAnalysis extends Operations {
     /** As `takesItems`, or given where the library types it any. */
     const callsRows = (fn: FnNode, declaredTypes: readonly Sync.Type[]): boolean => fn.parameters.length > 0 && (takesItems(fn, declaredTypes) ||
       (declaredTypes.length > 0 && declaredTypes.every((each) => this.withoutNullish(each).flags & (TypeFlags.Any | TypeFlags.Unknown))));
+    // What React renders where the library also takes a function (`footer?: ReactNode | ((options: Options<TValue>) =>
+    // ReactNode)` of PrimeReact's DataTable): each other member of the union is one the functions return.
+    const renderedSlot = (types: readonly Sync.Type[]): boolean => {
+      const members = this.unionMembers(types).filter((member) => !(member.flags & (TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+      const functions = members.filter((member) => this.facts.callSignaturesOf(member).length > 0);
+      if (!functions.length || functions.length === members.length || !members.some((member) => member.flags & TypeFlags.StringLike)) return false;
+      const returned = new Set(functions.flatMap((member) => this.facts.callSignaturesOf(member)
+        .flatMap((signature) => this.unionMembers([this.checker.getReturnTypeOfSignature(signature)]).map((each) => each.id))));
+      return members.every((member) => functions.includes(member) || returned.has(member.id));
+    };
     const walk = (expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void => {
       if (depth > 8) return;
       const value = this.skipOuter(expression);
       const named = !path.length && (depth === 0 ? namePosition(type, argumentIndex) : namedElements.has(keyOf(value)) && namePosition(type));
       if (same(value, this.skipOuter(input.expression))) return;
+      // A string or an element written there, in place or in a const, is what it shows: no key, no function it calls. (A
+      // value that may hold a function is walked as any other.)
+      if ((value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral || value.kind === k.TemplateExpression ||
+        value.kind === k.JsxElement || value.kind === k.JsxSelfClosingElement || value.kind === k.JsxFragment) && renderedSlot(type)) return;
       if (this.isFunctionLiteral(value)) {
         // Handed to the call itself, it is a callback, which `callbackAt` gives what is passed beside it (followed there).
         // What it reads is how the library reads the data only where it returns a value (a label, a cell); a handler
@@ -17969,6 +18062,8 @@ export class ModuleAnalysis extends Operations {
         // (A child with a prop that takes a field name, `<Column field>`, `<Bar dataKey>`: a place to write one, see the end.
         // Not a `children` prop alone: chart.js's and react-window's come from the DOM's attributes and name nothing.)
         if (instances.some((instance) => !instance.parent && instance.props.some((prop) => prop.typedKey || prop.plainString))) keyPlace = true;
+        // (A function among them the analysis follows as called with a row: what it reads is selected where it reads it.)
+        if (instances.some((instance) => instance.props.some((prop) => prop.followed))) followedFunction = true;
         const tag = this.shortText((node as Ast.JsxOpeningLikeElement).tagName);
         const blocking = columns.blocking;
         if (!blocking && (columns.keys.length || columns.computed.length) && instances.some((instance) => !instance.parent)) {
@@ -18000,12 +18095,21 @@ export class ModuleAnalysis extends Operations {
           const untyped = fn && this.isFunctionLiteral(fn) ? (fn as Ast.ArrowFunction).parameters.find((parameter) =>
             !parameter.type && parameter.name.kind === this.kind.Identifier && !!(this.typeAt(parameter).flags & this.host.backend.sync.TypeFlags.Any)) : undefined;
           const loose = untyped ? ` Its parameter "${this.shortText(untyped.name)}" has no type, so the library types it any and nothing ties it to these rows.` : '';
+          // Written as a prop (`body={(row) => row.author}`) and reading a field of the rows by name: typed as a row, it is
+          // followed (see `annotatedRowsOf`). (`(v) => v.toFixed(1)` is given no row.)
+          const readsField = (node: Ast.Node): boolean => (node.kind === k.PropertyAccessExpression &&
+            this.skipOuter((node as Ast.PropertyAccessExpression).expression).kind === k.Identifier &&
+            (this.skipOuter((node as Ast.PropertyAccessExpression).expression) as Ast.Identifier).text === this.text(untyped!.name) &&
+            typenames.some((typename) => !!this.schema.field(typename, (node as Ast.PropertyAccessExpression).name.text))) || !!node.forEachChild(readsField);
+          const typed = untyped && fn!.parent?.kind === k.JsxExpression && fn!.parent.parent?.kind === k.JsxAttribute && readsField((fn as Ast.ArrowFunction).body)
+            ? this.typedParameter(fn as Ast.ArrowFunction, untyped, typenames.join(' | ')) : undefined;
+          const change = typed ? `Type it as a row, ${typed}, and what it reads is selected; or hand it` : 'Change that, or hand it';
           this.report('error', codes.libraryAny, input.expression,
             `"${text}" is ${typenames.join(' | ')} data handed to "${tag}" as <${tag} ${input.name ?? 'data'}>, which with its children reads it by keys ` +
               `of their own, and ${blocking.text} ${why}, so the compiler cannot see every field they read.${loose} Only the fields the code names are ` +
-              'fetched, and a field they read would be missing at run time. Change that, or hand it plain rows of the fields they read: ' +
+              `fetched, and a field they read would be missing at run time. ${change} plain rows of the fields they read: ` +
               `${text}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
-            { recipe: 'rows-for-the-children' });
+            { recipe: typed ? 'type-the-row' : 'rows-for-the-children' });
           return true;
         }
       }
@@ -18475,6 +18579,15 @@ export class ModuleAnalysis extends Operations {
         !!(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) && this.checker.getPropertiesOfType(member).some((property) => property.name === 'props') &&
         this.checker.isTypeAssignableTo(elementType, member)));
     };
+    // One the analysis follows as called with a row (see `annotatedRowsOf`): what it reads is selected where it reads it.
+    const held = node.kind === k.Identifier ? this.declarationOf(node) : undefined;
+    const written = this.isFunctionLiteral(node) ? node : held?.kind === k.VariableDeclaration && this.isConstName((held as Ast.VariableDeclaration).name) &&
+      (held as Ast.VariableDeclaration).initializer && this.isFunctionLiteral(this.skipOuter((held as Ast.VariableDeclaration).initializer!))
+      ? this.skipOuter((held as Ast.VariableDeclaration).initializer!) : undefined;
+    if (written) {
+      const site = this.callbackSite(written as FnNode);
+      if (site && this.annotatedRowsOf(written as Ast.ArrowFunction, site)) return { ...base, typedKey: false, inert: true, followed: true };
+    }
     if (this.isFunctionLiteral(node)) return this.functionReadsRow(node) ? { ...base, opaque: 'function' } : { ...base, inert: true };
     if (node.kind === k.JsxElement || node.kind === k.JsxSelfClosingElement || node.kind === k.JsxFragment) {
       // An element handed as a prop (`content={<CustomTooltip />}`): a component of this project there may be given rows.
@@ -18556,22 +18669,68 @@ export class ModuleAnalysis extends Operations {
    * `row[key]`, spread, handed to a function other than `String`, `Number` or `Boolean`, destructured). Formatted,
    * compared, returned or put in a template, a row is not read; a member of an object that holds one (`event.index` of
    * `{ data: any; index: number }`) is read only where that member may itself be a row (`event.data.text`).
+   *
+   * Never read into, either: a value that may be a row used only by a member no field of the schema is named by
+   * (`v.toFixed(1)`, `v.toLocaleDateString()`), called with nothing but plain values, whose result is not read into in
+   * turn; and one handed to a built-in that converts it to a primitive (`new Date(v)`, `Math.round(v)`, `takesAsValue`).
+   * On a row such a member is undefined, so no field it has is missed. A field named on it (`new Date(row.createdAt)`), a
+   * member that hands the row or its keys back (`ROW_MEMBERS`), a function handed to the member (`v.map((row) =>
+   * row.text)`) or a key in brackets read it.
    */
   private functionReadsRow(fn: Ast.ArrowFunction | Ast.FunctionExpression): boolean {
     const k = this.kind;
     const { TypeFlags } = this.host.backend.sync;
     const isRow = (type: Sync.Type) => !!(type.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter)) || this.heldTypenames(type).length > 0;
+    const outerOf = (node: Ast.Node): Ast.Node => {
+      let outer = node;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      return outer;
+    };
+    // A value that can hold no row and hand none on: a primitive, or an object written in place of them (`{ month: 'short' }`).
+    const plain = (argument: Ast.Node): boolean => {
+      const node = this.skipOuter(argument);
+      if (node.kind === k.ObjectLiteralExpression) {
+        return (node as Ast.ObjectLiteralExpression).properties.every((property) => property.kind === k.PropertyAssignment &&
+          plain((property as Ast.PropertyAssignment).initializer));
+      }
+      const members = this.unionMembers([this.typeAt(node)]);
+      return members.length > 0 && members.every((member) => !!(member.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike |
+        TypeFlags.BooleanLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+    };
+    // A built-in of the language that takes what it is handed as a value (`new Date(v)`, `takesAsValue`): its value declared
+    // in the language's library (an interface of the app's that adds to `Date` changes nothing of what the call does).
+    const valueBuiltin = (callee: Ast.Node): boolean => {
+      const target = this.calleeTarget(callee);
+      const declared = target?.symbol?.valueDeclaration;
+      if (!target || !declared || !isLanguageLibPath(declared.path)) return false;
+      const receiver = target.receiver && this.skipOuter(target.receiver);
+      if (target.receiver && receiver?.kind !== k.Identifier) return false;
+      return takesAsValue(receiver ? (receiver as Ast.Identifier).text : undefined, target.text);
+    };
     // Whether a use of a value that may reach a row reads into one.
     const reads = (value: Ast.Node, type: Sync.Type): boolean => {
-      let use: Ast.Node = value;
-      while (use.parent && this.isWrapper(use.parent)) use = use.parent;
+      const use = outerOf(value);
       const parent = use.parent;
       if ((parent.kind === k.PropertyAccessExpression || parent.kind === k.ElementAccessExpression) &&
         (parent as Ast.PropertyAccessExpression).expression === use) {
-        if (isRow(this.withoutNullish(type))) return true;
+        if (isRow(this.withoutNullish(type))) {
+          if (parent.kind !== k.PropertyAccessExpression) return true;
+          const name = (parent as Ast.PropertyAccessExpression).name.text;
+          if (this.schema.isFieldName(name) || ROW_MEMBERS.has(name)) return true;
+          // A member no field is named by (`v.toFixed(1)`): undefined on a row, so what it gives is followed instead,
+          // itself a value that may be a row, as long as nothing but plain values is handed to it.
+          const member = outerOf(parent);
+          const call = member.parent;
+          const result = call?.kind === k.CallExpression && (call as Ast.CallExpression).expression === member ? call as Ast.CallExpression : undefined;
+          if (result && !result.arguments.every(plain)) return true;
+          const given = this.typeAt(result ?? parent);
+          return this.reachesRow(given, 0) && reads(result ?? parent, given);
+        }
         const member = this.typeAt(parent);
         return this.reachesRow(member, 0) && reads(parent, member);
       }
+      if ((parent.kind === k.CallExpression || parent.kind === k.NewExpression) && (parent as Ast.CallExpression).expression !== use &&
+        valueBuiltin((parent as Ast.CallExpression).expression)) return false;
       return !(parent.kind === k.TemplateSpan || parent.kind === k.BinaryExpression || parent.kind === k.PrefixUnaryExpression ||
         parent.kind === k.PostfixUnaryExpression || parent.kind === k.TypeOfExpression || parent.kind === k.ReturnStatement ||
         parent.kind === k.ConditionalExpression || parent === fn ||

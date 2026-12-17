@@ -301,7 +301,11 @@ export function Preview({ id }: { id: string }) {
   `connect` only: it keeps one record per object and cannot tell an English title from a French
   one. An operation in other values (a call's own, or every operation after `setDirectives()`
   to other values) goes past it: it neither reads from the store nor writes into it, and its
-  results are kept per request, as urql's document cache keeps them.
+  results are kept per request, as urql's document cache keeps them. A mutation's answer on
+  one side asks again the readers on the other side that show one of the types it returned.
+  Graphcache's own config (`updates`, `optimistic`, offline storage) acts on the values given to
+  `connect` only. Back in those values after a mutation in others, a reader may show the store's
+  older record until its one request answers.
 - **A client the app made.** `connect(client, { directives })` with a urql `Client` the app made
   sends the values given. TactiQL can keep results in other values apart only in a client it
   makes, so on such a client `api.setDirectives()` and a call's own `directives` throw. Let
@@ -309,7 +313,8 @@ export function Preview({ id }: { id: string }) {
   `connect({ url, exchanges: [cacheExchange, fetchExchange], directives: { inContext: { language: 'EN' } } })`.
 - **Server rendering.** `<Hydrate api={api}>` then requires `directives`: what the browser's
   client sends, read where both sides know it (a cookie, the URL), or `directives={false}` for
-  none ([Server components](server.md#server-components)).
+  none ([Server components](server.md#server-components); from a cookie:
+  [Directive values from a cookie](server.md#directive-values-from-a-cookie)).
 
 ## Queries as signals
 

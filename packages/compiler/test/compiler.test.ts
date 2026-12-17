@@ -2178,7 +2178,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "17:23 TACTIQL1018: Cannot tell which query the data in "todo" comes from: "forEachTodo" declares "todo" as Todo, and its code is out of sight, so it may call this function with such data from anywhere. Call a function of this project whose code the compiler can see, declare only the fields this function reads (Pick<Todo, 'id' | 'text'>: those are selected where "forEachTodo" calls it), or make "forEachTodo" generic in it (<T>(items: T[], render: (item: T) => ...)) so it can only pass on data given to it here.",
           "20:22 TACTIQL1018: Cannot tell which query the data in "todo" comes from: nothing passed to "Lone" alongside this function carries that data. Pass the data to the same call.",
           "40:14 TACTIQL1001: Cannot tell where "made" comes from: "props.make" is a function passed in, so the compiler cannot tell which function runs or where its data comes from. Call it where the function is named (for a hook, in the component that passes it) and pass what it returns instead. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
-          "40:38 TACTIQL1001: Cannot tell where "limited(todos[0], props.first)[0]" comes from: "limited" returns a field read with arguments that depend on its parameters. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
+          "40:38 TACTIQL1001: Cannot tell where "limited(todos[0], props.first)[0]" comes from: "limited" returns a field read with arguments that depend on its parameters ("comments"). Read "comments" where "limited" is called, in place of the call, or give it arguments in "limited" that do not depend on its parameters. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.",
           "17:15 TACTIQL1007: Cannot see what reads the Todo data passed as "todos": "forEachTodo" is declared without a body the compiler can see. Pass it to a component or function defined in this project, or type the parameter with only the fields it reads, like Pick<Todo, 'id' | 'text'> (a callback prop: (value: Pick<Todo, 'id' | 'text'>) => void), or pass the id.",
           "29:36 TACTIQL1018: Nothing passed to "withBorder" alongside "TodoItem" carries the Todo data it reads, so the compiler cannot tell which query to add its fields to. Render "TodoItem" where the data is passed to it (<TodoItem todo={...} />) instead of wrapping it, or pass the data to the same call.",
         ]
@@ -2551,6 +2551,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "8:56 TACTIQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
         ]
       `);
+    // (A function run through a `let`: call it by its name. Was the fallback, "Receive the data as a parameter".)
+    expect(diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1001')!.recipe).toBe('call-it-by-name');
   });
 
   it('recompiles a hook when a module starts calling it', () => {
@@ -4549,7 +4551,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         diagnostic.file !== file('definitions/nodeDefinitions.tsx') && diagnostic.file !== file('definitions/guardedObjects.tsx'));
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
         [
-          "definitions/definitionErrors.tsx:27 The definition "sameTodo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "todo": one query written twice, two requests and two cache entries. Keep "todo": run it where "sameTodo" runs (startQuery(todo, arg), api.preload(todo, arg)), compute what "sameTodo" returns from its result there, and delete "sameTodo".",
+          "definitions/queries.ts:6 The definition "todo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "sameTodo": one query written twice, two requests and two cache entries. Keep "sameTodo": run it where "todo" runs (startQuery(sameTodo, arg), api.preload(sameTodo, arg)), compute what "todo" returns from its result there, and delete "todo".",
         ]
       `);
     });

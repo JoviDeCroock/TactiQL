@@ -529,7 +529,19 @@ reads to the code](#holding-the-reads-to-the-code)), outside a comment, that rea
 `calleeFunction(`, or that resolves a handle to its node (`.resolve()`), so a helper handed a
 declaration has a row of its own. A line reading a `VariableDeclarationList`'s `.declarations`
 (syntax of M itself) is not a site, nor one resolving a handle that `referencesTo` or
-`getReferencesToSymbolInFile` gave (a reference in M's own file). Sites are counted per method, as in [The table](#the-table).
+`getReferencesToSymbolInFile` gave. Sites are counted per method, as in [The table](#the-table).
+
+Those handles are not always in M's own file. `referencesTo(symbol)` answers in M's file, but
+`usesOf`, `unreadUse` (its `through`) and `propUse` pass the file of the binding they start from,
+and that binding may be another module's: the parameter of an imported function, or the props of
+an imported component, that M hands a value to. Then the references resolved are that file's
+nodes, and M's analysis has read that file's text: a **nodes** read, by the definition above,
+though no row counts it. `columnsChangedElsewhere.tsx` in the soundness fixture project is one:
+whether its columns get TACTIQL1055 depends on what `ColumnAdder` and `addColumn`, in another
+module, do with them (`propUse` and `through`). `usesOf` crosses files in many fixtures
+(`dataGridErrors.tsx` into `dataGridColumns.ts`). That file is in the import closure of M or of
+a module it reached, so `depends.files` covers its text, and today `update` drops every
+analysis.
 
 | Method | Sites | Reads | What it reads of another file |
 | --- | --- | --- | --- |
@@ -582,6 +594,8 @@ declaration has a row of its own. A line reading a `VariableDeclarationList`'s `
 | `assignGivesFunction` | 1 | path |  |
 | `libraryKeys` | 9 | mixed | the callee's declaration, for its generic signature (type); a const's initializer that a key position holds, in this module or, through `importedRegistry` and the host's `listWriter`, another (`import { columns } from './columns'`); whether a value holding functions the library calls with the data is another module's list, which `registryHandedOut` says instead (`importedLiteral`); whether a result's type is declared outside the project (path), and the declaration of a method called on it, with its interface's type parameters (`Collection<T>` of lodash's wrapper); the declaration of the call that made a curried function (lodash/fp's), for its generic signature; the function a member names (a declaration, or a const's function), for its parameters and whether its module is this one: another module's is TACTIQL1055, its body not read |
 | `childInstancesOf` | 2 | nodes | the declaration of a library component a child element renders (its generic signature, and that it has no body) |
+| `childProp` | 1 | nodes | a const's initializer, for a function a child element's prop names (one in another module is not followed: TACTIQL1352 stays) |
+| `functionReadsRow` | 1 | path | whether the callee a value that may be a row is handed to is declared in the language's library (`lib.*.d.ts`), for a built-in that converts it to a primitive (`new Date(v)`) |
 | `domAttribute` | 3 | mixed | the declarations of a library prop: whether one is a member of an interface named `…Attributes` in React's types (its file's path, or a `react` module around it), and the interfaces its props interface extends (nodes) |
 | `mappedItems` | 2 | mixed | whether a prop reads the parameter of a `.map` callback (identity), and the initializer of a const of this module the `.map` runs on, when nothing writes it (own) |
 | `itemMember` | 1 | identity |  |

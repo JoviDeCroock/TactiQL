@@ -18,7 +18,10 @@ const soundness = readFileSync(join(here, '..', 'SOUNDNESS.md'), 'utf8');
 const SITE = /\.declarations\b|valueDeclaration|\.declaration\b|\bdeclarationOf\(|\bcalleeFunction\(/;
 /** A handle resolved to its node: a helper handed a declaration reads it here, with no site of its own otherwise. */
 const RESOLVED = /([\w$]+)\??\.resolve\(\)/g;
-/** A call that answers the references to a symbol in the module's own file (`referencesTo`, `getReferencesToSymbolInFile`). */
+/**
+ * A call that answers the references to a symbol in a file (`referencesTo`, `getReferencesToSymbolInFile`): the module's
+ * own, or the file of a binding it starts from, which may be another module's (SOUNDNESS.md, "The reads").
+ */
 const OWN_REFERENCES = /\b(?:referencesTo|getReferencesToSymbolInFile)\(/;
 /** The declarations of a `VariableDeclarationList`: the module's own syntax, not a site. */
 const SYNTAX = /(declarationList|VariableDeclarationList\))\.declarations/g;

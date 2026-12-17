@@ -153,7 +153,9 @@ declare module 'recharts' {
     fill?: string;
   }
   export const Bar: <DataPointType = any, ValueAxisType = any>(props: BarProps<DataPointType, ValueAxisType>) => JSX.Element;
-  export interface XAxisProps<DataPointType = any, DataValueType = any> extends DataConsumer<DataPointType, DataValueType> {}
+  export interface XAxisProps<DataPointType = any, DataValueType = any> extends DataConsumer<DataPointType, DataValueType> {
+    tickFormatter?: (value: any, index: number) => string;
+  }
   export const XAxis: <DataPointType = any, DataValueType = any>(props: XAxisProps<DataPointType, DataValueType>) => JSX.Element;
   export interface PieProps<DataPointType = any, DataValueType = any> extends DataProvider<DataPointType>, DataConsumer<DataPointType, DataValueType> {
     nameKey?: DataKey<DataPointType, DataValueType>;
@@ -199,8 +201,12 @@ declare module 'column-table' {
   interface DataTableValueArray extends Array<DataTableValue> {}
   export interface DataTableFilterMetaData { value: any; matchMode: string | undefined }
   export interface DataTableFilterMeta { [key: string]: DataTableFilterMetaData }
+  export interface DataTableHeaderTemplateOptions<TValue extends DataTableValueArray> { props: DataTableBaseProps<TValue> }
   interface DataTableBaseProps<TValue extends DataTableValueArray> extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
     value?: TValue | undefined;
+    // What React renders, or a function the table calls with its options (renderedSlot.tsx).
+    header?: ReactNode | ((options: DataTableHeaderTemplateOptions<TValue>) => ReactNode);
+    footer?: ReactNode | ((options: DataTableHeaderTemplateOptions<TValue>) => ReactNode);
     children?: ReactNode;
     className?: string | undefined;
     dataKey?: string | undefined | ((data: any) => string);
