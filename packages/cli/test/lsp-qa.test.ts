@@ -2,7 +2,7 @@
  * `tactiql lsp --stdio` against what `tactiql check` says for the same texts: the cases a QA round
  * found wrong, each driven over stdio on a copy of the todos example, on both backends.
  */
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -25,6 +25,10 @@ const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QAT
 /** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, related to Avatar's definition, found only linking. */
 const SIZED = ITEM.replace('function Avatar({ user }: { user: User })', 'function Avatar({ user, size }: { user: User; size: number })')
   .replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
+/** TodoItem reading `avatar` without calling it: TACTIQL1002. */
+const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
+/** TodoItem casting the user to `any` before the call: TACTIQL1160. */
+const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
 const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 /** What a published diagnostic and its related locations in the same document cover of a text. */
 const covers = (text: string, diagnostic: Diagnostic, uri: string) =>
@@ -161,6 +165,29 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
         const [again] = client.last(uri, mark).diagnostics;
         expect(again?.code).toBe('TACTIQL1011');
         expect(textAt(touched, again!.range)).toBe('todo .author');
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
+  });
+
+  describe('an open document', () => {
+    it('is what the checker reads when its file changes on disk and the editor keeps its text (QA finding 17)', { timeout: compileLimit(8) }, async () => {
+      const root = project('disk');
+      const item = join(root, 'src', 'TodoItem.tsx');
+      const client = new LspClient(root);
+      try {
+        await client.initialize();
+        let mark = client.mark;
+        client.open(item);
+        await client.covered('file', uriOf(item), mark);
+        expect(client.last(uriOf(item), mark).diagnostics).toEqual([]);
+        // Changed on disk; the editor still shows version 1 and sends no didChange.
+        writeFileSync(item, `// externally inserted line\n${UNCALLED}`);
+        mark = client.mark;
+        client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uriOf(item), type: 2 }] });
+        await client.covered('file', uriOf(item), mark);
+        expect(client.published(uriOf(item), mark)).toEqual(client.published(uriOf(item), mark).map(() => ({ uri: uriOf(item), version: 1, diagnostics: [] })));
       } finally {
         expect(await client.stop()).toBe(0);
       }

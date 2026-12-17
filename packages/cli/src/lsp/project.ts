@@ -216,7 +216,8 @@ export class Project {
     const document = this.documents.get(path);
     // The buffer is what the editor shows: a change of the file does not replace it.
     if (document?.overlaid) return;
-    if (document && type === FileChangeType.Deleted) {
+    if (document && (type === FileChangeType.Deleted || readText(path) !== document.text)) {
+      // The checker read the file, which was the buffer: it reads the buffer now.
       document.overlaid = true;
     } else {
       for (const set of Object.values(this.disk)) set.delete(path);
