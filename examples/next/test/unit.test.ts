@@ -5,11 +5,12 @@
  * They are part of the TypeScript project, as an app's tests are.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import { GENERATED } from '../e2e/generated';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -18,7 +19,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
  * into src/app): a module that reads the author of every todo of `allTodos`, as one of its
  * routes does. The app's own operation then selects `author`, which the tests' fixtures leave out.
  */
-const LEFTOVER = 'src/app/e2e/unit-leftover/Todos.tsx';
+const LEFTOVER = `${GENERATED[0]}/unit-leftover/Todos.tsx`;
 const leftover = `'use client';
 import { startQuery } from '../../../graphql';
 import { allTodos } from '../../../queries';
@@ -38,6 +39,22 @@ it('passes, run by Vitest with the tactiql plugin, with what an interrupted end-
   } finally {
     rmSync(join(root, made ? dirname(dirname(LEFTOVER)) : dirname(LEFTOVER)), { recursive: true, force: true });
   }
+});
+
+/** A tsconfig's own entries (its `//` comments left out). */
+const tsconfig = (file: string) => JSON.parse(readFileSync(join(root, file), 'utf8').split('\n').filter((line) => !line.trim().startsWith('//')).join('\n')) as { exclude?: string[] };
+
+it("compiles without what the end-to-end test generates: tsconfig.unit.json is the app's project less e2e/generated.ts's list", () => {
+  expect(tsconfig('tsconfig.unit.json').exclude).toEqual([...tsconfig('tsconfig.json').exclude!, ...GENERATED]);
+});
+
+it('git ignores what the end-to-end test generates', () => {
+  // A directory by a file in it: git says nothing of a directory that does not exist.
+  const paths = GENERATED.map((path) => (/\.[cm]?tsx?$/.test(path) ? path : `${path}/page.tsx`));
+  const result = spawnSync('git', ['check-ignore', '--no-index', '--verbose', '--non-matching', ...paths], { cwd: root, encoding: 'utf8' });
+  const unignored = result.stdout.split('\n').filter((line) => line.startsWith('::')).map((line) => line.slice(2).trim());
+  expect(unignored).toEqual([]);
+  expect(result.status).toBe(0);
 });
 
 function run(): void {
