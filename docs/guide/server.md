@@ -468,6 +468,115 @@ Where a flagged api (`clientComponentsAsVisitor: true`) is used, by Next.js's re
 
 A render type a later Next.js adds counts as a prerender (refused) until tactiql knows it.
 
+### Directive values from a cookie
+
+Values of the config's operation directives that are the visitor's (a country, a language)
+come from where the server and the browser both read them. A cookie is one: the server reads
+it with each request, the browser writes it. The countries app beside the Next.js example
+([`examples/next/e2e/countries`](../../examples/next/e2e/countries)) does it, and its
+end-to-end test runs two visitors with two cookies at once:
+
+```ts example next/e2e/countries
+// src/country.ts
+import { cookies } from 'next/headers';
+import type { CountryCode } from './graphql';
+
+const COUNTRIES: readonly string[] = ['CA', 'US', 'MX'] satisfies CountryCode[];
+
+/**
+ * The visitor's country: their `country` cookie, Canada without one. Reading `cookies()` makes
+ * the page that calls it render for each request: never at build time, never from a cache.
+ */
+export async function visitorCountry(): Promise<CountryCode> {
+  const value = (await cookies()).get('country')?.value;
+  return value !== undefined && COUNTRIES.includes(value) ? (value as CountryCode) : 'CA';
+}
+```
+
+```tsx example next/e2e/countries
+// src/app/shop/[id]/page.tsx
+import { Hydrate } from '@tactiql/runtime/react';
+import { getApi } from '../../../api';
+import { visitorCountry } from '../../../country';
+import { QueryBoundary } from '../../../graphql';
+import { product } from '../../../queries';
+import { Shop } from './Shop';
+
+/** A product in the visitor's country: the server's requests and the browser's both send the cookie's. */
+export default async function ShopPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const country = await visitorCountry();
+  const api = getApi(country);
+  void api.preload(product, id);
+  return (
+    <main>
+      <Hydrate api={api} url="/graphql" directives={{ inContext: { country } }}>
+        <QueryBoundary pending={<p id="pending">Loading…</p>} fallback={<p role="alert">Could not load this.</p>}>
+          <Shop id={id} country={country} />
+        </QueryBoundary>
+      </Hydrate>
+    </main>
+  );
+}
+// src/app/shop/[id]/Shop.tsx
+'use client';
+import Link from 'next/link';
+import { useState } from 'react';
+import { useClient } from 'urql';
+import { connect, startQuery, type CountryCode } from '../../../graphql';
+import { product } from '../../../queries';
+
+const COUNTRIES: readonly CountryCode[] = ['CA', 'US', 'MX'];
+
+/** The product in the visitor's country, a picker that changes it, and a link to the next one. */
+export function Shop({ id, country }: { id: string; country: CountryCode }) {
+  const api = connect(useClient());
+  const [picked, setPicked] = useState(country);
+  const found = startQuery(product, id);
+  const pick = (next: CountryCode) => {
+    // The server's next render reads the cookie (a navigation, a reload)...
+    document.cookie = `country=${next}; path=/; max-age=31536000; samesite=lax`;
+    // ...and this tab's queries on screen ask again in the new country now.
+    api.setDirectives({ inContext: { country: next } });
+    setPicked(next);
+  };
+  return (
+    <section>
+      <p id="shop-price">{found?.price}</p>
+      {COUNTRIES.map((each) => (
+        <button key={each} id={`pick-${each}`} aria-pressed={each === picked} onClick={() => pick(each)}>
+          {each}
+        </button>
+      ))}
+      <Link id="shop-next" href={`/shop/p${Number(id.slice(1)) + 1}`} prefetch={false}>
+        Next
+      </Link>
+    </section>
+  );
+}
+```
+
+- **An api per request.** `getApi(country)` is wrapped in React's `cache()` (the app's
+  `src/api.ts`): each request makes its own, with its visitor's values. An api made in a
+  module's top level would send one visitor's country for everyone.
+- **`<Hydrate directives>` gives the values the server's api was made with.** The browser's
+  client sends them, and the results the server fetched hydrate the client components with
+  nothing asked. With other values each query asks once (in development a warning says so).
+- **The picker** writes the cookie and calls `api.setDirectives()`: the queries on screen ask
+  once in the new values, without a reload. What server components rendered keeps the old
+  values until the server renders again: the next navigation (or `router.refresh()`) reads the
+  new cookie, and its `<Hydrate>` hands the browser a client of the new values. A link with
+  `prefetch={true}` renders its page before the click, with the cookie of that moment, so the
+  example's links do not prefetch.
+- **Static and cached pages hold one visitor's values, or none.** A page Next.js renders at
+  build time, or serves from its cache, was rendered once: its HTML, its server components'
+  data and its `<Hydrate directives>` hold the values of that render, and every visitor's
+  browser then sends them, whatever their cookie says. Read the cookie in the page that uses
+  it: `cookies()` makes that render dynamic, one per request, with nothing else to mark (with
+  Cache Components, the component that reads it goes inside a `<Suspense>`, and the static
+  shell holds its fallback). A cached function (`'use cache'`, `unstable_cache()`) cannot read
+  cookies: give it the values as an argument, which keys its entries by them.
+
 ---
 
 Next: [Testing and debugging](testing.md) · [All guides](README.md)
