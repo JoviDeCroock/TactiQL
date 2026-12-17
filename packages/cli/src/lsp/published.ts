@@ -50,15 +50,16 @@ export function moveEntries(entries: readonly Entry[], path: string, edits: read
   });
 }
 
-export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string): LspDiagnostic {
+/** A diagnostic as published; `say`: its text with the commands it names as the project runs them (`runnable`). */
+export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string, say: (text: string) => string): LspDiagnostic {
   const { diagnostic, range, related } = entry.wire;
   return {
     range,
     severity: SEVERITY[diagnostic.severity],
     code: diagnostic.code,
     source: 'tactiql',
-    message: diagnostic.help ? `${diagnostic.message}\n\n${diagnostic.help}` : diagnostic.message,
-    ...(related.length ? { relatedInformation: related.map((each) => ({ location: { uri: uriOf(each.file), range: each.range }, message: each.message })) } : {}),
+    message: say(diagnostic.help ? `${diagnostic.message}\n\n${diagnostic.help}` : diagnostic.message),
+    ...(related.length ? { relatedInformation: related.map((each) => ({ location: { uri: uriOf(each.file), range: each.range }, message: say(each.message) })) } : {}),
     data: { id: entry.id },
   };
 }
@@ -67,10 +68,10 @@ export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string): Ls
 /**
  * The fixes of a document's diagnostics at a range (or named by id), as code actions. `versionOf`:
  * the version of an open document (null: not open); `textOf`: a file's text now (the open
- * document's, else the disk's); `documentChanges`: what the client takes.
+ * document's, else the disk's); `say`: as for `lspDiagnostic`; `documentChanges`: what the client takes.
  */
 export function codeActionsOf(entries: readonly Entry[], range: Range, ids: ReadonlySet<number>, versionOf: (file: string) => number | null,
-textOf: (file: string) => string | undefined, uriOf: (path: string) => string, documentChanges: boolean): CodeAction[] {
+textOf: (file: string) => string | undefined, uriOf: (path: string) => string, say: (text: string) => string, documentChanges: boolean): CodeAction[] {
   const actions: CodeAction[] = [];
   const seen = new Set<string>();
   const hashes = new Map<string, string>();
@@ -97,7 +98,7 @@ textOf: (file: string) => string | undefined, uriOf: (path: string) => string, d
     const edit: WorkspaceEdit = documentChanges
       ? { documentChanges: [...byFile.values()] }
       : { changes: Object.fromEntries([...byFile.values()].map((change) => [change.textDocument.uri, change.edits])) };
-    actions.push({ title: wire.diagnostic.fix.description, kind: 'quickfix', diagnostics: [lspDiagnostic(entry, uriOf)], isPreferred: true, edit });
+    actions.push({ title: say(wire.diagnostic.fix.description), kind: 'quickfix', diagnostics: [lspDiagnostic(entry, uriOf, say)], isPreferred: true, edit });
   }
   return actions;
 }

@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { runner } from '../runner.ts';
+import { runnable, runner } from '../runner.ts';
 import { FileChangeType, type CodeAction, type LspDiagnostic, type Range } from './protocol.ts';
 import { codeActionsOf, lspDiagnostic, moveEntries, type Entry, type Published } from './published.ts';
 import { editBetween, type Edit } from './text.ts';
@@ -71,6 +71,8 @@ export class Project {
   private readonly silenced = new WeakSet<Document>();
 
   private readonly host: ProjectHost;
+  /** Text with the commands it names as this project runs them (`npx --no -- tactiql codegen`), as the CLI prints them. */
+  private readonly say: (text: string) => string;
   private worker: Worker | undefined;
   private generation = 0;
   /** The text of each buffer the worker's compiler has as an overlay. */
@@ -99,6 +101,8 @@ export class Project {
     this.configFile = configFile;
     this.root = root;
     this.host = host;
+    const form = runner(root);
+    this.say = (text) => runnable(text, form);
     this.watched = new Set([configFile]);
     this.start();
   }
@@ -117,7 +121,7 @@ export class Project {
     worker.stdout.pipe(process.stderr);
     worker.stderr.pipe(process.stderr);
     worker.on('message', (message: FromWorker) => this.received(worker, message));
-    worker.on('error', (error) => this.host.log(`tactiql: the checker of ${this.configFile} stopped: ${error.message}`));
+    worker.on('error', (error) => this.host.log(this.say(`tactiql: the checker of ${this.configFile} stopped: ${error.message}`)));
     worker.on('exit', () => {
       if (this.worker !== worker) return;
       this.worker = undefined;
@@ -153,22 +157,22 @@ export class Project {
         // Once per start: a file that becomes what codegen writes later (the watcher says) changes nothing here.
         if (message.stale.length) {
           const files = message.stale.map((file) => relative(this.root, file)).join(', ');
-          this.host.warn(`tactiql: ${files} ${message.stale.length > 1 ? 'are' : 'is'} not what codegen writes for the schema now, so the editor's TypeScript ` +
-            `reads other types there than tactiql checks with. Run \`${runner(this.root)} codegen\` to write ${message.stale.length > 1 ? 'them' : 'it'}.`);
+          this.host.warn(this.say(`tactiql: ${files} ${message.stale.length > 1 ? 'are' : 'is'} not what codegen writes for the schema now, so the editor's TypeScript ` +
+            `reads other types there than tactiql checks with. Run \`tactiql codegen\` to write ${message.stale.length > 1 ? 'them' : 'it'}.`));
         }
         for (const path of this.documents.keys()) this.queue(path);
         this.now();
         return;
       case 'failed':
         this.state = 'failed';
-        this.host.error(`tactiql: the project of ${this.configFile} did not start: ${message.message}`);
+        this.host.error(this.say(`tactiql: the project of ${this.configFile} did not start: ${message.message}`));
         return;
       case 'result':
         this.finished(message);
         return;
       case 'error':
         this.busy = undefined;
-        this.host.log(`tactiql: the ${message.stage} check of ${this.configFile} failed: ${message.message}`);
+        this.host.log(this.say(`tactiql: the ${message.stage} check of ${this.configFile} failed: ${message.message}`));
         // The checker's process ended: a new one, and the open documents checked again.
         if (message.ended) void this.restart();
         else this.pump();
@@ -468,7 +472,7 @@ export class Project {
     if (this.documents.get(document.path) !== document) return [];
     const versionOf = (file: string) => this.documents.get(file)?.version ?? null;
     const textOf = (file: string) => (this.documents.has(file) ? this.documents.get(file)!.text : readText(file));
-    return codeActionsOf(this.current(document.path), range, ids, versionOf, textOf, this.uriOf, this.host.documentChanges);
+    return codeActionsOf(this.current(document.path), range, ids, versionOf, textOf, this.uriOf, this.say, this.host.documentChanges);
   }
 
   /**
@@ -477,7 +481,7 @@ export class Project {
    */
   private publishFile(path: string, entries: readonly Entry[]): string[] {
     const document = this.documents.get(path);
-    const diagnostics = entries.map((entry) => lspDiagnostic(entry, this.uriOf));
+    const diagnostics = entries.map((entry) => lspDiagnostic(entry, this.uriOf, this.say));
     const uris = [document?.uri ?? this.host.uriOf(path)];
     this.host.publish(uris[0]!, document?.version, diagnostics);
     for (const other of this.opened.get(path)?.values() ?? []) {

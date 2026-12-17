@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runner } from '../src/runner.ts';
 import { applyEdits, copyExample, copyTodos, LspClient, positionAt, textAt, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-qa-')));
@@ -312,6 +313,23 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
       await client.checked('full', mark);
       expect(client.last(uriOf(script), mark).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('writes the commands its messages name as the project runs them, as the CLI prints them', { timeout: compileLimit(8) }, async () => {
+    const root = project('commands');
+    const nowhere = writeProjectFile(root, 'src/QANowhere.ts', "import { startQuery } from './nowhere';\nexport function QANowhere() { return startQuery().viewer.name; }\n");
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      const mark = client.mark;
+      client.open(nowhere);
+      await client.covered('module', uriOf(nowhere), mark);
+      const [diagnostic] = client.last(uriOf(nowhere), mark).diagnostics;
+      expect(diagnostic?.code).toBe('TACTIQL1353');
+      expect(diagnostic!.message).toContain(`(run ${runner(root)} codegen if it is not written yet)`);
     } finally {
       expect(await client.stop()).toBe(0);
     }
