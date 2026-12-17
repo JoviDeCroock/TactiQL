@@ -281,9 +281,9 @@ export class Project {
     return this.published.has(path);
   }
 
-  /** The fixes of the diagnostics at a range of an open document, as code actions (see `PublishedFiles.codeActions`). */
-  codeActions(document: Document, range: Range, ids: ReadonlySet<number>): CodeAction[] {
-    return this.published.codeActions(document, range, ids);
+  /** The fixes of the diagnostics at a range of a file, as code actions (see `PublishedFiles.codeActions`). */
+  codeActions(path: string, document: Document | undefined, range: Range, ids: ReadonlySet<number>): CodeAction[] {
+    return this.published.codeActions(path, document, range, ids);
   }
 
   /** The config, schema or tsconfig changed: a new compiler, the open documents checked again. */

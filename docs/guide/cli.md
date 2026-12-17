@@ -243,7 +243,9 @@ saved, and offers each diagnostic's fix (what `check --fix` applies) as a quick 
 three steps: after each change, what the module you edit reads (a field with arguments read without
 calling it, data cast to `any`); when you stop typing, what the queries of every open file fetch,
 with the queries of other modules their reads are part of, so that an edit in one file shows and
-clears problems in another, open or not; on save, the whole project. A step shows only what it can
+clears problems in another, open or not; on save, the whole project, as `tactiql check` reports it
+(an operations snapshot that is not what codegen would write is a problem of its file, whose quick
+fix, also from the problems list, writes it again). A step shows only what it can
 know: a problem only a later step sees stays until that step runs, and a file that does not parse
 keeps its diagnostics until it parses again. A diagnostic kept that way follows the text it points
 at, and goes away as soon as you edit that text; the step that found it shows it again if it is

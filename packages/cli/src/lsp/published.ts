@@ -214,18 +214,19 @@ export class PublishedFiles {
   }
 
   /**
-   * The fixes of the diagnostics at a range of an open document, as code actions: of a module,
-   * the one its file is checked as; else a file it publishes for (an operations snapshot).
+   * The fixes of the diagnostics at a range of a file, as code actions: of a module open, the
+   * document its file is checked as; else a file it publishes for, open or not (an operations
+   * snapshot, whose fix the problems list offers without opening it).
    */
-  codeActions(document: Document, range: Range, ids: ReadonlySet<number>): CodeAction[] {
-    if (this.documents.has(document.path) && this.documents.get(document.path) !== document) return [];
+  codeActions(path: string, document: Document | undefined, range: Range, ids: ReadonlySet<number>): CodeAction[] {
+    if (this.documents.has(path) && this.documents.get(path) !== document) return [];
     const open = (file: string) => this.documents.get(file) ?? this.host.openDocument(file);
     const versionOf = (file: string) => open(file)?.version ?? null;
     const textOf = (file: string) => {
       const found = open(file);
       return found ? found.text : readText(file);
     };
-    return codeActionsOf(this.current(document.path), range, ids, versionOf, textOf, this.uriOf, this.say, this.host.documentChanges);
+    return codeActionsOf(this.current(path), range, ids, versionOf, textOf, this.uriOf, this.say, this.host.documentChanges);
   }
 
   /** Clears what was published, under every open URI of each file. */

@@ -285,7 +285,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
   });
 
-  it('publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does (QA finding 8)', { timeout: compileLimit(16) }, async () => {
+  it('publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does, from the problems list too (QA finding 8)', { timeout: compileLimit(16) }, async () => {
     const root = project('snapshot');
     const item = join(root, 'src', 'TodoItem.tsx');
     const snapshot = join(root, 'tactiql.operations.graphql');
@@ -301,9 +301,20 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       await client.checked('full', mark);
       const [diagnostic] = client.last(uriOf(snapshot), mark).diagnostics;
       expect(diagnostic?.code).toBe('TACTIQL1340');
+      const fixes = () => client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(snapshot) }, range: diagnostic!.range, context: { diagnostics: [diagnostic] } });
+      // Its fix from the problems list, the snapshot not open: an edit of the file as it is on disk.
+      const closed = await fixes();
+      expect(closed.map((action) => action.title)).toEqual(['Write tactiql.operations.graphql again']);
+      const [onDisk] = closed[0]!.edit.documentChanges;
+      expect(onDisk!.textDocument).toEqual({ uri: uriOf(snapshot), version: null });
+      expect(applyEdits(stale, onDisk!.edits)).toBe(written);
+      // Made for the text the check read: none once the file is other text.
+      writeFileSync(snapshot, `${stale}# and another\n`);
+      expect(await fixes()).toEqual([]);
+      writeFileSync(snapshot, stale);
       // Its fix, in the editor that has the snapshot open: what codegen writes.
       client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(snapshot), languageId: 'graphql', version: 1, text: stale } });
-      const actions = await client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(snapshot) }, range: diagnostic!.range, context: { diagnostics: [diagnostic] } });
+      const actions = await fixes();
       expect(actions.map((action) => action.title)).toEqual(['Write tactiql.operations.graphql again']);
       const [change] = actions[0]!.edit.documentChanges;
       expect(change!.textDocument).toEqual({ uri: uriOf(snapshot), version: 1 });

@@ -304,12 +304,14 @@ class Server {
   private codeActions(params: CodeActionParams) {
     if (params.context.only && !params.context.only.some((kind) => kind === 'quickfix' || kind === '')) return [];
     const document = this.document(params.textDocument.uri);
-    if (!document) return [];
+    // A file that is not open (an operations snapshot's fix asked from the problems list) has the fixes published for it.
+    const path = document?.path ?? pathOf(params.textDocument.uri);
+    if (path === undefined) return [];
     // No module (an operations snapshot): the fixes of the project that published for it.
-    const project = document.project ?? [...this.projects.values()].find((each) => each.publishes(document.path));
+    const project = document?.project ?? [...this.projects.values()].find((each) => each.publishes(path));
     if (!project) return [];
     const ids = new Set((params.context.diagnostics ?? []).flatMap((diagnostic) => (typeof diagnostic.data?.id === 'number' ? [diagnostic.data.id] : [])));
-    return project.codeActions(document, params.range, ids);
+    return project.codeActions(path, document, params.range, ids);
   }
 
   private log(message: string): void {
