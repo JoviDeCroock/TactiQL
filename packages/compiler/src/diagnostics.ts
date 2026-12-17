@@ -377,6 +377,28 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'call-it-by-name',
+        when: 'A function is run through a value the compiler does not follow to it: a `let`, what .bind() made, a tag, or one of ' +
+          'two functions chosen with ?: (then each branch calls its own by name)',
+        title: 'Call the function by its name where its result is read',
+        before: 'let load = firstTodo;\nconst todo = load();',
+        after: 'const todo = firstTodo();',
+        setup: 'function firstTodo() {\n  return startQuery().todos({ limit: 1 })[0];\n}\n' +
+          'export function Title() {\n  {{recipe}}\n  return <p>{todo?.text}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'write-the-function-inline',
+        when: 'What a function whose code the compiler cannot see returns (a declared function, a function-typed value) is passed ' +
+          'on, or holds something other than schema data (columns it makes)',
+        title: 'Write the function where the compiler sees its code',
+        before: 'const todo = render(loadTodo);',
+        after: "const todo = render(() => startQuery().todo({ id: '1' })!);",
+        setup: 'declare function loadTodo(): Todo;\nfunction render<T>(make: () => T) {\n  return make();\n}\n' +
+          'export function Title() {\n  {{recipe}}\n  return <p>{todo.text}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'local-list',
         when: 'A list is kept in a class field or at module level, and filled elsewhere',
         title: 'Make the list in the function that reads it',

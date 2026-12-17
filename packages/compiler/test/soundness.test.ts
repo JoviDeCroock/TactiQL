@@ -687,6 +687,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('dataCopyAdvised.ts', 'Other')).value).toBe('user 2');
   });
 
+  it('says what a tag it cannot follow returns, with the advice to call the function by its name', () => {
+    expect(errors('taggedByValue.ts')).toEqual(['6:10 TACTIQL1001']);
+    const [tagged] = failures(compile('taggedByValue.ts').diagnostics);
+    expect(tagged!.message).toContain('it is what the tag "tag" returns, and the compiler follows what a tag returns only where it names its functions');
+    expect(tagged!.recipe).toBe('call-it-by-name');
+  });
+
   it('says to call a function chosen by ?: where it is chosen, and the advice runs', async () => {
     expect(compile('chosenFunction.ts').diagnostics[0]!.message).toContain(
       '"t" is a parameter of one of the two functions "pick" chooses between with "flag ? ... : ...", and a call of "pick" is not followed into a function chosen that way. ' +
@@ -704,6 +711,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('chosenFunctionAdvised.ts', 'Both', false)).value).toBe(false);
     // Through an action of another module: one error, in the module with the code to change, and none where the action is.
     expect(errors('chosenAction.ts')).toEqual(['11:50 TACTIQL1001']);
+    // (Was the fallback, "Receive the data as a parameter": the advice is to call each function by its name.)
+    expect([...failures(compile('chosenFunction.ts').diagnostics), ...failures(compile('chosenAction.ts').diagnostics)].map((diagnostic) => diagnostic.recipe))
+      .toEqual(Array(3).fill('call-it-by-name'));
     expect(errors('chosenActionHook.ts')).toEqual([]);
     // The fragment its mutation spreads for what chosenAction.ts passes is not made there: \`check\` of the hook's module alone
     // still shows that module's error, the cause, and not TACTIQL2004.
@@ -3640,6 +3650,15 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('dataGridErrors.tsx').diagnostics[0]!.recipe).toBe('plain-rows');
   });
 
+  it("says a list is changed where a component or function of another module adds to it, from that module's text", () => {
+    // The props parameter of ColumnAdder (propUse) and the parameter of addColumn (unreadUse's `through`) are another
+    // module's: their references are asked in that file, and what is done there decides what is said here. With no push
+    // there, both pages select text.
+    expect(errors('columnsChangedElsewhere.tsx')).toEqual(['10:34 TACTIQL1055', '10:64 TACTIQL1352', '15:13 TACTIQL1055', '16:29 TACTIQL1352']);
+    const message = (line: number) => failures(compile('columnsChangedElsewhere.tsx').diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
+    expect([message(10), message(15)]).toEqual([expect.stringContaining('"ColumnAdder" calls'), expect.stringContaining('"addColumn" calls')]);
+  });
+
   it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
     // Was: nothing selected and nothing said for each, the function component's and the class component's alike.
     const fields = (file: string, operation: string) => [...new Set(documents(file)[operation]!
@@ -3971,6 +3990,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const message = compile('libraryGrids.tsx').diagnostics.find((diagnostic) => diagnostic.line === 24)!.message;
     expect(message).toMatch(/\brender\b/);
     expect(message).toMatch(/\bdataIndex\b/);
+    // Columns made out of sight (24, `columns={makeColumns()}`): not schema data, so the advice and the recipe say to write
+    // the function where its code is seen first (was the fallback, "Receive the data as a parameter").
+    const made = failures(compile('libraryGrids.tsx').diagnostics).find((diagnostic) => diagnostic.line === 24 && diagnostic.code === 'TACTIQL1001')!;
+    expect(made.message).toContain('so it may return data from anywhere. Write the function where the compiler sees its code (inline, or declared with its body in the project), or read the data');
+    expect(made.recipe).toBe('write-the-function-inline');
   });
 
   it('a table drawn by a call follows a column function written in the call, and says columns another call makes (TACTIQL1352)', () => {
@@ -4156,6 +4180,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('invokedProjectFunctionsErrors.ts')).toEqual([
       '10:10 TACTIQL1001', '42:20 TACTIQL1001', '16:10 TACTIQL1055', '21:34 TACTIQL1055', '26:34 TACTIQL1055', '31:16 TACTIQL1055', '54:25 TACTIQL1055',
     ]);
+    // What .bind() made, run (42): call the function by its name (was the fallback, "Receive the data as a parameter").
+    expect(failures(compile('invokedProjectFunctionsErrors.ts').diagnostics).find((diagnostic) => diagnostic.line === 42)!.recipe).toBe('call-it-by-name');
   });
 
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
@@ -4662,6 +4688,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
     // A callback whose code is out of sight, or a function that is not generic in what it returns.
     expect(errors('heldCallbackErrors.ts')).toEqual(['15:10 TACTIQL1001', '19:10 TACTIQL1001', '23:10 TACTIQL1001', '29:10 TACTIQL1001']);
+    // (Out of sight, passed on: write the function in sight. Was the fallback, "Receive the data as a parameter".)
+    expect(failures(compile('heldCallbackErrors.ts').diagnostics).filter((diagnostic) => diagnostic.line < 29).map((diagnostic) => diagnostic.recipe))
+      .toEqual(Array(3).fill('write-the-function-inline'));
   });
 
   it('follows overloaded functions and methods into their implementation', async () => {
@@ -4988,6 +5017,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('factories.ts', 'AsyncFactory')).value).toBe('todo 2');
     expect(errors('factoryErrors.ts')).toEqual(['10:10 TACTIQL1001']);
     expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain('"make" is a function whose code the compiler cannot see');
+    expect(compile('factoryErrors.ts').diagnostics[0]!.recipe).toBe('write-the-function-inline');
     expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');
   });
 
