@@ -11,9 +11,9 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
-import { DiagnosticSeverity, FileChangeType, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
+import { FileChangeType, type CodeAction, type LspDiagnostic, type Range } from './protocol.ts';
+import { codeActionsOf, currentEntries, lspDiagnostic, type Entry, type Published } from './published.ts';
 import { merged, UNPARSABLE, type Kind, type Stage } from './stages.ts';
-import { LineIndex, offsetMapper } from './text.ts';
 import type { FromWorker, Job, JobResult, WireDiagnostic } from './wire.ts';
 
 export interface Document {
@@ -38,24 +38,6 @@ export interface ProjectHost {
   uriOf(path: string): string;
   closed(project: Project): void;
 }
-
-interface Entry {
-  id: number;
-  kind: Kind;
-  wire: WireDiagnostic;
-  /** Moved to a newer text than the one it was found in: its fix is not offered. */
-  moved: boolean;
-  /** The version of each open document its fix edits, when it was found. */
-  versions: Map<string, number | null>;
-}
-
-interface Published {
-  /** The text of an open document the entries' offsets are in (undefined: the file on disk). */
-  base: string | undefined;
-  entries: Entry[];
-}
-
-const SEVERITY = { error: DiagnosticSeverity.Error, warning: DiagnosticSeverity.Warning, note: DiagnosticSeverity.Information } as const;
 
 let nextEntry = 1;
 
@@ -361,72 +343,25 @@ export class Project {
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: false, uris, ms: Math.round(result.ms) });
   }
 
-  private entry(wire: WireDiagnostic): Entry {
-    const versions = new Map<string, number | null>();
-    for (const edit of wire.edits) versions.set(edit.file, this.documents.get(edit.file)?.version ?? null);
-    return { id: nextEntry++, kind: wire.kind, wire, moved: false, versions };
-  }
-
-  /** What is published of a file, its offsets moved to the open document's text when it changed since. */
+  /** What is published of a file, moved to the open document's text when it changed since. */
   private current(path: string): Entry[] {
     const state = this.published.get(path);
-    if (!state) return [];
-    const document = this.documents.get(path);
-    if (!document || state.base === undefined || state.base === document.text) return state.entries;
-    const move = offsetMapper(state.base, document.text);
-    const index = new LineIndex(document.text);
-    state.entries = state.entries.map((entry): Entry => {
-      const diagnostic = { ...entry.wire.diagnostic, start: move(entry.wire.diagnostic.start, 'start'), end: move(entry.wire.diagnostic.end, 'end') };
-      const related = entry.wire.related.map((related, at) => {
-        const original = entry.wire.diagnostic.related?.[at];
-        if (related.file !== path || !original) return related;
-        return { ...related, range: index.range(move(original.start, 'start'), move(original.end, 'end')) };
-      });
-      const moved = { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related };
-      return { ...entry, wire: moved, moved: true };
-    });
-    state.base = document.text;
-    return state.entries;
+    return state ? currentEntries(state, path, this.documents.get(path)?.text) : [];
   }
 
   private lsp(entry: Entry): LspDiagnostic {
-    const { diagnostic, range, related } = entry.wire;
-    return {
-      range,
-      severity: SEVERITY[diagnostic.severity],
-      code: diagnostic.code,
-      source: 'tactiql',
-      message: diagnostic.help ? `${diagnostic.message}\n\n${diagnostic.help}` : diagnostic.message,
-      ...(related.length ? { relatedInformation: related.map((each) => ({ location: { uri: this.host.uriOf(each.file), range: each.range }, message: each.message })) } : {}),
-      data: { id: entry.id },
-    };
+    return lspDiagnostic(entry, this.host.uriOf);
   }
 
   /** The fixes of the diagnostics at a range of an open document, as code actions. */
   codeActions(path: string, range: Range, ids: ReadonlySet<number>): CodeAction[] {
-    const actions: CodeAction[] = [];
-    const seen = new Set<string>();
-    for (const entry of this.current(path)) {
-      const { wire } = entry;
-      if (!wire.edits.length || entry.moved || !wire.diagnostic.fix) continue;
-      if (!ids.has(entry.id) && !overlaps(wire.range, range)) continue;
-      // Made for the text as it was: a document it edits that changed since (or closed) gets no edit.
-      if ([...entry.versions].some(([file, version]) => (this.documents.get(file)?.version ?? null) !== version)) continue;
-      const key = JSON.stringify(wire.edits);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const byFile = new Map<string, TextDocumentEdit>();
-      for (const edit of wire.edits) {
-        let change = byFile.get(edit.file);
-        if (!change) byFile.set(edit.file, (change = { textDocument: { uri: this.host.uriOf(edit.file), version: this.documents.get(edit.file)?.version ?? null }, edits: [] }));
-        change.edits.push({ range: edit.range, newText: edit.text });
-      }
-      const edit: WorkspaceEdit = this.host.documentChanges
-        ? { documentChanges: [...byFile.values()] }
-        : { changes: Object.fromEntries([...byFile.values()].map((change) => [change.textDocument.uri, change.edits])) };
-      actions.push({ title: wire.diagnostic.fix.description, kind: 'quickfix', diagnostics: [this.lsp(entry)], isPreferred: true, edit });
-    }
-    return actions;
+    return codeActionsOf(this.current(path), range, ids, (file) => this.documents.get(file)?.version ?? null, this.host.uriOf, this.host.documentChanges);
+  }
+
+  private entry(wire: WireDiagnostic): Entry {
+    const versions = new Map<string, number | null>();
+    for (const edit of wire.edits) versions.set(edit.file, this.documents.get(edit.file)?.version ?? null);
+    return { id: nextEntry++, kind: wire.kind, wire, moved: false, versions };
   }
 
   /**
@@ -537,12 +472,4 @@ function readText(path: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-const before = (a: { line: number; character: number }, b: { line: number; character: number }) =>
-  a.line < b.line || (a.line === b.line && a.character < b.character);
-
-/** Whether two ranges share a position (touching counts: a cursor at the end of a squiggle). */
-function overlaps(a: Range, b: Range): boolean {
-  return !before(a.end, b.start) && !before(b.end, a.start);
 }
