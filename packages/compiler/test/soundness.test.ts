@@ -3743,9 +3743,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said.map((diagnostic) => diagnostic.recipe)).toEqual(['map-to-fields', 'map-to-fields', 'map-to-fields', 'hand-the-fields']);
     expect(said[1]!.message).toContain('Cannot tell which fields "Export" reads on "todos"');
     const docs = reportedDocuments('classCarries.tsx');
-    expect(rootFields(docs.classCarries_PickedQuery!, 'todos')).toEqual(['text']);
-    expect(rootFields(docs.classCarries_HeldQuery!, 'todos')).toEqual(['done']);
-    expect(rootFields(docs.classCarries_FedQuery!, 'todos')).toEqual(['text']);
+    expect(flat(docs.classCarries_PickedQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.classCarries_HeldQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.classCarries_FedQuery!)).toMatch(/todos \{ __typename text \}/);
   });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
