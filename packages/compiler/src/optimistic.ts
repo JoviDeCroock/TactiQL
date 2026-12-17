@@ -45,6 +45,7 @@ import {
   type WrittenObject,
 } from './ir.ts';
 import type { SchemaModel } from './schema.ts';
+import type { Lazy } from './text-reads.ts';
 
 /** What the analysis of a module lends the optimistic literal's analysis. */
 export interface OptimisticHost {
@@ -937,7 +938,7 @@ function valueField(
   name: string,
   owners: readonly Owner[],
   where: string,
-  check?: { values: WrittenObject[]; data: { text: string; sources: () => readonly DataSource[] }[]; plain: ValuePlain[] },
+  check?: { values: WrittenObject[]; data: { text: string; sources: Lazy<readonly DataSource[]> }[]; plain: ValuePlain[] },
 ): OptimisticValue | undefined {
   const k = host.kind;
   const definition = owners[0]!.definition;
@@ -1165,7 +1166,7 @@ function valueObject(
   type: string,
   targets: readonly SelectionSet[],
   where: string,
-  check: { values: WrittenObject[]; data: { text: string; sources: () => readonly DataSource[] }[]; plain: ValuePlain[] },
+  check: { values: WrittenObject[]; data: { text: string; sources: Lazy<readonly DataSource[]> }[]; plain: ValuePlain[] },
 ): WrittenObject | undefined {
   const k = host.kind;
   const node = host.skipOuter(value) as Ast.ObjectLiteralExpression;
@@ -1177,7 +1178,7 @@ function valueObject(
   if (!written.has('__typename')) host.edit(host.start(node) + 1, host.start(node) + 1, ` __typename: ${JSON.stringify(concrete)},`);
   const sets = targets.map((target) => (target.type === concrete ? target : inlineSet(target, concrete)));
   const fields = new Map<string, readonly WrittenObject[]>();
-  const data = new Map<string, { text: string; sources: () => readonly DataSource[] }[]>();
+  const data = new Map<string, { text: string; sources: Lazy<readonly DataSource[]> }[]>();
   let ok = true;
   for (const [name, entry] of written) {
     if (name === '__typename') continue;
@@ -1259,7 +1260,7 @@ function partObject(
   type: string,
   targets: readonly SelectionSet[],
   where: string,
-  check: { values: WrittenObject[]; data: { text: string; sources: () => readonly DataSource[] }[]; plain: ValuePlain[] },
+  check: { values: WrittenObject[]; data: { text: string; sources: Lazy<readonly DataSource[]> }[]; plain: ValuePlain[] },
   perSet = false,
 ): OptimisticValue | undefined {
   const node = host.skipOuter(value) as Ast.ObjectLiteralExpression;
@@ -1559,7 +1560,7 @@ export interface ListOptionsHost extends OptimisticHost {
   /** The first call in an expression, outside the functions written in it. */
   firstCall(node: Ast.Node): Ast.Node | undefined;
   /** Where a feed comes from, asked once the module is resolved. */
-  feedOrigin(node: Ast.Node): () => FeedOrigin;
+  feedOrigin(node: Ast.Node): Lazy<FeedOrigin>;
   /**
    * A list a definition returns (`timeline`, of `const timeline = startQuery(timelineQuery, id)`;
    * `data.messages`; `live.data.value`): where it lands in each operation that fetches it, as the
@@ -1575,7 +1576,7 @@ export interface ListOptionsHost extends OptimisticHost {
    */
   listLocal(node: Ast.Node): { read: Ast.Node; member?: string; declaration: string } | { refused: string } | undefined;
   /** Where query data comes from, asked once the module is resolved. */
-  dataSources(node: Ast.Node): () => readonly DataSource[];
+  dataSources(node: Ast.Node): Lazy<readonly DataSource[]>;
   /** An insert to check against what its list's items read, once the project is linked. */
   insertCheck(check: InsertCheck): void;
   /** `remove: { from: list, value }` of a list read from query data: the list, and the types it takes out of it (`removes`). */
