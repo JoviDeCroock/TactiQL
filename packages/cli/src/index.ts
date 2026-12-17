@@ -257,8 +257,9 @@ const COMMANDS: Record<string, Command> = {
       'Speaks the language server protocol on stdin and stdout, for an editor that starts it for TypeScript files. Each\n' +
       'project (the nearest tactiql config above an open file) gets a checker of its own, started when its first file\n' +
       'opens and stopped 30 seconds after its last one closes. After each change it reports what the edited module\n' +
-      'reads; when you stop typing, what its queries fetch; on save, the whole project. It writes nothing: the schema\n' +
-      'module, when the one on disk is out of date, is generated in memory. --stdio is the only transport.',
+      'reads; when you stop typing, what the queries of every open file fetch; on save, the whole project. It writes\n' +
+      'nothing: the schema module, when the one on disk is out of date, is generated in memory. --stdio is the only\n' +
+      'transport.',
     example: 'tactiql lsp --stdio',
   },
   explain: {
