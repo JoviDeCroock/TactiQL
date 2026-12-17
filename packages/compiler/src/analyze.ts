@@ -14903,10 +14903,23 @@ export class ModuleAnalysis extends Operations {
         continue;
       }
       const name = path.filter((segment) => segment !== ELEMENT).join('.');
+      const list = this.text(unknown);
+      // Its type is all that is known: the function may call what the items hold, or only add to the list.
+      const may = `Cannot see which functions "${list}" holds: "${this.calleeText(node)}" may call the "${name}" of its items with schema data, ` +
+        'and what those functions read has to be added to the query';
+      // A const list that some module adds to (it may be the function it is handed to): where.
+      const held = this.skipOuter(unknown);
+      const declaration = held.kind === this.kind.Identifier ? this.declarationOf(held) : undefined;
+      const writer = declaration?.kind === this.kind.VariableDeclaration ? this.host.listWriter(declaration as Ast.VariableDeclaration) : undefined;
+      if (writer) {
+        this.report('error', codes.callbackUnbound, unknown,
+          `${may}, but ${this.changedAt(list, writer, true)}. Write every item where "${list}" is declared and have no module add to it or change ` +
+          `its items (\`[...${list}, more]\` makes another list instead).`, { recipe: 'write-holder-out' });
+        return;
+      }
       this.report('error', codes.callbackUnbound, unknown,
-        `Cannot see which functions "${this.text(unknown)}" holds: "${this.calleeText(node)}" calls the "${name}" of its items with schema data, ` +
-        'and what those functions read has to be added to the query. Pass a list written here (or a const holding one that nothing adds to), ' +
-        'with functions written in it or declared in this project.', { recipe: 'const-written-list' });
+        `${may}. Pass a list written here (or a const holding one that nothing adds to), with functions written in it or declared in this project.`,
+        { recipe: 'const-written-list' });
       return;
     }
   }
