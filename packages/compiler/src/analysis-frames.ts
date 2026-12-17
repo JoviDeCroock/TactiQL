@@ -1,0 +1,40 @@
+/**
+ * The ways into a module's analysis from outside it: its public methods and getters, each run
+ * under the analysis's frame (see text-reads.ts), so that what it reads of other files is owed by
+ * it, and by whoever called it. Its private and protected members are reached only from its own
+ * code, already under its frame; its public data was computed there. The lists must name every
+ * public member (`Unlisted` below fails to compile otherwise).
+ */
+import { ModuleAnalysis } from './analyze.ts';
+import type { AnalysisHost } from './analysis-types.ts';
+import { frameMethods } from './text-reads.ts';
+
+const ENTRIES = [
+  'againDeclarations', 'ambientImports', 'ambientOf', 'ambientVariables', 'argumentsIn', 'artifactBinding', 'askedAt', 'binding',
+  'callbacksPassed', 'calledFunctions', 'callersOf', 'callsIn', 'computedOf', 'computedReadersOf', 'consumerBase', 'contextFeeds',
+  'contextFunctions', 'contextReadersOf', 'dataContext', 'dataContextOf', 'definitionOf', 'definitionUse', 'diagnostic',
+  'dynamicLoadOf', 'enclosingFunctions', 'entryOf', 'failurePlace', 'feedOriginOf', 'feedsPassed', 'fieldWrites', 'firstReads',
+  'fixtureSlotOf', 'fragmentFunction', 'functionMemberNames', 'genericEffects', 'guardSourcesOf', 'handedAt', 'heldValues',
+  'importEdits', 'isFeed', 'isPages', 'isPreviousFeed', 'keyParameter', 'keyReadsProblem', 'keyRewrites', 'keyedQueries', 'keysAt',
+  'laterEdits', 'lazyComponent', 'literalBinders', 'liveAliasOf', 'liveFixtureOf', 'liveOf', 'liveReadersOf', 'livesOf',
+  'looseEffects', 'mapUseIn', 'markFailed', 'memberFunctions', 'membersNamed', 'moduleLives', 'movableGuardFix', 'ownerOf',
+  'parameterDefault', 'passedReason', 'plainReadsIn', 'propsOf', 'providedFunctionContexts', 'providesContext', 'readAt',
+  'readContext', 'readsIn', 'readsLandingAt', 'readsOf', 'renderWrites', 'resultUse', 'returnedValues', 'rewrites', 'run',
+  'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untypedReadsIn',
+  'variableOrigin', 'verifyDeclarations', 'writesList',
+  // Getters.
+  'insertion', 'sourceText', 'verifies',
+] as const satisfies readonly (keyof ModuleAnalysis)[];
+
+/** Public data: what the analysis computed under its own frame, read without running its code. */
+const DATA = [
+  'argumentSites', 'callbackFeeds', 'diagnostics', 'edits', 'feeds', 'file', 'fixtures', 'fragments', 'laterSites', 'moduleName',
+  'namesWritten', 'operations', 'structural', 'typeDispatched',
+] as const satisfies readonly (keyof ModuleAnalysis)[];
+
+type Unlisted = Exclude<keyof ModuleAnalysis, (typeof ENTRIES)[number] | (typeof DATA)[number]>;
+// A public member of ModuleAnalysis in neither list: a method or getter goes in ENTRIES, plain data in DATA.
+const complete: [Unlisted] extends [never] ? true : Unlisted = true;
+void complete;
+
+frameMethods(ModuleAnalysis, ENTRIES, (analysis) => (analysis as unknown as { host?: AnalysisHost }).host?.frame);

@@ -10,6 +10,7 @@ import {
   ModuleAnalysis,
   same,
   type AnalysisHost,
+  type WritesOfType,
   type Binders,
   type Consumer,
   type Entry,
@@ -78,6 +79,8 @@ import { keyFragmentsOf, refetchProblem, SchemaModel } from './schema.ts';
 import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
+import './analysis-frames.ts';
+import { entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 export interface LinkedOperation {
@@ -326,11 +329,35 @@ interface Uses {
   readonly names: Set<string>;
   /** Base names whose files named a module (see `ModuleDependencies.baseNames`). */
   readonly baseNames: Set<string>;
+  /** Files other than its own whose text it read, as the checker handed out their nodes (see text-reads.ts). */
+  readonly texts: Set<string>;
+  /** The analyses and links it called into or took a result of (`ReadFrame.id`): it owes what they owe. */
+  readonly entered: Set<string>;
+  /** The frame that records `texts` and `entered` while it runs. */
+  frame?: ReadFrame | undefined;
 }
 
 function newUses(): Uses {
-  return { analyses: new Set(), importers: new Set(), anything: false, names: new Set(), baseNames: new Set() };
+  return { analyses: new Set(), importers: new Set(), anything: false, names: new Set(), baseNames: new Set(), texts: new Set(), entered: new Set() };
 }
+
+/** What an analysis or a module's links read of other files, and the frames they entered (see `Compiler.textReads`). */
+export interface TextReads {
+  readonly texts: ReadonlySet<string>;
+  readonly entered: ReadonlySet<string>;
+}
+
+/**
+ * Reads of the generated schema module, which changes only with the schema or the config: a
+ * change of either binds a new snapshot and drops everything kept.
+ */
+const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
+
+/** The frame of an analysis (`id` its module) or a link (`link:` and its module), recording into its uses. */
+function frameOf(uses: Uses, id: string, file: string): ReadFrame {
+  return (uses.frame ??= { id, file, texts: uses.texts, entered: uses.entered });
+}
+
 
 export interface TransformOptions {
   /**
@@ -727,9 +754,9 @@ export class Compiler implements AnalysisHost {
   private readonly generatedInMemory = new Set<string>();
   /** Whether the compiler writes the generated files (see `CompilerOptions.writes`). */
   readonly writes: boolean;
-  private binders = new Map<string, Binders>();
+  private binders = new ReadingCache<string, Binders>();
   /** `returnedUse`, by function; null for none, and while it is being found (a function returning what it returns). */
-  private returnedUses = new Map<string, Ast.Node | null>();
+  private returnedUses = new ReadingCache<string, Ast.Node | undefined>();
   /** Per snapshot: the modules each module's key plan reads (see `recordKeyPlan`), walked once. */
   private planReads = new Map<string, readonly string[]>();
   /** Per snapshot: whether a file is a test by the config's globs (see `isTest`). */
@@ -740,35 +767,41 @@ export class Compiler implements AnalysisHost {
    * against the `tests` globs (once per file per snapshot).
    */
   readonly recordingWork = { planWalks: 0, testMatches: 0 };
-  private callSites = new Map<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
+  private callSites = new ReadingCache<string, readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[]>();
   /** Kept across snapshots: unchanged files are not tokenized again. */
   private readonly callers = new CallerIndex();
   private indexFresh = false;
-  private consumers = new Map<string, readonly Consumer[]>();
+  private consumers = new ReadingCache<string, readonly Consumer[]>();
   /** The modules providing each data context, by its declaration (see `contextProvidersOf`). */
-  private providers = new Map<string, readonly string[]>();
-  private contextFunctions = new Map<string, Passed>();
-  private listWriters = new Map<string, Ast.Node | undefined>();
-  private mapUses = new Map<string, { node: Ast.Node; changed: boolean } | 'unseen' | undefined>();
+  private providers = new ReadingCache<string, readonly string[]>();
+  private contextFunctions = new ReadingCache<string, Passed>();
+  private listWriters = new ReadingCache<string, Ast.Node | undefined>();
+  private mapUses = new ReadingCache<string, { node: Ast.Node; changed: boolean } | 'unseen' | undefined>();
   /** Per snapshot: the members the project writes under each name (see `membersNamed`). */
-  private memberIndex = new Map<string, readonly Member[]>();
+  private memberIndex = new ReadingCache<string, readonly Member[]>();
   /** Per snapshot: the implementations of a member a receiver's type admits, by member and type (see `ModuleAnalysis.memberImplementations`). */
-  readonly implementationsByType = new Map<string, Passed | undefined>();
+  private readonly implementationCache = new ReadingCache<string, Passed | undefined>();
+  readonly implementationsByType: AnalysisHost['implementationsByType'] = { get: (key, _name, compute) => this.implementationCache.get(key, compute) };
   /** What the project writes onto instances of a type under a member name (see `ModuleAnalysis.writtenMembers`). */
-  readonly writesByType = new Map<string, { values: Ast.Node[]; loose?: Ast.Node[]; unknown?: Ast.Node }>();
+  private readonly writesCache = new ReadingCache<string, WritesOfType>();
+  readonly writesByType: AnalysisHost['writesByType'] = { get: (key, compute) => this.writesCache.get(key, compute) };
   /** Per snapshot: whether only test files import a file, directly or not (see `testOnly`). */
   private testFiles = new Map<string, boolean>();
-  private exportTables = new Map<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
+  private exportTables = new ReadingCache<string, readonly { name: string; declaration: Ast.Node; module?: string }[]>();
   /** Server and client modules (`serverComponents`), per snapshot. */
   private serverGraph: ServerGraph | undefined;
   /** Per snapshot: what each module's analysis used of other modules, by its file (see `hostFor`). */
   private analysisUses = new Map<string, Uses>();
   /** Per snapshot: what linking each module's operations used of other modules, by its file. */
   private linkUses = new Map<string, Uses>();
+  /** Per snapshot: what each module's own diagnostics (`ownDiagnostics`) read of other files, which every check computes again. */
+  private diagnosticUses = new Map<string, Uses>();
   /** The files each module's imports have named in other case (see `miscasedImports`); kept across snapshots. */
   private miscased = new Map<string, string[]>();
   /** The module whose operation is being linked: what the linker uses is recorded for it. */
   private linking: string | undefined;
+  /** Files whose text the checker handed out with no analysis or link running, and how often (see text-reads.ts). */
+  private readonly unattributed: Map<string, number>;
   /** Per snapshot: the tsconfig and the files that make it what it is (see `tsconfigFiles`). */
   private tsconfigs: string[] | undefined;
   /** The `ServerGraph.signatures` of the last graph used before the last change. */
@@ -788,6 +821,7 @@ export class Compiler implements AnalysisHost {
     if (this.writes) this.writeSchemaModule();
     else this.generateInMemory();
     this.api = new backend.sync.API({ cwd: config.root });
+    this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
     const transport = transportOf(this.api);
     this.checkerChild = checkerProcessOf(transport);
     const pid = this.checkerChild?.pid;
@@ -860,7 +894,7 @@ export class Compiler implements AnalysisHost {
    */
   private checkRuntime(): void {
     const k = this.backend.ast.SyntaxKind;
-    const generated = this.program.getSourceFile(this.config.output)!;
+    const generated = within(SCHEMA_READS, () => this.program.getSourceFile(this.config.output)!);
     const missing = new Set<string>();
     for (const statement of generated.statements) {
       // Imports, and re-exports (`export { QueryBoundary } from ...`).
@@ -945,7 +979,7 @@ export class Compiler implements AnalysisHost {
     this.tactiqlDirs.clear();
     this.checker = project.checker;
     this.languageService = project.languageService;
-    const generated = this.program.getSourceFile(config.output);
+    const generated = within(SCHEMA_READS, () => this.program.getSourceFile(config.output));
     if (!generated) {
       throw new Error(`tactiql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
     }
@@ -954,7 +988,7 @@ export class Compiler implements AnalysisHost {
     this.analyses.clear();
     this.links.clear();
     this.tsconfigs = undefined;
-    this.listReads = undefined;
+    this.listReads.clear();
     this.binders.clear();
     this.contextFunctions.clear();
     this.callSites.clear();
@@ -966,8 +1000,8 @@ export class Compiler implements AnalysisHost {
     this.listWriters.clear();
     this.mapUses.clear();
     this.memberIndex.clear();
-    this.implementationsByType.clear();
-    this.writesByType.clear();
+    this.implementationCache.clear();
+    this.writesCache.clear();
     this.testFiles.clear();
     this.exportTables.clear();
     // What the server ran before this change, to tell which modules report something else now (see `affectedBy`).
@@ -977,6 +1011,8 @@ export class Compiler implements AnalysisHost {
     this.reverseImports = undefined;
     this.analysisUses.clear();
     this.linkUses.clear();
+    this.diagnosticUses.clear();
+    this.unattributed.clear();
     this.indexFresh = false;
     this.keyFields.clear();
     this.keyFragments.clear();
@@ -1251,11 +1287,11 @@ export class Compiler implements AnalysisHost {
     }
   }
 
-  /** Every field the project's queries and fragments select, by field name, with where (see `insertDiagnostics`). */
-  private listReads: Map<string, readonly ListRead[]> | undefined;
+  /** Every field the project's queries and fragments select, by field name, with where (see `insertDiagnostics`): one entry. */
+  private listReads = new ReadingCache<'', Map<string, readonly ListRead[]>>();
 
   private readsOf(name: string): readonly ListRead[] {
-    if (!this.listReads) {
+    return this.listReads.get('', () => {
       const index = new Map<string, ListRead[]>();
       const walk = (set: SelectionSet, root: RootIR, path: readonly string[]) => {
         for (const field of set.fields.values()) {
@@ -1273,9 +1309,8 @@ export class Compiler implements AnalysisHost {
         for (const fragment of analysis.fragments.values()) walk(fragment.set, fragment, []);
         for (const operation of analysis.operations) if (operation.operation === 'query') walk(operation.set, operation, []);
       }
-      this.listReads = index;
-    }
-    return this.listReads.get(name) ?? [];
+      return index;
+    }).get(name) ?? [];
   }
 
   /**
@@ -2463,8 +2498,10 @@ export class Compiler implements AnalysisHost {
   private analysisOf(file: string): ModuleAnalysis | undefined {
     let analysis = this.analyses.get(file);
     if (analysis === undefined) {
-      const sourceFile = this.program.getSourceFile(file);
-      analysis = sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile, this.writeCycles) : null;
+      analysis = within(this.analysisFrame(file), () => {
+        const sourceFile = this.program.getSourceFile(file);
+        return sourceFile && sourceFile.path !== this.generatedPath ? new ModuleAnalysis(this.hostFor(sourceFile.fileName), sourceFile, this.writeCycles) : null;
+      });
       this.analyses.set(file, analysis);
       if (analysis && analysis.file !== file) this.analyses.set(analysis.file, analysis);
     }
@@ -2477,6 +2514,13 @@ export class Compiler implements AnalysisHost {
    * `dependencyOf`). A new way for an analysis to look at other modules is a new method
    * of `AnalysisHost`, which this object must then say the dependency of.
    */
+  /** The frame of a module's analysis: what it reads of other files is recorded in its uses. */
+  private analysisFrame(file: string): ReadFrame {
+    let uses = this.analysisUses.get(file);
+    if (!uses) this.analysisUses.set(file, (uses = newUses()));
+    return frameOf(uses, file, file);
+  }
+
   private hostFor(file: string): AnalysisHost {
     const compiler = this;
     let uses = this.analysisUses.get(file);
@@ -2484,6 +2528,7 @@ export class Compiler implements AnalysisHost {
     const { analyses, importers } = uses;
     const fileOf = (node: Ast.Node) => node.getSourceFile().fileName;
     const host: AnalysisHost = {
+      frame: frameOf(uses, file, file),
       // The schema, the checker of the program and the config: every module depends on them.
       get backend() { return compiler.backend; },
       get checker() { return compiler.checker; },
@@ -2578,18 +2623,17 @@ export class Compiler implements AnalysisHost {
       // Another module's answer for the same member and type: what computing it used
       // (`membersNamed`, `memberFunctions`, `testOnly`), which a module taking it from here did not ask.
       implementationsByType: {
-        has: (key) => compiler.implementationsByType.has(key),
-        get: (key, name) => {
+        get: (key, name, compute) => {
+          if (!compiler.implementationCache.has(key)) return compiler.implementationCache.get(key, compute);
           uses.names.add(name);
           if (compiler.isTest(file)) importers.add(file);
           for (const member of compiler.membersNamed(name)) {
             analyses.add(fileOf(member.member));
             if (compiler.isTest(fileOf(member.holder))) importers.add(fileOf(member.holder));
           }
-          const found = compiler.implementationsByType.get(key);
+          const found = compiler.implementationCache.get(key, compute);
           return found && passed(found);
         },
-        set: (key, value) => void compiler.implementationsByType.set(key, value),
       },
       // Whether only test files import it (never, for a file not named as a test): a module
       // that starts importing it is one of its importers.
@@ -2868,24 +2912,23 @@ export class Compiler implements AnalysisHost {
       }
     }
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${fn.kind}`;
-    const cached = this.consumers.get(key);
-    if (cached) return cached;
-    const found = new Map<string, Consumer & { start: number }>();
-    const files = ownModule
-      ? [fn.getSourceFile().fileName]
-      : this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn) || (!!action && this.denotes(declaration, action as FnNode)));
-    for (const file of files) {
-      // The caller's module decides whether it reads through the call, and names it.
-      const analysis = this.analysisOf(file);
-      if (!analysis) continue;
-      for (const { base, start } of analysis.callersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
-      // Reads of a module-level `computed(fn)` in other modules.
-      for (const { base, start } of analysis.computedReadersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
-    }
-    this.liveReaders(fn, files, found);
-    const consumers = sortConsumers(found);
-    this.consumers.set(key, consumers);
-    return consumers;
+    return this.consumers.get(key, () => {
+      const found = new Map<string, Consumer & { start: number }>();
+      const files = ownModule
+        ? [fn.getSourceFile().fileName]
+        : this.modulesNaming(fn, name, anyName, (declaration) => this.denotes(declaration, fn) || (!!action && this.denotes(declaration, action as FnNode)));
+      for (const file of files) {
+        // The caller's module decides whether it reads through the call, and names it.
+        const analysis = this.analysisOf(file);
+        if (!analysis) continue;
+        for (const { base, start } of analysis.callersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
+        // Reads of a module-level `computed(fn)` in other modules.
+        for (const { base, start } of analysis.computedReadersOf(fn)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
+      }
+      this.liveReaders(fn, files, found);
+      const consumers = sortConsumers(found);
+      return consumers;
+    });
   }
 
   /**
@@ -2895,18 +2938,17 @@ export class Compiler implements AnalysisHost {
    */
   contextReadersOf(declaration: Ast.VariableDeclaration): readonly Consumer[] {
     const key = `context:${declaration.getSourceFile().fileName}:${declaration.pos}:${declaration.end}`;
-    const cached = this.consumers.get(key);
-    if (cached) return cached;
-    const name = declaration.name.kind === this.backend.ast.SyntaxKind.Identifier ? (declaration.name as Ast.Identifier).text : undefined;
-    const found = new Map<string, Consumer & { start: number }>();
-    for (const file of this.modulesNaming(declaration, name, false, (other) => same(other, declaration))) {
-      const analysis = this.analysisOf(file);
-      if (!analysis) continue;
-      for (const { base, start } of analysis.contextReadersOf(declaration)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
-    }
-    const readers = sortConsumers(found);
-    this.consumers.set(key, readers);
-    return readers;
+    return this.consumers.get(key, () => {
+      const name = declaration.name.kind === this.backend.ast.SyntaxKind.Identifier ? (declaration.name as Ast.Identifier).text : undefined;
+      const found = new Map<string, Consumer & { start: number }>();
+      for (const file of this.modulesNaming(declaration, name, false, (other) => same(other, declaration))) {
+        const analysis = this.analysisOf(file);
+        if (!analysis) continue;
+        for (const { base, start } of analysis.contextReadersOf(declaration)) found.set(`${analysis.file}#${base}`, { file: analysis.file, base, start });
+      }
+      const readers = sortConsumers(found);
+      return readers;
+    });
   }
 
   get signals(): boolean {
@@ -2957,35 +2999,32 @@ export class Compiler implements AnalysisHost {
   /** The modules that provide a context that carries schema data, whose queries its readers add to. */
   contextProvidersOf(declaration: Ast.VariableDeclaration): readonly string[] {
     const key = `${declaration.getSourceFile().fileName}:${declaration.pos}:${declaration.end}`;
-    const cached = this.providers.get(key);
-    if (cached) return cached;
-    const name = declaration.name.kind === this.backend.ast.SyntaxKind.Identifier ? (declaration.name as Ast.Identifier).text : undefined;
-    const files = new Set<string>();
-    for (const file of this.modulesNaming(declaration, name, false, (other) => same(other, declaration))) {
-      const analysis = this.analysisOf(file);
-      if (analysis?.providesContext(declaration)) files.add(analysis.file);
-    }
-    const providers = [...files].sort();
-    this.providers.set(key, providers);
-    return providers;
+    return this.providers.get(key, () => {
+      const name = declaration.name.kind === this.backend.ast.SyntaxKind.Identifier ? (declaration.name as Ast.Identifier).text : undefined;
+      const files = new Set<string>();
+      for (const file of this.modulesNaming(declaration, name, false, (other) => same(other, declaration))) {
+        const analysis = this.analysisOf(file);
+        if (analysis?.providesContext(declaration)) files.add(analysis.file);
+      }
+      const providers = [...files].sort();
+      return providers;
+    });
   }
 
   contextFunctionsOf(declaration: Ast.VariableDeclaration, path: readonly string[]): Passed {
     const key = `${declaration.getSourceFile().fileName}:${declaration.pos}:${declaration.end}:${path.join('.')}`;
-    const cached = this.contextFunctions.get(key);
-    if (cached) return cached;
     // (Asked again while it is worked out, through a provider reading the context it provides: nothing more.)
-    this.contextFunctions.set(key, { fns: [], params: [] });
-    const out: Passed = { fns: [], params: [] };
-    for (const file of this.contextProvidersOf(declaration)) {
-      const passed = this.analysisOf(file)?.contextFunctions(declaration, path);
-      if (!passed) continue;
-      for (const fn of passed.fns) if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
-      out.params.push(...passed.params);
-      out.unknown ??= passed.unknown;
-    }
-    this.contextFunctions.set(key, out);
-    return out;
+    return this.contextFunctions.get(key, () => {
+      const out: Passed = { fns: [], params: [] };
+      for (const file of this.contextProvidersOf(declaration)) {
+        const passed = this.analysisOf(file)?.contextFunctions(declaration, path);
+        if (!passed) continue;
+        for (const fn of passed.fns) if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
+        out.params.push(...passed.params);
+        out.unknown ??= passed.unknown;
+      }
+      return out;
+    }, { value: { fns: [], params: [] } });
   }
 
   /**
@@ -3096,94 +3135,94 @@ export class Compiler implements AnalysisHost {
    * name), and the global declarations of a script or of `declare global`.
    */
   private exportsOf(file: string): readonly { name: string; declaration: Ast.Node; module?: string }[] {
-    const known = this.exportTables.get(file);
-    if (known) return known;
-    const k = this.backend.ast.SyntaxKind;
-    const { SymbolFlags } = this.backend.sync;
-    type Entry = { name: string; declaration: Ast.Node; module?: string };
-    const table: Entry[] = [];
-    const push = (name: string, declaration: Ast.Node, module: string | undefined) =>
-      table.push(module === undefined ? { name, declaration } : { name, declaration, module });
-    const expanded = new Set<Ast.Node>();
-    /** Pushes the exports of a module or namespace; false when it has no symbol (a script). */
-    const addExports = (owner: Ast.Node, module: string | undefined): boolean => {
-      const symbol = this.checker.getSymbolOfNode(owner);
-      if (!symbol) return false;
-      for (const exported of this.checker.getExportsOfModule(symbol)) {
-        const target = exported.flags & SymbolFlags.Alias ? this.facts.aliased(exported) : exported;
-        for (const handle of target?.declarations ?? []) {
-          const declaration = handle.resolve();
-          if (!declaration) continue;
-          push(exported.name, declaration, module);
-          // Its own namespace's members are visible as its properties, under their names.
-          if (isNamespace(declaration) && declaration.getSourceFile().fileName === file) addNamespace(declaration);
-        }
-      }
-      return true;
-    };
-    const isNamespace = (node: Ast.Node) => node.kind === k.ModuleDeclaration && (node as Ast.ModuleDeclaration).name.kind === k.Identifier;
-    const addNamespace = (namespace: Ast.Node) => {
-      if (expanded.has(namespace)) return;
-      expanded.add(namespace);
-      addExports(namespace, undefined);
-    };
-    const statementsOf = (declaration: Ast.ModuleDeclaration): readonly Ast.Statement[] =>
-      declaration.body?.kind === k.ModuleBlock ? (declaration.body as Ast.ModuleBlock).statements : [];
-    /** `export =` among a module's statements, which export tables leave out. */
-    const addExportEquals = (statements: readonly Ast.Statement[], module: string | undefined) => {
-      for (const statement of statements) {
-        if (statement.kind === k.ExportAssignment && (statement as Ast.ExportAssignment).isExportEquals) push('export=', statement, module);
-        // CommonJS: `module.exports = useHook`.
-        if (statement.kind !== k.ExpressionStatement) continue;
-        const assignment = (statement as Ast.ExpressionStatement).expression;
-        if (assignment.kind !== k.BinaryExpression || (assignment as Ast.BinaryExpression).operatorToken.kind !== k.EqualsToken) continue;
-        const left = (assignment as Ast.BinaryExpression).left;
-        if (left.kind !== k.PropertyAccessExpression || (left as Ast.PropertyAccessExpression).name.text !== 'exports') continue;
-        const object = (left as Ast.PropertyAccessExpression).expression;
-        if (object.kind === k.Identifier && (object as Ast.Identifier).text === 'module') push('export=', assignment, module);
-      }
-    };
-    /** Declarations that are global: in a script, or in `declare global`. */
-    const addGlobals = (statements: readonly Ast.Statement[]) => {
-      for (const statement of statements) {
-        if (statement.kind === k.FunctionDeclaration && (statement as Ast.FunctionDeclaration).name) {
-          push((statement as Ast.FunctionDeclaration).name!.text, statement, undefined);
-        } else if (statement.kind === k.VariableStatement) {
-          for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
-            if (declaration.name.kind === k.Identifier) push((declaration.name as Ast.Identifier).text, declaration, undefined);
+    return this.exportTables.get(file, () => {
+      const k = this.backend.ast.SyntaxKind;
+      const { SymbolFlags } = this.backend.sync;
+      type Entry = { name: string; declaration: Ast.Node; module?: string };
+      const table: Entry[] = [];
+      const push = (name: string, declaration: Ast.Node, module: string | undefined) =>
+        table.push(module === undefined ? { name, declaration } : { name, declaration, module });
+      const expanded = new Set<Ast.Node>();
+      /** Pushes the exports of a module or namespace; false when it has no symbol (a script). */
+      const addExports = (owner: Ast.Node, module: string | undefined): boolean => {
+        const symbol = this.checker.getSymbolOfNode(owner);
+        if (!symbol) return false;
+        for (const exported of this.checker.getExportsOfModule(symbol)) {
+          const target = exported.flags & SymbolFlags.Alias ? this.facts.aliased(exported) : exported;
+          for (const handle of target?.declarations ?? []) {
+            const declaration = handle.resolve();
+            if (!declaration) continue;
+            push(exported.name, declaration, module);
+            // Its own namespace's members are visible as its properties, under their names.
+            if (isNamespace(declaration) && declaration.getSourceFile().fileName === file) addNamespace(declaration);
           }
-        } else if (isNamespace(statement)) {
-          push(((statement as Ast.ModuleDeclaration).name as Ast.Identifier).text, statement, undefined);
-          addNamespace(statement);
+        }
+        return true;
+      };
+      const isNamespace = (node: Ast.Node) => node.kind === k.ModuleDeclaration && (node as Ast.ModuleDeclaration).name.kind === k.Identifier;
+      const addNamespace = (namespace: Ast.Node) => {
+        if (expanded.has(namespace)) return;
+        expanded.add(namespace);
+        addExports(namespace, undefined);
+      };
+      const statementsOf = (declaration: Ast.ModuleDeclaration): readonly Ast.Statement[] =>
+        declaration.body?.kind === k.ModuleBlock ? (declaration.body as Ast.ModuleBlock).statements : [];
+      /** `export =` among a module's statements, which export tables leave out. */
+      const addExportEquals = (statements: readonly Ast.Statement[], module: string | undefined) => {
+        for (const statement of statements) {
+          if (statement.kind === k.ExportAssignment && (statement as Ast.ExportAssignment).isExportEquals) push('export=', statement, module);
+          // CommonJS: `module.exports = useHook`.
+          if (statement.kind !== k.ExpressionStatement) continue;
+          const assignment = (statement as Ast.ExpressionStatement).expression;
+          if (assignment.kind !== k.BinaryExpression || (assignment as Ast.BinaryExpression).operatorToken.kind !== k.EqualsToken) continue;
+          const left = (assignment as Ast.BinaryExpression).left;
+          if (left.kind !== k.PropertyAccessExpression || (left as Ast.PropertyAccessExpression).name.text !== 'exports') continue;
+          const object = (left as Ast.PropertyAccessExpression).expression;
+          if (object.kind === k.Identifier && (object as Ast.Identifier).text === 'module') push('export=', assignment, module);
+        }
+      };
+      /** Declarations that are global: in a script, or in `declare global`. */
+      const addGlobals = (statements: readonly Ast.Statement[]) => {
+        for (const statement of statements) {
+          if (statement.kind === k.FunctionDeclaration && (statement as Ast.FunctionDeclaration).name) {
+            push((statement as Ast.FunctionDeclaration).name!.text, statement, undefined);
+          } else if (statement.kind === k.VariableStatement) {
+            for (const declaration of (statement as Ast.VariableStatement).declarationList.declarations) {
+              if (declaration.name.kind === k.Identifier) push((declaration.name as Ast.Identifier).text, declaration, undefined);
+            }
+          } else if (isNamespace(statement)) {
+            push(((statement as Ast.ModuleDeclaration).name as Ast.Identifier).text, statement, undefined);
+            addNamespace(statement);
+          }
+        }
+      };
+      const sourceFile = this.program.getSourceFile(file);
+      if (sourceFile) {
+        // A script has no module symbol (an ES or CommonJS module does): its declarations are global.
+        const isModule = addExports(sourceFile, undefined);
+        if (isModule) addExportEquals(sourceFile.statements, undefined);
+        else addGlobals(sourceFile.statements);
+        for (const statement of sourceFile.statements) {
+          if (statement.kind !== k.ModuleDeclaration) continue;
+          const declaration = statement as Ast.ModuleDeclaration;
+          if (declaration.name.kind === k.StringLiteral) {
+            const module = (declaration.name as Ast.StringLiteral).text;
+            addExports(declaration, module);
+            addExportEquals(statementsOf(declaration), module);
+          } else if (isModule && (declaration.name as Ast.Identifier).text === 'global') {
+            addGlobals(statementsOf(declaration));
+          }
         }
       }
-    };
-    const sourceFile = this.program.getSourceFile(file);
-    if (sourceFile) {
-      // A script has no module symbol (an ES or CommonJS module does): its declarations are global.
-      const isModule = addExports(sourceFile, undefined);
-      if (isModule) addExportEquals(sourceFile.statements, undefined);
-      else addGlobals(sourceFile.statements);
-      for (const statement of sourceFile.statements) {
-        if (statement.kind !== k.ModuleDeclaration) continue;
-        const declaration = statement as Ast.ModuleDeclaration;
-        if (declaration.name.kind === k.StringLiteral) {
-          const module = (declaration.name as Ast.StringLiteral).text;
-          addExports(declaration, module);
-          addExportEquals(statementsOf(declaration), module);
-        } else if (isModule && (declaration.name as Ast.Identifier).text === 'global') {
-          addGlobals(statementsOf(declaration));
-        }
-      }
-    }
-    this.exportTables.set(file, table);
-    return table;
+      return table;
+    });
   }
 
   /** The caller index, brought up to date with this snapshot's files. */
   private callerIndex(): CallerIndex {
     if (!this.indexFresh) {
-      this.callers.refresh(this.program, this.api);
+      // It reads every file; what it answers is recorded as names and importers, so the reads stay with it.
+      within({ id: '', file: '', texts: new Set(), entered: new Set(), barrier: true }, () => this.callers.refresh(this.program, this.api));
       this.indexFresh = true;
     }
     return this.callers;
@@ -3208,38 +3247,37 @@ export class Compiler implements AnalysisHost {
   private callSitesOf(fn: FnNode): readonly (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[] {
     const k = this.backend.ast.SyntaxKind;
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
-    const cached = this.callSites.get(key);
-    if (cached) return cached;
-    let declaration: Ast.Node | undefined = fn;
-    if (fn.kind === k.ArrowFunction || fn.kind === k.FunctionExpression) {
-      let node = fn.parent;
-      while (
-        node &&
-        (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression ||
-          node.kind === k.CallExpression)
-      ) {
-        node = node.parent;
+    return this.callSites.get(key, () => {
+      let declaration: Ast.Node | undefined = fn;
+      if (fn.kind === k.ArrowFunction || fn.kind === k.FunctionExpression) {
+        let node = fn.parent;
+        while (
+          node &&
+          (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression ||
+            node.kind === k.CallExpression)
+        ) {
+          node = node.parent;
+        }
+        declaration = node && node.kind === k.VariableDeclaration ? node : undefined;
       }
-      declaration = node && node.kind === k.VariableDeclaration ? node : undefined;
-    }
-    const sites: (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[] = [];
-    if (declaration) this.projectWideLookup = true;
-    for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
-      const call = usage.call?.resolve();
-      if (call && (call.kind === k.CallExpression || call.kind === k.NewExpression)) {
-        sites.push(call as Ast.CallExpression);
-        continue;
+      const sites: (Ast.CallExpression | Ast.NewExpression | Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[] = [];
+      if (declaration) this.projectWideLookup = true;
+      for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
+        const call = usage.call?.resolve();
+        if (call && (call.kind === k.CallExpression || call.kind === k.NewExpression)) {
+          sites.push(call as Ast.CallExpression);
+          continue;
+        }
+        // JSX: the reference is the tag name.
+        const name = usage.name.resolve();
+        const element = name?.parent;
+        if (element && (element.kind === k.JsxSelfClosingElement || element.kind === k.JsxOpeningElement) &&
+            (element as Ast.JsxSelfClosingElement).tagName.pos === name.pos && (element as Ast.JsxSelfClosingElement).tagName.end === name.end) {
+          sites.push(element as Ast.JsxSelfClosingElement);
+        }
       }
-      // JSX: the reference is the tag name.
-      const name = usage.name.resolve();
-      const element = name?.parent;
-      if (element && (element.kind === k.JsxSelfClosingElement || element.kind === k.JsxOpeningElement) &&
-          (element as Ast.JsxSelfClosingElement).tagName.pos === name.pos && (element as Ast.JsxSelfClosingElement).tagName.end === name.end) {
-        sites.push(element as Ast.JsxSelfClosingElement);
-      }
-    }
-    this.callSites.set(key, sites);
-    return sites;
+      return sites;
+    });
   }
 
   /**
@@ -3309,50 +3347,49 @@ export class Compiler implements AnalysisHost {
   returnedUse(fn: FnNode): Ast.Node | undefined {
     const k = this.backend.ast.SyntaxKind;
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}`;
-    if (this.returnedUses.has(key)) return this.returnedUses.get(key) ?? undefined;
-    this.returnedUses.set(key, null);
-    const declaration = this.namingDeclaration(fn);
-    let use: Ast.Node | undefined = declaration ? undefined : fn;
-    if (declaration) this.projectWideLookup = true;
-    for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
-      if (use) break;
-      const call = usage.call?.resolve();
-      const name = usage.name.resolve();
-      if (call?.kind === k.CallExpression) {
-        use = this.analysisOf(call.getSourceFile().fileName)?.resultUse(call as Ast.CallExpression) ?? undefined;
-        continue;
+    return this.returnedUses.get(key, () => {
+      const declaration = this.namingDeclaration(fn);
+      let use: Ast.Node | undefined = declaration ? undefined : fn;
+      if (declaration) this.projectWideLookup = true;
+      for (const usage of declaration ? this.languageService.getSignatureUsage(declaration) : []) {
+        if (use) break;
+        const call = usage.call?.resolve();
+        const name = usage.name.resolve();
+        if (call?.kind === k.CallExpression) {
+          use = this.analysisOf(call.getSourceFile().fileName)?.resultUse(call as Ast.CallExpression) ?? undefined;
+          continue;
+        }
+        // Its own name, an import or export of it, `typeof` it: no use of what it returns.
+        if (!this.notAUse(name)) use = name;
       }
-      // Its own name, an import or export of it, `typeof` it: no use of what it returns.
-      if (!this.notAUse(name)) use = name;
-    }
-    this.returnedUses.set(key, use ?? null);
-    return use;
+      return use;
+    }, { value: undefined });
   }
 
   listWriter(variable: Ast.VariableDeclaration, elsewhere = false): Ast.Node | undefined {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}${elsewhere ? ':elsewhere' : ''}`;
-    if (this.listWriters.has(key)) return this.listWriters.get(key);
-    const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
-    let writer: Ast.Node | undefined;
-    // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
-    for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
-      if (elsewhere && file === home) continue;
-      // (The generated schema module has no analysis, and writes nothing of the project.)
-      writer = this.analysisOf(file)?.writesList(variable);
-      if (writer) break;
-    }
-    // A module that loads it with `import()` or `require()` may change it under any name.
-    if (!writer) {
-      this.watchesImporters.add(home);
-      for (const file of [...this.callerIndex().importersOf(home)].sort()) {
-        if (file === home) continue;
-        writer = this.analysisOf(file)?.dynamicLoadOf(home);
+    return this.listWriters.get(key, () => {
+      const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+      let writer: Ast.Node | undefined;
+      // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
+      for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+        if (elsewhere && file === home) continue;
+        // (The generated schema module has no analysis, and writes nothing of the project.)
+        writer = this.analysisOf(file)?.writesList(variable);
         if (writer) break;
       }
-    }
-    this.listWriters.set(key, writer);
-    return writer;
+      // A module that loads it with `import()` or `require()` may change it under any name.
+      if (!writer) {
+        this.watchesImporters.add(home);
+        for (const file of [...this.callerIndex().importersOf(home)].sort()) {
+          if (file === home) continue;
+          writer = this.analysisOf(file)?.dynamicLoadOf(home);
+          if (writer) break;
+        }
+      }
+      return writer;
+    });
   }
 
   exportsNamed(file: string, name: string): readonly Ast.Node[] {
@@ -3362,41 +3399,40 @@ export class Compiler implements AnalysisHost {
   mapUse(variable: Ast.VariableDeclaration): { node: Ast.Node; changed: boolean } | 'unseen' | undefined {
     const home = variable.getSourceFile().fileName;
     const key = `${home}:${variable.pos}:${variable.end}`;
-    if (this.mapUses.has(key)) return this.mapUses.get(key);
-    const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
-    let use: { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
-    // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
-    for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
-      use = this.analysisOf(file)?.mapUseIn(variable);
-      if (use) break;
-    }
-    if (!use) {
-      for (const file of [...this.callerIndex().importersOf(home)].sort()) {
-        if (file === home) continue;
-        const load = this.analysisOf(file)?.dynamicLoadOf(home);
-        if (load) {
-          use = { node: load, changed: true };
-          break;
+    return this.mapUses.get(key, () => {
+      const name = variable.name.kind === this.backend.ast.SyntaxKind.Identifier ? (variable.name as Ast.Identifier).text : undefined;
+      let use: { node: Ast.Node; changed: boolean } | 'unseen' | undefined;
+      // Every module that can name it, in a stable order: the one named in a message does not depend on the request.
+      for (const file of this.modulesNaming(variable, name, false, (other) => same(other, variable)).sort()) {
+        use = this.analysisOf(file)?.mapUseIn(variable);
+        if (use) break;
+      }
+      if (!use) {
+        for (const file of [...this.callerIndex().importersOf(home)].sort()) {
+          if (file === home) continue;
+          const load = this.analysisOf(file)?.dynamicLoadOf(home);
+          if (load) {
+            use = { node: load, changed: true };
+            break;
+          }
         }
       }
-    }
-    this.mapUses.set(key, use);
-    return use;
+      return use;
+    });
   }
 
   membersNamed(name: string): readonly Member[] {
     // A structural implementation or prototype write can be declared in an unrelated module,
     // including the first implementation of a member for which the old search found none.
     this.searchedMembers.add(name);
-    const cached = this.memberIndex.get(name);
-    if (cached) return cached;
-    const members: Member[] = [];
-    // Every module that mentions the name, in a stable order. (A prototype set and a write of a name
-    // the compiler cannot tell are indexed under names no code spells: the built-ins that make them.)
-    const files = this.filesSpelling(name);
-    for (const file of [...files].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
-    this.memberIndex.set(name, members);
-    return members;
+    return this.memberIndex.get(name, () => {
+      const members: Member[] = [];
+      // Every module that mentions the name, in a stable order. (A prototype set and a write of a name
+      // the compiler cannot tell are indexed under names no code spells: the built-ins that make them.)
+      const files = this.filesSpelling(name);
+      for (const file of [...files].sort()) members.push(...(this.analysisOf(file)?.membersNamed(name) ?? []));
+      return members;
+    });
   }
 
   memberFunctions(member: Member): Passed {
@@ -3421,47 +3457,46 @@ export class Compiler implements AnalysisHost {
 
   bindersOf(fn: FnNode, index: number, path: readonly string[]): Binders {
     const key = `${fn.getSourceFile().fileName}:${fn.pos}:${fn.end}:${index}:${path.join('.')}`;
-    const cached = this.binders.get(key);
-    if (cached) return cached;
-    const found = new Map<string, FnNode>();
-    const seen = new Set<string>();
-    let overflow = false;
-    let unknown: Ast.Node | undefined;
-    let untyped: Ast.Node | undefined;
-    const k = this.backend.ast.SyntaxKind;
-    // Callbacks passed on (`<Row onSelect={onSelect} />`) lead to the callers of the component passing them.
-    const visit = (callee: FnNode, at: number, into: readonly string[], hops: number) => {
-      const id = `${callee.getSourceFile().fileName}:${callee.pos}:${at}:${into.join('.')}`;
-      if (seen.has(id)) return;
-      seen.add(id);
-      if (hops > MAX_CALLBACK_HOPS) {
-        overflow = true;
-        return;
-      }
-      const sites = this.callSitesOf(callee);
-      const passes = sites.map((site) => this.analysisOf(site.getSourceFile().fileName)?.callbacksPassed(site, at, into));
-      // A function literal nothing names: the call it is handed to calls it (`columns.map((column) => ...)`).
-      if (!sites.length && (callee.kind === k.ArrowFunction || callee.kind === k.FunctionExpression)) {
-        passes.push(this.analysisOf(callee.getSourceFile().fileName)?.literalBinders(callee, at, into));
-      }
-      // `(read = (todo) => todo.text) => ...`: a call that passes nothing there runs the default.
-      if (!into.length) passes.push(this.analysisOf(callee.getSourceFile().fileName)?.parameterDefault(callee, at));
-      for (const passed of passes) {
-        for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
-        for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);
-        unknown ??= passed?.unknown;
-        untyped ??= passed?.untyped;
-      }
-    };
-    visit(fn, index, path, 0);
-    // Spreads print in the order they are added: keep it independent of the language service.
-    const fns = [...found.values()].sort((a, b) => {
-      const [fa, fb] = [a.getSourceFile().fileName, b.getSourceFile().fileName];
-      return fa < fb ? -1 : fa > fb ? 1 : a.pos - b.pos;
+    return this.binders.get(key, () => {
+      const found = new Map<string, FnNode>();
+      const seen = new Set<string>();
+      let overflow = false;
+      let unknown: Ast.Node | undefined;
+      let untyped: Ast.Node | undefined;
+      const k = this.backend.ast.SyntaxKind;
+      // Callbacks passed on (`<Row onSelect={onSelect} />`) lead to the callers of the component passing them.
+      const visit = (callee: FnNode, at: number, into: readonly string[], hops: number) => {
+        const id = `${callee.getSourceFile().fileName}:${callee.pos}:${at}:${into.join('.')}`;
+        if (seen.has(id)) return;
+        seen.add(id);
+        if (hops > MAX_CALLBACK_HOPS) {
+          overflow = true;
+          return;
+        }
+        const sites = this.callSitesOf(callee);
+        const passes = sites.map((site) => this.analysisOf(site.getSourceFile().fileName)?.callbacksPassed(site, at, into));
+        // A function literal nothing names: the call it is handed to calls it (`columns.map((column) => ...)`).
+        if (!sites.length && (callee.kind === k.ArrowFunction || callee.kind === k.FunctionExpression)) {
+          passes.push(this.analysisOf(callee.getSourceFile().fileName)?.literalBinders(callee, at, into));
+        }
+        // `(read = (todo) => todo.text) => ...`: a call that passes nothing there runs the default.
+        if (!into.length) passes.push(this.analysisOf(callee.getSourceFile().fileName)?.parameterDefault(callee, at));
+        for (const passed of passes) {
+          for (const binder of passed?.fns ?? []) found.set(`${binder.getSourceFile().fileName}:${binder.pos}:${binder.end}`, binder);
+          for (const param of passed?.params ?? []) visit(param.fn, param.index, param.path, hops + 1);
+          unknown ??= passed?.unknown;
+          untyped ??= passed?.untyped;
+        }
+      };
+      visit(fn, index, path, 0);
+      // Spreads print in the order they are added: keep it independent of the language service.
+      const fns = [...found.values()].sort((a, b) => {
+        const [fa, fb] = [a.getSourceFile().fileName, b.getSourceFile().fileName];
+        return fa < fb ? -1 : fa > fb ? 1 : a.pos - b.pos;
+      });
+      const binders: Binders = { fns, overflow, unknown, untyped };
+      return binders;
     });
-    const binders: Binders = { fns, overflow, unknown, untyped };
-    this.binders.set(key, binders);
-    return binders;
   }
 
   /**
@@ -3805,7 +3840,7 @@ export class Compiler implements AnalysisHost {
   /** With `serverComponents`: whether a module's output depends on the modules importing it (see `dependencyOf`). */
   private dependsOnImporters(file: string): boolean {
     if (!this.config.serverComponents || !this.isProjectSource(file) || /\.d\.[cm]?ts$/.test(file)) return false;
-    const sourceFile = this.sourceFileOf(file);
+    const sourceFile = this.serverSourceFile(file);
     return !!sourceFile && this.server().dependsOnImporters(sourceFile);
   }
 
@@ -3944,7 +3979,7 @@ export class Compiler implements AnalysisHost {
   }
 
   /** Per snapshot: whether a fragment's function can take the keys a site passes (see `takesKeys`). */
-  private canTake = new Map<FragmentIR, boolean>();
+  private canTake = new ReadingCache<FragmentIR, boolean>();
 
   /**
    * Whether the function owning a fragment can take the response keys a JSX site passes it
@@ -3954,25 +3989,24 @@ export class Compiler implements AnalysisHost {
    * arguments it is passed is where the keys do not reach.
    */
   private canTakeKeys(fragment: FragmentIR): boolean {
-    const known = this.canTake.get(fragment);
-    if (known !== undefined) return known;
-    let result = false;
-    const analysis = this.analyze(fragment.file);
-    const fn = analysis?.fragmentFunction(fragment);
-    if (analysis && fn && this.linker.valueNames(fragment).size) {
-      const k = this.backend.ast.SyntaxKind;
-      let declared: Ast.Identifier | undefined;
-      if (fn.kind === k.FunctionDeclaration) declared = (fn as Ast.FunctionDeclaration).name;
-      else {
-        let node = fn.parent;
-        while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression || node.kind === k.CallExpression)) node = node.parent;
-        if (node?.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier) declared = (node as Ast.VariableDeclaration).name as Ast.Identifier;
+    return this.canTake.get(fragment, () => {
+      let result = false;
+      const analysis = this.analyze(fragment.file);
+      const fn = analysis?.fragmentFunction(fragment);
+      if (analysis && fn && this.linker.valueNames(fragment).size) {
+        const k = this.backend.ast.SyntaxKind;
+        let declared: Ast.Identifier | undefined;
+        if (fn.kind === k.FunctionDeclaration) declared = (fn as Ast.FunctionDeclaration).name;
+        else {
+          let node = fn.parent;
+          while (node && (node.kind === k.ParenthesizedExpression || node.kind === k.AsExpression || node.kind === k.SatisfiesExpression || node.kind === k.CallExpression)) node = node.parent;
+          if (node?.kind === k.VariableDeclaration && (node as Ast.VariableDeclaration).name.kind === k.Identifier) declared = (node as Ast.VariableDeclaration).name as Ast.Identifier;
+        }
+        const parameter = analysis.keyParameter(fragment);
+        result = !(declared && this.calledOnlyByName(fn, declared)) && !('reason' in parameter) && !analysis.keyReadsProblem(fragment, this.linker.dependentKeys(fragment));
       }
-      const parameter = analysis.keyParameter(fragment);
-      result = !(declared && this.calledOnlyByName(fn, declared)) && !('reason' in parameter) && !analysis.keyReadsProblem(fragment, this.linker.dependentKeys(fragment));
-    }
-    this.canTake.set(fragment, result);
-    return result;
+      return result;
+    });
   }
 
   /**
@@ -4099,6 +4133,12 @@ export class Compiler implements AnalysisHost {
 
   /** Resolves the fragments an operation spreads, across modules, into one document. */
   link(operation: OperationIR): LinkedOperation {
+    // Under the frame of its module's links: what linking reads of other files is recorded in `linkUses`.
+    const file = this.analysisOf(operation.file)?.file ?? operation.file;
+    return within(frameOf(this.usesOf(file), `link:${file}`, file), () => this.linkOnce(operation));
+  }
+
+  private linkOnce(operation: OperationIR): LinkedOperation {
     const cached = this.links.get(operation);
     if (cached) return cached;
     if (operation.derived) {
@@ -4560,7 +4600,7 @@ export class Compiler implements AnalysisHost {
     }
 
     const operations = analysis.operations.map((operation) => this.link(operation));
-    const diagnostics = this.shown(unique([...this.parseDiagnostics(analysis), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
+    const diagnostics = this.shown(unique([...this.ownDiagnostics(analysis, undefined, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
     // Computed when the module is done: rewriting it can still ask about other modules.
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     const done = <T extends { code: string | undefined }>(result: T, written: ReadonlySet<string> = new Set()) => {
@@ -4577,7 +4617,7 @@ export class Compiler implements AnalysisHost {
     // can: a module that only calls `connect` is rewritten for that alone.
     const imports = analysis.importEdits(connectRuntimeOf(this.config));
     // Development builds wrap what a client component receives from a server component again (see `ServerGraph.snapshotEdits`).
-    const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.sourceFileOf(analysis.file)!, SNAPSHOT_BINDING) : [];
+    const snapshots = options.verify && this.config.serverComponents ? this.server().snapshotEdits(this.serverSourceFile(analysis.file)!, SNAPSHOT_BINDING) : [];
     this.recordKeyPlan(analysis);
     const keySites = this.keySites(analysis);
     const keyed = keySites.constants.size > 0 || keySites.takers.size > 0;
@@ -4680,6 +4720,15 @@ export class Compiler implements AnalysisHost {
     return partKeys(fragment, (name, file) => this.analyze(file)?.fragments.get(name), (type) => this.identityOf(type), (type, field) => this.schema.field(type, field)?.type);
   }
 
+  /**
+   * What each analysis and each module's links read of other files' text in this snapshot, which
+   * analyses and links they entered, and the files read with none running (see text-reads.ts).
+   */
+  textReads(): { analyses: ReadonlyMap<string, TextReads>; links: ReadonlyMap<string, TextReads>; diagnostics: ReadonlyMap<string, TextReads>; unattributed: ReadonlyMap<string, number> } {
+    const of = (uses: ReadonlyMap<string, Uses>) => new Map([...uses].map(([file, { texts, entered }]) => [file, { texts, entered }]));
+    return { analyses: of(this.analysisUses), links: of(this.linkUses), diagnostics: of(this.diagnosticUses), unattributed: this.unattributed };
+  }
+
   /** The source file of a module of the project. */
   sourceFileOf(file: string): Ast.SourceFile | undefined {
     return this.program.getSourceFile(file);
@@ -4716,7 +4765,14 @@ export class Compiler implements AnalysisHost {
   }
 
   private server(): ServerGraph {
+    entered(WHOLE_PROJECT);
     return (this.serverGraph ??= new ServerGraph(this));
+  }
+
+  /** A module's source file to ask the server graph about: read for the graph, which reads every file (`WHOLE_PROJECT`). */
+  private serverSourceFile(file: string): Ast.SourceFile | undefined {
+    const graph = this.server();
+    return within(graph.frame, () => this.sourceFileOf(file));
   }
 
   /**
@@ -4819,7 +4875,7 @@ export class Compiler implements AnalysisHost {
   private serverDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
     if (!this.config.serverComponents) return [];
     const out: Diagnostic[] = [];
-    for (const finding of this.server().findings(this.sourceFileOf(analysis.file)!)) {
+    for (const finding of this.server().findings(this.serverSourceFile(analysis.file)!)) {
       if (finding.code === 'visitor') {
         out.push(analysis.diagnostic('warning', codes.visitorWithoutVisitor, finding.start, finding.end,
           (finding.top
@@ -4920,6 +4976,20 @@ export class Compiler implements AnalysisHost {
     const more = found.length > 1 ? ` (and ${found.length - 1} more after it)` : '';
     return [analysis.diagnostic('error', codes.unparsable, first.pos, Math.max(first.end, first.pos),
       `${relative(this.config.root, analysis.file)} does not parse: ${first.text.replace(/\.$/, '')}${more}. Its reads cannot be followed until it does.`)];
+  }
+
+  /**
+   * A module's own diagnostics, besides those of its operations: its analysis's, and the checks
+   * of its text the compiler makes itself. What they read of other files is recorded for the
+   * module in `diagnosticUses`.
+   */
+  private ownDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]> | undefined, stripDocuments: boolean | 'production'): Diagnostic[] {
+    let uses = this.diagnosticUses.get(analysis.file);
+    if (!uses) this.diagnosticUses.set(analysis.file, (uses = newUses()));
+    return within(frameOf(uses, `diagnostics:${analysis.file}`, analysis.file), () => [
+      ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
+      ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
+    ]);
   }
 
   private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
@@ -5064,8 +5134,7 @@ export class Compiler implements AnalysisHost {
       const analysis = this.analyze(queue[index]!);
       if (!analysis || visited.has(analysis.file)) continue;
       visited.add(analysis.file);
-      diagnostics.push(...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis), ...this.casingDiagnostics(analysis),
-        ...this.graphcacheDiagnostics(analysis, this.config.persisted?.stripDocuments ?? false));
+      diagnostics.push(...this.ownDiagnostics(analysis, parsed, this.config.persisted?.stripDocuments ?? false));
       for (const fragment of analysis.fragments.values()) {
         // `Foo.test.tsx` and `Foo.tsx` make the same names: the test's reads are never in the app's
         // documents (see `appLinker`), and a test's own query that uses both is reported where it is linked.
@@ -5214,9 +5283,13 @@ export class Compiler implements AnalysisHost {
       const big = paths(b);
       return [...paths(a)].every((path) => big.has(path));
     };
-    for (const linked of operations) {
+    // In the order of the source, by file and then position: the first of two is kept, whichever
+    // order the program lists its files in (which an edit can change).
+    const definitions = operations.flatMap((linked) => {
       const operation = this.analyze(linked.file)?.operations.find((candidate) => candidate.name === linked.name);
-      if (!operation?.definition || !operation.set.fields.size) continue;
+      return operation?.definition && operation.set.fields.size ? [{ linked, operation }] : [];
+    }).sort((a, b) => (a.operation.file < b.operation.file ? -1 : a.operation.file > b.operation.file ? 1 : a.operation.start - b.operation.start));
+    for (const { linked, operation } of definitions) {
       const analysis = this.analyze(operation.file)!;
       // A definition with an error is reported for that first.
       if (analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= operation.start && diagnostic.end <= operation.end)) continue;

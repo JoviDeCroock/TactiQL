@@ -8,6 +8,10 @@
  * get their own country, in their page's HTML and in their browser's later requests; a call with
  * its own values (the US price) does not change the client's; `api.setDirectives()` in one
  * browser changes that browser's requests only.
+ *
+ * The country from a cookie (`/shop/[id]`, the guide's recipe): two visitors with two cookies at
+ * once each get their own, in the HTML and after hydration; the picker asks once in the new
+ * country without a reload, and the next server navigation renders in the cookie's.
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -150,8 +154,8 @@ async function serve(distDir: string): Promise<Server> {
 /** A browser request to `/graphql`: its variables (the operation is the one query of the app). */
 type Sent = Record<string, unknown>;
 
-/** A visitor's browser, with the requests its tab sends to `/graphql`. */
-function visitor(): { browser: Browser; sent: Sent[] } {
+/** A visitor's browser, with the requests its tab sends to `/graphql`; with a `country` cookie for `url`, if given. */
+function visitor(cookie?: { url: string; country: string }): { browser: Browser; sent: Sent[] } {
   const sent: Sent[] = [];
   const browser = new Browser({
     settings: {
@@ -169,6 +173,7 @@ function visitor(): { browser: Browser; sent: Sent[] } {
       },
     },
   });
+  if (cookie) browser.defaultContext.cookieContainer.addCookies([{ key: 'country', value: cookie.country, originURL: new URL(cookie.url), path: '/' }]);
   return { browser, sent };
 }
 
@@ -178,11 +183,11 @@ const click = (page: BrowserPage, selector: string) => ($(page, selector) as unk
 /** React attaches its fiber to elements it hydrated. */
 const isHydrated = (element: object | null) => !!element && Object.keys(element).some((key) => key.startsWith('__reactFiber'));
 
-async function open(browser: Browser, url: string): Promise<BrowserPage> {
+async function open(browser: Browser, url: string, hydrated = '#next'): Promise<BrowserPage> {
   const page = browser.newPage();
   await page.goto(url);
   await page.waitUntilComplete();
-  await until(() => isHydrated($(page, '#next')), 20_000, () => page.virtualConsolePrinter.readAsString());
+  await until(() => isHydrated($(page, hydrated)), 20_000, () => page.virtualConsolePrinter.readAsString());
   return page;
 }
 
@@ -256,5 +261,57 @@ describe.each<Bundler>(['turbopack', 'webpack'])('two countries, next build and 
     expect(us.sent).toEqual([{ id: 'p3', inContext_country: 'US' }]);
     expect(canada.sent).toEqual([{ id: 'p2', inContext_country: 'MX' }, { id: 'p3', inContext_country: 'MX' }]);
     expect([text(a, '#us'), text(b, '#us')]).toEqual(['US 10', 'US 10']);
+  }, compileLimit(6));
+
+  it('the country from a cookie: two visitors at once, each one\'s in the HTML and after hydration, nothing asked', async () => {
+    const url = server!.url;
+    const pages = await Promise.all(Array.from({ length: 4 }, () => ['CA', 'US']).flat().map(async (country) =>
+      [country, await (await fetch(`${url}/shop/p1`, { headers: { cookie: `country=${country}` } })).text()] as const));
+    for (const [country, html] of pages) {
+      expect(/id="shop-price">([^<]*)</.exec(html)?.[1], country).toBe(`${country} 10`);
+      expect(html, country).not.toContain(country === 'US' ? 'CA 10' : 'US 10');
+    }
+    const canada = visitor({ url, country: 'CA' });
+    const us = visitor({ url, country: 'US' });
+    browsers.push(canada.browser, us.browser);
+    const [a, b] = await Promise.all([open(canada.browser, `${url}/shop/p1`, '#shop-next'), open(us.browser, `${url}/shop/p1`, '#shop-next')]);
+    // Hydrated from what <Hydrate> sent, in the cookie's country: nothing asked.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect([canada.sent, us.sent]).toEqual([[], []]);
+    expect([text(a, '#shop-price'), text(b, '#shop-price')]).toEqual(['CA 10', 'US 10']);
+  }, compileLimit(6));
+
+  it('the country from a cookie: the picker asks once in the new one without a reload, and the next server navigation follows the cookie', async () => {
+    const url = server!.url;
+    const canada = visitor({ url, country: 'CA' });
+    const us = visitor({ url, country: 'US' });
+    browsers.push(canada.browser, us.browser);
+    const [a, b] = await Promise.all([open(canada.browser, `${url}/shop/p1`, '#shop-next'), open(us.browser, `${url}/shop/p1`, '#shop-next')]);
+    // A reload would start a new window, without this.
+    const window = a.mainFrame.window as unknown as { stillHere?: boolean };
+    window.stillHere = true;
+
+    click(a, '#pick-MX');
+    await until(() => text(a, '#shop-price') === 'MX 10', 20_000, () => String(text(a, '#shop-price')));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(canada.sent).toEqual([{ id: 'p1', inContext_country: 'MX' }]);
+    expect(a.mainFrame.document.cookie).toContain('country=MX');
+    expect(window.stillHere).toBe(true);
+
+    // The next product: the server renders it in the cookie's country, and the browser asks nothing.
+    canada.sent.length = 0;
+    await fetch(`${url}/graphql`, { method: 'DELETE' });
+    click(a, '#shop-next');
+    await until(() => text(a, '#shop-price') === 'MX 20', 20_000, () => String(text(a, '#shop-price')));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(canada.sent).toEqual([]);
+    expect(window.stillHere).toBe(true);
+    const log = (await (await fetch(`${url}/graphql`)).json()) as { variables: Record<string, unknown> }[];
+    expect(log.map((entry) => entry.variables)).toEqual([{ id: 'p2', inContext_country: 'MX' }]);
+
+    // The other visitor's cookie and requests are its own.
+    click(b, '#shop-next');
+    await until(() => text(b, '#shop-price') === 'US 20', 20_000, () => String(text(b, '#shop-price')));
+    expect(us.sent).toEqual([]);
   }, compileLimit(6));
 });

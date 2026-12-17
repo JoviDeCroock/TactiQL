@@ -9,6 +9,7 @@ import type * as Fs from 'typescript/fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { watchTextReads } from './text-reads.ts';
 
 export type { Sync, Ast };
 
@@ -78,6 +79,8 @@ function find(name: BackendName, from: string): Found | undefined {
     version,
     load: async () => {
       const [sync, ast, fs] = await Promise.all(paths.map((path) => import(pathToFileURL(path).href)));
+      // Every node and source file the checker hands out is a read of that file's text (see text-reads.ts).
+      watchTextReads(sync);
       return { name, sync, ast, fs };
     },
   };

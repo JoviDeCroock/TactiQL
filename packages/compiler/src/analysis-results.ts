@@ -5,6 +5,7 @@
 import type { Ast } from './backend.ts';
 import type { Argument, OperationIR, RootIR, SelectionSet } from './ir.ts';
 import type { FnNode } from './analyze.ts';
+import type { Lazy } from './text-reads.ts';
 
 /** A place in a function's parameters that receives schema data, i.e. a fragment. */
 export interface Slot {
@@ -56,9 +57,9 @@ export interface Member {
    * Whether this is a write onto an object a binding makes that never leaves it (`const r = new Base(); r.render = f`):
    * no other value sees it. Asked only of the candidates of a call (see `memberImplementations`), answered once.
    */
-  local?: () => boolean;
+  local?: Lazy<boolean>;
   /** For a write the index took from a call by how it is spelled (`Object.assign(r, ...)`): whether it is the built-in's. */
-  builtin?: () => boolean;
+  builtin?: Lazy<boolean>;
 }
 
 /** The functions callers bind to a callback parameter, as far as the compiler can find them. */
