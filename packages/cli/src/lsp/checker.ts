@@ -1,0 +1,186 @@
+/**
+ * The worker thread of a project and the checker process its compiler runs: started, restarted
+ * when the project's config, schema or a tsconfig changes (or the checker ended), and stopped.
+ *
+ * A restart is single-flight: one asked while the old worker stops joins it, since the worker it
+ * starts reads the files as they are then. A check that runs when the worker stops is not waited
+ * for: its checker is ended by the pid the worker reported, and only while that pid is still a
+ * child of this process.
+ */
+import { spawnSync } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
+import type { FromWorker, Job, JobResult, Ready } from './wire.ts';
+
+export interface CheckerEvents {
+  /** A line for the log (the worker's own error). */
+  log(message: string): void;
+  /** Whether a check runs that is not held (`holdJobs`): a stop cuts it short. */
+  cutting(): boolean;
+  ready(message: Ready): void;
+  failed(message: string): void;
+  result(result: JobResult): void;
+  error(message: Extract<FromWorker, { type: 'error' }>): void;
+  /** The worker ended on its own (or was terminated): the job it had is gone. */
+  exited(): void;
+}
+
+export class Checker {
+  state: 'starting' | 'ready' | 'failed' = 'starting';
+  backend: string | undefined;
+  checkerPid: number | undefined;
+  /** Live watchdogs in the worker when it closed (0: none left running). */
+  watchdogsAtClose: number | undefined;
+  /** Timers that kept its worker alive when it closed (0: none; one would hold the shutdown's reply). */
+  timersAtClose: number | undefined;
+  /** Checks cut short: a restart or shutdown that found one running ended its checker. */
+  interrupted = 0;
+
+  private readonly configFile: string;
+  private readonly root: string;
+  private readonly events: CheckerEvents;
+  private worker: Worker | undefined;
+  /** Shut down: what the worker still sends is of no use, and no restart starts one. */
+  private closed = false;
+  private closing: Promise<void> | undefined;
+  private restarting: Promise<void> | undefined;
+  private release: (() => void) | undefined;
+
+  constructor(configFile: string, root: string, events: CheckerEvents) {
+    this.configFile = configFile;
+    this.root = root;
+    this.events = events;
+  }
+
+  /** Whether a worker runs (it may still be starting). */
+  get running(): boolean {
+    return this.worker !== undefined;
+  }
+
+  start(): void {
+    this.state = 'starting';
+    this.checkerPid = undefined;
+    const url = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
+    // The worker's console would be the server's stdout, which carries the protocol.
+    const worker = new Worker(url, { workerData: { root: this.root, configFile: this.configFile }, stdout: true, stderr: true });
+    worker.stdout.pipe(process.stderr);
+    worker.stderr.pipe(process.stderr);
+    worker.on('message', (message: FromWorker) => this.received(worker, message));
+    worker.on('error', (error) => this.events.log(`tactiql: the checker of ${this.configFile} stopped: ${error.message}`));
+    worker.on('exit', () => {
+      if (this.worker !== worker) return;
+      this.worker = undefined;
+      // Ended on its own (or terminated): its checker is not closed by it.
+      if (!this.release) endChecker(this.checkerPid);
+      this.release?.();
+      if (!this.closed) {
+        this.state = 'failed';
+        this.events.exited();
+      }
+    });
+    this.worker = worker;
+  }
+
+  post(job: Job): void {
+    this.worker?.postMessage(job);
+  }
+
+  private received(worker: Worker, message: FromWorker): void {
+    if (worker !== this.worker) return;
+    if (message.type === 'closed') {
+      this.watchdogsAtClose = message.watchdogs;
+      this.timersAtClose = message.timers;
+      return;
+    }
+    // Stopping (shut down, or for a restart): what it still finishes, or fails, is of no use.
+    if (this.closed || this.closing) return;
+    switch (message.type) {
+      case 'ready':
+        this.state = 'ready';
+        this.backend = message.backend;
+        this.checkerPid = message.checkerPid;
+        this.events.ready(message);
+        return;
+      case 'failed':
+        this.state = 'failed';
+        this.events.failed(message.message);
+        return;
+      case 'result':
+        this.events.result(message);
+        return;
+      case 'error':
+        this.events.error(message);
+        return;
+    }
+  }
+
+  /**
+   * A new worker, once the one that runs has stopped; `reset` runs before it starts (the open
+   * documents queued again). One asked once the new worker has started (it may have read the
+   * files already) stops that one in turn.
+   */
+  restart(reset: () => void): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    this.restarting ??= (async () => {
+      try {
+        await this.stop();
+      } finally {
+        this.restarting = undefined;
+      }
+      // Shut down while the old one stopped.
+      if (this.closed) return;
+      reset();
+      this.start();
+    })();
+    return this.restarting;
+  }
+
+  /** Shut down: what the worker sends from now on is dropped, and it is not started again. */
+  close(): void {
+    this.closed = true;
+  }
+
+  /**
+   * Closes the worker and its checker. A check that runs is not waited for (what it finds is
+   * dropped): its checker is ended at once, by the pid the worker reported, which fails the check;
+   * the worker then closes as it does when idle. A worker that does not close in time is
+   * terminated, its checker ended the same way.
+   */
+  stop(): Promise<void> {
+    const worker = this.worker;
+    if (!worker) return Promise.resolve();
+    this.closing ??= new Promise<void>((resolve) => {
+      const pid = this.checkerPid;
+      const timer = setTimeout(() => {
+        endChecker(pid);
+        void worker.terminate();
+      }, 10_000);
+      this.release = () => {
+        clearTimeout(timer);
+        this.release = undefined;
+        this.closing = undefined;
+        resolve();
+      };
+      worker.postMessage({ type: 'close' });
+      if (this.events.cutting()) {
+        this.interrupted++;
+        endChecker(pid);
+      }
+    });
+    return this.closing;
+  }
+}
+
+/**
+ * Ends a checker process this server started (a worker of it did), by the pid the worker
+ * reported: only while that pid is still a child of this process, never by name.
+ */
+function endChecker(pid: number | undefined): void {
+  if (!pid) return;
+  const parent = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).stdout?.trim();
+  if (Number(parent) !== process.pid) return;
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    // Ended already.
+  }
+}

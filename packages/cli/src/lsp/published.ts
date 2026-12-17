@@ -1,12 +1,14 @@
 /**
- * What a project published for a file: each diagnostic as found (an entry, with its kind), moved
- * through each change of the open document before a stage checks it again, as the protocol's
- * diagnostics, and its fix as a code action while the files it edits are the text it was made for.
+ * What a project published for each file: each diagnostic as found (an entry, with its kind),
+ * merged with what a stage finds, moved through each change of the open document before a stage
+ * checks it again, as the protocol's diagnostics (to every open URI of the file), and its fix as a
+ * code action while the files it edits are the text it was made for.
  */
+import type { Document, ProjectHost } from './project.ts';
 import { DiagnosticSeverity, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
-import type { Kind } from './stages.ts';
-import { LineIndex, moveOffset, textHash, touches, type Edit } from './text.ts';
-import type { WireDiagnostic } from './wire.ts';
+import { added, keyOf, merged, UNPARSABLE, type Kind } from './stages.ts';
+import { editBetween, LineIndex, moveOffset, readText, textHash, touches, type Edit } from './text.ts';
+import type { JobResult, WireDiagnostic } from './wire.ts';
 
 export interface Entry {
   id: number;
@@ -109,4 +111,163 @@ const before = (a: { line: number; character: number }, b: { line: number; chara
 /** Whether two ranges share a position (touching counts: a cursor at the end of a squiggle). */
 function overlaps(a: Range, b: Range): boolean {
   return !before(a.end, b.start) && !before(b.end, a.start);
+}
+
+let nextEntry = 1;
+
+/** What a project published, by file, and what it publishes next. */
+export class PublishedFiles {
+  private readonly files = new Map<string, Published>();
+  /** Documents not checked whose text differs from the one that is: cleared once, then sent nothing. */
+  private readonly silenced = new WeakSet<Document>();
+  private readonly host: ProjectHost;
+  /** The document each path is checked as, and every open document of each path by URI (the project's). */
+  private readonly documents: ReadonlyMap<string, Document>;
+  private readonly opened: ReadonlyMap<string, ReadonlyMap<string, Document>>;
+  private readonly say: (text: string) => string;
+
+  constructor(host: ProjectHost, documents: ReadonlyMap<string, Document>, opened: ReadonlyMap<string, ReadonlyMap<string, Document>>, say: (text: string) => string) {
+    this.host = host;
+    this.documents = documents;
+    this.opened = opened;
+    this.say = say;
+  }
+
+  readonly uriOf = (path: string): string => this.documents.get(path)?.uri ?? this.host.uriOf(path);
+
+  has(path: string): boolean {
+    return this.files.has(path);
+  }
+
+  /** What is published of a file moves through edits of its open document (`text`: after them). */
+  move(path: string, edits: readonly Edit[], text: string): void {
+    const published = this.files.get(path);
+    if (published) published.entries = moveEntries(published.entries, path, edits, text);
+  }
+
+  /** A document is the one its path is checked as now: what is published of the path moves from `base`, the text it is in. */
+  activated(document: Document, base: string): void {
+    this.silenced.delete(document);
+    const published = this.files.get(document.path);
+    const edit = published && editBetween(base, document.text);
+    if (published && edit) published.entries = moveEntries(published.entries, document.path, [edit], document.text);
+  }
+
+  /**
+   * What a `file` stage checks besides the files changed and the open documents: every file with a
+   * diagnostic of kind `file`, with the modules of the stage that found it (see `Entry.scope`).
+   */
+  fileScope(): Set<string> {
+    const set = new Set<string>();
+    for (const [path, state] of this.files) {
+      for (const entry of state.entries) {
+        if (entry.kind !== 'file') continue;
+        set.add(path);
+        for (const file of entry.scope) set.add(file);
+      }
+    }
+    return set;
+  }
+
+  /** Publishes what a job found (merged with what it cannot know, see stages.ts); returns the URIs published. */
+  publish(result: JobResult): string[] {
+    const byFile = new Map<string, WireDiagnostic[]>();
+    for (const wire of result.diagnostics) {
+      const list = byFile.get(wire.diagnostic.file);
+      if (list) list.push(wire);
+      else byFile.set(wire.diagnostic.file, [wire]);
+    }
+    const covered = new Set(result.covered);
+    if (result.stage === 'full') for (const path of [...byFile.keys(), ...this.files.keys()]) covered.add(path);
+    // A file stage's own modules: what it finds in a file it did not check is added there, nothing cleared.
+    const scope = result.stage === 'file' ? result.covered : [];
+    const key = (entry: Entry) => keyOf(entry.wire.diagnostic);
+    const uris: string[] = [];
+    // No module of the project (a buffer that ended before it was saved): nothing of it is known.
+    for (const path of result.outside) {
+      if (covered.has(path) || !this.files.delete(path)) continue;
+      this.host.publish(this.uriOf(path), this.documents.get(path)?.version, []);
+      uris.push(this.uriOf(path));
+    }
+    for (const path of covered) {
+      const document = this.documents.get(path);
+      const found = byFile.get(path) ?? [];
+      // While an open module does not parse, what it had stays: the editor's TypeScript says where it does not.
+      if (document && found.some((wire) => wire.diagnostic.code === UNPARSABLE)) continue;
+      const previous = this.current(path);
+      const entries = merged(previous, found.map((wire) => entryOf(wire, result.stage === 'full' ? [path] : scope)), result.stage, key);
+      if (!entries.length && !this.files.has(path) && !document) continue;
+      this.files.set(path, { entries });
+      uris.push(...this.publishFile(path, entries));
+    }
+    if (result.stage === 'file') {
+      for (const [path, found] of byFile) {
+        if (covered.has(path) || result.outside.includes(path)) continue;
+        const previous = this.current(path);
+        const entries = added(previous, found.map((wire) => entryOf(wire, scope)), key);
+        if (entries.length === previous.length) continue;
+        this.files.set(path, { entries });
+        uris.push(...this.publishFile(path, entries));
+      }
+    }
+    return uris;
+  }
+
+  /**
+   * The fixes of the diagnostics at a range of an open document, as code actions: of a module,
+   * the one its file is checked as; else a file it publishes for (an operations snapshot).
+   */
+  codeActions(document: Document, range: Range, ids: ReadonlySet<number>): CodeAction[] {
+    if (this.documents.has(document.path) && this.documents.get(document.path) !== document) return [];
+    const open = (file: string) => this.documents.get(file) ?? this.host.openDocument(file);
+    const versionOf = (file: string) => open(file)?.version ?? null;
+    const textOf = (file: string) => {
+      const found = open(file);
+      return found ? found.text : readText(file);
+    };
+    return codeActionsOf(this.current(document.path), range, ids, versionOf, textOf, this.uriOf, this.say, this.host.documentChanges);
+  }
+
+  /** Clears what was published, under every open URI of each file. */
+  clear(): void {
+    for (const path of this.files.keys()) {
+      this.host.publish(this.uriOf(path), undefined, []);
+      for (const other of this.opened.get(path)?.values() ?? []) if (other !== this.documents.get(path)) this.host.publish(other.uri, undefined, []);
+    }
+    this.files.clear();
+  }
+
+  /** What is published of a file, in the text of its open document. */
+  private current(path: string): Entry[] {
+    return this.files.get(path)?.entries ?? [];
+  }
+
+  /**
+   * Publishes a file's entries, under the open document's version if it is open; to another URI
+   * of the file the same, while its text is the same, else nothing once cleared. Returns the URIs.
+   */
+  private publishFile(path: string, entries: readonly Entry[]): string[] {
+    const document = this.documents.get(path);
+    const diagnostics = entries.map((entry) => lspDiagnostic(entry, this.uriOf, this.say));
+    const uris = [document?.uri ?? this.host.uriOf(path)];
+    this.host.publish(uris[0]!, document?.version, diagnostics);
+    for (const other of this.opened.get(path)?.values() ?? []) {
+      if (other === document) continue;
+      if (other.text === document?.text) {
+        this.silenced.delete(other);
+        this.host.publish(other.uri, other.version, diagnostics);
+      } else if (!this.silenced.has(other)) {
+        this.silenced.add(other);
+        this.host.publish(other.uri, other.version, []);
+      } else {
+        continue;
+      }
+      uris.push(other.uri);
+    }
+    return uris;
+  }
+}
+
+function entryOf(wire: WireDiagnostic, scope: readonly string[]): Entry {
+  return { id: nextEntry++, kind: wire.kind, wire, scope: wire.kind === 'file' ? scope : [] };
 }

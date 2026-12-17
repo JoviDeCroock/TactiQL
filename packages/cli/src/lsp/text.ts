@@ -5,6 +5,7 @@
  * that was checked.
  */
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 
 export interface Position {
   line: number;
@@ -135,4 +136,13 @@ export function moveOffset(offset: number, edit: Edit, side: 'start' | 'end'): n
  */
 export function touches(edit: Edit, start: number, end: number): boolean {
   return edit.start === edit.end ? start < edit.start && edit.start < end : edit.start < end && start < edit.end;
+}
+
+/** A file's text on disk (undefined: not there, or not readable). */
+export function readText(path: string): string | undefined {
+  try {
+    return existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+  } catch {
+    return undefined;
+  }
 }
