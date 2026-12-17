@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardData, verifyArguments } from '../../runtime/src/guard.ts';
 import { mock } from '../../runtime/src/testing.ts';
 import { Compiler, fieldModules, operationFields, readIndex, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -282,6 +283,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a key of its own for a site,
     expect(shown(module.Guarded!({ big: false, n: 5 }))).toEqual(['img:avatar-5', 'img:avatar-6']);
     expect(shown(module.Guarded!({ big: true, n: 5 }))).toEqual(['img:avatar-20', 'user 0', 'img:avatar-6']);
   });
+
+  it('keeps the original spread sites for verification when the sent query is shorter', async () => {
+    const file = join(root, 'src', 'Keys.tsx');
+    const compiler = await Compiler.create({ ...compilers.inline.config, optimizeQueries: true });
+    try {
+      const result = compiler.transform(file, undefined, { verify: true })!;
+      const twice = result.operations.find(op => op.name.endsWith('TwiceQuery'))!;
+      expect(twice.optimized).toBe(true);
+      expect(twice.document).toBe(compile('inline').operations.find(op => op.name === twice.name)!.document);
+      expect(twice.sent).not.toContain('fragment ');
+      expect(twice.sent.match(/avatar\(size:/g)).toHaveLength(3);
+      expect(result.code).toContain(JSON.stringify(twice.sent));
+      const module = await load(result.code!);
+      expect(shown(module.Twice!())).toEqual(['img:avatar-32', 'img:avatar-128', 'img:avatar-64']);
+      expect(shown(module.Guarded!({ big: false, n: 5 }))).toEqual(['img:avatar-5', 'img:avatar-6']);
+      expect(shown(module.Guarded!({ big: true, n: 5 }))).toEqual(['img:avatar-20', 'user 0', 'img:avatar-6']);
+
+      const edit = (source: string) => {
+        compiler.update({ overlay: { [file]: source } });
+        return compiler.transform(file)!.operations.find(op => op.name === twice.name)!.id;
+      };
+      expect(edit(components.replace('size={128}', 'size={127}'))).not.toBe(twice.id);
+      expect(edit(components)).toBe(twice.id);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(4));
 
   it('gives the native and the inline document the same response', () => {
     const inline = compile('inline', 'Keys.tsx', false);
