@@ -59,6 +59,9 @@ export const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'TACTIQL1001'>> = {
 export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   // (Before the reason it quotes: what to do is start the promise where it can be followed and pass it as a prop.)
   [/^use\(\) waits for the promise/, 'pass-as-parameter'],
+  // (A function run through a value the compiler does not follow to it: a `let`, what .bind() made, a tag, one of two
+  // chosen with ?:. What to do is call it by its name.)
+  [/may run "[^"]*" \(or any function of its type\)|runs what \.bind\(\) made of|^it is what the tag "|is a parameter of one of the two functions "[^"]*" chooses between/, 'call-it-by-name'],
   [/keeps its value across renders/, 'keep-the-id'],
   [/passes through .+? here and comes back typed as|a cast hides/, 'drop-the-cast'],
   [/is filled |Fill it |is handed on at line|is given data at line \d+ /, 'fill-where-read'],

@@ -2551,6 +2551,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
           "8:56 TACTIQL1005: "props.first" is not a constant, and "useTodos" starts the query this data comes from before it is known. Move the argument into "useTodos" (read the field there, with the value passed to it as a parameter) and return the result. A value every query can compute for itself is fine here: a module-level const, a module-level signal's value, useContext() of a module-level context.",
         ]
       `);
+    // (A function run through a `let`: call it by its name. Was the fallback, "Receive the data as a parameter".)
+    expect(diagnostics.find((diagnostic) => diagnostic.code === 'TACTIQL1001')!.recipe).toBe('call-it-by-name');
   });
 
   it('recompiles a hook when a module starts calling it', () => {
