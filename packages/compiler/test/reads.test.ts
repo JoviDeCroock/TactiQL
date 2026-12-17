@@ -1,12 +1,13 @@
 /**
- * What an editor asks of the reads of a module (reads.ts): the read at a position, or every read in a range, what it
- * selects and where it lands, from the module's analysis, as plain data.
+ * What an editor asks of reads (reads.ts): the read at a position, or every read in a range, what it selects, where it
+ * lands and the operations that fetch it because of it; every read of a field in the project. All plain data.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, loadConfig, readAt, readsIn, resolveConfig, type BackendName } from '../src/index.ts';
+import { Compiler, fieldReads, loadConfig, readAt, readsIn, resolveConfig, UnknownCoordinate, type BackendName } from '../src/index.ts';
 
 const here = import.meta.dirname;
 const todos = join(here, '..', '..', '..', 'examples', 'todos');
@@ -129,4 +130,66 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads an editor asks about i
       sound.close();
     }
   }, compileLimit(4));
+});
+
+const copies: string[] = [];
+afterAll(() => {
+  for (const root of copies) rmSync(root, { recursive: true, force: true });
+});
+
+/** The todos example in a directory of its own, `Todo.text` deprecated in its schema. */
+function deprecatedCopy(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-reads-')));
+  copies.push(root);
+  cpSync(todos, root, { recursive: true, filter: (path) => !relative(todos, path).startsWith('node_modules') });
+  symlinkSync(join(todos, 'node_modules'), join(root, 'node_modules'));
+  const schema = join(root, 'schema.graphql');
+  const text = readFileSync(schema, 'utf8');
+  const deprecated = text.replace(/(type Todo implements Node \{[^}]*?\n {2}text: String!)/, '$1 @deprecated(reason: "Use title.")');
+  if (deprecated === text) throw new Error('the todos schema has no Todo.text to deprecate');
+  writeFileSync(schema, deprecated);
+  return root;
+}
+
+describe.each<BackendName>(['typescript', 'tsrs'])('every read of a field, on %s', (backend) => {
+  it('lists the reads of a field with their operations, on the types it is asked about, and says which field is meant when there is none', async () => {
+    const root = deprecatedCopy();
+    const compiler = await Compiler.create({ ...(await loadConfig(root)), backend });
+    try {
+      const texts = fieldReads(compiler, 'Todo.text');
+      expect(texts.length).toBeGreaterThan(3);
+      for (const read of texts) {
+        const source = compiler.analyze(read.file)!.sourceText;
+        expect(read).toMatchObject({ on: 'Todo', field: 'text', deprecated: 'Use title.', arguments: [] });
+        expect(read.operations.length).toBeGreaterThan(0);
+        expect(source.slice(read.start, read.end)).toBe(read.text);
+        // The line and column of its name, as `why` gives them.
+        const lines = source.slice(0, read.at).split('\n');
+        expect([read.line, read.column]).toEqual([lines.length, lines.at(-1)!.length + 1]);
+      }
+      // By file, then position.
+      expect(texts).toEqual([...texts].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at)));
+      expect(JSON.parse(JSON.stringify(texts))).toEqual(texts);
+      // Asked of an interface: its field read on each type implementing it.
+      expect([...new Set(fieldReads(compiler, 'Node.id').map((read) => read.on))].sort()).toEqual(['Comment', 'Todo', 'User']);
+      expect(fieldReads(compiler, 'Todo.id').every((read) => read.on === 'Todo' || read.on === 'Node')).toBe(true);
+      // Each read with its own arguments.
+      const avatars = fieldReads(compiler, 'User.avatar');
+      expect(avatars.length).toBeGreaterThan(0);
+      expect(avatars.every((read) => read.arguments.join() === 'size' && read.operations.every((operation) => operation.sent?.[0]?.startsWith('size: ')))).toBe(true);
+      expect(() => fieldReads(compiler, 'Todo.texts')).toThrow(UnknownCoordinate);
+      expect(() => fieldReads(compiler, 'Todo.texts')).toThrow('Todo has no field "texts": did you mean Todo.text?');
+      expect(() => fieldReads(compiler, 'Todoo.text')).toThrow('The schema has no object or interface type "Todoo": did you mean Todo.text?');
+      expect([...compiler.textReads().unattributed.keys()], 'read with no frame').toEqual([]);
+
+      // Built once per snapshot: an edit is in the next answer.
+      const details = join(root, 'src', 'TodoDetails.tsx');
+      const before = readFileSync(details, 'utf8');
+      compiler.update({ overlay: { [details]: before.replace('<h3>{todo.text}</h3>', '<h3>{todo.id}</h3>') } });
+      expect(fieldReads(compiler, 'Todo.text').filter((read) => read.file === details).length)
+        .toBe(texts.filter((read) => read.file === details).length - 1);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(8));
 });

@@ -1,6 +1,7 @@
 /**
  * The reads of schema data an editor asks about, as plain data: what the read at a position, or every read in a range,
- * selects, where it lands and which operations fetch it because of it (`readAt`, `readsIn`). Built on what
+ * selects, where it lands and which operations fetch it because of it (`readAt`, `readsIn`); every read of a field in
+ * the project, the list to look at before changing or deprecating it (`fieldReads`). Built on what
  * `tactiql why` and `print --fields` compute (why.ts), so they agree. Offsets are into the text the compiler has for
  * the module (`ModuleAnalysis.sourceText`, overlays included).
  *
@@ -10,6 +11,7 @@
  * editor shows the first and completes it with the second. A read of a value typed like `{ name: string }` is selected
  * where callers hand schema data in: it is found only with `operations`.
  */
+import { isInterfaceType, isObjectType } from 'graphql';
 import type { ReadProvenance, StructuralSelection } from './analysis-results.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
@@ -322,4 +324,146 @@ function rootPath(root: RootIR, set: SelectionSet): string[] | undefined {
     return undefined;
   };
   return within(root.set, 0) ?? (root.kind === 'operation' && root.derived ? within(root.derived.entity, 0) : undefined);
+}
+
+/** A read of a field in the project (`fieldReads`): where, the type it is read on, and the operations it is fetched in. */
+export interface FieldRead {
+  file: string;
+  start: number;
+  end: number;
+  /** Where the read's name starts, and its 1-based line and column there (as `why` gives them). */
+  at: number;
+  line: number;
+  column: number;
+  text: string;
+  kind: ReadAt['kind'];
+  /** The type it is read on: the type asked about, an interface it implements, or a type implementing the interface asked about. */
+  on: string;
+  field: string;
+  /** The names of the arguments this read gives the field. */
+  arguments: string[];
+  deprecated?: string;
+  /** None for an untraced read: a use of the field that nothing fetches (TACTIQL1001). */
+  operations: ReadOperation[];
+}
+
+/** A coordinate the schema does not have, with the nearest one it has. */
+export class UnknownCoordinate extends Error {
+  readonly nearest: string | undefined;
+  constructor(message: string, nearest: string | undefined) {
+    super(message);
+    this.name = 'UnknownCoordinate';
+    this.nearest = nearest;
+  }
+}
+
+/** `Type.field` of an object or interface type of the schema; `UnknownCoordinate` naming the nearest otherwise. */
+export function schemaCoordinate(compiler: Compiler, coordinate: string): { type: string; field: string } {
+  const match = /^([_A-Za-z][_0-9A-Za-z]*)\.([_A-Za-z][_0-9A-Za-z]*)$/.exec(coordinate);
+  if (!match) throw new UnknownCoordinate(`"${coordinate}" is no field: write it as Type.field, like Todo.text.`, undefined);
+  const typeName = match[1]!;
+  const fieldName = match[2]!;
+  const types = Object.values(compiler.schema.schema.getTypeMap()).filter((type) => (isObjectType(type) || isInterfaceType(type)) && !type.name.startsWith('__'));
+  const type = types.find((candidate) => candidate.name === typeName);
+  if (!type || !(isObjectType(type) || isInterfaceType(type))) {
+    const nearest = closest(typeName, types.map((candidate) => candidate.name));
+    throw new UnknownCoordinate(`The schema has no object or interface type "${typeName}"${nearest ? `: did you mean ${nearest}.${fieldName}?` : '.'}`, nearest && `${nearest}.${fieldName}`);
+  }
+  const fields = Object.keys(type.getFields());
+  if (!fields.includes(fieldName)) {
+    const nearest = closest(fieldName, fields);
+    throw new UnknownCoordinate(`${typeName} has no field "${fieldName}"${nearest ? `: did you mean ${typeName}.${nearest}?` : '.'}`, nearest && `${typeName}.${nearest}`);
+  }
+  return { type: typeName, field: fieldName };
+}
+
+/** The candidate nearest a name: the same but for case, else the fewest edits (at most a third of its length, or two). */
+function closest(name: string, candidates: readonly string[]): string | undefined {
+  const lower = name.toLowerCase();
+  const same = candidates.find((candidate) => candidate.toLowerCase() === lower);
+  if (same) return same;
+  let best: { name: string; distance: number } | undefined;
+  for (const candidate of candidates) {
+    const distance = editDistance(lower, candidate.toLowerCase());
+    if (!best || distance < best.distance || (distance === best.distance && candidate < best.name)) best = { name: candidate, distance };
+  }
+  return best && best.distance <= Math.max(2, Math.ceil(name.length / 3)) ? best.name : undefined;
+}
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    previous = current;
+  }
+  return previous[b.length]!;
+}
+
+/** 1-based line and column (UTF-16) of an offset. */
+function lineColumn(text: string, offset: number): { line: number; column: number } {
+  let line = 1;
+  let start = 0;
+  for (let index = text.indexOf('\n'); index !== -1 && index < offset; index = text.indexOf('\n', index + 1)) {
+    line++;
+    start = index + 1;
+  }
+  return { line, column: offset - start + 1 };
+}
+
+/** Every read of the project by `Type.field`, with its operations: a whole check, once per snapshot (`Compiler.perSnapshot`). */
+function fieldReadIndex(compiler: Compiler): ReadonlyMap<string, readonly FieldRead[]> {
+  return compiler.perSnapshot('fieldReads', () => {
+    const index = new Map<string, FieldRead[]>();
+    compiler.check();
+    for (const file of compiler.sourceFiles()) {
+      const analysis = compiler.analyze(file);
+      if (!analysis || analysis.file !== file) continue;
+      const text = analysis.sourceText;
+      for (const read of readsIn(compiler, file, 0, text.length, { operations: true })) {
+        for (const coordinate of read.coordinates) {
+          const key = `${coordinate.type}.${coordinate.field}`;
+          const list = index.get(key) ?? index.set(key, []).get(key)!;
+          list.push({
+            file,
+            start: read.start,
+            end: read.end,
+            at: read.at,
+            ...lineColumn(text, read.at),
+            text: read.text,
+            kind: read.kind,
+            on: coordinate.type,
+            field: coordinate.field,
+            arguments: coordinate.arguments,
+            ...(coordinate.deprecated ? { deprecated: coordinate.deprecated } : {}),
+            operations: read.operations ?? [],
+          });
+        }
+      }
+    }
+    return index;
+  });
+}
+
+/**
+ * Every read of a field in the project (`Todo.author`), with the operations each is fetched in: read on the type asked
+ * about, on an interface it implements, or, asked about an interface, on a type implementing it; each says the type it
+ * is read on (`on`), and its own arguments. The list to look at before changing or deprecating the field; an untraced
+ * read is in it with no operations. A whole check the first time in a snapshot, a lookup after. Throws
+ * `UnknownCoordinate` for a type or field the schema does not have.
+ */
+export function fieldReads(compiler: Compiler, coordinate: string): FieldRead[] {
+  const { type, field } = schemaCoordinate(compiler, coordinate);
+  const schema = compiler.schema.schema;
+  const named = schema.getType(type);
+  const types = new Set<string>([type]);
+  if (isObjectType(named) || isInterfaceType(named)) for (const implemented of named.getInterfaces()) types.add(implemented.name);
+  if (isInterfaceType(named)) {
+    const implementations = schema.getImplementations(named);
+    for (const each of [...implementations.objects, ...implementations.interfaces]) types.add(each.name);
+  }
+  const index = fieldReadIndex(compiler);
+  return [...types]
+    .flatMap((each) => index.get(`${each}.${field}`) ?? [])
+    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || a.on.localeCompare(b.on)));
 }

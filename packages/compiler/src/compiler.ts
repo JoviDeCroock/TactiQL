@@ -685,6 +685,8 @@ export class Compiler implements AnalysisHost {
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
   private filesInSnapshot: readonly string[] | undefined;
+  /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
+  private snapshotData = new Map<string, unknown>();
   /** Module names by base name (see `moduleNameFor`), of the program. */
   private moduleNames: Map<string, Map<string, string>> | undefined;
   /**
@@ -922,6 +924,7 @@ export class Compiler implements AnalysisHost {
     // What a walk up from a fragment found (scope.ts) is of the program before.
     forgetWalks(this);
     this.filesInSnapshot = undefined;
+    this.snapshotData.clear();
     this.moduleNames = undefined;
     this.naming = undefined;
     this.baseNameKeys.clear();
@@ -2400,6 +2403,18 @@ export class Compiler implements AnalysisHost {
   }
 
   /** Source files of the project that may contain selections. */
+  /**
+   * What `build` makes of this snapshot (`fieldReads`' index of every read in the project), made once and kept until the
+   * program changes. Plain data only, no nodes: it is built from analyses and links, each of which records what it read
+   * in its own frame, and asked from outside any (an editor, the CLI).
+   */
+  perSnapshot<T>(name: string, build: () => T): T {
+    if (this.snapshotData.has(name)) return this.snapshotData.get(name) as T;
+    const value = build();
+    this.snapshotData.set(name, value);
+    return value;
+  }
+
   sourceFiles(): string[] {
     return this.programFiles()
       .filter((file) => !file.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(file) && file !== this.config.output);
