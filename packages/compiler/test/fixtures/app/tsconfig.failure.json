@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/*.d.ts", "src/graphql.ts", "src/Arg*.tsx", "src/Todo*.tsx", "src/cascade"]
+}
