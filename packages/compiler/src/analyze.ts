@@ -4523,6 +4523,37 @@ export class ModuleAnalysis extends Operations {
     return this.facts.isList(type);
   }
 
+  /**
+   * The class `new` is given under another name in a `const` of this file, as written: `const B = Bag` (what `Bag` names),
+   * `const { Bag: B } = await import('qalib')` (the module's member). `symbol` itself where it is no such name: one of
+   * several (`flag ? Bag : Mine`), a `let`, one whose annotation says another class than it is set to.
+   */
+  private namedClass(expression: Ast.Node, symbol: Sync.Symbol | undefined): Sync.Symbol | undefined {
+    const k = this.kind;
+    let at = this.skipOuter(expression);
+    for (let step = 0; step < 4 && symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Variable && at.kind === k.Identifier; step++) {
+      const local = this.declarationOf(at);
+      const bound = local && (local.kind === k.VariableDeclaration || local.kind === k.BindingElement) ? (local as Ast.VariableDeclaration | Ast.BindingElement).name : undefined;
+      if (!local || !bound || local.getSourceFile().fileName !== this.file || !this.isConstName(bound)) return symbol;
+      let named: Sync.Symbol | undefined;
+      if (local.kind === k.VariableDeclaration && (local as Ast.VariableDeclaration).initializer) {
+        at = this.skipOuter((local as Ast.VariableDeclaration).initializer!);
+        if (at.kind !== k.Identifier && at.kind !== k.PropertyAccessExpression) return symbol;
+        named = this.symbolAt(this.nameNodeOf(at) ?? at);
+      } else if (local.kind === k.BindingElement && local.parent?.kind === k.ObjectBindingPattern && !(local as Ast.BindingElement).dotDotDotToken &&
+          local.parent.parent?.kind === k.VariableDeclaration && (local.parent.parent as Ast.VariableDeclaration).initializer) {
+        const property: Ast.Node | undefined = (local as Ast.BindingElement).propertyName ?? (local as Ast.BindingElement).name;
+        const key = property?.kind === k.Identifier ? (property as Ast.Identifier).text : undefined;
+        if (!property || !key) return symbol;
+        named = this.checker.getPropertyOfType(this.typeAt((local.parent.parent as Ast.VariableDeclaration).initializer!), key);
+        at = property;
+      } else return symbol;
+      if (!named) return symbol;
+      symbol = named.flags & this.host.backend.sync.SymbolFlags.Alias ? this.facts.aliased(named) : named;
+    }
+    return symbol;
+  }
+
   private resolveUncached(node: Ast.Node): Value {
     const k = this.kind;
     switch (node.kind) {
@@ -4591,6 +4622,9 @@ export class ModuleAnalysis extends Operations {
         let symbol = this.symbolAt(this.nameNodeOf(construct.expression) ?? construct.expression);
         // (A class imported by name, `new Fuse(rows)`: where it is declared, not the import.)
         if (symbol && symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
+        // (A class under another name in a `const`, `const B = Bag`, `const { Bag } = await import('qalib')`: the class it
+        // names, as written. Not one of several, `flag ? Bag : Mine`, nor what an annotation says, `const B: typeof Bag = Mine`.)
+        symbol = this.namedClass(construct.expression, symbol);
         const declarations = symbol?.declarations ?? [];
         if (!this.outOfSight(declarations)) return EMPTY;
         // A copy of a collection made empty here that nothing is put into or handed on from (`new Map(empty)`): empty too.
@@ -5815,9 +5849,11 @@ export class ModuleAnalysis extends Operations {
       return;
     }
     const where = this.host.locate(at.file, at.start, at.end, `the compiler loses the data here: ${LOSS_CAUSES[at.cause](at)}`);
+    // (A package's object returned, `return { first, box }`: what to change is the return, not where the data comes from.)
+    const returned = why !== undefined && whyRecipe(why) === 'return-what-is-read';
     this.report('error', codes.untraceable, node,
       `${message} "${at.text}" at ${basename(at.file)}:${where.line} is where the compiler loses it: ${LOSS_CAUSES[at.cause](at)}.`,
-      { related: [where], help: LOSS_HELP[at.cause](at), recipe: LOSS_RECIPE[at.cause] });
+      returned ? { related: [where], recipe: 'return-what-is-read' } : { related: [where], help: LOSS_HELP[at.cause](at), recipe: LOSS_RECIPE[at.cause] });
   }
 
   /**

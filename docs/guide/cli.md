@@ -20,6 +20,7 @@ tactiql check --watch              check the project again on every change: prin
                                  --poll [ms]: no file system events, look every ms (1000) instead
 tactiql print [files|names...]     the documents: variables, their source expressions, included fragments, and
                                  each fragment as its operations send it; --json --fields: why each field is there;
+                                 --opportunities compares roots and shows which readers add lists
                                  --fixture <Component>: a mock() to paste
                                  (--type <Name>: an interface or union value printed as that object type)
 tactiql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
@@ -43,6 +44,25 @@ looks, every second or every `--poll <ms>`.
 A compiler start (`check`, a dev server, a build) generates the schema module only when the
 schema, the config or TactiQL changed, or the file is not as it was written: a record in
 `node_modules/.cache/tactiql` says so. `tactiql codegen --check` always generates and compares.
+
+Run `tactiql print --opportunities` to compare all queries, or give it two or
+more operation names to compare just those. It adds advice to the printout.
+With `--json`, look under `opportunities` for two lists.
+
+- `sharedRoots` groups operations that ask for the same direct root field with
+  the same printed arguments and variable declarations. The same `$id` can
+  hold different values in two calls. Check the values, loading and error
+  boundaries, cache policy and when each request runs before sharing a definition.
+- `readerLists` shows which readers of a shared definition add a list. In
+  [the todos app](../../examples/todos/src/TodoPage.tsx), the page reads the
+  title from `todoDetails`. It also fetches `comments(first: 5)` because
+  [the panel](../../examples/todos/src/TodoDetails.tsx) reads them. Use
+  `readBy` and `otherReaders` to look up the fragments in the same printout.
+  Consider a separate definition if fetching the list costs more than reusing
+  a cached result saves.
+
+The report skips test operations, feeds, deferred queries, operations with
+directives and guarded roots or lists. It changes no requests or persisted ids.
 
 Every command has `--help` with an example. Run it in the package that has the config
 and depends on `@tactiql/cli`; elsewhere it says where it looked, names the directories below
