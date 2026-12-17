@@ -3941,6 +3941,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const message = compile('libraryGrids.tsx').diagnostics.find((diagnostic) => diagnostic.line === 24)!.message;
     expect(message).toMatch(/\brender\b/);
     expect(message).toMatch(/\bdataIndex\b/);
+    // Columns made out of sight (24, `columns={makeColumns()}`): not schema data, so the advice and the recipe say to write
+    // the function where its code is seen first (was the fallback, "Receive the data as a parameter").
+    const made = failures(compile('libraryGrids.tsx').diagnostics).find((diagnostic) => diagnostic.line === 24 && diagnostic.code === 'TACTIQL1001')!;
+    expect(made.message).toContain('so it may return data from anywhere. Write the function where the compiler sees its code (inline, or declared with its body in the project), or read the data');
+    expect(made.recipe).toBe('write-the-function-inline');
   });
 
   it('a table drawn by a call follows a column function written in the call, and says columns another call makes (TACTIQL1352)', () => {
@@ -4634,6 +4639,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
     // A callback whose code is out of sight, or a function that is not generic in what it returns.
     expect(errors('heldCallbackErrors.ts')).toEqual(['15:10 TACTIQL1001', '19:10 TACTIQL1001', '23:10 TACTIQL1001', '29:10 TACTIQL1001']);
+    // (Out of sight, passed on: write the function in sight. Was the fallback, "Receive the data as a parameter".)
+    expect(failures(compile('heldCallbackErrors.ts').diagnostics).filter((diagnostic) => diagnostic.line < 29).map((diagnostic) => diagnostic.recipe))
+      .toEqual(Array(3).fill('write-the-function-inline'));
   });
 
   it('follows overloaded functions and methods into their implementation', async () => {
@@ -4960,6 +4968,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('factories.ts', 'AsyncFactory')).value).toBe('todo 2');
     expect(errors('factoryErrors.ts')).toEqual(['10:10 TACTIQL1001']);
     expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain('"make" is a function whose code the compiler cannot see');
+    expect(compile('factoryErrors.ts').diagnostics[0]!.recipe).toBe('write-the-function-inline');
     expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');
   });
 

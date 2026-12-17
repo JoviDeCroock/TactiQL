@@ -56,9 +56,14 @@ export const LOSS_RECIPE: Record<Lost['cause'], RecipeId<'TACTIQL1001'>> = {
 };
 
 /** The recipe for a reason TACTIQL1001 gives (see `Value.why`): the phrases are this module's own. */
+/** What to do of a function whose code is out of sight (the `write-the-function-inline` recipe). */
+export const WRITE_IN_SIGHT = 'write the function where the compiler sees its code (inline, or declared with its body in the project)';
+
 export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   // (Before the reason it quotes: what to do is start the promise where it can be followed and pass it as a prop.)
   [/^use\(\) waits for the promise/, 'pass-as-parameter'],
+  // (What a function whose code is out of sight returns, passed on or not schema data: write the function in sight.)
+  [/is a function whose code the compiler cannot see|so it may return data from anywhere\. Write the function where/, 'write-the-function-inline'],
   // (A function run through a value the compiler does not follow to it: a `let`, what .bind() made, a tag, one of two
   // chosen with ?:. What to do is call it by its name.)
   [/may run "[^"]*" \(or any function of its type\)|runs what \.bind\(\) made of|^it is what the tag "|is a parameter of one of the two functions "[^"]*" chooses between/, 'call-it-by-name'],

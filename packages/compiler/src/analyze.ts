@@ -136,7 +136,7 @@ import {
   SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, UNKNOWN_PASSED, VERIFY_BINDING,
   WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
 } from './analyze-tables.ts';
-import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, whyRecipe, laterRefusal, typeImport } from './analyze-messages.ts';
+import { LOSS_CAUSES, LOSS_HELP, KEPT_CODES, LOSS_RECIPE, WRITE_IN_SIGHT, whyRecipe, laterRefusal, typeImport } from './analyze-messages.ts';
 import type {
   Slot, Entry, Edit, KeySites, KeyRewrites, Member, Binders, Passed, Consumer, ReturnStep, Returned,
   Lost, DataContext, GuardContext, LaterSite, FixtureSite,
@@ -6399,7 +6399,12 @@ export class ModuleAnalysis extends Operations {
                 ? `the code of "${callee}" is out of sight, so the compiler cannot tell what it returns of what it is given. Transform the data ` +
                   'with code the compiler follows instead (array methods such as toSorted, filter and map; a loop; Map.groupBy), or hand ' +
                   `"${callee}" plain values read from it (todos.map((todo) => ({ id: todo.id, text: todo.text })))`
-                : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere`,
+                : `the code of "${callee}" is out of sight (a function-typed value, say), so it may return data from anywhere. ` +
+                  // (What to do first by what it returns: schema data, `loadTodo()`, is to come from a query or a parameter;
+                  // anything else, `columns={makeColumns()}`, from a function whose code is in sight.)
+                  (this.returnsSchemaData(call)
+                    ? `Read the data from startQuery() where it is used or receive it as a parameter, or ${WRITE_IN_SIGHT}`
+                    : `${WRITE_IN_SIGHT[0]!.toUpperCase()}${WRITE_IN_SIGHT.slice(1)}, or read the data from startQuery() where it is used or receive it as a parameter`),
         };
       }
     }
@@ -7118,6 +7123,18 @@ export class ModuleAnalysis extends Operations {
       why: `it is what "${this.shortText(call.expression)}" returns, which may also be "${this.shortText(beside.at)}" (${where}), a value the compiler ` +
         `cannot follow. Pass that value to "${this.shortText(call.expression)}" as a parameter, or read the fields before the call`,
     };
+  }
+
+  /**
+   * Whether a call returns schema data, or a list, promise or other container of it (`loadTodo()`, `getRows()`), and not
+   * a value that holds something else (`makeColumns()`'s columns). From what `carriedAt` asked of the call's type: its
+   * union's members, and each reference's type arguments.
+   */
+  private returnsSchemaData(call: Ast.CallExpression): boolean {
+    const type = this.typeAt(call);
+    const members = type.flags & this.host.backend.sync.TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
+    return members.some((member) => this.facts.direct(member).length > 0 ||
+      (member.isTypeReference() && this.facts.typeArguments(member).some((argument) => this.facts.direct(argument).length > 0)));
   }
 
   /**
