@@ -18282,14 +18282,11 @@ export class ModuleAnalysis extends Operations {
           declarations.every((declaration) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(declaration.path))) return true;
         if (opening.has(type.id)) return false;
         opening.add(type.id);
-        const gives = (member: Sync.Type): boolean => {
-          const signatures = this.facts.callSignaturesOf(this.withoutNullish(member));
-          if (!signatures.length) return carries(member, false, depth + 1);
-          return signatures.some((each) => carries(this.checker.getReturnTypeOfSignature(each), false, depth + 1) ||
-            each.parameters.some((_, at) => calledWith(this.facts.parameterType(each, at), 0)));
-        };
-        return this.checker.getPropertiesOfType(type).some((property) => gives(this.checker.getTypeOfSymbol(property))) ||
-          this.checker.getIndexInfosOfType(type).some((info) => carries(info.valueType, false, depth + 1));
+        // What it holds is what a generic of the project is taken to hold (`TypeFacts.heldTypes`): its members' types, its
+        // methods' results, its index signatures. Beside that, a method that calls back with the data gives it back there.
+        if (this.facts.heldTypes(type).some((held) => carries(held, false, depth + 1))) return true;
+        return this.facts.typesOfSymbols(this.facts.recordMembers(type)[0]).some((member) => !!member &&
+          this.facts.callSignaturesOf(this.withoutNullish(member)).some((each) => each.parameters.some((_, at) => calledWith(this.facts.parameterType(each, at), 0))));
       }
       // An object written out (`{ data: T; refetch(): void }`): a member that holds the data, not a function, nor what the
       // objects in it hold (react-hook-form's `control._options.values`).

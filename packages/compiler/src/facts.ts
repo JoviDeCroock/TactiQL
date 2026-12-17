@@ -539,9 +539,10 @@ export class TypeFacts {
    * argument that only appears where a function takes it (`cell: (row: Row) => string`
    * of `Column<Row>`) is consumed, not held. One round trip for the property types, one
    * for every member's signatures, one for every signature's return type: in order, a
-   * member with no signature standing for itself.
+   * member with no signature standing for itself. Also what a package's class given data whole is taken to hold (see
+   * `consumedWhole`).
    */
-  private heldTypes(type: Sync.Type): readonly Sync.Type[] {
+  heldTypes(type: Sync.Type): readonly Sync.Type[] {
     const known = this.held.get(type.id);
     if (known) return known;
     const out: Sync.Type[] = [];
