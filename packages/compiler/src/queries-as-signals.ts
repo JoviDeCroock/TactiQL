@@ -7,7 +7,7 @@
  */
 import type { LiveQuery, Returned } from './analysis-results.ts';
 import type { CallLike, ComputedMember, DefinitionUse, FnNode, SignalSite, Value } from './analysis-types.ts';
-import { consumerName, dataMember, memo } from './analyze-functions.ts';
+import { consumerName, dataMember, lazyValue } from './analyze-functions.ts';
 import { CALLED, COMPUTED, EMPTY, FEED_MEMBERS, LIVE_MEMBERS, REPORTED, SIGNAL_MODULE, SIGNAL_PATH } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
@@ -17,6 +17,7 @@ import { FragmentArguments } from './fragment-arguments.ts';
 import { createSelectionSet, type FragmentIR } from './ir.ts';
 import { graphqlName } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
+import { framed, type Lazy } from './text-reads.ts';
 
 export abstract class QueriesAsSignals extends FragmentArguments {
   readonly fragments = new Map<string, FragmentIR>();
@@ -373,18 +374,18 @@ export abstract class QueriesAsSignals extends FragmentArguments {
   protected liveValue(node: Ast.Node): Value {
     const site = this.signalSites().get(keyOf(node));
     if (!site?.live) return EMPTY;
-    const data = memo(() => this.fromSignalShape(this.host.summaryFor(site.live!.fn), (path, on) => this.liveFragment(site, path, on), []));
+    const data = lazyValue(() => this.fromSignalShape(this.host.summaryFor(site.live!.fn), (path, on) => this.liveFragment(site, path, on), []));
     if (site.live.feed) {
       // A live feed: `pages` holds a list of what the page function returns, one per page.
-      const pages = this.signalOf(memo(() => this.pagesOfResult(data())));
-      return { targets: EMPTY.targets, why: pages.why, definition: true, lazy: new Map([['pages', () => pages], ['hasMore', () => EMPTY], ['loading', () => EMPTY], ['error', () => EMPTY]]) };
+      const pages = this.signalOf(lazyValue(() => this.pagesOfResult(data())));
+      return { targets: EMPTY.targets, why: pages.why, definition: true, lazy: new Map([['pages', framed(() => pages)], ['hasMore', framed(() => EMPTY)], ['loading', framed(() => EMPTY)], ['error', framed(() => EMPTY)]]) };
     }
     const signal = this.signalOf(data);
-    return { targets: signal.targets, why: signal.why, definition: true, lazy: new Map([['data', () => signal], ['loading', () => EMPTY], ['error', () => EMPTY]]) };
+    return { targets: signal.targets, why: signal.why, definition: true, lazy: new Map([['data', framed(() => signal)], ['loading', framed(() => EMPTY)], ['error', framed(() => EMPTY)]]) };
   }
 
   /** A signal holding a value: `.value` (and `.peek()`) read it; passed whole, it stands for it. */
-  private signalOf(get: () => Value): Value {
+  private signalOf(get: Lazy<Value>): Value {
     const held = get();
     return { targets: held.targets, why: held.why, lazy: new Map([['value', get]]) };
   }
@@ -400,12 +401,12 @@ export abstract class QueriesAsSignals extends FragmentArguments {
           return fragment ? { targets: [{ set: fragment.set, root: fragment }] } : { targets: EMPTY.targets, why: REPORTED };
         }
         case 'function':
-          return { targets: EMPTY.targets, result: memo(() => this.fromSignalShape(item.returns, fragmentAt, [...path, CALLED])) };
+          return { targets: EMPTY.targets, result: lazyValue(() => this.fromSignalShape(item.returns, fragmentAt, [...path, CALLED])) };
         case 'object': {
-          const lazy = new Map<string, () => Value>();
+          const lazy = new Map<string, Lazy<Value>>();
           let computed: ComputedMember[] | undefined;
           for (const [name, members] of item.members) {
-            const get = memo(() => this.fromSignalShape(members, fragmentAt, [...path, name]));
+            const get = lazyValue(() => this.fromSignalShape(members, fragmentAt, [...path, name]));
             if (name === COMPUTED) computed = [{ get }];
             else lazy.set(name, get);
           }
@@ -499,7 +500,7 @@ export abstract class QueriesAsSignals extends FragmentArguments {
    * data would be that of an earlier render, which the reads here cannot select for.
    */
   protected computedValue(fn: Ast.ArrowFunction | Ast.FunctionExpression): Value {
-    return this.signalOf(memo(() => {
+    return this.signalOf(lazyValue(() => {
       const value = this.union(this.returnsOf(fn));
       if (value.targets.some((target) => !this.signalReaders.has(target.root as FragmentIR))) {
         return { targets: EMPTY.targets, why: this.acrossRenders(`what ${this.functionName(fn) ?? 'the computed signal'} computes`) };
@@ -535,7 +536,7 @@ export abstract class QueriesAsSignals extends FragmentArguments {
     const site = this.signalSites().get(keyOf(node));
     if (!site?.computed) return undefined;
     const fn = site.computed;
-    return this.signalOf(memo(() => this.fromSignalShape(this.host.summaryFor(fn), (path, on) => this.computedFragment(site, fn, path, on), [])));
+    return this.signalOf(lazyValue(() => this.fromSignalShape(this.host.summaryFor(fn), (path, on) => this.computedFragment(site, fn, path, on), [])));
   }
 
   /** The consumer fragment a reference to a computed of another module reads its data at a member path through. */

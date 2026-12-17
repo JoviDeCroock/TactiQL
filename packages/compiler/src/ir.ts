@@ -7,6 +7,7 @@
 import type { FnNode } from './analyze.ts';
 import type { Ast } from './backend.ts';
 import type { RefetchOption } from './optimistic.ts';
+import type { Lazy } from './text-reads.ts';
 
 /**
  * When a selection is needed. `null` means always. Otherwise it is a set of guards,
@@ -471,7 +472,7 @@ export interface OperationIR {
   /** The types a mutation call's `remove: { from: feed }` takes out of that feed only. */
   removeFromFeed?: readonly string[] | undefined;
   /** Where the feeds of `remove: { from: feed }` come from, asked once the module is resolved. */
-  removeFeeds?: readonly (() => FeedOrigin)[] | undefined;
+  removeFeeds?: readonly Lazy<FeedOrigin>[] | undefined;
   /** `remove: { from: list, value }` of lists read from query data: each list, and the types it takes out of it. */
   removeLists?: InsertCheck[] | undefined;
   /** Key fields of the types the options of a mutation call name (`remove`, `insert`), for the runtime. */
@@ -529,7 +530,7 @@ export interface ValueCheck {
   /** The objects written for it: list items, the object, or what a function of its arguments returns. */
   readonly values: readonly WrittenObject[];
   /** Query data written for it (`g`, an item of the list on screen), as written, and where it comes from. */
-  readonly data: readonly { readonly text: string; readonly sources: () => readonly DataSource[] }[];
+  readonly data: readonly { readonly text: string; readonly sources: Lazy<readonly DataSource[]> }[];
   /**
    * Fields with arguments written as one value (not a function of the arguments), at or below
    * it: one value is right only where the project reads the field with one set of arguments.
@@ -562,9 +563,9 @@ export interface WrittenObject {
    * comes from once the module is resolved (the root and the response keys to it), which
    * has to select what the list's items read under the field.
    */
-  readonly data?: ReadonlyMap<string, readonly { readonly text: string; readonly sources: () => readonly DataSource[] }[]>;
+  readonly data?: ReadonlyMap<string, readonly { readonly text: string; readonly sources: Lazy<readonly DataSource[]> }[]>;
   /** The value is query data itself (`value: label`): it has to select what the list's items read. */
-  readonly whole?: { readonly text: string; readonly sources: () => readonly DataSource[] } | undefined;
+  readonly whole?: { readonly text: string; readonly sources: Lazy<readonly DataSource[]> } | undefined;
 }
 
 /**
@@ -594,7 +595,7 @@ export interface InsertCheck {
   readonly parents: readonly string[];
   key?: string | undefined;
   /** `into: feed`: where the feed comes from, asked once the module is resolved. */
-  readonly feed?: (() => FeedOrigin) | undefined;
+  readonly feed?: Lazy<FeedOrigin> | undefined;
   /** A list a definition returns: the module of the definition and the consumer fragment spread where the list lands. */
   readonly definition?: readonly { readonly file: string; readonly spread: string }[] | undefined;
   /** Where `insert.into` is written, for a note when the feed cannot be followed or the list is asked whatever `refetch` says. */
@@ -627,7 +628,7 @@ export interface InsertCheck {
    * The query data the list is read from where it is named (`issue` of `issue.labels(...)`),
    * asked once the module is resolved: the query it comes from shows the list when the call runs.
    */
-  readonly held?: (() => readonly DataSource[]) | undefined;
+  readonly held?: Lazy<readonly DataSource[]> | undefined;
 }
 
 /**

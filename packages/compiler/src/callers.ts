@@ -35,6 +35,7 @@
  */
 import { dirname, resolve } from 'node:path';
 import type { Ast, Sync } from './backend.ts';
+import { readText } from './text-reads.ts';
 
 /** A pseudo-token for files that read a property named `default`. */
 export const DEFAULT_READ = '.default';
@@ -360,6 +361,8 @@ export class CallerIndex {
   /** The text of a project file of the program, and its tokens (see `tokenize`). */
   textOf(file: string): { text: string; tokens: ReadonlySet<string>; source: Ast.SourceFile } | undefined {
     const indexed = this.files.get(file);
+    // Handed out without the checker: a read of the file's text by whoever runs (see text-reads.ts).
+    if (indexed) readText(file);
     return indexed && { text: indexed.source.text, tokens: indexed.tokens, source: indexed.source };
   }
 

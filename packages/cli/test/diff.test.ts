@@ -171,6 +171,29 @@ describe('the snapshot in codegen and check', () => {
     const check = tactiql(root, 'check', '--json');
     expect(check.json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).not.toContain('TACTIQL1340');
   }, compileLimit(2));
+
+  it('check --fix applies TACTIQL1340\'s fix: it writes the snapshot as codegen does, says so and exits 0; a missing one (TACTIQL1341) has no fix and names the command', () => {
+    const root = project('fix', { schema: 'schema.graphql', snapshot: true });
+    expect(tactiql(root, 'codegen').status).toBe(0);
+    const text = readFileSync(join(root, SNAPSHOT), 'utf8');
+    writeFileSync(join(root, SNAPSHOT), `# stale snapshot\n${text}`);
+    const fixed = tactiql(root, 'check', '--fix', '--json');
+    expect([fixed.status, fixed.json.ok, fixed.json.diagnostics]).toEqual([0, true, []]);
+    expect(fixed.json.fixed).toEqual([{ code: 'TACTIQL1340', file: SNAPSHOT, line: 1, column: 1, description: `Write ${SNAPSHOT} again`, changed: [SNAPSHOT] }]);
+    expect(readFileSync(join(root, SNAPSHOT), 'utf8')).toBe(text);
+
+    writeFileSync(join(root, SNAPSHOT), `# stale snapshot\n${text}`);
+    const printed = tactiql(root, 'check', '--fix');
+    expect(printed.status).toBe(0);
+    expect(printed.stderr).toContain(`Fixed TACTIQL1340 at ${SNAPSHOT}:1:1: Write ${SNAPSHOT} again (changed ${SNAPSHOT})\nApplied 1 fix(es)\n`);
+    expect(readFileSync(join(root, SNAPSHOT), 'utf8')).toBe(text);
+
+    rmSync(join(root, SNAPSHOT));
+    const missing = tactiql(root, 'check', '--fix', '--json');
+    expect([missing.status, missing.json.fixed]).toEqual([1, []]);
+    expect(missing.json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1341', message: expect.stringContaining('Run "pnpm exec tactiql codegen" and commit it.') })]);
+    expect(missing.json.diagnostics[0].fix).toBeUndefined();
+  }, compileLimit(4));
 });
 
 describe('a rename the snapshot does not have yet', () => {

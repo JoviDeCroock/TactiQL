@@ -126,8 +126,9 @@ own operation is not a new request of its own), `patched`, `left-alone` (a query
   errors, checks the whole project. esbuild does not say whether a context watches, so
   `--watch` and `serve` write it from the first rebuild on: after the first save, not at
   start (`tactiql codegen` does that). None writes a file that would be the same. `tactiql check`
-  of the whole project fails when it is stale (TACTIQL1340) and names the command. After a
-  merge conflict in it, run `tactiql codegen`: it never reads the old file.
+  of the whole project fails when it is stale (TACTIQL1340) and names the command, and `tactiql
+  check --fix` writes it as codegen does. After a merge conflict in it, run `tactiql codegen`: it
+  never reads the old file.
 - **Which projects.** Every project keeps a snapshot once the file is there: `tactiql codegen
   --snapshot` writes it the first time (`tactiql init` says so), and until then `tactiql check`
   notes that command (it does not fail). `snapshot: true` makes a missing file an error
