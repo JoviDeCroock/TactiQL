@@ -362,7 +362,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the watchdog of a compiler o
       `compiler.close();`,
     ].join('\n');
     const compile = (debug: string | undefined) => {
-      const env = { ...process.env, TACTIQL_DEBUG: debug };
+      const env: NodeJS.ProcessEnv = { ...process.env, TACTIQL_DEBUG: debug };
       delete env.TACTIQL_CHECKER_TIMEOUT;
       if (debug === undefined) delete env.TACTIQL_DEBUG;
       const flags = ['--permission', '--allow-fs-read=*', '--allow-fs-write=*', '--allow-child-process', '--no-warnings'];
