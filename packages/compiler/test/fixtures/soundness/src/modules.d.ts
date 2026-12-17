@@ -421,6 +421,18 @@ declare module 'row-classes' {
     constructor(row: T);
     line(): string;
   }
+  export class Optional<T> {
+    constructor(rows: readonly T[]);
+    first?(): T;
+  }
+  export class Maybe<T> {
+    constructor(rows: readonly T[]);
+    readonly rows?: readonly T[];
+  }
+  export class Gotten<T> {
+    constructor(rows: readonly T[]);
+    get first(): T | undefined;
+  }
   export interface Feed<T> {
     each(callback: (row: T) => void): void;
     readonly size: number;

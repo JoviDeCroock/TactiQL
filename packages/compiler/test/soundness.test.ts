@@ -3746,6 +3746,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(flat(docs.classCarries_PickedQuery!)).toMatch(/todos \{ __typename text \}/);
     expect(flat(docs.classCarries_HeldQuery!)).toMatch(/todos \{ __typename done \}/);
     expect(flat(docs.classCarries_FedQuery!)).toMatch(/todos \{ __typename text \}/);
+    // An optional method, an optional member and a getter give the rows back as a required one does (OptionalPicked was
+    // said: TypeFacts.heldTypes asked an optional method, typed with undefined beside it, for no signatures).
+    expect(flat(docs.classCarries_OptionalPickedQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.classCarries_OptionalHeldQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.classCarries_GetterPickedQuery!)).toMatch(/todos \{ __typename text \}/);
   });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.

@@ -539,7 +539,7 @@ export class TypeFacts {
    * argument that only appears where a function takes it (`cell: (row: Row) => string`
    * of `Column<Row>`) is consumed, not held. One round trip for the property types, one
    * for every member's signatures, one for every signature's return type: in order, a
-   * member with no signature standing for itself. Also what a package's class given data whole is taken to hold (see
+   * member with no signature standing for itself. An optional method is a method. Also what a package's class given data whole is taken to hold (see
    * `consumedWhole`).
    */
   heldTypes(type: Sync.Type): readonly Sync.Type[] {
@@ -551,8 +551,13 @@ export class TypeFacts {
     for (const info of indexes) types.push(info.valueType);
     const members = types.filter((member): member is Sync.Type => !!member);
     if (members.length) {
-      const { SignatureKind } = this.backend.sync;
-      const groups = this.api.batch(...members.map((member) => this.checker.getSignaturesOfType.gen(member, SignatureKind.Call)));
+      const { SignatureKind, TypeFlags } = this.backend.sync;
+      // An optional method (`first?(): T`) is typed with undefined beside it, which has no signatures: its signatures are
+      // those of what it is when it is there, asked in one more round trip where a member is a union.
+      const unions = members.filter((member) => member.flags & TypeFlags.Union);
+      const present = unions.length ? this.api.batch(...unions.map((member) => this.checker.getNonNullableType.gen(member))) : [];
+      const callable = members.map((member) => (member.flags & TypeFlags.Union ? present[unions.indexOf(member)]! : member));
+      const groups = this.api.batch(...callable.map((member) => this.checker.getSignaturesOfType.gen(member, SignatureKind.Call)));
       const signatures = groups.flat();
       const returns = signatures.length ? this.api.batch(...signatures.map((signature) => this.checker.getReturnTypeOfSignature.gen(signature))) : [];
       let next = 0;

@@ -1,4 +1,4 @@
-import { Exporter, Holder, Picker, Printer, exportRows, feedOf } from 'row-classes';
+import { Exporter, Gotten, Holder, Maybe, Optional, Picker, Printer, exportRows, feedOf } from 'row-classes';
 import { startQuery } from '../graphql';
 
 // Said: a class that keeps nothing of the rows it is given and reads them in its methods. Was: silent.
@@ -39,4 +39,17 @@ export function Fed() {
     texts.push(todo.text);
   });
   return <p>{texts.join()}</p>;
+}
+// Quiet: an optional method, an optional member and a getter give the rows back as a required one does.
+export function OptionalPicked() {
+  const todos = startQuery().todos();
+  return <p>{new Optional(todos).first?.()?.text}</p>;
+}
+export function OptionalHeld() {
+  const todos = startQuery().todos();
+  return <p>{new Maybe(todos).rows?.map((todo) => (todo.done ? 'y' : 'n')).join()}</p>;
+}
+export function GetterPicked() {
+  const todos = startQuery().todos();
+  return <p>{new Gotten(todos).first?.text}</p>;
 }
