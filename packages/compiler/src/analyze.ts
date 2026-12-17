@@ -7003,8 +7003,11 @@ export class ModuleAnalysis extends Operations {
         opaque(`"${name}" returns data it does not get through its parameters`);
         continue;
       }
-      if (steps.some((step) => step.args.some(dependsOnVariable))) {
-        opaque(`"${name}" returns a field read with arguments that depend on its parameters`);
+      const variable = steps.find((step) => step.args.some(dependsOnVariable));
+      if (variable) {
+        // (Passing constants does not help: the arguments are its parameters wherever it is called.)
+        opaque(`"${name}" returns a field read with arguments that depend on its parameters ("${variable.name}"). Read "${variable.name}" ` +
+          `where "${name}" is called, in place of the call, or give it arguments in "${name}" that do not depend on its parameters`);
         continue;
       }
       out.push({ kind: 'slot', index: slot.index, path: slot.path, steps });
