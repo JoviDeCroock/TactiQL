@@ -58,6 +58,27 @@ export const ONE_ITEM = new Set(['at', 'pop', 'shift', 'find', 'findLast']);
 /** Calls that change their first argument. */
 export const OBJECT_MUTATORS = new Set(['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf']);
 export const REFLECT_MUTATORS = new Set(['set', 'defineProperty', 'deleteProperty', 'setPrototypeOf']);
+/**
+ * Members every plain object has that hand it, a member or its keys back (`row.valueOf()`, `row.hasOwnProperty('text')`):
+ * a use of a row through them reads it (see `ModuleAnalysis.functionReadsRow`).
+ */
+export const ROW_MEMBERS = new Set(['valueOf', 'toJSON', 'hasOwnProperty', 'propertyIsEnumerable', 'isPrototypeOf', 'constructor', '__proto__',
+  '__lookupGetter__', '__lookupSetter__']);
+/**
+ * Built-ins of the language that take what they are handed as a value: they convert it to a primitive (running at most
+ * its `valueOf`, `toString` or `Symbol.toPrimitive`, no field of a row) and give back a primitive or a `Date`, so nothing
+ * of it reaches the code after them (`String(v)`, `new Date(v)`, `Math.round(v)`; see `ModuleAnalysis.functionReadsRow`).
+ * Not `JSON.stringify`, which reads every member.
+ */
+const VALUE_BUILTINS = new Set([
+  'String', 'Number', 'BigInt', 'Boolean', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Date', 'Date.UTC', 'Number.parseInt', 'Number.parseFloat',
+  'encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI',
+]);
+/** Whether a callee written `name` or `owner.name` is one of `VALUE_BUILTINS` or a function of `Math`. */
+export const takesAsValue = (owner: string | undefined, name: string): boolean =>
+  owner === 'Math' || VALUE_BUILTINS.has(owner ? `${owner}.${name}` : name);
+/** The declaration files of the language's own library (`lib.es5.d.ts`, `lib.dom.d.ts`), on either checker. */
+export const isLanguageLibPath = (path: string): boolean => /(^|\/)lib\.[\w.]*\.d\.ts$/.test(path);
 /** Array methods that change the array they are called on. */
 /** Methods a conversion to a primitive may run. */
 export const COERCION_METHODS = new Set(['valueOf', 'toString', 'toJSON', 'toLocaleString']);

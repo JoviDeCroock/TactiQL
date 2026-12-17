@@ -5,8 +5,14 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { doingOf } from '../src/doing.ts';
 
-// The fixture app, as it is: many modules whose fragments spread into each other's queries.
+// Modules of the fixture app whose fragments spread into each other's queries (tsconfig.failure.json): its own
+// modules, not the whole app, whose every compile is some 27,000 requests to the checker. The first test compiles them
+// 15 times: what it waits on is counted (`REQUESTS`), so that a loaded machine, where each request waits for a core,
+// does not take it past its limit.
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+const tsconfig = 'tsconfig.failure.json';
+/** The requests one compile of those modules may make: about 2,700 now. */
+const REQUESTS = 4000;
 
 type Transport = Record<'requestSync' | 'requestBinarySync', (...args: unknown[]) => unknown> & { child?: { pid?: number } };
 const transportOf = (compiler: Compiler) => (compiler as unknown as { api: { client: { transport: Transport } } }).api.client.transport;
@@ -45,7 +51,7 @@ function compileAll(compiler: Compiler, files: readonly string[]) {
 }
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a failure of the checker on %s', (backend) => {
-  const create = () => Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+  const create = () => Compiler.create(resolveConfig({ root, tsconfig, schema: 'schema.graphql', backend }));
   const debug = process.env.TACTIQL_DEBUG;
   afterEach(() => {
     if (debug === undefined) delete process.env.TACTIQL_DEBUG;
@@ -66,6 +72,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a failure of the checker on 
       clean.close();
     }
     expect(expected.thrown).toEqual([]);
+    expect(total, 'requests of one compile').toBeLessThanOrEqual(REQUESTS);
     const failedAt: number[] = [];
     // The n-th request fails once, as a checker panic does: early, in the middle and late in the run.
     for (const n of [1, 2, Math.round(total / 10), Math.round(total / 4), Math.round(total / 2), Math.round((total * 3) / 4), total - 1]) {
