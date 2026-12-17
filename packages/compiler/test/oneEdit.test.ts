@@ -160,4 +160,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
       session.close();
     }
   }, compileLimit(8));
+
+  it('reports one query written twice in the module a cold compiler does, whichever order the files came into the program', async () => {
+    const { root } = copy();
+    const twin = (name: string) => [join(root, 'src', `${name}.ts`), `import { defineQuery } from './graphql';\n\nexport const ${name} = defineQuery((query) => query.todos({ limit: 3 }).length);\n`] as const;
+    // Created in the order opposite to their paths: the program lists the later path first.
+    const twins = [twin('twinB'), twin('twinA')];
+    const compiler = await Compiler.create(resolveConfig({ root, backend, ...settings }));
+    try {
+      compiler.check();
+      for (const [file, text] of twins) {
+        writeFileSync(file, text);
+        compiler.update({ created: [file] });
+      }
+      const where = (result: { diagnostics: readonly { code: string; file: string }[] }) =>
+        result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1094').map((diagnostic) => relative(root, diagnostic.file));
+      const after = compiler.check();
+      expect(where(after)).toEqual(['src/twinB.ts']);
+      expect(outcome(after)).toEqual(await cold(root));
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(6));
 });
