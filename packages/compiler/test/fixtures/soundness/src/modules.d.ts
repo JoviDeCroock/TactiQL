@@ -546,3 +546,47 @@ declare module 'box-package' {
   // As Fuse.js's: what a search finds, with the row it found.
   export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
 }
+// A test's assertion entry points, each as its package declares it (see `ASSERTION_PACKAGES`), and a package of the same
+// shape that is not one.
+declare module 'vitest' {
+  export interface Assertion<T> { toEqual(expected: unknown): void; toMatchObject(expected: object): void }
+  export function expect<T>(actual: T, message?: string): Assertion<T>;
+}
+declare module '@vitest/expect' {
+  export function expect<T>(actual: T, message?: string): { toEqual(expected: unknown): void };
+}
+declare module 'expect' {
+  export interface Matchers<T> { toEqual(expected: unknown): void }
+  export function expect<T = unknown>(actual: T): Matchers<T>;
+}
+declare module '@jest/expect' {
+  export function jestExpect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module '@jest/globals' {
+  export function expect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module 'jest' {
+  export function expect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module 'chai' {
+  export interface Assertion { equal(value: unknown): Assertion }
+  export function expect(val: any, message?: string): Assertion;
+  export const assert: { deepEqual<T>(actual: T, expected: T, message?: string): void };
+}
+declare module 'assert' {
+  export function deepEqual(actual: unknown, expected: unknown, message?: string | Error): void;
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'assert/strict' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'node:assert' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'node:assert/strict' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'snapshot-kit' {
+  export interface Recorder<T> { save(): void }
+  export function record<T>(actual: T): Recorder<T>;
+}

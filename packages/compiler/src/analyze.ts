@@ -136,7 +136,7 @@ import {
   MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
   NOTHING_PASSED, NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROTOTYPE, QUIET_ANY_CALLEES,
-  ASSERTION_PATH, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
+  ASSERTION_PACKAGES, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
   SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, UNKNOWN_PASSED, VERIFY_BINDING,
   WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
 } from './analyze-tables.ts';
@@ -16152,6 +16152,11 @@ export class ModuleAnalysis extends Operations {
     const path = declared.getSourceFile().fileName.replace(/\\/g, '/');
     const found = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(path)?.[1];
     if (found) return found.startsWith('@types/') ? found.slice(7).replace(/^(.+)__/, '@$1/') : found;
+    return this.ambientModuleOf(declared);
+  }
+
+  /** The `declare module 'name'` a declaration is in (`assert` of @types/node, a stub of a package). */
+  private ambientModuleOf(declared: Ast.Node): string | undefined {
     for (let at: Ast.Node | undefined = declared.parent; at; at = at.parent) {
       if (at.kind === this.kind.ModuleDeclaration && (at as Ast.ModuleDeclaration).name.kind === this.kind.StringLiteral) {
         return ((at as Ast.ModuleDeclaration).name as Ast.StringLiteral).text;
@@ -18246,8 +18251,10 @@ export class ModuleAnalysis extends Operations {
     const signature = this.signatureOf(call);
     const path = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.path;
     if (!path || path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]|[\\/]lib\.[\w.]+\.d\.ts$/.test(path)) return false;
-    // A test's assertion (`expect(todo)`): it compares what it is given, and a field missing there fails the test.
-    if (ASSERTION_PATH.test(path)) return false;
+    // A test's assertion (`expect(todo)`, `assert.deepStrictEqual(value, todo)`): it compares what it is given, and a
+    // field missing there fails the test (see `ASSERTION_PACKAGES`).
+    const declaredAt = signature.declaration?.resolve();
+    if (declaredAt && [this.packageOf(declaredAt), this.ambientModuleOf(declaredAt)].some((name) => !!name && ASSERTION_PACKAGES.has(name))) return false;
     const callee = this.skipOuter(call.expression);
     if (this.libraryHook(call) || (callee.kind === k.Identifier && HOOKS_THAT_DO_NOT_THROW.has((callee as Ast.Identifier).text))) return false;
     // (A function that lists every key of it, `keys(todo)`, is TACTIQL1351's: see `checkWholeReads`.)

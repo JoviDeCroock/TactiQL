@@ -146,10 +146,15 @@ export const NOTHING_PASSED: PassedValues = Object.freeze({
 export const UNKNOWN_PASSED: PassedValues = Object.freeze({ ...NOTHING_PASSED, restFrom: 0 });
 
 /**
- * A test's assertion packages (vitest's and Jest's `expect`, chai): what they are given they compare, and a field missing
- * there fails the test, not the app. See `consumedWhole`.
+ * A test's assertion packages, by the package or `declare module` their declarations are in (see `consumedWhole`): an
+ * assertion compares what is there and asks for nothing more, and a field missing there fails the test, not the app.
+ * Every entry point a test file commonly asserts with, so the rule does not depend on an app's runner. Nothing else goes
+ * here: a package that renders, serialises, stores or sends the data is what the rule is for.
  */
-export const ASSERTION_PATH = /[\\/]node_modules[\\/](?:@vitest[\\/]expect|@jest[\\/]expect|expect|chai|@types[\\/]chai)[\\/]/;
+export const ASSERTION_PACKAGES: ReadonlySet<string> = new Set([
+  'vitest', '@vitest/expect', 'expect', '@jest/expect', '@jest/globals', 'jest', 'chai', 'assert', 'assert/strict', 'node:assert',
+  'node:assert/strict',
+]);
 /** Where the runtime's declarations are: its package, or its sources in this repository. */
 export const RUNTIME_PATH = /[\\/](@tactiql[\\/]runtime|packages[\\/]runtime)[\\/]/;
 /** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */

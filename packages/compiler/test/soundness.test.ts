@@ -3752,6 +3752,16 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(flat(docs.classCarries_OptionalHeldQuery!)).toMatch(/todos \{ __typename done \}/);
     expect(flat(docs.classCarries_GetterPickedQuery!)).toMatch(/todos \{ __typename text \}/);
   });
+  it('stays quiet where a test asserts on rows (vitest, Jest, chai, node\'s assert), and says the same shape from another package', () => {
+    // An assertion compares what is there and asks for nothing more: a field missing there fails the test, not the app.
+    // chai's `expect(val: any)` and node's `deepEqual(actual: unknown)` take no type parameter: said, as before, by the
+    // rule for data handed where it is typed any or unknown.
+    expect(errors('assertionsQuiet.tsx').sort()).toEqual(['25:14 TACTIQL1352', '36:13 TACTIQL1352', '42:10 TACTIQL1352']);
+    const said = compile('assertionsQuiet.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.find((diagnostic) => diagnostic.line === 25)!.message).toContain('typed any');
+    expect(said.find((diagnostic) => diagnostic.line === 36)!.message).toContain('typed unknown');
+    expect(said.find((diagnostic) => diagnostic.line === 42)!.message).toContain('Cannot tell which fields "record" reads on "todo"');
+  });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
     // NamedLater and PathLater (a key object's name known only when the program runs): was silent; said once each, by the
