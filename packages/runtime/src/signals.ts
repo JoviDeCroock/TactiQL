@@ -64,7 +64,7 @@ import * as optimism from './optimistic.ts';
 import { createPages, sameParam, type PagesRun, type PagesView } from './pages.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import { callDirectives, changedBy, onDirectivesChange, type DirectiveValues } from './directives.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason, readingNow } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, readingNow } from './reasons.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 
 export { defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
@@ -550,7 +550,7 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
         if (value !== state.data) publish({ ...state, data: value });
       },
       reexecute: () => {
-        void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => networkAnswer(client.query(query, variables, { ...base, requestPolicy: 'network-only' })))
+        void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => answerOrAsk(client, key, () => networkAnswer(client.query(query, variables, { ...base, requestPolicy: 'network-only' }))))
           .then((result) => optimism.answered(client, key, result));
         return true;
       },

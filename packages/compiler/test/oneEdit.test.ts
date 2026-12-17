@@ -48,7 +48,9 @@ const EDITS: readonly { name: string; module: string; replace: readonly (readonl
 function copy() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-one-edit-')));
   projects.push(root);
-  cpSync(example, root, { recursive: true, filter: (path) => !relative(example, path).startsWith('node_modules') });
+  // Not its dependencies (linked below), and not a dot directory: other tests make and remove scratch
+  // projects in the example's `.tactiql` while this one copies, and a directory gone mid-copy fails the copy.
+  cpSync(example, root, { recursive: true, filter: (path) => !/^(node_modules|\.)/.test(relative(example, path)) });
   symlinkSync(join(example, 'node_modules'), join(root, 'node_modules'));
   writeFileSync(join(root, 'src', 'labels.ts'), HELPER);
   return { root, component: join(root, 'src', 'TodoItem.tsx') };
