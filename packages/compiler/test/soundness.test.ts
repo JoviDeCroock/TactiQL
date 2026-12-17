@@ -2426,6 +2426,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       ['35 TACTIQL1007', '36 TACTIQL1001', '68 TACTIQL1001', '72 TACTIQL1007', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
     const message = (line: number) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(36)).toContain('"box" is returned at line 30');
+    // (Its recipe was "Receive the data as a parameter", the fallback: the advice is to return what is read of it.)
+    expect(failures(result.diagnostics).find((diagnostic) => diagnostic.line === 36)!.recipe).toBe('return-what-is-read');
     expect([message(68), message(73), message(79), message(83)]).toEqual([
       expect.stringContaining('"box" is given data at line 67 ("box.from(() => other)")'), expect.stringContaining('at line 72 ("box.group()")'),
       expect.stringContaining('at line 77 ("box.all()")'), expect.stringContaining('at line 83 ("boxes.addAll(')]);
@@ -2495,16 +2497,18 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryKeysLabels_UnionQuery!, 'todos')).toEqual(['done', 'text']);
   });
 
-  it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`)", () => {
+  it("reads a package's class imported by name as the package's, as it does one reached through its module (`new Fuse(rows)`), also under another name in a const or taken out of a module loaded when it runs", () => {
     // Was: `new Finder(rows)` with Finder imported by name was TACTIQL1001, "finder may be the value here": the import was
-    // taken for the class, and the import is in sight. So was a class imported under another name.
+    // taken for the class, and the import is in sight. So was a class imported under another name. So, TACTIQL1001 and
+    // TACTIQL1007, were one under another name in a const (LocalName) and one taken out of `await import(...)` (Loaded):
+    // the const was taken for the class. One of several or annotated as another (EitherClass, AnnotatedClass) is still said.
     const result = compile('libraryConstructed.ts');
-    expect(failures(result.diagnostics)).toEqual([]);
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`)).toEqual(['43 TACTIQL1001', '48 TACTIQL1001']);
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
-    for (const name of ['SearchedQuery', 'AddedThenSearchedQuery', 'AddedThenSearchedQuery2']) {
+    for (const name of ['SearchedQuery', 'AddedThenSearchedQuery', 'AddedThenSearchedQuery2', 'LoadedQuery', 'LoadedQuery2']) {
       expect(rootFields(all[`libraryConstructed_${name}`]!, 'todos'), name).toEqual(['text']);
     }
-    expect(rootFields(all.libraryConstructed_RenamedQuery!, 'todos')).toEqual(['done']);
+    for (const name of ['RenamedQuery', 'LocalNameQuery', 'LocalNameQuery2']) expect(rootFields(all[`libraryConstructed_${name}`]!, 'todos'), name).toEqual(['done']);
   });
 
   it("says a read off a package's object reached another way than a method called on what holds it, and follows one in a let, made with await or Reflect.construct, filled by an optional method or through another made of the same list", () => {
@@ -2541,7 +2545,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     for (const [line, at] of [[77, 77], [81, 82]] as const) {
       const said = failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!;
       expect(said.message, String(line)).toContain(`"index" is returned at line ${at}, and where it goes its methods may put other data into it`);
-      expect(said.recipe, String(line)).not.toBe('fill-where-read');
+      expect(said.recipe, String(line)).toBe('return-what-is-read');
     }
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     const fields = (name: string) => rootFields(all[`libraryFillsHooks_${name}`]!, 'todos');

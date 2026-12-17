@@ -367,6 +367,16 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'return-what-is-read',
+        when: "A package's object that holds query data is returned, and where it goes its methods may put other data into it",
+        title: "Return what is read of it, not the package's object",
+        before: 'return { first: todos.head(), todos };',
+        after: 'return { first: todos.head() };',
+        setup: "import _ from 'lodash';\nfunction useTodos() {\n  const todos = _(startQuery().todos({ limit: 3 }));\n  {{recipe}}\n}\n" +
+          'export function First() {\n  const { first } = useTodos();\n  return <p>{first?.text}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
         id: 'local-list',
         when: 'A list is kept in a class field or at module level, and filled elsewhere',
         title: 'Make the list in the function that reads it',

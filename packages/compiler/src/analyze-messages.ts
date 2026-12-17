@@ -60,6 +60,7 @@ export const WHY_RECIPE: [RegExp, RecipeId<'TACTIQL1001'>][] = [
   [/keeps its value across renders/, 'keep-the-id'],
   [/passes through unknown|a cast hides/, 'drop-the-cast'],
   [/is filled |Fill it |is handed on at line/, 'fill-where-read'],
+  [/is returned at line \d+, and where it goes its methods/, 'return-what-is-read'],
   [/is a field of a class instance|is declared (at module level|in )/, 'local-list'],
   [/cannot tell what it returns of what it is given/, 'use-followed-code'],
   [/returns "[^"]*", which cannot be traced|returns data (the compiler cannot trace|of types no GraphQL type covers)/, 'return-what-it-is-given'],
