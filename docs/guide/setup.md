@@ -153,6 +153,7 @@ type-check under 5.x. `backend` in the config picks one.
 | `runtime` | `@tactiql/runtime/react` | `@tactiql/runtime/preact`, or a module of your own that exports the same functions and types |
 | `scalars` | `{}` | TypeScript types for custom scalars: `{ DateTime: 'string' }`. The generated module exports each as a type of that name (`import type { DateTime } from './graphql'`) |
 | `persisted` | off | `true` or `{ manifest, stripDocuments: 'production' \| true \| false }`, see [Persisted operations](#persisted-operations) |
+| `optimizeQueries` | `false` | Shorten query documents by combining matching selections. See [Persisted operations](#persisted-operations). |
 | `fragmentArguments` | `inline` | `native` also prints the fragment arguments RFC syntax, see [Fragment arguments](queries.md#fragment-arguments) |
 | `keyFields` | `['id']` | Selected on every object that has them; `false` to select only what you read |
 | `keys` | `{}` | A type's own key fields where `keyFields` does not fit it, `{ Repository: ['nameWithOwner'] }`, or `null` for a type without one, `{ ReactionGroup: null }` ([the cache](mutations.md#the-cache)) |
@@ -445,6 +446,18 @@ string value, and a field's arguments on lines of their own past 80 characters, 
 compiler emits that form (`tactiql print` shows the readable one). A server that checks that a
 text hashes to its id (automatic persisted queries) accepts it, by GET or POST, with the
 document cache or Graphcache. (This changed every id once.)
+
+With `optimizeQueries: true`, the compiler can put a fragment used once on its
+own type directly at the spread and combine matching fields. It can leave out a
+guarded scalar already selected unconditionally. It keeps the original when the
+new document is no shorter, the printers disagree, or validation fails. Native
+fragment arguments, deferred queries, custom directives, mutations and subscriptions
+keep their original documents. Independent requests stay separate.
+
+`tactiql print` shows the named fragments for tracing reads and, when shorter,
+the exact text sent (`sentDocument` in JSON). The shorter text changes the persisted
+id. Deploy the new manifest and keep the old ids available for existing clients.
+Clients sending only ids already send no query text.
 
 While the documents are kept, urql sends the text and no id: its fetch body carries
 `documentId` only when the document has no text, and its development build rejects such a
