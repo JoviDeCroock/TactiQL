@@ -55,7 +55,7 @@ import {
 } from './client.ts';
 import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, restComing, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, restComing, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
 import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
@@ -1396,7 +1396,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
           reexecute: () => becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => {
             const request = site.request;
             if (!request) return false;
-            void networkAnswer(request.client.query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' }))
+            void answerOrAsk(request.client, request.key, () => networkAnswer(request.client.query(request.query, request.variables, { ...request.context, requestPolicy: 'network-only' })))
               .then((result) => optimism.answered(request.client, request.key, carried(request.client, result)));
             return true;
           }),

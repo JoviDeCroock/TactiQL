@@ -2423,7 +2423,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // so did rows put in through a getter, a group of it, the list it gives back, or a package's function (68 to 83).
     const result = compile('libraryFills.ts');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line} ${diagnostic.code}`).sort()).toEqual(
-      ['35 TACTIQL1007', '36 TACTIQL1001', '68 TACTIQL1001', '72 TACTIQL1007', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
+      ['104 TACTIQL1001', '35 TACTIQL1007', '36 TACTIQL1001', '68 TACTIQL1001', '72 TACTIQL1007', '73 TACTIQL1001', '79 TACTIQL1001', '82 TACTIQL1352', '83 TACTIQL1001']);
     const message = (line: number) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
     expect(message(36)).toContain('"box" is returned at line 30');
     // (Its recipe was "Receive the data as a parameter", the fallback: the advice is to return what is read of it.)
@@ -2431,6 +2431,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([message(68), message(73), message(79), message(83)]).toEqual([
       expect.stringContaining('"box" is given data at line 67 ("box.from(() => other)")'), expect.stringContaining('at line 72 ("box.group()")'),
       expect.stringContaining('at line 77 ("box.all()")'), expect.stringContaining('at line 83 ("boxes.addAll(')]);
+    // (Was the fallback, "Receive the data as a parameter": the advice is to put the data in where it is read.)
+    expect([68, 73, 79, 83].map((line) => failures(result.diagnostics).find((diagnostic) => diagnostic.line === line)!.recipe)).toEqual(Array(4).fill('fill-where-read'));
+    // Lost where the function that makes it returns it (104): was the place's recipe and help, "Pass the data in as a
+    // parameter"; now its reason's recipe, as where it is lost here, with that recipe's help alone.
+    const elsewhere = failures(result.diagnostics).find((diagnostic) => diagnostic.line === 104)!;
+    expect(elsewhere.message).toContain('is where the compiler loses it');
+    expect(elsewhere.recipe).toBe('fill-where-read');
+    expect(elsewhere.help).not.toContain('Pass the data in as a parameter');
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     for (const name of ['AddedLaterQuery', 'AddedLaterQuery2', 'ResetLaterQuery', 'onReloadQuery', 'HandedOnQuery', 'HandedOnQuery2', 'ResetInHelperQuery', 'ResetInHelperQuery2']) {
       expect(rootFields(all[`libraryFills_${name}`]!, 'todos'), name).toEqual(['done']);
@@ -4970,6 +4978,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
     expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001']);
     expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
+    // (Through any or an index signature of any, as through unknown: was the fallback, "Receive the data as a parameter".)
+    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(['drop-the-cast', 'drop-the-cast', 'drop-the-cast']);
     expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
   });
 

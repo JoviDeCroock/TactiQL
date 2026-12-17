@@ -90,3 +90,16 @@ export function AddedAsNamed() {
   index.addNamed(startQuery().todos({ limit: 19 })[0]!);
   return index.first().done;
 }
+
+// Given data another way in the function that makes it, and read where that returns it: said there, with what to do of
+// its reason (put the data in where it is read), not of the place it is lost (a value that comes from no query).
+function givenOther() {
+  const box = createBox(startQuery().todos({ limit: 20 }));
+  const other = startQuery().todos({ limit: 21 });
+  box.from(() => other);
+  return box;
+}
+export function GivenElsewhere() {
+  const box = givenOther();
+  return box.first().done;
+}
