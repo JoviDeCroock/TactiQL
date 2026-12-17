@@ -22903,6 +22903,29 @@ export class ModuleAnalysis extends Operations {
   }
 
   /**
+   * For a read the compiler cannot follow (`ReadProvenance.untraced`), which lands nowhere: the schema types of what it
+   * reads from, whose field it would select (reads.ts, `readAt`). The type of the receiver (`x` in `x.text`), or of the
+   * pattern a destructured name is taken from. Asked once per such read, on demand.
+   */
+  untracedTypes(start: number, end: number): readonly string[] {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found || node.end < start || node.pos > end) return;
+      if ((node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression || node.kind === k.BindingElement) &&
+          node.end === end && node.getStart(this.sourceFile) === start) {
+        found = node;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    if (!found) return [];
+    const from = found.kind === k.BindingElement ? found.parent : (found as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).expression;
+    return this.facts.direct(this.withoutNullish(this.typeAt(from)));
+  }
+
+  /**
    * `Pick<Todo, 'id' | 'text'>` for a schema type: a type naming a few of its fields,
    * for messages that suggest declaring only what a callback reads.
    */

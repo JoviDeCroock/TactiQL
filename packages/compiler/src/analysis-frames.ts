@@ -20,7 +20,7 @@ const ENTRIES = [
   'looseEffects', 'mapUseIn', 'markFailed', 'memberFunctions', 'membersNamed', 'moduleLives', 'movableGuardFix', 'ownerOf',
   'parameterDefault', 'passedReason', 'plainReadsIn', 'propsOf', 'providedFunctionContexts', 'providesContext', 'readAt',
   'readContext', 'readsIn', 'readsLandingAt', 'readsOf', 'renderWrites', 'resultUse', 'returnedValues', 'rewrites', 'run',
-  'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untypedReadsIn',
+  'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untracedTypes', 'untypedReadsIn',
   'variableOrigin', 'verifyDeclarations', 'writesList',
   // Getters.
   'insertion', 'sourceText', 'verifies',
