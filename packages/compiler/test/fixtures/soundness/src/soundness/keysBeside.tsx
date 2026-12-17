@@ -21,3 +21,10 @@ export function PathLater({ q, field }: { q: string; field: string }) {
   const todos = startQuery().todos();
   return <p>{new Finder(todos, { keys: [{ name: ['author', field], weight: 2 }] }).search(q).length}</p>;
 }
+// A package's class under another name (`const Search = Finder`) is the package's: its keys select as they do by its own
+// name. Was: nothing selected.
+const Search = Finder;
+export function Renamed({ q }: { q: string }) {
+  const todos = startQuery().todos();
+  return <p>{new Search(todos, { keys: [{ name: 'done', weight: 1 }] }).search(q).length}</p>;
+}

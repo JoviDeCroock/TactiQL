@@ -3718,6 +3718,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const docs = reportedDocuments('keysBeside.tsx');
     expect(docs.keysBeside_ColumnsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(flat(docs.keysBeside_WeightedQuery!)).toMatch(/author \{ __typename name \}[^}]*\btext\b/);
+    // A package's class under another name (`const Search = Finder`): its keys select as by its own name.
+    expect(rootFields(docs.keysBeside_RenamedQuery!, 'todos')).toEqual(['done']);
   });
   it('does not take a handler beside the rows for how a package reads them (Formik onSubmit), and does take a function that returns what it shows', () => {
     // Was: Handler silent, with only what onSubmit reads selected. Fields selects what its child names (see `childColumns`).
