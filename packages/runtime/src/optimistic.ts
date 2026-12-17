@@ -2568,9 +2568,13 @@ export function patches(client: Client): number {
  * mutation's result, `remove`, `insert`, `refetch: ['Type']`, an event), or of a field of
  * `patch` its data shows: a patch that writes `Ticket.commentCount` makes older the data that
  * shows a ticket's `commentCount`, not every query of tickets.
+ *
+ * With `afterCacheExchange()`, data is as new as the answer the cache holds for the key too: a
+ * view that starts to show the data of a render before that answer came (urql's hook subscribes
+ * again as it commits, and the answer came between) reads the cache's answer as it subscribes.
  */
 function stale(store: Store, key: number, typenames: readonly string[] | undefined, data: unknown, places?: Places): boolean {
-  const fresh = store.freshAt.get(key) ?? -1;
+  const fresh = Math.max(store.freshAt.get(key) ?? -1, passedTick(store.client, key) ?? -1);
   if (typenames?.some((typename) => (store.patchedAt.get(typename) ?? -1) > fresh) && !ruleLeavesAlone(store, key, typenames, data, fresh, places)) return true;
   for (const written of store.fieldsPatchedAt.values()) {
     if (written.tick <= fresh) continue;

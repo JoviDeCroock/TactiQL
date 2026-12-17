@@ -26,7 +26,7 @@ import { now } from './clock.ts';
 import { callDirectives, changeDirectives, contextOf, directiveValuesOf, noteAskedIn, onDirectivesChange, sameDirectives, sentWith, setDirectiveValues, valuesSentBy, withDirectives, type DirectiveValues } from './directives.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import * as optimism from './optimistic.ts';
-import { answerOnItsWay, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, isRestoredPart, operationOf, tagOf, tagRequests } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
 
@@ -1350,7 +1350,7 @@ export function connect(client: Client | ConnectOptions, given?: { readonly dire
             if (optimism.patch(client, on.key, on.raw, artifact.nullable) !== on.shown) emit({ ...state, data: show(on) });
           },
           reexecute: () => {
-            void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => networkAnswer(client.query(query, variables, { ...context, requestPolicy: 'network-only' })))
+            void becauseUnless({ reason: 'stale', cause: { name: 'patch' } }, () => answerOrAsk(client, key, () => networkAnswer(client.query(query, variables, { ...context, requestPolicy: 'network-only' }))))
               .then((result) => optimism.answered(client, key, result));
             return true;
           },

@@ -2514,7 +2514,7 @@ export class ModuleAnalysis extends Operations {
   protected usesOf(name: Ast.Identifier): Ast.Node[] {
     const symbol = this.symbolAt(name);
     if (!symbol) return [];
-    return this.checker.getReferencesToSymbolInFile(name.getSourceFile().fileName, symbol)
+    return this.referencesTo(symbol, name.getSourceFile().fileName)
       .map((handle) => handle.resolve())
       .filter((use): use is Ast.Node => !!use && !same(use, name));
   }
@@ -5790,11 +5790,13 @@ export class ModuleAnalysis extends Operations {
       return;
     }
     const where = this.host.locate(at.file, at.start, at.end, `the compiler loses the data here: ${LOSS_CAUSES[at.cause](at)}`);
-    // (A package's object returned, `return { first, box }`: what to change is the return, not where the data comes from.)
-    const returned = why !== undefined && whyRecipe(why) === 'return-what-is-read';
+    // (A reason with a recipe of its own, `return { first, box }` returned: what to change is what the reason says, not
+    // where the data comes from. Its help is the place's only where the two agree.)
+    const own = why !== undefined ? whyRecipe(why) : undefined;
+    const recipe = own && own !== 'pass-as-parameter' ? own : LOSS_RECIPE[at.cause];
     this.report('error', codes.untraceable, node,
       `${message} "${at.text}" at ${basename(at.file)}:${where.line} is where the compiler loses it: ${LOSS_CAUSES[at.cause](at)}.`,
-      returned ? { related: [where], recipe: 'return-what-is-read' } : { related: [where], help: LOSS_HELP[at.cause](at), recipe: LOSS_RECIPE[at.cause] });
+      recipe === LOSS_RECIPE[at.cause] ? { related: [where], help: LOSS_HELP[at.cause](at), recipe } : { related: [where], recipe });
   }
 
   /**
@@ -8197,11 +8199,6 @@ export class ModuleAnalysis extends Operations {
     // methods that take what it holds (`box.add(row)`, `fuse.setCollection(rows)`).
     const typedBy = this.packageContainer(initializer, name);
     if (typedBy) {
-      // (Exported: another module's code may put more in.)
-      const statement = name.parent?.parent?.parent;
-      if (statement?.kind === k.VariableStatement && (statement as Ast.VariableStatement).modifiers?.some((modifier) => modifier.kind === k.ExportKeyword)) {
-        return { targets: EMPTY.targets, why: `"${label}" is exported, and another module may put other data into it through its methods. Keep it in the function that reads it` };
-      }
       // (Made of rows that are not followed into it, `new Imported(rows)` where the class is not found: as it is, said. Not
       // options beside no rows, `new MiniSearch<Todo>({ fields: ['text'] })`, at a position that takes none of what it holds.)
       const args = (this.makingCall(initializer) as Ast.CallExpression).arguments ?? [];
@@ -10984,7 +10981,7 @@ export class ModuleAnalysis extends Operations {
       for (const bound of this.namesBound(name)) {
         const symbol = this.symbolAt(bound);
         if (!symbol) return bound;
-        for (const handle of this.checker.getReferencesToSymbolInFile(bound.getSourceFile().fileName, symbol)) {
+        for (const handle of this.referencesTo(symbol, bound.getSourceFile().fileName)) {
           const reference = handle.resolve();
           if (!reference || same(reference, bound)) continue;
           const use = next(reference);
@@ -11257,7 +11254,7 @@ export class ModuleAnalysis extends Operations {
     if (props.name.kind !== k.Identifier) return props;
     const symbol = this.symbolAt(props.name);
     if (!symbol) return props;
-    for (const handle of this.checker.getReferencesToSymbolInFile(props.getSourceFile().fileName, symbol)) {
+    for (const handle of this.referencesTo(symbol, props.getSourceFile().fileName)) {
       const reference = handle.resolve();
       if (!reference || same(reference, props.name)) continue;
       let node = reference;

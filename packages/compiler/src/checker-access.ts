@@ -21,7 +21,6 @@ export class CheckerAccess extends SyntaxHelpers {
   private types = new Map<string, Sync.Type>();
   private signatures = new Map<string, Sync.Signature>();
   private symbols = new Map<string, Sync.Symbol | null>();
-  private referencesBySymbol = new WeakMap<Sync.Symbol, readonly Sync.NodeHandle[]>();
   /** How far uses of each name or property path (`q.viewer`) may narrow it, by path: see `narrowingOf`. */
   private narrowings: Map<string, Narrowing> | undefined;
   /** Return types of schema methods, list types and non-nullable types, by type id. */
@@ -443,13 +442,9 @@ export class CheckerAccess extends SyntaxHelpers {
     return symbol ?? undefined;
   }
 
-  protected referencesTo(symbol: Sync.Symbol): readonly Sync.NodeHandle[] {
-    let uses = this.referencesBySymbol.get(symbol);
-    if (!uses) {
-      uses = this.checker.getReferencesToSymbolInFile(this.file, symbol);
-      this.referencesBySymbol.set(symbol, uses);
-    }
-    return uses;
+  /** The references to a symbol in this module, or in `file` (shared by every module of the snapshot: see `TypeFacts.referencesInFile`). */
+  protected referencesTo(symbol: Sync.Symbol, file = this.file): readonly Sync.NodeHandle[] {
+    return this.facts.referencesInFile(file, symbol);
   }
 
   /** Looks up the symbols of many names in one round trip (see `symbolAt`). */
