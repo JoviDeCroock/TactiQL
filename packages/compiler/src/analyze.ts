@@ -121,10 +121,11 @@ import type {
 } from './analysis-types.ts';
 import {
   checkedPaths, constant, consumerName, consumerNameOn, dedupeTargets, dependsOnVariable,
-  isOptionalArgument, lateTargets, lookupText, memo, mergeFeedOrigins, outermost,
+  isOptionalArgument, lateTargets, lookupText, lazyValue, memo, mergeFeedOrigins, outermost,
   passedKey, pathText, readableWithout, responsePath, shortHash, simplifyGuards,
   variablePaths, within,
 } from './analyze-functions.ts';
+import { framed, type Lazy } from './text-reads.ts';
 import {
   AGAIN_BINDING, ANY_MEMBER, BUILTIN_WRITES, CALLED, CALLS_DEEP, COMPUTED, COMPUTED_KEY, CYCLE,
   DEPENDENCY_HOOKS, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING,
@@ -148,7 +149,7 @@ export { moduleNameOf, moduleNamesFor, moduleParts } from './module-names.ts';
 export { same } from './node-keys.ts';
 export type {
   FnNode, CallLike, CheckedRead, AnalysisHost, PropertyValues, Target, Value, AmbientValueRead,
-  AmbientRead, Throwing, Narrowing,
+  AmbientRead, Throwing, Narrowing, WritesOfType,
 } from './analysis-types.ts';
 export { pathText, consumerName, consumerNameOn } from './analyze-functions.ts';
 export { ELEMENT, PROTOTYPE, ANY_MEMBER, MAX_CALLBACK_HOPS } from './analyze-tables.ts';
@@ -2874,8 +2875,8 @@ export class ModuleAnalysis extends Operations {
         return fragment ? { targets: [{ set: fragment.set, root: fragment }] } : { targets: EMPTY.targets, why: REPORTED };
       }
       if (item.kind !== 'object') return EMPTY;
-      const lazy = new Map<string, () => Value>();
-      for (const [name, nested] of item.members) lazy.set(name, memo(() => this.fromContextShape(nested, node, context, [...path, name])));
+      const lazy = new Map<string, Lazy<Value>>();
+      for (const [name, nested] of item.members) lazy.set(name, lazyValue(() => this.fromContextShape(nested, node, context, [...path, name])));
       return { targets: EMPTY.targets, lazy };
     }));
   }
@@ -4194,7 +4195,7 @@ export class ModuleAnalysis extends Operations {
       open ||= !!value.open || !!value.param;
     }
     if (results.length) {
-      const result = memo(() => this.mergeLost(results.map((get) => get())));
+      const result = lazyValue(() => this.mergeLost(results.map((get) => get())));
       return { ...this.mergeValues(values.map(({ result: _, ...value }) => value)), result };
     }
     if (lazy && members) {
@@ -4204,8 +4205,8 @@ export class ModuleAnalysis extends Operations {
     }
     const withComputed = computed.length ? { computed } : {};
     if (lazy) {
-      const merged = new Map<string, () => Value>();
-      for (const [name, gets] of lazy) merged.set(name, memo(() => this.mergeLost(gets.map((get) => get()))));
+      const merged = new Map<string, Lazy<Value>>();
+      for (const [name, gets] of lazy) merged.set(name, lazyValue(() => this.mergeLost(gets.map((get) => get()))));
       return { targets: dedupeTargets(targets), lazy: merged, open, ...withComputed };
     }
     if (members) return { targets: dedupeTargets(targets), members, open, ...withComputed };
@@ -4226,7 +4227,7 @@ export class ModuleAnalysis extends Operations {
   private resolveObjectLiteral(literal: Ast.ObjectLiteralExpression): Value {
     const k = this.kind;
     const members = new Map<string, Ast.Node[]>();
-    const lazy = new Map<string, () => Value>();
+    const lazy = new Map<string, Lazy<Value>>();
     const targets: Target[] = [];
     let param: ParamPath | undefined;
     let open = false;
@@ -4263,7 +4264,7 @@ export class ModuleAnalysis extends Operations {
         if (names?.length === 1) {
           lazy.delete(names[0]!);
           members.set(names[0]!, [initializer]);
-        } else computed.push({ key: expression, get: memo(() => this.union([initializer])) });
+        } else computed.push({ key: expression, get: lazyValue(() => this.union([initializer])) });
         continue;
       }
       lazy.delete(name);
@@ -6217,7 +6218,7 @@ export class ModuleAnalysis extends Operations {
       return {
         targets: EMPTY.targets,
         feed: operation,
-        lazy: new Map([['pages', memo(() => this.pageValue(pages))]]),
+        lazy: new Map([['pages', lazyValue(() => this.pageValue(pages))]]),
         // Only its pages are data: passed whole, nothing says what is read from them.
         why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
           'functions for what it does with the feed: onMore={() => feed.loadMore()}',
@@ -6248,7 +6249,7 @@ export class ModuleAnalysis extends Operations {
         return {
           targets: EMPTY.targets,
           definition: true,
-          lazy: new Map([['pages', memo(() => this.pagesOfResult(this.callResult(call, fn) ?? EMPTY))]]),
+          lazy: new Map([['pages', lazyValue(() => this.pagesOfResult(this.callResult(call, fn) ?? EMPTY))]]),
           why: `it is what ${START_PAGES}() returned, not data. Pass the component feed.pages, or the items it renders, and ` +
             'functions for what it does with the feed: onMore={() => feed.loadMore()}',
         };
@@ -7196,14 +7197,14 @@ export class ModuleAnalysis extends Operations {
         };
       }
       case 'function': {
-        const result = memo(() => this.mergeLost(returned.returns.map((item) => this.fromReturned(item, call, fn, [...path, CALLED], args))));
+        const result = lazyValue(() => this.mergeLost(returned.returns.map((item) => this.fromReturned(item, call, fn, [...path, CALLED], args))));
         return { targets: EMPTY.targets, result };
       }
       case 'object': {
-        const lazy = new Map<string, () => Value>();
+        const lazy = new Map<string, Lazy<Value>>();
         let computed: ComputedMember[] | undefined;
         for (const [name, members] of returned.members) {
-          const get = memo(() => this.mergeLost(members.map((member) => this.fromReturned(member, call, fn, [...path, name], args))));
+          const get = lazyValue(() => this.mergeLost(members.map((member) => this.fromReturned(member, call, fn, [...path, name], args))));
           if (name === COMPUTED) computed = [{ get }];
           else lazy.set(name, get);
         }
@@ -9488,7 +9489,7 @@ export class ModuleAnalysis extends Operations {
     if (watched) {
       if (!same(fn.parameters[0], parameter)) return EMPTY;
       const { call, use } = watched;
-      const data = memo(() => (use.fn ? this.callResult(call, use.fn) ?? EMPTY : { targets: EMPTY.targets, why: REPORTED }));
+      const data = lazyValue(() => (use.fn ? this.callResult(call, use.fn) ?? EMPTY : { targets: EMPTY.targets, why: REPORTED }));
       return { targets: EMPTY.targets, lazy: new Map([['data', data]]) };
     }
 
@@ -9585,12 +9586,12 @@ export class ModuleAnalysis extends Operations {
       if (source.page && !source.targets.length && same(fn.parameters[0], parameter)) return source;
       // An object of data (`renderItem={({ item }) => ...}`): each property reads from
       // the data passed alongside that it can hold.
-      const lazy = new Map<string, () => Value>();
+      const lazy = new Map<string, Lazy<Value>>();
       for (const slot of this.recordSlots(this.typeAt(parameter))) {
-        lazy.set(slot.name, () => {
+        lazy.set(slot.name, framed(() => {
           const targets = this.compatible(sources, slot.carried);
           return targets.length ? { targets } : source.why ? { targets, why: source.why } : EMPTY;
-        });
+        }));
       }
       if (lazy.size) return { targets: EMPTY.targets, lazy };
       // Objects around the data deeper down (`{ inner: { todo } }`): a box of what it can hold, read like a library's.
@@ -13960,78 +13961,72 @@ export class ModuleAnalysis extends Operations {
     // Once per member and receiver type in the project: every call of `render` on a `Cell` shares the answer.
     const inTest = this.host.testOnlyForDispatch(this.file);
     const byType = `${member.name}:${receiver.id}:${typed.map((declaration) => keyOf(declaration)).join(',')}:${inTest}`;
-    if (this.host.implementationsByType.has(byType)) {
-      const known = this.host.implementationsByType.get(byType, member.name);
-      this.implementations.set(key, known);
-      return dispatched(known);
-    }
-    const out: Passed = { fns: [], params: [] };
-    const add = (fn: FnNode) => {
-      if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
-    };
-    for (const declaration of typed) {
-      const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : undefined;
-      if (fn?.body) add(fn);
-      else if (declaration.kind === k.PropertyDeclaration || declaration.kind === k.GetAccessor) {
-        // `render = (todo: Todo) => ...`: what the field holds.
-        const found = this.host.memberFunctions({ member: declaration, holder: declaration.parent!, value: (declaration as Ast.PropertyDeclaration).initializer });
-        for (const other of found.fns) add(other);
-        out.params.push(...found.params);
-        out.unknown ??= found.unknown;
-      }
-    }
-    // The holders' types and whether each is the receiver's, in two round trips for all of them.
-    // A class or object only test files make never reaches code other modules run (outside tests: a test's own call sees them).
-    // (Also what a built-in writes under a name the compiler cannot tell: `Object.defineProperty(r, key, ...)`; not
-    // a write onto an object that never leaves its binding, which only a call on that binding sees: see `writtenMembers`.)
-    const candidates = [...this.host.membersNamed(member.name), ...this.host.membersNamed(ANY_MEMBER)].filter((candidate) => !typed.some((declaration) => same(declaration, candidate.member)) &&
-      (inTest || !this.host.testOnlyForDispatch(candidate.holder.getSourceFile().fileName)) && !candidate.local?.());
-    this.prefetchTypes(candidates.filter((candidate) => !candidate.isStatic && candidate.holder.kind !== k.ClassExpression).map((candidate) => candidate.holder));
-    const holders = candidates.map((candidate) => this.holderType(candidate));
-    const checked = holders.map((holder, index) => ({ holder, index })).filter((entry): entry is { holder: Sync.Type; index: number } => !!entry.holder);
-    const assignable = this.host.batch(checked.map(({ holder }) => this.checker.isTypeAssignableTo.gen(holder, receiver)));
-    const admitted = new Set(checked.filter((_, at) => assignable[at]).map(({ index }) => index));
-    for (const [index, candidate] of candidates.entries()) {
-      if (!admitted.has(index)) continue;
-      const found = this.host.memberFunctions(candidate);
-      for (const fn of found.fns) add(fn);
-      out.params.push(...found.params);
-      out.unknown ??= found.unknown;
-    }
-    // A prototype set on a value of the receiver's type, in any module (`Object.setPrototypeOf(shared, Done.prototype)` of an
-    // instance another module exports, `r.__proto__ = proto` in a function given one): what it holds under the name runs too.
-    // (A value whose type says nothing, `any`, is any value: not taken for one of this type.)
-    const prototypes = this.host.membersNamed(PROTOTYPE).filter((candidate) =>
-      (candidate.member.kind !== k.CallExpression || candidate.builtin?.() !== false) &&
-      (inTest || !this.host.testOnlyForDispatch(candidate.holder.getSourceFile().fileName)) && !candidate.local?.());
-    if (prototypes.length) {
-      const set = prototypes.map((candidate) => this.withoutNullish(this.typeAt(this.skipOuter(candidate.holder))));
-      const onType = this.host.batch(set.map((holder) => this.checker.isTypeAssignableTo.gen(holder, receiver)));
-      for (const [index, candidate] of prototypes.entries()) {
-        if (!onType[index] || this.isLoose(set[index]!)) continue;
-        const held = this.prototypeHolds(candidate, member.name, 0);
-        for (const value of held.values) {
-          const found = this.callbacksIn(value);
-          for (const fn of found.fns) add(fn);
+    const name = member.name;
+    const known = this.host.implementationsByType.get(byType, name, () => {
+      const out: Passed = { fns: [], params: [] };
+      const add = (fn: FnNode) => {
+        if (!out.fns.some((other) => same(other, fn))) out.fns.push(fn);
+      };
+      for (const declaration of typed) {
+        const fn = this.isFnNode(declaration) ? this.implementationOf(declaration) : undefined;
+        if (fn?.body) add(fn);
+        else if (declaration.kind === k.PropertyDeclaration || declaration.kind === k.GetAccessor) {
+          // `render = (todo: Todo) => ...`: what the field holds.
+          const found = this.host.memberFunctions({ member: declaration, holder: declaration.parent!, value: (declaration as Ast.PropertyDeclaration).initializer });
+          for (const other of found.fns) add(other);
           out.params.push(...found.params);
           out.unknown ??= found.unknown;
         }
-        out.unknown ??= held.unknown;
       }
-    }
-    // Nothing of the project implements it: what runs is out of sight. (An interface of props
-    // nothing implements in an object or class is followed where elements pass them.)
-    if (!out.fns.length && !out.params.length) {
-      if (!typed.some((declaration) => declaration.parent?.kind === k.ClassDeclaration || declaration.parent?.kind === k.ClassExpression)) {
-        this.implementations.set(key, undefined);
-        this.host.implementationsByType.set(byType, undefined);
-        return undefined;
+      // The holders' types and whether each is the receiver's, in two round trips for all of them.
+      // A class or object only test files make never reaches code other modules run (outside tests: a test's own call sees them).
+      // (Also what a built-in writes under a name the compiler cannot tell: `Object.defineProperty(r, key, ...)`; not
+      // a write onto an object that never leaves its binding, which only a call on that binding sees: see `writtenMembers`.)
+      const candidates = [...this.host.membersNamed(name), ...this.host.membersNamed(ANY_MEMBER)].filter((candidate) => !typed.some((declaration) => same(declaration, candidate.member)) &&
+        (inTest || !this.host.testOnlyForDispatch(candidate.holder.getSourceFile().fileName)) && !candidate.local?.());
+      this.prefetchTypes(candidates.filter((candidate) => !candidate.isStatic && candidate.holder.kind !== k.ClassExpression).map((candidate) => candidate.holder));
+      const holders = candidates.map((candidate) => this.holderType(candidate));
+      const checked = holders.map((holder, index) => ({ holder, index })).filter((entry): entry is { holder: Sync.Type; index: number } => !!entry.holder);
+      const assignable = this.host.batch(checked.map(({ holder }) => this.checker.isTypeAssignableTo.gen(holder, receiver)));
+      const admitted = new Set(checked.filter((_, at) => assignable[at]).map(({ index }) => index));
+      for (const [index, candidate] of candidates.entries()) {
+        if (!admitted.has(index)) continue;
+        const found = this.host.memberFunctions(candidate);
+        for (const fn of found.fns) add(fn);
+        out.params.push(...found.params);
+        out.unknown ??= found.unknown;
       }
-      out.unknown ??= typed[0];
-    }
-    this.implementations.set(key, out);
-    this.host.implementationsByType.set(byType, out);
-    return dispatched(out);
+      // A prototype set on a value of the receiver's type, in any module (`Object.setPrototypeOf(shared, Done.prototype)` of an
+      // instance another module exports, `r.__proto__ = proto` in a function given one): what it holds under the name runs too.
+      // (A value whose type says nothing, `any`, is any value: not taken for one of this type.)
+      const prototypes = this.host.membersNamed(PROTOTYPE).filter((candidate) =>
+        (candidate.member.kind !== k.CallExpression || candidate.builtin?.() !== false) &&
+        (inTest || !this.host.testOnlyForDispatch(candidate.holder.getSourceFile().fileName)) && !candidate.local?.());
+      if (prototypes.length) {
+        const set = prototypes.map((candidate) => this.withoutNullish(this.typeAt(this.skipOuter(candidate.holder))));
+        const onType = this.host.batch(set.map((holder) => this.checker.isTypeAssignableTo.gen(holder, receiver)));
+        for (const [index, candidate] of prototypes.entries()) {
+          if (!onType[index] || this.isLoose(set[index]!)) continue;
+          const held = this.prototypeHolds(candidate, name, 0);
+          for (const value of held.values) {
+            const found = this.callbacksIn(value);
+            for (const fn of found.fns) add(fn);
+            out.params.push(...found.params);
+            out.unknown ??= found.unknown;
+          }
+          out.unknown ??= held.unknown;
+        }
+      }
+      // Nothing of the project implements it: what runs is out of sight. (An interface of props
+      // nothing implements in an object or class is followed where elements pass them.)
+      if (!out.fns.length && !out.params.length) {
+        if (!typed.some((declaration) => declaration.parent?.kind === k.ClassDeclaration || declaration.parent?.kind === k.ClassExpression)) return undefined;
+        out.unknown ??= typed[0];
+      }
+      return out;
+    });
+    this.implementations.set(key, known);
+    return dispatched(known);
   }
 
   /**
@@ -14120,7 +14115,7 @@ export class ModuleAnalysis extends Operations {
           for (const write of this.builtinMemberWrites(node as Ast.CallExpression, false)) {
             const global = this.globalWrite(node as Ast.CallExpression);
             const stays = this.stays(write.entry.holder);
-            add(write.name, { ...write.entry, builtin: global, local: () => !global() || stays() });
+            add(write.name, { ...write.entry, builtin: global, local: framed(() => !global() || stays()) });
           }
         }
         node.forEachChild(visit);
@@ -14226,14 +14221,14 @@ export class ModuleAnalysis extends Operations {
    * `r.render = f`) or is what a built-in writes onto (`Object.defineProperty(r, ...)`).
    */
   /** Whether a call the index took for a built-in's write is one (`Object` is the global), answered once. */
-  private globalWrite(call: Ast.CallExpression): () => boolean {
+  private globalWrite(call: Ast.CallExpression): Lazy<boolean> {
     let answer: boolean | undefined;
-    return () => (answer ??= this.builtinMemberWrites(call).length > 0);
+    return framed(() => (answer ??= this.builtinMemberWrites(call).length > 0));
   }
 
-  private stays(holder: Ast.Node): () => boolean {
+  private stays(holder: Ast.Node): Lazy<boolean> {
     let answer: boolean | undefined;
-    return () => (answer ??= this.staysLocal(holder));
+    return framed(() => (answer ??= this.staysLocal(holder)));
   }
 
   private staysLocal(holder: Ast.Node): boolean {
@@ -14337,18 +14332,16 @@ export class ModuleAnalysis extends Operations {
     });
     const typed = scoped.filter((scope) => !scope.classes && !scope.declared);
     const key = `${name}:${type.id}`;
-    let byType = this.host.writesByType.get(key);
-    if (!byType) {
+    const byType = this.host.writesByType.get(key, () => {
       const holders = typed.map(({ entry }) => this.withoutNullish(this.typeAt(this.skipOuter(entry.holder))));
       const assignable = this.host.batch(holders.map((holder) => this.checker.isTypeAssignableTo.gen(holder, type)));
       // (A value whose type says nothing, `any`, is any value: not taken for one of this type; but a prototype of one,
       // `(C as any).prototype.render = f`, may be this class's: what it writes is unknown, see below.)
-      byType = {
+      return {
         values: typed.filter((_, index) => assignable[index] && !this.isLoose(holders[index]!)).map(({ entry }) => entry.member),
         loose: typed.filter((scope, index) => scope.onPrototype && this.isLoose(holders[index]!)).map(({ entry }) => entry.member),
       };
-      this.host.writesByType.set(key, byType);
-    }
+    });
     const out: PropertyValues = { ...none };
     for (const { entry, classes, declared, onPrototype } of scoped) {
       const loose = byType.loose?.some((member) => same(member, entry.member));

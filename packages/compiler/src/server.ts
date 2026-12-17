@@ -17,6 +17,7 @@ import { CONNECT, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, 
 import type { Fix, TextEdit } from './diagnostics.ts';
 import type { TypeFacts } from './facts.ts';
 import { inBuildDirectory, routeKindOf, type NextRoutes, type RouteKind } from './next.ts';
+import { frameMethods, type ReadFrame } from './text-reads.ts';
 
 export interface ServerHost {
   readonly backend: Backend;
@@ -143,6 +144,13 @@ export class ServerGraph {
   private roots: Map<string, RootKind> | undefined;
   /** The functions and top-level declarations the server runs, each with what reached it first, or the kind of root that runs it. */
   private run: Map<string, ServerReach | ServerOrigin> | undefined;
+
+  /**
+   * What the graph reads it reads for the whole project, and keeps for later questions: its reads
+   * are recorded here and nowhere else, and whoever takes the graph owes every file
+   * (`WHOLE_PROJECT`, see `Compiler.server`).
+   */
+  readonly frame: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
   constructor(host: ServerHost) {
     this.host = host;
@@ -1242,3 +1250,5 @@ export class ServerGraph {
     return edits;
   }
 }
+
+frameMethods(ServerGraph, ['directiveOf', 'isServerModule', 'isClientBoundary', 'signatures', 'dependsOnImporters', 'findings', 'snapshotEdits'], (graph) => (graph as ServerGraph).frame);

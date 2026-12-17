@@ -12,6 +12,8 @@ import type { FieldWrites } from './field-writes.ts';
 import type { Effects } from './generic-effects.ts';
 import type { AmbientBinding, AmbientLive, AmbientWrite, ArgSlot, ArgUse, OperationIR, RootIR, SelectionSet, SlotDefaults, VariableDef } from './ir.ts';
 import type { SchemaModel } from './schema.ts';
+import type { Lazy, ReadFrame } from './text-reads.ts';
+
 
 export type FnNode =
   | Ast.FunctionDeclaration
@@ -50,6 +52,8 @@ export interface CheckedRead {
 }
 
 export interface AnalysisHost {
+  /** What this module's analysis read of other files' text and which frames it entered (see text-reads.ts). */
+  readonly frame?: ReadFrame | undefined;
   readonly backend: Backend;
   readonly checker: Sync.Checker;
   readonly schema: SchemaModel;
@@ -127,8 +131,10 @@ export interface AnalysisHost {
   /** What a `const` of another module holds at a name, asked of its module (see `ModuleAnalysis.heldValues`). */
   heldValues(variable: Ast.VariableDeclaration, name: string, depth: number): PropertyValues | undefined;
   /** The implementations of a member a receiver's type admits, by member name and type, for the whole project (see `ModuleAnalysis.memberImplementations`). */
-  readonly implementationsByType: { has(key: string): boolean; get(key: string, name: string): Passed | undefined; set(key: string, value: Passed | undefined): void };
-  readonly writesByType: Map<string, { values: Ast.Node[]; loose?: Ast.Node[]; unknown?: Ast.Node }>;
+  /** Another module's answer for the same member and type, or `compute`'s (see `Compiler.implementationsByType`). */
+  readonly implementationsByType: { get(key: string, name: string, compute: () => Passed | undefined): Passed | undefined };
+  /** What writes a member of the name onto a value of the type, computed once (see `Compiler.writesByType`). */
+  readonly writesByType: { get(key: string, compute: () => WritesOfType): WritesOfType };
   /** Whether a file is a test file (`*.test.ts`, `*.spec.ts`, `__tests__/`) only test files import, directly or not. */
   testOnlyForDispatch(file: string): boolean;
   /** `file:line:column` of a node anywhere in the project, for messages. */
@@ -191,9 +197,9 @@ export interface Value {
    */
   computed?: readonly ComputedMember[] | undefined;
   /** Properties of an object returned by a call, computed when read (see `Returned`). */
-  lazy?: ReadonlyMap<string, () => Value> | undefined;
+  lazy?: ReadonlyMap<string, Lazy<Value>> | undefined;
   /** A function returned by a call: what calling it returns (see `Returned`). */
-  result?: (() => Value) | undefined;
+  result?: Lazy<Value> | undefined;
   /** What a `startPages()` call returns: its `pages` read from this operation. */
   feed?: OperationIR | undefined;
   /** What `startQuery(definition, arg)` returns, which `refetch()` takes. */
@@ -229,7 +235,7 @@ export interface SignalSite {
 export interface ComputedMember {
   /** The key expression; undefined when it is out of this module (a call's result), so it may name anything. */
   key?: Ast.Node | undefined;
-  get: () => Value;
+  get: Lazy<Value>;
 }
 
 /**
@@ -566,3 +572,10 @@ export interface Throwing {
 
 /** How far the uses of a reference may narrow its type: see `ModuleAnalysis.narrowingOf`. */
 export type Narrowing = 'none' | 'calls' | 'any';
+
+/** The writes of a member name onto values of one type, in any module (see `AnalysisHost.writesByType`). */
+export interface WritesOfType {
+  readonly values: readonly Ast.Node[];
+  readonly loose?: readonly Ast.Node[];
+  readonly unknown?: Ast.Node;
+}

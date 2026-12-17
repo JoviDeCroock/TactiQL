@@ -11,7 +11,7 @@ import { getNamedType, getNullableType, isCompositeType, isInputObjectType, isLi
 import { askedAgain } from './again.ts';
 import type { Edit, Entry, KeyedQuery, Slot } from './analysis-results.ts';
 import type { CallLike, DefinitionUse, ExecutorCall, ExecutorMeta, FnNode, KeyedMeta, NestedMeta, NestedPath, PagesMeta, Target, Value } from './analysis-types.ts';
-import { constant, distance, isOptionalArgument, memo, outermost, printDefault, responsePath, shortHash } from './analyze-functions.ts';
+import { constant, distance, isOptionalArgument, lazyValue, outermost, printDefault, responsePath, shortHash } from './analyze-functions.ts';
 import { EMPTY, IS_TEMPORARY_BINDING, PROMISE_OWN_MEMBERS, REPORTED } from './analyze-tables.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Ast, Sync } from './backend.ts';
@@ -25,6 +25,7 @@ import { alternatives, listed, MUTATION_OPTIONS, optimisticShape, patchShape, re
 import { listOptions } from './optimistic-lists.ts';
 import { printArguments } from './print.ts';
 import { refetchProblem } from './schema.ts';
+import { framed } from './text-reads.ts';
 
 export abstract class Operations extends Hoisting {
   /** Rewrites of field-with-arguments calls into reads of their response key; see `rewrites()` for all of them. */
@@ -1656,7 +1657,7 @@ export abstract class Operations extends Hoisting {
       readsKeys: (node) => void this.keyReads.push(node),
       keyOfRead: (access, emit) => void this.keyedReads.push({ access, emit }),
       firstCall: (node) => this.firstCall(node),
-      feedOrigin: (node) => memo(() => this.feedOriginOf(node)),
+      feedOrigin: (node) => lazyValue(() => this.feedOriginOf(node)),
       listLocal: (node) => this.listLocal(node),
       definitionLists: (node) => {
         // Data of a definition (or of a function returning its own query's data), whole: the
@@ -1675,12 +1676,12 @@ export abstract class Operations extends Hoisting {
       insertCheck: (check) => void (operation.inserts ??= []).push(check),
       removeCheck: (check) => void (operation.removeLists ??= []).push(check),
       valueCheck: (check) => void (operation.values ??= []).push(check),
-      dataSources: (node) => () => this.resolve(node).targets.flatMap((target) => {
+      dataSources: (node) => framed(() => this.resolve(node).targets.flatMap((target) => {
         // A nested feed read again by the path: later pages select the entity's set, not the root's.
         const derived = target.root.kind === 'operation' ? target.root.derived : undefined;
         const path = responsePath(derived?.entity ?? target.root.set, target.set);
         return path ? [{ root: target.root, path }] : [];
-      }),
+      })),
     };
   }
 

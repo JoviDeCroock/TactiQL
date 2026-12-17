@@ -25,6 +25,7 @@ import type {
 import { printValue } from './print.ts';
 import type { SchemaModel } from './schema.ts';
 import { alternatives, listItems, type ListOptionsHost, type OptimisticHost, type ReadOptions } from './optimistic.ts';
+import type { Lazy } from './text-reads.ts';
 
 /** A property of an object literal by name, the last one written. */
 function propertyOf(host: OptimisticHost, node: Ast.Node, wanted: string): Ast.Node | undefined {
@@ -53,11 +54,11 @@ export function listOptions(
   entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>,
   /** A subscription's: each event's object goes into the list, or out of the lists (see `eventRemove`). */
   event?: true,
-): { removed: string[]; fromFeed: string[]; feeds: (() => FeedOrigin)[] } {
+): { removed: string[]; fromFeed: string[]; feeds: Lazy<FeedOrigin>[] } {
   const where = `${field.name}()`;
   const removed: string[] = [];
   const fromFeed: string[] = [];
-  const feeds: (() => FeedOrigin)[] = [];
+  const feeds: Lazy<FeedOrigin>[] = [];
   if (options.remove && event) eventRemove(host, options.remove, field, entities, removed, fromFeed, feeds);
   else if (options.remove) removeTypes(host, options.remove, where, entities, removed, fromFeed, feeds);
   if (options.insert) insertTarget(host, options.insert, where, entities, event && field.type);
@@ -116,7 +117,7 @@ function eventObjectTypes(host: OptimisticHost, type: GraphQLOutputType): string
  * `'Reply'` the Reply whose ID the event is, `{ from: feed }` the event's object out of that
  * feed only. The types it takes out, with their key fields.
  */
-function eventRemove(host: ListOptionsHost, value: Ast.Node, field: GraphQLField<unknown, unknown>, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[], fromFeed: string[], feeds: (() => FeedOrigin)[]): void {
+function eventRemove(host: ListOptionsHost, value: Ast.Node, field: GraphQLField<unknown, unknown>, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[], fromFeed: string[], feeds: Lazy<FeedOrigin>[]): void {
   const k = host.kind;
   const node = host.skipOuter(value);
   const where = `${field.name}()`;
@@ -185,7 +186,7 @@ function keyed(host: OptimisticHost, entities: Record<string, { keys: readonly s
  * `remove: comment`, `remove: [a, b]`, `remove: { __typename: 'Comment', id }`: the types removed, with their key fields;
  * `remove: { from: feed, value }`: the types removed from that feed only, in `fromFeed`.
  */
-function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[], fromFeed: string[], feeds: (() => FeedOrigin)[]): void {
+function removeTypes(host: ListOptionsHost, value: Ast.Node, where: string, entities: Record<string, { keys: readonly string[]; fields: readonly string[] }>, removed: string[], fromFeed: string[], feeds: Lazy<FeedOrigin>[]): void {
   const k = host.kind;
   const node = host.skipOuter(value);
   // `remove: { from: feed, value }`: the objects leave that feed only.
@@ -794,7 +795,7 @@ function insertObject(
       'server has not made yet (temporaryId() from the runtime makes one that cannot collide).', 'key');
   }
   const fields = new Map<string, readonly WrittenObject[]>();
-  const data = new Map<string, { text: string; sources: () => readonly DataSource[] }[]>();
+  const data = new Map<string, { text: string; sources: Lazy<readonly DataSource[]> }[]>();
   for (const [name, entry] of written) {
     if (name === '__typename') continue;
     const definition = host.schema.field(concrete, name);
