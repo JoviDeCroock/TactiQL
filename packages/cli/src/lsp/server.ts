@@ -95,9 +95,9 @@ class Server {
       void this.request(message.id, message.method, message.params);
       return;
     }
-    // Before initialize a notification is dropped, as the protocol says, but exit. So is one of the
-    // protocol's own ($/cancelRequest, $/setTrace) the server has no use for.
-    if ((!this.initialized && message.method !== 'exit') || message.method.startsWith('$/')) return;
+    // Before initialize and after shutdown a notification is dropped, as the protocol says, but exit.
+    // So is one of the protocol's own ($/cancelRequest, $/setTrace) the server has no use for.
+    if (((!this.initialized || this.shuttingDown) && message.method !== 'exit') || message.method.startsWith('$/')) return;
     try {
       this.notification(message.method, message.params);
     } catch (error) {

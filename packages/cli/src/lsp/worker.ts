@@ -30,7 +30,8 @@ async function close(): Promise<void> {
   if (checker) await Promise.race([checker.exited, sleep(5000, undefined, { ref: false })]);
   // The compiler's watchdog thread ends after it is closed.
   for (let waited = 0; liveWatchdogs() > 0 && waited < 5000; waited += 20) await sleep(20);
-  post({ type: 'closed', watchdogs: liveWatchdogs() });
+  // Timers that would keep the thread alive (a losing timeout of the race above, were it one).
+  post({ type: 'closed', watchdogs: liveWatchdogs(), timers: process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length });
   port.close();
 }
 

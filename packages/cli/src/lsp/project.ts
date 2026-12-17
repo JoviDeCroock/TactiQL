@@ -55,6 +55,8 @@ export class Project {
   checkerPid: number | undefined;
   /** Live watchdogs in the worker when it closed (0: none left running). */
   watchdogsAtClose: number | undefined;
+  /** Timers that kept its worker alive when it closed (0: none; one would hold the shutdown's reply). */
+  timersAtClose: number | undefined;
   /** Checks cut short: a restart or shutdown that found one running ended its checker. */
   interrupted = 0;
   /** The document each path is checked as: of two URIs of one file, the one opened or changed last. */
@@ -130,6 +132,7 @@ export class Project {
     if (worker !== this.worker) return;
     if (message.type === 'closed') {
       this.watchdogsAtClose = message.watchdogs;
+      this.timersAtClose = message.timers;
       return;
     }
     // Stopping (shut down, or for a restart): what it still finishes, or fails, is of no use.
@@ -572,6 +575,7 @@ export class Project {
       generation: this.generation,
       documents: [...this.documents.keys()],
       watchdogsAtClose: this.watchdogsAtClose,
+      timersAtClose: this.timersAtClose,
       interrupted: this.interrupted,
     };
   }

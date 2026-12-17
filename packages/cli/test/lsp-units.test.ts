@@ -9,8 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Connection, type Message } from '../src/lsp/jsonrpc.ts';
+import { Project } from '../src/lsp/project.ts';
 import { serve } from '../src/lsp/server.ts';
 import { added, kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
 import { applyChanges, editBetween, LineIndex, moveOffset, touches } from '../src/lsp/text.ts';
@@ -138,7 +139,7 @@ describe('framing', () => {
 });
 
 describe('the protocol before and around initialize', () => {
-  it('drops notifications before initialize, refuses a second initialize, and ignores $/ notifications without a log line', async () => {
+  it('drops notifications before initialize and after shutdown (QA findings 2 and 5), refuses a second initialize (QA finding 3), and ignores $/ notifications without a log line', async () => {
     // A project whose config names no schema on disk: were a document taken, its project would start (and fail).
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-proto-')));
     try {
@@ -180,6 +181,13 @@ describe('the protocol before and around initialize', () => {
       expect(read.filter((message) => 'method' in message && message.method === 'window/logMessage')).toEqual([]);
       client.send({ jsonrpc: '2.0', id: 5, method: 'shutdown', params: null });
       await reply(5);
+      // After shutdown too, a notification but exit is dropped: no project takes the document.
+      const opens = vi.spyOn(Project.prototype, 'open');
+      client.notify('textDocument/didOpen', open);
+      client.send({ jsonrpc: '2.0', id: 6, method: 'tactiql/status', params: null });
+      expect((await reply(6)).error?.code).toBe(-32600);
+      expect(opens).not.toHaveBeenCalled();
+      opens.mockRestore();
       client.notify('exit', null);
       expect(await exited).toBe(0);
     } finally {
