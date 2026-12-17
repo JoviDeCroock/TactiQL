@@ -69,6 +69,7 @@ import {
   type VariableDef,
   type WrittenObject,
 } from './ir.ts';
+import { shorterQuery } from './optimize-query.ts';
 import { Linker, type LinkHost, type LinkResult } from './link.ts';
 import { asSent } from './link-functions.ts';
 import { testReadProblems, type TestReadsHost } from './test-reads.ts';
@@ -85,15 +86,17 @@ export interface LinkedOperation {
   /** Module containing the `startQuery()` or executor call. */
   file: string;
   /**
-   * The GraphQL document the client sends: the operation followed by the fragments it
+   * The linked document before optional wire optimization: the operation followed by the fragments it
    * uses, with fragment arguments compiled away.
    */
   document: string;
   /**
-   * `document` as urql sends it (see `asSent`): the text the compiled module holds. urql
+   * The text the compiled module holds after any optimization (see `asSent`). urql
    * prints a document again before sending it; this is that text, byte for byte.
    */
   sent: string;
+  /** The wire copy in `sent` has fewer selections or fragment definitions than `document`. */
+  optimized?: true;
   /**
    * The document the persisted manifest stores: `sent`, or with
    * `fragmentArguments: 'native'` the same operation in fragment arguments syntax.
@@ -4254,7 +4257,10 @@ export class Compiler implements AnalysisHost {
     const leftOut = result.leftOut
       .filter((fragment) => reads(this.standIns.get(fragment)?.set ?? fragment.set))
       .map((fragment) => ({ name: fragment.name, file: fragment.file }));
-    const sent = asSent(result.document);
+    const shorter = this.config.optimizeQueries && operation.operation === 'query' && !rejected &&
+      !result.problems.length && result.native === undefined && !deferred.size
+      ? shorterQuery(this.schema.schema, result.document) : undefined;
+    const sent = shorter ?? asSent(result.document);
     const persistedDocument = result.native ?? sent;
     const entities = mergeEntities(result.entities, operation.entities);
     // Where the result holds the object each insert is confirmed by: null there, it inserted nothing.
@@ -4273,6 +4279,7 @@ export class Compiler implements AnalysisHost {
       kind: operation.operation,
       file: operation.file,
       document: result.document,
+      ...(shorter ? { optimized: true as const } : {}),
       sent,
       persistedDocument,
       id: createHash('sha256').update(persistedDocument).digest('hex'),
