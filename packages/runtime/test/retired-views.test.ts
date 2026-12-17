@@ -6,7 +6,7 @@
  * later mount are the table of later-mount.test.ts.
  */
 import { cacheExchange, fetchExchange, type Client } from '@urql/core';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { restore } from '../src/hydration.ts';
@@ -143,8 +143,42 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
       await w.settled();
       expect(w.screen()).toBe('t1 one open by Ada;');
       expect(w.sentFrom(from)).toEqual(['ByIdQuery t2', 'ByIdQuery t2', 'toggle_toggleMutation t2']);
-      // The refetch is `refetch`; the screen shown again is a `mount` the cache answered, as any cache hit.
-      expect(log.lines.slice(logged)).toEqual(['query App_ByIdQuery (refetch)', ...(kept ? [] : ['query App_ByIdQuery (mount) [cache]'])]);
+      // The refetch is `refetch`; the screen shown again is a `mount` the cache answered with what the screen showed.
+      expect(log.lines.slice(logged)).toEqual(['query App_ByIdQuery (refetch)', ...(kept ? [] : ['query App_ByIdQuery (mount) [cache: kept]'])]);
+    } finally {
+      w.view.unmount();
+    }
+  }, compileLimit(2));
+
+  it("logs a mount answered with what a screen that left showed as the testing guide writes it, with the patches over it", async () => {
+    const guide = readFileSync(new URL('../../../docs/guide/testing.md', import.meta.url), 'utf8');
+    const passage = guide.slice(guide.indexOf('Under urql\'s document cache, a query that mounts where a screen left'));
+    const [plain, patched] = [...passage.slice(0, passage.indexOf('\n\n')).matchAll(/`(\[cache: kept[^`]*\])`/g)].map((form) => form[1]);
+    expect([plain, patched]).toEqual(['[cache: kept]', '[cache: kept, 2 patches]']);
+    const w = world();
+    const log = requestLog(w.client);
+    try {
+      w.show('list');
+      await w.settled();
+      w.show([]);
+      await w.settled();
+      // Two todos of the list toggled: two patches over its key, confirmed, and nothing asked.
+      await w.app.handles.toggleKeep('t1');
+      await w.app.handles.toggleKeep('t2');
+      await sleep(60);
+      const logged = log.length;
+      w.show('list');
+      await w.settled();
+      expect(w.screen()).toBe('list: t1 done, t2 done, t3 open;');
+      expect(log.lines.slice(logged)).toEqual([`query App_ListQuery (mount) ${patched}`]);
+      expect(log.slice(logged).map((entry) => entry.outcome)).toEqual(['cache']);
+      // It leaves again, and no mutation follows: the cache still holds the key and answers alone, the plain form.
+      w.show([]);
+      await w.settled();
+      const again = log.length;
+      w.show('list');
+      await w.settled();
+      expect(log.lines.slice(again)).toEqual([`query App_ListQuery (mount) [cache]`]);
     } finally {
       w.view.unmount();
     }

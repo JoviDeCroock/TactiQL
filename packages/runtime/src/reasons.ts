@@ -246,7 +246,16 @@ interface Tagging {
 export interface Screen {
   /** The data a view shows for the key (as it last received it), or `undefined` when none shows it. */
   shown(key: number): unknown;
-  refill(operation: Operation): { data: unknown } | undefined;
+  /** `kept`: answered with what a view that left showed (optimistic.ts's retired views), under this many confirmed patches. */
+  refill(operation: Operation): { data: unknown; kept?: number } | undefined;
+}
+
+/**
+ * Of a read `Screen.refill` answered with what a view that left showed: the number of confirmed
+ * patches over it (the request log's `[cache: kept, 2 patches]`); `undefined` for any other.
+ */
+export function keptPatches(operation: Operation): number | undefined {
+  return (operation.context as { tactiqlKept?: number }).tactiqlKept;
 }
 
 /** Tells the client's tagging what is on screen (optimistic.ts, once per client). */
@@ -579,7 +588,7 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
   // screen shows (see `Screen.refill`), which the cache stores again. The screen's call site
   // committed before urql's hook subscribed, and the result landed in between: the hook's read
   // asks nothing, as it would have had it subscribed first.
-  const refills = new WeakMap<Operation, { data: unknown }>();
+  const refills = new WeakMap<Operation, { data: unknown; kept?: number }>();
   const refilled = new WeakSet<OperationResult>();
   const refill = (operation: Operation) => {
     if (operation.kind !== 'query' || operation.context.requestPolicy !== 'cache-first' || !acts()) return;
@@ -587,8 +596,9 @@ function afterCache(client: Client, forward: ExchangeIO, acts: () => boolean, se
     if (answer) refills.set(operation, answer);
   };
   const answer = (operation: Operation) => {
-    const read = makeOperation(operation.kind, operation, { meta: { ...operation.context.meta, cacheOutcome: 'hit' } });
-    const result = makeResult(read, { data: refills.get(operation)!.data as Record<string, unknown> });
+    const { data, kept } = refills.get(operation)!;
+    const read = makeOperation(operation.kind, operation, { ...(kept === undefined ? {} : { tactiqlKept: kept }), meta: { ...operation.context.meta, cacheOutcome: 'hit' } } as never);
+    const result = makeResult(read, { data: data as Record<string, unknown> });
     refilled.add(result);
     return result;
   };

@@ -862,7 +862,7 @@ function shownOf(store: Store, key: number): unknown {
  * a result that lands in between leaves the hook's read with nothing in the cache, and it would
  * go to the network for what the screen shows (`mount`), as it would not had the hook subscribed first.
  */
-function refill(store: Store, operation: Operation): { data: unknown } | undefined {
+function refill(store: Store, operation: Operation): { data: unknown; kept?: number } | undefined {
   const key = operation.key;
   if (!store.dropped.has(key)) return undefined;
   for (const view of store.views) {
@@ -879,7 +879,8 @@ function refill(store: Store, operation: Operation): { data: unknown } | undefin
   if (!record) return undefined;
   store.retired.delete(record);
   store.dropped.delete(key);
-  return { data: patchWith(store, key, record.data.get(key), applicable(store, key, undefined, true)) };
+  const overlays = applicable(store, key, undefined, true);
+  return { data: patchWith(store, key, record.data.get(key), overlays), kept: overlays.length };
 }
 
 /** The name of a query's operation, as the request log names it. */

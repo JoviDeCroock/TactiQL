@@ -1125,7 +1125,8 @@ export function Retitle({ id }: { id: string }) {
   on screen again, or the call names one of its types (`refetch: ['User']`), it is let go and
   the next mount asks. Otherwise the next mount shows it with the patches over it and sends
   nothing, as the screen would show it had it stayed: the request log lists that mount as the
-  cache's answer (`(mount) [cache]`), as any cache hit.
+  cache's answer, `(mount) [cache: kept]`, or `(mount) [cache: kept, 2 patches]` with the
+  patches over it.
   It is let go too when the network or a server's payload brings the query again, when the
   app gives its Provider another client, and when more than eight patches lie over it. A
   client keeps 50 of them (a feed counts once): the oldest goes first. A query let go asks
