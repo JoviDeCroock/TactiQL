@@ -22,7 +22,10 @@ export interface Document {
   path: string;
   version: number;
   text: string;
-  /** Whether the checker reads the buffer, not the file: since it was edited, or opened unlike the file. */
+  /**
+   * Whether the checker reads the buffer, not the file: it was edited, or opened or saved unlike
+   * the file, or the file changed under it.
+   */
   overlaid: boolean;
 }
 
@@ -52,7 +55,12 @@ export class Project {
   watchdogsAtClose: number | undefined;
   /** Checks cut short: a restart or shutdown that found one running ended its checker. */
   interrupted = 0;
+  /** The document each path is checked as: of two URIs of one file, the one opened or changed last. */
   readonly documents = new Map<string, Document>();
+  /** Every open document of each path, by URI. */
+  private readonly opened = new Map<string, Map<string, Document>>();
+  /** Documents not checked whose text differs from the one that is: cleared once, then sent nothing. */
+  private readonly silenced = new WeakSet<Document>();
 
   private readonly host: ProjectHost;
   private worker: Worker | undefined;
@@ -152,29 +160,35 @@ export class Project {
     }
   }
 
+  /** A document opened, or opened again: it replaces the one of its URI. */
   open(document: Document): void {
     this.revive();
     clearTimeout(this.closeTimer);
     this.closeTimer = undefined;
-    this.documents.set(document.path, document);
-    const disk = readText(document.path);
-    // What was published while it was closed is in the text the checker had: the file's.
-    const published = this.published.get(document.path);
-    const edit = published && editBetween(disk ?? '', document.text);
-    if (published && edit) published.entries = moveEntries(published.entries, document.path, [edit], document.text);
-    if (disk !== document.text && !this.generated.has(document.path)) {
-      document.overlaid = true;
-      this.generation++;
-    }
-    this.queue(document.path);
+    const { path } = document;
+    let all = this.opened.get(path);
+    if (!all) this.opened.set(path, (all = new Map()));
+    all.delete(document.uri);
+    all.set(document.uri, document);
+    // What was published is in the text of the document checked so far, else (closed) in the file's.
+    const before = this.documents.get(path);
+    this.activate(document, before ? before.text : readText(path) ?? '');
+    if (!this.generated.has(path)) this.overlayUnlessOnDisk(document);
+    this.queue(path);
     this.now();
   }
 
   /** The document changed by `edits` (each in the text before it, in order): what is published of it moves with them. */
   change(document: Document, edits: readonly Edit[]): void {
     this.revive();
-    const published = this.published.get(document.path);
-    if (published) published.entries = moveEntries(published.entries, document.path, edits, document.text);
+    const before = this.documents.get(document.path);
+    if (before === document) {
+      const published = this.published.get(document.path);
+      if (published) published.entries = moveEntries(published.entries, document.path, edits, document.text);
+    } else {
+      // Another URI of the file was the one checked: this one is now.
+      this.activate(document, before?.text ?? readText(document.path) ?? '');
+    }
     if (this.generated.has(document.path)) return;
     document.overlaid = true;
     this.generation++;
@@ -184,18 +198,40 @@ export class Project {
 
   save(document: Document): void {
     this.revive();
+    // Saved: the file is the buffer, so the checker reads the file again (the same text, nothing to check again for it).
+    if (this.documents.get(document.path) === document && document.overlaid && readText(document.path) === document.text) {
+      document.overlaid = false;
+      if (this.sent.has(document.path)) this.restore.add(document.path);
+    }
     this.fileQueue.add(document.path);
     this.fullWanted = true;
     this.now();
   }
 
   close(document: Document): void {
-    this.documents.delete(document.path);
+    const { path } = document;
+    const all = this.opened.get(path);
+    // Replaced by a document opened again under its URI.
+    if (all?.get(document.uri) !== document) return;
+    all.delete(document.uri);
+    if (all.size) {
+      // Another URI of the file stays open: it is the one checked now.
+      this.host.publish(document.uri, undefined, []);
+      if (this.documents.get(path) !== document) return;
+      const next = [...all.values()].at(-1)!;
+      this.activate(next, document.text);
+      if (!this.generated.has(path)) this.overlayUnlessOnDisk(next);
+      this.queue(path);
+      this.now();
+      return;
+    }
+    this.opened.delete(path);
+    this.documents.delete(path);
     if (document.overlaid) {
       // The checker reads the file again: it, and the open modules that may import it, are checked again.
-      this.restore.add(document.path);
+      this.restore.add(path);
       this.generation++;
-      this.queue(document.path);
+      this.queue(path);
       for (const open of this.documents.keys()) this.queue(open);
       this.now();
     }
@@ -203,6 +239,29 @@ export class Project {
       clearTimeout(this.closeTimer);
       this.closeTimer = setTimeout(() => void this.shutdown(), this.host.closeDelay);
     }
+  }
+
+  /** Makes a document the one its path is checked as; what is published of the path moves from `base`, the text it is in. */
+  private activate(document: Document, base: string): void {
+    this.documents.set(document.path, document);
+    this.silenced.delete(document);
+    const published = this.published.get(document.path);
+    const edit = published && editBetween(base, document.text);
+    if (published && edit) published.entries = moveEntries(published.entries, document.path, [edit], document.text);
+  }
+
+  /** The checker reads a document opened (or checked again) as the file when they are the same, else as its buffer. */
+  private overlayUnlessOnDisk(document: Document): void {
+    const { path } = document;
+    if (readText(path) === document.text) {
+      document.overlaid = false;
+      if (!this.sent.has(path)) return;
+      this.restore.add(path);
+    } else {
+      document.overlaid = true;
+      if (this.sent.get(path) === document.text) return;
+    }
+    this.generation++;
   }
 
   /** A file changed on disk (`workspace/didChangeWatchedFiles`). */
@@ -349,8 +408,8 @@ export class Project {
     // No module of the project (a buffer that ended before it was saved): nothing of it is known.
     for (const path of result.outside) {
       if (covered.has(path) || !this.published.delete(path)) continue;
-      this.host.publish(this.host.uriOf(path), this.documents.get(path)?.version, []);
-      uris.push(this.host.uriOf(path));
+      this.host.publish(this.uriOf(path), this.documents.get(path)?.version, []);
+      uris.push(this.uriOf(path));
     }
     for (const path of covered) {
       const document = this.documents.get(path);
@@ -361,7 +420,7 @@ export class Project {
       const entries = merged(previous, found.map((wire) => this.entry(wire, result.stage === 'full' ? [path] : scope)), result.stage, key);
       if (!entries.length && !this.published.has(path) && !document) continue;
       this.published.set(path, { entries });
-      uris.push(this.publishFile(path, entries));
+      uris.push(...this.publishFile(path, entries));
     }
     if (result.stage === 'file') {
       for (const [path, found] of byFile) {
@@ -370,7 +429,7 @@ export class Project {
         const entries = added(previous, found.map((wire) => this.entry(wire, scope)), key);
         if (entries.length === previous.length) continue;
         this.published.set(path, { entries });
-        uris.push(this.publishFile(path, entries));
+        uris.push(...this.publishFile(path, entries));
       }
     }
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: false, uris, ms: Math.round(result.ms) });
@@ -381,21 +440,37 @@ export class Project {
     return this.published.get(path)?.entries ?? [];
   }
 
-  private lsp(entry: Entry): LspDiagnostic {
-    return lspDiagnostic(entry, this.host.uriOf);
+  private readonly uriOf = (path: string): string => this.documents.get(path)?.uri ?? this.host.uriOf(path);
+
+  /** The fixes of the diagnostics at a range of an open document (the one its file is checked as), as code actions. */
+  codeActions(document: Document, range: Range, ids: ReadonlySet<number>): CodeAction[] {
+    if (this.documents.get(document.path) !== document) return [];
+    return codeActionsOf(this.current(document.path), range, ids, (file) => this.documents.get(file)?.version ?? null, this.uriOf, this.host.documentChanges);
   }
 
-  /** The fixes of the diagnostics at a range of an open document, as code actions. */
-  codeActions(path: string, range: Range, ids: ReadonlySet<number>): CodeAction[] {
-    return codeActionsOf(this.current(path), range, ids, (file) => this.documents.get(file)?.version ?? null, this.host.uriOf, this.host.documentChanges);
-  }
-
-  /** Publishes a file's entries, under the open document's version if it is open; returns its URI. */
-  private publishFile(path: string, entries: readonly Entry[]): string {
+  /**
+   * Publishes a file's entries, under the open document's version if it is open; to another URI
+   * of the file the same, while its text is the same, else nothing once cleared. Returns the URIs.
+   */
+  private publishFile(path: string, entries: readonly Entry[]): string[] {
     const document = this.documents.get(path);
-    const uri = document?.uri ?? this.host.uriOf(path);
-    this.host.publish(uri, document?.version, entries.map((entry) => this.lsp(entry)));
-    return uri;
+    const diagnostics = entries.map((entry) => lspDiagnostic(entry, this.uriOf));
+    const uris = [document?.uri ?? this.host.uriOf(path)];
+    this.host.publish(uris[0]!, document?.version, diagnostics);
+    for (const other of this.opened.get(path)?.values() ?? []) {
+      if (other === document) continue;
+      if (other.text === document?.text) {
+        this.silenced.delete(other);
+        this.host.publish(other.uri, other.version, diagnostics);
+      } else if (!this.silenced.has(other)) {
+        this.silenced.add(other);
+        this.host.publish(other.uri, other.version, []);
+      } else {
+        continue;
+      }
+      uris.push(other.uri);
+    }
+    return uris;
   }
 
   private entry(wire: WireDiagnostic, scope: readonly string[]): Entry {
@@ -471,7 +546,10 @@ export class Project {
     clearTimeout(this.debounceTimer);
     clearTimeout(this.idleTimer);
     clearTimeout(this.closeTimer);
-    for (const path of this.published.keys()) this.host.publish(this.documents.get(path)?.uri ?? this.host.uriOf(path), undefined, []);
+    for (const path of this.published.keys()) {
+      this.host.publish(this.uriOf(path), undefined, []);
+      for (const other of this.opened.get(path)?.values() ?? []) if (other !== this.documents.get(path)) this.host.publish(other.uri, undefined, []);
+    }
     this.published.clear();
     await this.stopWorker();
     this.host.closed(this);

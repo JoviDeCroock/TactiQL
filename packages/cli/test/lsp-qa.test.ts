@@ -192,6 +192,57 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
         expect(await client.stop()).toBe(0);
       }
     });
+
+    it('opened again with the text of its file is checked as the file, not as the text it had (QA finding 4)', { timeout: compileLimit(8) }, async () => {
+      const root = project('reopen');
+      const item = join(root, 'src', 'TodoItem.tsx');
+      const client = new LspClient(root);
+      try {
+        await client.initialize();
+        let mark = client.mark;
+        client.open(item, UNCALLED);
+        await client.covered('file', uriOf(item), mark);
+        expect(codes(client.last(uriOf(item), mark).diagnostics)).toEqual(['TACTIQL1002']);
+        mark = client.mark;
+        client.open(item, ITEM, 2);
+        await client.covered('file', uriOf(item), mark);
+        expect(client.last(uriOf(item), mark)).toEqual({ uri: uriOf(item), version: 2, diagnostics: [] });
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
+
+    it('under two URIs of one file: the one opened or changed last is checked; the other has its diagnostics while its text is the same (QA finding 12)', { timeout: compileLimit(8) }, async () => {
+      const root = project('aliases');
+      const mirror = `${root}-mirror`;
+      symlinkSync(root, mirror);
+      const item = join(root, 'src', 'TodoItem.tsx');
+      const alias = join(mirror, 'src', 'TodoItem.tsx');
+      const client = new LspClient(root);
+      try {
+        await client.initialize();
+        let mark = client.mark;
+        client.open(item);
+        client.open(alias, UNCALLED);
+        await client.covered('file', uriOf(alias), mark);
+        expect(client.last(uriOf(alias), mark)).toMatchObject({ version: 1, diagnostics: [{ code: 'TACTIQL1002' }] });
+        expect(client.last(uriOf(item), mark)).toEqual({ uri: uriOf(item), version: 1, diagnostics: [] });
+        // An edit of the first: its own text is checked; the other's text differs, so it gets nothing new.
+        mark = client.mark;
+        client.change(item, 2, CAST);
+        await client.covered('file', uriOf(item), mark);
+        expect(client.last(uriOf(item), mark)).toMatchObject({ version: 2, diagnostics: [{ code: 'TACTIQL1160' }] });
+        expect(client.published(uriOf(alias), mark)).toEqual([{ uri: uriOf(alias), version: 1, diagnostics: [] }]);
+        // The other edited to the same text: both have the diagnostics, each under its own version.
+        mark = client.mark;
+        client.change(alias, 2, CAST);
+        await client.covered('file', uriOf(alias), mark);
+        expect(client.last(uriOf(alias), mark)).toMatchObject({ version: 2, diagnostics: [{ code: 'TACTIQL1160' }] });
+        expect(client.last(uriOf(item), mark)).toMatchObject({ version: 2, diagnostics: [{ code: 'TACTIQL1160' }] });
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
   });
 
   it('publishes a duplicate fragment name that linking the edited module finds, before a save', { timeout: compileLimit(8) }, async () => {

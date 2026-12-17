@@ -68,6 +68,7 @@ class Server {
   private readonly projects = new Map<string, Project>();
   /** Projects stopped, as `tactiql/status` reports them. */
   private readonly stopped: ReturnType<Project['status']>[] = [];
+  /** By URI: two URIs of one file (a symbolic link) are two documents of one path. */
   private readonly documents = new Map<string, Document & { project: Project | undefined }>();
   private initialized = false;
   private shuttingDown = false;
@@ -180,7 +181,7 @@ class Server {
       case 'textDocument/didClose': {
         const document = this.document((params as { textDocument: { uri: string } }).textDocument.uri);
         if (!document) return;
-        this.documents.delete(document.path);
+        this.documents.delete(document.uri);
         document.project?.close(document);
         return;
       }
@@ -197,26 +198,35 @@ class Server {
   }
 
   private document(uri: string) {
-    const path = pathOf(uri);
-    return path === undefined ? undefined : this.documents.get(path);
+    return this.documents.get(uri);
   }
 
+  /** A document opened, or opened again (it replaces the one of its URI). */
   private opened(item: TextDocumentItem): void {
     const path = pathOf(item.uri);
     if (!path) return;
     const document = { uri: item.uri, path, version: item.version, text: item.text, overlaid: false, project: undefined as Project | undefined };
-    this.documents.set(path, document);
-    if (!SOURCE.test(path) || /\.d\.[cm]?ts$/.test(path) || path.includes('/node_modules/')) return;
+    const before = this.documents.get(item.uri);
+    this.documents.set(item.uri, document);
+    const project = this.projectOf(path);
+    // Opened again: its project replaces the document (below); another one, or none (a config added or removed since), closes it.
+    if (before?.project && before.project !== project) before.project.close(before);
+    if (!project) return;
+    document.project = project;
+    project.open(document);
+  }
+
+  private projectOf(path: string): Project | undefined {
+    if (!SOURCE.test(path) || /\.d\.[cm]?ts$/.test(path) || path.includes('/node_modules/')) return undefined;
     const configFile = configAbove(path);
-    if (!configFile) return;
+    if (!configFile) return undefined;
     let project = this.projects.get(configFile);
     // One that shuts down takes no document: a new one is made, and replaces it.
     if (!project || project.state === 'closed') {
       project = new Project(configFile, dirname(configFile), this.host());
       this.projects.set(configFile, project);
     }
-    document.project = project;
-    project.open(document);
+    return project;
   }
 
   private host(): ProjectHost {
@@ -238,7 +248,10 @@ class Server {
         this.connection.notify('window/showMessage', { type: MessageType.Error, message });
         this.log(message);
       },
-      uriOf: (path) => this.documents.get(path)?.uri ?? pathToFileURL(path).href,
+      uriOf: (path) => {
+        for (const document of this.documents.values()) if (document.path === path) return document.uri;
+        return pathToFileURL(path).href;
+      },
       closed: (project) => {
         this.stopped.push(project.status());
         if (this.projects.get(project.configFile) === project) this.projects.delete(project.configFile);
@@ -252,7 +265,7 @@ class Server {
     const document = this.document(params.textDocument.uri);
     if (!document?.project) return [];
     const ids = new Set((params.context.diagnostics ?? []).flatMap((diagnostic) => (typeof diagnostic.data?.id === 'number' ? [diagnostic.data.id] : [])));
-    return document.project.codeActions(document.path, params.range, ids);
+    return document.project.codeActions(document, params.range, ids);
   }
 
   private log(message: string): void {
