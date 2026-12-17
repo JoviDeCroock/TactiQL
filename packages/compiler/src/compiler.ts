@@ -5106,7 +5106,11 @@ export class Compiler implements AnalysisHost {
   moduleDiagnostics(file: string): Diagnostic[] | undefined {
     const analysis = this.analyze(file);
     if (!analysis) return undefined;
-    return this.shown(unique([...this.parseDiagnostics(analysis), ...analysis.diagnostics]));
+    // In the frame `ownDiagnostics` records in: what these read of other files is the module's.
+    let uses = this.diagnosticUses.get(analysis.file);
+    if (!uses) this.diagnosticUses.set(analysis.file, (uses = newUses()));
+    return this.shown(unique(within(frameOf(uses, `diagnostics:${analysis.file}`, analysis.file), () =>
+      [...this.parseDiagnostics(analysis), ...analysis.diagnostics])));
   }
 
   check(files?: readonly string[]): CheckResult {

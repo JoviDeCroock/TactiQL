@@ -2,7 +2,7 @@
  * What an editor's server needs of a compiler: one that writes nothing (the schema module comes
  * from memory when the file on disk is not what codegen writes), a buffer that ends and leaves
  * the file as it is on disk (`restored`), the diagnostics of one module before linking, and the
- * checker's process.
+ * checker's process. None of it reads a file's text outside an analysis's frame (`textReads`).
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -77,6 +77,8 @@ const running = (pid: number) => {
 };
 
 const codes = (compiler: Compiler, file: string) => (compiler.moduleDiagnostics(file) ?? []).map((diagnostic) => diagnostic.code);
+/** The files read since the last update outside any analysis's or link's frame (see `Compiler.textReads`): none, or a kept analysis would miss them. */
+const strays = (compiler: Compiler) => [...compiler.textReads().unattributed.keys()];
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a compiler for an editor on %s', (backend) => {
   it('writes nothing: the schema module is given to the checker from memory', { timeout: compileLimit(6) }, async () => {
@@ -87,6 +89,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a compiler for an editor on 
       expect(compiler.writes).toBe(false);
       const page = join(config.root, 'src', 'Page.tsx');
       expect(codes(compiler, page)).toEqual([]);
+      expect(strays(compiler)).toEqual([]);
       // The module the checker has is codegen's, though no file is there.
       expect(compiler.sourceTextOf(config.output)).toBe(generatedFiles(config).find((file) => file.path === config.output)!.code);
       compiler.update({ overlay: { [page]: UNCALLED } });
@@ -95,6 +98,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a compiler for an editor on 
       writeFileSync(config.output, 'export {};\n');
       compiler.update({ changed: [config.output] });
       expect(codes(compiler, page)).toEqual(['TACTIQL1002']);
+      expect(compiler.check().diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
+      expect(strays(compiler)).toEqual([]);
       rmSync(config.output);
       compiler.reloadSchema();
       expect(codes(compiler, page)).toEqual(['TACTIQL1002']);
@@ -117,13 +122,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a compiler for an editor on 
       compiler.update({ overlay: { [page]: UNCALLED } });
       expect(codes(compiler, page)).toEqual(['TACTIQL1002']);
       compiler.update({ restored: [page] });
-      expect(compiler.sourceTextOf(page)).toBe(PAGE);
       expect(codes(compiler, page)).toEqual([]);
+      expect(compiler.check([page]).diagnostics).toEqual([]);
+      expect(strays(compiler)).toEqual([]);
+      expect(compiler.sourceTextOf(page)).toBe(PAGE);
       // Changed on disk after its buffer ended: the snapshot read it again.
       writeFileSync(page, UNCALLED);
       compiler.update({ changed: [page] });
-      expect(compiler.sourceTextOf(page)).toBe(UNCALLED);
       expect(codes(compiler, page)).toEqual(['TACTIQL1002']);
+      expect(compiler.check().diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
+      expect(strays(compiler)).toEqual([]);
+      expect(compiler.sourceTextOf(page)).toBe(UNCALLED);
       // Deleted on disk after that: it leaves the project.
       rmSync(page);
       compiler.update({ changed: [page] });
@@ -138,8 +147,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a compiler for an editor on 
       expect(compiler.sourceFiles()).toContain(fresh);
       expect(codes(compiler, fresh)).toEqual(['TACTIQL1002']);
       compiler.update({ restored: [fresh] });
-      expect(compiler.sourceFiles()).not.toContain(fresh);
       expect(compiler.moduleDiagnostics(fresh)).toBeUndefined();
+      expect(compiler.check().diagnostics).toEqual([]);
+      expect(strays(compiler)).toEqual([]);
+      expect(compiler.sourceFiles()).not.toContain(fresh);
       expect(existsSync(fresh)).toBe(false);
       // Saved later by another program: what is on disk, not the buffer's last text.
       compiler.update({ changed: [page] });
