@@ -2,13 +2,15 @@
  * `tactiql lsp --stdio`: the lives of a project's worker and checker, driven over stdio on copies
  * of the todos example. Restarts that come together start one checker; a check that runs when the
  * project restarts or shuts down is cut short, its checker ended; a document opened while its
- * project shuts down gets a new one. Each test counts the server's child processes (its checkers).
+ * project shuts down gets a new one; a start says when the schema module on disk is out of date. Each test counts the server's child processes (its checkers).
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { generatedFiles, loadConfig } from '@tactiql/compiler';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runner } from '../src/runner.ts';
 import { childrenOf, copyTodos, LspClient, todos, uriOf, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-life-')));
@@ -173,5 +175,53 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     } finally {
       await client.stop();
     }
+  });
+
+  it('warns once per start when the schema module on disk is not what codegen writes, and says nothing once it is', { timeout: compileLimit(8) }, async () => {
+    const root = project('stale');
+    const output = join(root, 'src', 'graphql.ts');
+    const generated = generatedFiles(await loadConfig(root)).find((file) => file.path === output)!.code;
+    writeFileSync(output, generated.replace('export', '// export'));
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const client = new LspClient(root);
+    const warnings = (from: number) => client.received.slice(from)
+      .filter((message) => message.method === 'window/showMessage' && (message.params as { type: number }).type === 2)
+      .map((message) => (message.params as { message: string }).message);
+    const logged = (from: number) => client.received.slice(from)
+      .filter((message) => message.method === 'window/logMessage').map((message) => (message.params as { message: string }).message);
+    const restart = async () => {
+      const mark = client.mark;
+      client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uriOf(join(root, 'tsconfig.json')), type: 2 }] });
+      await client.covered('file', uriOf(item), mark);
+    };
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(item);
+      await client.covered('file', uriOf(item), mark);
+      const [warning, ...more] = warnings(mark);
+      expect(more).toEqual([]);
+      expect(warning).toContain('src/graphql.ts');
+      expect(warning).toContain(`${runner(root)} codegen`);
+      expect(logged(mark)).toContain(warning);
+
+      // Written as codegen writes it (by another program): nothing more is said, nor at the next start.
+      mark = client.mark;
+      writeFileSync(output, generated);
+      client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uriOf(output), type: 2 }] });
+      await restart();
+      expect(warnings(mark)).toEqual([]);
+
+      // Out of date again: the next start says so again, once.
+      mark = client.mark;
+      writeFileSync(output, '');
+      client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uriOf(output), type: 2 }] });
+      await restart();
+      expect(warnings(mark)).toHaveLength(1);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+    // The server wrote none of it.
+    expect(readFileSync(output, 'utf8')).toBe('');
   });
 });

@@ -255,6 +255,11 @@ class Server {
         if (!this.finished) this.connection.notify(method, params);
       },
       log: (message) => this.log(message),
+      warn: (message) => {
+        if (this.finished) return;
+        this.connection.notify('window/showMessage', { type: MessageType.Warning, message });
+        this.log(message);
+      },
       error: (message) => {
         if (this.finished) return;
         this.connection.notify('window/showMessage', { type: MessageType.Error, message });

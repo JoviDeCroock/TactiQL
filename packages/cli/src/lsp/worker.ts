@@ -5,7 +5,7 @@
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
-import { Compiler, generatedFiles, liveWatchdogs, loadConfig } from '@tactiql/compiler';
+import { Compiler, generatedFiles, liveWatchdogs, loadConfig, staleGeneratedFiles } from '@tactiql/compiler';
 import { runJob } from './jobs.ts';
 import type { FromWorker, ToWorker } from './wire.ts';
 
@@ -70,6 +70,7 @@ try {
     checkerPid: compiler.checkerProcess()?.pid,
     watched: compiler.configFiles().filter((file) => !generated.includes(file)),
     generated,
+    stale: staleGeneratedFiles(config, compiler.schema),
   });
 } catch (error) {
   post({ type: 'failed', message: error instanceof Error ? error.message : String(error) });

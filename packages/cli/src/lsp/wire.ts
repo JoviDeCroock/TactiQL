@@ -58,6 +58,8 @@ export interface Ready {
   watched: string[];
   /** The generated files, which the compiler has from memory. */
   generated: string[];
+  /** Those on disk that are not what codegen writes now, or missing: the editor's TypeScript reads other types there. */
+  stale: string[];
 }
 
 export type FromWorker =

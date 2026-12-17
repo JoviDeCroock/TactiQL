@@ -10,7 +10,9 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { runner } from '../runner.ts';
 import { FileChangeType, type CodeAction, type LspDiagnostic, type Range } from './protocol.ts';
 import { codeActionsOf, lspDiagnostic, moveEntries, type Entry, type Published } from './published.ts';
 import { editBetween, type Edit } from './text.ts';
@@ -38,6 +40,8 @@ export interface ProjectHost {
   publish(uri: string, version: number | undefined, diagnostics: LspDiagnostic[]): void;
   notify(method: string, params: unknown): void;
   log(message: string): void;
+  /** Shown to the user, and in the log. */
+  warn(message: string): void;
   error(message: string): void;
   uriOf(path: string): string;
   /** The files that make a project what it is, once it starts: the editor is asked to watch those it may not. */
@@ -146,6 +150,12 @@ export class Project {
         this.generated = new Set(message.generated);
         this.host.watch(message.watched);
         this.host.log(`tactiql: checking ${this.configFile} on ${message.backend}`);
+        // Once per start: a file that becomes what codegen writes later (the watcher says) changes nothing here.
+        if (message.stale.length) {
+          const files = message.stale.map((file) => relative(this.root, file)).join(', ');
+          this.host.warn(`tactiql: ${files} ${message.stale.length > 1 ? 'are' : 'is'} not what codegen writes for the schema now, so the editor's TypeScript ` +
+            `reads other types there than tactiql checks with. Run \`${runner(this.root)} codegen\` to write ${message.stale.length > 1 ? 'them' : 'it'}.`);
+        }
         for (const path of this.documents.keys()) this.queue(path);
         this.now();
         return;
