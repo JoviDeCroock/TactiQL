@@ -185,12 +185,14 @@ export class LspClient {
     return { method: 'textDocument/didOpen', params: { textDocument: { uri: uriOf(path), languageId: path.endsWith('x') ? 'typescriptreact' : 'typescript', version, text } } };
   }
 
-  async initialize(options: Record<string, unknown> = {}): Promise<{ capabilities: Record<string, unknown> }> {
+  /** `workspace`: capabilities of the client's besides documentChanges; `params`: more of initialize's (workspaceFolders). */
+  async initialize(options: Record<string, unknown> = {}, workspace: Record<string, unknown> = {}, params: Record<string, unknown> = {}): Promise<{ capabilities: Record<string, unknown> }> {
     const result = await this.request<{ capabilities: Record<string, unknown> }>('initialize', {
       processId: process.pid,
       rootUri: null,
-      capabilities: { workspace: { workspaceEdit: { documentChanges: true } } },
+      capabilities: { workspace: { workspaceEdit: { documentChanges: true }, ...workspace } },
       initializationOptions: options,
+      ...params,
     });
     this.notify('initialized', {});
     return result;

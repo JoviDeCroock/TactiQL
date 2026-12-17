@@ -40,6 +40,8 @@ export interface ProjectHost {
   log(message: string): void;
   error(message: string): void;
   uriOf(path: string): string;
+  /** The files that make a project what it is, once it starts: the editor is asked to watch those it may not. */
+  watch(files: readonly string[]): void;
   closed(project: Project): void;
 }
 
@@ -139,6 +141,7 @@ export class Project {
         this.checkerPid = message.checkerPid;
         this.watched = new Set(message.watched);
         this.generated = new Set(message.generated);
+        this.host.watch(message.watched);
         this.host.log(`tactiql: checking ${this.configFile} on ${message.backend}`);
         for (const path of this.documents.keys()) this.queue(path);
         this.now();
@@ -441,6 +444,11 @@ export class Project {
   }
 
   private readonly uriOf = (path: string): string => this.documents.get(path)?.uri ?? this.host.uriOf(path);
+
+  /** Whether a change of the file starts it again (its config, schema, a tsconfig), wherever it is. */
+  watches(path: string): boolean {
+    return this.watched.has(path);
+  }
 
   /** The fixes of the diagnostics at a range of an open document (the one its file is checked as), as code actions. */
   codeActions(document: Document, range: Range, ids: ReadonlySet<number>): CodeAction[] {

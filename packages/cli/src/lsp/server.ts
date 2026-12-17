@@ -76,6 +76,12 @@ class Server {
   private options = { debounce: 30, idle: 500, closeDelay: 30_000, holdJobs: false };
   private documentChanges = false;
   private watchFiles = false;
+  /** Whether the editor watches a pattern relative to a directory it names (outside the workspace folders). */
+  private relativePatterns = false;
+  /** The workspace folders' paths: the editor watches files in them for the globs registered at `initialized`. */
+  private folders: string[] = [];
+  /** Files outside them the editor was asked to watch. */
+  private readonly outside = new Set<string>();
 
   constructor(input: Readable, output: Writable, version: string, done: (code: number) => void) {
     this.version = version;
@@ -137,6 +143,9 @@ class Server {
     };
     this.documentChanges = params.capabilities?.workspace?.workspaceEdit?.documentChanges === true;
     this.watchFiles = params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
+    this.relativePatterns = params.capabilities?.workspace?.didChangeWatchedFiles?.relativePatternSupport === true;
+    const folders = params.workspaceFolders?.map((folder) => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
+    this.folders = folders.flatMap((uri) => pathOf(uri) ?? []);
     return {
       capabilities: {
         positionEncoding: 'utf-16',
@@ -188,9 +197,12 @@ class Server {
       case 'workspace/didChangeWatchedFiles':
         for (const change of (params as { changes: FileEvent[] }).changes) {
           const path = pathOf(change.uri);
-          if (!path || path.includes('/node_modules/')) continue;
+          if (!path) continue;
           for (const project of this.projects.values()) {
-            if (path === project.configFile || path.startsWith(project.root + '/')) project.fileChanged(path, change.type);
+            // What makes the project what it is (a tsconfig it extends from elsewhere included), else a file under its root.
+            if (project.watches(path) || (!path.includes('/node_modules/') && (path === project.configFile || path.startsWith(project.root + '/')))) {
+              project.fileChanged(path, change.type);
+            }
           }
         }
         return;
@@ -252,12 +264,31 @@ class Server {
         for (const document of this.documents.values()) if (document.path === path) return document.uri;
         return pathToFileURL(path).href;
       },
+      watch: (files) => this.watch(files),
       closed: (project) => {
         this.stopped.push(project.status());
         if (this.projects.get(project.configFile) === project) this.projects.delete(project.configFile);
         for (const document of this.documents.values()) if (document.project === project) document.project = undefined;
       },
     };
+  }
+
+  /**
+   * Asks the editor to watch the files of a project outside the workspace folders (a tsconfig
+   * extended from a directory above), by a pattern relative to the directory of each, when it can.
+   */
+  private watch(files: readonly string[]): void {
+    if (!this.watchFiles || !this.relativePatterns || this.finished) return;
+    const outside = files.filter((file) => !this.outside.has(file) && !this.folders.some((folder) => file.startsWith(folder + '/')));
+    if (!outside.length) return;
+    for (const file of outside) this.outside.add(file);
+    this.connection.request('client/registerCapability', {
+      registrations: [{
+        id: `tactiql-outside-${this.outside.size}`,
+        method: 'workspace/didChangeWatchedFiles',
+        registerOptions: { watchers: outside.map((file) => ({ globPattern: { baseUri: pathToFileURL(dirname(file)).href, pattern: basename(file) } })) },
+      }],
+    });
   }
 
   private codeActions(params: CodeActionParams) {

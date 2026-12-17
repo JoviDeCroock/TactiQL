@@ -53,10 +53,12 @@ export interface CodeAction {
 export interface InitializeParams {
   capabilities?: {
     workspace?: {
-      didChangeWatchedFiles?: { dynamicRegistration?: boolean };
+      didChangeWatchedFiles?: { dynamicRegistration?: boolean; relativePatternSupport?: boolean };
       workspaceEdit?: { documentChanges?: boolean };
     };
   };
+  rootUri?: string | null;
+  workspaceFolders?: { uri: string; name: string }[] | null;
   initializationOptions?: ServerOptions;
 }
 

@@ -284,6 +284,39 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
   });
 
+  it('starts its project again when a tsconfig it extends from outside its root changes, and asks the editor to watch that file (QA finding 10)', { timeout: compileLimit(16) }, async () => {
+    const root = copyTodos(join(scratch, `${backend}-outside`, 'app'), backend);
+    const shared = join(root, '..', 'shared-tsconfig.json');
+    writeFileSync(shared, JSON.stringify({ compilerOptions: { allowJs: true } }));
+    const tsconfig = join(root, 'tsconfig.json');
+    writeFileSync(tsconfig, JSON.stringify({ extends: '../shared-tsconfig.json', ...JSON.parse(readFileSync(tsconfig, 'utf8')) }));
+    const script = writeProjectFile(root, 'src/QAJavaScript.js', "import { startQuery } from './graphql';\nexport function QAJavaScript() { return startQuery().viewer.avatar; }\n");
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const client = new LspClient(root);
+    try {
+      await client.initialize({}, { didChangeWatchedFiles: { dynamicRegistration: true, relativePatternSupport: true } }, { workspaceFolders: [{ uri: uriOf(root), name: 'app' }] });
+      let mark = client.mark;
+      client.open(script);
+      client.open(item);
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
+      await client.checked('full', mark);
+      expect(codes(client.last(uriOf(script), mark).diagnostics)).toEqual(['TACTIQL1002']);
+      // The editor is asked to watch it: it is outside the workspace folder.
+      const watchers = client.received.filter((message) => message.method === 'client/registerCapability')
+        .flatMap((message) => (message.params as { registrations: { registerOptions: { watchers: { globPattern: unknown }[] } }[] }).registrations)
+        .flatMap((registration) => registration.registerOptions.watchers.map((watcher) => watcher.globPattern));
+      expect(watchers).toContainEqual({ baseUri: uriOf(join(root, '..')), pattern: 'shared-tsconfig.json' });
+      writeFileSync(shared, JSON.stringify({ compilerOptions: { allowJs: false } }));
+      mark = client.mark;
+      client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uriOf(shared), type: 2 }] });
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
+      await client.checked('full', mark);
+      expect(client.last(uriOf(script), mark).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
   it('publishes a duplicate fragment name that linking the edited module finds, before a save', { timeout: compileLimit(8) }, async () => {
     const root = project('duplicate');
     const list = writeProjectFile(root, 'src/qa/list.ts', "import type { Todo } from '../graphql';\nexport function Row(t: Todo) { return t.text; }\n");

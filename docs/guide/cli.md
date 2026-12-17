@@ -251,7 +251,10 @@ is still true.
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server writes
 nothing into the project: when the schema module on disk is missing or out of date, it checks
-against the one `tactiql codegen` would write, from memory.
+against the one `tactiql codegen` would write, from memory. A change of the config, the schema or a
+tsconfig starts the project's checker again. For a tsconfig extended from outside the workspace,
+the server asks the editor to watch that file; an editor that cannot watch files outside its
+workspace does not tell it, so restart the server after changing one.
 
 There is no editor extension yet. To start it by hand, give your editor's language client the
 command, run in the package that depends on `@tactiql/cli`. In Neovim (0.10 or later):
