@@ -285,6 +285,40 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
   });
 
+  it('publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does (QA finding 8)', { timeout: compileLimit(16) }, async () => {
+    const root = project('snapshot');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const snapshot = join(root, 'tactiql.operations.graphql');
+    const written = readFileSync(snapshot, 'utf8');
+    const stale = `# a line of my own\n${written}`;
+    writeFileSync(snapshot, stale);
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(item);
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
+      await client.checked('full', mark);
+      const [diagnostic] = client.last(uriOf(snapshot), mark).diagnostics;
+      expect(diagnostic?.code).toBe('TACTIQL1340');
+      // Its fix, in the editor that has the snapshot open: what codegen writes.
+      client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(snapshot), languageId: 'graphql', version: 1, text: stale } });
+      const actions = await client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(snapshot) }, range: diagnostic!.range, context: { diagnostics: [diagnostic] } });
+      expect(actions.map((action) => action.title)).toEqual(['Write tactiql.operations.graphql again']);
+      const [change] = actions[0]!.edit.documentChanges;
+      expect(change!.textDocument).toEqual({ uri: uriOf(snapshot), version: 1 });
+      expect(applyEdits(stale, change!.edits)).toBe(written);
+      // Written: the next full stage clears it.
+      writeFileSync(snapshot, written);
+      mark = client.mark;
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
+      await client.checked('full', mark);
+      expect(client.last(uriOf(snapshot), mark).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
   it('starts its project again when a tsconfig it extends from outside its root changes, and asks the editor to watch that file (QA finding 10)', { timeout: compileLimit(16) }, async () => {
     const root = copyTodos(join(scratch, `${backend}-outside`, 'app'), backend);
     const shared = join(root, '..', 'shared-tsconfig.json');

@@ -46,6 +46,8 @@ export interface ProjectHost {
   uriOf(path: string): string;
   /** The files that make a project what it is, once it starts: the editor is asked to watch those it may not. */
   watch(files: readonly string[]): void;
+  /** An open document of a path, of any project or none (an operations snapshot). */
+  openDocument(path: string): { version: number; text: string } | undefined;
   closed(project: Project): void;
 }
 
@@ -467,11 +469,23 @@ export class Project {
     return this.watched.has(path);
   }
 
-  /** The fixes of the diagnostics at a range of an open document (the one its file is checked as), as code actions. */
+  /** Whether it published diagnostics for a file. */
+  publishes(path: string): boolean {
+    return this.published.has(path);
+  }
+
+  /**
+   * The fixes of the diagnostics at a range of an open document, as code actions: of a module,
+   * the one its file is checked as; else a file it publishes for (an operations snapshot).
+   */
   codeActions(document: Document, range: Range, ids: ReadonlySet<number>): CodeAction[] {
-    if (this.documents.get(document.path) !== document) return [];
-    const versionOf = (file: string) => this.documents.get(file)?.version ?? null;
-    const textOf = (file: string) => (this.documents.has(file) ? this.documents.get(file)!.text : readText(file));
+    if (this.documents.has(document.path) && this.documents.get(document.path) !== document) return [];
+    const open = (file: string) => this.documents.get(file) ?? this.host.openDocument(file);
+    const versionOf = (file: string) => open(file)?.version ?? null;
+    const textOf = (file: string) => {
+      const found = open(file);
+      return found ? found.text : readText(file);
+    };
     return codeActionsOf(this.current(document.path), range, ids, versionOf, textOf, this.uriOf, this.say, this.host.documentChanges);
   }
 

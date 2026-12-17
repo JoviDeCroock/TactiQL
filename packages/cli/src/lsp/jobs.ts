@@ -4,6 +4,7 @@
  * stages.ts). Runs in the project's worker thread.
  */
 import type { Compiler, Diagnostic } from '@tactiql/compiler';
+import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
 import { wireOf, type Job, type JobResult, type WireDiagnostic } from './wire.ts';
 
@@ -55,7 +56,8 @@ export function runJob(c: Compiler, job: Job): JobResult {
       covered.push(...files);
     }
   } else {
-    const checked = c.check();
+    // What tactiql check reports: the operations snapshot's diagnostic too.
+    const checked = checkedProject(c);
     const keysOf = new Map<string, Set<string>>();
     const scopedKeys = (file: string) => {
       let keys = keysOf.get(file);
@@ -63,7 +65,7 @@ export function runJob(c: Compiler, job: Job): JobResult {
       if (!keys) keysOf.set(file, (keys = new Set(c.analyze(file) ? scopedOf(file).map(keyOf) : [])));
       return keys;
     };
-    for (const diagnostic of [...checked.diagnostics, ...c.checkedNotes(checked)]) {
+    for (const diagnostic of checked.diagnostics) {
       diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(diagnostic.file), scopedKeys(diagnostic.file))));
     }
     covered.push(...c.sourceFiles());

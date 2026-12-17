@@ -270,6 +270,11 @@ class Server {
         return pathToFileURL(path).href;
       },
       watch: (files) => this.watch(files),
+      openDocument: (path) => {
+        let found: Document | undefined;
+        for (const document of this.documents.values()) if (document.path === path) found = document;
+        return found;
+      },
       closed: (project) => {
         this.stopped.push(project.status());
         if (this.projects.get(project.configFile) === project) this.projects.delete(project.configFile);
@@ -299,9 +304,12 @@ class Server {
   private codeActions(params: CodeActionParams) {
     if (params.context.only && !params.context.only.some((kind) => kind === 'quickfix' || kind === '')) return [];
     const document = this.document(params.textDocument.uri);
-    if (!document?.project) return [];
+    if (!document) return [];
+    // No module (an operations snapshot): the fixes of the project that published for it.
+    const project = document.project ?? [...this.projects.values()].find((each) => each.publishes(document.path));
+    if (!project) return [];
     const ids = new Set((params.context.diagnostics ?? []).flatMap((diagnostic) => (typeof diagnostic.data?.id === 'number' ? [diagnostic.data.id] : [])));
-    return document.project.codeActions(document, params.range, ids);
+    return project.codeActions(document, params.range, ids);
   }
 
   private log(message: string): void {
