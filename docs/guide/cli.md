@@ -249,7 +249,9 @@ points at, and goes away as soon as you edit that text; the step that found it s
 is still true.
 
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
-when its first file opens and stopped 30 seconds after its last one closes. The server writes
+when its first file opens and stopped 30 seconds after its last one closes. The server loads the
+config as the CLI and the plugins do, running a `tactiql.config.ts` as code: start it for projects
+you would run. The server writes
 nothing into the project: when the schema module on disk is missing or out of date, it checks
 against the one `tactiql codegen` would write, from memory, and warns as it starts, since your
 editor's TypeScript reads the file on disk: the warning names the file and the codegen command to
