@@ -3655,8 +3655,12 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // module's: their references are asked in that file, and what is done there decides what is said here. With no push
     // there, both pages select text.
     expect(errors('columnsChangedElsewhere.tsx')).toEqual(['10:34 TACTIQL1055', '10:64 TACTIQL1352', '15:13 TACTIQL1055', '16:29 TACTIQL1352']);
-    const message = (line: number) => failures(compile('columnsChangedElsewhere.tsx').diagnostics).find((diagnostic) => diagnostic.line === line)!.message;
-    expect([message(10), message(15)]).toEqual([expect.stringContaining('"ColumnAdder" calls'), expect.stringContaining('"addColumn" calls')]);
+    // Each message says what the other module does (it adds to the list), not that it calls the list's functions: it
+    // does not, and the compiler only knows that their type lets it.
+    const failure = (line: number) => failures(compile('columnsChangedElsewhere.tsx').diagnostics).find((diagnostic) => diagnostic.line === line)!;
+    expect(failure(10).message).toMatch(/^Cannot see which functions "changed" holds: "ColumnAdder" may call the "renderCell" of its items with schema data, .* but "changed" is changed at columnsChangedElsewhereParts\.tsx:7:3 \(`props\.columns\.push\(/);
+    expect(failure(15).message).toMatch(/^Cannot see which functions "added" holds: "addColumn" may call the "renderCell" of its items with schema data, .* but "added" is changed at columnsChangedElsewhereParts\.tsx:11:3 \(`columns\.push\(/);
+    expect([failure(10).recipe, failure(15).recipe]).toEqual(['write-holder-out', 'write-holder-out']);
   });
 
   it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
