@@ -5,7 +5,7 @@
  */
 import { DiagnosticSeverity, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
 import type { Kind } from './stages.ts';
-import { LineIndex, moveOffset, type Edit } from './text.ts';
+import { LineIndex, moveOffset, touches, type Edit } from './text.ts';
 import type { WireDiagnostic } from './wire.ts';
 
 export interface Entry {
@@ -32,14 +32,17 @@ const SEVERITY = { error: DiagnosticSeverity.Error, warning: DiagnosticSeverity.
 
 /**
  * Entries of a file, moved through edits of its text in order (`text`: the text after them):
- * every offset each holds, its related locations in the file included.
+ * every offset each holds, its related locations in the file included. An entry whose own range
+ * an edit changes is dropped: what it said was about text that is gone, and the stage that found
+ * it says it again if it is still true.
  */
 export function moveEntries(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string): Entry[] {
   if (!edits.length) return [...entries];
   const index = new LineIndex(text);
-  return entries.map((entry): Entry => {
+  return entries.flatMap((entry): Entry[] => {
     let diagnostic = entry.wire.diagnostic;
     for (const edit of edits) {
+      if (touches(edit, diagnostic.start, diagnostic.end)) return [];
       const related = diagnostic.related?.map((each) => (each.file === path ? { ...each, start: moveOffset(each.start, edit, 'start'), end: moveOffset(each.end, edit, 'end') } : each));
       diagnostic = { ...diagnostic, start: moveOffset(diagnostic.start, edit, 'start'), end: moveOffset(diagnostic.end, edit, 'end'), ...(related ? { related } : {}) };
     }
@@ -47,7 +50,7 @@ export function moveEntries(entries: readonly Entry[], path: string, edits: read
       const moved = diagnostic.related?.[at];
       return each.file === path && moved ? { ...each, range: index.range(moved.start, moved.end) } : each;
     });
-    return { ...entry, moved: true, wire: { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related } };
+    return [{ ...entry, moved: true, wire: { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related } }];
   });
 }
 

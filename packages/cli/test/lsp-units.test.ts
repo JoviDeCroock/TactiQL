@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { Connection, type Message } from '../src/lsp/jsonrpc.ts';
 import { serve } from '../src/lsp/server.ts';
 import { added, kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
-import { applyChanges, editBetween, LineIndex, moveOffset } from '../src/lsp/text.ts';
+import { applyChanges, editBetween, LineIndex, moveOffset, touches } from '../src/lsp/text.ts';
 import type { Diagnostic } from '@tactiql/compiler';
 
 describe('positions', () => {
@@ -66,6 +66,20 @@ describe('positions', () => {
     const typed = { start: 5, end: 5, length: 2 };
     expect([moveOffset(2, typed, 'start'), moveOffset(5, typed, 'end')]).toEqual([2, 5]);
     expect([moveOffset(5, typed, 'start'), moveOffset(9, typed, 'end')]).toEqual([7, 11]);
+  });
+
+  it('says whether an edit changes the text of a range: typing at either end of it does not', () => {
+    // The range [4, 8).
+    expect(touches({ start: 4, end: 4, length: 1 }, 4, 8)).toBe(false);
+    expect(touches({ start: 8, end: 8, length: 1 }, 4, 8)).toBe(false);
+    expect(touches({ start: 6, end: 6, length: 1 }, 4, 8)).toBe(true);
+    expect(touches({ start: 7, end: 9, length: 0 }, 4, 8)).toBe(true);
+    expect(touches({ start: 2, end: 4, length: 3 }, 4, 8)).toBe(false);
+    expect(touches({ start: 8, end: 10, length: 0 }, 4, 8)).toBe(false);
+    expect(touches({ start: 0, end: 12, length: 0 }, 4, 8)).toBe(true);
+    // A change of the whole text touches only the part it differs in.
+    expect(touches(editBetween('x = todo.author;', 'x = todo.author; y')!, 4, 15)).toBe(false);
+    expect(touches(editBetween('x = todo.author;', 'x = todo .author;')!, 4, 15)).toBe(true);
   });
 });
 

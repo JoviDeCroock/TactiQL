@@ -122,3 +122,11 @@ export function moveOffset(offset: number, edit: Edit, side: 'start' | 'end'): n
   if (offset >= edit.end) return offset + delta;
   return side === 'start' ? edit.start : edit.start + edit.length;
 }
+
+/**
+ * Whether an edit changes the text of `[start, end)`: it replaces some of it, or inserts strictly
+ * inside it. Typing just before or just after a range leaves its text as it was.
+ */
+export function touches(edit: Edit, start: number, end: number): boolean {
+  return edit.start === edit.end ? start < edit.start && edit.start < end : edit.start < end && start < edit.end;
+}

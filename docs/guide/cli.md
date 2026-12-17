@@ -244,7 +244,9 @@ three steps: after each change, what the module you edit reads (a field with arg
 without calling it, data cast to `any`); when you stop typing, what its queries fetch, with the
 queries of other modules its reads are part of; on save, the whole project. A step shows only what
 it can know: a problem only a later step sees stays until that step runs, and a file that does not
-parse keeps its diagnostics until it parses again.
+parse keeps its diagnostics until it parses again. A diagnostic kept that way follows the text it
+points at, and goes away as soon as you edit that text; the step that found it shows it again if it
+is still true.
 
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server writes

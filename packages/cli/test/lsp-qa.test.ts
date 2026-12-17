@@ -148,6 +148,23 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
         expect(await client.stop()).toBe(0);
       }
     });
+
+    it('drops it at once when an edit changes the text it covers; the stage that knows it says it again if it is still true', { timeout: compileLimit(8) }, async () => {
+      const { client, item, uri } = await linked('touched');
+      try {
+        const touched = SIZED.replace('<Avatar user={todo.author} />', '<Avatar user={todo .author} />');
+        const mark = client.mark;
+        client.change(item, 2, touched);
+        await client.checked('module', mark);
+        expect(client.last(uri, mark)).toEqual({ uri, version: 2, diagnostics: [] });
+        await client.covered('file', uri, mark);
+        const [again] = client.last(uri, mark).diagnostics;
+        expect(again?.code).toBe('TACTIQL1011');
+        expect(textAt(touched, again!.range)).toBe('todo .author');
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
   });
 
   it('publishes a duplicate fragment name that linking the edited module finds, before a save', { timeout: compileLimit(8) }, async () => {
