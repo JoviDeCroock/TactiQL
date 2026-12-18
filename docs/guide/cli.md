@@ -54,6 +54,14 @@ A compiler start (`check`, a dev server, a build) generates the schema module on
 schema, the config or TactiQL changed, or the file is not as it was written: a record in
 `node_modules/.cache/tactiql` says so. `tactiql codegen --check` always generates and compares.
 
+The schema module's object and input types are type aliases (`type Todo = { ... }`), not interfaces, so the data
+passes to a parameter typed `Record<string, unknown>` or `{ [key: string]: unknown }`; TactiQL still says when such a
+function can read fields it cannot see (TACTIQL1352). Coming from a version that wrote interfaces: the first compiler
+start or `tactiql codegen` writes the module again (until then `codegen --check` says it is out of date; commit what it
+writes). Remove the `@ts-expect-error` comments written for "Index signature for type 'string' is missing": TypeScript
+reports each as unused. A `declare module` that adds members to a generated interface no longer merges: put the extra
+fields in a type of your own (`type Row = Todo & { pinned: boolean }`).
+
 Run `tactiql print --opportunities` to compare all queries, or give it two or
 more operation names to compare just those. It adds advice to the printout.
 With `--json`, look under `opportunities` for two lists, empty when there is nothing to

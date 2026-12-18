@@ -120,18 +120,21 @@ describe.each<BackendName>(['typescript', 'tsrs'])("TactiQL's own packages on %s
   }, compileLimit(2));
 
   it("a form package's useForm in the @tactiql scope or under a packages/runtime path is any form package's: TactiQL's own are the six names", async () => {
-    // A form package (react-hook-form's shape, `formMade`): the paths its methods are given select those fields.
+    // react-hook-form's shape (`formMade`): the paths its methods are given select those fields. The rule is on where
+    // react-hook-form is in the program, for it and the packages that depend on it (`formPackages`): a package of the
+    // @tactiql scope, or one at a packages/runtime path, is such a package like any other, reached by name or by path.
     const forms = 'type Path<T> = { [K in keyof T & string]: NonNullable<T[K]> extends object ? K | `${K}.${keyof NonNullable<T[K]> & string}` : K }[keyof T & string];\n' +
       'export declare function useForm<T>(options: { defaultValues?: T }): { register<N extends Path<T>>(name: N): { name: N }; getValues(): T };\n';
     const formPage = (from: string) => `import { startQuery } from './graphql';\nimport { useForm } from '${from}';\n` +
       "export function page() {\n  const todo = startQuery().todo({ id: 'x' })!;\n  const form = useForm({ defaultValues: todo });\n  return [form.register('text'), form.register('author.name')];\n}\n";
     const dir = scratch();
-    const root = app(join(dir, 'app'), { 'Plain.ts': formPage('forms'), 'Scoped.ts': formPage('@tactiql/forms'), 'Pathed.ts': formPage('../../packages/runtime/forms') });
-    write(join(root, 'node_modules', 'forms', 'package.json'), JSON.stringify({ name: 'forms', types: 'index.d.ts' }));
-    write(join(root, 'node_modules', 'forms', 'index.d.ts'), forms);
-    write(join(root, 'node_modules', '@tactiql', 'forms', 'package.json'), JSON.stringify({ name: '@tactiql/forms', types: 'index.d.ts' }));
+    const root = app(join(dir, 'app'), { 'Plain.ts': formPage('react-hook-form'), 'Scoped.ts': formPage('@tactiql/forms'), 'Pathed.ts': formPage('../../packages/runtime/forms') });
+    const depends = { peerDependencies: { 'react-hook-form': '*' } };
+    write(join(root, 'node_modules', 'react-hook-form', 'package.json'), JSON.stringify({ name: 'react-hook-form', types: 'index.d.ts' }));
+    write(join(root, 'node_modules', 'react-hook-form', 'index.d.ts'), forms);
+    write(join(root, 'node_modules', '@tactiql', 'forms', 'package.json'), JSON.stringify({ name: '@tactiql/forms', types: 'index.d.ts', ...depends }));
     write(join(root, 'node_modules', '@tactiql', 'forms', 'index.d.ts'), forms);
-    write(join(dir, 'packages', 'runtime', 'package.json'), JSON.stringify({ name: 'my-runtime' }));
+    write(join(dir, 'packages', 'runtime', 'package.json'), JSON.stringify({ name: 'my-runtime', ...depends }));
     write(join(dir, 'packages', 'runtime', 'forms.d.ts'), forms);
     const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
     try {

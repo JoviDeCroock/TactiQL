@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isExternalPath, isPackagePath } from './builtins.ts';
 import { MANIFESTS } from './own-packages.ts';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type GraphQLOutputType, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printArguments, printValue, type KeyFragment } from './print.ts';
@@ -86,6 +86,16 @@ import './analysis-frames.ts';
 import { assertWatched, currentFrame, entered, ReadingCache, readText, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
+/** The packages a module may import a react-hook-form form from (see `Compiler.formPackages`). */
+export interface FormPackages {
+  /** react-hook-form and the packages that depend on it; none when react-hook-form is not in the program. */
+  names: ReadonlySet<string>;
+  /** The names of the packages installed in the program (under node_modules). */
+  installed: ReadonlySet<string>;
+  /** The directories of the packages of `names` outside node_modules. */
+  local: readonly string[];
+}
+
 export interface LinkedOperation {
   name: string;
   kind: OperationType;
@@ -335,7 +345,10 @@ export interface EditEffect {
    * (whose emit says nothing), or whose text is all they declare (a declaration file, JSON).
    */
   readonly declarations: readonly string[];
-  /** Why every frame falls, when one does (a file created or deleted, a file that is no file of the program). */
+  /**
+   * Why every frame falls, when one does: a file created or deleted, a file that is no file of the program, a file
+   * that joins or leaves the program with the edit, or the record itself failing (`editRecordFailures`).
+   */
   readonly everything?: string;
   /** The frames that fall: analyses by their file, links as `link:file`, a module's output as `output:file`. */
   readonly falls: ReadonlySet<string>;
@@ -346,6 +359,8 @@ export interface EditEffect {
 /** What `update` notes before the program changes, for `EditEffect`. */
 interface PendingEdit {
   readonly changed: readonly string[];
+  /** The program's files before the change: a file that joins or leaves it makes every frame fall. */
+  readonly program: ReadonlySet<string>;
   readonly frames: ReadonlyMap<string, { readonly file: string; readonly texts: ReadonlySet<string>; readonly entered: ReadonlySet<string> }>;
   readonly everything?: string;
   /** Each changed file's importers at any depth, itself included, in the program before. */
@@ -776,7 +791,7 @@ export class Compiler implements AnalysisHost {
   /** The package.json files nearest the program's files outside node_modules (see `manifestFiles`), of the program. */
   private manifestsInSnapshot: readonly string[] | undefined;
   /** The packages a module may import a react-hook-form form from (see `formPackages`), of the program. */
-  private formMakers = new ReadingCache<'', ReadonlySet<string>>();
+  private formMakers = new ReadingCache<'', FormPackages>();
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   /** How many `analyze` calls are running, one inside another (see `analyze`). */
@@ -2430,7 +2445,7 @@ export class Compiler implements AnalysisHost {
     for (const [file, uses] of this.analysisUses) frames.set(file, { file, texts: uses.texts, entered: uses.entered });
     for (const [file, uses] of this.linkUses) frames.set(`link:${file}`, { file, texts: uses.texts, entered: uses.entered });
     for (const [file, uses] of this.outputUses) frames.set(`output:${file}`, { file, texts: uses.texts, entered: uses.entered });
-    const none = { importers: new Map(), digests: new Map() };
+    const none = { importers: new Map(), digests: new Map(), program: new Set<string>() };
     if (options.created?.length || options.deleted?.length) return { changed, frames, everything: "a file created or deleted: the program's files change", ...none, ms: performance.now() - start };
     // A package's file changes with an install, which can change what any module sees; the import index holds no package files.
     const installed = changed.find((file) => file.includes('/node_modules/'));
@@ -2439,17 +2454,36 @@ export class Compiler implements AnalysisHost {
     // A config file, a schema, a package.json: what it changes reaches every module.
     const outside = changed.find((file) => !inProgram.has(file));
     if (outside) return { changed, frames, everything: `${outside} is no file of the program`, ...none, ms: performance.now() - start };
-    const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
-    return { changed, frames, importers, digests: this.declarationDigests(changed).digests, ms: performance.now() - start };
+    try {
+      const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
+      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, ms: performance.now() - start };
+    } catch (error) {
+      // The record never stops an update: what it could not take makes every frame fall.
+      return { changed, frames, everything: this.recordFailed('before', error), ...none, ms: performance.now() - start };
+    }
   }
 
   private editAfter(pending: PendingEdit): EditEffect {
     const start = performance.now();
-    const { changed, frames, everything } = pending;
+    const { changed, frames } = pending;
+    let everything = pending.everything;
+    // A file that joins or leaves the program (an import added or dropped, a test module emptied): what any import
+    // resolves to may change, and a file that left has no declarations to take.
+    if (!everything) {
+      const now = new Set(this.programFiles());
+      const left = [...pending.program].find((file) => !now.has(file));
+      const joined = left ? undefined : [...now].find((file) => !pending.program.has(file));
+      if (left) everything = `${left} left the program`;
+      else if (joined) everything = `${joined} joined the program`;
+    }
     let declarations: string[] = [];
     if (!everything && changed.length) {
-      const after = this.declarationDigests(changed);
-      declarations = changed.filter((file) => declaresItsText(file) || after.broken.has(file) || after.digests.get(file) !== pending.digests.get(file));
+      try {
+        const after = this.declarationDigests(changed);
+        declarations = changed.filter((file) => declaresItsText(file) || after.broken.has(file) || after.digests.get(file) !== pending.digests.get(file));
+      } catch (error) {
+        everything = this.recordFailed('after', error);
+      }
     }
     const edited = new Set(changed);
     const reached = new Set(declarations.flatMap((file) => pending.importers.get(file) ?? [file]));
@@ -2467,6 +2501,16 @@ export class Compiler implements AnalysisHost {
       }
     }
     return { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
+  }
+
+  /** How many times the edit record failed (a checker request it made threw): each made every frame fall. @internal */
+  editRecordFailures = 0;
+
+  private recordFailed(when: 'before' | 'after', error: unknown): string {
+    // A checker that ended is no failure of the record: the update that goes on says it.
+    if (error instanceof CheckerEnded) throw error;
+    this.editRecordFailures++;
+    return `the edit record failed ${when} the change: ${(error as Error).message}`;
   }
 
   /**
@@ -2644,13 +2688,15 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * The packages a module may import a react-hook-form form from (`ModuleAnalysis.formsPossible`), from the program's file
-   * names and package.json files, with no checker request: none when no file of react-hook-form is in the program, installed
-   * or declared by a declaration file of the project (`declare module 'react-hook-form'`); otherwise react-hook-form and each
-   * package in the program whose package.json depends on one of them (a kit that hands on its `useForm`). An install that
-   * brings react-hook-form in changes the program's files, which makes a new snapshot.
+   * The packages a module may import a react-hook-form form from (`formImports`), from the program's file names and
+   * package.json files, with no checker request: none when no file of react-hook-form is in the program, installed or
+   * declared by a declaration file of the project (`declare module 'react-hook-form'`); otherwise react-hook-form and each
+   * package of the program whose package.json depends on one of them (a kit that hands on its `useForm`): installed, or
+   * outside node_modules (a monorepo's own package, reached by a workspace link, a relative path or `paths`), by the
+   * package.json nearest its files (`manifestFiles`). An install that brings react-hook-form in changes the program's
+   * files, which makes a new snapshot, and so does a change of a package.json nearest a file of the program.
    */
-  formPackages(): ReadonlySet<string> {
+  formPackages(): FormPackages {
     return this.formMakers.get('', () => {
       const dirs = new Map<string, string>();
       for (const file of this.programFiles()) {
@@ -2659,6 +2705,7 @@ export class Compiler implements AnalysisHost {
         const name = found[2]!.startsWith('@types/') ? found[2]!.slice(7).replace(/^(.+)__/, '@$1/') : found[2]!;
         if (!dirs.has(name)) dirs.set(name, found[1]!);
       }
+      const installed = new Set(dirs.keys());
       // A stand-in for the package written in the project (a test's declarations): its text is read, as a frame records.
       const declared = () => this.projectFiles().some((file) => {
         if (!/\.d\.[cm]?ts$/.test(file) || file === this.config.output) return false;
@@ -2666,7 +2713,16 @@ export class Compiler implements AnalysisHost {
         const text = this.overlay.get(file) ?? (existsSync(file) ? readFileSync(file, 'utf8') : '');
         return new RegExp(`declare\\s+module\\s+['"]${FORM_PACKAGE}['"]`).test(text);
       });
-      if (!dirs.has(FORM_PACKAGE) && !declared()) return new Set<string>();
+      if (!dirs.has(FORM_PACKAGE) && !declared()) return { names: new Set<string>(), installed, local: [] };
+      // The packages of the program outside node_modules, by the package.json nearest their files.
+      const localDirs = new Map<string, string>();
+      for (const file of this.manifestFiles()) {
+        const manifest = this.manifests.nearest(dirname(file));
+        if (manifest?.name && !dirs.has(manifest.name)) {
+          dirs.set(manifest.name, manifest.dir);
+          localDirs.set(manifest.name, manifest.dir);
+        }
+      }
       const makers = new Set([FORM_PACKAGE]);
       const dependencies = new Map<string, readonly string[]>();
       const dependsOn = (name: string): readonly string[] => {
@@ -2694,7 +2750,33 @@ export class Compiler implements AnalysisHost {
           grew = true;
         }
       }
-      return makers;
+      return { names: makers, installed, local: [...localDirs].filter(([name]) => makers.has(name)).map(([, dir]) => dir) };
+    });
+  }
+
+  /**
+   * Whether a module that imports these specifiers may make a react-hook-form form (`ModuleAnalysis.formsPossible`), by
+   * path arithmetic and package.json files, with no checker request. A package's name opens it when the package is one of
+   * `formPackages`. A relative (or absolute) specifier opens it when the package.json nearest the path it names is one of
+   * those and not the module's own: a monorepo app importing its form package by path. A specifier that names no package
+   * of the program (an alias of `paths`, a package not installed) opens it when a package of the set lies outside
+   * node_modules other than the module's own: where an alias leads is the tsconfig's to say, and reading it is a
+   * request, so the module is asked as if it led there. A Node builtin opens nothing.
+   */
+  formImports(file: string, specifiers: readonly string[]): boolean {
+    const makers = this.formPackages();
+    if (!makers.names.size) return false;
+    const own = this.manifests.nearest(dirname(file))?.dir;
+    return specifiers.some((specifier) => {
+      if (/^\.\.?(\/|$)|^\//.test(specifier)) {
+        const manifest = this.manifests.nearest(resolve(dirname(file), specifier));
+        return !!manifest && manifest.dir !== own && makers.names.has(manifest.name);
+      }
+      const steps = specifier.split('/');
+      const name = steps[0]!.startsWith('@') ? steps.slice(0, 2).join('/') : steps[0]!;
+      if (makers.names.has(name)) return true;
+      if (makers.installed.has(name) || isBuiltin(specifier)) return false;
+      return makers.local.some((dir) => dir !== own);
     });
   }
 
@@ -2807,7 +2889,7 @@ export class Compiler implements AnalysisHost {
       refetchFieldOf: (type) => compiler.refetchFieldOf(type),
       keyless: (type) => compiler.keyless(type),
       // From the program's file names and package.json files, per snapshot: a change of either makes a new snapshot.
-      formPackages: () => compiler.formPackages(),
+      formImports: (from, specifiers) => compiler.formImports(from, specifiers),
       // What another module's analysis says of its own functions and values.
       entryFor: (fn) => (analyses.add(fileOf(fn)), compiler.entryFor(fn)),
       summaryFor: (fn) => (analyses.add(fileOf(fn)), compiler.summaryFor(fn)),

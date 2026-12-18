@@ -44,6 +44,8 @@ declare module 'react' {
   export type Ref<T> = ((instance: T | null) => void) | { current: T | null } | null;
   export function forwardRef<T, P>(render: (props: P, ref: Ref<T>) => JSX.Element | null): ExoticComponent<P>;
   export function Suspense(props: { fallback?: unknown; children?: unknown }): JSX.Element;
+  // An element given new props (copyProps.tsx).
+  export function cloneElement<P>(element: JSX.Element, props?: Partial<P>): JSX.Element;
   // The DOM's attributes, as React declares them (children-columns fixtures: a prop the DOM takes is no key).
   export interface HTMLAttributes<T> { className?: string | undefined; id?: string | undefined; title?: string | undefined; onClick?: (event: { target: T }) => void }
   export interface SVGAttributes<T> { fill?: string | undefined; stroke?: string | undefined; name?: string | undefined; onClick?: (event: { target: T }) => void }
@@ -624,4 +626,12 @@ declare module 'snapshot-kit' {
   export interface Recorder<T> { save(): void }
   export function record<T>(actual: T): Recorder<T>;
   export function keepAny(value: any): void;
+}
+// A package's functions given the data at a type parameter: some give back the argument's type (`T → T`), some do not.
+declare module 'pass-through-package' {
+  export function keepObject<T extends object>(value: T): T;
+  export function keepRecordAny<T extends Record<string, any>>(value: T): T;
+  export function keepRecordUnknown<T extends Record<string, unknown>>(value: T): T;
+  export function saveObject<T extends object>(value: T): void;
+  export function hashObject<T extends object>(value: T): string;
 }

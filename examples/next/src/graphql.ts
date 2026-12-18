@@ -23,14 +23,14 @@ export { temporaryId } from "@tactiql/runtime/react";
  */
 export const useAction: typeof $useAction = $useAction;
 
-export interface Comment {
+export type Comment = {
   readonly __typename: 'Comment';
   readonly id: string;
   readonly body: string;
   readonly author: User;
-}
+};
 
-export interface Mutation {
+export type Mutation = {
   readonly __typename: 'Mutation';
   /** Adds a todo, written by the viewer, on top of the list. */
   addTodo(args: { text: string }): Todo;
@@ -38,17 +38,17 @@ export interface Mutation {
   toggleTodo(args: { id: string }): Todo;
   /** Deletes a todo. True when there was one to delete. */
   deleteTodo(args: { id: string }): boolean;
-}
+};
 
 export type Node = Comment | Todo | User;
 
-export interface PageInfo {
+export type PageInfo = {
   readonly __typename: 'PageInfo';
   readonly hasNextPage: boolean;
   readonly endCursor: string | null;
-}
+};
 
-export interface Query {
+export type Query = {
   readonly __typename: 'Query';
   readonly todos: $Field<readonly Todo[], { limit?: number | null; offset?: number | null; status?: Status | null }>;
   /** Every todo, a page at a time: `first` after the cursor `after`. */
@@ -57,45 +57,45 @@ export interface Query {
   /** One todo, by its id. */
   todo(args: { id: string }): Todo | null;
   readonly viewer: User;
-}
+};
 
 export type SearchResult = Todo | User;
 
 export type Status = 'OPEN' | 'DONE';
 
-export interface Subscription {
+export type Subscription = {
   readonly __typename: 'Subscription';
   /** Every todo that is added, as it is added. */
   readonly todoAdded: Todo;
-}
+};
 
-export interface Todo {
+export type Todo = {
   readonly __typename: 'Todo';
   readonly id: string;
   readonly text: string;
   readonly status: Status;
   readonly author: User;
   readonly comments: $Field<readonly Comment[], { first?: number | null }>;
-}
+};
 
-export interface TodoConnection {
+export type TodoConnection = {
   readonly __typename: 'TodoConnection';
   readonly edges: readonly TodoEdge[];
   readonly pageInfo: PageInfo;
-}
+};
 
-export interface TodoEdge {
+export type TodoEdge = {
   readonly __typename: 'TodoEdge';
   readonly cursor: string;
   readonly node: Todo;
-}
+};
 
-export interface User {
+export type User = {
   readonly __typename: 'User';
   readonly id: string;
   readonly name: string;
   avatar(args: { size: number }): string;
-}
+};
 
 /** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */
 type $Field<T, Args> = T & ((args?: Args) => T);

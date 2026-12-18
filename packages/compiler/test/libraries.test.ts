@@ -157,6 +157,50 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
       .toContain('Cannot tell which fields "useAppForm" reads on "todo"');
   });
 
+  it("follows the form of a monorepo's own package that depends on react-hook-form, reached by name, a relative path or a `paths` alias", async () => {
+    // The form rule asks of a module where one of its imports may lead to react-hook-form or a package depending on it
+    // (`formImports`): a relative path, by the package.json nearest the path it names; an alias of `paths`, which only the
+    // tsconfig resolves, wherever a package of the set lies outside node_modules other than the module's own. A relative
+    // import of the module's own package opens nothing (see formsWrapped.tsx).
+    const installed = join(import.meta.dirname, '..', 'node_modules');
+    const at = mkdtempSync(join(tmpdir(), 'tactiql-forms-'));
+    try {
+      const web = join(at, 'apps', 'web');
+      mkdirSync(join(web, 'src'), { recursive: true });
+      mkdirSync(join(at, 'node_modules', '@types'), { recursive: true });
+      mkdirSync(join(at, 'node_modules', '@acme'), { recursive: true });
+      mkdirSync(join(at, 'packages', 'forms'), { recursive: true });
+      symlinkSync(join(installed, '@types', 'react'), join(at, 'node_modules', '@types', 'react'));
+      symlinkSync(join(installed, 'react-hook-form'), join(at, 'node_modules', 'react-hook-form'));
+      // The workspace's form package, linked as a package manager links it.
+      writeFileSync(join(at, 'packages', 'forms', 'package.json'), JSON.stringify({ name: '@acme/forms', types: 'index.d.ts', dependencies: { 'react-hook-form': '*' } }));
+      writeFileSync(join(at, 'packages', 'forms', 'index.d.ts'), "export { useForm as useAcmeForm } from 'react-hook-form';\n");
+      symlinkSync(join(at, 'packages', 'forms'), join(at, 'node_modules', '@acme', 'forms'), 'dir');
+      writeFileSync(join(web, 'package.json'), JSON.stringify({ name: 'web', dependencies: { '@acme/forms': '*', 'react-hook-form': '*' } }));
+      copyFileSync(runtimeStub, join(web, 'src', 'runtime.d.ts'));
+      copyFileSync(join(import.meta.dirname, 'fixtures', 'app', 'schema.graphql'), join(web, 'schema.graphql'));
+      const tsconfig = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'app', 'tsconfig.json'), 'utf8')) as { compilerOptions: Record<string, unknown> };
+      tsconfig.compilerOptions.paths = { '~forms': ['../../packages/forms/index.d.ts'] };
+      writeFileSync(join(web, 'tsconfig.json'), JSON.stringify(tsconfig));
+      const body = `import { startQuery } from './graphql';\nexport function useEdit() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n` +
+        '  const { register } = useAcmeForm({ defaultValues: todo });\n  return register(\'text\');\n}\n';
+      const modules = { 'named.ts': '@acme/forms', 'relative.ts': '../../../packages/forms', 'aliased.ts': '~forms' };
+      for (const [name, from] of Object.entries(modules)) writeFileSync(join(web, 'src', name), `import { useAcmeForm } from '${from}';\n${body}`);
+      const compiler = await Compiler.create(resolveConfig({ root: web, schema: 'schema.graphql', backend, keyFields: false }));
+      try {
+        const outcome = (name: string) => {
+          const result = compiler.transform(join(web, 'src', name))!;
+          return [...result.diagnostics.map((diagnostic) => diagnostic.code), ...result.operations.map((operation) => /\btext\b/.test(operation.document) ? 'text' : 'no text')];
+        };
+        expect(Object.keys(modules).map(outcome)).toEqual([['text'], ['text'], ['text']]);
+      } finally {
+        compiler.close();
+      }
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  }, compileLimit(3));
+
   it('follows a react-hook-form form once the package is installed, and one a package that depends on it hands on', async () => {
     // The form rule is off in a program without react-hook-form (`formPackages`); an install brings its files in, and the
     // session compiles every module again with it on.

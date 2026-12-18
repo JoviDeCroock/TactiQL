@@ -282,6 +282,8 @@ export class ModuleAnalysis extends Operations {
   private helpersFilling = new Set<FnNode>();
   /** Whether an object type has properties holding schema data, by type id. */
   private holding = new Map<number, boolean>();
+  /** For `copyOf`: by type id. */
+  private copyTypes = new Map<number, readonly string[]>();
   private setIds = new Map<SelectionSet, number>();
   private selectedExpected = new Set<string>();
   /** Call arguments whose indexed reads were checked in the helper at this call site. */
@@ -2760,6 +2762,14 @@ export class ModuleAnalysis extends Operations {
     if (depth >= 3 || !objects(object) || this.facts.isList(object) || !this.isObjectish(object)) return [];
     const properties = this.checker.getPropertiesOfType(object);
     if (!properties.length || properties.length > 64) return [];
+    // Some of a schema type's own fields (`Pick<Todo, 'text' | 'author'>`, `Omit<>`, `Partial<Pick<>>`, an interface that
+    // extends one, with members of the app's beside them): that type's data, as `Todo` is. Taken as an object of members,
+    // `text` held no data and the readers' `row.text` was followed nowhere.
+    const projected = this.projectedFrom(properties);
+    if (projected) {
+      const on = this.schema.typeConditionFor([projected]);
+      return on ? [{ kind: 'query', on }] : [];
+    }
     const types = this.facts.typesOfSymbols(properties);
     const members = new Map<string, readonly Returned[]>();
     properties.forEach((property, index) => {
@@ -2767,6 +2777,29 @@ export class ModuleAnalysis extends Operations {
       if (shape.length) members.set(property.name, shape);
     });
     return members.size ? [{ kind: 'object', members }] : [];
+  }
+
+  /**
+   * The schema object type whose fields some of these properties are, declared in the generated module (a `Pick<>` or
+   * `Omit<>` keeps the field's declaration), when they are all one type's; the others are the app's own (`extra`).
+   */
+  private projectedFrom(properties: readonly Sync.Symbol[]): string | undefined {
+    const k = this.kind;
+    let found: string | undefined;
+    for (const property of properties) {
+      const handle = property.declarations[0];
+      if (!handle || handle.path !== this.host.generatedPath) continue;
+      const declaration = handle.resolve();
+      if (!declaration) return undefined;
+      // `interface Todo { text: string }`, or `type Todo = { text: string }`.
+      let owner: Ast.Node | undefined = declaration.parent;
+      if (owner?.kind === k.TypeLiteral) owner = owner.parent;
+      if (owner?.kind !== k.InterfaceDeclaration && owner?.kind !== k.TypeAliasDeclaration) return undefined;
+      const name = (owner as Ast.InterfaceDeclaration | Ast.TypeAliasDeclaration).name.text;
+      if (!this.schema.isComposite(name) || (found !== undefined && found !== name)) return undefined;
+      found = name;
+    }
+    return found;
   }
 
   /**
@@ -6984,6 +7017,30 @@ export class ModuleAnalysis extends Operations {
   // ---------------------------------------------------------------------------
   // Return summaries: what calls of project functions give back
   // ---------------------------------------------------------------------------
+
+  /**
+   * The schema types a type is a copy of (`TypeFacts.copyOf`: `{ ...todo, extra: 1 }`, what a helper or a `map` callback
+   * makes so), or a list or union of such. The checker's type of a copy is the data's (`direct`), so it is followed as the
+   * data is; this says it is a copy, which may hold other data over a field (`copyAlsoHolds`).
+   */
+  private copyOf(type: Sync.Type, depth = 0): readonly string[] {
+    const known = this.copyTypes.get(type.id);
+    if (known) return known;
+    const { TypeFlags } = this.host.backend.sync;
+    let names: readonly string[] = [];
+    const bare = this.withoutNullish(type);
+    if (depth < 3) {
+      if (bare.flags & TypeFlags.Union) {
+        names = [...new Set((bare as Sync.UnionOrIntersectionType).getTypes().flatMap((member) => this.copyOf(member, depth + 1)))];
+      } else if (this.facts.isList(bare)) {
+        names = [...new Set(this.listItemTypes(bare).flatMap((item) => this.copyOf(item, depth + 1)))];
+      } else {
+        names = this.facts.copyOf(bare);
+      }
+    }
+    if (depth === 0) this.copyTypes.set(type.id, names);
+    return names;
+  }
 
   /** Whether values of an object type, or of one member of a union, may hold schema data in their properties. */
   private typeHolds(type: Sync.Type): boolean {
@@ -16165,6 +16222,7 @@ export class ModuleAnalysis extends Operations {
   private spreadOn(expression: Ast.Node, slot: Slot, entry: Entry, call: CallLike | undefined): void {
     if (!this.carriedAt(expression).length) return; // null, undefined, ...
     let value = this.resolve(expression);
+    if (value.targets.length && this.copyOf(this.typeAt(expression)).length && this.copyAlsoHolds(expression, value, entry, call)) return;
     // A feed (what `startPages()` returned, or a hook returned of it) handed to a prop typed as one: what the
     // component reads of its pages is read from each page (`insert: { into: feed }` reads nothing).
     if (!value.targets.length && value.lazy?.has('pages')) {
@@ -16184,6 +16242,28 @@ export class ModuleAnalysis extends Operations {
       return;
     }
     this.addSpread(value.targets, slot, entry, expression, call);
+  }
+
+  /**
+   * For `spreadOn`: a copy that also holds other schema data under a field of the data copied (`{ ...todo, author: other }`,
+   * or two different data spread): what is read of that field is not read of the data copied, where the fragment is
+   * spread. TACTIQL1007 at the copy, as `dataCopyFor` says of one written in a call; true when said.
+   */
+  private copyAlsoHolds(expression: Ast.Node, value: Value, entry: Entry, call: CallLike | undefined): boolean {
+    const typenames = this.copyOf(this.typeAt(expression));
+    for (const [name, nodes] of value.members ?? []) {
+      if (!typenames.some((typename) => !!this.schema.field(typename, name))) continue;
+      const other = nodes.find((node) => this.carriedAt(node).length > 0 || this.resolve(node).targets.length > 0);
+      if (!other) continue;
+      const callee = call ? (this.isCallLike(call) ? this.text(call.expression) : `<${this.text(call.tagName)}>`) : `"${entry.name}"`;
+      this.report('error', codes.slotNotTraceable, expression,
+        `"${this.shortText(expression)}" is a copy of ${typenames.join(' | ')} data that also holds "${name}: ${this.shortText(other)}", other schema data: ` +
+          `what ${callee} reads of the copy is selected on the data copied, so a field it reads of "${name}" would be missing. ` +
+          `Pass the data itself, and what you write over it as a ${call && !this.isCallLike(call) ? 'prop' : 'parameter'} of its own.`,
+        { recipe: 'pass-data-itself' });
+      return true;
+    }
+    return false;
   }
 
   /** Whether an expression that is not schema data may be an object holding some. */
@@ -16396,29 +16476,49 @@ export class ModuleAnalysis extends Operations {
     node: CallLike, input: Input, slot: Slot | undefined, fn: FnNode | undefined,
   ): { literal: Ast.Node; targets: readonly Target[]; slot: Slot } | typeof REPORTED | undefined {
     const k = this.kind;
-    if (!slot || !this.isCallLike(node) || !this.carriedAt(input.expression).length) return undefined;
-    const argument = node.arguments?.[input.index];
-    const literal = argument && this.skipOuter(argument);
-    if (literal?.kind !== k.ObjectLiteralExpression) return undefined;
-    const properties = (literal as Ast.ObjectLiteralExpression).properties;
+    if (!slot || !this.carriedAt(input.expression).length) return undefined;
+    // A call's object written in place (`done({ ...todo, text: 'x' })`), or an element's props (`<Show {...todo} extra={1} />`
+    // for `Show(props: Todo & { extra?: number })`): the props are a copy of the data spread into them.
+    const jsx = !this.isCallLike(node);
+    const argument = jsx ? undefined : node.arguments?.[input.index];
+    const literal = jsx ? node.attributes : argument && this.skipOuter(argument);
+    if (!literal || (!jsx && literal.kind !== k.ObjectLiteralExpression)) return undefined;
+    const properties: readonly Ast.Node[] = jsx ? [...node.attributes.properties, ...this.jsxChildren(node)] : (literal as Ast.ObjectLiteralExpression).properties;
     // Another member that holds, or may hold, schema data: a spread, or a property written over the copy.
     const other = properties.find((property) => {
       if (same(property, input.expression.parent)) return false;
-      const value = property.kind === k.SpreadAssignment ? (property as Ast.SpreadAssignment).expression
-        : property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
-        : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+      let value: Ast.Node | undefined;
+      if (property.kind === k.SpreadAssignment || property.kind === k.JsxSpreadAttribute) value = (property as Ast.SpreadAssignment).expression;
+      else if (property.kind === k.PropertyAssignment) value = (property as Ast.PropertyAssignment).initializer;
+      else if (property.kind === k.ShorthandPropertyAssignment) value = (property as Ast.ShorthandPropertyAssignment).name;
+      else if (property.kind === k.JsxAttribute) {
+        const { name, initializer } = property as Ast.JsxAttribute;
+        if (name.kind === k.Identifier && (name as Ast.Identifier).text === 'key') return false;
+        if (!initializer || initializer.kind === k.StringLiteral) return false;
+        value = initializer.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
+        if (!value) return false;
+      } else if (jsx) {
+        // A child: text says nothing; an expression or element may hold data.
+        if (property.kind === k.JsxText) return false;
+        value = property.kind === k.JsxExpression ? (property as Ast.JsxExpression).expression : property;
+        if (!value) return false;
+      }
       return !value || this.carriedAt(value).length > 0 || this.mayHoldSchema(value);
     });
     const targets = this.resolve(input.expression).targets;
     if (!other) return targets.length ? { literal, targets, slot } : undefined;
-    const callee = this.text(node.expression);
+    const callee = jsx ? `<${this.text(node.tagName)}>` : this.text(node.expression);
     const parameter = fn?.parameters[input.index];
-    const name = parameter?.name.kind === k.Identifier ? `"${this.text(parameter.name)}"` : 'its parameter';
-    const what = other.kind === k.SpreadAssignment ? `also spreads "${this.text((other as Ast.SpreadAssignment).expression)}"` : `also holds "${this.text(other).split('\n')[0]}"`;
-    this.report('error', codes.slotNotTraceable, literal,
-      `"${callee}" takes ${name} whole, so what it reads of a copy is selected on the data copied, "${this.text(input.expression)}", and the copy ${what}, ` +
-      `which may hold other schema data that would not be selected. Pass the data itself, ${callee}(${this.text(input.expression)}), and give "${callee}" ` +
-      'what you would write over it as a parameter of its own.', { recipe: 'pass-data-itself' });
+    const name = jsx ? 'its props' : parameter?.name.kind === k.Identifier ? `"${this.text(parameter.name)}"` : 'its parameter';
+    const what = other.kind === k.SpreadAssignment || other.kind === k.JsxSpreadAttribute ? `also ${jsx ? 'spread' : 'spreads'} "${this.text((other as Ast.SpreadAssignment).expression)}"`
+      : `also ${jsx ? 'hold' : 'holds'} "${this.text(other).split('\n')[0]}"`;
+    const spread = this.skipOuter(input.expression);
+    const prop = spread.kind === k.Identifier ? this.text(spread) : 'data';
+    const fix = jsx ? `Pass the data as a prop of its own, ${callee.slice(0, -1)} ${prop}={${this.text(input.expression)}} />, typed with the data's type`
+      : `Pass the data itself, ${callee}(${this.text(input.expression)}), and give "${callee}" what you would write over it as a parameter of its own`;
+    this.report('error', codes.slotNotTraceable, jsx ? input.expression.parent : literal,
+      `"${callee}" takes ${name} whole, so what it reads of ${jsx ? 'them' : 'a copy'} is selected on the data ${jsx ? 'spread into them' : 'copied'}, "${this.text(input.expression)}", ` +
+      `and ${jsx ? 'they' : 'the copy'} ${what}, which may hold other schema data that would not be selected. ${fix}.`, { recipe: 'pass-data-itself' });
     return REPORTED;
   }
 
@@ -18562,23 +18662,24 @@ export class ModuleAnalysis extends Operations {
    */
   /**
    * Whether this module may make a package's form: it imports from react-hook-form, or from a package that depends on it
-   * (a kit that hands on its `useForm`), by the import's text and `formPackages` (the program's files and package.json
-   * files), so a module that imports none, and every module of a program without react-hook-form, asks the checker nothing
-   * for the form rule. (react-hook-form's hook re-exported by a module of the app and called here is not followed as a
-   * form: what it is given stays TACTIQL1352, see `libraryAny`.)
+   * (a kit that hands on its `useForm`), by name, by a relative path into it, or by an alias that may lead to one, by the
+   * imports' text and `formImports` (the program's files and package.json files, path arithmetic), so a module that
+   * imports none, and every module of a program without react-hook-form, asks the checker nothing for the form rule.
+   * (react-hook-form's hook re-exported by a module of the app's own package and called here is not followed as a form:
+   * what it is given stays TACTIQL1352, see `libraryAny`.)
    */
   private formsPossible(): boolean {
     if (this.formsGate !== undefined) return this.formsGate;
     const k = this.kind;
-    const makers = this.host.formPackages();
-    this.formsGate = makers.size > 0 && this.sourceFile.statements.some((statement) => {
-      if (statement.kind !== k.ImportDeclaration) return false;
+    const specifiers: string[] = [];
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
       const declaration = statement as Ast.ImportDeclaration;
       // (One that imports only types opens it too: a form's method typed by it may be handed here.)
-      if (!declaration.importClause || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
-      const steps = (declaration.moduleSpecifier as Ast.StringLiteral).text.split('/');
-      return makers.has(steps[0]!.startsWith('@') ? steps.slice(0, 2).join('/') : steps[0]!);
-    });
+      if (!declaration.importClause || declaration.moduleSpecifier.kind !== k.StringLiteral) continue;
+      specifiers.push((declaration.moduleSpecifier as Ast.StringLiteral).text);
+    }
+    this.formsGate = specifiers.length > 0 && this.host.formImports(this.sourceFile.fileName, specifiers);
     return this.formsGate;
   }
 

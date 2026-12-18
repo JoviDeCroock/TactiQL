@@ -5,7 +5,7 @@
  * declaration output of the edited file says so. Each case first shows the edit changes what the module compiles to,
  * then that its frames fall; a control edit that leaves the declarations as they are makes them stay.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -121,5 +121,110 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what an edit makes fall, on 
     } finally {
       compiler.close();
     }
+  }, compileLimit(4));
+});
+
+describe.each<BackendName>(['typescript', 'tsrs'])('the edit record never stops an update, on %s', (backend) => {
+  const list = (field: string, extra = '') =>
+    `import { startQuery } from './graphql';\n${extra}\nexport function List() {\n  return startQuery().todos({ limit: 3 }).map((todo) => todo.${field});\n}\n`;
+  // A helper outside the tsconfig's `include` (src): in the program only while a module imports it.
+  const helper = "export function shout(text: string) {\n  return text.toUpperCase();\n}\n";
+
+  /** After a warm check, `update(options)` does not throw; then the record, and the documents against a cold compiler. */
+  const updated = async (files: Record<string, string>, change: (root: string) => Parameters<Compiler['update']>[0], outside?: Record<string, string>) => {
+    const root = project(files);
+    for (const [name, text] of Object.entries(outside ?? {})) {
+      mkdirSync(dirname(join(root, name)), { recursive: true });
+      writeFileSync(join(root, name), text);
+    }
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    try {
+      compiler.check();
+      const failures = compiler.editRecordFailures;
+      const options = change(root);
+      compiler.update(options);
+      const effect = compiler.lastEdit();
+      const after = documents(compiler);
+      // What the update left on disk and in overlays, compiled cold.
+      const cold = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      try {
+        if (options?.overlay) cold.update({ overlay: options.overlay });
+        expect(after).toEqual(documents(cold));
+      } finally {
+        cold.close();
+      }
+      return { effect, failures: compiler.editRecordFailures - failures, root };
+    } finally {
+      compiler.close();
+    }
+  };
+
+  it('takes a file that leaves the program with the edit (a test module emptied, as test-modules.test.ts does) as everything', async () => {
+    const { effect, failures, root } = await updated({ 'List.ts': list('text', "import { shout } from '../extra/helper';\nvoid shout;") }, (root) => ({
+      overlay: { [join(root, 'src', 'List.ts')]: list('done'), [join(root, 'extra', 'helper.ts')]: 'export {};\n' },
+    }), { 'extra/helper.ts': helper });
+    expect(effect?.everything).toBe(`${join(root, 'extra', 'helper.ts')} left the program`);
+    expect(failures).toBe(0);
+  }, compileLimit(4));
+
+  it('takes a file that joins the program with the edit as everything', async () => {
+    const { effect, root } = await updated({ 'List.ts': list('text') }, (root) => ({
+      overlay: { [join(root, 'src', 'List.ts')]: list('done', "import { shout } from '../extra/helper';\nvoid shout;") },
+    }), { 'extra/helper.ts': helper });
+    expect(effect?.everything).toBe(`${join(root, 'extra', 'helper.ts')} joined the program`);
+  }, compileLimit(4));
+
+  it('takes an edit of a file outside the program as everything, without asking its declarations', async () => {
+    const { effect, failures, root } = await updated({ 'List.ts': list('text') }, (root) => ({
+      overlay: { [join(root, 'extra', 'helper.ts')]: `${helper}// edited\n` },
+    }), { 'extra/helper.ts': helper });
+    expect(effect?.everything).toBe(`${join(root, 'extra', 'helper.ts')} is no file of the program`);
+    expect(failures).toBe(0);
+  }, compileLimit(4));
+
+  it('takes a file deleted from disk that a watcher reports as changed as everything', async () => {
+    const { effect, root } = await updated({ 'List.ts': list('text'), 'Other.ts': list('done').replace('List', 'Other') }, (root) => {
+      rmSync(join(root, 'src', 'Other.ts'));
+      return { changed: [join(root, 'src', 'Other.ts')] };
+    });
+    expect(effect?.everything).toBe(`${join(root, 'src', 'Other.ts')} left the program`);
+  }, compileLimit(4));
+
+  it('takes a file deleted, and one created, in the same update as everything', async () => {
+    const { effect } = await updated({ 'List.ts': list('text'), 'Other.ts': list('done').replace('List', 'Other') }, (root) => {
+      rmSync(join(root, 'src', 'Other.ts'));
+      writeFileSync(join(root, 'src', 'New.ts'), list('tags').replace('List', 'New'));
+      return { deleted: [join(root, 'src', 'Other.ts')], created: [join(root, 'src', 'New.ts')] };
+    });
+    expect(effect?.everything).toBe("a file created or deleted: the program's files change");
+  }, compileLimit(4));
+
+  it("takes a file named by its real path, which the program knows by the root's (a symlinked directory), as no file of the program", async () => {
+    // The program knows a file by the path its root was given, here through a symlink to the project.
+    const root = project({ 'List.ts': list('text') });
+    const linked = `${root}-linked`;
+    symlinkSync(root, linked, 'dir');
+    roots.push(linked);
+    const compiler = await Compiler.create(resolveConfig({ root: linked, schema: 'schema.graphql', backend }));
+    try {
+      compiler.check();
+      expect(compiler.sourceFiles()).toContain(join(linked, 'src', 'List.ts'));
+      compiler.update({ overlay: { [join(root, 'src', 'List.ts')]: list('tags') } });
+      expect(compiler.lastEdit()?.everything).toBe(`${join(root, 'src', 'List.ts')} is no file of the program`);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(6));
+
+  it('takes a file named in another case than the program knows it by as no file of the program', async () => {
+    const { effect, root } = await updated({ 'List.ts': list('text') }, (root) => ({ overlay: { [join(root, 'src', 'list.ts')]: list('done') } }));
+    expect(effect?.everything).toBe(`${join(root, 'src', 'list.ts')} is no file of the program`);
+  }, compileLimit(4));
+
+  it('records an update with nothing in it, and makes nothing fall', async () => {
+    const { effect, failures } = await updated({ 'List.ts': list('text') }, () => ({}));
+    expect(effect?.everything).toBeUndefined();
+    expect(effect?.falls.size).toBe(0);
+    expect(failures).toBe(0);
   }, compileLimit(4));
 });

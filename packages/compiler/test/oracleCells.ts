@@ -455,3 +455,78 @@ export function againCells(): Cell[] {
   });
   return cells;
 }
+
+/**
+ * The data copied on its way (AP-b's silent miss: `<Show todo={{ ...todo, extra: 1 }} />` selected only `id`). How the
+ * copy is made (`copyTransforms`: none, a spread, with a member added or written over, the rest of a destructuring, copies
+ * made by `map`, after `filter`, a spread list, `Object.assign`, `structuredClone`), written inline or held in a const, ×
+ * where it is handed on (`handings`: a JSX prop, of a `memo()` component too, spread props, children, a context, a call,
+ * the component called, a function's return, a hook's return). What the copy is read for there (`text`, `done`) must be in
+ * the document, or the compiler must refuse it.
+ */
+export const copies: Kind = { name: 'copies', a: '', b: '', fn: '', use: (v) => v, expect: [/\btext\b/, /\bdone\b/] };
+/**
+ * The same cells where the copy is read for a field of an object it holds (`author?.name`), as in AP-b's probe. (`name`
+ * may be selected in a fragment on User; Todo has no `name` of its own.)
+ */
+export const nestedCopies: Kind = { ...copies, expect: [/\btext\b/, /\bname\b/] };
+
+export const copyTransforms: { name: string; before?: string; copy: string }[] = [
+  { name: 'none', copy: 'todo' },
+  { name: 'spread', copy: '{ ...todo }' },
+  { name: 'spreadExtra', copy: '{ ...todo, extra: 1 }' },
+  { name: 'spreadOverride', copy: "{ ...todo, id: 'mine' }" },
+  { name: 'rest', before: 'const { id: _id, ...rest } = todo;', copy: 'rest' },
+  { name: 'mapCopies', copy: 'todos.map((t) => ({ ...t }))[0]!' },
+  { name: 'filterMap', copy: 'todos.filter(Boolean).map((t) => ({ ...t, extra: 1 }))[0]!' },
+  { name: 'arraySpread', copy: '[...todos][0]!' },
+  { name: 'assign', copy: 'Object.assign({}, todo)' },
+  { name: 'clone', copy: 'structuredClone(todo)' },
+];
+
+/** How the place the copy goes types it: the fields it reads of Todo, or Todo with what the copy adds. */
+const rowTypes = [
+  { name: 'picked', scalar: "Pick<Todo, 'text' | 'done'> & { extra?: number }", nested: "Pick<Todo, 'text' | 'author'> & { extra?: number }" },
+  { name: 'whole', scalar: 'Todo & { extra?: number }', nested: 'Todo & { extra?: number }' },
+];
+const readsOf = { scalar: (read: string) => `${read}.text}{String(${read}.done)`, nested: (read: string) => `${read}.text}{${read}.author?.name` };
+
+/** Where the copy goes: `defs` beside the cell, `body` given the copy's expression (and the statements that make it). */
+export const handings: { name: string; defs: (shows: (read: string) => string) => string; body: (copy: string, before: string, shows: (read: string) => string) => string }[] = [
+  { name: 'jsxProp', defs: (shows) => `function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n}`, body: (copy) => `return <Show todo={${copy}} />;` },
+  { name: 'jsxPropMemo', defs: (shows) => `const Show = memo(function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n});`, body: (copy) => `return <Show todo={${copy}} />;` },
+  { name: 'jsxSpread', defs: (shows) => `function Show(props: Row) {\n  return ${shows('props')};\n}`, body: (copy) => `return <Show {...${copy}} />;` },
+  { name: 'children', defs: (shows) => `function Show({ children }: { children: Row }) {\n  return ${shows('children')};\n}`, body: (copy) => `return <Show>{${copy}}</Show>;` },
+  {
+    name: 'context',
+    defs: (shows) => `const Shown = createContext<Row | null>(null);\nfunction Show() {\n  const row = useContext(Shown)!;\n  return ${shows('row')};\n}`,
+    body: (copy) => `return <Shown.Provider value={${copy}}><Show /></Shown.Provider>;`,
+  },
+  { name: 'call', defs: (shows) => `function show(row: Row) {\n  return ${shows('row')};\n}`, body: (copy) => `return show(${copy});` },
+  { name: 'componentCalled', defs: (shows) => `function Show({ todo }: { todo: Row }) {\n  return ${shows('todo')};\n}`, body: (copy) => `return Show({ todo: ${copy} });` },
+  {
+    name: 'returned',
+    defs: () => '',
+    body: (copy, before, shows) => `const give = (todo: Todo, todos: readonly Todo[]): Row => {\n    void todos;\n    ${before}\n    return ${copy};\n  };\n  const row = give(todo, todos);\n  return ${shows('row')};`,
+  },
+  {
+    name: 'hook',
+    defs: () => '',
+    body: (copy, before, shows) => `const row = useRow(todo, todos);\n  return ${shows('row')};\n}\nfunction useRow(todo: Todo, todos: readonly Todo[]): Row {\n  void todos;\n  ${before}\n  return ${copy};`,
+  },
+];
+
+export function copyCells(): Cell[] {
+  return (['scalar', 'nested'] as const).flatMap((read) => rowTypes.flatMap((rowType) => copyTransforms.flatMap((transform) =>
+    (transform.name === 'none' ? [false] : [false, true]).flatMap((held) => handings.map((handing) => {
+      const shows = (of: string) => `<span>{${readsOf[read](of)}}</span>`;
+      const inside = handing.name === 'returned' || handing.name === 'hook';
+      const before = [transform.before ?? '', held ? `const copy = ${transform.copy};` : ''].filter(Boolean).join('\n  ');
+      const copy = held ? 'copy' : transform.copy;
+      const body = inside ? handing.body(copy, before, shows) : `${before ? `${before}\n  ` : ''}${handing.body(copy, '', shows)}`;
+      const source = "import { startQuery, type Todo } from '../graphql';\nimport { createContext, memo, useContext } from 'react';\n\n" +
+        `type Row = ${rowType[read]};\n${handing.defs(shows)}\n\nexport function Cell({ flag }: { flag: boolean }) {\n  void flag;\n  const todos = startQuery().todos({ limit: 1 });\n  const todo = todos[0]!;\n  ${body}\n}\n`;
+      const name = `copies_${read}_${rowType.name}_${transform.name}${held ? 'Held' : ''}_${handing.name}`;
+      return { name, kind: read === 'scalar' ? copies : nestedCopies, source, extension: 'tsx' as const };
+    })))));
+}

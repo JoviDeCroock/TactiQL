@@ -1420,7 +1420,7 @@ describe('tactiql init', () => {
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx'] });
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
-    expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export interface Query');
+    expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export type Query = {');
     // A root QueryBoundary, written once.
     expect(readFileSync(join(dir, 'src', 'QueryRoot.tsx'), 'utf8')).toContain("import { QueryBoundary } from './graphql';");
     writeFileSync(join(dir, 'src', 'QueryRoot.tsx'), '// mine\n');

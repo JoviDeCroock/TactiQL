@@ -22,18 +22,18 @@ export const useAction: typeof $useAction = $useAction;
 
 export type CountryCode = 'CA' | 'US' | 'MX';
 
-export interface Product {
+export type Product = {
   readonly __typename: 'Product';
   readonly id: string;
   readonly title: string;
   /** In the request's country: "<country> <amount>". */
   readonly price: string;
-}
+};
 
-export interface Query {
+export type Query = {
   readonly __typename: 'Query';
   product(args: { id: string }): Product | null;
-}
+};
 
 /** The argument list of a definition after the query root: none, one, or one with a default. */
 type $Params = [] | [arg: unknown] | [arg?: unknown];

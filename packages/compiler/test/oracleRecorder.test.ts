@@ -130,7 +130,7 @@ export function Cell({ flag }: { flag: boolean }) {
     });
   });
 
-  it('gives lists of two, a value of its own to each scalar, and a spread as a read of every field', async () => {
+  it('gives lists of two, a value of its own to each scalar, and a spread as a copy that reads every field when enumerated', async () => {
     const source = `import { startQuery } from './graphql';
 export function Cell() {
   const [first, second] = startQuery().todos({ limit: 2 });
@@ -141,9 +141,95 @@ export function Cell() {
     writeFileSync(file, source);
     const recorder = new Recorder(schema, 0);
     const { Cell } = new ProgramLoader(() => recorder.api(), () => recorder.elements).load(file) as { Cell: () => unknown[] };
-    expect(Cell().slice(0, 2)).toEqual([true, true]);
+    const result = Cell();
+    expect(result.slice(0, 2)).toEqual([true, true]);
+    expect(recorder.reads.filter((read) => read.whole)).toEqual([]);
+    Object.values(result[2] as object);
     const whole = recorder.reads.filter((read) => read.whole).map(pathKey);
     const user = schema.getType('User') as GraphQLObjectType;
     expect(whole).toEqual(Object.keys(user.getFields()).map((field) => `query/Query.todos/Todo.author/User.${field}`));
+  });
+
+  // The run's copies (oracleRecorder.ts, `copyOf`): what the copy is read for is read where it is read, with that stack;
+  // the spread itself reads nothing; a field written over is the copy's own; enumerating the copy reads each field there.
+  // [name, the copy, a statement before it, what that statement reads]
+  const transforms: [string, string, string?, string[]?][] = [
+    ['spread', '{ ...todo }'],
+    ['spreadExtra', '{ ...todo, extra: 1 }'],
+    ['spreadOverride', "{ ...todo, id: 'mine' }"],
+    ['rest', 'rest', 'const { id: _id, ...rest } = todo;', ['query/Query.todos/Todo.id @7']],
+    ['mapCopies', '[todo].map((t) => ({ ...t }))[0]!'],
+    ['filterMap', '[todo].filter(Boolean).map((t) => ({ ...t, extra: 1 }))[0]!'],
+    ['arraySpread', '[...[todo]][0]!'],
+    ['assign', 'Object.assign({}, todo)'],
+    ['clone', 'structuredClone(todo)'],
+    ['copyOfCopy', '{ ...{ ...todo } }'],
+  ];
+  /** The reads of a run of `source`, each with the line of the program it was read on (`-` for none). */
+  async function readsOf(name: string, source: string) {
+    const file = join(root, 'src', name);
+    writeFileSync(file, source);
+    const recorder = new Recorder(schema, 0);
+    const { Cell } = new ProgramLoader(() => recorder.api(), () => recorder.elements).load(file) as { Cell: (...args: unknown[]) => unknown };
+    if (name.endsWith('.tsx')) await render(createElement(Cell as never, {} as never));
+    else Cell();
+    return recorder.reads.map((read) => `${pathKey(read)}${read.whole ? ' (whole)' : ''} @${read.stack[0]?.line ?? '-'}`);
+  }
+
+  it.each(transforms)('records what the child reads of a copy (%s) where the child reads it, and nothing at the copy', async (name, copy, before = '', reads: string[] = []) => {
+    const source = `import { startQuery, type Todo } from './graphql';
+function Show({ todo }: { todo: Pick<Todo, 'text'> }) {
+  return <span>{todo.text}</span>;
+}
+export function Cell() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  ${before}
+  return <Show todo={${copy}} />;
+}
+`;
+    expect(await readsOf(`copy-${name}.tsx`, source)).toEqual(['query/Query.todos @6', ...reads, 'query/Query.todos/Todo.text @3']);
+  });
+
+  it('records the fields of a copy given as spread props where the component reads them', async () => {
+    const source = `import { startQuery, type Todo } from './graphql';
+function Show(props: Pick<Todo, 'text'>) {
+  return <span>{props.text}</span>;
+}
+export function Cell() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  return [<Show {...todo} />, <Show {...{ ...todo, extra: 1 }} />];
+}
+`;
+    expect(await readsOf('copy-props.tsx', source)).toEqual(['query/Query.todos @6', 'query/Query.todos/Todo.text @3', 'query/Query.todos/Todo.text @3']);
+  });
+
+  it('reads no field of the data for a field the copy writes over', async () => {
+    const source = `import { startQuery } from './graphql';
+export function Cell() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const copy = { ...todo, text: 'draft' };
+  return [copy.text, copy.done];
+}
+`;
+    expect(await readsOf('copy-override.ts', source)).toEqual(['query/Query.todos @3', 'query/Query.todos/Todo.done @5']);
+  });
+
+  it.each([
+    ['Object.keys', 'Object.keys(copy).map((key) => (copy as Record<string, unknown>)[key])'],
+    ['for…in', 'const out: unknown[] = []; for (const key in copy) out.push((copy as Record<string, unknown>)[key]); return out;'],
+    ['Object.entries', 'Object.entries(copy)'],
+    ['a spread into a plain object, enumerated', 'Object.values({ ...copy })'],
+  ])('records enumerating a copy (%s) as a whole read of each field it lists, there', async (name, use) => {
+    const source = `import { startQuery } from './graphql';
+export function Cell() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const copy = { ...todo, text: 'draft' };
+  ${use.includes('return') ? use : `return ${use};`}
+}
+`;
+    const reads = await readsOf(`copy-listed-${name.replace(/\W+/g, '-')}.ts`, source);
+    const fields = Object.keys((schema.getType('Todo') as GraphQLObjectType).getFields()).filter((field) => field !== 'text');
+    // (Only the copy's own level: what the data holds is read as enumerating the data reads it.)
+    expect(reads.filter((read) => /^query\/Query\.todos\/Todo\.\w+ \(whole\)/.test(read)).sort()).toEqual(fields.map((field) => `query/Query.todos/Todo.${field} (whole) @5`).sort());
   });
 });

@@ -178,8 +178,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads of what the schema dep
     // Todo's label, read on Todo and through the interface Item; Note's label, through the interface only.
     const todoLabel = '7:34 todo.label (on Todo) → fragment reads_Row_todo in src/reads.tsx';
     const itemLabel = '20:22 item.label (on Item) → fragment reads_Label_item in src/reads.tsx';
-    expect(places(readsAt(compiler, generated, member('  readonly label', types.indexOf('export interface Todo'))))).toEqual([todoLabel, itemLabel]);
-    expect(places(readsAt(compiler, generated, member('  readonly label', types.indexOf('export interface Note'))))).toEqual([itemLabel]);
+    expect(places(readsAt(compiler, generated, member('  readonly label', types.indexOf('export type Todo = {'))))).toEqual([todoLabel, itemLabel]);
+    expect(places(readsAt(compiler, generated, member('  readonly label', types.indexOf('export type Note = {'))))).toEqual([itemLabel]);
     // A read on the interface: its field on each type implementing it.
     expect(places(readsAt(compiler, file, offsetOf('item.label', 5)))).toEqual([todoLabel, itemLabel]);
     // A method member (a field with arguments), Query's.
