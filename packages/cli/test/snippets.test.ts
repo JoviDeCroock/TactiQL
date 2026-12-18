@@ -3,21 +3,63 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Compiler, loadConfig, TOPIC_NAMES } from '@tactiql/compiler';
-import { afterAll, describe, expect, it } from 'vitest';
+import { format } from 'node:util';
+import { Compiler, TOPIC_NAMES } from '@tactiql/compiler';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { main, useCompilerPool } from '../dist/index.js';
 import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..', '..');
-const bin = join(here, '..', 'bin', 'tactiql.js');
 const example = join(repo, 'examples', 'todos');
 const scratch = join(example, '.tactiql');
 mkdirSync(scratch, { recursive: true });
 const dirs: string[] = [];
 
+/**
+ * The commands run in this process, on the built CLI's entry (`main`), with one compiler per
+ * project: `print` after `check` answers from the compiler the check left. Each test closes
+ * the compilers of its projects.
+ */
+const compilers = new Map<string, Compiler>();
+useCompilerPool({
+  take: async (resolved) => {
+    let compiler = compilers.get(resolved.root);
+    if (!compiler) compilers.set(resolved.root, (compiler = await Compiler.create(resolved)));
+    return compiler;
+  },
+  give: () => {},
+});
+
+afterEach(() => {
+  for (const compiler of compilers.values()) compiler.close();
+  compilers.clear();
+});
+
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
+
+/** Runs the CLI's entry here, in a directory, as `node bin/tactiql.js ...args` would there; what it prints. */
+async function tactiql(cwd: string, ...args: string[]): Promise<string> {
+  const out: string[] = [];
+  const saved = { log: console.log, error: console.error, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };
+  console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
+  console.error = () => {};
+  process.stdout.write = ((chunk: string | Uint8Array) => (out.push(String(chunk)), true)) as typeof process.stdout.write;
+  process.env.NO_COLOR = '1';
+  try {
+    await main([...args, '--cwd', cwd]);
+    return out.join('');
+  } finally {
+    console.log = saved.log;
+    console.error = saved.error;
+    process.stdout.write = saved.write;
+    process.exitCode = saved.exitCode;
+    if (saved.color === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = saved.color;
+  }
+}
 
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
@@ -178,7 +220,7 @@ function run(dir: string, command: string, ...args: string[]) {
 }
 
 // Keep configuration examples under root/ so tsc sees them without replacing the project's config.
-function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents?: boolean } = {}) {
+async function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents?: boolean } = {}) {
   const dir = mkdtempSync(join(scratch, 'snippets-'));
   dirs.push(dir);
   // Samples of operation directives: a schema that declares one (Shopify's @inContext), and the config that names it.
@@ -244,12 +286,12 @@ function compile({ files }: Pick<Snippets, 'files'>, options: { serverComponents
     writeFileSync(path, text);
   }
   // The check generates the schema module used by tsc.
-  const check = JSON.parse(run(dir, process.execPath, bin, 'check', '--json').stdout);
+  const check = JSON.parse(await tactiql(dir, 'check', '--json'));
   return { dir, check, sources };
 }
 
-function printDocuments(dir: string, sources: string[]) {
-  const print = JSON.parse(run(dir, process.execPath, bin, 'print', ...sources, '--json').stdout);
+async function printDocuments(dir: string, sources: string[]) {
+  const print = JSON.parse(await tactiql(dir, 'print', ...sources, '--json'));
   const printed = new Map<string, string>();
   // A feed read again by its parent's path is listed with `sent: false` and has no document.
   for (const operation of print.operations) if (operation.document) for (const [name, text] of definitions(operation.document)) printed.set(name, text);
@@ -404,7 +446,7 @@ const forServer = (files: Map<string, string>) =>
   [...files.values()].some((text) => /^'use (client|server)';$/m.test(text) || text.includes('<Hydrate') || text.includes("from 'next/"));
 
 /** Compiles a section's samples and checks what it shows of them; the project's directory, when it has samples. */
-function expectCompiles(markdown: string, heading: string | undefined, options: { serverComponents?: boolean } = {}): string | undefined {
+async function expectCompiles(markdown: string, heading: string | undefined, options: { serverComponents?: boolean } = {}): Promise<string | undefined> {
   const shown = snippets(markdown, heading);
   let project: string | undefined;
   expect(shown.files.size + shown.errors.length).toBeGreaterThan(0);
@@ -412,14 +454,14 @@ function expectCompiles(markdown: string, heading: string | undefined, options: 
   // Documents describe code that compiles.
   if (shown.documents.length) expect(shown.files.size).toBeGreaterThan(0);
   if (shown.files.size) {
-    const { dir, check, sources } = compile(shown, options);
+    const { dir, check, sources } = await compile(shown, options);
     project = dir;
     expect(check.diagnostics).toEqual([]);
     expect(check.ok).toBe(true);
     const tsc = run(dir, join(example, 'node_modules', '.bin', 'tsc'), '-p', '.');
     expect(tsc.stdout + tsc.stderr).toBe('');
     expect(tsc.status).toBe(0);
-    const printed = shown.documents.length ? printDocuments(dir, sources) : new Map<string, string>();
+    const printed = shown.documents.length ? await printDocuments(dir, sources) : new Map<string, string>();
     for (const document of shown.documents) {
       const named = definitions(document);
       expect(named.size, `a graphql block in ${heading ?? 'the introduction'} names its operations`).toBeGreaterThan(0);
@@ -429,14 +471,14 @@ function expectCompiles(markdown: string, heading: string | undefined, options: 
     }
     // What the guide quotes of `tactiql print` is what it prints for the samples above it.
     for (const { name, lines } of shown.prints) {
-      const output = run(dir, process.execPath, bin, 'print', name).stdout.split('\n').map((line) => line.trimEnd());
+      const output = (await tactiql(dir, 'print', name)).split('\n').map((line) => line.trimEnd());
       expect(lines.filter((line) => !output.includes(line.trimEnd())), `lines the guide quotes of tactiql print ${name} that it does not print`).toEqual([]);
     }
   } else {
     expect(shown.prints, 'a quoted tactiql print needs the samples it prints').toEqual([]);
   }
   for (const { files, code } of shown.errors) {
-    const { check } = compile({ files }, options);
+    const { check } = await compile({ files }, options);
     const codes = (check.diagnostics as { code: string }[]).map((diagnostic) => diagnostic.code);
     expect(new Set(codes), `the error sample for ${code} fails with that code only`).toEqual(new Set([code]));
   }
@@ -453,9 +495,11 @@ async function expectLogs(markdown: string, heading: string | undefined, dir: st
   if (!logs.length) return;
   expect(dir, 'a quoted log needs the samples that make it').toBeDefined();
   const out = join(dir!, 'out');
-  const compiler = await Compiler.create(await loadConfig(dir!));
+  // The compiler the section's check left.
+  const compiler = compilers.get(dir!)!;
+  expect(compiler).toBeDefined();
   const modules = new Map<string, string>();
-  try {
+  {
     for (const file of readdirSync(join(dir!, 'src'), { recursive: true }) as string[]) {
       if (!/\.tsx?$/.test(file)) continue;
       const path = join(dir!, 'src', file);
@@ -465,8 +509,6 @@ async function expectLogs(markdown: string, heading: string | undefined, dir: st
       writeFileSync(join(out, file), code);
       modules.set(join(out, file), source);
     }
-  } finally {
-    compiler.close();
   }
   for (const { name, lines } of logs) {
     const module = [...modules].find(([, source]) => new RegExp(`export (async )?function ${name}\\b`).test(source))?.[0];
@@ -488,8 +530,8 @@ describe('documented patterns compile and print the documents shown', { timeout:
   it('compiles every section of the agent guide that shows code', () => {
     expect(guideSections).toContain('## Patterns');
   });
-  it.each(guideSections.map((heading) => [heading ?? 'the introduction', heading]))('tactiql agents: %s', (_, heading) => {
-    expectCompiles(guide, heading);
+  it.each(guideSections.map((heading) => [heading ?? 'the introduction', heading]))('tactiql agents: %s', async (_, heading) => {
+    await expectCompiles(guide, heading);
   });
 
   // Each topic of `tactiql agents <topic>`; a section of a server-components page compiles with serverComponents.
@@ -500,8 +542,8 @@ describe('documented patterns compile and print the documents shown', { timeout:
   it('compiles a section of every topic', () => {
     expect(new Set(topics.map(({ topic }) => topic))).toEqual(new Set(TOPIC_NAMES));
   });
-  it.each(topics.map(({ topic, text, heading }) => [`${topic}: ${heading ?? 'the introduction'}`, text, heading]))('tactiql agents %s', (_, text, heading) => {
-    expectCompiles(text, heading, { serverComponents: forServer(snippets(text, heading).files) });
+  it.each(topics.map(({ topic, text, heading }) => [`${topic}: ${heading ?? 'the introduction'}`, text, heading]))('tactiql agents %s', async (_, text, heading) => {
+    await expectCompiles(text, heading, { serverComponents: forServer(snippets(text, heading).files) });
   });
 
   it('later-parts shows the todos example as it is, which its own test runs', () => {
@@ -536,7 +578,7 @@ describe('documented patterns compile and print the documents shown', { timeout:
   // A page about server components compiles with serverComponents, as a topic of them does.
   const SERVER_PAGES = new Set(['docs/guide/server.md']);
   it.each(sections.map(({ file, text, heading }) => [`${file}: ${heading ?? 'the introduction'}`, text, heading, file]))('%s', async (_, text, heading, file) => {
-    await expectLogs(text, heading, expectCompiles(text, heading, { serverComponents: SERVER_PAGES.has(file) }));
+    await expectLogs(text, heading, await expectCompiles(text, heading, { serverComponents: SERVER_PAGES.has(file) }));
   });
 
   it('the guide shows the same part that may come later as the topic (where a reader looks for @defer)', () => {
@@ -574,17 +616,17 @@ describe('documented patterns compile and print the documents shown', { timeout:
     expect(() => snippets(block(' partial', partial), '## Patterns')).toThrow('unknown info string');
   });
 
-  it('an error sample must fail with the code it names', () => {
+  it('an error sample must fail with the code it names', async () => {
     const markdown = (code: string) =>
       `\n## Errors\n\n\`\`\`ts error ${code}\n// src/Title.ts\nimport { startQuery } from './graphql';\nexport function Title() {\n  return startQuery().search;\n}\n\`\`\`\n`;
-    expectCompiles(markdown('TACTIQL1002'), '## Errors');
-    expect(() => expectCompiles(markdown('TACTIQL1001'), '## Errors')).toThrow('the error sample for TACTIQL1001');
+    await expectCompiles(markdown('TACTIQL1002'), '## Errors');
+    await expect(expectCompiles(markdown('TACTIQL1001'), '## Errors')).rejects.toThrow('the error sample for TACTIQL1001');
   });
 
-  it('a document that differs from what print prints fails', () => {
+  it('a document that differs from what print prints fails', async () => {
     const markdown = "\n## Patterns\n\n```ts\n// src/Viewer.ts\nimport { startQuery } from './graphql';\nexport function Viewer() {\n  return startQuery().viewer.name;\n}\n```\n";
-    const { dir, sources } = compile(snippets(markdown, '## Patterns'));
-    const printed = printDocuments(dir, sources);
+    const { dir, sources } = await compile(snippets(markdown, '## Patterns'));
+    const printed = await printDocuments(dir, sources);
     expect([...printed.keys()]).toEqual(['ViewerQuery']);
     expect(printed.get('ViewerQuery')).toBe(definitions('query ViewerQuery {\n  viewer {\n    __typename\n    id\n    name\n  }\n}').get('ViewerQuery'));
     expect(printed.get('ViewerQuery')).not.toBe(definitions('query ViewerQuery { viewer { name } }').get('ViewerQuery'));
