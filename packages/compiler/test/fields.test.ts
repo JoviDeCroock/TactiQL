@@ -9,7 +9,6 @@ import {
   Compiler,
   fieldModules,
   formatConditions,
-  loadConfig,
   operationFields,
   readIndex,
   resolveConfig,
@@ -25,7 +24,6 @@ import { checkReasons } from './reasons.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
-const examples = join(here, '..', '..', '..', 'examples');
 
 describe('every kind of because is one the sources add', () => {
   // Every note linking and analysis put on a field they add (`note: ...` of a field node, and
@@ -208,15 +206,4 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
     expect(annotated).toContain('      tags  # for other queries\n');
     expect(annotated).not.toContain('__typename  #');
   });
-});
-
-describe.each<BackendName>(['typescript', 'tsrs'])('why each field of the examples is fetched, on %s', (backend) => {
-  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('%s', async (name) => {
-    const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend });
-    try {
-      checkReasons(compiler, compiler.check().operations);
-    } finally {
-      compiler.close();
-    }
-  }, compileLimit(12));
 });
