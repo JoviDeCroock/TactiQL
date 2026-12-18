@@ -54,6 +54,8 @@ export interface JobResult {
   outside: string[];
   /** Of a `full` stage: the open modules a diagnostic of kind `file` was found again by checking (its entries' scope). */
   scope: string[];
+  /** A module of the project changed on disk, was created or deleted (a watched change): what any file reports may be other now. */
+  projectChanged: boolean;
   diagnostics: WireDiagnostic[];
   ms: number;
 }
@@ -68,6 +70,8 @@ export interface Ready {
   generated: string[];
   /** Those on disk that are not what codegen writes now, or missing: the editor's TypeScript reads other types there. */
   stale: string[];
+  /** The operations snapshot's file, when the project keeps one: a change of it is checked by the whole check. */
+  snapshot: string | undefined;
 }
 
 export type FromWorker =

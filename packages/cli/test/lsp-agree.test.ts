@@ -3,7 +3,7 @@
  * settled: the cases of the second QA round of the language server, each driven over stdio on a
  * copy of the todos example, on both backends.
  */
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -24,6 +24,8 @@ const ENTRY = "import { startQuery } from './graphql';\nimport { QAOne } from '.
 const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
 const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 const saving = (path: string) => ({ method: 'textDocument/didSave', params: { textDocument: { uri: uriOf(path) } } });
+const watched = (...changes: [string, number][]) =>
+  ({ method: 'workspace/didChangeWatchedFiles', params: { changes: changes.map(([path, type]) => ({ uri: uriOf(path), type })) } });
 const changing = (path: string, version: number, text: string) =>
   ({ method: 'textDocument/didChange', params: { textDocument: { uri: uriOf(path), version }, contentChanges: [{ text }] } });
 
@@ -131,5 +133,93 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     } finally {
       expect(await client.stop()).toBe(0);
     }
+  });
+
+  it('checks the whole project again when the schema changes: closed modules get what the new schema makes wrong (QA findings 14 and 15 of the schema)', { timeout: compileLimit(12) }, async () => {
+    const root = project('schema');
+    const list = join(root, 'src', 'TodoList.tsx');
+    const schema = join(root, 'schema.graphql');
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(list);
+      await client.covered('file', uriOf(list), mark);
+      writeFileSync(schema, readFileSync(schema, 'utf8').replace('avatar(size: Int!)', 'avatar(size: String!)'));
+      mark = client.mark;
+      client.notifyAll([watched([schema, 2])]);
+      await client.checked('full', mark);
+      // TodoItem and useViewer are closed: only a whole check reaches them.
+      for (const file of ['TodoList.tsx', 'TodoItem.tsx', 'useViewer.ts']) {
+        expect(codes(client.last(uriOf(join(root, 'src', file)), mark).diagnostics), file).toContain('TACTIQL2003');
+      }
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('checks a closed module created or renamed on disk at idle, and the whole project after (QA finding watch-closed-source-idle)', { timeout: compileLimit(12) }, async () => {
+    const root = project('created');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const scratchFile = join(root, 'src', 'QA % Scratch.tsx');
+    const renamed = join(root, 'src', 'QA % Renamed.tsx');
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(item);
+      await client.covered('file', uriOf(item), mark);
+      writeFileSync(scratchFile, "import { startQuery } from './graphql';\nexport function QAScratch() { return startQuery().viewer.avatar; }\n");
+      mark = client.mark;
+      client.notifyAll([watched([scratchFile, 1])]);
+      await client.covered('file', uriOf(scratchFile), mark);
+      expect(codes(client.last(uriOf(scratchFile), mark).diagnostics)).toEqual(['TACTIQL1002']);
+      await client.checked('full', mark);
+      renameSync(scratchFile, renamed);
+      mark = client.mark;
+      client.notifyAll([watched([scratchFile, 3], [renamed, 1])]);
+      await client.covered('file', uriOf(renamed), mark);
+      expect(codes(client.last(uriOf(renamed), mark).diagnostics)).toEqual(['TACTIQL1002']);
+      expect(client.last(uriOf(scratchFile), mark).diagnostics).toEqual([]);
+      unlinkSync(renamed);
+      mark = client.mark;
+      client.notifyAll([watched([renamed, 3])]);
+      await client.checked('full', mark);
+      expect(client.last(uriOf(renamed), mark).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  describe('the operations snapshot', () => {
+    /** A project whose snapshot is stale, its whole check done: TACTIQL1340 published for it. */
+    async function stale(name: string) {
+      const root = project(name);
+      const item = join(root, 'src', 'TodoItem.tsx');
+      const snapshot = join(root, 'tactiql.operations.graphql');
+      const written = readFileSync(snapshot, 'utf8');
+      writeFileSync(snapshot, `# a line of my own\n${written}`);
+      const client = new LspClient(root);
+      await client.initialize();
+      const mark = client.mark;
+      client.open(item);
+      client.notifyAll([saving(item)]);
+      await client.checked('full', mark);
+      expect(codes(client.last(uriOf(snapshot), mark).diagnostics)).toEqual(['TACTIQL1340']);
+      return { root, client, snapshot, written };
+    }
+
+    it('clears its problem when the file is written as codegen writes it (QA finding snapshot-watch-clear)', { timeout: compileLimit(10) }, async () => {
+      const { client, snapshot, written } = await stale('snapshot-written');
+      try {
+        writeFileSync(snapshot, written);
+        const mark = client.mark;
+        client.notifyAll([watched([snapshot, 2])]);
+        await client.checked('full', mark);
+        expect(client.last(uriOf(snapshot), mark).diagnostics).toEqual([]);
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
   });
 });

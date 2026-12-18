@@ -62,6 +62,7 @@ export class Project {
   /** Until the project starts, its config file: one that did not load is tried again when it changes. */
   private watched: Set<string>;
   private generated = new Set<string>();
+  private snapshot: string | undefined;
   private closeTimer: NodeJS.Timeout | undefined;
   private closed = false;
 
@@ -101,6 +102,7 @@ export class Project {
   private ready(message: Ready): void {
     this.watched = new Set(message.watched);
     this.generated = new Set(message.generated);
+    this.snapshot = message.snapshot;
     this.host.watch(message.watched);
     this.host.log(`tactiql: checking ${this.configFile} on ${message.backend}`);
     // Once per start: a file that becomes what codegen writes later (the watcher says) changes nothing here.
@@ -224,22 +226,35 @@ export class Project {
       void this.restart();
       return;
     }
+    // The operations snapshot: only the whole check compares it.
+    if (path === this.snapshot) {
+      this.schedule.wantFull();
+      this.schedule.typing();
+      return;
+    }
     // Not a module (a package.json, a fixture's JSON): nothing the checker reads.
     if (this.generated.has(path) || !/\.[cm]?[jt]sx?$/.test(path)) return;
     const document = this.documents.get(path);
     // The buffer is what the editor shows: a change of the file does not replace it.
     if (document?.overlaid) return;
-    if (document && (type === FileChangeType.Deleted || readText(path) !== document.text)) {
+    if (document && type !== FileChangeType.Deleted && readText(path) === document.text) {
+      // The file is the buffer (the editor saved it): each job makes sure the checker has that text.
+      return;
+    }
+    if (document) {
       // The checker read the file, which was the buffer: it reads the buffer now.
       document.overlaid = true;
     } else {
+      // Whether the change touches a module of the project the job says (a full check follows, see `finished`).
       this.schedule.diskChanged(path, type);
     }
     this.schedule.changed();
     for (const open of this.documents.keys()) this.schedule.queue(open);
-    if (this.published.has(path)) this.schedule.queue(path);
+    // A file created is checked at idle as the open ones are; one that had diagnostics, too.
+    if (type === FileChangeType.Created || this.published.has(path)) this.schedule.queue(path);
     this.schedule.typing();
   }
+
 
   /** Gives the worker the job that is due, when it is free. */
   private pump(): void {
@@ -266,6 +281,8 @@ export class Project {
   private finished(result: JobResult): void {
     // A result of an older text is dropped: its files are checked again on the newer one.
     const current = this.schedule.finished(result);
+    // A module of the project changed on disk: any file may report something else, which the whole check says.
+    if (result.projectChanged) this.schedule.wantFull();
     const uris = current ? this.published.publish(result) : [];
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: !current, uris, ms: Math.round(result.ms) });
     this.pump();
@@ -291,6 +308,8 @@ export class Project {
     if (this.closed) return Promise.resolve();
     // What the old compiler still finishes is of another config: dropped.
     this.schedule.changed();
+    // Another config, schema or tsconfig: any file may report something else, which the whole check says.
+    this.schedule.wantFull();
     return this.checker.restart(() => {
       for (const path of this.documents.keys()) this.schedule.queue(path);
       this.schedule.reset();

@@ -71,6 +71,7 @@ try {
     watched: compiler.configFiles().filter((file) => !generated.includes(file)),
     generated,
     stale: staleGeneratedFiles(config, compiler.schema),
+    snapshot: config.snapshot?.file,
   });
 } catch (error) {
   post({ type: 'failed', message: error instanceof Error ? error.message : String(error) });
