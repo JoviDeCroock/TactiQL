@@ -41,6 +41,7 @@
     "patched": 0,
     "left-alone": 0,
     "unpatch": 0,
+    "deprecated": 0,
     "removed-field": 0,
     "removed-operation": 0
   }

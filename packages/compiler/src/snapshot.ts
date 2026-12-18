@@ -688,6 +688,18 @@ const REASONS: Partial<Record<FieldBecause['kind'], (entry: FieldBecause) => str
 /** A field's note where a part of the response (`<Later>`, `@defer`) starts, and where the first part comes back inside one. */
 export const LATER_NOTE = 'later, in part ';
 export const FIRST_PART_NOTE = 'with the first part';
+/**
+ * A field's note when the schema deprecates it, `deprecated`, or, on an interface or union whose own field is not,
+ * the types that do: `deprecated on Todo`. `tactiql diff` says a request that adds one, and a field that now has one.
+ */
+export const DEPRECATED_NOTE = 'deprecated';
+export const isDeprecatedNote = (note: string) => note === DEPRECATED_NOTE || note.startsWith(`${DEPRECATED_NOTE} on `);
+function deprecatedNote(schema: Compiler['schema'], on: string, name: string): string | undefined {
+  if (schema.field(on, name)?.deprecationReason != null) return DEPRECATED_NOTE;
+  if (!schema.isAbstract(on)) return undefined;
+  const types = schema.possibleTypes(on).filter((type) => schema.field(type, name)?.deprecationReason != null);
+  return types.length ? `${DEPRECATED_NOTE} on ${[...types].sort(compare).join(', ')}` : undefined;
+}
 
 /** What a list of objects' limit argument says: `up to 50`, `up to $limit`, or `unbounded` (list-bounds.ts). */
 export const boundNote = (limit: Pick<ListStep, 'limit' | 'variable' | 'by'>): string =>
@@ -779,6 +791,9 @@ function fieldsOf(
       // A list without arguments in an object with them (a connection's `edges`): the page size is the object's.
       const { label, limitedBy } = listLabel(node, parent);
       const notes: string[] = [];
+      // The schema deprecates it (the reason is in the schema, and in TACTIQL1372 at each read).
+      const deprecated = deprecatedNote(schema, node.on, node.name);
+      if (deprecated) notes.push(deprecated);
       if (node.list) notes.push('list');
       // A list of objects: up to how many items its limit argument asks (by name, see list-bounds.ts), the variable
       // that sets it, or that it has none. A list of scalars is left bare: nothing is fetched per item of it.
