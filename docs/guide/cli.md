@@ -14,7 +14,8 @@ tactiql diff [--base <ref>]        what a change costs: the operations against t
                                  first; --markdown, --json, --fail-on <kinds>
 tactiql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query); --fix: apply
-                                 every diagnostic's fix, say what changed, and exit as the check after it
+                                 every diagnostic's fix, say what changed, and exit as the check after it; a
+                                 suggested fix (a nearest field name, TACTIQL1019) is listed, not applied
 tactiql check --watch              check the project again on every change: prints the diagnostics that changed and a
                                  summary line; --json: one line per check (the envelope plus changed, configError?);
                                  --poll [ms]: no file system events, look every ms (1000) instead
@@ -248,7 +249,7 @@ tactiql is built to be driven by an agent that edits code, runs a command and fi
 - `tactiql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`, `costs`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
 - `tactiql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
 - `tactiql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
-- The loop: edit; `tactiql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `tactiql print` and `tactiql why`; then `tactiql codegen` and `tactiql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
+- The loop: edit; `tactiql check <changed files> --json`; apply `fix.edits` (`--fix` applies all but a `suggested` one, a guess such as the nearest field name of TACTIQL1019, which you or the agent choose) or follow `help` until exit code 0; verify with `tactiql print` and `tactiql why`; then `tactiql codegen` and `tactiql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
 
 ---
 
