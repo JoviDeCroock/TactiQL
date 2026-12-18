@@ -2503,7 +2503,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // `map(todos, 'author.nmae')` was TACTIQL1013 with no name, and <Bar dataKey="txet"> kept the chart's TACTIQL1352.
     const result = compile('nearestField.tsx');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
-      ['9:55', '13:68', '17:56', '21:55', '25:52', '29:70', '32:70', '36:57', '43:20'].map((at) => `${at} TACTIQL1019 nearest-field`));
+      ['9:55', '13:68', '17:56', '21:55', '25:52', '29:70', '32:70', '36:57', '43:20', '50:52'].map((at) => `${at} TACTIQL1019 nearest-field`));
     const said = (line: number) => result.diagnostics.find((diagnostic) => diagnostic.line === line)!;
     expect(said(9).message).toContain('"txet" names no field of Todo, so nothing is fetched for it and it reads undefined at run time. ' +
       'It is most likely a misspelling of "text" of Todo: write \'text\'.');
@@ -2521,6 +2521,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(fixed(25)).toContain("map(startQuery().todos({ limit: 5 }), 'author.name')");
     expect(fixed(32)).toContain("'endCursor')");
     expect(fixed(43)).toContain('<Bar dataKey="text" />');
+    expect(fixed(50)).toContain("map(startQuery().todos({ limit: 7 }), 'text')");
     expect(said(36).fix).toBeUndefined();
     // The chart's other key is selected: the misspelt one reads nothing that is fetched.
     expect(rootFields(result.operations.find((operation) => operation.name === 'nearestField_ChartKeyQuery')!.document, 'todos')).toEqual(['done']);

@@ -44,3 +44,8 @@ export function ChartKey() {
     </BarChart>
   );
 }
+// At a name position (lodash's `map(todos, 'txet')` resolves to `iteratee?: string`): a string whose first name is no field
+// is kept out of the names the call selects, and said before the call is taken for one given the data whole (TACTIQL1352).
+export function NamePosition() {
+  return <p>{map(startQuery().todos({ limit: 7 }), 'txet').join(', ')}</p>;
+}
