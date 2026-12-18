@@ -3,10 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { format } from 'node:util';
-import { Compiler, TOPIC_NAMES } from '@tactiql/compiler';
+import { TOPIC_NAMES } from '@tactiql/compiler';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { main, useCompilerPool } from '../dist/index.js';
+import { runCli, shareCompilers } from './in-process.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -16,50 +15,16 @@ const scratch = join(example, '.tactiql');
 mkdirSync(scratch, { recursive: true });
 const dirs: string[] = [];
 
-/**
- * The commands run in this process, on the built CLI's entry (`main`), with one compiler per
- * project: `print` after `check` answers from the compiler the check left. Each test closes
- * the compilers of its projects.
- */
-const compilers = new Map<string, Compiler>();
-useCompilerPool({
-  take: async (resolved) => {
-    let compiler = compilers.get(resolved.root);
-    if (!compiler) compilers.set(resolved.root, (compiler = await Compiler.create(resolved)));
-    return compiler;
-  },
-  give: () => {},
-});
-
-afterEach(() => {
-  for (const compiler of compilers.values()) compiler.close();
-  compilers.clear();
-});
+/** Commands run in this process (`runCli`), with one compiler per project: `print` after `check` answers from the compiler the check left. */
+const compilers = shareCompilers();
+afterEach(() => compilers.close());
 
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-/** Runs the CLI's entry here, in a directory, as `node bin/tactiql.js ...args` would there; what it prints. */
-async function tactiql(cwd: string, ...args: string[]): Promise<string> {
-  const out: string[] = [];
-  const saved = { log: console.log, error: console.error, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };
-  console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
-  console.error = () => {};
-  process.stdout.write = ((chunk: string | Uint8Array) => (out.push(String(chunk)), true)) as typeof process.stdout.write;
-  process.env.NO_COLOR = '1';
-  try {
-    await main([...args, '--cwd', cwd]);
-    return out.join('');
-  } finally {
-    console.log = saved.log;
-    console.error = saved.error;
-    process.stdout.write = saved.write;
-    process.exitCode = saved.exitCode;
-    if (saved.color === undefined) delete process.env.NO_COLOR;
-    else process.env.NO_COLOR = saved.color;
-  }
-}
+/** What `tactiql ...args` prints in a directory. */
+const tactiql = async (cwd: string, ...args: string[]): Promise<string> => (await runCli(cwd, args)).stdout;
 
 function snippetSchema(): string {
   const schema = readFileSync(join(example, 'schema.graphql'), 'utf8');
