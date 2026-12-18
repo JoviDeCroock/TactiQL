@@ -3822,6 +3822,29 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said.find((diagnostic) => diagnostic.line === 43)!.message).toContain('Cannot tell which fields "record" reads on "todo"');
     expect(said.find((diagnostic) => diagnostic.line === 49)!.message).toContain('handed to "keepAny" as its parameter "value", typed any');
   });
+  it('selects what a row component reads of what a list hands it through its own type parameter (react-window 2 rowComponent and rowProps)', () => {
+    // Was: TACTIQL1352 at the list for Declared, FromConst, Renamed, TwoLists, Mixed, Height, Remote and Blank, and
+    // nothing selected: the members of `rowProps` reach the row component only through the list's type parameter, which
+    // its declared props do not name. Packaged (the package's own row component) is still said. Inline and the height
+    // function read a list of an object given to a function literal, which is said where it is read (TACTIQL1001).
+    expect(errors('rowWindow.tsx').sort()).toEqual(['22:56 TACTIQL1001', '56:96 TACTIQL1001', '74:30 TACTIQL1352']);
+    const docs = reportedDocuments('rowWindow.tsx');
+    const reads = (query: string, fragment: string, fields: string) =>
+      expect(flat(docs[`rowWindow_${query}Query`]!)).toContain(`fragment ${fragment} on Todo { __typename ${fields} }`);
+    reads('Declared', 'rowWindow_TextRow_todos', 'text');
+    reads('FromConst', 'rowWindow_TextRow_todos', 'text');
+    reads('Renamed', 'rowWindow_ItemRow_items', 'text');
+    // Two lists of one type: each member's own reads (`open` text, `closed` done).
+    reads('TwoLists', 'rowWindow_PairRow_open', 'text');
+    expect(flat(docs.rowWindow_TwoListsQuery2!)).toContain('fragment rowWindow_PairRow_closed on Todo { __typename done }');
+    reads('Mixed', 'rowWindow_LabelRow_todos', 'note');
+    reads('Height', 'rowWindow_TextRow_todos', 'text');
+    reads('Remote', 'rowWindowParts_RemoteRow_todos', 'author { __typename id }');
+    // A const of a function literal was followed already, by its value.
+    expect(flat(docs.rowWindow_ArrowQuery!)).toMatch(/todos \{ __typename done \}/);
+    // A row component that reads nothing of the rows: nothing to fetch, nothing said.
+    expect(flat(docs.rowWindow_BlankQuery!)).toMatch(/todos \{ __typename \}/);
+  });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
     // NamedLater and PathLater (a key object's name known only when the program runs): was silent; said once each, by the

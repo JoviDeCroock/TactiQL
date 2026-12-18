@@ -440,6 +440,23 @@ declare module 'row-classes' {
   export function feedOf<T>(rows: readonly T[]): Feed<T>;
   export function exportRows<T>(rows: readonly T[]): Exporter<T>;
 }
+// A list that renders a row component of the app's with the props it is given beside it (react-window 2's `List`): the
+// row component's props are the list's own `{ index, style }` and its type parameter, which `rowProps` fills.
+declare module 'window-rows' {
+  type ForbiddenKeys = 'ariaAttributes' | 'index' | 'style';
+  type ExcludeForbiddenKeys<Type> = { [Key in keyof Type]: Key extends ForbiddenKeys ? never : Type[Key] };
+  export type ListProps<RowProps extends object> = {
+    rowComponent: (props: { ariaAttributes: { role: 'listitem' }; index: number; style: { [key: string]: unknown } } & RowProps) => JSX.Element | null;
+    rowCount: number;
+    rowHeight: number | ((index: number, cellProps: RowProps) => number);
+    rowProps: ExcludeForbiddenKeys<RowProps>;
+  };
+  declare function ListComponent<RowProps extends object>(props: ListProps<RowProps>): JSX.Element;
+  export const List: typeof ListComponent & { displayName: string };
+  export type RowComponentProps<RowProps extends object = object> = Parameters<ListProps<RowProps>['rowComponent']>[0];
+  // A row component of the package's own: its code is out of sight.
+  export function PlainRow(props: RowComponentProps<{ items: readonly unknown[] }>): JSX.Element;
+}
 // A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
 declare module 'form-shell' {
   export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => JSX.Element; children?: unknown }): JSX.Element;
