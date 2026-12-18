@@ -885,6 +885,12 @@ describe('tactiql CLI', () => {
     expect((await tactiql('explain', 'TACTIQL1910')).stderr).toContain('Did you mean "TACTIQL1010" or "TACTIQL1110"?');
     const unknownJson = await tactiql('explain', 'TACTIQL1324', '--json');
     expect([unknownJson.status, unknownJson.json.nearest]).toEqual([2, ['TACTIQL1342']]);
+    // A code by the name it had before the rename: explained by the name it has now, and said so.
+    const renamed = await tactiql('explain', 'nogql1342');
+    expect([renamed.status, renamed.stdout, renamed.stderr]).toEqual([0, (await tactiql('explain', 'TACTIQL1342')).stdout, "nogql1342 is TACTIQL1342 now: tactiql's codes are named TACTIQL.\n"]);
+    expect((await tactiql('explain', 'NOGQL1342', '--json')).json.codes[0].code).toBe('TACTIQL1342');
+    const renamedUnknown = await tactiql('explain', 'NOGQL1999');
+    expect([renamedUnknown.status, renamedUnknown.stderr]).toEqual([2, 'Unknown code "NOGQL1999". Did you mean "TACTIQL1099"? Run "pnpm exec tactiql explain" for the list.\n']);
     expect((await tactiql('explain', 'TACTIQL9999')).stderr).toBe('Unknown code "TACTIQL9999". Run "pnpm exec tactiql explain" for the list.\n');
 
     const usage = tactiqlProcess('why', 'src/errors.ts', '--json');
@@ -929,7 +935,10 @@ describe('tactiql CLI', () => {
     expect(missing.stderr).not.toContain('analysed the whole project');
     expect(missing.stderr).toMatch(/^No operation's name contains "NoSuchOperationAnywhere"\. The project has \d+ operations: pnpm exec tactiql print --json lists them\. /m);
     // A typo: the name it most likely meant.
-    expect((await tactiql('print', 'conditions_ConditinalQuery')).stderr).toContain('No operation\'s name contains "conditions_ConditinalQuery" (did you mean conditions_ConditionalQuery?).');
+    expect((await tactiql('print', 'conditions_ConditinalQuery')).stderr).toMatch(
+      /^No operation's name contains "conditions_ConditinalQuery"\. Did you mean "conditions_ConditionalQuery"\? The project has \d+ operations: /m);
+    expect((await tactiql('print', 'conditions_ConditinalQuery', '--json')).json.nearest).toEqual(['conditions_ConditionalQuery']);
+    expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).not.toHaveProperty('nearest');
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });

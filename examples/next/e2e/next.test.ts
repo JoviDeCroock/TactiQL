@@ -17,6 +17,7 @@ import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
 import { wroteAfterScheduling, type Traced, type TracedCall } from '@tactiql/next/loader';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared';
+import { GENERATED } from './generated';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -68,8 +69,6 @@ async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
  * starts by healing: it restores what the journal holds (the files it edited, as they were),
  * stops the servers it lists, and removes what it generates.
  */
-/** Files and directories the run writes and removes: fixtures and routes added by tests. */
-const GENERATED = ['src/app/e2e', 'src/app/added', 'src/app/island', 'src/app/unchecked', 'src/app/layout.cc.tsx', 'src/app/graphql/route.cc.ts'];
 /** The originals of the committed files a run changes, and the servers it started (gitignored, as `.next-e2e-*`). */
 const JOURNAL = join(root, '.next-e2e-journal');
 const journalOf = (file: string) => join(JOURNAL, 'files', file.replaceAll('/', '__'));
@@ -120,8 +119,16 @@ function killTree(pid: number): void {
   }
 }
 
-function heal(): void {
-  // The servers an earlier run started and left: only a `next` of this example, by its command.
+/**
+ * Removes what a run generates, puts back the files the journal holds, and stops the servers it
+ * lists: in that order, the files first (a run interrupted by Ctrl-C has a moment before Vitest
+ * stops it, and its servers get the same signal).
+ */
+function release(): void {
+  for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
+  const filesDir = join(JOURNAL, 'files');
+  if (existsSync(filesDir)) for (const name of readdirSync(filesDir)) unjournal(name.replaceAll('__', '/'));
+  // The servers a run started and left: only a `next` of this example, by its command.
   if (existsSync(pidsDir)) {
     for (const name of readdirSync(pidsDir)) {
       const pid = Number(name);
@@ -133,13 +140,14 @@ function heal(): void {
       rmSync(join(pidsDir, name), { force: true });
     }
   }
-  const filesDir = join(JOURNAL, 'files');
-  if (existsSync(filesDir)) for (const name of readdirSync(filesDir)) unjournal(name.replaceAll('__', '/'));
+}
+
+function heal(): void {
+  release();
   // A run of before the journal: its entries in tsconfig.json.
   const config = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { include: string[] };
   const kept = config.include.filter((entry) => !entry.startsWith('.next-e2e-'));
   if (kept.length !== config.include.length) writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ ...config, include: kept }, null, 2) + '\n');
-  for (const path of GENERATED) rmSync(join(root, path), { recursive: true, force: true });
   // Next.js's types of routes the last run generated and removed: a build type-checks them.
   for (const dir of readdirSync(root).filter((name) => name.startsWith('.next-e2e-') && name !== '.next-e2e-journal')) {
     rmSync(join(root, dir, 'types'), { recursive: true, force: true });
@@ -147,6 +155,17 @@ function heal(): void {
   }
 }
 heal();
+// A run that ends without its afterAll leaves nothing either where this process still runs code:
+// Ctrl-C (the worker gets SIGINT too), Vitest stopping its workers (SIGTERM), an exit. A signal
+// to Vitest's main process alone ends this one by SIGKILL (Vitest's watchdog), as kill -9 and a
+// sleep do: the next run's heal() puts that back. A signal goes on as it would have once this is done.
+process.once('exit', release);
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  process.once(signal, () => {
+    release();
+    process.kill(process.pid, signal);
+  });
+}
 
 /** What `git status` says of the files a run touches, before it touches them: the same after it. */
 const TOUCHED = ['src', 'tsconfig.json', 'tactiql.operations.graphql'];

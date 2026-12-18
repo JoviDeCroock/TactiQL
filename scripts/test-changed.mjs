@@ -19,8 +19,14 @@ const git = (...rest) => execFileSync('git', rest, { cwd: root, encoding: 'utf8'
 const changed = given ?? [...new Set([...git('diff', '--name-only', '--no-renames', base), ...git('ls-files', '--others', '--exclude-standard')])];
 const exists = (file) => existsSync(join(root, file));
 
-/** How tests run: a vitest config, a package's manifest or tsconfig (`pnpm test` type-checks first), the lockfile, the workspace. */
-const isSetup = (file) => !/\/test\//.test(file) && /(^|\/)vitest[^/]*\.ts$|^(packages\/[^/]+\/)?package\.json$|^pnpm-(lock|workspace)\.yaml$|^(packages\/[^/]+\/)?tsconfig[^/]*\.json$/.test(file);
+/**
+ * A package's or an example's own vitest config (`examples/next/vitest.unit.config.ts`): the
+ * root run (`vitest.config.ts`) does not use it, a test of its directory runs it, or a run of
+ * the package alone. It concerns the tests it includes (see `ownConfigTests`), not every test.
+ */
+const isOwnConfig = (file) => /^(packages|examples)\/[^/]+\/vitest[^/]*\.ts$/.test(file);
+/** How tests run: the root vitest configs and vitest.shared.ts, a package's manifest or tsconfig (`pnpm test` type-checks first), the lockfile, the workspace. */
+const isSetup = (file) => !/\/test\//.test(file) && !isOwnConfig(file) && /(^|\/)vitest[^/]*\.ts$|^(packages\/[^/]+\/)?package\.json$|^pnpm-(lock|workspace)\.yaml$|^(packages\/[^/]+\/)?tsconfig[^/]*\.json$/.test(file);
 const isTest = (file) => /^(packages|examples)\/[^/]+\/test\/.*\.test\.ts$/.test(file);
 const testFiles = () => {
   const out = [];
@@ -40,6 +46,22 @@ const testFiles = () => {
   }
   return out;
 };
+
+/**
+ * The patterns an own config includes (`test: { include: [...] }`), and the tests of the root run
+ * under the directory each starts with: `test/**\/*.test.tsx` of an example names its
+ * test/*.test.ts (which run Vitest with the config), `e2e/**\/*.test.ts` names none (its tests run
+ * with that config alone). Without an include it reads Vitest's default: every test of its directory.
+ */
+function ownConfigTests(file) {
+  const dir = dirname(file);
+  const text = exists(file) ? readFileSync(join(root, file), 'utf8') : '';
+  const listed = /\binclude:\s*\[([^\]]*)\]/.exec(text)?.[1];
+  const patterns = listed ? [...listed.matchAll(/['"]([^'"]+)['"]/g)].map(([, pattern]) => pattern) : ['**/*.test.ts'];
+  const starts = patterns.map((pattern) => pattern.split('/').filter((part, index, parts) => !/[*?{[]/.test(part) && index < parts.length - 1).join('/'));
+  const tests = testFiles().filter((test) => starts.some((start) => test.startsWith(`${start ? `${dir}/${start}` : dir}/`)));
+  return { patterns, tests };
+}
 
 const isModule = (file) => /\.(ts|tsx|mts|js|mjs)$/.test(file) && !file.endsWith('.d.ts');
 
@@ -323,10 +345,18 @@ const sources = [];
 // A change to how tests run concerns every test: no subset stands for it.
 const setup = changed.filter(isSetup);
 const unread = [];
+/** Own configs whose tests the root run does not include: run with the config itself. */
+const apart = [];
 for (const file of changed) {
   if (file === 'scripts/install.mjs') add('packages/cli/test/install.test.ts', 'runs the source installer');
   if (file === 'scripts/test-changed.mjs') add('packages/cli/test/test-changed.test.ts', 'runs this script');
   if (setup.includes(file) || file.startsWith('scripts/')) continue;
+  if (isOwnConfig(file)) {
+    const { patterns, tests } = ownConfigTests(file);
+    for (const test of tests) add(test, `runs with ${file}`);
+    if (!tests.length) apart.push(`${file} (${patterns.join(', ')})`);
+    continue;
+  }
   if (isTest(file)) {
     if (exists(file)) add(file, 'changed');
     continue;
@@ -345,6 +375,7 @@ for (const file of changed) {
 
 console.log(`Changed ${given ? '(--changed)' : `since ${base}`}: ${changed.length} file(s), ${sources.length} source module(s).`);
 if (setup.length) console.log(`  ${setup.join(', ')} changed: that concerns every test, run pnpm test.`);
+if (apart.length) console.log(`  ${apart.join(', ')} changed: its tests are not in pnpm test, run them with that config.`);
 for (const [test, why] of reasons) console.log(`  ${test}  (${why})`);
 if (sources.length) console.log(`  and the tests importing: ${sources.join(', ')}`);
 if (unread.length) console.log(`  read by no test: ${unread.join(', ')}`);

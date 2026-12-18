@@ -4242,12 +4242,20 @@ function confirm(
   }
   // The objects the result returns are older as a whole (it may change what it does not carry,
   // as the refetch rule says of a query on screen), and so are the lists `remove` and `insert`
-  // change; what `patch` (or a typed patch) writes beside the result, field by field.
+  // change; what `patch` (or a typed patch) writes beside the result, field by field. That
+  // includes a field it writes on an object the result returns without it (`todoCount` of the
+  // returned author): the refetch rule, which goes by the result, may leave a query of the
+  // object alone, and a normalized cache keeps the old value of the field.
   const returned = new Map<string, Entity>();
   if (artifact.entities) collectResult(data, artifact.entities, returned);
   const types = new Set([...returned.values(), ...overlay.removed.values(), ...overlay.scoped].map((entity) => entity.typename));
   for (const inserted of overlay.inserts) types.add(inserted.type);
-  const fields = [...entities].filter(([key]) => !returned.has(key)).map(([, entity]) => entity);
+  const fields = [...entities].flatMap(([key, entity]) => {
+    const result = returned.get(key);
+    if (!result) return [entity];
+    const beside = [...entity.fields].filter(([name]) => !result.fields.has(name));
+    return beside.length ? [{ ...entity, fields: new Map(beside) }] : [];
+  });
   if (types.size || fields.length) patched(store, types, fields);
   const written = new Set([...types, ...fields.map((entity) => entity.typename)]);
   if (!changes(overlay)) {
