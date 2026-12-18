@@ -80,11 +80,31 @@ export class SchemaModel {
     const model = new SchemaModel(schema);
     model.document = document;
     model.sdl = sdl;
+    model.files = files;
     return model;
   }
 
   /** The schema's text, when it was built from SDL: what the generated module is made from (see `generatedInputs`). */
   sdl: string | undefined;
+
+  /** Where each file's text starts in `sdl`, when it was read from files (`fromFiles`): for `definitionOf`. */
+  files: readonly SchemaFile[] | undefined;
+
+  /**
+   * Where the schema defines a field, `extend type` included: the file and the range of the field's name in it, or for a
+   * file read from an introspection result (its SDL printed here, no line of the file) that file alone.
+   */
+  definitionOf(type: string, field: string): { file: string; start: number; end: number; line: number; column: number } | { file: string; introspection: true } | undefined {
+    const loc = this.field(type, field)?.astNode?.name.loc;
+    if (!loc || !this.files) return undefined;
+    const at = this.files.find((each) => loc.start >= each.start && loc.start < each.start + each.text.length);
+    if (!at) return undefined;
+    if (at.introspection) return { file: at.file, introspection: true };
+    const start = loc.start - at.start;
+    const before = at.text.slice(0, start);
+    const line = before.split('\n').length;
+    return { file: at.file, start, end: loc.end - at.start, line, column: start - before.lastIndexOf('\n') };
+  }
 
   /** The parsed SDL (its nodes are the schema's `astNode`s already): `problems` builds from it without parsing again. */
   private document: DocumentNode | undefined;

@@ -605,18 +605,59 @@ export function readsAt(compiler: Compiler, file: string, offset: number): Reads
 }
 
 function readsAtIn(compiler: Compiler, file: string, offset: number): ReadsAt | undefined {
-  let named: Omit<ReadsAt, 'reads'> | undefined;
-  if (file === compiler.config.output) named = generatedFieldAt(compiler, file, offset);
-  else {
-    const read = readAt(compiler, file, offset);
-    if (read) named = { fields: [...new Set(ownCoordinates(read).map((coordinate) => `${coordinate.type}.${coordinate.field}`))], start: read.start, end: read.end };
-  }
+  const named = file === compiler.config.output ? generatedFieldAt(compiler, file, offset) : fieldsOfReadAt(compiler, file, offset);
   if (!named?.fields.length) return undefined;
   const reads = new Map<string, FieldRead>();
   for (const coordinate of named.fields) {
     for (const read of fieldReads(compiler, coordinate)) reads.set(`${read.file}:${read.start}:${read.end}:${read.on}.${read.field}`, read);
   }
   return { ...named, reads: [...reads.values()].sort(byPlace) };
+}
+
+/** Where the schema defines a field: its file and the range of its name, or for an introspection result the file alone. */
+export interface SchemaDefinition {
+  /** `Todo.title`. */
+  coordinate: string;
+  file: string;
+  /** The field's name in the file; absent for a schema read from an introspection result (`introspection`). */
+  start?: number;
+  end?: number;
+  line?: number;
+  column?: number;
+  /** The schema file is an introspection result: its SDL is printed by TactiQL, no line of the file is the field's. */
+  introspection?: true;
+  description?: string;
+  deprecated?: string;
+}
+
+/**
+ * Where the schema defines the field at a position, for an editor's "go to definition" to go to the schema rather than to
+ * the generated types: from a read in the app's code (each field it selects itself, as its hover names them) or from a
+ * field's member in the generated module. A field of an `extend type` is in the file of the extension. Undefined where
+ * `readsAt` is. Asks the checker nothing a read's analysis has not.
+ */
+export function schemaAt(compiler: Compiler, file: string, offset: number): SchemaDefinition[] | undefined {
+  const frame = compiler.questionFrame();
+  const run = () => {
+    const named = file === compiler.config.output ? generatedFieldAt(compiler, file, offset) : fieldsOfReadAt(compiler, file, offset);
+    if (!named?.fields.length) return undefined;
+    const out: SchemaDefinition[] = [];
+    for (const coordinate of named.fields) {
+      const [type, field] = coordinate.split('.') as [string, string];
+      const definition = compiler.schema.definitionOf(type, field);
+      if (!definition) continue;
+      const { description, deprecationReason } = compiler.schema.field(type, field)!;
+      out.push({ coordinate, ...definition, ...(description ? { description } : {}), ...(deprecationReason != null ? { deprecated: deprecationReason } : {}) });
+    }
+    return out.length ? out : undefined;
+  };
+  return frame ? within(frame, run) : run();
+}
+
+/** The fields the read at a position selects itself, and its range (see `ownCoordinates`). */
+function fieldsOfReadAt(compiler: Compiler, file: string, offset: number): Omit<ReadsAt, 'reads'> | undefined {
+  const read = readAt(compiler, file, offset);
+  return read && { fields: [...new Set(ownCoordinates(read).map((coordinate) => `${coordinate.type}.${coordinate.field}`))], start: read.start, end: read.end };
 }
 
 /** A member of the generated module's interface for an object type, on its first line: `  readonly title: string;`, `  todos(args?: ...)`. */
