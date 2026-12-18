@@ -16155,6 +16155,11 @@ export class ModuleAnalysis extends Operations {
     return this.ambientModuleOf(declared);
   }
 
+  /** Whether a declaration is of a test's assertion package (`ASSERTION_PACKAGES`), by its package or `declare module`. */
+  private assertionPackage(declared: Ast.Node): boolean {
+    return [this.packageOf(declared), this.ambientModuleOf(declared)].some((name) => !!name && ASSERTION_PACKAGES.has(name));
+  }
+
   /** The `declare module 'name'` a declaration is in (`assert` of @types/node, a stub of a package). */
   private ambientModuleOf(declared: Ast.Node): string | undefined {
     for (let at: Ast.Node | undefined = declared.parent; at; at = at.parent) {
@@ -18254,7 +18259,7 @@ export class ModuleAnalysis extends Operations {
     // A test's assertion (`expect(todo)`, `assert.deepStrictEqual(value, todo)`): it compares what it is given, and a
     // field missing there fails the test (see `ASSERTION_PACKAGES`).
     const declaredAt = signature.declaration?.resolve();
-    if (declaredAt && [this.packageOf(declaredAt), this.ambientModuleOf(declaredAt)].some((name) => !!name && ASSERTION_PACKAGES.has(name))) return false;
+    if (declaredAt && this.assertionPackage(declaredAt)) return false;
     const callee = this.skipOuter(call.expression);
     if (this.libraryHook(call) || (callee.kind === k.Identifier && HOOKS_THAT_DO_NOT_THROW.has((callee as Ast.Identifier).text))) return false;
     // (A function that lists every key of it, `keys(todo)`, is TACTIQL1351's: see `checkWholeReads`.)
@@ -19040,6 +19045,9 @@ export class ModuleAnalysis extends Operations {
     if (path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(path)) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration || (declaration as { body?: Ast.Node }).body) return false;
+    // A test's assertion typed any or unknown (chai's `expect(val: any)`, node's `deepEqual(actual: unknown)`): it compares
+    // the whole value, and a field the expected value has and the fetched one lacks fails it out loud (`ASSERTION_PACKAGES`).
+    if (this.assertionPackage(declaration)) return false;
     // A type guard or assertion (`isComment(value: unknown): value is Comment`) tells what the value is, as TACTIQL1096
     // takes it (`checkSerialized`); a read it guards is selected on the type it narrows to.
     if ((declaration as { type?: Ast.Node }).type?.kind === k.TypePredicate) return false;

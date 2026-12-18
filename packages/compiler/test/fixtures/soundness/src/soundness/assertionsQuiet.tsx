@@ -7,7 +7,7 @@ import { expect as globalsExpect } from '@jest/globals';
 import { expect as typesExpect } from 'jest';
 import { deepStrictEqual as nodeDeepStrictEqual } from 'node:assert';
 import { deepStrictEqual as nodeStrictDeepEqual } from 'node:assert/strict';
-import { record } from 'snapshot-kit';
+import { keepAny, record } from 'snapshot-kit';
 import { expect as vitestExpect } from 'vitest';
 import { expect as viExpect } from '@vitest/expect';
 import { startQuery } from '../graphql';
@@ -30,7 +30,8 @@ export function Asserted() {
   nodeStrictDeepEqual({ text: 'a' }, todo);
   return <p>{todo.text}</p>;
 }
-// node's `deepEqual(actual: unknown, ...)` takes no type parameter: not this rule's.
+// Quiet: node's `deepEqual(actual: unknown, ...)`, as chai's `expect(val: any)` above: typed so that it may read any field,
+// but an assertion that compares the whole value fails out loud on a field the fetched value lacks.
 export function Unknown() {
   const todo = startQuery().todos()[0]!;
   deepEqual(todo, { text: 'a' });
@@ -40,5 +41,11 @@ export function Unknown() {
 export function Recorded() {
   const todo = startQuery().todos()[0]!;
   record(todo).save();
+  return <p>{todo.text}</p>;
+}
+// Said: data handed to another package's parameter typed any.
+export function KeptAny() {
+  const todo = startQuery().todos()[0]!;
+  keepAny(todo);
   return <p>{todo.text}</p>;
 }

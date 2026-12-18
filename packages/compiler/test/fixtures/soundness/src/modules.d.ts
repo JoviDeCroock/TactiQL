@@ -589,4 +589,5 @@ declare module 'node:assert/strict' {
 declare module 'snapshot-kit' {
   export interface Recorder<T> { save(): void }
   export function record<T>(actual: T): Recorder<T>;
+  export function keepAny(value: any): void;
 }
