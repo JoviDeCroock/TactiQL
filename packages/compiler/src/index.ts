@@ -36,6 +36,7 @@ export {
 } from './diagnostics.ts';
 export type { Code, CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RecipeId, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
 export { applyFixes } from './fixes.ts';
+export { BYTE_ORDER_MARK, hasByteOrderMark, readSourceText, sourceText, withMarkOf } from './source-text.ts';
 export { findTopic, TOPIC_NAMES, TOPICS } from './topics.ts';
 export type { Topic, TopicInfo } from './topics.ts';
 export type { FixedFile } from './fixes.ts';

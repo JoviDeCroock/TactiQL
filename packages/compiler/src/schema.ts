@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readSourceText } from './source-text.ts';
 import { isAbsolute, relative } from 'node:path';
 import { codes } from './diagnostics.ts';
 import { nearestNote, nearestPhrase, nearestTypeNames } from './nearest-names.ts';
@@ -388,7 +388,8 @@ export interface SchemaFile {
 function schemaText(file: string): { text: string; introspection: boolean } {
   let text: string;
   try {
-    text = readFileSync(file, 'utf8');
+    // Without a byte order mark: JSON.parse refuses one, and positions in the file are in the text without it.
+    text = readSourceText(file);
   } catch (error) {
     throw new Error(`tactiql: cannot read the schema file ${displayed(file)}: ${(error as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : (error as Error).message}. The config's "schema" names SDL files (.graphql) or introspection results (.json).`);
   }
