@@ -12,11 +12,12 @@ import { compileLimit } from '../../../vitest.shared.ts';
 import { persistedHash, toDocument } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
+/** Each project, with the seconds its compile takes alone on a quiet machine (the soundness fixtures': 3,240 operations). */
 const PROJECTS = {
-  'the fixture app': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app'), keyFields: false },
-  'the soundness fixtures': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'soundness'), keyFields: false },
-  'examples/todos optimized': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined },
-  'examples/todos': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined },
+  'the fixture app': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app'), keyFields: false, quiet: 10 },
+  'the soundness fixtures': { root: join(here, '..', '..', 'compiler', 'test', 'fixtures', 'soundness'), keyFields: false, quiet: 30 },
+  'examples/todos optimized': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined, quiet: 10 },
+  'examples/todos': { root: join(here, '..', '..', '..', 'examples', 'todos'), keyFields: undefined, quiet: 10 },
 } as const;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -72,7 +73,7 @@ async function send(operation: WireOperation, preferGetMethod: boolean, cache: C
   return received;
 }
 
-describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s', (project, { root, keyFields }) => {
+describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s', (project, { root, keyFields, quiet }) => {
   const operations = new Map<string, WireOperation>();
   beforeAll(async () => {
     const compiler = await Compiler.create(resolveConfig({ root, optimizeQueries: project === 'examples/todos optimized', schema: 'schema.graphql', backend: 'typescript', ...(keyFields === undefined ? {} : { keyFields }) }));
@@ -90,7 +91,7 @@ describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s
     } finally {
       compiler.close();
     }
-  }, compileLimit(10));
+  }, compileLimit(quiet));
 
   it.each(SETUPS)('sends the manifest text of every operation, which hashes to its id (%s, GET: %s)', async (cache, preferGetMethod) => {
     const wrong: string[] = [];
