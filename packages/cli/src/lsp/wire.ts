@@ -83,35 +83,64 @@ export type FromWorker =
 
 export type ToWorker = Job | { type: 'close' };
 
-/** The worker's side: ranges for one result, each file's text read once (the checker's, else the disk's). */
-export function wireOf(textOf: (file: string) => string | undefined) {
-  const texts = new Map<string, { index: LineIndex; hash: string | undefined; text: string }>();
+/**
+ * The worker's side: ranges for one result, each file's text read once (the checker's, else the
+ * disk's). The checker holds a file without its byte order mark (`marked`: the text the editor and
+ * the disk have starts with one), and counts its offsets there: they are moved into the text with it.
+ */
+export function wireOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
+  const texts = new Map<string, { index: LineIndex; hash: string | undefined; text: string; shift: number }>();
   const read = (file: string) => {
     let found = texts.get(file);
     if (!found) {
       let text = textOf(file);
+      let shift = 0;
       if (text === undefined) {
         try {
           text = readFileSync(file, 'utf8');
         } catch {
           text = '';
         }
+      } else if (marked(file)) {
+        text = `\uFEFF${text}`;
+        shift = 1;
       }
-      texts.set(file, (found = { index: new LineIndex(text), hash: undefined, text }));
+      texts.set(file, (found = { index: new LineIndex(text), hash: undefined, text, shift }));
     }
     return found;
   };
+  const at = (file: string, offset: number) => offset + read(file).shift;
   const index = (file: string) => read(file).index;
   const hash = (file: string) => {
     const found = read(file);
     return (found.hash ??= textHash(found.text));
   };
-  return (diagnostic: Diagnostic, kind: Kind): WireDiagnostic => ({
-    kind,
-    diagnostic,
-    range: index(diagnostic.file).range(diagnostic.start, diagnostic.end),
-    related: (diagnostic.related ?? []).map((related) => ({ file: related.file, message: related.message, range: index(related.file).range(related.start, related.end) })),
-    edits: (diagnostic.fix?.edits ?? []).map((edit) => ({ file: edit.file, text: edit.text, range: index(edit.file).range(edit.start, edit.end) })),
-    texts: Object.fromEntries([...new Set((diagnostic.fix?.edits ?? []).map((edit) => edit.file))].map((file) => [file, hash(file)])),
-  });
+  return (found: Diagnostic, kind: Kind): WireDiagnostic => {
+    // Offsets in the text the editor has.
+    const diagnostic: Diagnostic = {
+      ...found,
+      start: at(found.file, found.start),
+      end: at(found.file, found.end),
+      ...(found.related ? { related: found.related.map((each) => ({ ...each, start: at(each.file, each.start), end: at(each.file, each.end) })) } : {}),
+      ...(found.fix ? { fix: { ...found.fix, edits: found.fix.edits.map((edit) => ({ ...edit, start: at(edit.file, edit.start), end: at(edit.file, edit.end) })) } } : {}),
+    };
+    return {
+      kind,
+      diagnostic,
+      range: index(diagnostic.file).range(diagnostic.start, diagnostic.end),
+      related: (diagnostic.related ?? []).map((related) => ({ file: related.file, message: related.message, range: index(related.file).range(related.start, related.end) })),
+      edits: (diagnostic.fix?.edits ?? []).map((edit) => ({ file: edit.file, text: edit.text, range: index(edit.file).range(edit.start, edit.end) })),
+      texts: Object.fromEntries([...new Set((diagnostic.fix?.edits ?? []).map((edit) => edit.file))].map((file) => [file, hash(file)])),
+    };
+  };
+}
+
+/** Whether a file on disk starts with a byte order mark. */
+export function markedOnDisk(file: string): boolean {
+  try {
+    const head = readFileSync(file).subarray(0, 3);
+    return head.length === 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf;
+  } catch {
+    return false;
+  }
 }

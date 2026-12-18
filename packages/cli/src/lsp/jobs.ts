@@ -6,10 +6,17 @@
 import type { Compiler, Diagnostic } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
-import { wireOf, type Job, type JobResult, type WireDiagnostic } from './wire.ts';
+import { markedOnDisk, wireOf, type Job, type JobResult, type WireDiagnostic } from './wire.ts';
+
+/** Of each compiler, the files it has as buffers, and whether each began with a byte order mark (which the checker drops). */
+const buffers = new WeakMap<Compiler, Map<string, boolean>>();
 
 export function runJob(c: Compiler, job: Job): JobResult {
   const started = performance.now();
+  let marks = buffers.get(c);
+  if (!marks) buffers.set(c, (marks = new Map()));
+  for (const [file, text] of Object.entries(job.overlay)) marks.set(file, text.charCodeAt(0) === 0xfeff);
+  for (const file of job.restored) marks.delete(file);
   // A document the checker reads as the file, whose file it last read with other text: read again.
   const changed = [...job.changed];
   for (const [file, text] of Object.entries(job.asOnDisk)) {
@@ -24,7 +31,7 @@ export function runJob(c: Compiler, job: Job): JobResult {
   }
   const modulesAfter = modulesBefore && new Set(c.sourceFiles());
   const projectChanged = onDisk.some((file) => modulesBefore!.has(file) || modulesAfter!.has(file));
-  const wire = wireOf((file) => c.sourceTextOf(file));
+  const wire = wireOf((file) => c.sourceTextOf(file), (file) => marks.get(file) ?? markedOnDisk(file));
   const covered: string[] = [];
   const outside: string[] = [];
   const scope: string[] = [];
