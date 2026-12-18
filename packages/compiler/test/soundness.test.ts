@@ -5206,6 +5206,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     ]);
   });
 
+  it('selects what the readers of a context typed with some of a schema type\'s fields read, an object field among them', () => {
+    // Was `author { name }` alone for each: the value was taken as an object of the app's, `text` a member holding no data.
+    const selected = Object.entries(documents('contextPicked.tsx'))
+      .map(([name, document]) => [name.replace(/^contextPicked_|Query$/g, ''), /\btext\b/.test(document), /\bauthor\b/.test(document) && /\bname\b/.test(document)]);
+    expect(selected).toEqual(['ProvidesPicked', 'ProvidesOmitted', 'ProvidesPartlyPicked', 'ProvidesReadonlyPicked', 'ProvidesExtended', 'ProvidesHolder']
+      .map((name) => [name, true, true]));
+  });
+
   it("selects what the caller of an action's run reads of the mutation result the action returns", async () => {
     expect((await run('actions.ts', 'ReturnsInline')).value).toBe('inline');
     expect((await run('actions.ts', 'ReturnsFromBlock')).value).toBe('user 9');

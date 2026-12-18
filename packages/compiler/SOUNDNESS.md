@@ -699,6 +699,7 @@ analysis.
 | `checkContextUses` | 2 | mixed | a context const's initializer; and the same declaration (identity) |
 | `checkContextsThroughNamespaces` | 1 | nodes | a namespace member's initializer (`createContext`) |
 | `checkContextDefault` | 1 | nodes | a context's default value, the argument of its `createContext` |
+| `projectedFrom` | 2 | mixed | whether a property of a context's value type is declared in the generated module (path), and the name of the interface or alias it is declared in there (nodes) |
 | `argumentObjects` | 1 | own |  |
 | `untracedStep` | 2 | nodes | where a declaration is and whether it is module-level (a message only) |
 | `containerStep` | 1 | own |  |
