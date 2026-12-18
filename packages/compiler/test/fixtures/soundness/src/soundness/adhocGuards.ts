@@ -1,4 +1,4 @@
-import { connect, type Client } from '../graphql';
+import { connect } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // A guard or an argument inside an api.query() callback that reads an object around the
 // call: what it reads is copied when the call is made, so a change to the object while the

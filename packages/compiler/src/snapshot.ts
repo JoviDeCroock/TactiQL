@@ -30,7 +30,8 @@
  * function. Reads of a field in one place are one entry. `tactiql diff` compiles the working
  * tree and shows the lines there (`lines`, `line`: never written to the file).
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readSourceText } from './source-text.ts';
 import { dirname, relative, resolve, sep } from 'node:path';
 import {
   getNullableType,
@@ -1106,10 +1107,10 @@ export function parseSnapshot(text: string): Snapshot {
   return { operations };
 }
 
-/** The snapshot file of a project, if it has one. */
+/** The snapshot file of a project, if it has one: its text without a byte order mark (see source-text.ts). */
 export function readSnapshot(file: string): string | undefined {
   try {
-    return readFileSync(file, 'utf8');
+    return readSourceText(file);
   } catch {
     return undefined;
   }

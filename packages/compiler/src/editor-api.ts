@@ -1,0 +1,65 @@
+/**
+ * The compiler's calls for an editor, in one list (`EDITOR_API`): what each answers, the positions it takes, and which
+ * of its stages can cost a whole check of the project. A whole check is made once per snapshot (until a file changes)
+ * and kept: every later call in that snapshot reuses it. A language server or a third-party editor plugin reads this
+ * list; `editorApi.test.ts` holds it to the calls the package exports.
+ *
+ * Offsets are into the text the compiler has for the file (`ModuleAnalysis.sourceText`, overlays included); every call
+ * runs under the compiler's question frame when no frame is running, so it can be asked between edits.
+ */
+
+export interface EditorCall {
+  /** The exported function. */
+  name: 'hoverAt' | 'readsAt' | 'lensesIn' | 'resolveLens' | 'schemaAt' | 'editCost' | 'listHintsIn';
+  /** What an editor shows with it. */
+  shows: string;
+  /** The positions it takes. */
+  positions: string;
+  /** What of it can cost a whole check (`none`: never more than the modules a position is in and spreads). */
+  wholeCheck: string;
+}
+
+export const EDITOR_API: readonly EditorCall[] = [
+  {
+    name: 'hoverAt',
+    shows: "a hover: the read's field, where it lands, each operation that fetches it with its condition and list bound; for a read the compiler does not follow, the error",
+    positions: '(file, offset) on a read in a module of the app',
+    wholeCheck: "the operations of a read in a fragment's module: a walk up its importers, a whole check when the walk cannot be complete",
+  },
+  {
+    name: 'readsAt',
+    shows: '"find reads": every read of the field in the project, where each lands, its operations (the list `tactiql why Type.field` prints)',
+    positions: "(file, offset) on a read in a module of the app, or on a field's name on its member line in the generated module (`config.output`)",
+    wholeCheck: 'the first call in a snapshot: the index of every read of the project',
+  },
+  {
+    name: 'lensesIn',
+    shows: 'a lens above each request a module starts (fields, list bounds, persisted id) and each fragment its reads make',
+    positions: '(file) a module of the app; `{ operations: true }` for the second stage of every lens',
+    wholeCheck: "only with `operations`: a fragment's operations (a walk up its importers) and a mutation's `after` (every query)",
+  },
+  {
+    name: 'resolveLens',
+    shows: "one lens's second stage: a fragment's operations with their bounds, a mutation's `after it: ... asked again`",
+    positions: "(file, name) a lens's name, as `lensesIn` gives it",
+    wholeCheck: "a mutation's `after` (every query); a fragment's walk when it cannot be complete",
+  },
+  {
+    name: 'schemaAt',
+    shows: '"go to definition" into the schema: the field\'s name in the SDL file that defines it, its description and deprecation',
+    positions: "(file, offset) as `readsAt`: a read, or a field's member in the generated module",
+    wholeCheck: 'none',
+  },
+  {
+    name: 'editCost',
+    shows: "what an edit costs: `tactiql diff`'s lines for a module's requests against the snapshot at the base",
+    positions: "(file, base) a module of the app and the operations snapshot's text at the base (`''` without one); `{ operations: true }` for the second stage",
+    wholeCheck: "only with `operations`: the requests its fragments are part of and the mutations whose refetch it changes; the first stage is `partial`",
+  },
+  {
+    name: 'listHintsIn',
+    shows: 'an inlay hint after a list read inside a list: `×250`, `×unbounded`, `×$limit×5`',
+    positions: '(file, start, end) the range of a module the editor shows',
+    wholeCheck: "reads in a fragment's module, as `hoverAt`",
+  },
+];

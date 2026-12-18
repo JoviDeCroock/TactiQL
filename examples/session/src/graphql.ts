@@ -3,7 +3,7 @@
 import { defineQuery as $defineQuery, definePages as $definePages } from "@tactiql/runtime";
 import { connect as $connect } from "@tactiql/runtime/signals";
 import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from "@tactiql/runtime/signals";
-import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation } from "@tactiql/runtime/preact";
+import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, isRefreshing as $isRefreshing, startMutation as $startMutation } from "@tactiql/runtime/preact";
 import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef } from "@tactiql/runtime/preact";
 
 /** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */
@@ -26,44 +26,44 @@ export { temporaryId } from "@tactiql/runtime/preact";
 export const useAction: typeof $useAction = $useAction;
 
 /** What addNote did: the note it added, or the input it could not take. */
-export interface AddNotePayload {
+export type AddNotePayload = {
   readonly __typename: 'AddNotePayload';
   readonly note: Note | null;
   readonly userErrors: readonly UserError[];
-}
+};
 
-export interface Mutation {
+export type Mutation = {
   readonly __typename: 'Mutation';
   /** Adds a note to the signed-in user's notes. A text that is empty or over 80 characters adds none: the payload says why, at the field. */
   addNote(args: { text: string }): AddNotePayload;
-}
+};
 
-export interface Note {
+export type Note = {
   readonly __typename: 'Note';
   readonly id: string;
   readonly text: string;
-}
+};
 
-export interface Query {
+export type Query = {
   readonly __typename: 'Query';
   /** The signed-in user: who the request's token belongs to. */
   readonly viewer: User;
-}
+};
 
-export interface User {
+export type User = {
   readonly __typename: 'User';
   readonly id: string;
   readonly name: string;
   /** Only the signed-in user's own. */
   readonly notes: readonly Note[];
-}
+};
 
 /** An input a mutation could not take, at the field it names, and why. */
-export interface UserError {
+export type UserError = {
   readonly __typename: 'UserError';
   readonly field: string;
   readonly message: string;
-}
+};
 
 /** The argument list of a definition after the query root: none, one, or one with a default. */
 type $Params = [] | [arg: unknown] | [arg?: unknown];
@@ -177,6 +177,13 @@ export const errorsOf: (target: unknown) => readonly $QueryErrorEntry[] = $error
 
 /** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */
 export const isStale: (target: unknown) => boolean = $isStale as never;
+
+/**
+ * Whether the network is being asked again for the arguments a query (or feed) shows, from the request
+ * going out until its answer is in: after a mutation, `refetch()`, `cache-and-network`. Not for a poll,
+ * a first load, `loadMore()`, nor while `isStale` shows data of earlier arguments.
+ */
+export const isRefreshing: (target: unknown) => boolean = $isRefreshing as never;
 
 /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */
 export interface $Api {

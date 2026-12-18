@@ -1,3 +1,6 @@
+// The calls for an editor (hover, find reads, lenses, go to the schema, what an edit costs, list hints): `EDITOR_API`
+// in editor-api.ts names each, the positions it takes, and which stage of it can cost a whole check.
+export { EDITOR_API, type EditorCall } from './editor-api.ts';
 export { Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
 export { doingOf, during } from './doing.ts';
 export { liveWatchdogs } from './checker-watchdog.ts';
@@ -33,6 +36,7 @@ export {
 } from './diagnostics.ts';
 export type { Code, CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RecipeId, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
 export { applyFixes } from './fixes.ts';
+export { BYTE_ORDER_MARK, hasByteOrderMark, readSourceText, sourceText, withMarkOf } from './source-text.ts';
 export { findTopic, TOPIC_NAMES, TOPICS } from './topics.ts';
 export type { Topic, TopicInfo } from './topics.ts';
 export type { FixedFile } from './fixes.ts';
@@ -54,8 +58,9 @@ export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, Structu
 export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './why.ts';
 export { boundLine, LIMIT_ARGUMENTS, listBounds, listLabel, listLimit, type ListBound, type ListField, type ListStep } from './list-bounds.ts';
 export { lensesIn, resolveLens, type Lens, type LensAfter, type LensList, type LensOperation, type LensOptions } from './lenses.ts';
-export { fieldReads, hoverAt, readAt, readsAt, readsIn, schemaAt, schemaCoordinate, UnknownCoordinate, type FieldCoordinate, type FieldRead, type ReadAt, type ReadDiagnostic, type ReadHover, type ReadOperation, type ReadOptions, type ReadRoot, type ReadsAt, type SchemaDefinition } from './reads.ts';
-export { schemaUsage, UnknownType, type DeprecatedUsage, type FieldUsage, type NotKnownSite, type SchemaUsage, type UnusedField } from './usage.ts';
+export { fieldReads, hoverAt, listHintsIn, readAt, readsAt, readsIn, schemaAt, schemaCoordinate, UnknownCoordinate, type FieldCoordinate, type FieldRead, type ListHint, type ReadAt, type ReadDiagnostic, type ReadHover, type ReadOperation, type ReadOptions, type ReadRoot, type ReadsAt, type SchemaDefinition } from './reads.ts';
+export { manifestImpact, projectImpact, requestFailures, schemaChanges, type ChangeImpact, type ChangeKind as ImpactChangeKind, type FieldMention, type ImpactDocument, type ImpactReport, type RequestFailure, type SchemaChange, type Severity as ImpactSeverity } from './impact.ts';
+export { notKnownSites, schemaUsage, UnknownType, type DeprecatedUsage, type FieldUsage, type NotKnownSite, type SchemaUsage, type UnusedField } from './usage.ts';
 export type { WhyOptions } from './why.ts';
 export {
   answerFromProject,
@@ -92,7 +97,7 @@ export {
   writeSnapshot,
 } from './snapshot.ts';
 export type { Snapshot, SnapshotState, SnapshotField, SnapshotOperation } from './snapshot.ts';
-export { decidedElsewhere, editCost, NOT_COUNTED, type EditCost, type EditCostOptions } from './edit-cost.ts';
+export { concerning, decidedElsewhere, editCost, NOT_COUNTED, type EditCost, type EditCostOptions } from './edit-cost.ts';
 export { CHANGE_KINDS, changesOfKinds, diffJson, diffSnapshots, formatDiff, formatDiffMarkdown, operationLines, renamedNote, renameNote, snapshotDiagnostic } from './snapshot-diff.ts';
 export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, SnapshotDiff } from './snapshot-diff.ts';
 export type { RefetchOption } from './optimistic.ts';

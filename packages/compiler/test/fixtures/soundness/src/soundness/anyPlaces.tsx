@@ -1,3 +1,4 @@
+// @ts-expect-error: no such export, on purpose: a parameter typed by it is typed any
 import type { ComponentPropz } from 'react';
 import { startQuery, type Todo } from '../graphql';
 

@@ -64,7 +64,7 @@ import * as optimism from './optimistic.ts';
 import { createPages, sameParam, type PagesRun, type PagesView } from './pages.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import { callDirectives, changedBy, onDirectivesChange, type DirectiveValues } from './directives.ts';
-import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, readingNow } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, readingNow, refreshing as refreshingKey } from './reasons.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 
 export { defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
@@ -315,6 +315,13 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     refetch: (requestPolicy) => refetch(requestPolicy),
     errors: () => state.errors,
     stale: () => state.stale,
+    // `loading` with the argument's data shown, but not for a poll (the request log's tag): read as a
+    // signal, so what calls it (a component, an effect, a `computed`) follows it.
+    refreshing: () => {
+      if (!loading.value) return false;
+      const { client, key, data, stale } = state;
+      return data !== undefined && !stale && !!client && key !== undefined && refreshingKey(client, key);
+    },
   };
 
   const publish = (next: State) => {
@@ -932,6 +939,7 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
     try {
       view = run.run.read();
     } catch (thrown) {
+      refreshing.write(false);
       // A page function or the next function threw: the feed shows why.
       publish({ ...state, loading: false, error: feedError(artifact, query, new CombinedError({ networkError: thrown instanceof Error ? thrown : new Error(String(thrown)) }), 'page') });
       return;
@@ -939,9 +947,11 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
     if (!view.values) {
       // The first page is on its way, or failed: the previous argument's pages stay, stale (`keepPrevious`).
       const kept = keep && state.pages.length && !view.error ? { ...state, loading: true, stale: true } : undefined;
+      refreshing.write(false);
       publish(kept ?? { pages: NO_PAGES, hasMore: false, loading: view.loading, error: view.error, errors: NO_ERRORS, stale: false });
       return;
     }
+    refreshing.write(view.refreshing);
     const same = state.pages === view.values && state.hasMore === view.hasMore && state.loading === view.loading && state.error === view.error &&
       state.stale === view.stale && state.errors === view.errors;
     if (!same) publish({ pages: view.values, hasMore: view.hasMore, loading: view.loading, error: view.error, errors: view.errors, stale: view.stale });
@@ -1022,6 +1032,7 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
     current?.run.stop();
     current = undefined;
     lastAsked = undefined;
+    refreshing.write(false);
     // Nothing is on its way any more: the pages shown stay readable.
     if (state.loading) publish({ ...state, loading: false });
   };
@@ -1047,6 +1058,8 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
   const hasMore = new Reading<boolean>(false, sync, noFollow, watched, unwatched);
   const loading = new Reading<boolean>(true, sync, noFollow, watched, unwatched);
   const error = new Reading<FeedError | undefined>(undefined, sync, noFollow, watched, unwatched);
+  /** `isRefreshing(feed)`, not a member of the feed: a page it shows is asked for again (not by `loadMore()` nor a poll). */
+  const refreshing = new Reading<boolean>(false, sync, noFollow, watched, unwatched);
 
   const more = () => (current && !mocked ? current.run.loadMore() : Promise.resolve());
   const members = {
@@ -1069,6 +1082,7 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
     refetch: (requestPolicy) => (current && !mocked ? current.run.refetch(requestPolicy) : Promise.resolve()),
     errors: () => state.errors,
     stale: () => state.stale,
+    refreshing: () => refreshing.value,
   });
   liveMocks.set(result, (next) => {
     if (disposed) return;
@@ -1079,6 +1093,7 @@ function liveFeed(clients: Clients, compiled: CompiledFeedDefinition, argument: 
       current?.run.stop();
       current = undefined;
       mocked = next;
+      refreshing.write(false);
       const given = Array.isArray(next.data) ? (next.data as readonly unknown[]) : NO_PAGES;
       publish({ pages: given, hasMore: false, loading: next.loading, error: next.error as FeedError | undefined, errors: NO_ERRORS, stale: false });
       return;
@@ -1392,4 +1407,9 @@ export function errorsOf(target: unknown): readonly QueryErrorEntry[] {
 /** Whether a live query started with `keepPrevious: true` shows the data of an earlier argument. */
 export function isStale(target: unknown): boolean {
   return targetOf(target)?.stale() ?? false;
+}
+
+/** Whether the network is being asked again for the data a live query shows, not by a poll: `loading` with its data shown. */
+export function isRefreshing(target: unknown): boolean {
+  return targetOf(target)?.refreshing?.() ?? false;
 }

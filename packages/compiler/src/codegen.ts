@@ -49,6 +49,7 @@ export const START_PAGES = 'startPages';
 export const REFETCH = 'refetch';
 export const ERRORS_OF = 'errorsOf';
 export const IS_STALE = 'isStale';
+export const IS_REFRESHING = 'isRefreshing';
 export const USE_ACTION = 'useAction';
 export const QUERY_BOUNDARY = 'QueryBoundary';
 /** A `QueryBoundary` whose children's data may arrive after the rest: a part of one response (`@defer`). */
@@ -147,7 +148,7 @@ const OWN_PARAMETERS: Readonly<Record<(typeof OWN_OPTIONS)[number], readonly [de
 
 /**
  * Generates the TypeScript module users write their selections against. Object types
- * become interfaces, abstract types become unions of their concrete types (so that
+ * become aliases of object types (`type Todo = { ... }`), abstract types become unions of their concrete types (so that
  * `__typename` checks narrow them), and fields with arguments become methods.
  */
 export function generateSchemaModule(model: SchemaModel, options: CodegenOptions): string {
@@ -375,7 +376,7 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     entries.push(`${DEFINE_QUERY} as $${DEFINE_QUERY}`, `${DEFINE_PAGES} as $${DEFINE_PAGES}`);
     optionTypes.push('FetchOptions as $FetchOptions', 'WatchState as $WatchState', 'Watching as $Watching');
     if (hooks) {
-      entries.push(`${START_PAGES} as $${START_PAGES}`, `${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`);
+      entries.push(`${START_PAGES} as $${START_PAGES}`, `${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`, `${IS_REFRESHING} as $${IS_REFRESHING}`);
       optionTypes.push(
         'Pages as $Pages',
         'PreviousPages as $PreviousPages',
@@ -412,8 +413,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   const live = (entry: string) => signals && entry.startsWith(`${CONNECT} `);
   if (core) out += `import { ${entries.filter(own).join(', ')} } from ${JSON.stringify(CORE_RUNTIME)};\n`;
   if (signals) {
-    // Without a view library, `refetch`, `errorsOf` and `isStale` of live queries come from the signals entry too.
-    const extra = hooks ? [] : [`${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`];
+    // Without a view library, `refetch`, `errorsOf`, `isStale` and `isRefreshing` of live queries come from the signals entry too.
+    const extra = hooks ? [] : [`${REFETCH} as $${REFETCH}`, `${ERRORS_OF} as $${ERRORS_OF}`, `${IS_STALE} as $${IS_STALE}`, `${IS_REFRESHING} as $${IS_REFRESHING}`];
     out += `import { ${[...entries.filter(live), ...extra].join(', ')} } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
     out += `import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions${directed ? 'Of' : ''}, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from ${JSON.stringify(SIGNALS_RUNTIME)};\n`;
     if (!hooks) optionTypes.push('QueryErrorEntry as $QueryErrorEntry', 'RefetchOptions as $RefetchOptions');
@@ -464,10 +465,13 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       continue;
     }
     out += doc(type.description, undefined, '');
+    // Object and input types are aliases of object types, not interfaces: TypeScript lets an alias stand for an index
+    // signature (`Record<string, unknown>`), which an interface never does. What a function typed so reads of the data
+    // the compiler says itself (TACTIQL1352).
     if (isObjectType(type)) {
-      out += `export interface ${type.name} {\n  readonly __typename: '${type.name}';\n`;
+      out += `export type ${type.name} = {\n  readonly __typename: '${type.name}';\n`;
       for (const def of Object.values(type.getFields())) out += field(def);
-      out += '}\n\n';
+      out += '};\n\n';
     } else if (isInterfaceType(type) || isUnionType(type)) {
       const members = model.possibleTypes(type.name);
       out += `export type ${type.name} = ${members.length ? members.join(' | ') : 'never'};\n\n`;
@@ -475,12 +479,12 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       const values = type.getValues().map((value) => `'${value.name}'`);
       out += `export type ${type.name} = ${values.length ? values.join(' | ') : 'never'};\n\n`;
     } else if (isInputObjectType(type)) {
-      out += `export interface ${type.name} {\n`;
+      out += `export type ${type.name} = {\n`;
       for (const def of Object.values(type.getFields())) {
         out += doc(def.description, def.deprecationReason, '  ');
         out += `  readonly ${def.name}${isOptionalInput(def) ? '?' : ''}: ${input(def.type)};\n`;
       }
-      out += '}\n\n';
+      out += '};\n\n';
     }
   }
 
@@ -600,6 +604,12 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += `export const ${ERRORS_OF}: (target: unknown) => readonly $QueryErrorEntry[] = $${ERRORS_OF} as never;\n`;
       out += '\n/** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */\n';
       out += `export const ${IS_STALE}: (target: unknown) => boolean = $${IS_STALE} as never;\n`;
+      out += '\n/**\n';
+      out += ' * Whether the network is being asked again for the arguments a query (or feed) shows, from the request\n';
+      out += ' * going out until its answer is in: after a mutation, `refetch()`, `cache-and-network`. Not for a poll,\n';
+      out += ' * a first load, `loadMore()`, nor while `isStale` shows data of earlier arguments.\n';
+      out += ' */\n';
+      out += `export const ${IS_REFRESHING}: (target: unknown) => boolean = $${IS_REFRESHING} as never;\n`;
     }
     if (signals && !hooks) {
       out += '\n/** Asks the network again for what `api.live()` returned (or its data). Call it from an event handler or an effect. */\n';
@@ -608,6 +618,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       out += `export const ${ERRORS_OF}: (target: object) => readonly $QueryErrorEntry[] = $${ERRORS_OF} as never;\n`;
       out += '\n/** Whether a live query started with `{ keepPrevious: true }` shows the data of an earlier argument. */\n';
       out += `export const ${IS_STALE}: (target: object) => boolean = $${IS_STALE} as never;\n`;
+      out += '\n/** Whether the network is being asked again for the data a live query shows (not by a poll): `loading` with data shown. */\n';
+      out += `export const ${IS_REFRESHING}: (target: object) => boolean = $${IS_REFRESHING} as never;\n`;
     }
     out += '\n/** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */\n';
     out += `export interface ${API} {\n`;

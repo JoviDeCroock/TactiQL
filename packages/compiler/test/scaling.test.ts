@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,13 +12,26 @@ import { runtimeStub } from './projectRuntime.ts';
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
 
-/** Round trips per module of plain code reading schema data through the project's own non-generic helpers. */
-const PLAIN_REQUESTS: Record<BackendName, number> = { typescript: 49, tsrs: 49 };
+/**
+ * Round trips per module of plain code reading schema data through the project's own non-generic helpers: 49.05, one more
+ * per program (20 modules) than 49 with interfaces, which is the alias symbol that names the generated `Todo`.
+ */
+const PLAIN_REQUESTS: Record<BackendName, number> = { typescript: 49.05, tsrs: 49.05 };
+/**
+ * The same modules, each importing a package that makes no form (lodash), in a program that has react-hook-form: 48.9 on
+ * either backend, as before the form rule (51.9 at 3c4b884a, where every module paid for it; 52.95 at b405c959, where every
+ * module that imported a package did).
+ */
+const FORMS_IN_PROGRAM_REQUESTS: Record<BackendName, number> = { typescript: 49, tsrs: 49 };
 
-/** A project with the fixture's schema and the given modules under `src/`. */
-function project(files: Record<string, string>): string {
+/** A project with the fixture's schema and the given modules under `src/`, and the given packages of this one installed. */
+function project(files: Record<string, string>, packages: readonly string[] = []): string {
   const root = mkdtempSync(join(tmpdir(), 'tactiql-scaling-'));
   mkdirSync(join(root, 'src'));
+  for (const name of packages) {
+    mkdirSync(dirname(join(root, 'node_modules', name)), { recursive: true });
+    symlinkSync(join(import.meta.dirname, '..', 'node_modules', name), join(root, 'node_modules', name));
+  }
   copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(fixture, name), join(root, name));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, 'src', name), text);
@@ -31,8 +44,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('scaling on %s', (backend) =>
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  const compilerFor = async (files: Record<string, string>) => {
-    const root = project(files);
+  const compilerFor = async (files: Record<string, string>, packages: readonly string[] = []) => {
+    const root = project(files, packages);
     roots.push(root);
     return { root, compiler: await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend })) };
   };
@@ -351,6 +364,37 @@ export function List${n}() {
       compiler.close();
     }
   });
+
+  it('asks the checker no more about a module that imports a package making no form, with react-hook-form in the program or not', async () => {
+    // The form rule asks of a module only where it imports react-hook-form or a package that depends on it (`formPackages`,
+    // from the program's files): one importing lodash pays nothing for it, also where another module makes a form.
+    const perModule = async (forms: boolean) => {
+      const files: Record<string, string> = {};
+      for (let n = 0; n < 20; n++) {
+        files[`plain${n}.ts`] = `import { VERSION } from 'lodash';
+import { startQuery, type Todo } from './graphql';
+function texts(todos: readonly Todo[]): string[] { return todos.map((todo) => todo.text); }
+function label(todo: Todo): string { return \`\${todo.text} \${todo.done ? 'done' : 'open'}\`; }
+export function List${n}() {
+  const todos = startQuery().todos({ limit: ${n + 1} });
+  const byId = new Map(todos.map((todo) => [todo.id, todo]));
+  return [...texts(todos), ...todos.map(label), \`\${byId.size} \${VERSION}\`];
+}
+`;
+      }
+      if (forms) files['form.ts'] = "import { useForm } from 'react-hook-form';\nexport const useAppForm = useForm;\n";
+      const { root, compiler } = await compilerFor(files, ['@types/lodash', '@types/react', 'react-hook-form']);
+      try {
+        const counter = countRequests(compiler);
+        for (let n = 0; n < 20; n++) compiler.transform(join(root, 'src', `plain${n}.ts`));
+        return counter.requests / 20;
+      } finally {
+        compiler.close();
+      }
+    };
+    expect(await perModule(false)).toBeLessThanOrEqual(PLAIN_REQUESTS[backend]);
+    expect(await perModule(true)).toBeLessThanOrEqual(FORMS_IN_PROGRAM_REQUESTS[backend]);
+  }, compileLimit(2));
 
   it('asks the checker about a module in a few round trips, not one per call', async () => {
     // Every request is a synchronous round trip to the checker process: on plain code,

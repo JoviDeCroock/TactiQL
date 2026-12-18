@@ -3,6 +3,10 @@ declare namespace JSX {
     [name: string]: any;
   }
   interface Element {}
+  // `key` on any component, as React's types allow it.
+  interface IntrinsicAttributes {
+    key?: string | number | bigint | null | undefined;
+  }
   interface ElementChildrenAttribute {
     children: {};
   }

@@ -681,10 +681,69 @@ function generatedFieldAt(compiler: Compiler, file: string, offset: number): Omi
     const line = text.slice(previous, at - 1);
     at = previous;
     if (/^\s/.test(line) || !line) continue;
-    const type = /^export interface ([_A-Za-z][_0-9A-Za-z]*) \{$/.exec(line)?.[1];
+    // `export type Todo = {`, or `export interface Todo {` in a module generated before codegen wrote aliases.
+    const type = /^export (?:type ([_A-Za-z][_0-9A-Za-z]*) = |interface ([_A-Za-z][_0-9A-Za-z]*) )\{$/.exec(line)?.slice(1).find(Boolean);
     const named = type === undefined ? undefined : compiler.schema.type(type);
     if (!isObjectType(named) || !(field in named.getFields())) return undefined;
     return { fields: [`${type}.${field}`], start, end: start + field.length };
   }
   return undefined;
+}
+
+/** An inlay hint after a read of a list inside a list: for how many objects at most it is fetched (`×250`). */
+export interface ListHint {
+  /** Where the hint goes: the end of the read. */
+  at: number;
+  /** The read (`todo.comments({ first: 5 })`). */
+  start: number;
+  end: number;
+  /** `×250`; `×unbounded` when a list on the way has no limit; `×$limit×5` when a variable sets one. */
+  label: string;
+  /** Each operation's bound in the hover's words, a line each: `ListQuery: up to 50 todos · up to 5 comments each · at most 250`. */
+  tooltip: string;
+  operations: { name: string; bound: string }[];
+}
+
+/**
+ * The inlay hints of a range of a module: after each read of a list that is under another list in an operation that
+ * fetches it, the most objects it is fetched for (`ListBound.atMost`, the snapshot's `at most`), or `×unbounded`. Of
+ * several operations, the worst, listed first in the tooltip: unbounded, then a variable's, then the largest number.
+ * Made from `readsIn` with `operations` (as the hover): cheap in the module that starts the request, a walk up the
+ * importers in a fragment's module, which is a whole check when it cannot be complete (once per snapshot). Ask it for
+ * the range the editor shows.
+ */
+export function listHintsIn(compiler: Compiler, file: string, start: number, end: number): ListHint[] {
+  const frame = compiler.questionFrame();
+  const run = () => {
+    const hints: ListHint[] = [];
+    for (const read of readsIn(compiler, file, start, end, { operations: true })) {
+      if (read.kind !== 'read') continue;
+      // A list of objects: one of scalars is left bare, as in the snapshot (nothing is fetched per item of it).
+      if (!ownCoordinates(read).some((coordinate) => {
+        const field = compiler.schema.field(coordinate.type, coordinate.field);
+        return !!field && compiler.schema.compositeFieldType(field) !== undefined;
+      })) continue;
+      // The read is the list itself (its own step is the last), under at least one more.
+      const nested = (read.operations ?? []).filter((operation) => {
+        const steps = operation.bound?.steps;
+        return !!steps && steps.length >= 2 && steps.at(-1)!.path.join('.') === operation.path.join('.');
+      });
+      if (!nested.length) continue;
+      // The worst first: a list with no limit on the way, then one a variable limits, then the most objects.
+      const rank = (bound: ListBound) => bound.steps.some((step) => step.by === 'unbounded') ? Infinity
+        : bound.steps.some((step) => step.by === 'variable') ? Number.MAX_SAFE_INTEGER : bound.atMost ?? 0;
+      const bounds = nested.map((operation) => ({ name: operation.name, bound: operation.bound! })).sort((a, b) => rank(b.bound) - rank(a.bound));
+      const worst = bounds[0]!.bound;
+      // One sign throughout (`×$limit×5`): the snapshot's `·` separates steps.
+      const label = worst.steps.some((step) => step.by === 'unbounded')
+        ? '×unbounded'
+        : worst.atMost === undefined
+          ? `×${worst.steps.map((step) => (step.by === 'variable' ? `$${step.variable}` : String(step.limit))).join('×')}`
+          : `×${worst.atMost}`;
+      const operations = [...new Map(bounds.map(({ name, bound }) => [`${name} ${boundLine(bound)}`, { name, bound: boundLine(bound) }])).values()];
+      hints.push({ at: read.end, start: read.start, end: read.end, label, tooltip: operations.map((each) => `${each.name}: ${each.bound}`).join('\n'), operations });
+    }
+    return hints;
+  };
+  return frame ? within(frame, run) : run();
 }

@@ -36,6 +36,7 @@ declare module '@tactiql/runtime/react' {
   export function temporaryId(): string;
   export const errorsOf: unknown;
   export const isStale: unknown;
+  export const isRefreshing: unknown;
   export const QueryBoundary: unknown;
   export function Later(props: { pending?: unknown; fallback?: (error: Error, retry: () => void) => unknown; children?: unknown }): JSX.Element;
   export function useAction<A extends unknown[], R>(
@@ -111,4 +112,9 @@ declare module '@tactiql/runtime/react' {
 
 declare module '@tactiql/runtime/testing' {
   export function mock<T>(data: unknown): T;
+  // What the generated graphql.testing.ts imports; no fixture calls them.
+  export type SchemaTable = object;
+  export type MockFixture<Q, M, S> = { query?: Partial<Q>; mutation?: Partial<M>; subscription?: Partial<S> };
+  export type ExactFixture<F, G> = unknown;
+  export function bindMockClient<F>(table: SchemaTable): unknown;
 }

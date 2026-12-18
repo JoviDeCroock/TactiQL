@@ -3,7 +3,7 @@
 import { defineQuery as $defineQuery, definePages as $definePages } from "@tactiql/runtime";
 import { connect as $connect } from "@tactiql/runtime/signals";
 import type { Live as $Live, LiveFeed as $LiveFeed, LiveOptions as $LiveOptions, LivePreviousFeed as $LivePreviousFeed, ReadonlySignal as $ReadonlySignal } from "@tactiql/runtime/signals";
-import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@tactiql/runtime/preact";
+import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, isRefreshing as $isRefreshing } from "@tactiql/runtime/preact";
 import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@tactiql/runtime/preact";
 
 /** Suspense and an error boundary in one: `<QueryBoundary pending={...} fallback={(error, retry) => ...}>`. */
@@ -24,7 +24,7 @@ export const useAction: typeof $useAction = $useAction;
 
 export type CacheControlScope = 'PUBLIC' | 'PRIVATE';
 
-export interface Character {
+export type Character = {
   readonly __typename: 'Character';
   /** The id of the character. */
   readonly id: string | null;
@@ -51,15 +51,15 @@ export interface Character {
   readonly episode: readonly (Episode | null)[];
   /** Time at which the character was created in the database. */
   readonly created: string | null;
-}
+};
 
-export interface Characters {
+export type Characters = {
   readonly __typename: 'Characters';
   readonly info: Info | null;
   readonly results: readonly (Character | null)[] | null;
-}
+};
 
-export interface Episode {
+export type Episode = {
   readonly __typename: 'Episode';
   /** The id of the episode. */
   readonly id: string | null;
@@ -73,34 +73,34 @@ export interface Episode {
   readonly characters: readonly (Character | null)[];
   /** Time at which the episode was created in the database. */
   readonly created: string | null;
-}
+};
 
-export interface Episodes {
+export type Episodes = {
   readonly __typename: 'Episodes';
   readonly info: Info | null;
   readonly results: readonly (Episode | null)[] | null;
-}
+};
 
-export interface FilterCharacter {
+export type FilterCharacter = {
   readonly name?: string | null;
   readonly status?: string | null;
   readonly species?: string | null;
   readonly type?: string | null;
   readonly gender?: string | null;
-}
+};
 
-export interface FilterEpisode {
+export type FilterEpisode = {
   readonly name?: string | null;
   readonly episode?: string | null;
-}
+};
 
-export interface FilterLocation {
+export type FilterLocation = {
   readonly name?: string | null;
   readonly type?: string | null;
   readonly dimension?: string | null;
-}
+};
 
-export interface Info {
+export type Info = {
   readonly __typename: 'Info';
   /** The length of the response. */
   readonly count: number | null;
@@ -110,9 +110,9 @@ export interface Info {
   readonly next: number | null;
   /** Number of the previous page (if it exists) */
   readonly prev: number | null;
-}
+};
 
-export interface Location {
+export type Location = {
   readonly __typename: 'Location';
   /** The id of the location. */
   readonly id: string | null;
@@ -126,15 +126,15 @@ export interface Location {
   readonly residents: readonly (Character | null)[];
   /** Time at which the location was created in the database. */
   readonly created: string | null;
-}
+};
 
-export interface Locations {
+export type Locations = {
   readonly __typename: 'Locations';
   readonly info: Info | null;
   readonly results: readonly (Location | null)[] | null;
-}
+};
 
-export interface Query {
+export type Query = {
   readonly __typename: 'Query';
   /** Get a specific character by ID */
   character(args: { id: string }): Character | null;
@@ -154,7 +154,7 @@ export interface Query {
   episodes(args?: { page?: number | null; filter?: FilterEpisode | null }): Episodes | null;
   /** Get a list of episodes selected by ids */
   episodesByIds(args: { ids: readonly string[] }): readonly (Episode | null)[] | null;
-}
+};
 
 /** The argument list of a definition after the query root: none, one, or one with a default. */
 type $Params = [] | [arg: unknown] | [arg?: unknown];
@@ -268,6 +268,13 @@ export const errorsOf: (target: unknown) => readonly $QueryErrorEntry[] = $error
 
 /** Whether a query started with `{ keepPrevious: true }` shows the data of earlier arguments while new data loads. */
 export const isStale: (target: unknown) => boolean = $isStale as never;
+
+/**
+ * Whether the network is being asked again for the arguments a query (or feed) shows, from the request
+ * going out until its answer is in: after a mutation, `refetch()`, `cache-and-network`. Not for a poll,
+ * a first load, `loadMore()`, nor while `isStale` shows data of earlier arguments.
+ */
+export const isRefreshing: (target: unknown) => boolean = $isRefreshing as never;
 
 /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: `connect(client)`. */
 export interface $Api {

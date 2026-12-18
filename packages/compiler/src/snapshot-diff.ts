@@ -723,14 +723,15 @@ function headline(change: Change): string {
 }
 
 /** What the change costs, in words: the terminal's form. */
-export function formatDiff(diff: SnapshotDiff, base: DiffBase): string {
-  const lines = [summaryLine(diff, base), ''];
+export function formatDiff(diff: SnapshotDiff, base: DiffBase, files?: readonly string[]): string {
+  const lines = [summaryLine(diff, base, files), ''];
   for (const operation of diff.operations) lines.push(...operationLines(operation), '');
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
-function summaryLine(diff: SnapshotDiff, base: DiffBase): string {
-  const against = `${base.ref}${base.mergeBase ? ` (merge base ${base.commit.slice(0, 9)})` : ` (${base.commit.slice(0, 9)})`}`;
+/** `tactiql diff against origin/main (merge base 1a2b3c4d5)[ for src/TodoItem.tsx]: 2 operations changed.` */
+function summaryLine(diff: SnapshotDiff, base: DiffBase, files?: readonly string[]): string {
+  const against = `${base.ref}${base.mergeBase ? ` (merge base ${base.commit.slice(0, 9)})` : ` (${base.commit.slice(0, 9)})`}${files?.length ? ` for ${files.join(', ')}` : ''}`;
   if (!diff.operations.length) return `tactiql diff against ${against}: no operation changes.`;
   const added = diff.operations.filter((operation) => operation.status === 'added').length;
   const removed = diff.operations.filter((operation) => operation.status === 'removed').length;
@@ -792,8 +793,8 @@ function throughLine(through: NonNullable<NonNullable<OperationDiff['renamed']>[
 }
 
 /** A pull request comment: a summary line per operation, details folded. */
-export function formatDiffMarkdown(diff: SnapshotDiff, base: DiffBase): string {
-  const lines = [`**${summaryLine(diff, base).replace(': ', '**: ')}`];
+export function formatDiffMarkdown(diff: SnapshotDiff, base: DiffBase, files?: readonly string[]): string {
+  const lines = [`**${summaryLine(diff, base, files).replace(': ', '**: ')}`];
   if (!diff.operations.length) return `${lines.join('\n')}\n`;
   lines.push('');
   for (const operation of diff.operations) {

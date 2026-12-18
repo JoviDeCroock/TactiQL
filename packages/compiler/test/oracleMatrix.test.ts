@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { buildSchema, type GraphQLSchema } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Compiler, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
-import { againCells, cells, componentCells, componentModules, promiseCells, quiet, throughCells, type Cell, throwCells, throwing, untypedModules, writeCells, writes } from './oracleCells.ts';
+import { againCells, cells, componentCells, componentModules, copyCells, promiseCells, quiet, throughCells, type Cell, throwCells, throwing, untypedModules, writeCells, writes } from './oracleCells.ts';
 import { createElement, documentsOf, judge, pathKey, ProgramLoader, Recorder, render, saidOf, selects, type Marked, type Verdict } from './oracleRecorder.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -12,7 +12,7 @@ const fixture = join(here, 'fixtures', 'soundness');
 
 const promises = promiseCells();
 const awaited = new Map(promises.map((cell) => [cell.name, cell.awaited]));
-const all = [...cells(), ...throughCells(), ...componentCells(), ...writeCells(), ...throwCells(), ...promises, ...againCells()];
+const all = [...cells(), ...throughCells(), ...componentCells(), ...writeCells(), ...throwCells(), ...promises, ...againCells(), ...copyCells()];
 // The large families repeat the same cases for each container or reader.
 
 /**
@@ -29,7 +29,7 @@ async function run(cell: Cell, file: string, schema: GraphQLSchema, marked: read
       let threw: unknown;
       try {
         const { Cell } = loader.load(file) as { Cell: (...args: unknown[]) => unknown };
-        if (family === 'renders') await render(createElement(Cell as never, { flag } as never));
+        if (family === 'renders' || family === 'copies') await render(createElement(Cell as never, { flag } as never));
         else if (cell.name === 'again_union') await render(createElement(Cell as never, { item: recorder.object(variant ? 'User' : 'Todo', 'prop:item') } as never));
         else if (family === 'again') {
           const todo = recorder.object('Todo', 'prop:todo');
@@ -63,14 +63,19 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
   // the run only for the first item, so whether the others would be read is not explored; the rest are listed by name.
   const refused = (names: readonly string[]) => {
     const unexplored = names.filter((name) => /_(next|iteratorNext)$/.test(name));
-    const candidates = names.filter((name) => !unexplored.includes(name));
+    // The `through` cells hand the data to a function typed any (`throughCells`): the compiler cannot see what it does,
+    // and the run's stub of it reads nothing, so every read selected says nothing about the refusal.
+    const unknown = names.filter((name) => name.startsWith('through_'));
+    // Cells where every piece of code involved was visible to the compiler.
+    const candidates = names.filter((name) => !unexplored.includes(name) && !unknown.includes(name));
     return `${names.length} refused with every read selected (${unexplored.length} next()/iterator cells, not explored; ` +
+      `${unknown.length} refused about code of unknown behaviour (the run's stub reads nothing): ${unknown.join(', ')}; ` +
       `${candidates.length} false positive candidates${candidates.length ? `: ${candidates.join(', ')}` : ''})`;
   };
   const ran = { programs: 0, loose: [] as string[], handed: 0, refusedAllSelected: [] as string[], threw: 0 };
 
   beforeAll(async () => {
-    expect(all.length).toBe(2157);
+    expect(all.length).toBe(2841);
     rmSync(root, { recursive: true, force: true });
     mkdirSync(join(root, 'src', 'cells'), { recursive: true });
     for (const name of ['schema.graphql', 'tsconfig.json']) cpSync(join(fixture, name), join(root, name));

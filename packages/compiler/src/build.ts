@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isPackagePath } from './builtins.ts';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Dirent } from 'node:fs';
+import { sourceText } from './source-text.ts';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
 import { loadConfig, reloadConfig, resolveConfig, type TactiqlConfig, type ResolvedConfig } from './config.ts';
@@ -782,7 +783,8 @@ export class BuildSession {
 
   /** Takes a file as it is now into account (see `accounted`); a file gone is forgotten. */
   private takeAccount(file: string): void {
-    const text = readText(file);
+    // As `accountAll` digests it: the text the checker holds, without a byte order mark.
+    const text = plainText(file);
     if (text === undefined) this.accounted.delete(file);
     else this.accounted.set(file, digestText(text));
   }
@@ -795,7 +797,7 @@ export class BuildSession {
    */
   private differs(file: string): boolean {
     if (this.missing.includes(file) || isDirectory(file)) return true;
-    const text = readText(file);
+    const text = plainText(file);
     const held = this.compiler!.sourceTextOf(file);
     if (held !== undefined && held !== text) return true;
     const before = this.accounted.get(file);
@@ -855,6 +857,12 @@ function readText(file: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** A file's text as the checker holds it, without a byte order mark (see source-text.ts). */
+function plainText(file: string): string | undefined {
+  const text = readText(file);
+  return text === undefined ? undefined : sourceText(text);
 }
 
 function realpath(path: string): string {

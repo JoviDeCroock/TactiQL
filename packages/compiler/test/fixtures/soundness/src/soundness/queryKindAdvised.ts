@@ -1,4 +1,4 @@
-import { connect, defineQuery, startPages, startQuery, type Client } from '../graphql';
+import { connect, defineQuery, startPages, startQuery } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // What each message of queryKindErrors.ts says to write.
 const api = connect({} as Client);

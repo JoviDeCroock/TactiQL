@@ -101,10 +101,11 @@ const bindings = createBindings({
   streamsOnServer: true,
 });
 export const { startQuery, startMutation, startSubscription, startPages, useAction } = bindings;
-/** `refetch`, `errorsOf` and `isStale` of what `startQuery(todo)` returned are of its own query (see `againTarget`). */
+/** `refetch`, `errorsOf`, `isStale` and `isRefreshing` of what `startQuery(todo)` returned are of its own query (see `againTarget`). */
 export const refetch: typeof bindings.refetch = (target, options) => bindings.refetch(againTarget(target), options);
 export const errorsOf: typeof bindings.errorsOf = (target) => bindings.errorsOf(againTarget(target));
 export const isStale: typeof bindings.isStale = (target) => bindings.isStale(againTarget(target));
+export const isRefreshing: typeof bindings.isRefreshing = (target) => bindings.isRefreshing(againTarget(target));
 
 /** `startQuery(todo)` as compiled: the object again by its key, waiting on this client's overlays while its key is temporary (see again.ts). */
 export const again = createAgain(useClient, { useState, useLayoutEffect });
