@@ -5085,6 +5085,8 @@ export class ModuleAnalysis extends Operations {
     // Columns the key walk could not open, said at the value already (TACTIQL1055, see `libraryKeys`): one cause, one diagnostic.
     const start = node.getStart(this.sourceFile);
     if (this.diagnostics.some((diagnostic) => diagnostic.code === codes.callbackUnbound && diagnostic.start === start && diagnostic.end === node.end)) return;
+    // `Object.entries(todo)` inside a cast that erases the data: said once, at the cast (see `erasure`).
+    if (this.erasedAround(node)) return;
     const count = this.diagnostics.length;
     if (!this.castBack(node)) this.reportUntraceable(node, why, at);
     // One origin lost, one diagnostic: grouped once the module is done (see `groupUntraced`).
@@ -22953,14 +22955,46 @@ export class ModuleAnalysis extends Operations {
     };
     operand.forEachChild(visit);
     this.prefetchTypes(inputs);
-    const input = inputs.find((node) => this.carriedAt(node).length || this.typeHolds(this.typeAt(node)));
+    const held = (node: Ast.Node) => this.carriedAt(node).length > 0 || this.typeHolds(this.typeAt(node));
+    // Through `Object.fromEntries(Object.entries(todo))`: the data handed to the innermost call, and the calls named, on an
+    // alias as on an interface (where what Object.entries gives back is typed `any`).
+    const through: string[] = [];
+    let inner: Ast.Node = operand;
+    for (let call = this.entriesCall(inner); call; call = this.entriesCall(inner)) {
+      through.unshift(call.name);
+      inner = call.argument;
+    }
+    const input = (through.length > 0 && held(inner) ? this.skipOuter(inner) : undefined) ?? inputs.find(held);
     if (!input) return undefined;
     const why =
-      `"${this.text(input)}" passes through ${this.checker.typeToString(this.typeAt(operand))} here and comes back typed as ` +
+      `"${this.text(input)}" passes through ${through.length ? through.join(' and ') : this.checker.typeToString(this.typeAt(operand))} here and comes back typed as ` +
       `${this.checker.typeToString(target)}, so the fields read from it cannot be followed back to the query. ` +
       `Use "${this.text(input)}" itself (or a copy like { ...${this.text(input)} }) instead of a round trip through an untyped value`;
     this.erasures.set(key, why);
     return why;
+  }
+
+  /**
+   * `Object.entries(x)`, `Object.values(x)`, `Object.fromEntries(x)`: calls that give back what they are given as entries or
+   * values, under a type that names no field. (`Object.keys` gives back names only, no data.)
+   */
+  private entriesCall(node: Ast.Node): { name: string; argument: Ast.Node } | undefined {
+    const inner = this.skipOuter(node);
+    if (inner.kind !== this.kind.CallExpression || (inner as Ast.CallExpression).arguments.length !== 1) return undefined;
+    const member = this.calleeMember((inner as Ast.CallExpression).expression);
+    if (!member?.name || !['entries', 'values', 'fromEntries'].includes(member.name) || !this.isGlobalObject(member.receiver, 'Object')) return undefined;
+    return { name: `Object.${member.name}`, argument: (inner as Ast.CallExpression).arguments[0]! };
+  }
+
+  /** Whether `node` is such a call, inside such calls, that a cast which erases the data holds (`erasure`). */
+  private erasedAround(node: Ast.Node): boolean {
+    const k = this.kind;
+    if (!this.entriesCall(node)) return false;
+    let outer = node;
+    while (outer.parent?.kind === k.ParenthesizedExpression || (outer.parent && same(this.entriesCall(outer.parent)?.argument, outer))) outer = outer.parent!;
+    const cast = outer.parent;
+    return !!cast && (cast.kind === k.AsExpression || cast.kind === k.TypeAssertionExpression) &&
+      same((cast as Ast.AsExpression).expression, outer) && !!this.erasure(cast);
   }
 
   /**
