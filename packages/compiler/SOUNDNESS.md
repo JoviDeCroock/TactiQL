@@ -645,6 +645,7 @@ analysis.
 | `formHandlers` | 1 | path | whether the declaration of a function given to a form's method is in this module, and only then whether it is a function or a `const` of a function written out, to follow it as one written there |
 | `formKeys` | 1 | path | whether the declaration a name written where a form takes a path points to is a `const` of this module, and only then its initializer |
 | `libraryColumn` | 2 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
+| `helperTies` | 1 | nodes | the type alias or interface a column helper's type is declared by, out of sight: the names of its type parameters, matched to what the helper's type gives them |
 | `madeColumns` | 1 | path |  |
 | `addedMemberOwner` | 3 | path | whether a member is declared only by signatures of the project's interfaces, and whether the type it is read on is the library's with an interface of the project merged in (paths and kinds) |
 | `hasInstanceRuns` | 1 | path |  |
