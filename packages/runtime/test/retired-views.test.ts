@@ -46,7 +46,11 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
     const show = (ids: readonly string[] | 'list', under = client) =>
       view.render(under, view.h('div', { key: 'screen', 'data-screen': '' }, ...(ids === 'list' ? [view.h(app.List, { key: 'list' })] : ids.map((id, index) => view.h(app.ById, { key: `s${index}`, id })))), view.h(app.Mutator, { key: 'mutator' }));
     const screen = () => document.querySelector('[data-screen]')?.textContent ?? '';
-    /** Nothing loading, and neither the screen nor the requests change for 80 ms. */
+    /**
+     * Nothing loading, and neither the screen nor the requests change for 80 ms: that nothing more
+     * follows. It is no wait for a request (a busy machine may not have rendered in 80 ms): a test
+     * waits for the requests and log lines it expects first (`until`).
+     */
     const settled = async () => {
       for (let last = ''; ; ) {
         await until(() => expect(view.text()).not.toMatch(/Loading/));
@@ -77,10 +81,13 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
       // Another todo's toggle: urql's cache lets go of t1's result; a view that stayed mounted is patched and asks nothing.
       await w.app.handles.toggle('t2');
       await sleep(60);
+      const sends = asks ? ['ByIdQuery t1', 'toggle_toggleMutation t2'] : ['toggle_toggleMutation t2'];
       w.show(['t1']);
+      await until(() => expect(w.screen()).toBe('t1 one open by Ada;'));
+      await until(() => expect(w.sentFrom(from)).toEqual(sends));
       await w.settled();
       expect(w.screen()).toBe('t1 one open by Ada;');
-      expect(w.sentFrom(from)).toEqual(asks ? ['ByIdQuery t1', 'toggle_toggleMutation t2'] : ['toggle_toggleMutation t2']);
+      expect(w.sentFrom(from)).toEqual(sends);
     } finally {
       w.view.unmount();
     }
@@ -105,10 +112,14 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
       }
       await sleep(60);
       expect(retiredKeys(w.client)).toHaveLength(asks ? 0 : 1);
+      const list = `list: ${ids.map((id, index) => `${id} ${index < toggles ? 'done' : 'open'}`).join(', ')};`;
+      const sends = [...ids.slice(0, toggles).map((id) => `toggleKeep_toggleMutation ${id}`), ...(asks ? ['ListQuery'] : [])].sort();
       w.show('list');
+      await until(() => expect(w.screen()).toBe(list));
+      await until(() => expect(w.sentFrom(from)).toEqual(sends));
       await w.settled();
-      expect(w.screen()).toBe(`list: ${ids.map((id, index) => `${id} ${index < toggles ? 'done' : 'open'}`).join(', ')};`);
-      expect(w.sentFrom(from)).toEqual([...ids.slice(0, toggles).map((id) => `toggleKeep_toggleMutation ${id}`), ...(asks ? ['ListQuery'] : [])].sort());
+      expect(w.screen()).toBe(list);
+      expect(w.sentFrom(from)).toEqual(sends);
     } finally {
       w.view.unmount();
     }
@@ -130,6 +141,8 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
       await w.app.handles.toggle('t2');
       await w.server.change('t1', 'changed');
       w.show(kept ? ['t1', 't2'] : ['t2']);
+      // t2's mount asks: its request is in the log before the refetch's lines are counted from here.
+      await until(() => expect(w.sentFrom(from)).toEqual(['ByIdQuery t2', 'toggle_toggleMutation t2']));
       await w.settled();
       const logged = log.length;
       await w.app.handles.refetchById.t2!();
@@ -139,12 +152,15 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
         w.show([]);
         await w.settled();
       }
+      // The refetch is `refetch`; the screen shown again is a `mount` the cache answered with what the screen showed.
+      const lines = ['query App_ByIdQuery (refetch)', ...(kept ? [] : ['query App_ByIdQuery (mount) [cache: kept]'])];
       w.show(['t1']);
+      await until(() => expect(w.screen()).toBe('t1 one open by Ada;'));
+      await until(() => expect(log.lines.slice(logged)).toEqual(lines));
       await w.settled();
       expect(w.screen()).toBe('t1 one open by Ada;');
       expect(w.sentFrom(from)).toEqual(['ByIdQuery t2', 'ByIdQuery t2', 'toggle_toggleMutation t2']);
-      // The refetch is `refetch`; the screen shown again is a `mount` the cache answered with what the screen showed.
-      expect(log.lines.slice(logged)).toEqual(['query App_ByIdQuery (refetch)', ...(kept ? [] : ['query App_ByIdQuery (mount) [cache: kept]'])]);
+      expect(log.lines.slice(logged)).toEqual(lines);
     } finally {
       w.view.unmount();
     }
@@ -168,6 +184,8 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
       await sleep(60);
       const logged = log.length;
       w.show('list');
+      await until(() => expect(w.screen()).toBe('list: t1 done, t2 done, t3 open;'));
+      await until(() => expect(log.lines.slice(logged)).toEqual([`query App_ListQuery (mount) ${patched}`]));
       await w.settled();
       expect(w.screen()).toBe('list: t1 done, t2 done, t3 open;');
       expect(log.lines.slice(logged)).toEqual([`query App_ListQuery (mount) ${patched}`]);
@@ -177,6 +195,7 @@ describe.each(frameworks)('views that left the screen: %s', (framework) => {
       await w.settled();
       const again = log.length;
       w.show('list');
+      await until(() => expect(log.lines.slice(again)).toEqual([`query App_ListQuery (mount) [cache]`]));
       await w.settled();
       expect(log.lines.slice(again)).toEqual([`query App_ListQuery (mount) [cache]`]);
     } finally {
