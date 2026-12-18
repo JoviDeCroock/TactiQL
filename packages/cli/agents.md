@@ -351,12 +351,12 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 1. Edit, then run `tactiql check <changed files> --json` in the package that has `tactiql.config.*` (a monorepo's
    app, not its root). Exit code 0: done, once each `"severity": "note"` is read (TACTIQL1342: fetched whatever a guard says; follow `help` or keep it) and each string of `notes` (types without a key, with Graphcache: the config's `keys`, or `embedKeyless: true` where they are embedded on purpose; keys of enums or Booleans only: the config's `keys`; `tactiql agents mutations`).
    1: fix every `"severity": "error"`, run it again. 2: the command or config is wrong (`--config`, `--cwd`). Then `tactiql
-   codegen` and `tactiql diff`: state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
+   codegen` and `tactiql diff <changed files>` (what this edit costs; without files, the whole branch): state its cost lines (new request, `per item of`, a response) in your summary (`costs`).
 2. When a diagnostic has `fix`, apply its `edits` as they are (`tactiql check --fix` applies every one). Else follow `help`: the recipe for its cause (`recipe.id`; `tactiql explain <code>` lists them).
 3. `tactiql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
    ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled, 2 when no operation's name contains it).
 4. `tactiql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
-   an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read; `why Type.field --json`: every read of a field and the operations that fetch it, before changing the field.
+   an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read; `why Type.field --json`: every read of a field and the operations that fetch it, before changing the field. `tactiql at <position>` (as a diagnostic, tsc's `file(line,col)` or `grep -n` prints it): what an editor's hover says (the operations that fetch the read, with their limits), where the schema defines the field, how many reads it has (`--reads`); nothing read there: the nearest reads, exit code 1. `tactiql at <file>`: the requests and fragments the module makes.
 5. A runtime error `tactiql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
    `any` around it and type the value with the generated types (if `tactiql print` selects it: a stale build, restart).
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@tactiql/runtime`).
@@ -366,8 +366,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 
 ## Commands
 
-With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `diagnostics`, `durationMs`, and what
-is listed below) and nothing on stderr unless it failed (exit code 2).
+With `--json`, a command prints one JSON object on stdout (`version`, `ok`, `diagnostics`, `durationMs`, and what is listed below) and nothing on stderr unless it failed (exit code 2).
 
 ```
 check [files...]           operations: [{ name, kind, id, file }], feeds (other modules' operations their reads are in), topics, notes (strings, not in diagnostics: no snapshot kept, an old guide in AGENTS.md or CLAUDE.md); --fix: fixed; --watch: a line per change, + changed
@@ -376,7 +375,8 @@ print [files|names...]     operations: [{ name, kind, id, file, document, variab
                            fragments: [{ name, on, file, document, sent: [{ document, operations }] }]; --fixture <Name> [--type <T>]: fixtures, screen
 why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }], operations: [{ operation, via, path, conditions }],
                            untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path, when? }]
-diff [--base <ref>]        base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?, changes: [{ kind, field?, ... }] }], counts; --markdown, --fail-on <kinds>
+diff [files] [--base <r>]  base: { ref, commit, mergeBase }, files?, operations: [{ name, kind, at, status, id?, changes: [{ kind, field?, ... }] }], counts; --markdown, --fail-on <kinds>
+at <file>:<line>[:<col>]   reads: [{ line, column, text, fields, landsIn?, operations?, error?, schema: [{ file, line, column, description?, deprecated? }], fieldReads }], nearest?; a file: lenses: [{ name, kind, line, column, title }]
 explain [code] | agents [topic] (--topics, --all) | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init
 ```
 

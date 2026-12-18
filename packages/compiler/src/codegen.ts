@@ -147,7 +147,7 @@ const OWN_PARAMETERS: Readonly<Record<(typeof OWN_OPTIONS)[number], readonly [de
 
 /**
  * Generates the TypeScript module users write their selections against. Object types
- * become interfaces, abstract types become unions of their concrete types (so that
+ * become aliases of object types (`type Todo = { ... }`), abstract types become unions of their concrete types (so that
  * `__typename` checks narrow them), and fields with arguments become methods.
  */
 export function generateSchemaModule(model: SchemaModel, options: CodegenOptions): string {
@@ -464,10 +464,13 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       continue;
     }
     out += doc(type.description, undefined, '');
+    // Object and input types are aliases of object types, not interfaces: TypeScript lets an alias stand for an index
+    // signature (`Record<string, unknown>`), which an interface never does. What a function typed so reads of the data
+    // the compiler says itself (TACTIQL1352).
     if (isObjectType(type)) {
-      out += `export interface ${type.name} {\n  readonly __typename: '${type.name}';\n`;
+      out += `export type ${type.name} = {\n  readonly __typename: '${type.name}';\n`;
       for (const def of Object.values(type.getFields())) out += field(def);
-      out += '}\n\n';
+      out += '};\n\n';
     } else if (isInterfaceType(type) || isUnionType(type)) {
       const members = model.possibleTypes(type.name);
       out += `export type ${type.name} = ${members.length ? members.join(' | ') : 'never'};\n\n`;
@@ -475,12 +478,12 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
       const values = type.getValues().map((value) => `'${value.name}'`);
       out += `export type ${type.name} = ${values.length ? values.join(' | ') : 'never'};\n\n`;
     } else if (isInputObjectType(type)) {
-      out += `export interface ${type.name} {\n`;
+      out += `export type ${type.name} = {\n`;
       for (const def of Object.values(type.getFields())) {
         out += doc(def.description, def.deprecationReason, '  ');
         out += `  readonly ${def.name}${isOptionalInput(def) ? '?' : ''}: ${input(def.type)};\n`;
       }
-      out += '}\n\n';
+      out += '};\n\n';
     }
   }
 

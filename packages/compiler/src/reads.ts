@@ -681,7 +681,8 @@ function generatedFieldAt(compiler: Compiler, file: string, offset: number): Omi
     const line = text.slice(previous, at - 1);
     at = previous;
     if (/^\s/.test(line) || !line) continue;
-    const type = /^export interface ([_A-Za-z][_0-9A-Za-z]*) \{$/.exec(line)?.[1];
+    // `export type Todo = {`, or `export interface Todo {` in a module generated before codegen wrote aliases.
+    const type = /^export (?:type ([_A-Za-z][_0-9A-Za-z]*) = |interface ([_A-Za-z][_0-9A-Za-z]*) )\{$/.exec(line)?.slice(1).find(Boolean);
     const named = type === undefined ? undefined : compiler.schema.type(type);
     if (!isObjectType(named) || !(field in named.getFields())) return undefined;
     return { fields: [`${type}.${field}`], start, end: start + field.length };

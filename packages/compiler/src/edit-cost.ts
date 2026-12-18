@@ -9,7 +9,7 @@
  * the edit changes what they ask again after.
  */
 import { relative, sep } from 'node:path';
-import type { Compiler } from './compiler.ts';
+import type { Compiler, LinkedOperation } from './compiler.ts';
 import { diffSnapshots, operationLines, type Change, type OperationDiff } from './snapshot-diff.ts';
 import { namesakesIn, parseSnapshot, sectionsOf, snapshotOf, type Snapshot, type SnapshotOperation } from './snapshot.ts';
 import { within } from './text-reads.ts';
@@ -89,23 +89,11 @@ function ownCost(compiler: Compiler, file: string, base: string): EditCost[] | u
 function wholeCost(compiler: Compiler, file: string, base: string): EditCost[] | undefined {
   const analysis = compiler.analyze(file);
   if (!analysis) return undefined;
-  const place = placeOf(compiler, file);
   const all = compiler.check().operations;
-  // Those the module starts, and those its fragments are part of.
-  const mine = all.filter((operation) => operation.file === file || operation.dependencies.includes(file));
-  const names = new Set(mine.map((operation) => operation.name));
   const before = parseSnapshot(base);
   const diff = diffSnapshots(before, snapshotOf(compiler, all), namesakesIn(compiler));
-  const queries = mine.filter((operation) => operation.kind === 'query').map((operation) => operation.name);
-  const concerns = (operation: OperationDiff) => {
-    if (names.has(operation.name)) return true;
-    const was = before.operations.find((each) => each.name === operation.name);
-    if (operation.status === 'removed' && was && startsIn(was, place)) return true;
-    // A mutation or a subscription: what it does to these queries after it, or selects for this module's reads.
-    return operation.changes.some((change) =>
-      (change.query !== undefined && change.query.split(', ').some((query) => queries.includes(query))) ||
-      (change.kind === 'shared' && change.because?.includes(place)));
-  };
+  const { mine, concerns } = concerning(compiler, all, before, [file]);
+  const names = new Set(mine.map((operation) => operation.name));
   const ir = new Map(analysis.operations.map((operation) => [operation.name, operation]));
   const out: EditCost[] = [];
   for (const operation of mine) {
@@ -117,6 +105,31 @@ function wholeCost(compiler: Compiler, file: string, base: string): EditCost[] |
     out.push(entry(operation.name, operation.kind, operation, undefined, linked?.file));
   }
   return out;
+}
+
+/**
+ * The operations an edit of some modules concerns, of a whole check's (`all`) against the base's snapshot: those the
+ * modules start and those their fragments are part of (`mine`); and of a diff, also an operation removed from one of
+ * them, and a mutation or a subscription whose changes name one of those queries (asked again, patched) or the
+ * modules' reads (`shared`, for other queries). What `editCost`'s second stage and `tactiql diff <file...>` keep.
+ */
+export function concerning(compiler: Compiler, all: readonly LinkedOperation[], before: Snapshot, files: readonly string[]): {
+  mine: LinkedOperation[];
+  concerns: (operation: OperationDiff) => boolean;
+} {
+  const places = files.map((file) => placeOf(compiler, file));
+  const mine = all.filter((operation) => files.some((file) => operation.file === file || operation.dependencies.includes(file)));
+  const names = new Set(mine.map((operation) => operation.name));
+  const queries = mine.filter((operation) => operation.kind === 'query').map((operation) => operation.name);
+  const concerns = (operation: OperationDiff) => {
+    if (names.has(operation.name)) return true;
+    const was = before.operations.find((each) => each.name === operation.name);
+    if (operation.status === 'removed' && was && places.some((place) => startsIn(was, place))) return true;
+    return operation.changes.some((change) =>
+      (change.query !== undefined && change.query.split(', ').some((query) => queries.includes(query))) ||
+      (change.kind === 'shared' && places.some((place) => change.because?.includes(place))));
+  };
+  return { mine, concerns };
 }
 
 function entry(name: string, kind: string, diff: OperationDiff | undefined, ir?: { start: number; end: number }, file?: string): EditCost {

@@ -36,6 +36,7 @@ export {
 } from './diagnostics.ts';
 export type { Code, CodeInfo, Diagnostic, Fix, FormatOptions, Recipe, RecipeId, RelatedLocation, Severity, TextEdit } from './diagnostics.ts';
 export { applyFixes } from './fixes.ts';
+export { BYTE_ORDER_MARK, hasByteOrderMark, readSourceText, sourceText, withMarkOf } from './source-text.ts';
 export { findTopic, TOPIC_NAMES, TOPICS } from './topics.ts';
 export type { Topic, TopicInfo } from './topics.ts';
 export type { FixedFile } from './fixes.ts';
@@ -95,7 +96,7 @@ export {
   writeSnapshot,
 } from './snapshot.ts';
 export type { Snapshot, SnapshotState, SnapshotField, SnapshotOperation } from './snapshot.ts';
-export { decidedElsewhere, editCost, NOT_COUNTED, type EditCost, type EditCostOptions } from './edit-cost.ts';
+export { concerning, decidedElsewhere, editCost, NOT_COUNTED, type EditCost, type EditCostOptions } from './edit-cost.ts';
 export { CHANGE_KINDS, changesOfKinds, diffJson, diffSnapshots, formatDiff, formatDiffMarkdown, operationLines, renamedNote, renameNote, snapshotDiagnostic } from './snapshot-diff.ts';
 export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, SnapshotDiff } from './snapshot-diff.ts';
 export type { RefetchOption } from './optimistic.ts';

@@ -689,6 +689,67 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('dataCopyAdvised.ts', 'Other')).value).toBe('user 2');
   });
 
+  it('selects what a component or function reads of a copy of schema data on the data copied, wherever the copy is made', () => {
+    // Was: a copy handed to a component (in place, in a const, from a helper, as children or a render prop's value)
+    // selected nothing and said nothing; one handed to a function did so unless written in place; a list of copies
+    // selected every field one level deep, with TACTIQL1016 for each field that takes arguments, and not what the rows'
+    // components read further down; copies handed to a package's grid did not select its columns' fields. A copy's type
+    // is now the data's (`TypeFacts.copyOf`), so every rule that follows the data follows the copy.
+    const documents = reportedDocuments('copyProps.tsx');
+    const of = (name: string) => flat(documents[`copyProps_${name}Query`]!);
+    const fields = (name: string) => [...of(name).matchAll(/\b([a-z]\w*)\b(?= |$)/g)].map((match) => match[1]).filter((field) =>
+      !['query', 'fragment', 'on', 'todos', 'limit', '__typename'].includes(field!) && !/^todos_/.test(field!) && !/^copyProps_/.test(field!));
+    expect(of('Override')).toMatch(/fragment copyProps_Show_todo on Todo \{ __typename author \{ __typename name \} \}/);
+    expect(of('Plain')).toMatch(/copyProps_ShowText_todo on Todo \{ __typename text \}/);
+    expect(of('InConst')).toMatch(/copyProps_Show_todo on Todo \{ __typename author \{ __typename name \} \}/);
+    expect(of('FromHelper')).toMatch(/copyProps_Flagged_todo on Todo \{ __typename done \}/);
+    // The rows of a list of copies, and what the row's own component reads of each.
+    for (const name of ['ListOfCopies', 'FilteredCopies']) {
+      expect(of(name)).toMatch(/copyProps_Table_rows on Todo \{ __typename id text \.\.\.copyProps_RowAuthor_row \}/);
+      expect(of(name)).toMatch(/copyProps_RowAuthor_row on Todo \{ __typename author \{ __typename name \} \}/);
+      expect(of(name)).not.toMatch(/comments|tags/);
+    }
+    expect(of('ListSpread')).toMatch(/copyProps_Plainlist_rows on Todo \{ __typename done id \}/);
+    expect(of('NestedSpreadAttribute')).toMatch(/copyProps_ShowText_todo on Todo \{ __typename text \}/);
+    expect(of('AsChildren')).toMatch(/copyProps_Slot_children on Todo \{ __typename tags \}/);
+    expect(of('ThroughContext')).toMatch(/todos\(limit: 1\) \{ __typename text \}/);
+    expect(of('RenderProp')).toMatch(/copyProps_Render_value on Todo \{ __typename done \}/);
+    // A field written over is selected with the rest the fragment reads (its value is the one written), and nothing is said.
+    expect(of('Overridden')).toMatch(/copyProps_ShowBoth_todo on Todo \{ __typename done text \}/);
+    // Copies handed to a package's grid: as the rows themselves.
+    expect(fields('PackageCopies')).toEqual(fields('PackageRows'));
+    expect(fields('PackageRows')).toEqual(['author', 'name', 'done', 'text']);
+    expect(of('TwoSpreads')).toMatch(/copyProps_ShowAuthor_todo on Todo \{ __typename author \{ __typename name \} text \}/);
+    // The same copies handed to functions.
+    expect(of('CallInConst')).toMatch(/copyProps_authorName_t on Todo \{ __typename author \{ __typename name \} \}/);
+    expect(of('CallFromHelper')).toMatch(/copyProps_authorName_t on Todo \{ __typename author \{ __typename name \} \}/);
+    expect(of('CallListOfCopies')).toMatch(/copyProps_texts_rows on Todo \{ __typename author \{ __typename name \} text \}/);
+    // The data spread into an element's props, where the component takes its props as the data (was: TACTIQL1007 naming User
+    // data, with TACTIQL1002 for note); and the rest of the data (was: only the key selected, and nothing said).
+    for (const name of ['SpreadProps', 'SpreadPropsExtra', 'SpreadPropsCopy']) {
+      expect(of(name)).toMatch(/copyProps_ShowProps_props on Todo \{ __typename author \{ __typename name \} text \}/);
+    }
+    expect(of('RestWhole')).toMatch(/copyProps_ShowWhole_todo on Todo \{ __typename author \{ __typename name \} text \}/);
+    expect(of('RestCalled')).toMatch(/copyProps_authorName_t on Todo \{ __typename author \{ __typename name \} \}/);
+    // Said: a copy in an object of a component that gets no fragment for it, as the data itself there; one handed to a
+    // function declared without a body (cloneElement, which names the data copied: was "User data", with TACTIQL1016); the
+    // rest of an object typed with the fields it keeps; and a copy that also holds other schema data under a field of the
+    // data copied.
+    expect(errors('copyProps.tsx')).toEqual([
+      '67:14 TACTIQL1001', '71:32 TACTIQL1007', '94:57 TACTIQL1007', '121:33 TACTIQL1007', '121:33 TACTIQL1016', '142:28 TACTIQL1007', '188:21 TACTIQL1007',
+    ]);
+    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 188)!.message).toBe(
+      '"<ShowProps>" takes its props whole, so what it reads of them is selected on the data spread into them, "todo!", and they also hold ' +
+        '"author={other!.author}", which may hold other schema data that would not be selected. Pass the data as a prop of its own, <ShowProps ' +
+        "todo={todo!} />, typed with the data's type.",
+    );
+    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 94)!.message).toContain('Cannot see what reads the Todo data passed as');
+    expect(compile('copyProps.tsx').diagnostics.find((diagnostic) => diagnostic.line === 142)!.message).toBe(
+      '"{ ...todo!, author: other!.author }" is a copy of Todo data that also holds "author: other!.author", other schema data: what <ShowAuthor> reads of the ' +
+        'copy is selected on the data copied, so a field it reads of "author" would be missing. Pass the data itself, and what you write over it as a prop of its own.',
+    );
+  });
+
   it('says what a tag it cannot follow returns, with the advice to call the function by its name', () => {
     expect(errors('taggedByValue.ts')).toEqual(['6:10 TACTIQL1001']);
     const [tagged] = failures(compile('taggedByValue.ts').diagnostics);
@@ -2834,7 +2895,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects the field named by a keyed helper and rejects reading whole schema data through an unbounded record', () => {
     const { diagnostics } = compile('keyedReads.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['17:43 TACTIQL1013[read-by-name]']);
+      .toEqual(['16:43 TACTIQL1013[read-by-name]']);
   });
 
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {
@@ -4002,6 +4063,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([...compilerOf('draftReads.tsx').analyze(file('draftReads.tsx'))!.fragments.values()].map((fragment) => fragment.name))
       .not.toContain('draftReads_Streamed_streams');
   });
+  it("follows what is read of a package function's result where it gives back its argument's type, and says the data handed to one that does not", () => {
+    // One row per function: its errors, or the fields its query selects when it has none.
+    const result = compile('passThrough.ts');
+    const lines = readFileSync(file('passThrough.ts'), 'utf8').split('\n');
+    const starts = exported('passThrough.ts').map((name) => [name, lines.findIndex((line) => line.startsWith(`export function ${name}(`)) + 1] as const);
+    const rows = Object.fromEntries(starts.map(([name, start], index) => {
+      const end = starts[index + 1]?.[1] ?? lines.length + 1;
+      const codes = failures(result.diagnostics).filter((diagnostic) => diagnostic.line >= start && diagnostic.line < end).map((diagnostic) => diagnostic.code);
+      const document = result.operations.find((operation) => operation.name === `passThrough_${name}Query`)?.document ?? '';
+      return [name, codes.length > 0 ? codes.join(' ') : flat(document).match(/todos\([^)]*\) \{ ([^}]*) \}/)?.[1]];
+    }));
+    expect(rows).toEqual({
+      KeptObject: '__typename text',
+      KeptRecordAny: '__typename text',
+      // The row the generated types' aliases changed: TACTIQL1352 when they were interfaces.
+      KeptRecordUnknown: '__typename text',
+      SavedObject: 'TACTIQL1352',
+      HashedObject: 'TACTIQL1352',
+    });
+  });
   it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
     // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
     expect(errors('packageTexts.tsx')).toEqual(['14:53 TACTIQL1352']);
@@ -4236,8 +4317,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       'ProjectFixedUnknown', 'ProjectFixedHandedOn']],
     ['byReferenceRowsList', 'text', { TACTIQL1160: 25 }, []],
     ['byReferenceRowsTuple', 'text', { TACTIQL1160: 25 }, []],
-    // A spread copy the compiler does not follow fetches every field of the data: nothing is missed whatever reads it.
-    ['byReferenceRowsSpread', 'body', { TACTIQL1018: 1, TACTIQL1160: 1 }, []],
+    // A spread copy is the data copied (`TypeFacts.copyOf`): followed as the rows themselves are. (Was: every field one
+    // level deep, which missed what a function reads further down, `t.author.name`, and said nothing.)
+    ['byReferenceRowsSpread', 'body', { TACTIQL1160: 25 }, []],
   ] as const)('follows a function of the project handed by name where rows that hold the data go: %s', (module, field, codes, unselected) => {
     // Was: `todos.map((todo) => ({ todo })).map(key)`, the tuple `[todo, at]` and the list `[todo]` selected nothing and said
     // nothing at 140, 139 and 139 of the 176 places (main 0a88e29a), where the call written out selects what `key` reads; and
@@ -5297,10 +5379,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
-    expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001']);
-    expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
+    expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '12:11 TACTIQL1001', '7:11 TACTIQL1001']);
+    expect(compile('erased.ts').diagnostics[2]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
     // (Through any or an index signature of any, as through unknown: was the fallback, "Receive the data as a parameter".)
-    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(['drop-the-cast', 'drop-the-cast', 'drop-the-cast']);
+    // Object.entries of an alias takes its index-signature overload, so its result holds the schema types and is the value
+    // that cannot be traced (with interfaces it was [string, any][], and this was "todo" passing through it).
+    expect(compile('erased.ts').diagnostics[1]!.message).toContain('"Object.entries(todo)" may be the value here, and it cannot be traced');
+    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(['drop-the-cast', 'pass-as-parameter', 'drop-the-cast']);
     expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
   });
 
