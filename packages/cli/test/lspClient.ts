@@ -168,6 +168,24 @@ export class LspClient {
     return reply.result as T;
   }
 
+  /**
+   * A request and notifications after it in one write: the server reads them in one chunk, so it
+   * handles the notifications before anything its worker answers to the request.
+   */
+  requestThen<T = unknown>(method: string, params: unknown, then: readonly { method: string; params: unknown }[]): Promise<T> {
+    const id = this.nextId++;
+    const from = this.received.length;
+    const frame = (message: Message) => {
+      const body = Buffer.from(JSON.stringify(message), 'utf8');
+      return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
+    };
+    this.child.stdin.write(Buffer.concat([frame({ jsonrpc: '2.0', id, method, params }), ...then.map((message) => frame({ jsonrpc: '2.0', ...message }))]));
+    return this.next((message) => (message.id === id && !message.method ? message : undefined), from).then((reply) => {
+      if (reply.error) throw new Error(`${method}: ${reply.error.message}`);
+      return reply.result as T;
+    });
+  }
+
   notify(method: string, params: unknown): void {
     this.send({ jsonrpc: '2.0', method, params });
   }

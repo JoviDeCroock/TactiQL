@@ -112,6 +112,31 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
     }
   });
 
+  it('answers in the texts the editor has when the answer comes, also after another document that holds a read changed while the worker answered', { timeout: compileLimit(20) }, async () => {
+    const root = project('other-moved');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const generated = join(root, 'src', 'graphql.ts');
+    const types = readFileSync(generated, 'utf8');
+    const name = member(types, 'User', 'name');
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      const mark = client.mark;
+      client.open(item);
+      client.open(generated);
+      await client.covered('file', uriOf(item), mark);
+      // Asked from the member; TodoItem moves its read before the worker's answer comes back.
+      const moved = await client.requestThen<Location[] | null>('textDocument/references', {
+        textDocument: { uri: uriOf(generated) }, position: positionAt(types, name.start), context: { includeDeclaration: false },
+      }, [{ method: 'textDocument/didChange', params: { textDocument: { uri: uriOf(item), version: 2 }, contentChanges: [{ text: MOVED }] } }]);
+      const expected = await fresh(root, { [item]: MOVED }, item, MOVED.indexOf('user.name') + 'user.'.length, false);
+      expect(moved).toEqual(expected);
+      expect(moved!.filter((location) => location.uri === uriOf(item)).map((location) => location.range.start)).toEqual([positionAt(MOVED, MOVED.indexOf('user.name'))]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
   it('places reads in a file that starts with a byte order mark, open as a buffer or as the file, asked from it or from the member', { timeout: compileLimit(20) }, async () => {
     const root = project('bom');
     const item = join(root, 'src', 'TodoItem.tsx');

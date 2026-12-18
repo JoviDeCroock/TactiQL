@@ -384,20 +384,44 @@ export class Project {
     });
   }
 
+  /**
+   * Asks the worker once it has the texts, and gives its answer only while the question is current.
+   * One of every text (`everyText`: references, which name places in other files) is also of the
+   * texts of every other document: one any text changed under while the worker answered (a newer
+   * generation) is asked again, once, in the new texts; then null.
+   */
   private question<T>(document: Document, everyText: boolean, asking: () => Promise<T | undefined>): Promise<T | null> {
     const asked = new Promise<T | null>((resolve) => {
+      let again = everyText;
       const question: PendingQuestion = {
         document,
         version: document.version,
         everyText,
-        ask: () => void asking().then((found) => resolve(found !== undefined && this.current(question) ? found : null)),
+        ask: () => {
+          const generation = this.schedule.generation;
+          void asking().then((found) => {
+            if (found === undefined || !this.current(question)) return resolve(null);
+            if (everyText && generation !== this.schedule.generation) {
+              if (!again) return resolve(null);
+              again = false;
+              this.queueQuestion(question);
+              return;
+            }
+            resolve(found);
+          });
+        },
         drop: () => resolve(null),
       };
-      this.questions.push(question);
+      this.queueQuestion(question);
     });
+    return asked;
+  }
+
+  /** A question waits for the worker to have its texts: the module stage, which sends them, may run now. */
+  private queueQuestion(question: PendingQuestion): void {
+    this.questions.push(question);
     this.schedule.hurry();
     this.pump();
-    return asked;
   }
 
   /** Whether a question is still of the text the document has (its version, the document still open as it was). */
