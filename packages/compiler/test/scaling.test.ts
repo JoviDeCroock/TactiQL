@@ -631,38 +631,6 @@ export function page() {
     }
   });
 
-  it('keeps nodes of two modules apart when their spans coincide', async () => {
-    // Answers are cached by node. The padding gives a node of Page.ts the span of the
-    // node of Row.ts the analysis follows the callback into; mixing them up dropped the
-    // callback's fragment from the query.
-    const pad = (n: number) => ' '.repeat(n);
-    const cases: Record<string, string>[] = [
-      {
-        'wrapper.d.ts': 'export function memo<T>(value: T): T;\n',
-        'Row.ts': `import type { Todo } from './graphql';\nimport { memo } from './wrapper';\n${pad(109)}export const Row =memo(function Render(todo: Todo) { return todo.text; });\n`,
-        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nfunction local(_text: string) {}\n${pad(85)}const noise =local("${'x'.repeat(46)}");\n` +
-          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n`,
-      },
-      {
-        'external.d.ts': 'export function ignore(value: unknown): void;\n',
-        'Row.ts': `import type { Todo } from './graphql';\nfunction Render(todo: Todo) { return todo.text; }\n${pad(183)}export const Row =Render;\n`,
-        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nimport { ignore } from './external';\nconst localX = 0;\n` +
-          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n${pad(57)}ignore(localX);\n`,
-      },
-    ];
-    for (const files of cases) {
-      const { root, compiler } = await compilerFor(files);
-      try {
-        const page = compiler.transform(join(root, 'src', 'Page.ts'))!;
-        expect(page.diagnostics).toEqual([]);
-        expect(page.operations[0]!.document).toMatch(/\btext\b/);
-        expect(page.operations[0]!.dependencies).toEqual([join(root, 'src', 'Row.ts')]);
-      } finally {
-        compiler.close();
-      }
-    }
-  });
-
   it('compiles a thousand optional reads in one expression without asking for the type of each value', async () => {
     // Each type the checker computes here walks the control flow of every `?.` before it,
     // so asking for one per read, or per receiver of one, takes time quadratic in their
@@ -785,6 +753,48 @@ export function page() {
       expect(operationsNamed(compiler, ['Page0Query'], true)?.map((operation) => operation.name)).toEqual(['Page0Query']);
     });
     expect(growing.requests, JSON.stringify(growing)).toBeLessThan(1.3);
+  });
+});
+
+// Not a count: a read the query lost when two modules' nodes shared a span. It runs on both backends, whose nodes these are.
+describe.each<BackendName>(['typescript', 'tsrs'])('nodes of two modules, on %s', (backend) => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  it('keeps nodes of two modules apart when their spans coincide', async () => {
+    // Answers are cached by node. The padding gives a node of Page.ts the span of the
+    // node of Row.ts the analysis follows the callback into; mixing them up dropped the
+    // callback's fragment from the query.
+    const pad = (n: number) => ' '.repeat(n);
+    const cases: Record<string, string>[] = [
+      {
+        'wrapper.d.ts': 'export function memo<T>(value: T): T;\n',
+        'Row.ts': `import type { Todo } from './graphql';\nimport { memo } from './wrapper';\n${pad(109)}export const Row =memo(function Render(todo: Todo) { return todo.text; });\n`,
+        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nfunction local(_text: string) {}\n${pad(85)}const noise =local("${'x'.repeat(46)}");\n` +
+          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n`,
+      },
+      {
+        'external.d.ts': 'export function ignore(value: unknown): void;\n',
+        'Row.ts': `import type { Todo } from './graphql';\nfunction Render(todo: Todo) { return todo.text; }\n${pad(183)}export const Row =Render;\n`,
+        'Page.ts': `import { startQuery } from './graphql';\nimport { Row } from './Row';\nimport { ignore } from './external';\nconst localX = 0;\n` +
+          `export function Page() {\n  const todos = startQuery().todos({ limit: 1 });\n  return todos.map(Row);\n}\n${pad(57)}ignore(localX);\n`,
+      },
+    ];
+    for (const files of cases) {
+      const root = project(files);
+      roots.push(root);
+      const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+      try {
+        const page = compiler.transform(join(root, 'src', 'Page.ts'))!;
+        expect(page.diagnostics).toEqual([]);
+        expect(page.operations[0]!.document).toMatch(/\btext\b/);
+        expect(page.operations[0]!.dependencies).toEqual([join(root, 'src', 'Row.ts')]);
+      } finally {
+        compiler.close();
+      }
+    }
   });
 });
 
