@@ -215,12 +215,15 @@ export class PublishedFiles {
     }
   }
 
-  /** A document is the one its path is checked as now: what is published of the path moves from `base`, the text it is in. */
+  /**
+   * A document is the one its path is checked as now: what is published of the path moves from
+   * `base`, the text it is in, to the document's, as an edit of it would move it; so do related
+   * locations in it of other files, published again with the next stage's result.
+   */
   activated(document: Document, base: string): void {
     this.silenced.delete(document);
-    const published = this.files.get(document.path);
-    const edit = published && editBetween(base, document.text);
-    if (published && edit) published.entries = moveEntries(published.entries, document.path, [edit], document.text, base);
+    const edit = editBetween(base, document.text);
+    if (edit) this.move(document.path, [edit], document.text, base);
   }
 
   /**

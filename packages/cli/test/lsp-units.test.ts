@@ -11,7 +11,11 @@ import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { Connection, type Message } from '../src/lsp/jsonrpc.ts';
+import type { Document, ProjectHost } from '../src/lsp/project.ts';
 import { Project } from '../src/lsp/project.ts';
+import { PublishedFiles } from '../src/lsp/published.ts';
+import type { LspDiagnostic } from '../src/lsp/protocol.ts';
+import type { JobResult, WireDiagnostic } from '../src/lsp/wire.ts';
 import { serve } from '../src/lsp/server.ts';
 import { added, kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
 import { applyChanges, editBetween, LineIndex, moveOffset, touches, touchesLines } from '../src/lsp/text.ts';
@@ -127,6 +131,49 @@ describe('stages', () => {
     expect(kindOf(linked, keys, new Set([keyOf(linked)]))).toBe('file');
     expect(kindOf(linked, keys, new Set())).toBe('project');
     expect(kindOf(diagnostic('TACTIQL1137', 3), keys, new Set([keyOf(linked)]))).toBe('project');
+  });
+});
+
+describe('the publisher', () => {
+  it("places a related location in the text of the document checked now: another URI of the file, of other text, moves it there (QA19 finding 3)", () => {
+    const owner = '/qa/Item.tsx';
+    const caller = '/qa/Caller.tsx';
+    const item = '<Avatar user={todo.author} />\n';
+    const text = 'export const call = () => user.avatar;\n';
+    const aliased = `// text inserted above\n${text}`;
+    const start = text.indexOf('user.avatar');
+    const end = start + 'user.avatar'.length;
+    const at = item.indexOf('Avatar');
+    const wire: WireDiagnostic = {
+      kind: 'file',
+      diagnostic: { severity: 'error', file: owner, code: 'TACTIQL1135', start: at, end: at + 6, line: 1, column: at + 1, message: 'A read', related: [{ file: caller, start, end, line: 1, column: start + 1, message: 'Caller' }] } as Diagnostic,
+      range: new LineIndex(item).range(at, at + 6),
+      related: [{ file: caller, range: new LineIndex(text).range(start, end), message: 'Caller' }],
+      edits: [],
+      texts: {},
+    } as unknown as WireDiagnostic;
+    const documents = new Map<string, Document>([
+      [owner, { uri: pathToFileURL(owner).href, path: owner, version: 1, text: item, overlaid: false }],
+      [caller, { uri: pathToFileURL(caller).href, path: caller, version: 1, text, overlaid: false }],
+    ]);
+    const opened = new Map([...documents].map(([path, document]) => [path, new Map([[document.uri, document]])]));
+    const sent: { uri: string; diagnostics: LspDiagnostic[] }[] = [];
+    const host = { uriOf: (path: string) => pathToFileURL(path).href, publish: (uri: string, _version: number | undefined, diagnostics: LspDiagnostic[]) => sent.push({ uri, diagnostics }) } as unknown as ProjectHost;
+    const files = new PublishedFiles(host, documents, opened, (said) => said);
+    const job = (stage: JobResult['stage'], covered: string[], diagnostics: WireDiagnostic[]): JobResult =>
+      ({ type: 'result', stage, generation: 1, covered, outside: [], scope: [owner, caller], projectChanged: false, diagnostics, ms: 0 });
+    files.publish(job('file', [caller, owner], [wire]));
+
+    // A second URI of Caller.tsx, whose buffer has a line more, becomes the one checked.
+    const alias: Document = { uri: 'file:///qa/Alias.tsx', path: caller, version: 1, text: aliased, overlaid: true };
+    opened.get(caller)!.set(alias.uri, alias);
+    documents.set(caller, alias);
+    files.activated(alias, text);
+    // A module stage of Item.tsx: what it cannot know (the file stage's diagnostic) is published again.
+    files.publish(job('module', [owner], []));
+    const [diagnostic] = sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics;
+    const shift = aliased.indexOf('user.avatar');
+    expect(diagnostic!.relatedInformation).toEqual([{ location: { uri: alias.uri, range: new LineIndex(aliased).range(shift, shift + 'user.avatar'.length) }, message: 'Caller' }]);
   });
 });
 
