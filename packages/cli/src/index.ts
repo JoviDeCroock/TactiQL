@@ -186,7 +186,7 @@ const COMMANDS: Record<string, Command> = {
       'adds fields to each operation: a row per field, { path, on, field, when?, because: [{ kind, ... }] } (kinds:\n' +
       `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it. With --fields the exit\n` +
       'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
-      'count), 1 when none matches or a module they are built from has an error.\n' +
+      'count), 1 when a module given or one they are built from has an error; nothing to print is 0.\n' +
       '--opportunities compares the selected queries. It shows matching root fields and lists needed by only some readers of a shared definition.\n' +
       'Check runtime values, cache policy and error boundaries before combining requests.\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
@@ -1532,10 +1532,11 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // A mutation: what makes a cached result from before it older, per type and per field of `patch`.
   const laterOf = (operation: LinkedOperation) => (operation.kind === 'mutation' ? laterMount(operation.entities, operation, patchOf(operation) ?? []) : undefined);
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
-  // whatever errors other modules have (counted in `errors`). It fails when none matched, or
-  // when a module they are built from (theirs, their fragments') has an error.
+  // whatever errors other modules have (counted in `errors`). It fails when a module given or
+  // one they are built from (theirs, their fragments') has an error. Nothing to print is no error:
+  // an app or module without operations answers with empty lists, as without --fields.
   const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-  const answered = withFields ? selected.length > 0 && !errors.some((diagnostic) => built.includes(diagnostic.file)) : ok;
+  const answered = withFields ? !errors.some((diagnostic) => built.includes(diagnostic.file) || canonical.has(diagnostic.file)) : ok;
   const opportunities = withOpportunities && answered ? queryOpportunities(compiler, selected, reads!) : undefined;
   if (context.json) {
     context.emit({

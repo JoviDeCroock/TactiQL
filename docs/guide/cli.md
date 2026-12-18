@@ -48,7 +48,8 @@ schema, the config or TactiQL changed, or the file is not as it was written: a r
 
 Run `tactiql print --opportunities` to compare all queries, or give it two or
 more operation names to compare just those. It adds advice to the printout.
-With `--json`, look under `opportunities` for two lists.
+With `--json`, look under `opportunities` for two lists, empty when there is nothing to
+compare; it is left out when the selected operations did not compile (`ok: false`).
 
 - `sharedRoots` groups operations that ask for the same direct root field with
   the same printed arguments and variable declarations. The same `$id` can
@@ -153,8 +154,10 @@ needs the field whatever its guard says. In text, `print` comments each field no
 selected with those reasons (`# key`, `# for the cache`), says
 `# N fields are fetched whatever their guard says`, and names the command. With `--fields`
 the exit code is about the operations asked for: 0 when they compiled, whatever errors
-other modules have (`errors` counts them), 1 when a module they are built from (theirs,
-their fragments') has an error. A name no operation's contains is a usage problem (exit 2), as
+other modules have (`errors` counts them), 1 when a module given or one they are built from
+(theirs, their fragments') has an error. Nothing to print (an app or a module without
+operations) is 0 and `ok: true` with empty lists, with or without `--fields` and
+`--opportunities`. A name no operation's contains is a usage problem (exit 2), as
 a path that is not there, with or without `--fields`. A guard is reported wherever the read is
 followed: in a handler or a `computed` (`in onClick`), around one (`the read is in
 onClick`), in a helper; never one the document carries as `@include`, and never a feed's
