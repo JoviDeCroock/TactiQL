@@ -7,7 +7,9 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
+import { countRequests } from '../bench/app.ts';
+import { withinMeasure } from './measures.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', 'src');
@@ -104,8 +106,8 @@ describe('SOUNDNESS.md', () => {
   const copy = join(here, '.scratch', `sites-src-${process.pid}`);
   afterAll(() => rmSync(copy, { recursive: true, force: true }));
 
-  // Each row's fixture of the soundness project compiled with an instrumented copy of src: 50 s of CPU alone (user + sys).
-  it('reaches each row\'s sites from its fixture', { timeout: compileLimit(50) }, async () => {
+  // Each row's fixture of the soundness project compiled with an instrumented copy of src.
+  it('reaches each row\'s sites from its fixture', { timeout: compileLimit(MEASURES.soundnessSites.cpu) }, async () => {
     rmSync(copy, { recursive: true, force: true });
     mkdirSync(dirname(copy), { recursive: true });
     cpSync(src, copy, { recursive: true });
@@ -119,9 +121,11 @@ describe('SOUNDNESS.md', () => {
     try {
       const { Compiler, resolveConfig, whyFile } = await import(pathToFileURL(join(copy, 'index.ts')).href) as typeof import('../src/index.ts');
       const projects = [...new Set(table.map((row) => row.fixture.split('/')[0]!))];
+      const counted: Map<string, number>[] = [];
       for (const project of projects) {
         const root = join(fixtures, project);
         const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript' }));
+        counted.push(countRequests(compiler as never));
         try {
           for (const row of table.filter((row) => row.fixture.startsWith(`${project}/`))) {
             const file = join(fixtures, row.fixture);
@@ -133,6 +137,7 @@ describe('SOUNDNESS.md', () => {
           compiler.close();
         }
       }
+      withinMeasure('soundnessSites', counted);
     } finally {
       delete (globalThis as { __tactiqlSite?: unknown }).__tactiqlSite;
     }

@@ -18,7 +18,9 @@ import {
   type LinkedOperation,
 } from '../src/index.ts';
 import type { BackendName } from '../src/backend.ts';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
+import { countRequests } from '../bench/app.ts';
+import { withinMeasure } from './measures.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
@@ -102,12 +104,14 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
 
   it('gives every field of every operation of the soundness fixtures a reason, and names no null test as a guard', async () => {
     const own = await Compiler.create(resolveConfig({ root: join(app, '..', 'soundness'), schema: 'schema.graphql', backend }));
+    const counted = countRequests(own);
     try {
       checkReasons(own, own.check().operations);
+      withinMeasure('fieldsSoundness', counted);
     } finally {
       own.close();
     }
-  }, compileLimit(48)); // the soundness project whole: 48 s of CPU alone (user + sys), with the suite's hook
+  }, compileLimit(MEASURES.fieldsSoundness.cpu));
 
   it('joins why --brief rows on operation, path and when', () => {
     for (const name of ['conditions.tsx', 'TodoItem.tsx', 'variables.ts', 'policy.tsx', 'ArgEdge.tsx']) {

@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { BuildSession, type BackendName } from '../src/index.ts';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SOURCE = /\.[cm]?[jt]sx?$/;
@@ -61,7 +61,7 @@ async function missing(root: string, backend: BackendName, config?: object): Pro
 describe.each<BackendName>(['typescript', 'tsrs'])('the names a module\'s code holds, on %s', (backend) => {
   it('are listed for every operation, fragment and part name in the soundness project\'s outputs', async () => {
     expect(await missing(join(here, 'fixtures', 'soundness'), backend, { schema: 'schema.graphql' })).toEqual([]);
-  }, compileLimit(15));
+  }, compileLimit(MEASURES.namesInCodeSoundness.cpu));
 
   // A `<Later>` part's label in a module that spreads its fragment and runs no operation.
   it('are listed for every part label in the later project\'s outputs', async () => {
