@@ -23833,6 +23833,16 @@ export class ModuleAnalysis extends Operations {
    * reads from, whose field it would select (reads.ts, `readAt`). The type of the receiver (`x` in `x.text`), or of the
    * pattern a destructured name is taken from. Asked once per such read, on demand.
    */
+  /**
+   * The schema types the value at a range of this module carries (itself, or what a list or other container of it
+   * holds): what a place the compiler does not follow, such as data handed to a library typed any (TACTIQL1352), may
+   * read the fields of (`tactiql usage`). Asked once per such place, on demand.
+   */
+  carriedTypesAt(start: number, end: number): readonly string[] {
+    const node = this.nodeAt(start, end);
+    return node ? this.facts.carried(this.withoutNullish(this.typeAt(node))) : [];
+  }
+
   untracedTypes(start: number, end: number): readonly string[] {
     const k = this.kind;
     let found: Ast.Node | undefined;
