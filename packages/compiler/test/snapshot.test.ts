@@ -124,6 +124,14 @@ export function Comments({ id }: { id: string }) {
 }
 `;
 
+const SEARCH = `import { startQuery } from './graphql';
+
+export function Found() {
+  const results = startQuery().search({ text: 'a' });
+  return <ul>{results.map((result) => <li key={result.__typename}>{result.__typename === 'Todo' ? result.text : result.name}</li>)}</ul>;
+}
+`;
+
 const CASES: Case[] = [
   { name: 'new-operation', edit: { 'Comments.tsx': COMMENTS }, kinds: ['new-operation'] },
   {
@@ -173,6 +181,10 @@ const CASES: Case[] = [
     edit: replace('Page.tsx', '<h1>{todo?.text}</h1>', "<h1>{todo?.text}{todo?.done ? ' ✓' : ''}</h1>"),
     kinds: ['field', 'shared'],
   },
+  // A new request with a list no argument limits: the line says `unbounded`.
+  { name: 'new-operation-unbounded', edit: { 'Search.tsx': SEARCH }, kinds: ['new-operation'] },
+  // The limit argument goes: `up to 50 → unbounded`.
+  { name: 'arguments-unbounded', edit: replace('List.tsx', 'limit: 50', 'offset: 10'), kinds: ['arguments'] },
 ];
 
 /** The reverse of a case: the edited project is the base. */
@@ -930,6 +942,44 @@ describe("every example's committed snapshot", () => {
       compiler.close();
     }
   }, compileLimit(4));
+});
+
+describe('the bound of a list, in the snapshot and in tactiql diff', () => {
+  const header = '# ListQuery · query · src/List.tsx › List · id 000000000000';
+  /** A one-operation snapshot of todos with comments under them, written as the file is. */
+  const file = (todos: string, comments: string, todosNote: string, commentsNote: string, product: string) => parseSnapshot([
+    header,
+    'query ListQuery {',
+    `  ${todos} {  # list · ${todosNote}`,
+    `    ${comments} {  # list · ${commentsNote} · per item of ${todos}${product}`,
+    `      body  # per item of ${todos} › ${comments}${product}`,
+    '    }',
+    `    id  # per item of ${todos} · key`,
+    '  }',
+    '}',
+    '',
+  ].join('\n'));
+  const headlines = (before: Snapshot, after: Snapshot) => formatDiff(diffSnapshots(before, after), BASE).split('\n').filter((line) => line.startsWith('  ~ '));
+
+  it('says a changed limit as a change of cost: up to, and at most for the lists under it', () => {
+    const fifty = file('todos(limit: 50)', 'comments(first: 5)', 'up to 50', 'up to 5', ' · at most 250');
+    const more = file('todos(limit: 500)', 'comments(first: 5)', 'up to 500', 'up to 5', ' · at most 2500');
+    expect(headlines(fifty, more)).toEqual(['  ~ todos(limit: 50) → todos(limit: 500)   up to 50 → 500 · at most 250 → 2500']);
+    expect(headlines(fifty, file('todos', 'comments(first: 5)', 'unbounded', 'up to 5', ''))).toEqual(['  ~ todos(limit: 50) → todos   up to 50 → unbounded']);
+    expect(headlines(fifty, file('todos(limit: $limit)', 'comments(first: 5)', 'up to $limit', 'up to 5', ''))).toEqual(['  ~ todos(limit: 50) → todos(limit: $limit)   up to 50 → up to $limit']);
+    // The guide says it in these words.
+    const guide = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'costs.md'), 'utf8').replace(/\s+/g, ' ');
+    expect(guide).toContain(`\`${headlines(fifty, more)[0]!.slice(2).replace(/\s+/g, ' ')}\``);
+  });
+
+  it("shows the guide's lines of the todos example's snapshot as they are there", () => {
+    const guide = readFileSync(join(here, '..', '..', '..', 'docs', 'guide', 'costs.md'), 'utf8');
+    const block = /From the todos example's snapshot:\n\n```text\n([\s\S]*?)```/.exec(guide)![1]!.trimEnd().split('\n');
+    const lines = readFileSync(join(here, '..', '..', '..', 'examples', 'todos', 'tactiql.operations.graphql'), 'utf8').split('\n').map((line) => line.trim());
+    expect(block.length).toBeGreaterThan(2);
+    for (const line of block) expect(lines, line).toContain(line);
+    expect(block.join('\n')).toMatch(/unbounded[\s\S]*up to \$limit/);
+  });
 });
 
 // A query's `open` names each link by the type it is on and its response key (the run time looks

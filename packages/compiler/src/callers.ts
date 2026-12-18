@@ -106,9 +106,10 @@ export class CallerIndex {
    * snapshot, so only changed files are tokenized again.
    */
   /**
-   * What building the index reads (every file's imports, and the package files between them): read
-   * under a frame of its own, which nobody enters. A frame asking the index owes its answer through
-   * the `importers` and `names` dependencies, and the text of a file it takes (`textOf`, `filesContaining`).
+   * What building the index and finding the importers read (every file's imports, and the package files
+   * between them): read under a frame of its own, which nobody enters, whether the index is refreshed or
+   * first asked. A frame asking the index owes its answer through the `importers` and `names`
+   * dependencies, and the text of a file it takes (`textOf`, `filesContaining`).
    */
   readonly frame: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
   private files = new Map<string, Indexed>();

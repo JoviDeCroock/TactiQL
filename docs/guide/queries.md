@@ -756,8 +756,9 @@ into the query of every provider. See [Data through context](#data-through-conte
   list, so each item may be the one. When the schema fetches one item by id, pass the id
   instead (`<TodoDetails id={id} />`) and start a query there. `tactiql diff` says so when a
   change does it ([What a change costs](costs.md#what-a-change-costs)).
-- `todo.comments().length` fetches every comment (its id) to count them. Use a count
-  field when the schema has one, or a limit: `todo.comments({ first: 10 })`.
+- `todo.comments().length` fetches every comment (its id) to count them: the snapshot says
+  `unbounded` on the list's line. Use a count field when the schema has one, or a limit:
+  `todo.comments({ first: 10 })`, `up to 10`.
 - A guard the query cannot compute where it starts (query data, state declared after
   `startQuery()`, a call) is left out: what it covers is fetched whatever it says, for every
   item of the list. `tactiql check` notes it (TACTIQL1342); see

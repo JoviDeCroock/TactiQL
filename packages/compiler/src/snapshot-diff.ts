@@ -43,6 +43,17 @@ export interface Change {
   path?: string;
   /** The lists it is fetched for each item of. */
   perItemOf?: string[];
+  /** A list of objects that came: up to how many items its limit argument asks (`up to 50`, `up to $limit`, `unbounded`). */
+  limit?: string;
+  /** A field that came under two or more numbered lists: for how many objects at most (their product). */
+  atMost?: number;
+  /**
+   * `new-operation`, and a field that came with lists inside it: each of those lists of objects with its bound, as the
+   * snapshot notes it (`comments(first: 5): up to 5 · at most 250`).
+   */
+  lists?: string[];
+  /** `arguments` of a list or a connection: how its bound changed (`up to 50 → 500 · at most 250 → 2500`, `up to 50 → unbounded`). */
+  cost?: string;
   /** Where it is read, from where, for whom (the snapshot's `#@` line). */
   provenance?: string;
   /** Set when it came into a list through one item picked out of it: the way out. */
@@ -157,6 +168,51 @@ const perItem = (field: SnapshotField): string[] => {
   return note ? splitOutside(note.slice('per item of '.length), ' › ') : [];
 };
 
+/** A list of objects' bound note (`up to 50`, `up to $limit`, `unbounded`), see snapshot.ts. */
+const limitOf = (field: SnapshotField): string | undefined => field.notes.find((note) => note.startsWith('up to ') || note === 'unbounded');
+/** A field's `at most N` note, as a number. */
+const atMostOf = (field: SnapshotField): number | undefined => {
+  const note = field.notes.find((each) => each.startsWith('at most '));
+  return note === undefined ? undefined : Number(note.slice('at most '.length));
+};
+
+/** The lists of objects at or under a field (all of an operation's for none), each with its bound: `comments(first: 5): up to 5 · at most 250`. */
+function listsUnder(flat: Map<string, Flat>, key?: string): string[] {
+  return [...flat.values()].flatMap((each) => {
+    if (key !== undefined && each.key !== key && !each.key.startsWith(`${key} › `)) return [];
+    const limit = limitOf(each.field);
+    if (!limit) return [];
+    const atMost = atMostOf(each.field);
+    return [`${each.bare}: ${limit}${atMost === undefined ? '' : ` · at most ${atMost}`}`];
+  });
+}
+
+/**
+ * How a field's bound changed with its arguments: its own (a list's, or for a connection the `edges` or `nodes` it holds),
+ * and the largest `at most` at or under it when both sides have one. Undefined when neither changed.
+ */
+function costChange(before: Map<string, Flat>, was: string, after: Map<string, Flat>, is: string): string | undefined {
+  const own = (flat: Map<string, Flat>, key: string) => {
+    const field = flat.get(key)!;
+    if (field.field.notes.includes('list')) return limitOf(field.field);
+    const held = [...flat.values()].find((each) => each.parent === key && each.bare === nameOf(each.bare) && limitOf(each.field));
+    return held && limitOf(held.field);
+  };
+  const deepest = (flat: Map<string, Flat>, key: string) => {
+    const found = [...flat.values()].filter((each) => each.key === key || each.key.startsWith(`${key} › `)).map((each) => atMostOf(each.field)).filter((each) => each !== undefined);
+    return found.length ? Math.max(...found) : undefined;
+  };
+  const parts: string[] = [];
+  const [ownBefore, ownAfter] = [own(before, was), own(after, is)];
+  if (ownBefore !== ownAfter && (ownBefore || ownAfter)) {
+    const numbers = /^up to \d+$/.test(ownBefore ?? '') && /^up to \d+$/.test(ownAfter ?? '');
+    parts.push(numbers ? `${ownBefore} → ${ownAfter!.slice('up to '.length)}` : `${ownBefore ?? 'not a list'} → ${ownAfter ?? 'not a list'}`);
+  }
+  const [mostBefore, mostAfter] = [deepest(before, was), deepest(after, is)];
+  if (mostBefore !== undefined && mostAfter !== undefined && mostBefore !== mostAfter) parts.push(`at most ${mostBefore} → ${mostAfter}`);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
 /**
  * What changed between two snapshots, operation by operation, the most expensive first.
  * `namesakes`: the other files of a file's base name (the place's file, as the snapshot names
@@ -188,7 +244,8 @@ export function diffSnapshots(before: Snapshot, after: Snapshot, namesakes?: (fi
     if (!previous) {
       // Its parts' retry operations are said on its line: requests of its own, persisted with it.
       const alone = (operation.retries ?? []).filter(retriedAlone);
-      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation), ...(operation.asked?.length ? { asked: operation.asked } : {}), ...(alone.length ? { retries: alone } : {}) }] });
+      const lists = listsUnder(flatten(operation));
+      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation), ...(lists.length ? { lists } : {}), ...(operation.asked?.length ? { asked: operation.asked } : {}), ...(alone.length ? { retries: alone } : {}) }] });
       continue;
     }
     // A query in both snapshots: one that came or went is its own change (new-operation, removed-operation).
@@ -392,7 +449,8 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
     });
     if (match) {
       renamed.set(key, match);
-      changes.push({ kind: 'arguments', before: old.get(match)!.bare, after: flat.bare, ...(flat.parent ? { path: flat.parent } : {}) });
+      const cost = costChange(old, match, now, key);
+      changes.push({ kind: 'arguments', before: old.get(match)!.bare, after: flat.bare, ...(flat.parent ? { path: flat.parent } : {}), ...(cost ? { cost } : {}) });
     }
   }
   const moved = (key: string): string => {
@@ -417,11 +475,17 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
       ? 'shared'
       : lists.length || field.notes.includes('list') ? 'list-field' : 'field';
     const from = parts.find((part) => part.startsWith('from '));
+    const limit = limitOf(field);
+    const atMost = atMostOf(field);
+    const inside = listsUnder(now, key).slice(limit ? 1 : 0);
     changes.push({
       kind,
       field: folded(now, key),
       ...(flat.parent ? { path: flat.parent } : {}),
+      ...(limit ? { limit } : {}),
       ...(lists.length ? { perItemOf: lists } : {}),
+      ...(atMost !== undefined ? { atMost } : {}),
+      ...(inside.length ? { lists: inside } : {}),
       ...(flat.part ? { part: flat.part } : {}),
       ...(provenance && kind !== 'shared' ? { provenance } : {}),
       ...(kind === 'list-field' && lists.length && from && PICKED.test(from.replace(/`$/, '').replace(/^[^`]*`/, '')) ? { everyItem: LIST_ITEM_COST } : {}),
@@ -579,14 +643,18 @@ function headline(change: Change): string {
     case 'removed-operation':
       return `request removed: ${change.field}`;
     case 'list-field':
-    case 'field':
-      return `+ ${change.field}${change.perItemOf ? `   per item of ${change.perItemOf.join(' › ')}` : change.path ? `   in ${change.path}` : ''}${change.part ? `, later, in part ${change.part}` : ''}`;
+    case 'field': {
+      // As the snapshot notes it: `up to 5 · per item of todos(limit: 50) · at most 250`.
+      const notes = [change.limit, change.perItemOf && `per item of ${change.perItemOf.join(' › ')}`, change.atMost !== undefined && `at most ${change.atMost}`].filter(Boolean);
+      const where = change.path && !change.perItemOf ? `in ${change.path}` : '';
+      return `+ ${change.field}${notes.length || where ? `   ${[...notes, ...(where ? [where] : [])].join(' · ')}` : ''}${change.part ? `, later, in part ${change.part}` : ''}`;
+    }
     case 'shared':
       return `+ ${change.field}   in the response${change.because ? `: ${change.because}` : ''}`;
     case 'removed-field':
       return `- ${change.field}${change.path ? `   in ${change.path}` : ''}`;
     case 'arguments':
-      return `~ ${change.before} → ${change.after}${change.path ? `   in ${change.path}` : ''}`;
+      return `~ ${change.before} → ${change.after}${change.path ? `   in ${change.path}` : ''}${change.cost ? `   ${change.cost}` : ''}`;
     case 'unconditional':
       return `~ ${change.field} is fetched always now (was ${change.before})${change.perItemOf ? `, per item of ${change.perItemOf.join(' › ')}` : ''}`;
     case 'conditional':
@@ -636,6 +704,7 @@ function operationLines(operation: OperationDiff): string[] {
   if (operation.renamed && operation.renamed.from !== operation.name) lines.push(`  ${renamedLine(operation.renamed)}`);
   for (const change of operation.changes) {
     lines.push(`  ${headline(change)}`);
+    for (const list of change.lists ?? []) lines.push(`      list ${list}`);
     if (change.provenance) lines.push(`      ${change.provenance}`);
     if (change.everyItem) lines.push(`      why every item: ${change.everyItem}`);
   }

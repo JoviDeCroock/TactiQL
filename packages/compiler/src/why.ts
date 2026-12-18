@@ -9,12 +9,14 @@
  * the type names. `why` finds those call sites through the property's declaration.
  */
 import { firstPartHas } from './later.ts';
+import { listBounds, type ListBound } from './list-bounds.ts';
 import { printInline } from './print.ts';
 import type { ArgumentSite, GuardContext, KeyedQuery, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from './ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
+import { within, type ReadFrame } from './text-reads.ts';
 import { getNamedType, getNullableType, isLeafType, isListType, Kind, parse, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
@@ -85,6 +87,11 @@ export interface WhyInclusion {
    * when the field has none.
    */
   sent?: string[];
+  /**
+   * The lists the field is under in the operation's response, outermost first (its own when it is one), what limits
+   * each and their product (list-bounds.ts; `boundLine` says it in words); absent under no list.
+   */
+  bound?: ListBound;
   /**
    * When a JSX site on the way reads under response keys of its own (see `KeyPlan` in
    * link.ts): the key the field is under there (the last of `path`), where the site is,
@@ -622,9 +629,14 @@ export interface WhyOptions {
   operations?: readonly LinkedOperation[];
 }
 
-/** Per compiler: the field names of the schema, and which module a declaration's path is. */
+/**
+ * The program's path of each module, which `declaringModules` takes from its source file: a function of its file name,
+ * so no text a kept result depends on (each snapshot binds the program anew). Not owed by whoever asks `why`.
+ */
+const MODULE_PATHS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
+
+/** Per compiler: the field names of the schema. */
 const schemaFieldNames = new WeakMap<Compiler, ReadonlySet<string>>();
-const modulesByPath = new WeakMap<Compiler, { exact: Map<string, string>; folded: Map<string, string> }>();
 
 class Why {
   private readonly compiler: Compiler;
@@ -636,6 +648,8 @@ class Why {
   private files = new Map<StructuralSelection, ModuleAnalysis>();
   /** Printed documents, parsed (see `conditionsAlong`). */
   private documents = new Map<string, DocumentNode | null>();
+  /** The list bounds of each operation's document, by its id, parsed once (see `bound`). */
+  private bounds = new Map<string, ReturnType<typeof listBounds>>();
 
   constructor(compiler: Compiler, analysis: ModuleAnalysis, options: WhyOptions = {}) {
     this.compiler = compiler;
@@ -723,17 +737,17 @@ class Why {
   /** The project modules (not declaration files, not the generated module) declaring a property; undefined when one is elsewhere or declares globals. */
   private declaringModules(declarations: readonly string[]): string[] | undefined {
     const compiler = this.compiler;
-    let paths = modulesByPath.get(compiler);
-    if (!paths) {
-      paths = { exact: new Map(), folded: new Map() };
+    // Which module a declaration's path is: once per snapshot, as its modules are.
+    const paths = compiler.perSnapshot('modulesByPath', () => {
+      const built = { exact: new Map<string, string>(), folded: new Map<string, string>() };
       for (const file of compiler.sourceFiles()) {
-        paths.exact.set(file, file);
-        paths.folded.set(file.toLowerCase(), file);
-        const path = compiler.sourceFileOf(file)?.path;
-        if (path) paths.exact.set(path, file);
+        built.exact.set(file, file);
+        built.folded.set(file.toLowerCase(), file);
+        const path = within(MODULE_PATHS, () => compiler.sourceFileOf(file)?.path);
+        if (path) built.exact.set(path, file);
       }
-      modulesByPath.set(compiler, paths);
-    }
+      return built;
+    });
     const globals = new Set(compiler.callerIndexOfProgram().globalFiles());
     const out = new Set<string>();
     for (const key of declarations) {
@@ -770,7 +784,15 @@ class Why {
 
   /** Reads that start in a range, schema data or structural, by the offset of their name. */
   readsIn(start: number, end: number): number[] {
-    const offsets = [...this.analysis.readsIn(start, end).map((read) => read.at), ...this.structuralReads(start, end).map((read) => read.at)];
+    const reads = this.analysis.readsIn(start, end);
+    const names = new Set(reads.map((read) => read.at));
+    // A value handed whole to a structural type (`summary(q.todos({ limit: 2 }))`) starts where the read in it does
+    // (`q.todos`), and at that position `readAt` gives the read: it is explained once, at its name.
+    const named = reads.filter((read) => {
+      const there = this.analysis.readAt(read.at);
+      return !there || there.at === read.at || !names.has(there.at);
+    });
+    const offsets = [...named.map((read) => read.at), ...this.structuralReads(start, end).map((read) => read.at)];
     return [...new Set(offsets)].sort((a, b) => a - b);
   }
 
@@ -892,6 +914,14 @@ class Why {
     return result;
   }
 
+  /** The lists on the way to the field at a response path of an operation and what limits each (see `WhyInclusion.bound`). */
+  private bound(operation: LinkedOperation, path: readonly string[]): { bound?: ListBound } {
+    let bounds = this.bounds.get(operation.id);
+    if (!bounds) this.bounds.set(operation.id, (bounds = listBounds(this.compiler.schema, operation)));
+    const bound = bounds(path);
+    return bound ? { bound } : {};
+  }
+
   /** The arguments an operation sends a field at a response path with (see `WhyInclusion.sent`). */
   private sent(operation: LinkedOperation, path: readonly string[]): { sent?: string[] } {
     const sent = new Set<string>();
@@ -993,7 +1023,7 @@ class Why {
       const parents = only ?? (fragments.length ? operationsIncluding(this.compiler, fragments) : this.compiler.check().operations);
       return parents.flatMap((parent) => (parent.routes ?? []).filter((route) => route.feed === root.name)).map((route) => {
         const full = [...route.path, ...path];
-        return { operation: describeOperation(route.pages), via: [], path: full, conditions: this.conditions(route.pages, full), ...this.sent(route.pages, full) };
+        return { operation: describeOperation(route.pages), via: [], path: full, conditions: this.conditions(route.pages, full), ...this.sent(route.pages, full), ...this.bound(route.pages, full) };
       });
     }
     if (root.kind === 'operation') {
@@ -1003,7 +1033,7 @@ class Why {
       if (!operation) return [];
       const conditions = this.conditions(operation, path);
       const dropped = this.droppedAlong(operation, [], conditions, path, read);
-      return [{ operation: describeOperation(operation), via: [], path, conditions, ...this.sent(operation, path), ...(dropped.length ? { dropped } : {}) }];
+      return [{ operation: describeOperation(operation), via: [], path, conditions, ...this.sent(operation, path), ...this.bound(operation, path), ...(dropped.length ? { dropped } : {}) }];
     }
     const operations = only ?? operationsIncluding(this.compiler, [root]);
     const out: WhyInclusion[] = [];
@@ -1017,11 +1047,14 @@ class Why {
         const full = [...inclusion.path, ...path.map((key) => renames?.get(key) ?? key)];
         const key = renames?.has(path.at(-1)!) && inclusion.keys ? { key: { key: full.at(-1)!, site: inclusion.keys.site, why: inclusion.keys.why } } : {};
         const test = inclusion.test && !operation.test ? { test: { fetched: fieldsAlong(operation.document, full, this.documents).length > 0 } } : {};
+        // A fragment argument the operation passes as a constant can fold the field away (`compact` given as `true`
+        // around `compact ? null : todo.done`): the operation spreads the fragment, but its document does not select it.
+        if (!('test' in test) && !operation.test && !fieldsAlong(operation.document, full, this.documents).length) continue;
         const conditions = this.conditions(operation, full);
         const dropped = this.droppedAlong(operation, inclusion.chain, conditions, full, read);
         const label = inclusion.chain.findLast((link) => link.spread.defer !== undefined)?.spread.defer;
         const part = label ? { part: { label, first: firstPartHas(operation.document, full, label) } } : {};
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}), ...part });
+        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...this.bound(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}), ...part });
       }
     }
     return clean(out);
@@ -1432,6 +1465,28 @@ export function untypedReadsOnLine(compiler: Compiler, file: string, line: numbe
     const at = analysis.diagnostic('error', '', read.at, read.at, '');
     return { line: at.line, column: at.column, text: read.text, name: read.name, code: read.diagnostic.code, at: { line: read.diagnostic.line, column: read.diagnostic.column } };
   });
+}
+
+/** One module's `why`, asked many times (for reads.ts). */
+export interface WhyOfModule {
+  /** `why` at an offset, as at its line and that column. */
+  at(offset: number): WhyResult;
+  /** Where the name of each read that starts in a range is, schema data or structural, as `whyFile` takes them. */
+  readOffsets(start: number, end: number): number[];
+  /** The operations that include the field of a root of the module at a response path, as `structuralSites` gives them. */
+  includedIn(root: RootIR, path: string[]): WhyInclusion[];
+}
+
+/** `why` of a module, keeping what it finds between questions, as `whyFile` does (for reads.ts). */
+export function whyOfModule(compiler: Compiler, file: string, options: WhyOptions = {}): WhyOfModule | undefined {
+  const analysis = compiler.analyze(file);
+  if (!analysis) return undefined;
+  const context = new Why(compiler, analysis, options);
+  return {
+    at: (offset) => context.at(context.position(offset).line, offset, true),
+    readOffsets: (start, end) => context.readsIn(start, end),
+    includedIn: (root, path) => context.includedIn(root, path),
+  };
 }
 
 /** `why` for every read of a module, schema data or structural, in source order; each one's line and column point at its name. */

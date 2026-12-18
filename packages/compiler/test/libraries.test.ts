@@ -35,13 +35,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   const errors = (name: string) =>
     compile(name).diagnostics.filter((diagnostic: Diagnostic) => diagnostic.severity === 'error')
       .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
-  /** The fields each exported function's query selects, by function (`id` left out: a column's `id` may select it). */
+  /**
+   * The fields each exported function's query selects, its fragments' included, by function (`id` left out: a column's
+   * `id` may select it).
+   */
   const fields = (name: string) => {
     const prefix = name.replace(/\.tsx?$/, '');
     const documents = new Map(compile(name).operations.map((operation) => [operation.name, operation.document]));
     const exported = readFileSync(file(name), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []);
     return Object.fromEntries(exported.map((each) => [each, [...new Set(documents.get(`${prefix}_${each}Query`)!
-      .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id').sort()]));
+      .replace(/^query \w+|fragment \w+ on \w+|\.\.\.\w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id').sort()]));
   };
 
   it('selects what a column reads of a row through the table\'s own types, on TanStack Table 8 and 9', () => {
@@ -79,5 +82,26 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
       Spread: ['done', 'text'], Cast: ['done', 'text'], MemoSpread: ['done', 'text'], Sliced: ['done', 'text'], Plain: ['done', 'text'],
     });
     expect(errors('dataV8.tsx')).toEqual([]);
+  });
+
+  it('follows a component whose props are typed by React\'s types, not by an annotation on its parameter', () => {
+    // The commonest ways to type a component: none was pinned, and the soundness project's React stub has no `FC`.
+    expect(fields('componentTypes.tsx')).toEqual({
+      FcDestructured: ['text'], FcWhole: ['text'], FunctionComponent: ['text'], ComponentTypeConst: ['text'], WithChildren: ['text'],
+      AsFc: ['text'], SatisfiesFc: ['text'], ForwardRef: ['text'], ForwardRefWhole: ['text'], ForwardRefRender: ['text'],
+      ForwardRefExotic: ['text'], MemoOfFc: ['text'], MemoOfForwardRef: ['text'], MemoTypeArgument: ['text'], DefaultExport: ['text'],
+      HocTypeArgument: [],
+    });
+    // The higher-order component given its props by a type argument is not followed, and says so: where the props come
+    // from (TACTIQL1018) and where the data is handed to it (TACTIQL1007).
+    expect(errors('componentTypes.tsx')).toEqual(['35:40 TACTIQL1018', '114:23 TACTIQL1007']);
+  });
+
+  it('follows a function whose parameter is typed by what holds it: an interface with a call signature, an alias, overloads', () => {
+    expect(fields('callTypes.ts')).toEqual({
+      InterfaceCall: ['text'], GenericAlias: ['text'], InterfaceWithProperty: ['text'], Overloads: ['text'], Intersection: ['text'],
+      ObjectTypeWithCall: ['text'], AsInterface: ['text'], SatisfiesInterface: ['text'], CallbackTypedByInterface: ['text'],
+    });
+    expect(errors('callTypes.ts')).toEqual([]);
   });
 });

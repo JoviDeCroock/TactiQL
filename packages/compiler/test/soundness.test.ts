@@ -2256,6 +2256,50 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('anyInsideErrors.ts').diagnostics.filter((d) => d.line > start && d.line <= end).map((d) => d.code)).toEqual(['TACTIQL1013']);
   });
 
+  it('says of schema data handed to a JSX element what a call of its component says: a tag typed any it cannot see into, a prop its props do not have', () => {
+    // Each was silent (the query selects only \`id\`), the call with the prop its parameter does not have a warning.
+    expect(compile('untypedTags.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '14:11 TACTIQL1160[type-component]', '19:11 TACTIQL1160[type-component]', '24:11 TACTIQL1160[type-component]',
+      '29:11 TACTIQL1160[type-component]', '34:11 TACTIQL1160[type-component]',
+      '48:28 TACTIQL1160[declare-prop]', '53:31 TACTIQL1160[declare-prop]', '58:20 TACTIQL1160[declare-prop]',
+    ]);
+    const why = compile('untypedTags.tsx').diagnostics.map((d) => d.message);
+    expect(why[0]).toMatch(/^"Nowhere" is typed any here \(the module '\.\/untypedTagsNowhere' it is imported from does not resolve\) and is given schema data, "todo"/);
+    expect(why[3]).toMatch(/\(the module 'qa-untyped-tags' is declared without types\)/);
+    expect(why[4]).toMatch(/\(the module '\.\/untypedTagsRow' has no export "NoExport"\)/);
+    expect(why[5]).toMatch(/^"todo" is handed to <Narrow>, whose props have no "todo"/);
+    expect(why[6]).toMatch(/^"todo" is handed to narrow\(\), whose parameter has no "todo"/);
+    // A component followed though it is typed any, and one typed as it is used: their reads, and nothing said.
+    const docs = reportedDocuments('untypedTags.tsx');
+    expect(docs.untypedTags_FollowedAnyConstQuery).toMatch(/\btext\b/);
+    expect(docs.untypedTags_TypedTagQuery).toMatch(/\bdone\b/);
+  });
+
+  it('says of schema data handed to a place of a project function the checker types any what it says of a parameter written any: a prop, a child, a spread, a member, implicit any, the error type', () => {
+    // Each was a warning that nothing is read, or nothing at all for the spread. Now TACTIQL1160 at the annotation, as for
+    // `show(todo: any)`: one for the component a JSX element and a call both hand the data to (`MemberAny`).
+    const reported = compile('anyPlaces.tsx').diagnostics;
+    expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '8:29 TACTIQL1160[type-parameter]', '17:26 TACTIQL1160[type-parameter]', '26:27 TACTIQL1160[type-parameter]',
+      '35:33 TACTIQL1160[type-parameter]', '44:35 TACTIQL1160[type-parameter]', '59:24 TACTIQL1160[fix-type]',
+      '68:25 TACTIQL1160[fix-type]', '78:19 TACTIQL1160[annotate-parameter]',
+    ]);
+    const why = reported.map((d) => d.message);
+    expect(why[0]).toMatch(/^"todo" is schema data \(Todo\) passed as "todo" to "\{ todo \}" of <AnyProps>, which is typed any,/);
+    expect(why[3]).toMatch(/passed as "children" to "\{ children \}" of <ChildAny>/);
+    expect(why[4]).toMatch(/of <MemberAny>, whose "todo" is typed any, .* Type "todo" there as Todo/);
+    expect(why[5]).toMatch(/which the checker types any \(Missing: "Missing" names no type\)/);
+    expect(why[6]).toMatch(/which the checker types any \(ComponentPropz<typeof AnyProps>: the module 'react' has no export "ComponentPropz"\)/);
+    expect(why[7]).toMatch(/which has no type \(implicit any\), .* Give "todo" the type of what it is handed: Todo/);
+    const docs = reportedDocuments('anyPlaces.tsx');
+    for (const name of ['JsxDestructured', 'JsxWhole', 'JsxSpread', 'JsxChild', 'JsxMember', 'CallMember', 'CallErrorType', 'JsxErrorType', 'CallImplicit']) {
+      expect(docs[`anyPlaces_${name}Query`], name).not.toMatch(/\b(text|done)\b/);
+    }
+    // A component typed with its props, handed the data in a spread: followed.
+    expect(docs.anyPlaces_JsxSpreadTypedQuery).toMatch(/\btext\b/);
+    expect(docs.anyPlaces_JsxSpreadTypedHeldQuery).toMatch(/\btext\b/);
+  });
+
   it('reports schema data copied by Object.assign into an object typed any, where it is copied', () => {
     expect(compile('anyInsideAssigned.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['6:30 TACTIQL1160[remove-any]']);
   });
@@ -3821,6 +3865,91 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const said = compile('assertionsQuiet.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
     expect(said.find((diagnostic) => diagnostic.line === 43)!.message).toContain('Cannot tell which fields "record" reads on "todo"');
     expect(said.find((diagnostic) => diagnostic.line === 49)!.message).toContain('handed to "keepAny" as its parameter "value", typed any');
+  });
+  it('selects what a row component reads of what a list hands it through its own type parameter (react-window 2 rowComponent and rowProps)', () => {
+    // Was: TACTIQL1352 at the list for Declared, FromConst, Renamed, TwoLists, Mixed, Height, Remote and Blank, and
+    // nothing selected: the members of `rowProps` reach the row component only through the list's type parameter, which
+    // its declared props do not name. Packaged (the package's own row component) is still said. Inline and the height
+    // function read the members of `rowProps` too, as an object the code made (see madeLists.tsx).
+    expect(errors('rowWindow.tsx').sort()).toEqual(['74:30 TACTIQL1352']);
+    const docs = reportedDocuments('rowWindow.tsx');
+    const reads = (query: string, fragment: string, fields: string) =>
+      expect(flat(docs[`rowWindow_${query}Query`]!)).toContain(`fragment ${fragment} on Todo { __typename ${fields} }`);
+    reads('Declared', 'rowWindow_TextRow_todos', 'text');
+    reads('FromConst', 'rowWindow_TextRow_todos', 'text');
+    reads('Renamed', 'rowWindow_ItemRow_items', 'text');
+    // Two lists of one type: each member's own reads (`open` text, `closed` done).
+    reads('TwoLists', 'rowWindow_PairRow_open', 'text');
+    expect(flat(docs.rowWindow_TwoListsQuery2!)).toContain('fragment rowWindow_PairRow_closed on Todo { __typename done }');
+    reads('Mixed', 'rowWindow_LabelRow_todos', 'note');
+    reads('Height', 'rowWindow_TextRow_todos', 'text');
+    expect(flat(docs.rowWindow_HeightQuery!)).toMatch(/todos \{ __typename tags \.\.\.rowWindow_TextRow_todos \}/);
+    expect(flat(docs.rowWindow_InlineQuery!)).toMatch(/todos \{ __typename author \{ __typename name \} \}/);
+    reads('Remote', 'rowWindowParts_RemoteRow_todos', 'author { __typename id }');
+    // A const of a function literal was followed already, by its value.
+    expect(flat(docs.rowWindow_ArrowQuery!)).toMatch(/todos \{ __typename done \}/);
+    // A row component that reads nothing of the rows: nothing to fetch, nothing said.
+    expect(flat(docs.rowWindow_BlankQuery!)).toMatch(/todos \{ __typename \}/);
+  });
+  it('follows a list in an object the code made into a function given it: a const only placed in a list, a package callback given the object beside it', () => {
+    // Was: TACTIQL1001 at each read in ConstObject, ConstRenamed, ConstMember, ConstLooped, TwoConsts, Mixed, the four Row
+    // forms and Groups, with nothing selected: an element of a list counted as an object the code made only where written
+    // there, and a package's callback given such an object beside it matched its members by type against data of its own,
+    // of which it has none. Written to, handed on or assigned through an alias (Assigned, Assign, Handed, Aliased,
+    // RowAssigned), the object counts as one from elsewhere and the reads stay said, never selected for the literal's
+    // value alone; so are a list from a parameter, a member from a spread, one under a computed key and a `let`.
+    expect(errors('madeLists.tsx').sort()).toEqual(['100:69 TACTIQL1001', '104:62 TACTIQL1001', '108:61 TACTIQL1001', '112:15 TACTIQL1001', '113:59 TACTIQL1001', '119:59 TACTIQL1001', '71:15 TACTIQL1007', '72:59 TACTIQL1001', '79:59 TACTIQL1001', '84:8 TACTIQL1352', '85:59 TACTIQL1001', '92:17 TACTIQL1007', '93:59 TACTIQL1001', '99:20 TACTIQL1007']);
+    const docs = reportedDocuments('madeLists.tsx');
+    const selects = (query: string, fields: string) => expect(flat(docs[`madeLists_${query}`]!)).toContain(fields);
+    selects('ConstObjectQuery', 'todos { __typename text }');
+    selects('ConstRenamedQuery', 'todos { __typename done }');
+    selects('ConstMemberQuery', 'todos { __typename author { __typename name } }');
+    selects('ConstLoopedQuery', 'todos { __typename text }');
+    // Two consts at one name: each value written there gets the reads.
+    selects('TwoConstsQuery', '__typename text }');
+    selects('TwoConstsQuery2', '__typename text }');
+    selects('MixedQuery', '__typename done }');
+    selects('MixedQuery2', '__typename done }');
+    selects('RowDestructuredQuery', 'todos { __typename done }');
+    selects('RowMappedQuery', 'todos { __typename text }');
+    selects('RowPropsQuery', 'todos { __typename author { __typename name } }');
+    selects('RowConstQuery', 'todos { __typename text }');
+    selects('GroupsQuery', 'todos { __typename text }');
+    // Written to: nothing selected for either value; the reads are said.
+    for (const query of ['AssignedQuery', 'AssignedQuery2', 'AssignQuery', 'AssignQuery2', 'HandedQuery', 'AliasedQuery', 'AliasedQuery2', 'RowAssignedQuery', 'RowAssignedQuery2']) {
+      expect(flat(docs[`madeLists_${query}`]!), query).toMatch(/\{ __typename \} \}/);
+    }
+  });
+  it('follows lists in objects written in place (sections mapped, looped, spread, Object.entries and Object.values, a tuple)', () => {
+    const docs = documents('sectionsInPlace.tsx');
+    expect(flat(docs.sectionsInPlace_MappedQuery!)).toMatch(/\{ __typename id text \}/);
+    expect(flat(docs.sectionsInPlace_MappedQuery2!)).toMatch(/\{ __typename id text \}/);
+    expect(flat(docs.sectionsInPlace_MemberQuery!)).toMatch(/\{ __typename done \}/);
+    expect(flat(docs.sectionsInPlace_SingleQuery!)).toMatch(/\{ __typename text \}/);
+    expect(flat(docs.sectionsInPlace_LoopedQuery!)).toMatch(/\{ __typename text \}/);
+    expect(flat(docs.sectionsInPlace_SpreadQuery!)).toContain('fragment sectionsInPlace_Listed_items on Todo { __typename author { __typename name } id }');
+    expect(flat(docs.sectionsInPlace_EntriesQuery2!)).toMatch(/\{ __typename text \}/);
+    expect(flat(docs.sectionsInPlace_ValuesQuery!)).toMatch(/\{ __typename done \}/);
+    expect(flat(docs.sectionsInPlace_TupleQuery!)).toMatch(/\{ __typename text \}/);
+    expect(flat(docs.sectionsInPlace_ConstedQuery!)).toMatch(/\{ __typename text \}/);
+  });
+  it('selects the fields a map of names to keys beside the rows names (chart.js parsing), and says a field a default key may read', () => {
+    // Was: TACTIQL1352 at the chart for every one, and nothing selected: the rows sit in objects the code made, and the walk
+    // stopped at them, so `parsing` beside them was never read. Unparsed, Plain and ChartWide are said as before (no map
+    // beside the rows); Classes too (a map of other strings, no key place). Defaulted: Sample has a field `x` the map leaves
+    // out, which the chart may read by its default key.
+    expect(errors('chartParsing.tsx')).toEqual(['24:70 TACTIQL1019', '28:70 TACTIQL1013', '34:21 TACTIQL1352', '38:21 TACTIQL1352', '42:63 TACTIQL1352',
+      '48:21 TACTIQL1352', '54:60 TACTIQL1352']);
+    const said = compile('chartParsing.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.find((diagnostic) => diagnostic.line === 54)!.message).toContain('Cannot tell whether "Bar" reads "x" on "samples"');
+    const docs = reportedDocuments('chartParsing.tsx');
+    expect(flat(docs.chartParsing_ParsedQuery!)).toMatch(/todos \{ __typename done text \}/);
+    expect(flat(docs.chartParsing_PathQuery!)).toMatch(/todos \{ __typename author \{ __typename name \} done \}/);
+    expect(flat(docs.chartParsing_CalledQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.chartParsing_MisspeltQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.chartParsing_ClassesQuery!)).toMatch(/todos \{ __typename \}/);
+    expect(flat(docs.chartParsing_DefaultedQuery!)).toMatch(/samples \{ __typename y \}/);
+    expect(flat(docs.chartParsing_CoveredQuery!)).toMatch(/samples \{ __typename x y \}/);
   });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.

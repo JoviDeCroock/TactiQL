@@ -1,15 +1,17 @@
 # tactiql operations: every request this app sends, field by field. Generated: do not edit.
 # `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
 # A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
-# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
-# a read changes nothing here. `__typename` is left out.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
 
 # queries_todosByStatusQuery · query · src/queries.ts · id f139f70d3b37
 query queries_todosByStatusQuery($status: Status) {
   #@ read at src/queries.ts › todosByStatus
-  todos(status: $status) {  # list
+  todos(status: $status) {  # list · unbounded
     id  # per item of todos(status: $status) · key
     #@ read at src/report.ts › report › open · from src/queries.ts › todosByStatus `query.todos({ status })`
     text  # per item of todos(status: $status)
@@ -53,7 +55,7 @@ subscription report_added_todoAddedSubscription {
 # report_pageQuery · query · src/report.ts › report · id f0683ca2e786
 query report_pageQuery($pageSize: Int, $offset: Int) {
   #@ read at src/report.ts › report
-  todos(limit: $pageSize, offset: $offset) {  # list
+  todos(limit: $pageSize, offset: $offset) {  # list · up to $pageSize
     #@ read at src/report.ts › report
     author {  # per item of todos(limit: $pageSize, offset: $offset)
       id  # per item of todos(limit: $pageSize, offset: $offset) · key
