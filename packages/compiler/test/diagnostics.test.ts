@@ -85,7 +85,7 @@ describe('diagnostics', () => {
     const [diagnostic] = compiler.transform(file('errors.ts'))!.diagnostics;
     const text = formatDiagnostic(diagnostic!, { cwd: root, color: false });
     expect(text.split('\n').slice(0, 4).join('\n')).toMatchInlineSnapshot(`
-      "src/errors.ts:7:10 - error TACTIQL1001: Cannot tell where "todo" comes from: the code of "loadTodo" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
+      "src/errors.ts:7:10 - error TACTIQL1001: Cannot tell where "todo" comes from: the code of "loadTodo" is out of sight (a function-typed value, say), so it may return data from anywhere. Read the data from startQuery() where it is used or receive it as a parameter, or write the function where the compiler sees its code (inline, or declared with its body in the project). Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
         |
       7 |   return todo.text;
         |          ^^^^"
@@ -237,9 +237,11 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
       '10:31 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the options second, after the arguments:',
       '11:43 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
       '12:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+      '13:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
     ]);
     expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
     expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
+    expect(diagnostics[6]!.message).toContain('optimsitc for optimistic?');
   }, compileLimit(1)); // it starts a compiler of its own
 
   it('names every option that options of type any may hide', () => {

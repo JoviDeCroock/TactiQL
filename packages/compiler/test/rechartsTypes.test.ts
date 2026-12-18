@@ -40,7 +40,9 @@ describe.skipIf(!dir)('the copy of recharts\' declarations', () => {
       // A child's type parameters are its own: Bar and XAxis take theirs apart from the chart's.
       "  Equal<Parameters<typeof Real.Bar<Row, number>>[0]['dataKey'], Copy.BarProps<Row, number>['dataKey']>,",
       "  Equal<Parameters<typeof Real.XAxis<Row, string>>[0]['dataKey'], Copy.XAxisProps<Row, string>['dataKey']>,",
-      '] = [true, true, true, true, true, true, true, true, true, true, true];',
+      // A formatter is called with a value of the axis (tickValues.tsx).
+      "  Equal<Real.XAxisProps<Row, string>['tickFormatter'], Copy.XAxisProps<Row, string>['tickFormatter']>,",
+      '] = [true, true, true, true, true, true, true, true, true, true, true, true];',
       '',
     ].join('\n'));
     const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');

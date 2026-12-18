@@ -7,15 +7,17 @@
  * 1. the rows prop itself (not here);
  * 2. a key: typed by a key of the child's own type parameter (recharts' `DataKey<T>`), or typed as a plain string where
  *    one child of the same component names a field there and another child has that prop too. A string, or strings in
- *    sight, select the fields they name (one that names no field is `unnamed`); a value known only when the program runs
- *    is TACTIQL1013 (`computed`);
+ *    sight, select the fields they name (one that names no field is `unnamed`, or `unfielded` where it is written at a key
+ *    of the child's type parameter: TACTIQL1019 or TACTIQL1013 at it); a value known only when the program runs is
+ *    TACTIQL1013 (`computed`);
  * 3.-5. any other string written there (in place, a list of them, the keys of an object for a prop typed with a string
  *    index signature, the members of a union of string literals): a field it names is selected (a coincidence costs one
  *    field, which is sound); one that names no field is inert;
  * 6. a value that cannot carry a field name (a number, a boolean, an element, a prop typed as what React renders, an
  *    object with no string in its type): inert;
  * 7. a function: inert when its parameters cannot reach a row, or a parameter that can is never read into (formatted,
- *    compared, handed to `String`, `Number` or a template); `opaque` otherwise;
+ *    compared, handed to `String`, `Number` or a template), or when the app types its parameter as a row of the element's
+ *    (`body={(issue: Issue) => ...}`: followed as called with one, `followed`); `opaque` otherwise;
  * 8. a value for a prop the element also takes from React's DOM attribute types (`className`, `stroke`): passed to the
  *    DOM, inert.
  * Anything else (a string known only at run time anywhere else, a spread it cannot read, a component of the project
@@ -38,6 +40,8 @@ export interface ChildProp<N> {
   inert: boolean;
   /** What leaves the rows' reads unseen: a function that reads into a row, a spread, a component of the project. */
   opaque?: 'function' | 'spread' | 'component' | undefined;
+  /** Rule 7: a function the analysis follows as called with a row, its parameter typed as one (inert here). */
+  followed?: boolean | undefined;
   /** How a message shows it (`<Bar dataKey="number">`). */
   text: string;
 }
@@ -57,6 +61,12 @@ export interface ChildColumns<N> {
   computed: ChildProp<N>[];
   /** Strings at keys that name no field of the rows. */
   unnamed: ChildProp<N>[];
+  /**
+   * A string written at a key typed by the child's own type parameter that names no field: TACTIQL1019 at it where a
+   * field is near, TACTIQL1013 where none is (nothing where the rows' own type has it), and the rest selected, as it reads
+   * nothing that is fetched.
+   */
+  unfielded: { path: string; prop: ChildProp<N> }[];
   /** What leaves the rows' reads unseen. */
   opaque: ChildProp<N>[];
   /** Values that may name a field, known only when the program runs, at a prop that is no key. */
@@ -79,7 +89,7 @@ export function childColumns<N>(instances: readonly ChildInstance<N>[], namesFie
       if (other) plainKeys.add(`${instance.component}\u0000${prop.name}`);
     }
   }
-  const out: ChildColumns<N> = { keys: [], computed: [], unnamed: [], opaque: [], unaccounted: [] };
+  const out: ChildColumns<N> = { keys: [], computed: [], unnamed: [], unfielded: [], opaque: [], unaccounted: [] };
   for (const instance of instances) {
     for (const prop of instance.props) {
       if (prop.opaque) {
@@ -91,6 +101,7 @@ export function childColumns<N>(instances: readonly ChildInstance<N>[], namesFie
         if (!strings) out.computed.push(prop);
         for (const string of strings ?? []) {
           if (names(string)) out.keys.push({ path: string, prop });
+          else if (prop.typedKey && prop.literal !== undefined) out.unfielded.push({ path: string, prop });
           else if (!out.unnamed.includes(prop)) out.unnamed.push(prop);
         }
         continue;

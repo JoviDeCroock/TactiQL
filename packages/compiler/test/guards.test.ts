@@ -209,5 +209,15 @@ describe("the config's diagnostics", () => {
       `tactiql: "diagnostics" sets TACTIQL1342 to "warning". The only setting is 'off': { TACTIQL1342: 'off' }.`,
     );
     expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { guards: 'off' } })).toThrow(/"guards", which is not a code/);
+    // A code of the right shape that tactiql does not have: the nearest named, a swap of two digits before another digit.
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1324: 'off' } })).toThrow(
+      'tactiql: "diagnostics" has "TACTIQL1324", which is no code tactiql has (the nearest is "TACTIQL1342"). Run "tactiql explain" for the list.');
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1910: 'off' } })).toThrow(
+      'tactiql: "diagnostics" has "TACTIQL1910", which is no code tactiql has (the nearest are "TACTIQL1010" and "TACTIQL1110"). Run "tactiql explain" for the list.');
+    // A code by the name it had before the rename: the name it has now.
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { NOGQL1342: 'off' } })).toThrow(
+      `tactiql: "diagnostics" has "NOGQL1342": tactiql's codes are named TACTIQL now. Write "TACTIQL1342": { TACTIQL1342: 'off' }.`);
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { NOGQL1999: 'off' } })).toThrow(
+      `tactiql: "diagnostics" has "NOGQL1999": tactiql's codes are named TACTIQL now, and TACTIQL1999 is no code tactiql has (the nearest is "TACTIQL1099"). Run "tactiql explain" for the list.`);
   }, compileLimit(1));
 });

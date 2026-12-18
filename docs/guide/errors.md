@@ -27,6 +27,7 @@ each cause; `tactiql check --json` names the one that fits (`recipe.id`).
 | TACTIQL1016 | Field with arguments read as a plain property through a structural type | Call the field where the data is and pass the result |
 | TACTIQL1017 | Structural type nests deeper than the compiler follows | Take the schema type itself, or use a type that stops nesting |
 | TACTIQL1018 | Callback or component passed by reference could get data from anywhere | Pass the callback to a function of the project, or make an out-of-sight callee generic (`<T>`); type the callback's parameter with the fields it reads (`Pick<Todo, 'id'>`); render the component where the data is |
+| TACTIQL1019 | A string where a field name goes names no field, and is near one | Write the field it is near (`sortBy(todos, 'txet')`: `'text'`); its fix is a suggestion, which `check --fix` lists and leaves |
 | TACTIQL1030 | Mutation or subscription field is picked by a key the compiler cannot read | Name the field: `mutation.archiveTodo(...)` |
 | TACTIQL1031 | Subscription reducer cannot be followed | Pass one reducer function, inline or by name |
 | TACTIQL1032 | A mutation or subscription call does not have its arguments and options where they go | Arguments object first (none for a field without arguments), then one options object of `context`, `optimistic`, `refetch`, `remove`, `insert`; no spread |

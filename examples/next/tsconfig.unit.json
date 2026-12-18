@@ -1,0 +1,16 @@
+{
+  // The project the app's own tests compile with (vitest.unit.config.ts): the app's, without the
+  // routes an end-to-end run writes into src/app (e2e/generated.ts), which one killed before its
+  // cleanup leaves. test/unit.test.ts checks this list against that one.
+  "extends": "./tsconfig.json",
+  "exclude": [
+    "node_modules",
+    "e2e/countries",
+    "src/app/e2e",
+    "src/app/added",
+    "src/app/island",
+    "src/app/unchecked",
+    "src/app/layout.cc.tsx",
+    "src/app/graphql/route.cc.ts"
+  ]
+}

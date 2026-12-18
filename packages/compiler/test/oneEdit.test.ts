@@ -5,12 +5,12 @@
 // result that fetches less than the code reads is a bug. Four edits, one after the other: what
 // the component reads changes, only text it renders changes, it starts importing a helper and
 // reads through it, and the helper's body changes what it reads (the component's text stays).
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { BuildSession, Compiler, resolveConfig, type BackendName, type CheckResult } from '../src/index.ts';
+import { BuildSession, Compiler, renderSnapshot, resolveConfig, snapshotOf, type BackendName, type CheckResult } from '../src/index.ts';
 
 const example = realpathSync(join(import.meta.dirname, '../../../examples/todos'));
 const settings = { schema: 'schema.graphql', output: 'src/graphql.ts', persisted: true } as const;
@@ -158,6 +158,81 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one edit after a warm check 
       }
     } finally {
       session.close();
+    }
+  }, compileLimit(8));
+
+  it('reports one query written twice in the module a cold compiler does, whichever order the files came into the program', async () => {
+    const { root } = copy();
+    const twin = (name: string) => [join(root, 'src', `${name}.ts`), `import { defineQuery } from './graphql';\n\nexport const ${name} = defineQuery((query) => query.todos({ limit: 3 }).length);\n`] as const;
+    // Created in the order opposite to their paths: the program lists the later path first.
+    const twins = [twin('twinB'), twin('twinA')];
+    const compiler = await Compiler.create(resolveConfig({ root, backend, ...settings }));
+    try {
+      compiler.check();
+      for (const [file, text] of twins) {
+        writeFileSync(file, text);
+        compiler.update({ created: [file] });
+      }
+      const where = (result: { diagnostics: readonly { code: string; file: string }[] }) =>
+        result.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1094').map((diagnostic) => relative(root, diagnostic.file));
+      const after = compiler.check();
+      expect(where(after)).toEqual(['src/twinB.ts']);
+      expect(outcome(after)).toEqual(await cold(root));
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(6));
+
+  it('gives what a cold compiler gives, in its order, when modules making one name come into the program in the order opposite to their paths', async () => {
+    const { root } = copy();
+    const page = (from: string, name: string, field: string) =>
+      `import { startQuery } from '${from}';\n\nexport function ${name}() {\n  return startQuery().todos({ limit: 1 }).map((todo) => todo.${field});\n}\n`;
+    // With src/other/list.ts, src/twin/list.ts is twin_list and makes twin_list_PageQuery, and so does src/twin.ts's
+    // list_Page (TACTIQL2001): created in the order opposite to their paths.
+    const created: (readonly [string, string])[] = [
+      [join(root, 'src', 'twin', 'list.ts'), page('../graphql', 'Page', 'text')],
+      [join(root, 'src', 'other', 'list.ts'), page('../graphql', 'Page', 'done')],
+      [join(root, 'src', 'twin.ts'), page('./graphql', 'list_Page', 'id')],
+    ];
+    /** The check's result as it is, in its own order: the lists unsorted, the manifest and snapshot as text. */
+    const raw = (compiler: Compiler, result: CheckResult) => ({
+      operations: result.operations.map((operation) => `${relative(root, operation.file)} ${operation.name} ${operation.id}`),
+      fed: result.fed.map((operation) => operation.name),
+      unsent: result.unsent.map((unsent) => JSON.stringify(unsent)),
+      diagnostics: result.diagnostics.map((diagnostic) => `${relative(root, diagnostic.file)}:${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.message}`),
+      manifest: JSON.stringify(result.manifest, null, 2),
+      snapshot: result.diagnostics.some((diagnostic) => diagnostic.severity === 'error') ? undefined : renderSnapshot(snapshotOf(compiler, result.operations)),
+    });
+    const coldRaw = async () => {
+      const compiler = await Compiler.create(resolveConfig({ root, backend, ...settings }));
+      try {
+        return raw(compiler, compiler.check());
+      } finally {
+        compiler.close();
+      }
+    };
+    const compiler = await Compiler.create(resolveConfig({ root, backend, ...settings }));
+    try {
+      compiler.check();
+      for (const directory of ['twin', 'other']) mkdirSync(join(root, 'src', directory));
+      for (const [file, text] of created) {
+        writeFileSync(file, text);
+        compiler.update({ created: [file] });
+      }
+      const twins = raw(compiler, compiler.check());
+      expect(twins.diagnostics.filter((line) => line.includes('TACTIQL2001')), 'the error stands at the later path').toEqual([
+        expect.stringMatching(/^src\/twin\/list\.ts:4:\d+ TACTIQL2001 Operation "twin_list_PageQuery" is also produced by src\/twin\.ts\./),
+      ]);
+      expect(twins).toEqual(await coldRaw());
+      // Renamed apart: no error, and the snapshot too.
+      const [file, text] = created[2]!;
+      writeFileSync(file, text.replace('list_Page', 'other_Page'));
+      compiler.update({ changed: [file] });
+      const apart = raw(compiler, compiler.check());
+      expect(apart.snapshot).toBeDefined();
+      expect(apart).toEqual(await coldRaw());
+    } finally {
+      compiler.close();
     }
   }, compileLimit(8));
 });

@@ -801,7 +801,7 @@ function insertObject(
     const definition = host.schema.field(concrete, name);
     if (!definition) {
       ok = false;
-      host.report(codes.insertValue, entry.property, `${concrete} has no field "${name}", so ${what} cannot have one.`, 'field');
+      host.report(codes.insertValue, entry.property, `${concrete} has no field "${name}"${host.schema.nearestField([concrete], name)}, so ${what} cannot have one.`, 'field');
       continue;
     }
     // A field with arguments (`avatar(size)`, `comments(first)`) is written once: a new object's

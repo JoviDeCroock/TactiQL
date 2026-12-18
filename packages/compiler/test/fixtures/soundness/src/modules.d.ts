@@ -153,7 +153,9 @@ declare module 'recharts' {
     fill?: string;
   }
   export const Bar: <DataPointType = any, ValueAxisType = any>(props: BarProps<DataPointType, ValueAxisType>) => JSX.Element;
-  export interface XAxisProps<DataPointType = any, DataValueType = any> extends DataConsumer<DataPointType, DataValueType> {}
+  export interface XAxisProps<DataPointType = any, DataValueType = any> extends DataConsumer<DataPointType, DataValueType> {
+    tickFormatter?: (value: any, index: number) => string;
+  }
   export const XAxis: <DataPointType = any, DataValueType = any>(props: XAxisProps<DataPointType, DataValueType>) => JSX.Element;
   export interface PieProps<DataPointType = any, DataValueType = any> extends DataProvider<DataPointType>, DataConsumer<DataPointType, DataValueType> {
     nameKey?: DataKey<DataPointType, DataValueType>;
@@ -199,8 +201,12 @@ declare module 'column-table' {
   interface DataTableValueArray extends Array<DataTableValue> {}
   export interface DataTableFilterMetaData { value: any; matchMode: string | undefined }
   export interface DataTableFilterMeta { [key: string]: DataTableFilterMetaData }
+  export interface DataTableHeaderTemplateOptions<TValue extends DataTableValueArray> { props: DataTableBaseProps<TValue> }
   interface DataTableBaseProps<TValue extends DataTableValueArray> extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
     value?: TValue | undefined;
+    // What React renders, or a function the table calls with its options (renderedSlot.tsx).
+    header?: ReactNode | ((options: DataTableHeaderTemplateOptions<TValue>) => ReactNode);
+    footer?: ReactNode | ((options: DataTableHeaderTemplateOptions<TValue>) => ReactNode);
     children?: ReactNode;
     className?: string | undefined;
     dataKey?: string | undefined | ((data: any) => string);
@@ -349,6 +355,115 @@ declare module 'marker-grids' {
   export function PickGrid<R>(props: { rows: readonly R[]; cell: (row: Pick<R, Extract<'text', keyof R>>) => unknown }): JSX.Element;
   export function MaskGrid<R>(props: { rows: readonly R[]; cell: (row: R, shown: { [K in keyof R]?: boolean }) => unknown }): JSX.Element;
 }
+// A table that gets its rows back from a getter typed any and reads them by its columns' `dataKey`, or hands them to a
+// `cellRenderer` typed any (react-virtualized's Table and Column): the rows reach the table through a getter's return
+// value, not a rows prop.
+declare module 'getter-table' {
+  export function Table(props: { rowCount: number; rowGetter: (info: { index: number }) => any; children?: unknown }): JSX.Element;
+  export function Column(props: { dataKey: string; cellRenderer?: (cell: { rowData: any; cellData: any }) => unknown }): JSX.Element;
+  export function pick(choose: () => unknown): void;
+  export function subscribe(listener: (...args: any[]) => void): void;
+}
+// A select that calls functions it is given with its options (react-select's `getOptionLabel`, an `Option` component
+// given the option's props), has its own `components.Option`, and takes its options in groups (`{ label, options }`).
+declare module 'option-select' {
+  export interface OptionProps<Option> { data: Option; label: string; children?: unknown }
+  export interface GroupBase<Option> { readonly label?: string; readonly options: readonly Option[] }
+  export function Select<Option>(props: {
+    options: readonly (Option | GroupBase<Option>)[];
+    getOptionLabel?: (option: Option) => string;
+    Option?: (props: OptionProps<Option>) => JSX.Element;
+  }): JSX.Element;
+  export const components: { Option: <Option>(props: OptionProps<Option>) => JSX.Element };
+}
+// Another package's element given what `option-select` hands an `Option` component.
+declare module 'option-other' {
+  export function Item(props: { data: unknown; label: string; children?: unknown }): JSX.Element;
+}
+// Generic functions of a package that take the rows at their own type parameter (papaparse's `unparse`, react-hook-form's
+// `useForm({ values })`), next to ones whose result holds them and ones that compare an item with them.
+declare module 'rows-out' {
+  export function unparse<T>(data: readonly T[], config?: { delimiter?: string }): string;
+  export function useEditor<T>(options: { values?: T; mode?: 'onBlur' | 'onChange' }): { register(name: string): object; submit(): void };
+  export function keep<T>(value: T): { value: T; clear(): void };
+  export function hold<T>(value: T): readonly [T, (next: T) => void];
+  export function contains<T>(items: readonly T[], item: T): boolean;
+  export function run<T, R>(data: T, step: (input: T) => R): R;
+  export function doneOnly<T extends { done: boolean }>(todos: readonly T[]): number;
+  export function doneAndMore<T extends { done: boolean; [key: string]: any }>(todos: readonly T[]): number;
+  // papaparse's `unparse({ fields, data })`; Fuse's keys, a string, a path as a list, or an object with a `name` of either.
+  export function unparseFields<T>(input: { fields: string[]; data: readonly T[] }): string;
+  // @tanstack/react-table's `useReactTable({ data, columns })` where its result is typed without the rows.
+  export function columnOf<T>(read: (row: T) => unknown, options: { id: string }): { read: (row: T) => unknown };
+  export function useTable<T>(options: { data: readonly T[]; columns?: { read: (row: T) => unknown }[]; onRow?: (row: T) => void; resolver?: (row: T) => Promise<object> }): { count: number };
+  export class Finder<T> {
+    constructor(list: readonly T[], options?: { keys?: Array<string | string[] | { name: string | string[]; weight?: number; getFn?: (item: T) => string }> });
+    search(pattern: string): { item: T; score: number }[];
+  }
+}
+// Classes and interfaces a package hands back around the rows it is given: what their members and methods give back.
+declare module 'row-classes' {
+  export class Exporter<T> {
+    constructor(rows: readonly T[]);
+    toCsv(): string;
+    download(name: string): void;
+  }
+  export class Picker<T> {
+    constructor(rows: readonly T[]);
+    first(): T | undefined;
+  }
+  export class Holder<T> {
+    constructor(rows: readonly T[]);
+    readonly rows: readonly T[];
+    count(): number;
+  }
+  export class Printer<T> {
+    constructor(row: T);
+    line(): string;
+  }
+  export class Optional<T> {
+    constructor(rows: readonly T[]);
+    first?(): T;
+  }
+  export class Maybe<T> {
+    constructor(rows: readonly T[]);
+    readonly rows?: readonly T[];
+  }
+  export class Gotten<T> {
+    constructor(rows: readonly T[]);
+    get first(): T | undefined;
+  }
+  export interface Feed<T> {
+    each(callback: (row: T) => void): void;
+    readonly size: number;
+  }
+  export function feedOf<T>(rows: readonly T[]): Feed<T>;
+  export function exportRows<T>(rows: readonly T[]): Exporter<T>;
+}
+// A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
+declare module 'form-shell' {
+  export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => JSX.Element; children?: unknown }): JSX.Element;
+  export function Field(props: { name: string }): JSX.Element;
+}
+// immer's `produce` and valtio's snapshots: the data handed back typed by a deep mapped type of it (`Draft<T>`, `Snapshot<T>`).
+declare module 'draft-kit' {
+  type Primitive = string | number | boolean | bigint | symbol | undefined | null;
+  export type Draft<T> = T extends Primitive ? T : T extends object ? { -readonly [K in keyof T]: Draft<T[K]> } : T;
+  export type Snapshot<T> = T extends Primitive ? T : T extends object ? { readonly [K in keyof T]: Snapshot<T[K]> } : T;
+  export function produce<Base>(base: Base, recipe: (draft: Draft<Base>) => void): Base;
+  export function proxy<T extends object>(value: T): T;
+  export function useSnapshot<T extends object>(value: T): Snapshot<T>;
+  // Not the data deeper: each field made a stream of it, as the fixture of a subscription is typed.
+  export type Answer<T> = [T] extends [(args: infer A) => infer R] ? AsyncIterable<R> | ((args: A) => AsyncIterable<R>) : AsyncIterable<T>;
+  export type Streams<T> = { [K in keyof T]?: Answer<T[K]> };
+}
+// react-hook-form's defaults, typed by a deep partial copy of the values; match-sorter's keys, strings and functions of an item.
+declare module 'form-defaults' {
+  type Objects<T> = T extends object ? T : never;
+  type DeepPartial<T> = { [K in keyof T]?: Objects<T[K]> extends never ? T[K] : DeepPartial<T[K]> };
+  export function useDefaults<T>(options: { defaultValues?: DeepPartial<T> }): { register(name: string): object };
+  export function sortMatches<T>(items: readonly T[], query: string, options: { keys: ReadonlyArray<string | ((item: T) => string)> }): T[];
+}
 // A package's functions whose rows are typed by a type parameter with a constraint: what the constraint names is read.
 declare module 'constrained-package' {
   export function doneOnly<T extends { done: boolean }>(rows: readonly T[]): T[];
@@ -430,4 +545,49 @@ declare module 'box-package' {
   export class Indexed<T> { constructor(items: readonly T[]); addNamed<U extends T & { text: string }>(item: U): void; first(): T }
   // As Fuse.js's: what a search finds, with the row it found.
   export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
+}
+// A test's assertion entry points, each as its package declares it (see `ASSERTION_PACKAGES`), and a package of the same
+// shape that is not one.
+declare module 'vitest' {
+  export interface Assertion<T> { toEqual(expected: unknown): void; toMatchObject(expected: object): void }
+  export function expect<T>(actual: T, message?: string): Assertion<T>;
+}
+declare module '@vitest/expect' {
+  export function expect<T>(actual: T, message?: string): { toEqual(expected: unknown): void };
+}
+declare module 'expect' {
+  export interface Matchers<T> { toEqual(expected: unknown): void }
+  export function expect<T = unknown>(actual: T): Matchers<T>;
+}
+declare module '@jest/expect' {
+  export function jestExpect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module '@jest/globals' {
+  export function expect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module 'jest' {
+  export function expect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module 'chai' {
+  export interface Assertion { equal(value: unknown): Assertion }
+  export function expect(val: any, message?: string): Assertion;
+  export const assert: { deepEqual<T>(actual: T, expected: T, message?: string): void };
+}
+declare module 'assert' {
+  export function deepEqual(actual: unknown, expected: unknown, message?: string | Error): void;
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'assert/strict' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'node:assert' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'node:assert/strict' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'snapshot-kit' {
+  export interface Recorder<T> { save(): void }
+  export function record<T>(actual: T): Recorder<T>;
+  export function keepAny(value: any): void;
 }

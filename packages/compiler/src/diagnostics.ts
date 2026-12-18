@@ -30,6 +30,11 @@ export interface TextEdit {
 export interface Fix {
   description: string;
   edits: TextEdit[];
+  /**
+   * A guess, not what the code means (TACTIQL1019's nearest field: `total` for `totals` changes what a chart shows): a
+   * person or an agent chooses it. Nothing applies it unasked; `tactiql check --fix` lists it and leaves it.
+   */
+  suggested?: boolean | undefined;
 }
 
 export interface Diagnostic {
@@ -79,6 +84,7 @@ export const codes = {
   structuralArguments: 'TACTIQL1016',
   structuralDepth: 'TACTIQL1017',
   callbackData: 'TACTIQL1018',
+  misspeltField: 'TACTIQL1019',
   tooManyPassedThrough: 'TACTIQL1040',
   callbackUnbound: 'TACTIQL1055',
   callbackReturn: 'TACTIQL1056',
@@ -374,6 +380,28 @@ const entries = {
         after: 'return { first: todos.head() };',
         setup: "import _ from 'lodash';\nfunction useTodos() {\n  const todos = _(startQuery().todos({ limit: 3 }));\n  {{recipe}}\n}\n" +
           'export function First() {\n  const { first } = useTodos();\n  return <p>{first?.text}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'call-it-by-name',
+        when: 'A function is run through a value the compiler does not follow to it: a `let`, what .bind() made, a tag, or one of ' +
+          'two functions chosen with ?: (then each branch calls its own by name)',
+        title: 'Call the function by its name where its result is read',
+        before: 'let load = firstTodo;\nconst todo = load();',
+        after: 'const todo = firstTodo();',
+        setup: 'function firstTodo() {\n  return startQuery().todos({ limit: 1 })[0];\n}\n' +
+          'export function Title() {\n  {{recipe}}\n  return <p>{todo?.text}</p>;\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'write-the-function-inline',
+        when: 'What a function whose code the compiler cannot see returns (a declared function, a function-typed value) is passed ' +
+          'on, or holds something other than schema data (columns it makes)',
+        title: 'Write the function where the compiler sees its code',
+        before: 'const todo = render(loadTodo);',
+        after: "const todo = render(() => startQuery().todo({ id: '1' })!);",
+        setup: 'declare function loadTodo(): Todo;\nfunction render<T>(make: () => T) {\n  return make();\n}\n' +
+          'export function Title() {\n  {{recipe}}\n  return <p>{todo.text}</p>;\n}',
         reads: ['Todo.text'],
       },
       {
@@ -1267,6 +1295,30 @@ const entries = {
         after: 'todos.forEach(show);\nreturn <p>{todos.length}</p>;',
         setup: 'class Runner {\n  constructor(public visit: (todo: Todo) => void) {}\n}\nfunction show(todo: Todo) {\n  console.log(todo.text);\n}\n' +
           'export function Page() {\n  const todos = startQuery().todos({ limit: 2 });\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+    ],
+  },
+  TACTIQL1019: {
+    title: 'A string where a field name goes names no field, and is near one',
+    rule: 'Write the field name as the schema spells it',
+    explanation:
+      'A library that reads rows by key (lodash\'s `sortBy(todos, \'text\')`, a chart\'s `dataKey="text"`) reads the field ' +
+      'the string names, and the compiler selects it. A string there that names no field of the rows is fetched as nothing: ' +
+      'the library reads undefined at run time. When a field differs from it only by case or by a letter or two, it is ' +
+      'most likely a misspelling of that field, and the diagnostic names it, with a suggested fix that writes it. The fix ' +
+      'is a guess, so `tactiql check --fix` lists it and leaves it to you. A string that names a property the code gave ' +
+      'the rows itself, or that may be a value rather than a name (the value of lodash\'s `[key, value]` pair), is not said.',
+    recipes: [
+      {
+        id: 'nearest-field',
+        when: 'A string at a key of the rows is one or two letters off a field of their type',
+        title: 'Write the field it is near',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <p>{sortBy(todos, 'txet').length}</p>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <p>{sortBy(todos, 'text').length}</p>;",
+        setup: 'type Iteratee<T> = ((row: T) => unknown) | string;\n' +
+          'declare function sortBy<T>(rows: readonly T[], iteratee: Iteratee<T>): T[];\n' +
+          'export function Page() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
     ],
@@ -4016,7 +4068,8 @@ const entries = {
       'typed with the fields gets those, one typed by a type parameter gets what the same call names in terms of it (a ' +
       'callback, a field name such as sortBy(todos, \'text\') or accessorKey: \'text\'). A parameter typed any, unknown, ' +
       'object, {}, an index signature or a list of those says nothing about which fields the library reads, so none would ' +
-      'be fetched for it and a field it reads would be missing at run time. Hand it a plain object of the fields it needs. ' +
+      'be fetched for it and a field it reads would be missing at run time. The same holds for data a function handed to it ' +
+      'returns where its type lets it read anything (react-virtualized\'s rowGetter). Hand it a plain object of the fields it needs. ' +
       'Built-ins that only compare or keep the reference (Object.is, Array.isArray, Object.freeze, String), console.log() ' +
       'and the dependency lists of React\'s and Preact\'s hooks stay quiet.',
     recipes: [
@@ -4060,6 +4113,16 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-the-row',
+        when: "A child of a library's element is given a function the library calls with a row and types any, its parameter left untyped (PrimeReact's <Column body={(row) => ...}>)",
+        title: "Type the function's parameter as a row: what it reads is selected",
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Table value={todos}><Column field=\"text\" /><Column body={(todo) => String(todo.done)} /></Table>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Table value={todos}><Column field=\"text\" /><Column body={(todo: Todo) => String(todo.done)} /></Table>;",
+        setup: 'declare const Table: <T>(props: { value?: readonly T[]; children?: unknown }) => JSX.Element;\n' +
+          'declare const Column: (props: { field?: string; body?: (row: any) => unknown }) => JSX.Element;\nexport function Page() {\n  {{recipe}}\n}',
+        reads: ['Todo.text', 'Todo.done'],
+      },
+      {
         id: 'plain-rows-for-the-library',
         when: 'A component of a package is given the data whole and nothing beside it names a field where the compiler can see it (`field: name`)',
         title: 'Hand it plain rows of the fields it shows',
@@ -4067,6 +4130,16 @@ const entries = {
         after: "const todos = startQuery().todos({ limit: 10 });\n  return <Grid rows={todos.map((todo) => ({ id: todo.id, text: todo.text }))} columns={[{ field: name }]} />;",
         setup: 'declare const Grid: <T>(props: { rows: readonly T[]; columns: readonly { field: string; render?: (row: T) => unknown }[] }) => JSX.Element;\n' +
           'export function Page({ name }: { name: string }) {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'return-the-fields',
+        when: "A function handed to a library returns the data where its type lets the library read anything (react-virtualized's rowGetter)",
+        title: 'Return the fields it needs as a plain object',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Table rowCount={todos.length} rowGetter={({ index }) => todos[index]} />;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Table rowCount={todos.length} rowGetter={({ index }) => ({ text: todos[index]?.text })} />;",
+        setup: 'declare const Table: (props: { rowCount: number; rowGetter: (info: { index: number }) => any }) => JSX.Element;\n' +
+          'export function Page() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
       {

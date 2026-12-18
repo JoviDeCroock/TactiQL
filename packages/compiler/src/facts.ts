@@ -390,7 +390,24 @@ export class TypeFacts {
     const template = values.flags & TypeFlags.Union
       ? (values as Sync.UnionOrIntersectionType).getTypes().filter((each) => !(each.flags & (TypeFlags.Undefined | TypeFlags.Null)))
       : [values];
-    const access = template.length === 1 ? template[0]! : undefined;
+    // (Or the deep form, each value a type made of `Todo[K]` that keeps its shape: immer's `{ -readonly [K in keyof T]:
+    // Draft<T[K]> }`, valtio's `Snapshot<T[K]>`, react-hook-form's `DeepPartial<T[K]>`. Not one that makes something else of
+    // it, as the fixture of a subscription's `AsyncIterable<T[K]> | ((args) => ...)`: see `keepsShape`.)
+    const deep = (each: Sync.Type | undefined): Sync.Type | undefined => {
+      if (!each || each.isIndexedAccessType()) return each;
+      const access = each.getAliasTypeArguments()[0]?.isIndexedAccessType() ? each.getAliasTypeArguments()[0]
+        : each.isConditionalType() && each.getCheckType().isIndexedAccessType() ? each.getCheckType() : undefined;
+      return access && keepsShape(each, access, 0) ? access : undefined;
+    };
+    // A mapped type, or a conditional with a branch that is the value as it is (`T extends Primitive ? T : ...`), in its own
+    // branches or a branch nested in them.
+    const keepsShape = (each: Sync.Type, access: Sync.Type, depth: number): boolean => {
+      if (each.id === access.id || each.isMappedType()) return true;
+      if (depth > 6 || !each.isConditionalType()) return false;
+      const check = each.getCheckType();
+      return [each.getTrueType(), each.getFalseType()].some((branch) => branch.id === check.id || keepsShape(branch, access, depth + 1));
+    };
+    const access = template.length === 1 ? deep(template[0]) : undefined;
     if (!access?.isIndexedAccessType() || access.getIndexType().id !== type.getTypeParameter().id) return NONE;
     const mapped = access.getObjectType();
     const names = this.direct(mapped);
@@ -526,9 +543,10 @@ export class TypeFacts {
    * argument that only appears where a function takes it (`cell: (row: Row) => string`
    * of `Column<Row>`) is consumed, not held. One round trip for the property types, one
    * for every member's signatures, one for every signature's return type: in order, a
-   * member with no signature standing for itself.
+   * member with no signature standing for itself. An optional method is a method. Also what a package's class given data whole is taken to hold (see
+   * `consumedWhole`).
    */
-  private heldTypes(type: Sync.Type): readonly Sync.Type[] {
+  heldTypes(type: Sync.Type): readonly Sync.Type[] {
     const known = this.held.get(type.id);
     if (known) return known;
     const out: Sync.Type[] = [];
@@ -537,8 +555,13 @@ export class TypeFacts {
     for (const info of indexes) types.push(info.valueType);
     const members = types.filter((member): member is Sync.Type => !!member);
     if (members.length) {
-      const { SignatureKind } = this.backend.sync;
-      const groups = this.api.batch(...members.map((member) => this.checker.getSignaturesOfType.gen(member, SignatureKind.Call)));
+      const { SignatureKind, TypeFlags } = this.backend.sync;
+      // An optional method (`first?(): T`) is typed with undefined beside it, which has no signatures: its signatures are
+      // those of what it is when it is there, asked in one more round trip where a member is a union.
+      const unions = members.filter((member) => member.flags & TypeFlags.Union);
+      const present = unions.length ? this.api.batch(...unions.map((member) => this.checker.getNonNullableType.gen(member))) : [];
+      const callable = members.map((member) => (member.flags & TypeFlags.Union ? present[unions.indexOf(member)]! : member));
+      const groups = this.api.batch(...callable.map((member) => this.checker.getSignaturesOfType.gen(member, SignatureKind.Call)));
       const signatures = groups.flat();
       const returns = signatures.length ? this.api.batch(...signatures.map((signature) => this.checker.getReturnTypeOfSignature.gen(signature))) : [];
       let next = 0;

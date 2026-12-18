@@ -539,6 +539,124 @@ interface Store {
    * that would have asked them asks them itself (`ruled`).
    */
   readonly dropped: Set<number>;
+  /**
+   * Views that left the screen, kept for their keys' next mount, oldest first (see `retire`):
+   * at most `RETIRED` of them.
+   */
+  readonly retired: Set<Retired>;
+}
+
+/**
+ * A view that left the screen while urql's document cache held its keys: what it showed of
+ * each, as it last received it. A mutation decides for it as for a mounted view (`decideViews`):
+ * where the rule leaves it alone, the cache lets go of its result all the same (`store.dropped`),
+ * and the key's next mount is answered by `refill` with this data and the confirmed patches over
+ * it, as the view would show it had it stayed mounted. Anything that would have asked a mounted
+ * view drops it, and that mount asks, as it does without one.
+ */
+interface Retired extends View {
+  readonly data: ReadonlyMap<number, unknown>;
+  /**
+   * Its keys the staleness rule left to the overlays, as it does a mounted view's (see
+   * `patched`): the next view that shows the key from the cache takes this over (`refreshStale`).
+   */
+  readonly decided: Set<number>;
+}
+
+/** How many views a client keeps once they left the screen (a feed is one): the oldest goes first. */
+const RETIRED = 50;
+/** How many confirmed overlays may hold one key of a retired view: one more lets the view go. */
+const RETIRED_OVERLAYS = 8;
+
+/** Clients whose cache is urql's document cache (see `documentCache`): the only ones that keep views that left. */
+const documentCaches = new WeakSet<Client>();
+
+/**
+ * The client's cache is urql's document cache (`connect` makes it so when its exchanges have
+ * `cacheExchange`): a key it lets go of after a mutation is answered by what tactiql kept of a
+ * view that left (`Retired`). A normalized cache keeps its own data: nothing is kept for it.
+ */
+export function documentCache(client: Client): void {
+  documentCaches.add(client);
+}
+
+/** The mounted views and the ones that left: what a mutation decides for. */
+const deciding = (store: Store): Iterable<View> => (store.retired.size ? [...store.views, ...store.retired] : store.views);
+
+/**
+ * A view leaves the screen: what it showed of each key no other view shows is kept, for the
+ * key's next mount (see `Retired`). Not on a server (a client per request, no mutations), not
+ * under a normalized cache, nor for a key loading or held back (what it shows is older than
+ * what the view received).
+ */
+function retire(store: Store, view: View, shown: readonly (readonly [number, unknown])[], decided: ReadonlySet<number>): void {
+  if (typeof window === 'undefined' || !documentCaches.has(store.client) || current?.deref() !== store.client) return;
+  const live = new Set<number>();
+  for (const other of store.views) for (const [key] of other.shown()) live.add(key);
+  const kept = shown.filter(([key, data]) => data != null && !live.has(key));
+  if (!kept.length || kept.length !== shown.length && view.stableUnder) return;
+  for (const key of kept.map(([key]) => key)) dropRetired(store, key);
+  const stable = view.stableUnder?.();
+  const record: Retired = {
+    data: new Map(kept),
+    decided: new Set(kept.map(([key]) => key).filter((key) => decided.has(key))),
+    typenames: view.typenames,
+    places: view.places,
+    ...(view.stableUnder ? { stableUnder: () => stable } : {}),
+    shown: () => record.data.entries(),
+    loading: () => false,
+    changed: () => {},
+    // What would ask the view again lets it go: the key's next mount asks, as without it.
+    reexecute: () => {
+      store.retired.delete(record);
+      return true;
+    },
+  };
+  store.retired.add(record);
+  for (const oldest of store.retired) {
+    if (store.retired.size <= RETIRED) break;
+    store.retired.delete(oldest);
+  }
+}
+
+/**
+ * The client the last view mounted under. A view that mounts under another one may be the app
+ * replacing its client (a Provider switch, signing out): a view that stayed mounted would have
+ * moved to it, and asked there. The views the former client kept are let go, and none is kept
+ * for it any more (its old screen unmounting after the switch). Two Providers on one page lose
+ * them the same way: a plain miss, as without them.
+ */
+let current: WeakRef<Client> | undefined;
+function mountsUnder(client: Client): void {
+  const former = current?.deref();
+  if (former === client) return;
+  if (former) stores.get(former)?.retired.clear();
+  current = new WeakRef(client);
+}
+
+/**
+ * The cache's data of the key is replaced from elsewhere (a server's payload, restored by
+ * hydration): what a view that left kept of it is older, and is let go.
+ */
+export function replacedFor(client: Client, key: number): void {
+  const store = stores.get(client);
+  if (store?.retired.size) dropRetired(store, key);
+}
+
+/** For tests: the keys the client keeps of views that left the screen, oldest first. */
+export function retiredKeys(client: Client): number[] {
+  return [...(stores.get(client)?.retired ?? [])].flatMap((record) => [...record.data.keys()]);
+}
+
+/** Lets go of the retired view that has the key: its next mount asks, as without one. */
+function dropRetired(store: Store, key: number): void {
+  for (const record of store.retired) if (record.data.has(key)) store.retired.delete(record);
+}
+
+/** The retired view that has the key, if any. */
+function retiredOf(store: Store, key: number): Retired | undefined {
+  for (const record of store.retired) if (record.data.has(key)) return record;
+  return undefined;
 }
 
 type DocumentNode = Operation['query'];
@@ -712,7 +830,7 @@ function ruled(store: Store, rule: Rule, types: ReadonlySet<string>, allow: bool
   }
   for (const key of [...store.dropped]) {
     if (buffered.has(key) || rule.verdicts.get(key)?.ask === false) continue;
-    const views = [...store.views].filter((view) => [...view.shown()].some(([shown]) => shown === key));
+    const views = [...deciding(store)].filter((view) => [...view.shown()].some(([shown]) => shown === key));
     if (!views.length) {
       // Shown nowhere any more: its next mount asks for it.
       store.dropped.delete(key);
@@ -744,7 +862,7 @@ function shownOf(store: Store, key: number): unknown {
  * a result that lands in between leaves the hook's read with nothing in the cache, and it would
  * go to the network for what the screen shows (`mount`), as it would not had the hook subscribed first.
  */
-function refill(store: Store, operation: Operation): { data: unknown } | undefined {
+function refill(store: Store, operation: Operation): { data: unknown; kept?: number } | undefined {
   const key = operation.key;
   if (!store.dropped.has(key)) return undefined;
   for (const view of store.views) {
@@ -756,7 +874,13 @@ function refill(store: Store, operation: Operation): { data: unknown } | undefin
       return { data: patchWith(store, key, data, applicable(store, key, undefined, true)) };
     }
   }
-  return undefined;
+  // A view that left: what it would show now, had it stayed mounted. The mount holds it from here.
+  const record = retiredOf(store, key);
+  if (!record) return undefined;
+  store.retired.delete(record);
+  store.dropped.delete(key);
+  const overlays = applicable(store, key, undefined, true);
+  return { data: patchWith(store, key, record.data.get(key), overlays), kept: overlays.length };
 }
 
 /** The name of a query's operation, as the request log names it. */
@@ -836,6 +960,7 @@ function storeOf(client: Client): Store {
       during: new Set(),
       reasked: new Map(),
       dropped: new Set(),
+      retired: new Set(),
     };
     stores.set(client, store);
     observeOperations(store);
@@ -1040,6 +1165,8 @@ function flush(store: Store): void {
       continue;
     }
     store.dropped.delete(operation.key);
+    // Asked: the cache lets go of its result, and a view that left it lets it go too.
+    dropRetired(store, operation.key);
     const only = asking.length === 1 ? asking[0]! : undefined;
     const rule = only && verdictOf(only)?.rule;
     const why = only?.rule?.why;
@@ -2536,10 +2663,14 @@ export function watch(client: Client, view: View): () => void {
   const store = storeOf(client);
   store.views.add(view);
   store.decided.set(view, new Set());
-  if (store.patchedAt.size || store.fieldsPatchedAt.size) checkSoon(store);
+  mountsUnder(client);
+  if (store.patchedAt.size || store.fieldsPatchedAt.size || store.retired.size) checkSoon(store);
   return () => {
+    const shown = [...view.shown()].filter(([key]) => !view.holds?.(key) && !view.loading(key));
+    const decided = store.decided.get(view) ?? new Set();
     store.views.delete(view);
     store.decided.delete(view);
+    retire(store, view, shown, decided);
     // A view that goes away and comes straight back (a remount) keeps its overlays.
     if (store.overlays.length) setTimeout(() => sweep(store), 0);
   };
@@ -2639,6 +2770,15 @@ function refreshStale(store: Store, view: View): void {
   if (!decided) return;
   for (const [key, data] of view.shown()) {
     if (decided.has(key) || view.loading(key)) continue;
+    // A view that left showed the key: the view that shows it now takes over what the rule decided for it.
+    const record = store.retired.size ? retiredOf(store, key) : undefined;
+    if (record) {
+      dropRetired(store, key);
+      if (record.decided.has(key)) {
+        decided.add(key);
+        continue;
+      }
+    }
     if (!stale(store, key, view.typenames, data, view.stableUnder ? undefined : view.places) || store.policies.get(key) === 'cache-only' || view.reexecute(key)) decided.add(key);
   }
 }
@@ -2651,6 +2791,9 @@ function patched(store: Store, types: Iterable<string>, fields: Iterable<Entity>
   // What views show now is left to the overlays, unless it was stale already.
   for (const [view, decided] of store.decided) {
     for (const [key, data] of view.shown()) if (!decided.has(key) && !stale(store, key, view.typenames, data, view.stableUnder ? undefined : view.places)) decided.add(key);
+  }
+  for (const record of store.retired) {
+    for (const [key, data] of record.shown()) if (!record.decided.has(key) && !stale(store, key, record.typenames, data, record.stableUnder ? undefined : record.places)) record.decided.add(key);
   }
   const tick = (store.tick = stamp(store.client));
   const named = new Set(types);
@@ -2737,6 +2880,8 @@ export function reasking(result: Received): boolean {
 
 /** The mounted views whose queries can contain one of the types: requested again from the network. */
 function refetchTypes(store: Store, types: readonly string[], why = currentReason()): void {
+  // A view that left and holds a type named is let go: its next mount asks.
+  for (const record of [...store.retired]) if (record.typenames?.some((typename) => types.includes(typename))) store.retired.delete(record);
   if (!types.length) return;
   patched(store, types);
   for (const view of [...store.views]) {
@@ -3015,7 +3160,9 @@ function fresh(store: Store, key: number, result: Received): void {
   if (operation) store.variables.set(key, { variables: operation.variables as Record<string, unknown> | undefined, document: operation.query });
   let sent = operation?.context?.tactiqlSent as Sent | undefined;
   const hit = (operation?.context?.meta as { cacheOutcome?: string } | undefined)?.cacheOutcome === 'hit';
+  // The cache's own answer is what a view that left kept of the key (see `refreshStale`); one from the network is newer.
   if (hit) return;
+  if (result.data != null && !result.stale && store.retired.size) dropRetired(store, key);
   // The requests whose response had come when the client delivered the result (see `instrument`),
   // else those that have now (an answer Graphcache says is `stale`, one it asks again, included):
   // off the wire.
@@ -3269,6 +3416,12 @@ function sweep(store: Store): void {
   for (const view of store.views) {
     for (const [key] of view.shown()) live.add(key);
     for (const key of view.replacing?.() ?? []) live.add(key);
+  }
+  // A view that left keeps the patches over its keys for their next mount, up to `RETIRED_OVERLAYS` each.
+  for (const record of [...store.retired]) {
+    const keys = [...record.data.keys()];
+    if (keys.some((key) => live.has(key) || store.overlays.filter((overlay) => overlay.confirmed && overlay.held.has(key)).length > RETIRED_OVERLAYS)) store.retired.delete(record);
+    else for (const key of keys) live.add(key);
   }
   let changed = false;
   for (const overlay of store.overlays) {
@@ -3671,7 +3824,7 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
   const unruled = new Set<number>();
   // The queries the cache would ask again: those that can contain a type of the result.
   const types = typenamesIn(data);
-  for (const view of store.views) {
+  for (const view of deciding(store)) {
     if (!view.typenames?.some((typename) => types.has(typename))) continue;
     const feed: FeedOf | undefined = view.stableUnder ? { stableUnder: view.stableUnder(), pages: [...view.shown()].map(([, data]) => data) } : undefined;
     for (const [key, shown] of view.shown()) {
@@ -3699,6 +3852,10 @@ function decideViews(store: Store, artifact: OperationArtifact, data: unknown, o
       const patched = overlay?.rules?.get(key);
       verdicts.set(key, patched && !verdict.ask ? { ask: true, rule: patched } : verdict);
     }
+  }
+  // A view that left and would be asked mounted is let go: its next mount asks.
+  for (const record of [...store.retired]) {
+    if ([...record.data.keys()].some((key) => unruled.has(key) || verdicts.get(key)?.ask)) store.retired.delete(record);
   }
   const absent = new Map<number, string>();
   for (const view of store.views) {
@@ -3797,7 +3954,7 @@ export function start(client: Client, artifact: OperationArtifact, request: Requ
   const overlay = overlayFor(store, artifact, request);
   store.mutations++;
   // The rule decides what the cache asks again: for a result that can hold keyed objects, while a mounted query has the lists.
-  const ruled = request.refetch === undefined && !!artifact.entities && [...store.views].some((view) => hasPlaces(view.places));
+  const ruled = request.refetch === undefined && !!artifact.entities && [...deciding(store)].some((view) => hasPlaces(view.places));
   // An append to a `{ previous }` feed (see `Inserted.quiet`): the cache's refetches of its pages are left out.
   const appending = overlay.inserts.some((inserted) => inserted.quiet);
   // What the cache let go of earlier is asked by the next mutation that would have asked it: its refetches are filtered too.
@@ -4033,7 +4190,7 @@ function uncarry(store: Store, overlay: Overlay, carried: ReadonlyMap<string, En
   for (const entity of uncarried.values()) typenames.set(entity.typename, Object.keys(entity.keys));
   const rules = new Map<number, string>();
   if (uncarried.size) {
-    for (const view of store.views) {
+    for (const view of deciding(store)) {
       for (const [key, data] of view.shown()) {
         const field = rules.has(key) ? undefined : writesShown(data, uncarried, typenames);
         if (field) rules.set(key, `patch writes ${field}`);
@@ -4085,12 +4242,20 @@ function confirm(
   }
   // The objects the result returns are older as a whole (it may change what it does not carry,
   // as the refetch rule says of a query on screen), and so are the lists `remove` and `insert`
-  // change; what `patch` (or a typed patch) writes beside the result, field by field.
+  // change; what `patch` (or a typed patch) writes beside the result, field by field. That
+  // includes a field it writes on an object the result returns without it (`todoCount` of the
+  // returned author): the refetch rule, which goes by the result, may leave a query of the
+  // object alone, and a normalized cache keeps the old value of the field.
   const returned = new Map<string, Entity>();
   if (artifact.entities) collectResult(data, artifact.entities, returned);
   const types = new Set([...returned.values(), ...overlay.removed.values(), ...overlay.scoped].map((entity) => entity.typename));
   for (const inserted of overlay.inserts) types.add(inserted.type);
-  const fields = [...entities].filter(([key]) => !returned.has(key)).map(([, entity]) => entity);
+  const fields = [...entities].flatMap(([key, entity]) => {
+    const result = returned.get(key);
+    if (!result) return [entity];
+    const beside = [...entity.fields].filter(([name]) => !result.fields.has(name));
+    return beside.length ? [{ ...entity, fields: new Map(beside) }] : [];
+  });
   if (types.size || fields.length) patched(store, types, fields);
   const written = new Set([...types, ...fields.map((entity) => entity.typename)]);
   if (!changes(overlay)) {
@@ -4112,7 +4277,7 @@ function confirm(
     // The object whose list an insert goes into (an event's: no overlay pending before it names its type).
     for (const inserted of overlay.inserts) if (inserted.parentType) typenames.set(inserted.parentType.typename, inserted.parentType.keys);
     let shows = false;
-    for (const view of store.views) {
+    for (const view of deciding(store)) {
       for (const [key, data] of view.shown()) {
         if (!sameContext(store, overlay, key)) continue;
         const others = applicable(store, key);
@@ -4133,7 +4298,7 @@ function confirm(
   overlay.wrote = now(store.client);
   rebuildTypenames(store);
   const shown = new Map<number, unknown>();
-  for (const view of store.views) for (const [key, data] of view.shown()) shown.set(key, data);
+  for (const view of deciding(store)) for (const [key, data] of view.shown()) shown.set(key, data);
   for (const key of replacing(store, written)) if (!shown.has(key) && sameContext(store, overlay, key)) overlay.held.add(key);
   for (const [key, data] of shown) {
     // Asked in other values of the config's operation directives: the overlay is not theirs to hold.

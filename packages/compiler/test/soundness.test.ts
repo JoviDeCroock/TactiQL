@@ -293,6 +293,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
   /** The documents of a module, whatever it reports, by operation name. */
   const reportedDocuments = (name: string): Record<string, string> =>
     Object.fromEntries(compile(name).operations.map((operation) => [operation.name, operation.document]));
+  /** A document on one line, its selections separated by single spaces, for a pattern that spans nested fields. */
+  const flat = (document: string) => document.replace(/\s+/g, ' ');
 
   /**
    * Compiles a module of plain TypeScript (no JSX, no imports but `../graphql`) and calls
@@ -687,6 +689,22 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('dataCopyAdvised.ts', 'Other')).value).toBe('user 2');
   });
 
+  it('says what a tag it cannot follow returns, with the advice to call the function by its name', () => {
+    expect(errors('taggedByValue.ts')).toEqual(['6:10 TACTIQL1001']);
+    const [tagged] = failures(compile('taggedByValue.ts').diagnostics);
+    expect(tagged!.message).toContain('it is what the tag "tag" returns, and the compiler follows what a tag returns only where it names its functions');
+    expect(tagged!.recipe).toBe('call-it-by-name');
+  });
+
+  it('follows a tag named where it is used that starts its own query as a call by name: what is read of it is added to that query', async () => {
+    // Was: TACTIQL1001 on each, '"firstTodo" may run "firstTodo" (or any function of its type)': a tag got no consumer
+    // fragment, though its function is named, as `firstTodo(strings)`'s is.
+    expect(errors('taggedByName.ts')).toEqual([]);
+    for (const [name, value] of [['ByName', 'todo 1'], ['ByConst', false], ['Imported', 'todo 2']] as const) {
+      expect([name, (await runProgram('taggedByName.ts', 'taggedByName.ts', name)).value]).toEqual([name, value]);
+    }
+  });
+
   it('says to call a function chosen by ?: where it is chosen, and the advice runs', async () => {
     expect(compile('chosenFunction.ts').diagnostics[0]!.message).toContain(
       '"t" is a parameter of one of the two functions "pick" chooses between with "flag ? ... : ...", and a call of "pick" is not followed into a function chosen that way. ' +
@@ -704,6 +722,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('chosenFunctionAdvised.ts', 'Both', false)).value).toBe(false);
     // Through an action of another module: one error, in the module with the code to change, and none where the action is.
     expect(errors('chosenAction.ts')).toEqual(['11:50 TACTIQL1001']);
+    // (Was the fallback, "Receive the data as a parameter": the advice is to call each function by its name.)
+    expect([...failures(compile('chosenFunction.ts').diagnostics), ...failures(compile('chosenAction.ts').diagnostics)].map((diagnostic) => diagnostic.recipe))
+      .toEqual(Array(3).fill('call-it-by-name'));
     expect(errors('chosenActionHook.ts')).toEqual([]);
     // The fragment its mutation spreads for what chosenAction.ts passes is not made there: \`check\` of the hook's module alone
     // still shows that module's error, the cause, and not TACTIQL2004.
@@ -2477,6 +2498,53 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryKeyLists_NotKeysQuery!, 'todos')).toEqual(['text']);
   });
 
+  it('says a string at a key of the rows that names no field and is near one, naming that field, with a suggested fix', () => {
+    // Was: `sortBy(todos, 'txet')` selected nothing and said nothing (a first name that is no field was taken for no key),
+    // `map(todos, 'author.nmae')` was TACTIQL1013 with no name, and <Bar dataKey="txet"> kept the chart's TACTIQL1352.
+    const result = compile('nearestField.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
+      ['9:55', '13:68', '17:56', '21:55', '25:52', '29:70', '32:70', '36:57', '43:20', '50:52'].map((at) => `${at} TACTIQL1019 nearest-field`));
+    const said = (line: number) => result.diagnostics.find((diagnostic) => diagnostic.line === line)!;
+    expect(said(9).message).toContain('"txet" names no field of Todo, so nothing is fetched for it and it reads undefined at run time. ' +
+      'It is most likely a misspelling of "text" of Todo: write \'text\'.');
+    expect(said(36).message).toContain('It is as near to "done" of Todo as to "todos" of User: write the one meant (\'done\' or \'todos\').');
+    // The fix writes the field in place of the name, the rest of the path kept, and is a suggestion: a tie has none.
+    const source = readFileSync(file('nearestField.tsx'), 'utf8');
+    const fixed = (line: number) => {
+      const { fix } = said(line);
+      expect(fix?.suggested).toBe(true);
+      const [edit] = fix!.edits;
+      return source.slice(source.lastIndexOf('\n', edit!.start) + 1, edit!.start) + edit!.text + source.slice(edit!.end, source.indexOf('\n', edit!.end));
+    };
+    expect(fixed(9)).toContain("sortBy(startQuery().todos({ limit: 1 }), 'text')");
+    expect(fixed(17)).toContain("orderBy(startQuery().todos({ limit: 3 }), 'text')");
+    expect(fixed(25)).toContain("map(startQuery().todos({ limit: 5 }), 'author.name')");
+    expect(fixed(32)).toContain("'endCursor')");
+    expect(fixed(43)).toContain('<Bar dataKey="text" />');
+    expect(fixed(50)).toContain("map(startQuery().todos({ limit: 7 }), 'text')");
+    expect(said(36).fix).toBeUndefined();
+    // The chart's other key is selected: the misspelt one reads nothing that is fetched.
+    expect(rootFields(result.operations.find((operation) => operation.name === 'nearestField_ChartKeyQuery')!.document, 'todos')).toEqual(['done']);
+    // Not said: the value of a `[key, value]` pair, a list of iteratees, a name of the rows' own type or as near to one,
+    // also a chart's key. Strings too far for their length are TACTIQL1013 (no field, see below); a string in a list of
+    // plain strings keeps its TACTIQL1352.
+    expect(errors('nearestFieldQuiet.tsx')).toEqual(['45:28 TACTIQL1013', '45:56 TACTIQL1013', '45:86 TACTIQL1013', '45:118 TACTIQL1013', '49:84 TACTIQL1352']);
+  });
+
+  it('says a string at a key of the rows that names no field and is near none as TACTIQL1013, as a later name of a path', () => {
+    // Was on the merge of AP-b's rule: `map(todos, 'zzzz')` was a call given the data whole (TACTIQL1352, nothing in the
+    // call names a field); `sortBy(todos, 'zzzz')` said nothing; <Bar dataKey="zzzz"> kept the chart's TACTIQL1352.
+    const result = compile('noFieldKey.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
+      ['10:52', '14:55', '21:20'].map((at) => `${at} TACTIQL1013 type-key`));
+    expect(failures(result.diagnostics)[0]!.message).toBe(
+      '"map" reads "zzzz" of "startQuery().todos({ limit: 1 })" by key, and "zzzz" is no field of Todo: it reads undefined at run time. Name a field of Todo there (\'text\').');
+    const operations = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    // The chart's other keys are selected, and the rows' own names say nothing.
+    expect(rootFields(operations.noFieldKey_ChartKeyQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(operations.noFieldKey_RowsOwnKeyQuery!, 'todos')).toEqual(['text']);
+  });
+
   it("says options a call hands a package that the compiler cannot see, where a member typed plain string names the field it reads, and selects one typed as field names", () => {
     // Was: a parameter, a prop or another module's value at `options: PickOptions<T>` selected nothing and said nothing,
     // where `{ field: 'text' }` written in the call selects text; `{ field: 'text' | 'done' }` selected nothing either.
@@ -3640,6 +3708,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('dataGridErrors.tsx').diagnostics[0]!.recipe).toBe('plain-rows');
   });
 
+  it("says a list is changed where a component or function of another module adds to it, from that module's text", () => {
+    // The props parameter of ColumnAdder (propUse) and the parameter of addColumn (unreadUse's `through`) are another
+    // module's: their references are asked in that file, and what is done there decides what is said here. With no push
+    // there, both pages select text.
+    expect(errors('columnsChangedElsewhere.tsx')).toEqual(['10:34 TACTIQL1055', '10:64 TACTIQL1352', '15:13 TACTIQL1055', '16:29 TACTIQL1352']);
+    // Each message says what the other module does (it adds to the list), not that it calls the list's functions: it
+    // does not, and the compiler only knows that their type lets it.
+    const failure = (line: number) => failures(compile('columnsChangedElsewhere.tsx').diagnostics).find((diagnostic) => diagnostic.line === line)!;
+    expect(failure(10).message).toMatch(/^Cannot see which functions "changed" holds: "ColumnAdder" may call the "renderCell" of its items with schema data, .* but "changed" is changed at columnsChangedElsewhereParts\.tsx:7:3 \(`props\.columns\.push\(/);
+    expect(failure(15).message).toMatch(/^Cannot see which functions "added" holds: "addColumn" may call the "renderCell" of its items with schema data, .* but "added" is changed at columnsChangedElsewhereParts\.tsx:11:3 \(`columns\.push\(/);
+    expect([failure(10).recipe, failure(15).recipe]).toEqual(['write-holder-out', 'write-holder-out']);
+  });
+
   it('walks rows and columns handed to a library in a spread as if written as props or arguments, and says a spread it cannot read', () => {
     // Was: nothing selected and nothing said for each, the function component's and the class component's alike.
     const fields = (file: string, operation: string) => [...new Set(documents(file)[operation]!
@@ -3664,6 +3745,125 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(args.message).toContain('Pass the arguments one by one (sortBy(args[0], args[1])).');
   });
 
+
+  it('says schema data a function handed to code out of sight returns where its type lets that code read anything (react-virtualized rowGetter)', () => {
+    // Was: silent, nothing selected for what the columns read of the rows (dataKey, a cellRenderer typed any). One TACTIQL1352
+    // at each return (a block's two, both sides of a conditional, a module helper's result, a const of the component, a
+    // return typed unknown); a cell function annotating the library's any with the row is TACTIQL1001 where it reads it.
+    expect(errors('getterTable.tsx')).toEqual(['29:80 TACTIQL1001', '11:67 TACTIQL1352', '15:91 TACTIQL1352', '15:108 TACTIQL1352',
+      '19:76 TACTIQL1352', '19:91 TACTIQL1352', '23:67 TACTIQL1352', '28:62 TACTIQL1352', '35:52 TACTIQL1352', '40:14 TACTIQL1352']);
+    const indexed = compile('getterTable.tsx').diagnostics.find((diagnostic) => diagnostic.line === 11)!;
+    expect(indexed.recipe).toBe('return-the-fields');
+    expect(indexed.message).toContain('"todos[index]" is Todo data that "rowGetter" returns to "Table", whose type for it (any) lets it read any field');
+    expect(indexed.message).toContain('Return the fields it needs as a plain object: ({ text: todos[index]?.text, done: todos[index]?.done })');
+    // The fix: a plain object of the fields, which selects them.
+    expect(reportedDocuments('getterTable.tsx').getterTable_PlainQuery).toMatch(/\btext\b/);
+  });
+  it('selects what a function of the module given by name to a package element reads of the rows beside it (react-select getOptionLabel, Option)', () => {
+    // Was: silent, nothing selected, for a function declaration at a prop (a const of a function literal was followed).
+    expect(errors('optionByName.tsx')).toEqual(['22:53 TACTIQL1018']);
+    const docs = reportedDocuments('optionByName.tsx');
+    expect(docs.optionByName_LabelQuery).toMatch(/author\s*\{[^}]*\bname\b/);
+    expect(docs.optionByName_ComponentQuery).toMatch(/\bdone\b/);
+  });
+  it('says nothing of props a package hands a function, spread back into an element of the same package (react-select components.Option)', () => {
+    // Was: TACTIQL1007 at each spread. Still said into another package's element, which may read anything of the data, and
+    // for a function the module renders itself or exports, whose props may be the project's.
+    expect(errors('optionBack.tsx')).toEqual(['22:100 TACTIQL1007', '27:33 TACTIQL1007', '34:33 TACTIQL1007']);
+    const docs = reportedDocuments('optionBack.tsx');
+    expect(docs.optionBack_NamedQuery).toMatch(/author\s*\{[^}]*\bname\b/);
+    expect(docs.optionBack_InlineQuery).toMatch(/\bdone\b/);
+  });
+  it('follows rows a package is given inside objects the code makes around them (react-select grouped options)', () => {
+    // Was: TACTIQL1001 at the function's parameter and nothing selected; with nothing beside the groups, silent.
+    expect(errors('optionGroups.tsx')).toEqual(['13:33 TACTIQL1352']);
+    const bare = compile('optionGroups.tsx').diagnostics.find((diagnostic) => diagnostic.line === 13)!;
+    expect(bare.message).toContain('Cannot tell which fields "Select" reads on "todos"');
+    expect(bare.message).toContain('todos.map((todo) => ({');
+    expect(reportedDocuments('optionGroups.tsx').optionGroups_LabelledQuery).toMatch(/\btext\b/);
+  });
+  it('says rows a package call consumes at its own type parameter, where nothing names a field and the result does not hold them (papaparse, useForm values)', () => {
+    // Was: silent for Csv, Editor, ConstrainedOpen and Handled. Kept (a result that holds the data), Compared (an item beside
+    // the rows, a function given them) and Columned (columns that take a row, beside the rows in the same object) stay as they
+    // were. Constrained (`T extends { done: boolean }`) is not this rule's: the fields its constraint names are what it reads.
+    expect(errors('consumedWhole.tsx').sort()).toEqual(['13:44 TACTIQL1352', '37:26 TACTIQL1352', '44:45 TACTIQL1001', '49:31 TACTIQL1352', '8:27 TACTIQL1352']);
+    const csv = compile('consumedWhole.tsx').diagnostics.find((diagnostic) => diagnostic.line === 8)!;
+    expect(csv.message).toContain('Cannot tell which fields "unparse" reads on "todos"');
+    expect(csv.message).toContain('todos.map((todo) => ({');
+    const docs = reportedDocuments('consumedWhole.tsx');
+    expect(docs.consumedWhole_KeptQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(flat(docs.consumedWhole_ComparedQuery!)).toMatch(/author \{ __typename name \}/);
+  });
+  it('says rows a package class takes when nothing it gives back holds them, and stays quiet where a member, a method or a callback gives them back', () => {
+    // Was: silent for Exported, Renamed, Returned and Printed, with nothing selected: the class's type names the rows'
+    // type, which was taken for holding them. Picked (a method returns a row), Held (a public member holds the rows) and
+    // Fed (an interface calls back with them) stay as they were.
+    expect(errors('classCarries.tsx').sort()).toEqual(['13:30 TACTIQL1352', '17:30 TACTIQL1352', '22:26 TACTIQL1352', '7:32 TACTIQL1352']);
+    const said = compile('classCarries.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.map((diagnostic) => diagnostic.recipe)).toEqual(['map-to-fields', 'map-to-fields', 'map-to-fields', 'hand-the-fields']);
+    expect(said[1]!.message).toContain('Cannot tell which fields "Export" reads on "todos"');
+    const docs = reportedDocuments('classCarries.tsx');
+    expect(flat(docs.classCarries_PickedQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.classCarries_HeldQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.classCarries_FedQuery!)).toMatch(/todos \{ __typename text \}/);
+    // An optional method, an optional member and a getter give the rows back as a required one does (OptionalPicked was
+    // said: TypeFacts.heldTypes asked an optional method, typed with undefined beside it, for no signatures).
+    expect(flat(docs.classCarries_OptionalPickedQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.classCarries_OptionalHeldQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.classCarries_GetterPickedQuery!)).toMatch(/todos \{ __typename text \}/);
+  });
+  it('stays quiet where a test asserts on rows (vitest, Jest, chai, node\'s assert), and says the same shapes from another package', () => {
+    // An assertion compares what is there and asks for nothing more: one that compares the whole value cannot hide a
+    // missing field, as a field the expected value has and the fetched one lacks fails it out loud, in the test. That holds
+    // at a type parameter (`expect<T>(actual: T)`) and at a parameter typed any or unknown (chai's `expect(val: any)`,
+    // node's `deepEqual(actual: unknown)`). Another package's `record(todo)` and `keepAny(todo)` are said.
+    expect(errors('assertionsQuiet.tsx').sort()).toEqual(['43:10 TACTIQL1352', '49:11 TACTIQL1352']);
+    const said = compile('assertionsQuiet.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.find((diagnostic) => diagnostic.line === 43)!.message).toContain('Cannot tell which fields "record" reads on "todo"');
+    expect(said.find((diagnostic) => diagnostic.line === 49)!.message).toContain('handed to "keepAny" as its parameter "value", typed any');
+  });
+  it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
+    // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
+    // NamedLater and PathLater (a key object's name known only when the program runs): was silent; said once each, by the
+    // rule for strings a package reads the rows by (see `childColumns`).
+    expect(errors('keysBeside.tsx')).toEqual(['18:49 TACTIQL1352', '22:49 TACTIQL1352']);
+    const said = compile('keysBeside.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.map((diagnostic) => diagnostic.recipe)).toEqual(['plain-rows-that-name-the-fields', 'plain-rows-that-name-the-fields']);
+    expect(said[1]!.message).toContain(`"['author', field]" is not known until the program runs`);
+    const docs = reportedDocuments('keysBeside.tsx');
+    expect(docs.keysBeside_ColumnsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(flat(docs.keysBeside_WeightedQuery!)).toMatch(/author \{ __typename name \}[^}]*\btext\b/);
+    // A package's class under another name (`const Search = Finder`): its keys select as by its own name.
+    expect(flat(docs.keysBeside_RenamedQuery!)).toMatch(/todos \{ __typename done \}/);
+  });
+  it('does not take a handler beside the rows for how a package reads them (Formik onSubmit), and does take a function that returns what it shows', () => {
+    // Was: Handler silent, with only what onSubmit reads selected. Fields selects what its child names (see `childColumns`).
+    expect(errors('handlerBeside.tsx')).toEqual(['8:31 TACTIQL1352']);
+    const handler = compile('handlerBeside.tsx').diagnostics.find((diagnostic) => diagnostic.line === 8)!;
+    expect(handler.message).toContain('Cannot tell which fields "Form" reads on "todo"');
+    expect(handler.message).toContain('{ text: todo.text');
+    const docs = reportedDocuments('handlerBeside.tsx');
+    expect(docs.handlerBeside_FieldsQuery).toMatch(/\bdone\b[^}]*\btext\b/);
+    expect(docs.handlerBeside_RenderedQuery).toMatch(/\btext\b/);
+  });
+  it('reads through a deep mapped type of the data as reads of the data (immer drafts), not through one that makes a stream of each field, and says a snapshot hook keeps it across renders (valtio)', () => {
+    // Was: the draft's reads selected nothing (text, author.name), and the snapshot's read said nothing.
+    const docs = reportedDocuments('draftReads.tsx');
+    expect(flat(docs.draftReads_TrimmedQuery!)).toMatch(/author \{ __typename name \}[^}]*\bdone\b[^}]*\btext\b/);
+    expect(errors('draftReads.tsx')).toContain('26:28 TACTIQL1001');
+    // A type that makes a stream of each field (a subscription's fixture) is not the data: no fragment for a prop of it.
+    expect([...compilerOf('draftReads.tsx').analyze(file('draftReads.tsx'))!.fragments.values()].map((fragment) => fragment.name))
+      .not.toContain('draftReads_Streamed_streams');
+  });
+  it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
+    // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
+    expect(errors('packageTexts.tsx')).toEqual(['14:53 TACTIQL1352']);
+    expect(flat(reportedDocuments('packageTexts.tsx').packageTexts_MatchesQuery!)).toMatch(/author \{ __typename name \}/);
+    // A package element with no place that names a field: the fix is plain rows, not fields written out.
+    const bare = compile('optionGroups.tsx').diagnostics.find((diagnostic) => diagnostic.line === 13)!;
+    expect(bare.message).not.toContain('Name the fields written out');
+    expect(bare.message).toContain('Hand it plain rows of the fields it shows: todos.map((todo) => ({');
+  });
   it('walks a grid declared as a const typed by its call signatures as a package component, and says a whole-props spread once (MUI X)', () => {
     const docs = documents('wideGrid.tsx');
     const fields = (name: string) => docs[`wideGrid_${name}Query`]!.replace(/^query \w+|__typename|todos_\w+:|todos\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
@@ -3734,12 +3934,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // data, so TACTIQL1352 names each (was TACTIQL1055, "Cannot see which components <BarChart> may render", naming none).
     expect(errors('rechartsCharts.tsx')).toEqual([]);
     expect(fields('rechartsCharts.tsx', 'rechartsCharts')).toEqual({ PieOfTodos: ['done', 'text'], BarOfTodos: ['tags'], Rows: ['done', 'text'] });
-    // Children's keys written as strings select (childColumns.tsx, below); a key that is a function the chart calls with
-    // each row does not.
-    expect(errors('rechartsChartsErrors.tsx')).toEqual(['10:37 TACTIQL1001', '9:21 TACTIQL1352', '17:21 TACTIQL1352']);
-    const chartMessages = compile('rechartsChartsErrors.tsx').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1352').map((diagnostic) => diagnostic.message);
-    expect(chartMessages[0]).toContain('and <Bar dataKey={(todo: Todo) => todo.tags.length}> is a function it calls with a row');
-    expect(chartMessages[0]).toContain('startQuery().todos({ limit: 5 }).map((todo) => ({ text: todo.text, done: todo.done }))');
+    // Children's keys written as strings select (childColumns.tsx, below), and so does a key that is a function the chart
+    // calls with each row, its parameter typed as one (annotatedRows.tsx; was TACTIQL1352 with a TACTIQL1001 at the read).
+    expect(errors('rechartsChartsErrors.tsx')).toEqual(['17:21 TACTIQL1352']);
+    const keyFunction = reportedDocuments('rechartsChartsErrors.tsx').rechartsChartsErrors_KeyFunctionQuery!;
+    expect([...new Set(keyFunction.replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id')).toEqual(['tags']);
   });
 
   it('selects the fields a package element given rows and its children name, once everything handed to them is accounted for (children as columns)', () => {
@@ -3771,6 +3970,56 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(said(59)).toContain('and <DataTable onRowClick={(event) => console.log(event.data.text)}> is a function it calls with a row');
     expect(said(76)).toContain('and <Column {...column}> hands it props the compiler cannot read');
     expect(said(85)).toContain('and <DoneColumn> is a component of this project the library may hand rows to');
+  });
+
+  it('takes a string or an element at a prop that also takes a function of the rows for what is shown, no key', () => {
+    // Was TACTIQL1013 at PrimeReact's `footer={`In total there are ${n} issues.`}` (and nothing selected), and a field
+    // selected for `footer="done"`: `ReactNode | ((options: Options<TValue>) => ReactNode)` holds a string beside a function
+    // the table calls with the rows' type in it, which was taken for a name of a field (as lodash's `iteratee?: string`).
+    expect(errors('renderedSlot.tsx')).toEqual([]);
+    const docs = documents('renderedSlot.tsx');
+    expect(Object.fromEntries(exported('renderedSlot.tsx').map((name) => [name, /\{ __typename ([^{}]*?) \}/.exec(docs[`renderedSlot_${name}Query`]!.replace(/\s+/g, ' '))?.[1]])))
+      .toEqual({ FooterTemplate: 'text', FooterConst: 'text', HeaderElement: 'text', HeaderConst: 'text', FooterEither: 'text' });
+  });
+
+  it('follows a function handed to a package element or its children as called with a row where the app types its parameter as one', () => {
+    // Was TACTIQL1352 at the table, with TACTIQL1001 at each read of the parameter: PrimeReact types `body`'s row any, so
+    // nothing but the app's annotation ties it to the rows.
+    expect(errors('annotatedRows.tsx')).toEqual([]);
+    const docs = documents('annotatedRows.tsx');
+    expect(Object.fromEntries(exported('annotatedRows.tsx').map((name) => [name, docs[`annotatedRows_${name}Query`]!.replace(/\s+/g, ' ').trim().replace(/^.*?\{ __typename /, '').replace(/ \} \}$/, '')])))
+      .toEqual({ Body: 'tags text', BodyConst: 'done text', BodyPicked: 'done text', RowEvent: 'author { __typename name } text', ChartKey: 'tags' });
+    // Left untyped, typed so no row fits, typed unknown: the table's TACTIQL1352 names it; untyped and reading a field of
+    // the rows, it says to type it as a row (`type-the-row`).
+    const result = compile('annotatedRowsErrors.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`))
+      .toEqual(['20:54 TACTIQL1001', '9:23 TACTIQL1352', '18:23 TACTIQL1352', '27:23 TACTIQL1352']);
+    const untyped = result.diagnostics.find((diagnostic) => diagnostic.line === 9)!;
+    expect(untyped.recipe).toBe('type-the-row');
+    expect(untyped.message).toContain('Type it as a row, (todo: Todo) => todo.tags.length, and what it reads is selected; or hand it plain rows');
+    expect(result.diagnostics.find((diagnostic) => diagnostic.line === 18)!.message).toContain('and <Column body={(board: Board) => board.name}> is a function it calls with a row');
+    // Beside a label known only at run time (libraryKeysLabels.tsx), each rule says what it says alone: the label at a
+    // member typed plain string is TACTIQL1352, and what the typed function reads is selected.
+    expect(errors('annotatedRowsLabels.tsx')).toEqual(['10:100 TACTIQL1352', '13:77 TACTIQL1352']);
+    const labelled = reportedDocuments('annotatedRowsLabels.tsx');
+    expect(Object.fromEntries(exported('annotatedRowsLabels.tsx').map((name) => [name, [...new Set(labelled[`annotatedRowsLabels_${name}Query`]!
+      .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].sort()])))
+      .toEqual({ GridTyped: ['done', 'text'], SortTyped: ['done', 'id', 'text'], GridWritten: ['tags', 'text'], TableTyped: ['tags', 'text'] });
+  });
+
+  it('takes what a library hands a function as a value where it is only formatted or handed to a built-in that converts it', () => {
+    // Was TACTIQL1352 at the chart for each: recharts types a tick formatter's value any, and `v.toFixed(1)` or
+    // `new Date(v)` was taken to read into a row. On a row, a member no field is named by is undefined: no field is missed.
+    expect(errors('tickValues.tsx')).toEqual([]);
+    const docs = documents('tickValues.tsx');
+    expect(Object.fromEntries(exported('tickValues.tsx').map((name) => [name, docs[`tickValues_${name}Query`]!.replace(/\s+/g, ' ').trim().replace(/^.*?\{ __typename /, '').replace(/ \} \}$/, '')])))
+      .toEqual({ ToFixed: 'done text', DateString: 'done text', Formatted: 'done text', RowDate: 'done text' });
+    // A field named on the value (`new Date(todo.text)`, untyped: type it as a row), a member that hands it or its keys
+    // back, a key in brackets, a function handed to a member, a function that is no built-in: read, and said.
+    const result = compile('tickValuesErrors.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`))
+      .toEqual(['11:21 TACTIQL1352', '18:21 TACTIQL1352', '25:21 TACTIQL1352', '32:21 TACTIQL1352', '39:21 TACTIQL1352']);
+    expect(result.diagnostics.find((diagnostic) => diagnostic.line === 11)!.recipe).toBe('type-the-row');
   });
 
   it('looks for a row a component of the project handed to a chart may be given only in the props it destructures where it is declared', () => {
@@ -3922,6 +4171,11 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const message = compile('libraryGrids.tsx').diagnostics.find((diagnostic) => diagnostic.line === 24)!.message;
     expect(message).toMatch(/\brender\b/);
     expect(message).toMatch(/\bdataIndex\b/);
+    // Columns made out of sight (24, `columns={makeColumns()}`): not schema data, so the advice and the recipe say to write
+    // the function where its code is seen first (was the fallback, "Receive the data as a parameter").
+    const made = failures(compile('libraryGrids.tsx').diagnostics).find((diagnostic) => diagnostic.line === 24 && diagnostic.code === 'TACTIQL1001')!;
+    expect(made.message).toContain('so it may return data from anywhere. Write the function where the compiler sees its code (inline, or declared with its body in the project), or read the data');
+    expect(made.recipe).toBe('write-the-function-inline');
   });
 
   it('a table drawn by a call follows a column function written in the call, and says columns another call makes (TACTIQL1352)', () => {
@@ -4107,6 +4361,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(errors('invokedProjectFunctionsErrors.ts')).toEqual([
       '10:10 TACTIQL1001', '42:20 TACTIQL1001', '16:10 TACTIQL1055', '21:34 TACTIQL1055', '26:34 TACTIQL1055', '31:16 TACTIQL1055', '54:25 TACTIQL1055',
     ]);
+    // What .bind() made, run (42): call the function by its name (was the fallback, "Receive the data as a parameter").
+    expect(failures(compile('invokedProjectFunctionsErrors.ts').diagnostics).find((diagnostic) => diagnostic.line === 42)!.recipe).toBe('call-it-by-name');
   });
 
   it('counts what a ring writes when it hands a deeper object each round, to any depth', async () => {
@@ -4613,6 +4869,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     }
     // A callback whose code is out of sight, or a function that is not generic in what it returns.
     expect(errors('heldCallbackErrors.ts')).toEqual(['15:10 TACTIQL1001', '19:10 TACTIQL1001', '23:10 TACTIQL1001', '29:10 TACTIQL1001']);
+    // (Out of sight, passed on: write the function in sight. Was the fallback, "Receive the data as a parameter".)
+    expect(failures(compile('heldCallbackErrors.ts').diagnostics).filter((diagnostic) => diagnostic.line < 29).map((diagnostic) => diagnostic.recipe))
+      .toEqual(Array(3).fill('write-the-function-inline'));
   });
 
   it('follows overloaded functions and methods into their implementation', async () => {
@@ -4939,6 +5198,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('factories.ts', 'AsyncFactory')).value).toBe('todo 2');
     expect(errors('factoryErrors.ts')).toEqual(['10:10 TACTIQL1001']);
     expect(compile('factoryErrors.ts').diagnostics[0]!.message).toContain('"make" is a function whose code the compiler cannot see');
+    expect(compile('factoryErrors.ts').diagnostics[0]!.recipe).toBe('write-the-function-inline');
     expect(documents('factoriesJsx.tsx').factoriesJsx_PropFactoryQuery!.replace(/\s+/g, ' ')).toContain('todo(id: "2") { __typename text }');
   });
 
