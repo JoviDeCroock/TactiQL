@@ -1,7 +1,8 @@
 /**
  * The reads of schema data an editor asks about, as plain data: what the read at a position, or every read in a range,
  * selects, where it lands and which operations fetch it because of it (`readAt`, `readsIn`); every read of a field in
- * the project, the list to look at before changing or deprecating it (`fieldReads`). Built on what
+ * the project, the list to look at before changing or deprecating it (`fieldReads`), and the same list from a position on
+ * a read or on a field of the generated module (`readsAt`, an editor's "find reads"). Built on what
  * `tactiql why` and `print --fields` compute (why.ts), so they agree. Offsets are into the text the compiler has for
  * the module (`ModuleAnalysis.sourceText`, overlays included).
  *
@@ -17,6 +18,7 @@ import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
+import { within } from './text-reads.ts';
 import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from './nearest-names.ts';
 import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
@@ -177,10 +179,7 @@ const HOVER_OPERATIONS = 6;
 export function hoverAt(compiler: Compiler, file: string, offset: number): ReadHover | undefined {
   const read = readAt(compiler, file, offset, { operations: true });
   if (!read) return undefined;
-  // The field read, not the key fields a read handed whole adds (`edge.node` given to a component: `TodoEdge.node`).
-  const name = /([_$A-Za-z][\w$]*)\s*(?:\([\s\S]*\))?\s*$/.exec(read.text)?.[1];
-  const own = read.coordinates.filter((coordinate) => coordinate.field === name);
-  const selected = own.length ? own : read.coordinates;
+  const selected = ownCoordinates(read);
   const fields = selected.map((coordinate) => `${coordinate.type}.${coordinate.field}`);
   const root = read.roots[0];
   const hover: Omit<ReadHover, 'markdown'> = { start: read.start, end: read.end, fields, ...(root ? { landsIn: { kind: root.kind, name: root.name } } : {}), operations: [] };
@@ -208,6 +207,13 @@ export function hoverAt(compiler: Compiler, file: string, offset: number): ReadH
     }
   }
   return { ...hover, markdown: hoverMarkdown(hover) };
+}
+
+/** The fields a read selects itself, not the key fields a read handed whole adds (`edge.node` given to a component: `TodoEdge.node`). */
+function ownCoordinates(read: ReadAt): FieldCoordinate[] {
+  const name = /([_$A-Za-z][\w$]*)\s*(?:\([\s\S]*\))?\s*$/.exec(read.text)?.[1];
+  const own = read.coordinates.filter((coordinate) => coordinate.field === name);
+  return own.length ? own : read.coordinates;
 }
 
 const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
@@ -453,6 +459,8 @@ export interface FieldRead {
   /** The names of the arguments this read gives the field. */
   arguments: string[];
   deprecated?: string;
+  /** The fragment or operation the read adds the field to, and its file; none for an untraced read. */
+  landsIn?: { kind: 'operation' | 'fragment'; name: string; file: string };
   /** None for an untraced read: a use of the field that nothing fetches (TACTIQL1001). */
   operations: ReadOperation[];
 }
@@ -529,6 +537,7 @@ function fieldReadIndex(compiler: Compiler): ReadonlyMap<string, readonly FieldR
             field: coordinate.field,
             arguments: coordinate.arguments,
             ...(coordinate.deprecated ? { deprecated: coordinate.deprecated } : {}),
+            ...(read.roots[0] ? { landsIn: { kind: read.roots[0].kind, name: read.roots[0].name, file: read.roots[0].file } } : {}),
             operations: read.operations ?? [],
           });
         }
@@ -566,7 +575,75 @@ export function fieldReads(compiler: Compiler, coordinate: string): FieldRead[] 
     for (const each of Object.values(schema.getTypeMap())) if (isUnionType(each) && each.getTypes().some((member) => member.name === type)) types.add(each.name);
   }
   const index = fieldReadIndex(compiler);
-  return [...types]
-    .flatMap((each) => index.get(`${each}.${field}`) ?? [])
-    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || a.on.localeCompare(b.on)));
+  return [...types].flatMap((each) => index.get(`${each}.${field}`) ?? []).sort(byPlace);
+}
+
+const byPlace = (a: FieldRead, b: FieldRead) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at || a.on.localeCompare(b.on));
+
+/** What `readsAt` gives: the fields a position names, and every read of them in the project. */
+export interface ReadsAt {
+  /** The fields, as `tactiql why` takes them (`Todo.title`): a member of the generated module, or what a read selects. */
+  fields: string[];
+  /** What the position is on: the member's name in the generated module, the read's expression in the app's code. */
+  start: number;
+  end: number;
+  /** Every read of those fields, as `why Type.field` lists each (`fieldReads`), once, by file and position. */
+  reads: FieldRead[];
+}
+
+/**
+ * The reads of the field at a position, for an editor's "find reads": on a field of an object type in the generated
+ * module (`readonly title: string`, `todos(args?: ...)`), or on a read in the app's code (the fields it selects itself,
+ * as its hover names them). The same list as `tactiql why Type.field` (`fieldReads`): reads on the type, on an interface
+ * it implements and, of an interface's field, on each type implementing it. Undefined on anything else (an argument, an
+ * input type, a union's alias, a helper, code that reads nothing). The generated module is read as text, without the
+ * checker; the first call in a snapshot builds `fieldReads`' index (a whole check, if none was made), a lookup after.
+ */
+export function readsAt(compiler: Compiler, file: string, offset: number): ReadsAt | undefined {
+  const frame = compiler.questionFrame();
+  return frame ? within(frame, () => readsAtIn(compiler, file, offset)) : readsAtIn(compiler, file, offset);
+}
+
+function readsAtIn(compiler: Compiler, file: string, offset: number): ReadsAt | undefined {
+  let named: Omit<ReadsAt, 'reads'> | undefined;
+  if (file === compiler.config.output) named = generatedFieldAt(compiler, file, offset);
+  else {
+    const read = readAt(compiler, file, offset);
+    if (read) named = { fields: [...new Set(ownCoordinates(read).map((coordinate) => `${coordinate.type}.${coordinate.field}`))], start: read.start, end: read.end };
+  }
+  if (!named?.fields.length) return undefined;
+  const reads = new Map<string, FieldRead>();
+  for (const coordinate of named.fields) {
+    for (const read of fieldReads(compiler, coordinate)) reads.set(`${read.file}:${read.start}:${read.end}:${read.on}.${read.field}`, read);
+  }
+  return { ...named, reads: [...reads.values()].sort(byPlace) };
+}
+
+/** A member of the generated module's interface for an object type, on its first line: `  readonly title: string;`, `  todos(args?: ...)`. */
+const MEMBER = /^ {2}(readonly )?([_A-Za-z][_0-9A-Za-z]*)(?:<\$R>)?\??[(:]/;
+
+/** The schema field whose member the position is on, by the generated module's text (see codegen.ts). */
+function generatedFieldAt(compiler: Compiler, file: string, offset: number): Omit<ReadsAt, 'reads'> | undefined {
+  const text = compiler.sourceTextOf(file);
+  if (text === undefined || offset < 0 || offset > text.length) return undefined;
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+  const lineEnd = text.indexOf('\n', offset);
+  const member = MEMBER.exec(text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd));
+  if (!member) return undefined;
+  const field = member[2]!;
+  const start = lineStart + 2 + (member[1]?.length ?? 0);
+  if (offset < start || offset > start + field.length) return undefined;
+  // The interface it is in: the nearest line at the margin above it.
+  let at = lineStart;
+  while (at > 0) {
+    const previous = text.lastIndexOf('\n', at - 2) + 1;
+    const line = text.slice(previous, at - 1);
+    at = previous;
+    if (/^\s/.test(line) || !line) continue;
+    const type = /^export interface ([_A-Za-z][_0-9A-Za-z]*) \{$/.exec(line)?.[1];
+    const named = type === undefined ? undefined : compiler.schema.type(type);
+    if (!isObjectType(named) || !(field in named.getFields())) return undefined;
+    return { fields: [`${type}.${field}`], start, end: start + field.length };
+  }
+  return undefined;
 }
