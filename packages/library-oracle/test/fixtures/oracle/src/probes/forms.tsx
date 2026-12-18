@@ -48,7 +48,8 @@ export function FormikFieldArray() {
 
 // @tanstack/react-form, the docs' first example: defaultValues, form.Field by name, field.state.value. The query's
 // object is the form's values, typed by the fields the form edits: the package's field names (DeepKeys) do not end on
-// the generated type, which is cyclic (User.todos), and tsc fails (TS2589).
+// the generated type, which is cyclic (User.todos), and tsc fails (TS2589). So the direct form, useForm({ defaultValues:
+// todo }), is no probe: an app cannot compile it, and what it costs is tsc's own (a minute of checking).
 type TodoValues = Pick<Todo, 'text' | 'done'>;
 export function TanStackForm() {
   const todo = startQuery().todos({ limit: 1 })[0]!;

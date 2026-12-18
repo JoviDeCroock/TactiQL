@@ -6,7 +6,12 @@
  * select, as a response holds them. A field read by name that no document selects is an under-fetch, and so is a
  * render that differs, unless the compiler said so for the component (`saidIn`): those rows are pinned with the code
  * and the fields (`SAID`). A row the compiler is silent about waits for a fix (`WAITING`), and fails when it turns
- * green, so that the list only shrinks.
+ * green, so that the list only shrinks. A library that enumerates the data (freezes it, spreads it, compares it) reads
+ * every field it is given, so reads count only in the run on what is selected: such a library is judged by its render.
+ *
+ * Modules the renderer cannot run (`fixtures/oracle/src/compiled/`: a structured clone, which the recording data
+ * cannot be, and a store set in one module and read in another) are compiled only: what they select and what the
+ * compiler says are pinned (`COMPILED`).
  *
  * The packages are pinned exactly in this package's manifest. No request leaves the renderer: it replaces fetch,
  * jsdom's resource loading and socket connects, and the test expects them unused.
@@ -23,6 +28,7 @@ import { renderer, type Rendered } from './render.mts';
 const root = join(import.meta.dirname, 'fixtures', 'oracle');
 const probes = join(root, 'src', 'probes');
 const files = readdirSync(probes).filter((name) => name.endsWith('.tsx')).sort();
+const compiledOnly = join(root, 'src', 'compiled');
 
 /** Rows the compiler is silent about that read fields no document selects: each with what it waits for. */
 const WAITING: Record<string, string> = {
@@ -30,35 +36,61 @@ const WAITING: Record<string, string> = {
 };
 
 /**
- * Rows that read fields no document selects, or render differently without them, and carry a diagnostic (see
- * `saidIn`): the code, and the fields read by name.
+ * Rows that read fields no document selects, or render differently without them, and carry diagnostics (see `saidIn`):
+ * every diagnostic carried (position and code), and the fields read by name.
  */
-const SAID: Record<string, { code: string; unselected: string[] }> = {
-  'copies.tsx#JsonCopy': { code: 'TACTIQL1351', unselected: [] },
-  'copies.tsx#EntriesCopy': { code: 'TACTIQL1351', unselected: [] },
-  'copies.tsx#JsonCopyPassed': { code: 'TACTIQL1351', unselected: [] },
-  'forms.tsx#FormikUseField': { code: 'TACTIQL1352', unselected: ['todos.text'] },
-  'getstate.tsx#GetStateOnly': { code: 'TACTIQL1001', unselected: ['todos.done'] },
-  'getstate.tsx#GetStateAction': { code: 'TACTIQL1001', unselected: ['todos.text'] },
-  'keys.tsx#RechartsFn': { code: 'TACTIQL1352', unselected: ['samples.x', 'samples.y'] },
-  'selects.tsx#DownshiftSelect': { code: 'TACTIQL1001', unselected: ['todos.done'] },
-  'state.tsx#Zustand': { code: 'TACTIQL1001', unselected: ['todos.author'] },
-  'state.tsx#ZustandList': { code: 'TACTIQL1001', unselected: ['todos.text'] },
-  'state.tsx#ZustandGetState': { code: 'TACTIQL1001', unselected: ['todos.done'] },
-  'state.tsx#Jotai': { code: 'TACTIQL1001', unselected: ['todos.text'] },
-  'state.tsx#ImmerState': { code: 'TACTIQL1001', unselected: ['todos.author'] },
-  'tables.tsx#V8Helper': { code: 'TACTIQL1001', unselected: ['todos.author'] },
-  'tables.tsx#V8InlineRows': { code: 'TACTIQL1001', unselected: ['todos.text'] },
-  'tables.tsx#V9Helper': { code: 'TACTIQL1001', unselected: ['todos.author'] },
-  'tables.tsx#AgGrid': { code: 'TACTIQL1352', unselected: ['todos.author', 'todos.done', 'todos.text'] },
+const SAID: Record<string, { said: string[]; unselected: string[] }> = {
+  'copies.tsx#JsonCopy': { said: ['15:42 TACTIQL1351', '16:14 TACTIQL1001'], unselected: [] },
+  'copies.tsx#EntriesCopy': { said: ['24:50 TACTIQL1351', '25:14 TACTIQL1001'], unselected: [] },
+  'copies.tsx#JsonCopyPassed': { said: ['29:52 TACTIQL1351'], unselected: [] },
+  'forms.tsx#FormikUseField': { said: ['36:33 TACTIQL1352'], unselected: ['todos.text'] },
+  'getstate.tsx#GetStateOnly': { said: ['9:24 TACTIQL1001'], unselected: ['todos.done'] },
+  'getstate.tsx#GetStateAction': { said: ['15:36 TACTIQL1001'], unselected: ['todos.text'] },
+  'keys.tsx#RechartsFn': { said: ['114:52 TACTIQL1352'], unselected: ['samples.x', 'samples.y'] },
+  'selects.tsx#DownshiftSelect': { said: ['41:67 TACTIQL1001'], unselected: ['todos.done'] },
+  'state.tsx#Zustand': { said: ['18:27 TACTIQL1001'], unselected: ['todos.author'] },
+  'state.tsx#ZustandList': { said: ['31:28 TACTIQL1001'], unselected: ['todos.text'] },
+  'state.tsx#ZustandGetState': { said: ['18:27 TACTIQL1001'], unselected: ['todos.done'] },
+  // The atom's reader and setter, components of the module that Jotai renders.
+  'state.tsx#Jotai': { said: ['45:29 TACTIQL1001', '50:23 TACTIQL1007'], unselected: ['todos.text'] },
+  'state.tsx#ImmerState': { said: ['66:36 TACTIQL1001'], unselected: ['todos.author'] },
+  // The column helpers' accessors, at the module's top level.
+  'tables.tsx#V8Helper': { said: ['16:30 TACTIQL1001'], unselected: ['todos.author'] },
+  'tables.tsx#V8InlineRows': { said: ['50:31 TACTIQL1001'], unselected: ['todos.text'] },
+  'tables.tsx#V9Helper': { said: ['59:28 TACTIQL1001'], unselected: ['todos.author'] },
+  'tables.tsx#AgGrid': { said: ['91:90 TACTIQL1352'], unselected: ['todos.author', 'todos.done', 'todos.text'] },
 };
 
 /**
- * Rows that read nothing unselected by name and render differently only by what a library copies whole from the data
- * onto an element: a field the code never names. Each with the text the render with every field has in addition.
+ * Rows that read nothing unselected by name and render differently only because a library copies every property it is
+ * given onto its output: a field the code never names, which the compiled query never fetches, so the app renders the
+ * same everywhere. Each with the text the render with every field has in addition.
  */
-const WHOLE: Record<string, { copies: string; extra: string }> = {
+const COPIES_EVERY_PROPERTY: Record<string, { copies: string; extra: string }> = {
   'keys.tsx#RechartsKeys': { copies: 'recharts spreads each point onto its dot', extra: ' x="' },
+};
+
+/** The modules compiled only: each component's documents (whitespace collapsed, no __typename), and every diagnostic. */
+const COMPILED: Record<string, { documents: Record<string, string[]>; said: string[] }> = {
+  // A clone is followed as the data; handed to postMessage, a clone or the object itself is refused (typed any).
+  'clones.tsx': {
+    documents: {
+      StructuredClone: ['query clones_StructuredCloneQuery { todos_e398fa63: todos(limit: 1) { id text } }'],
+      StructuredClonePassed: ['query clones_StructuredClonePassedQuery { todos_e398fa63: todos(limit: 1) { id ...clones_ShowCopy_todo } } fragment clones_ShowCopy_todo on Todo { id tags }'],
+      ClonePosted: ['query clones_ClonePostedQuery { todos_e398fa63: todos(limit: 1) { done id } }'],
+      Posted: ['query clones_PostedQuery { todos_e398fa63: todos(limit: 1) { id } }'],
+    },
+    said: ['18:22 TACTIQL1352', '23:22 TACTIQL1352'],
+  },
+  // The store is said where it is set and where it is read.
+  'store.tsx': {
+    documents: { Setter: ['query store_SetterQuery { todos_e398fa63: todos(limit: 1) { id } }'] },
+    said: ['8:27 TACTIQL1001'],
+  },
+  'storeReader.tsx': {
+    documents: { Reader: [], HookReader: [] },
+    said: ['5:14 TACTIQL1001'],
+  },
 };
 
 // `pnpm test:changed` runs one backend, the quick one; `pnpm test` runs both.
@@ -101,7 +133,7 @@ function declarationsOf(text: string) {
 }
 
 /**
- * The codes said for a component: of a diagnostic, or one of its related locations, in its lines or in those of a
+ * What is said for a component (`line:column code`, sorted by line): a diagnostic, or one of its related locations, in its lines or in those of a
  * top-level declaration it names (its columns, a component it renders, an atom), and what those name in turn.
  */
 function saidIn(file: string, diagnostics: readonly Diagnostic[], declarations: ReturnType<typeof declarationsOf>, component: string): string[] {
@@ -111,7 +143,8 @@ function saidIn(file: string, diagnostics: readonly Diagnostic[], declarations: 
     for (const other of declarations) if (!reached.has(other.name) && new RegExp(`\\b${other.name}\\b`).test(text)) reached.add(other.name);
   }
   const inside = (line: number) => declarations.some((d) => reached.has(d.name) && line >= d.first && line <= d.last);
-  return [...new Set(diagnostics.filter((d) => (d.file === file && inside(d.line)) || d.related?.some((r) => r.file === file && inside(r.line))).map((d) => d.code))].sort();
+  const carried = diagnostics.filter((d) => (d.file === file && inside(d.line)) || d.related?.some((r) => r.file === file && inside(r.line)));
+  return [...new Set(carried.sort((a, b) => a.line - b.line || a.column - b.column).map((d) => `${d.line}:${d.column} ${d.code}`))];
 }
 
 it('type checks the probes against the packages\' declarations', () => {
@@ -119,6 +152,10 @@ it('type checks the probes against the packages\' declarations', () => {
   const tsc = join(import.meta.dirname, '../../../node_modules/typescript/bin/tsc');
   execFileSync(process.execPath, [tsc, '-p', join(root, 'tsconfig.json')], { stdio: 'inherit' });
 }, compileLimit(3));
+
+it('pins every module compiled only', () => {
+  expect(Object.keys(COMPILED).sort()).toEqual(readdirSync(compiledOnly).filter((name) => name.endsWith('.tsx')).sort());
+});
 
 describe.each(backends)('real libraries run on the oracle\'s data, compiled on %s', (backend) => {
   let compiler: Compiler;
@@ -151,14 +188,25 @@ describe.each(backends)('real libraries run on the oracle\'s data, compiled on %
         if (!red || said.length) wrong.push(`${shown}: listed in WAITING (${WAITING[key]}), take it off the list`);
       } else if (key in SAID) {
         const pinned = SAID[key]!;
-        if (!said.includes(pinned.code) || row.unselected.join(',') !== pinned.unselected.join(',')) wrong.push(`${shown}: pinned as ${pinned.code} with [${pinned.unselected.join(', ')}]`);
-      } else if (key in WHOLE) {
-        const { copies, extra } = WHOLE[key]!;
-        if (row.unselected.length || said.length || row.differs.length === 0 || !row.differs.every((d) => d.includes(extra))) wrong.push(`${shown}: listed in WHOLE (${copies}, "${extra}")`);
+        if (said.join(',') !== pinned.said.join(',') || row.unselected.join(',') !== pinned.unselected.join(',')) wrong.push(`${shown}: pinned as [${pinned.said.join(', ')}] with [${pinned.unselected.join(', ')}]`);
+      } else if (key in COPIES_EVERY_PROPERTY) {
+        const { copies, extra } = COPIES_EVERY_PROPERTY[key]!;
+        if (row.unselected.length || said.length || row.differs.length === 0 || !row.differs.every((d) => d.includes(extra))) wrong.push(`${shown}: listed in COPIES_EVERY_PROPERTY (${copies}, "${extra}")`);
       } else if (red || row.errors.length) {
         wrong.push(`${shown}${said.length ? ': pin it in SAID' : ''}`);
       }
     }
     expect(wrong.join('\n')).toBe('');
   }, compileLimit(6));
+
+  it.each(Object.keys(COMPILED))('%s, compiled only, selects and says what is pinned', (name) => {
+    const file = join(compiledOnly, name);
+    const result = compiler.transform(file)!;
+    const base = name.replace(/\.tsx$/, '');
+    const documents: Record<string, string[]> = {};
+    for (const component of declarationsOf(readFileSync(file, 'utf8')).filter((d) => d.component)) {
+      documents[component.name] = result.operations.filter((o) => o.name.startsWith(`${base}_${component.name}Query`)).map((o) => o.document.replace(/__typename/g, '').replace(/\s+/g, ' ').trim());
+    }
+    expect({ documents, said: result.diagnostics.map((d) => `${d.line}:${d.column} ${d.code}`) }).toEqual(COMPILED[name]);
+  }, compileLimit(3));
 });
