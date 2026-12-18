@@ -7,13 +7,15 @@
  * Two stages, as reads.ts has them. The first is the module's analysis and the linking of its own operations, what
  * `transform` makes of the module: no check. The second (`lensesIn` with `operations`, or `resolveLens` for one) adds,
  * for a fragment, the operations that include it, found by walking up the modules that import it (scope.ts); that walk
- * is a whole check when it cannot be complete (a module that many import, a dynamic import), once per snapshot.
+ * is a whole check when it cannot be complete (a module that many import, a dynamic import), once per snapshot. For a
+ * mutation it adds what each query does after it (`after`), which needs every query: a whole check, once per snapshot.
  */
 import { getNamedType, getNullableType, isListType, Kind, parse, type FragmentDefinitionNode, type OperationDefinitionNode, type SelectionSetNode } from 'graphql';
 import type { Compiler } from './compiler.ts';
 import type { FragmentIR, OperationIR, SelectionSet } from './ir.ts';
 import { boundLine, listBounds, type ListBound } from './list-bounds.ts';
 import { printInline } from './print.ts';
+import { afterMutationLines } from './snapshot.ts';
 import { within } from './text-reads.ts';
 import { whyOfModule } from './why.ts';
 
@@ -38,6 +40,18 @@ export interface LensOperation {
   bound?: string;
 }
 
+/** What each query does after a mutation, as the operations snapshot says it (`TodoListQuery: asked again: list of Todo`). */
+export interface LensAfter {
+  /** The queries asked again after it. */
+  asked: string[];
+  /** The queries its result patches. */
+  patched: string[];
+  /** The queries a call's `refetch` leaves alone (`not asked again: refetch: false`). */
+  notAsked: string[];
+  /** The snapshot's lines, one a query. */
+  lines: string[];
+}
+
 export interface Lens {
   kind: 'operation' | 'fragment';
   name: string;
@@ -56,12 +70,17 @@ export interface Lens {
   id?: string;
   /** A fragment's operations, with `operations` or from `resolveLens`. */
   operations?: LensOperation[];
+  /**
+   * A mutation's: what each query does after it, with `operations` or from `resolveLens` (a whole check): the
+   * snapshot's `# after this mutation:` lines (`lines`), and the queries of each by its prefix.
+   */
+  after?: LensAfter;
   /** One line: `ListQuery · query · 11 fields · unbounded search; up to 50 todos · up to 5 comments each · at most 250`. */
   title: string;
 }
 
 export interface LensOptions {
-  /** Also each fragment's operations: may be a whole check (see the top of this file). */
+  /** Also each fragment's operations and each mutation's `after`: may be a whole check (see the top of this file). */
   operations?: boolean;
 }
 
@@ -75,7 +94,7 @@ export function lensesIn(compiler: Compiler, file: string, options: LensOptions 
     const analysis = compiler.analyze(file);
     if (!analysis) return undefined;
     const lenses = [
-      ...analysis.operations.filter((operation) => !operation.derived).map((operation) => operationLens(compiler, operation)),
+      ...analysis.operations.filter((operation) => !operation.derived).map((operation) => operationLens(compiler, operation, options.operations === true)),
       ...[...analysis.fragments.values()].filter((fragment) => !fragment.consumer).map((fragment) => fragmentLens(compiler, fragment, options.operations === true)),
     ];
     return lenses.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -91,7 +110,7 @@ export function resolveLens(compiler: Compiler, file: string, name: string): Len
     const analysis = compiler.analyze(file);
     if (!analysis) return undefined;
     const operation = analysis.operations.find((each) => each.name === name && !each.derived);
-    if (operation) return operationLens(compiler, operation);
+    if (operation) return operationLens(compiler, operation, true);
     const fragment = analysis.fragments.get(name);
     return fragment && !fragment.consumer ? fragmentLens(compiler, fragment, true) : undefined;
   });
@@ -103,12 +122,12 @@ function asked<T>(compiler: Compiler, run: () => T): T {
   return frame ? within(frame, run) : run();
 }
 
-function operationLens(compiler: Compiler, operation: OperationIR): Lens {
+function operationLens(compiler: Compiler, operation: OperationIR, resolved: boolean): Lens {
   const linked = compiler.link(operation);
   const { fields, lists } = responseShape(compiler, linked);
   // Each list's line apart (`;`): a line's ` · ` joins the lists one is under.
   const title = `${[operation.name, operation.operation, plural(fields, 'field')].join(' · ')}${lists.length ? ` · ${lists.map((list) => list.line).join('; ')}` : ''}`;
-  return {
+  const lens: Lens = {
     kind: 'operation',
     name: operation.name,
     start: operation.start,
@@ -119,6 +138,19 @@ function operationLens(compiler: Compiler, operation: OperationIR): Lens {
     id: linked.id,
     title,
   };
+  const lines = resolved && operation.operation === 'mutation' ? afterMutationLines(compiler, operation.name) : undefined;
+  if (lines) {
+    const of = (prefix: string) => lines.filter((line) => line.slice(line.indexOf(': ') + 2).startsWith(prefix)).map((line) => line.slice(0, line.indexOf(': ')));
+    const after: LensAfter = { asked: of('asked again'), patched: of('patched'), notAsked: of('not asked again'), lines };
+    lens.after = after;
+    const parts = [
+      after.asked.length && `${plural(after.asked.length, 'query', 'queries')} asked again`,
+      after.patched.length && `${after.patched.length} patched`,
+      after.notAsked.length && `${after.notAsked.length} not asked again`,
+    ].filter(Boolean);
+    lens.title += ` · after it: ${parts.length ? parts.join(', ') : 'nothing asked again'}`;
+  }
+  return lens;
 }
 
 function fragmentLens(compiler: Compiler, fragment: FragmentIR, withOperations: boolean): Lens {
@@ -149,7 +181,7 @@ function fragmentLens(compiler: Compiler, fragment: FragmentIR, withOperations: 
   return lens;
 }
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+const plural = (count: number, noun: string, many = `${noun}s`) => `${count} ${count === 1 ? noun : many}`;
 
 /** The fields a fragment's reads select themselves: its set's fields, nested, and the inline fragments' (not spreads). */
 function ownFields(set: SelectionSet): number {

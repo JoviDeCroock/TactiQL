@@ -47,6 +47,27 @@ export function Add() {
   return <button onClick={async () => console.log((await mutation.addTodo({ text: 'x' })).id)}>Add</button>;
 }
 `,
+  'AddForUsers.tsx': `import { startMutation } from './graphql';
+
+export function AddForUsers() {
+  const mutation = startMutation();
+  return <button onClick={async () => console.log((await mutation.addTodo({ text: 'y' }, { refetch: ['User'] })).id)}>Add</button>;
+}
+`,
+  'AddQuietly.tsx': `import { startMutation } from './graphql';
+
+export function AddQuietly() {
+  const mutation = startMutation();
+  return <button onClick={async () => console.log((await mutation.addTodo({ text: 'z' }, { refetch: false })).id)}>Add</button>;
+}
+`,
+  'Clear.tsx': `import { startMutation } from './graphql';
+
+export function Clear() {
+  const mutation = startMutation();
+  return <button onClick={() => mutation.clearCompleted()}>Clear</button>;
+}
+`,
 };
 
 describe.each<BackendName>(['typescript', 'tsrs'])('lenses on %s', (backend) => {
@@ -112,6 +133,34 @@ describe.each<BackendName>(['typescript', 'tsrs'])('lenses on %s', (backend) => 
     }
     expect(lensesIn(compiler, file('Row.tsx'), { operations: true })).toEqual([resolved]);
     expect([...compiler.textReads().unattributed.keys()]).toEqual([]);
+  });
+
+  it("says after a mutation, when resolved, what the snapshot says each query does after it: asked again, not asked again, nothing", () => {
+    // Stage one says nothing of it.
+    expect(lensesIn(compiler, file('Add.tsx'))![0]!.after).toBeUndefined();
+    const snapshot = parseSnapshot(renderSnapshot(snapshotOf(compiler, compiler.check().operations)));
+    const titles: string[] = [];
+    const lines: string[][] = [];
+    for (const name of ['Add.tsx', 'AddForUsers.tsx', 'AddQuietly.tsx', 'Clear.tsx']) {
+      const [stage1] = lensesIn(compiler, file(name))!;
+      const lens = resolveLens(compiler, file(name), stage1!.name)!;
+      const section = snapshot.operations.find((operation) => operation.name === lens.name)!;
+      // One source: the snapshot's own lines, every one counted once in the title.
+      expect(lens.after!.lines).toEqual(section.after);
+      expect(lens.after!.asked.length + lens.after!.patched.length + lens.after!.notAsked.length).toBe(section.after.length);
+      expect(lensesIn(compiler, file(name), { operations: true })![0]!.after).toEqual(lens.after);
+      titles.push(lens.title.slice(lens.title.indexOf(' · after it')));
+      lines.push(lens.after!.lines);
+    }
+    expect(titles).toEqual([' · after it: 1 query asked again', ' · after it: 1 query asked again', ' · after it: 1 not asked again', ' · after it: nothing asked again']);
+    expect(lines).toEqual([
+      ['ListQuery: asked again: list of Todo'],
+      // refetch names a type the list holds (search: a User): asked again for it.
+      ["ListQuery: asked again: refetch: ['User'] names User"],
+      ['ListQuery: not asked again: refetch: false'],
+      // A count: no object of any query.
+      [],
+    ]);
   });
 
   it("gives each list the bound the operations snapshot notes on it: up to, per item of, at most, unbounded", () => {

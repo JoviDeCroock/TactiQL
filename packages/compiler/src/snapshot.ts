@@ -347,6 +347,16 @@ function grouped(reasons: readonly string[]): string[] {
  * asked again (`patchReaches`): those that read a field it writes, `patch writes Todo.done` as
  * the request log names it.
  */
+/**
+ * The snapshot's `# after this mutation:` lines of a mutation of the project, as its section has them: from a whole check
+ * (every query, once per snapshot). For an editor's mutation lens (`resolveLens`).
+ */
+export function afterMutationLines(compiler: Compiler, name: string): string[] | undefined {
+  const operations = appOperations(compiler.check().operations);
+  const operation = operations.find((each) => each.name === name && each.kind === 'mutation');
+  return operation && afterLines(compiler, operation, operations.filter((each) => each.kind === 'query'));
+}
+
 function afterLines(compiler: Compiler, operation: LinkedOperation, queries: readonly LinkedOperation[]): string[] {
   const refetch = operation.refetch ?? { kind: 'none' as const };
   const typesText = (types: readonly string[]) => `[${types.map((type) => `'${type}'`).join(', ')}]`;
