@@ -275,7 +275,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
       };
       run();
       expect(existsSync(join(root, '.vitest-cache'))).toBe(true);
-      for (const step of steps) {
+      // Each run is a process of its own, whose session compiles every module cold: what the
+      // cache on disk can get wrong is the key (a digest of the output, `BuildSession.cacheKey`),
+      // the same for every kind of step. A file no read names, and a module that enters the
+      // project and leaves it, test it; every kind of step is the session test's above.
+      for (const step of [typeSteps[0]!, ...membershipSteps]) {
         step.apply(root);
         const last = run();
         expect(holds(step, documentsOf(last)), describeFailure(step, documentsOf(last))).toBe(true);
