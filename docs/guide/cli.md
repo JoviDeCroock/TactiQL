@@ -33,6 +33,8 @@ tactiql at <file>:<line>[:<col>]   what the editor shows there: the operations t
                                  limits, the schema's definition, the reads of the field (--reads); file(line,col)
                                  too; a file alone: the requests and fragments it makes (--resolve: what follows)
 tactiql usage [Type...]            what the app fetches of the schema, field by field; --unused, --deprecated
+tactiql impact <next schema>       what a proposed schema change does to the app, read by read; --fail-on,
+                                 --project (several apps), --manifest with --schema (released builds, no source)
 tactiql persist [file]             write the persisted operations manifest
 tactiql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 tactiql explain [code]             explain a diagnostic and how to fix it
@@ -310,6 +312,79 @@ Todo User`. Before you answer "nothing here reads it", mind what the report cann
 `mayBeReadAt`, indexes into `notKnown`), `deprecated` (`reason`, `reads`), `notKnown` (`file`, `line`, `column`, `text`,
 `code`, `message`, `types`) and `incomplete`. A type the schema does not have exits 2 and names the nearest one. It
 costs one check of the project.
+
+### What does this schema change do? `tactiql impact`
+
+Before the API's owner ships a change, give `tactiql impact` the schema they propose: SDL files, or an introspection
+result (`.json`), read as the config reads its own. It compares it with the current schema and says, for each change,
+what in the app depends on it. Here the next schema renames `Comment.body` to `text`, lets `Comment.author` be null and
+deprecates `openCount`; in the todos example:
+
+```
+$ tactiql impact next.graphql
+Against schema.graphql: 1 change breaks this app, 1 changes what it gets, 1 deprecates what it reads, 1 is safe.
+
+Breaking
+  Comment.body removed (Comment.text added, String!: a rename?) · 3 reads, 3 requests
+    src/TodoDetails.tsx:18:41  comment.body  -> details_todoDetailsQuery data.todo_ddac779b.comments_6b375b7f.body
+    src/TodoList.tsx:57:53  comment.body  -> TodoListQuery data.todos_10fafee0.comments_f42f3e5c.body when $showComments
+    src/TodoPage.tsx:21:71  comment.body  -> pageQueries_todoCommentsQuery data.todo_ddac779b.comments_eff763b6.body
+
+Changes what it gets
+  Comment.author: User! → User, may be null · 1 read; TypeScript reports the code that does not handle it once the schema module is generated
+    src/TodoList.tsx:57:30  comment.author  -> TodoListQuery data.todos_10fafee0.comments_f42f3e5c.author when $showComments
+
+Deprecated and read
+  Query.openCount deprecated: Count todos(status: OPEN) instead. · 2 reads
+    src/TodoList.tsx:41:72  query.openCount  -> TodoListQuery data.openCount
+    src/TodoList.tsx:77:57  query.openCount  -> TodoListQuery data.openCount
+
+Safe: 1 added.
+
+Exit 1: --fail-on breaking.
+```
+
+Each read line is the line `tactiql why Type.field` prints for that read. Under a change come:
+
+- the requests that fail against the next schema, in GraphQL's own words (an argument now required, an input field
+  added as required, an enum value or a union member gone, a fragment that can no longer be spread), with the operation
+  and the path in its response; a request already listed by a read is not listed again;
+- the code that names a field without a request: a mutation's `patch` or an `insert` value that writes it, the config's
+  `keys` that find an object by it, and an `operationDirectives` directive the next schema no longer declares;
+- the enum values and input fields the app sends, for a change to what it sends.
+
+The groups, worst first:
+
+- **Breaking**: a request fails, or the code reads or writes a field that is gone.
+- **May break**: nothing reads the field where the compiler can see, but data of its type goes where it cannot follow
+  (a library typed `any`, TACTIQL1352; `JSON.stringify` of it whole, TACTIQL1351; a read it lost, TACTIQL1001). Those
+  places are listed with the change: `tactiql impact` never calls such a change safe.
+- **Changes what it gets**: a field that may now be null, of another type, a new default for an argument, a new or
+  removed enum value or union member. Where TypeScript reports the code that does not handle it once the schema module is
+  generated, the line says so; the others need a look at the reads listed.
+- **Deprecated and read**: the schema's reason, with the reads.
+- **Safe**: removed fields no request fetches, additions, and changes nothing in the app depends on.
+
+A rename is a removal and an addition; when one field of a type goes and one of the same type comes, the line guesses
+`a rename?`. What already fails against the current schema is not an effect of the change: it is listed apart, after the
+report. `--fail-on breaking` (the default) exits 1 when a change breaks the app or may; `meaning` adds the changes to
+what it gets, `deprecated` the deprecations too; 2 is a schema it cannot read. `--json` gives `against`, `counts`,
+`changes` (`kind`, `coordinate`, `change`, `severity`, `typescript`, `reads`, `requests`, `mentions`, `sends`,
+`notKnown`), `safe`, `current` and `incomplete`.
+
+Several apps on one schema: run it at their parent with `--project` for each config (`--project web/tactiql.config.ts
+--project admin/tactiql.config.ts`); each line starts with its project, and apps that read different schemas are each
+compared with their own. Builds that are still deployed send the documents they were built with: `--manifest
+persisted-operations.json` beside the source adds the requests they send that the code no longer does
+(`deployed only`). Where there is no app at all, only the manifests of released builds, give the current schema too:
+
+```sh
+tactiql impact next.graphql --manifest persisted-operations.json --schema current.graphql
+```
+
+That needs no config and no TypeScript: a manifest is only GraphQL text, whatever version of TactiQL wrote it. Without
+the source there are no reads, writes or places the compiler cannot follow, so only the requests' failures and the
+fields they fetch are said. It costs one check of each project.
 
 ## Working with coding agents
 
