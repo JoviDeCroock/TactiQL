@@ -13,7 +13,7 @@
  * result) is `cache`, or `mutation` when exactly one mutation that settled just before
  * returned a type the query can contain.
  */
-import { cacheExchange, fetchExchange, makeOperation, makeResult, type Client, type Exchange, type ExchangeIO, type Operation, type OperationResult } from '@urql/core';
+import { cacheExchange, fetchExchange, makeOperation, makeResult, type Client, type Exchange, type ExchangeIO, type Operation, type OperationContext, type OperationResult } from '@urql/core';
 import { answerSince, answersNetwork, keepLedger, onItsWaySince, optimisticForwarded, superseded, type LedgerOf } from './ledger.ts';
 import { inParts, type Payload } from './payloads.ts';
 import { filter, lazy, map, merge, onEnd, onPush, onStart, pipe, share, subscribe, take, toPromise as wonkaPromise, type Source } from 'wonka';
@@ -126,6 +126,16 @@ export function currentReason(): Why | undefined {
 export function tagOf(operation: Operation | undefined): RequestTag | undefined {
   return operation?.context?.tactiql as RequestTag | undefined;
 }
+
+/**
+ * A call site's look at the cache while its hook's own operation is the read (see `readCached`
+ * in bindings.ts): marked in its context, it is no request, and the request log makes no entry
+ * of it. Tagged all the same: the cache's answer is what the call site shows.
+ */
+export const peeking = (context: Partial<OperationContext>): Partial<OperationContext> => ({ ...context, tactiqlPeek: true });
+
+/** An operation `peeking` marked. */
+export const isPeek = (operation: Operation | undefined): boolean => operation?.context?.tactiqlPeek === true;
 
 interface Tagging {
   next: number;

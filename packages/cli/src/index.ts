@@ -1213,13 +1213,17 @@ function explain(context: Context, code: string | undefined): number {
     return 0;
   }
   // `TACTIQL1349`, any case, or the number alone; an O typed for a 0 in the number.
+  // A code by the name it had before the rename (NOGQL1342): explained by the name it has now, and said so.
   const upper = code.trim().toUpperCase();
-  const key = /^(TACTIQL)?[\dO]{4}$/.test(upper) ? `TACTIQL${upper.slice(-4).replace(/O/g, '0')}` : /^\d+$/.test(upper) ? `TACTIQL${upper}` : upper;
+  const renamed = /^NOGQL\d{4}$/.test(upper);
+  const key = renamed ? `TACTIQL${upper.slice(-4)}`
+    : /^(TACTIQL)?[\dO]{4}$/.test(upper) ? `TACTIQL${upper.slice(-4).replace(/O/g, '0')}` : /^\d+$/.test(upper) ? `TACTIQL${upper}` : upper;
   const info = registry[key];
   if (!info) {
     const nearest = nearestCodes(key, Object.keys(registry));
     throw new UsageError(`Unknown code "${code}".${didYouMean(nearest)} Run "tactiql explain" for the list.`, 'usage', undefined, nearest);
   }
+  if (renamed) console.error(`${code} is ${key} now: tactiql's codes are named TACTIQL.`);
   if (context.json) context.emit({ ok: true, diagnostics: [], codes: [{ code: key, ...info }] });
   else console.log(formatExplanation(key));
   return 0;
@@ -1437,11 +1441,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   if (unmatched.length) {
     const all = compiler.check();
     const known = [...all.operations, ...all.unsent].map((operation) => operation.name);
-    const nearest = unmatched.flatMap((name) => nearestName(name, known) ?? []);
+    const nearest = [...new Set(unmatched.flatMap((name) => nearestName(name, known) ?? []))];
     const listed = known.length <= 20 ? ` The operations: ${known.join(', ')}.` : ` The project has ${known.length} operations: tactiql print --json lists them.`;
     throw new UsageError(
-      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}${nearest.length ? ` (did you mean ${nearest.join(', ')}?)` : ''}.${listed} ` +
+      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}.${didYouMean(nearest)}${listed} ` +
         '"tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.',
+      'usage', undefined, nearest,
     );
   }
   if (looked && !context.json) context.log(looked);

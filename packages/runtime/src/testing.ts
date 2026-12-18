@@ -23,7 +23,7 @@ import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import type { DirectiveValues } from './directives.ts';
 import { onSuperseded } from './ledger.ts';
-import { isSentByServer, keptPatches, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
+import { isPeek, isSentByServer, keptPatches, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
 /**
@@ -527,6 +527,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
           return;
         }
       }
+      // A call site's look at the cache ahead of its hook's own read: no entry (see `peeking`).
+      if (isPeek(result.operation)) return;
       // An answer that still comes for an operation urql let go of (it carries that operation)
       // makes it a request after all.
       if (!entry) {
@@ -655,7 +657,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   };
   const subscription = subscribe((operation: Operation) => {
     const tag = tagOf(operation);
-    if (!tag || cleared.has(tag.id)) return;
+    // A call site's look at the cache ahead of its hook's own read is no request (see `peeking`).
+    if (!tag || cleared.has(tag.id) || isPeek(operation)) return;
     if (operation.kind === 'teardown') {
       const entry = byId.get(tag.id);
       if (entry && !entry.outcome) {

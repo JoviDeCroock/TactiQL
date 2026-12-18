@@ -73,7 +73,7 @@ describe('operation directives at the command line', () => {
     const check = tactiql(root, 'check');
     expect(check.status).not.toBe(0);
     expect(check.stderr).toContain(
-      'tactiql: the config\'s operationDirectives names @inContxt, which the schema does not declare. ' +
+      'tactiql: the config\'s operationDirectives names @inContxt, which the schema does not declare (the nearest is "inContext"). ' +
       'The schema\'s operation directives: @inContext (QUERY, MUTATION), @shop (QUERY, MUTATION, SUBSCRIPTION).');
     const missing = project('missing', { shop: [] });
     const result = tactiql(missing, 'codegen');

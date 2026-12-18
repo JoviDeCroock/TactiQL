@@ -50,7 +50,11 @@ function declared(schema: SchemaModel): string {
 export function operationDirectivesOf(schema: SchemaModel, configured: Readonly<Record<string, readonly string[]>>): OperationDirective[] {
   return Object.entries(configured).map(([name, names]) => {
     const directive = schema.schema.getDirective(name);
-    if (!directive) throw new Error(`tactiql: the config's operationDirectives names @${name}, which the schema does not declare. ${declared(schema)}`);
+    if (!directive) {
+      // The nearest among those the config can name: the directives declared on an operation kind.
+      const named = schema.schema.getDirectives().filter((each) => kindsOf(each).length).map((each) => each.name);
+      throw new Error(`tactiql: the config's operationDirectives names @${name}, which the schema does not declare${nearestNote(name, named)}. ${declared(schema)}`);
+    }
     const on = kindsOf(directive);
     if (!on.length) {
       throw new Error(`tactiql: the config's operationDirectives names @${name}, which the schema declares on ${directive.locations.join(', ')}, not on an operation. ${declared(schema)}`);
