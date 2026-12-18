@@ -135,9 +135,10 @@ export class Schedule {
    * The job that is due, now the worker is free (it is `busy` from now on), with the changes
    * since the last one: the overlays of `documents` that are not sent yet, the files read again.
    * `fileScope`: what a `file` stage checks besides the files queued and the open documents;
-   * `generated`: a file the checker has from memory, whatever the document says.
+   * `generated`: a file the checker has from memory, whatever the document says. `moduleOnly`: only
+   * the module stage of what was typed (a question waits, which goes before the other stages).
    */
-  next(documents: ReadonlyMap<string, Document>, fileScope: () => Iterable<string>, generated: (path: string) => boolean): Job | undefined {
+  next(documents: ReadonlyMap<string, Document>, fileScope: () => Iterable<string>, generated: (path: string) => boolean, moduleOnly = false): Job | undefined {
     let stage: Stage;
     let files: string[] = [];
     const waiting = () => this.unsent() || [...documents.values()].some((document) => document.overlaid && this.sent.get(document.path) !== document.text);
@@ -145,6 +146,8 @@ export class Schedule {
       stage = 'module';
       files = [...this.moduleQueue];
       this.moduleQueue.clear();
+    } else if (moduleOnly) {
+      return undefined;
     } else if (this.idleDue && this.fileQueue.size) {
       stage = 'file';
       files = [...new Set([...this.fileQueue, ...documents.keys(), ...fileScope()])];

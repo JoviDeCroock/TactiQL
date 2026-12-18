@@ -328,9 +328,16 @@ string`), lists every read of that field in the project, the list `tactiql why T
 with the member itself when the editor asks for the declaration too. Reads through an interface
 count: a type's field also lists the reads of it on an interface the type implements, and an
 interface's field lists its reads on every type that implements it. It waits until the server has
-the text of every document you changed, so each place is where your buffer has it. The first one
+the text of every document you changed, so each place is where your buffer has it; a document you
+change before the answer comes makes the server ask once more, in the new text. The first one
 after an edit checks the whole project, as saving does; the ones after it, until the next edit, are
 immediate.
+
+The server answers one hover or find references at a time, between its checks: what you type is
+checked before a question that waits, a question about a version you have since changed is
+answered with nothing without being asked, a newer hover (or find references) of the same file
+replaces one that waits, and one the editor cancels before it is asked is never asked. A question
+the server has started runs to its end, and the checks of what you type meanwhile wait for it.
 
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server loads the

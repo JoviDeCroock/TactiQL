@@ -29,15 +29,22 @@ export interface Document {
 }
 
 /** A question about a version of a document (a hover, references), waiting for the worker to have that text (see `Project.hover`). */
+/** What a question that never reached the worker answers once it is cancelled, or replaced by a newer one of its kind. */
+export const CANCELLED = Symbol('cancelled');
+
 interface PendingQuestion {
+  /** Of one kind and document, at most one question waits: a newer one replaces it. */
+  kind: 'hover' | 'references';
   document: Document;
   version: number;
   /** Its answer is of every module (references): it also waits for the other documents' texts and the files to read again. */
   everyText: boolean;
-  /** Asks the worker; what it answers is given only while the question is current. */
-  ask(): void;
+  /** Asks the worker; what it answers is given only while the question is current. `done`: the worker is free again. */
+  ask(done: () => void): void;
   /** Answers null. */
   drop(): void;
+  /** Answers CANCELLED. */
+  cancel(): void;
 }
 
 export interface ProjectHost {
@@ -89,6 +96,10 @@ export class Project {
   private closeTimer: NodeJS.Timeout | undefined;
   private closed = false;
   private questions: PendingQuestion[] = [];
+  /** The question the worker answers now: no job and no other question is given it until it has. */
+  private asking: PendingQuestion | undefined;
+  /** Questions given to the worker, for `tactiql/status`. */
+  private asked = 0;
 
   constructor(configFile: string, root: string, host: ProjectHost) {
     this.configFile = configFile;
@@ -231,7 +242,7 @@ export class Project {
       this.schedule.typing();
     }
     // A question asked at the version before is of other text: it is answered with nothing.
-    this.askQuestions();
+    this.pump();
   }
 
   save(document: Document): void {
@@ -341,15 +352,28 @@ export class Project {
     this.published.republish();
   }
 
-  /** Gives the worker the job that is due, when it is free; then the questions that wait for what it sends. */
+  /**
+   * Gives the worker what is due, when it is free (no job and no question running): the module stage
+   * of what was typed first, then a question whose texts it has, then the other stages (and the module
+   * stage that sends a question's texts). A question of a text no longer the document's answers null
+   * without being asked.
+   */
   private pump(): void {
-    this.post();
-    this.askQuestions();
-  }
-
-  private post(): void {
-    if (this.state !== 'ready' || this.schedule.busy || !this.checker.running) return;
-    const job = this.schedule.next(this.documents, () => this.published.fileScope(), (path) => this.generated.has(path));
+    this.dropStale();
+    if (this.state !== 'ready' || this.schedule.busy || this.asking || !this.checker.running) return;
+    const next = (moduleOnly: boolean) => this.schedule.next(this.documents, () => this.published.fileScope(), (path) => this.generated.has(path), moduleOnly);
+    const question = this.questions.find((each) => this.sent(each));
+    let job = question ? next(true) : next(false);
+    if (!job && question) {
+      this.questions.splice(this.questions.indexOf(question), 1);
+      this.asking = question;
+      this.asked++;
+      question.ask(() => {
+        if (this.asking === question) this.asking = undefined;
+        this.pump();
+      });
+      return;
+    }
     if (!job) return;
     if (this.host.holdJobs) {
       this.schedule.held = job;
@@ -361,13 +385,14 @@ export class Project {
 
   /**
    * What `hoverAt` says at a position of an open document, in the text of this version only. It
-   * waits until the worker has that text, after the jobs before it (a change not sent yet goes with
-   * the module stage, which may run now); a newer version, or the worker holding other text,
-   * answers null, never what another text has there. No check is made for it.
+   * waits until the worker is free and has that text (a change not sent yet goes with the module
+   * stage, which may run now); a newer version, or the worker holding other text, answers null,
+   * never what another text has there. No check is made for it. `signal`: cancelled before the
+   * worker is asked, it answers CANCELLED (as does one a newer hover of the document replaces).
    */
-  hover(document: Document, position: Position): Promise<{ markdown: string; range: Range } | null> {
+  hover(document: Document, position: Position, signal?: AbortSignal): Promise<{ markdown: string; range: Range } | null | typeof CANCELLED> {
     if (this.generated.has(document.path) || this.closed) return Promise.resolve(null);
-    return this.question(document, false, () => this.checker.hover(document.path, document.text, position));
+    return this.question('hover', document, false, signal, () => this.checker.hover(document.path, document.text, position));
   }
 
   /**
@@ -376,9 +401,9 @@ export class Project {
    * worker also has every other document's text and the files changed on disk: each place is in its
    * file's text as the editor has it. The first after a change makes the compiler's whole check.
    */
-  references(document: Document, position: Position, declaration: boolean): Promise<Location[] | null> {
+  references(document: Document, position: Position, declaration: boolean, signal?: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
     if (this.closed) return Promise.resolve(null);
-    return this.question(document, true, async () => {
+    return this.question('references', document, true, signal, async () => {
       const found = await this.checker.references(document.path, document.text, position, declaration);
       return found?.map((place) => ({ uri: this.published.uriOf(place.file), range: place.range }));
     });
@@ -390,38 +415,50 @@ export class Project {
    * texts of every other document: one any text changed under while the worker answered (a newer
    * generation) is asked again, once, in the new texts; then null.
    */
-  private question<T>(document: Document, everyText: boolean, asking: () => Promise<T | undefined>): Promise<T | null> {
-    const asked = new Promise<T | null>((resolve) => {
+  private question<T>(kind: PendingQuestion['kind'], document: Document, everyText: boolean, signal: AbortSignal | undefined, asking: () => Promise<T | undefined>): Promise<T | null | typeof CANCELLED> {
+    if (signal?.aborted) return Promise.resolve(CANCELLED);
+    return new Promise((resolve) => {
       let again = everyText;
       const question: PendingQuestion = {
+        kind,
         document,
         version: document.version,
         everyText,
-        ask: () => {
+        ask: (done) => {
           const generation = this.schedule.generation;
           void asking().then((found) => {
-            if (found === undefined || !this.current(question)) return resolve(null);
-            if (everyText && generation !== this.schedule.generation) {
-              if (!again) return resolve(null);
-              again = false;
-              this.queueQuestion(question);
-              return;
+            if (found === undefined || !this.current(question)) resolve(null);
+            else if (everyText && generation !== this.schedule.generation) {
+              if (again) {
+                again = false;
+                this.questions.push(question);
+                this.schedule.hurry();
+              } else {
+                resolve(null);
+              }
+            } else {
+              resolve(found);
             }
-            resolve(found);
+            done();
           });
         },
         drop: () => resolve(null),
+        cancel: () => resolve(CANCELLED),
       };
-      this.queueQuestion(question);
+      // The editor moved on: the one of its kind and document that waits is replaced.
+      const replaced = this.questions.findIndex((each) => each.kind === kind && each.document.uri === document.uri);
+      if (replaced >= 0) this.questions.splice(replaced, 1)[0]!.cancel();
+      this.questions.push(question);
+      signal?.addEventListener('abort', () => {
+        const at = this.questions.indexOf(question);
+        // Asked already: it runs to its end, and answers.
+        if (at < 0) return;
+        this.questions.splice(at, 1);
+        question.cancel();
+      }, { once: true });
+      this.schedule.hurry();
+      this.pump();
     });
-    return asked;
-  }
-
-  /** A question waits for the worker to have its texts: the module stage, which sends them, may run now. */
-  private queueQuestion(question: PendingQuestion): void {
-    this.questions.push(question);
-    this.schedule.hurry();
-    this.pump();
   }
 
   /** Whether a question is still of the text the document has (its version, the document still open as it was). */
@@ -432,22 +469,19 @@ export class Project {
     return this.documents.get(document.path)?.text === document.text;
   }
 
-  /** Whether the worker has (or will have, from the jobs posted) the texts a question is asked in. */
+  /** Whether the worker has the texts a question is asked in. */
   private sent(question: PendingQuestion): boolean {
     const sent = (document: Document) => !document.overlaid || this.schedule.sentText(document.path) === document.text;
     if (!question.everyText) return sent(this.documents.get(question.document.path)!);
     return !this.schedule.unsent() && [...this.documents.values()].every(sent);
   }
 
-  /** Asks the worker the questions whose texts it has (or will, from the jobs posted), drops those of an older text. */
-  private askQuestions(): void {
-    const waiting: PendingQuestion[] = [];
-    for (const question of this.questions) {
-      if (!this.current(question)) question.drop();
-      else if (this.state !== 'ready' || !this.checker.running || this.schedule.held || !this.sent(question)) waiting.push(question);
-      else question.ask();
-    }
-    this.questions = waiting;
+  /** The questions of a text that is no longer the document's answer null, never asked. */
+  private dropStale(): void {
+    const stale = this.questions.filter((question) => !this.current(question));
+    if (!stale.length) return;
+    this.questions = this.questions.filter((question) => !stale.includes(question));
+    for (const question of stale) question.drop();
   }
 
   private settleQuestions(): void {
@@ -534,6 +568,7 @@ export class Project {
       watchdogsAtClose: this.checker.watchdogsAtClose,
       timersAtClose: this.checker.timersAtClose,
       interrupted: this.checker.interrupted,
+      asked: this.asked,
     };
   }
 }

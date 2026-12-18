@@ -35,6 +35,8 @@ export const ErrorCodes = {
   InvalidParams: -32602,
   InternalError: -32603,
   ServerNotInitialized: -32002,
+  /** A request the client cancelled (`$/cancelRequest`), or the server replaced with a newer one, before it ran. */
+  RequestCancelled: -32800,
 } as const;
 
 const SEPARATOR = Buffer.from('\r\n\r\n');

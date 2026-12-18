@@ -168,6 +168,14 @@ export class LspClient {
     return reply.result as T;
   }
 
+  /** A request whose reply is given whole, an error too, with its id (for `$/cancelRequest`). */
+  requestRaw(method: string, params: unknown): { id: number; reply: Promise<{ result?: unknown; error?: { code: number; message: string } }> } {
+    const id = this.nextId++;
+    const from = this.received.length;
+    this.send({ jsonrpc: '2.0', id, method, params });
+    return { id, reply: this.next((message) => (message.id === id && !message.method ? message : undefined), from) };
+  }
+
   /**
    * A request and notifications after it in one write: the server reads them in one chunk, so it
    * handles the notifications before anything its worker answers to the request.

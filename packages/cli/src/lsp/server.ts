@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Connection, ErrorCodes, type Id, type Message } from './jsonrpc.ts';
-import { Project, type Document, type ProjectHost } from './project.ts';
+import { CANCELLED, Project, type Document, type ProjectHost } from './project.ts';
 import {
   FIX_COMMAND,
   MessageType,
@@ -93,6 +93,8 @@ class Server {
   private folders: string[] = [];
   /** Files outside them the editor was asked to watch. */
   private readonly outside = new Set<string>();
+  /** Of each question (hover, references) not answered yet, by request id: what `$/cancelRequest` aborts. */
+  private readonly cancels = new Map<Id, AbortController>();
 
   constructor(input: Readable, output: Writable, version: string, done: (code: number) => void) {
     this.version = version;
@@ -106,8 +108,13 @@ class Server {
       void this.request(message.id, message.method, message.params);
       return;
     }
+    // A question that has not reached the worker is answered as cancelled, and never asked.
+    if (message.method === '$/cancelRequest') {
+      this.cancels.get((message.params as { id: Id } | undefined)?.id as Id)?.abort();
+      return;
+    }
     // Before initialize and after shutdown a notification is dropped, as the protocol says, but exit.
-    // So is one of the protocol's own ($/cancelRequest, $/setTrace) the server has no use for.
+    // So is one of the protocol's own ($/setTrace) the server has no use for.
     if (((!this.initialized || this.shuttingDown) && message.method !== 'exit') || message.method.startsWith('$/')) return;
     try {
       this.notification(message.method, message.params);
@@ -131,9 +138,9 @@ class Server {
         case 'textDocument/codeAction':
           return this.connection.reply(id, this.codeActions(params as CodeActionParams));
         case 'textDocument/hover':
-          return this.connection.reply(id, await this.hover(params as HoverParams));
+          return this.answer(id, (signal) => this.hover(params as HoverParams, signal));
         case 'textDocument/references':
-          return this.connection.reply(id, await this.references(params as ReferenceParams));
+          return this.answer(id, (signal) => this.references(params as ReferenceParams, signal));
         case 'workspace/executeCommand':
           return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':
@@ -349,19 +356,32 @@ class Server {
     return project.codeActions(path, document, params.range, ids);
   }
 
+  /** Answers a question, or RequestCancelled for one cancelled (or replaced) before the worker was asked. */
+  private async answer(id: Id, asking: (signal: AbortSignal) => Promise<unknown>): Promise<void> {
+    const controller = new AbortController();
+    this.cancels.set(id, controller);
+    try {
+      const found = await asking(controller.signal);
+      if (found === CANCELLED) this.connection.fail(id, ErrorCodes.RequestCancelled, 'Cancelled before it ran.');
+      else this.connection.reply(id, found);
+    } finally {
+      this.cancels.delete(id);
+    }
+  }
+
   /** What the read at a position of an open document fetches (`Project.hover`); null elsewhere, and for a text that is no longer the document's. */
-  private async hover(params: HoverParams): Promise<Hover | null> {
+  private async hover(params: HoverParams, signal: AbortSignal): Promise<Hover | null | typeof CANCELLED> {
     const document = this.document(params.textDocument.uri);
     if (!document?.project || document.aside) return null;
-    const found = await document.project.hover(document, params.position);
-    return found && { contents: { kind: 'markdown', value: found.markdown }, range: found.range };
+    const found = await document.project.hover(document, params.position, signal);
+    return found === CANCELLED ? found : found && { contents: { kind: 'markdown', value: found.markdown }, range: found.range };
   }
 
   /** Every read of the field read, or declared in the generated module, at a position of an open document (`Project.references`); null elsewhere, as for a hover. */
-  private async references(params: ReferenceParams): Promise<Location[] | null> {
+  private async references(params: ReferenceParams, signal: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
     const document = this.document(params.textDocument.uri);
     if (!document?.project || document.aside) return null;
-    return document.project.references(document, params.position, params.context?.includeDeclaration === true);
+    return document.project.references(document, params.position, params.context?.includeDeclaration === true, signal);
   }
 
   /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */
