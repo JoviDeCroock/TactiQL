@@ -11,6 +11,7 @@ import { join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { ReadingCache, readText, within, type ReadFrame } from '../src/text-reads.ts';
 
 const src = join(import.meta.dirname, '../src');
 const read = (file: string) => readFileSync(join(src, file), 'utf8');
@@ -55,6 +56,33 @@ describe('text reads', () => {
     expect(unexplained, 'a new per-snapshot cache: a ReadingCache, or a row of PLAIN with why a hit reads no text').toEqual([]);
     expect(Object.keys(PLAIN).filter((name) => !emptied.has(name) || caches.has(name)), 'rows of PLAIN bind() no longer empties as a plain cache').toEqual([]);
     expect(caches.size).toBeGreaterThan(10);
+  });
+
+  it('a cache entry is owed by the frame that computed it, as by each that finds it later', () => {
+    const frame = (id: string): ReadFrame => ({ id, file: id, texts: new Set(), entered: new Set() });
+    const cache = new ReadingCache<string, string>();
+    const [a, b, c] = [frame('a'), frame('b'), frame('c')];
+    const compute = () => {
+      readText('F');
+      within(c, () => readText('G'));
+      return 'from F and G';
+    };
+    expect(within(a, () => cache.get('key', compute))).toBe('from F and G');
+    expect(within(b, () => cache.get('key', () => 'computed again'))).toBe('from F and G');
+    for (const asker of [a, b]) expect([asker.id, [...asker.texts], [...asker.entered]]).toEqual([asker.id, ['F'], ['c']]);
+    expect([...c.texts]).toEqual(['G']);
+  });
+
+  it('a cache computation that throws keeps nothing, and the frame asking owes what it read', () => {
+    const frame = (id: string): ReadFrame => ({ id, file: id, texts: new Set(), entered: new Set() });
+    const cache = new ReadingCache<string, string>();
+    const [d, e] = [frame('d'), frame('e')];
+    expect(() => within(d, () => cache.get('key', () => {
+      readText('H');
+      throw new Error('based on H');
+    }, { value: 'pending' }))).toThrow('based on H');
+    expect([...d.texts]).toEqual(['H']);
+    expect(within(e, () => cache.get('key', () => 'computed again', { value: 'pending' }))).toBe('computed again');
   });
 
   it("every function in an analysis's results is Lazy: made by framed, run under its maker's frame", () => {
