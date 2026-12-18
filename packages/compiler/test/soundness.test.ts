@@ -3845,6 +3845,24 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // A row component that reads nothing of the rows: nothing to fetch, nothing said.
     expect(flat(docs.rowWindow_BlankQuery!)).toMatch(/todos \{ __typename \}/);
   });
+  it('selects the fields a map of names to keys beside the rows names (chart.js parsing), and says a field a default key may read', () => {
+    // Was: TACTIQL1352 at the chart for every one, and nothing selected: the rows sit in objects the code made, and the walk
+    // stopped at them, so `parsing` beside them was never read. Unparsed, Plain and ChartWide are said as before (no map
+    // beside the rows); Classes too (a map of other strings, no key place). Defaulted: Sample has a field `x` the map leaves
+    // out, which the chart may read by its default key.
+    expect(errors('chartParsing.tsx')).toEqual(['24:70 TACTIQL1019', '28:70 TACTIQL1013', '34:21 TACTIQL1352', '38:21 TACTIQL1352', '42:63 TACTIQL1352',
+      '48:21 TACTIQL1352', '54:60 TACTIQL1352']);
+    const said = compile('chartParsing.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.find((diagnostic) => diagnostic.line === 54)!.message).toContain('Cannot tell whether "Bar" reads "x" on "samples"');
+    const docs = reportedDocuments('chartParsing.tsx');
+    expect(flat(docs.chartParsing_ParsedQuery!)).toMatch(/todos \{ __typename done text \}/);
+    expect(flat(docs.chartParsing_PathQuery!)).toMatch(/todos \{ __typename author \{ __typename name \} done \}/);
+    expect(flat(docs.chartParsing_CalledQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.chartParsing_MisspeltQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.chartParsing_ClassesQuery!)).toMatch(/todos \{ __typename \}/);
+    expect(flat(docs.chartParsing_DefaultedQuery!)).toMatch(/samples \{ __typename y \}/);
+    expect(flat(docs.chartParsing_CoveredQuery!)).toMatch(/samples \{ __typename x y \}/);
+  });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
     // NamedLater and PathLater (a key object's name known only when the program runs): was silent; said once each, by the

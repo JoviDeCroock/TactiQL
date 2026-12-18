@@ -457,6 +457,16 @@ declare module 'window-rows' {
   // A row component of the package's own: its code is out of sight.
   export function PlainRow(props: RowComponentProps<{ items: readonly unknown[] }>): JSX.Element;
 }
+// A chart of a package that reads each item of a dataset's data by the keys its `parsing` names (chart.js through
+// react-chartjs-2's `Bar`), or by its default keys (`x`, `y`, `r`) where `parsing` leaves one out or is `false`.
+declare module 'chart-rows' {
+  type DeepPartial<T> = { [P in keyof T]?: T[P] extends object ? DeepPartial<T[P]> : T[P] };
+  export interface ParsingOptions { parsing: { [key: string]: string } | false; normalized: boolean }
+  export type ChartDataset<TData> = DeepPartial<ParsingOptions & { label: string; classNames: { [key: string]: string } }> & { data: TData };
+  export interface ChartData<TData = unknown> { labels?: unknown[]; datasets: ChartDataset<TData>[] }
+  export function Bar<TData = unknown>(props: { data: ChartData<TData>; options?: DeepPartial<ParsingOptions> }): JSX.Element;
+  export function plot<TData>(config: { data: TData; parsing?: { [key: string]: string } | false; label?: string }): void;
+}
 // A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
 declare module 'form-shell' {
   export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => JSX.Element; children?: unknown }): JSX.Element;
