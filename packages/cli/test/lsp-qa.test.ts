@@ -33,7 +33,8 @@ const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ s
 /** A client made in a module of its own, used by a server component: TACTIQL1186, whose fix edits the component too. */
 const CONNECT = "import { connect } from './graphql';\nexport const qaApi = connect({ url: 'http://127.0.0.1:9' });\n";
 const PAGE = "import { qaApi } from '../../qa1186';\nimport { todoById } from '../../queries';\nexport default async function Page() { return <p>{(await qaApi.fetch(todoById, '1'))?.text}</p>; }\n";
-type Action = { title: string; diagnostics: Diagnostic[]; edit: { documentChanges: { textDocument: { uri: string; version: number | null }; edits: { range: Diagnostic['range']; newText: string }[] }[] } };
+type Edit = { documentChanges: { textDocument: { uri: string; version: number | null }; edits: { range: Diagnostic['range']; newText: string }[] }[] };
+type Action = { title: string; diagnostics: Diagnostic[]; edit?: Edit; command?: { title: string; command: string; arguments: unknown[] } };
 const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 /** What a published diagnostic and its related locations in the same document cover of a text. */
 const covers = (text: string, diagnostic: Diagnostic, uri: string) =>
@@ -261,7 +262,10 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       const diagnostic = client.last(uriOf(connect)).diagnostics.find((each) => each.code === 'TACTIQL1186');
       expect(diagnostic).toBeDefined();
       const actions = await client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(connect) }, range: diagnostic!.range, context: { diagnostics: [diagnostic] } });
-      return actions.flatMap((action) => action.edit.documentChanges).filter((change) => change.textDocument.uri === uriOf(page));
+      // It edits a closed file: a command, whose edit the server makes when it runs.
+      expect(actions.every((action) => action.command && !action.edit)).toBe(true);
+      const edits = await Promise.all(actions.map((action) => client.runFix<Edit>(action.command!)));
+      return edits.flatMap((edit) => edit?.documentChanges ?? []).filter((change) => change.textDocument.uri === uriOf(page));
     };
     try {
       await client.initialize();
@@ -305,7 +309,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       // Its fix from the problems list, the snapshot not open: an edit of the file as it is on disk.
       const closed = await fixes();
       expect(closed.map((action) => action.title)).toEqual(['Write tactiql.operations.graphql again']);
-      const [onDisk] = closed[0]!.edit.documentChanges;
+      const [onDisk] = (await client.runFix<Edit>(closed[0]!.command!))!.documentChanges;
       expect(onDisk!.textDocument).toEqual({ uri: uriOf(snapshot), version: null });
       expect(applyEdits(stale, onDisk!.edits)).toBe(written);
       // Made for the text the check read: none once the file is other text.
@@ -316,7 +320,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(snapshot), languageId: 'graphql', version: 1, text: stale } });
       const actions = await fixes();
       expect(actions.map((action) => action.title)).toEqual(['Write tactiql.operations.graphql again']);
-      const [change] = actions[0]!.edit.documentChanges;
+      const [change] = actions[0]!.edit!.documentChanges;
       expect(change!.textDocument).toEqual({ uri: uriOf(snapshot), version: 1 });
       expect(applyEdits(stale, change!.edits)).toBe(written);
       // Written: the next full stage clears it.

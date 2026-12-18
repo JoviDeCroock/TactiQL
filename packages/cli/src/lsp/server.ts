@@ -12,8 +12,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Connection, ErrorCodes, type Id, type Message } from './jsonrpc.ts';
 import { Project, type Document, type ProjectHost } from './project.ts';
 import {
+  FIX_COMMAND,
   MessageType,
   TextDocumentSyncKind,
+  type FixArguments,
   type CodeActionParams,
   type DidChangeParams,
   type FileEvent,
@@ -75,6 +77,8 @@ class Server {
   private finished = false;
   private options = { debounce: 30, idle: 500, closeDelay: 30_000, holdJobs: false };
   private documentChanges = false;
+  /** Whether the editor applies an edit the server sends (`workspace/applyEdit`), which a fix command needs. */
+  private applyEdit = false;
   private watchFiles = false;
   /** Whether the editor watches a pattern relative to a directory it names (outside the workspace folders). */
   private relativePatterns = false;
@@ -119,6 +123,8 @@ class Server {
           return this.connection.reply(id, null);
         case 'textDocument/codeAction':
           return this.connection.reply(id, this.codeActions(params as CodeActionParams));
+        case 'workspace/executeCommand':
+          return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':
           return this.connection.reply(id, { projects: [...this.projects.values()].map((project) => project.status()), stopped: this.stopped, pid: process.pid });
         case 'tactiql/release':
@@ -142,6 +148,7 @@ class Server {
       holdJobs: given.holdJobs === true,
     };
     this.documentChanges = params.capabilities?.workspace?.workspaceEdit?.documentChanges === true;
+    this.applyEdit = params.capabilities?.workspace?.applyEdit === true;
     this.watchFiles = params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     this.relativePatterns = params.capabilities?.workspace?.didChangeWatchedFiles?.relativePatternSupport === true;
     const folders = params.workspaceFolders?.map((folder) => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
@@ -151,6 +158,7 @@ class Server {
         positionEncoding: 'utf-16',
         textDocumentSync: { openClose: true, change: TextDocumentSyncKind.Incremental, save: { includeText: false } },
         codeActionProvider: { codeActionKinds: ['quickfix'] },
+        executeCommandProvider: { commands: [FIX_COMMAND] },
       },
       serverInfo: { name: 'tactiql', version: this.version },
     };
@@ -250,6 +258,10 @@ class Server {
       closeDelay: this.options.closeDelay,
       holdJobs: this.options.holdJobs,
       documentChanges: this.documentChanges,
+      applyEdit: this.applyEdit,
+      sendEdit: (label, edit) => {
+        if (!this.finished) this.connection.request('workspace/applyEdit', { label, edit });
+      },
       publish: (uri, version, diagnostics: LspDiagnostic[]) => {
         if (!this.finished) this.connection.notify('textDocument/publishDiagnostics', { uri, ...(version === undefined ? {} : { version }), diagnostics });
       },
@@ -314,6 +326,22 @@ class Server {
     if (!project) return [];
     const ids = new Set((params.context.diagnostics ?? []).flatMap((diagnostic) => (typeof diagnostic.data?.id === 'number' ? [diagnostic.data.id] : [])));
     return project.codeActions(path, document, params.range, ids);
+  }
+
+  /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */
+  private executeCommand(params: { command: string; arguments?: unknown[] }): null {
+    const [fix] = (params.arguments ?? []) as FixArguments[];
+    if (params.command !== FIX_COMMAND || !fix || typeof fix.uri !== 'string' || typeof fix.id !== 'number') {
+      throw new Error(`Unknown command ${params.command}.`);
+    }
+    const document = this.document(fix.uri);
+    const path = document?.path ?? pathOf(fix.uri);
+    const project = path === undefined ? undefined : document?.project ?? [...this.projects.values()].find((each) => each.publishes(path));
+    if (path === undefined || !project?.applyFix(path, fix.id)) {
+      const message = 'tactiql: the fix was made for text that has changed since, so it was not applied. Ask for it again once the file is checked.';
+      this.connection.notify('window/showMessage', { type: MessageType.Warning, message });
+    }
+    return null;
   }
 
   private log(message: string): void {

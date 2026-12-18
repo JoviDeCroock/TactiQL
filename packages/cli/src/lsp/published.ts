@@ -5,7 +5,7 @@
  * code action while the files it edits are the text it was made for.
  */
 import type { Document, ProjectHost } from './project.ts';
-import { DiagnosticSeverity, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
+import { DiagnosticSeverity, FIX_COMMAND, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
 import { added, keyOf, merged, UNPARSABLE, type Kind } from './stages.ts';
 import { applyEdit, editBetween, LineIndex, moveOffset, readText, textHash, touches, touchesLines, type Edit } from './text.ts';
 import type { JobResult, WireDiagnostic } from './wire.ts';
@@ -94,40 +94,70 @@ export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string, say
 }
 
 
+/** How fixes reach the editor: the files' versions and text now, and what the client takes. */
+export interface FixContext {
+  /** The version of an open document (null: not open). */
+  versionOf: (file: string) => number | null;
+  /** A file's text now: the open document's, else the disk's. */
+  textOf: (file: string) => string | undefined;
+  uriOf: (path: string) => string;
+  /** As for `lspDiagnostic`. */
+  say: (text: string) => string;
+  /** The client takes versioned document changes, and refuses one of another version. */
+  documentChanges: boolean;
+  /** The client applies an edit the server sends (a fix command). */
+  applyEdit: boolean;
+}
+
+/** Whether every file a fix edits is the text it was made for (`textOf` now). */
+function unchanged(entry: Entry, textOf: FixContext['textOf'], hashes = new Map<string, string>()): boolean {
+  return Object.entries(entry.wire.texts).every(([file, hash]) => {
+    let now = hashes.get(file);
+    if (now === undefined) hashes.set(file, (now = textHash(textOf(file) ?? '')));
+    return now === hash;
+  });
+}
+
+/** A fix's edit, each open document at its version. */
+export function editOf(entry: Entry, context: FixContext): WorkspaceEdit {
+  const byFile = new Map<string, TextDocumentEdit>();
+  for (const edit of entry.wire.edits) {
+    let change = byFile.get(edit.file);
+    if (!change) byFile.set(edit.file, (change = { textDocument: { uri: context.uriOf(edit.file), version: context.versionOf(edit.file) }, edits: [] }));
+    change.edits.push({ range: edit.range, newText: edit.text });
+  }
+  return context.documentChanges
+    ? { documentChanges: [...byFile.values()] }
+    : { changes: Object.fromEntries([...byFile.values()].map((change) => [change.textDocument.uri, change.edits])) };
+}
+
 /**
- * The fixes of a document's diagnostics at a range (or named by id), as code actions. `versionOf`:
- * the version of an open document (null: not open); `textOf`: a file's text now (the open
- * document's, else the disk's); `say`: as for `lspDiagnostic`; `documentChanges`: what the client takes.
+ * The fixes of a file's diagnostics at a range (or named by id), as code actions, while the files
+ * they edit are the text they were made for. An edit the editor refuses once a document is of
+ * another version (open documents, versioned changes) is the action's edit; any other (a closed
+ * file, a client without versioned changes) is a command that makes it when it runs, and checks
+ * the text again then (`applyFix`): an edit handed out cannot be taken back. A client that
+ * applies no edit the server sends gets only the first kind.
  */
-export function codeActionsOf(entries: readonly Entry[], range: Range, ids: ReadonlySet<number>, versionOf: (file: string) => number | null,
-textOf: (file: string) => string | undefined, uriOf: (path: string) => string, say: (text: string) => string, documentChanges: boolean): CodeAction[] {
+export function codeActionsOf(entries: readonly Entry[], path: string, range: Range, ids: ReadonlySet<number>, context: FixContext): CodeAction[] {
   const actions: CodeAction[] = [];
   const seen = new Set<string>();
   const hashes = new Map<string, string>();
-  const hashOf = (file: string) => {
-    let hash = hashes.get(file);
-    if (hash === undefined) hashes.set(file, (hash = textHash(textOf(file) ?? '')));
-    return hash;
-  };
   for (const entry of entries) {
     const { wire } = entry;
     if (!wire.edits.length || !wire.diagnostic.fix) continue;
     if (!ids.has(entry.id) && !overlaps(wire.range, range)) continue;
     // Made for the text the checker had: a file it edits (open or not) that is other text now gets no edit.
-    if (Object.entries(wire.texts).some(([file, hash]) => hashOf(file) !== hash)) continue;
+    if (!unchanged(entry, context.textOf, hashes)) continue;
     const key = JSON.stringify(wire.edits);
     if (seen.has(key)) continue;
     seen.add(key);
-    const byFile = new Map<string, TextDocumentEdit>();
-    for (const edit of wire.edits) {
-      let change = byFile.get(edit.file);
-      if (!change) byFile.set(edit.file, (change = { textDocument: { uri: uriOf(edit.file), version: versionOf(edit.file) }, edits: [] }));
-      change.edits.push({ range: edit.range, newText: edit.text });
-    }
-    const edit: WorkspaceEdit = documentChanges
-      ? { documentChanges: [...byFile.values()] }
-      : { changes: Object.fromEntries([...byFile.values()].map((change) => [change.textDocument.uri, change.edits])) };
-    actions.push({ title: say(wire.diagnostic.fix.description), kind: 'quickfix', diagnostics: [lspDiagnostic(entry, uriOf, say)], isPreferred: true, edit });
+    const title = context.say(wire.diagnostic.fix.description);
+    const action: CodeAction = { title, kind: 'quickfix', diagnostics: [lspDiagnostic(entry, context.uriOf, context.say)], isPreferred: true };
+    if (context.documentChanges && wire.edits.every((edit) => context.versionOf(edit.file) !== null)) action.edit = editOf(entry, context);
+    else if (context.applyEdit) action.command = { title, command: FIX_COMMAND, arguments: [{ uri: context.uriOf(path), id: entry.id }] };
+    else continue;
+    actions.push(action);
   }
   return actions;
 }
@@ -266,13 +296,34 @@ export class PublishedFiles {
    */
   codeActions(path: string, document: Document | undefined, range: Range, ids: ReadonlySet<number>): CodeAction[] {
     if (this.documents.has(path) && this.documents.get(path) !== document) return [];
+    return codeActionsOf(this.current(path), path, range, ids, this.fixContext());
+  }
+
+  /**
+   * Runs a fix command: sends the fix of the diagnostic `id` of a file to the editor, if it is
+   * still published and the files it edits are the text it was made for. False: it was not.
+   */
+  applyFix(path: string, id: number): boolean {
+    const entry = this.current(path).find((each) => each.id === id);
+    const context = this.fixContext();
+    if (!entry?.wire.diagnostic.fix || !entry.wire.edits.length || !unchanged(entry, context.textOf)) return false;
+    this.host.sendEdit(context.say(entry.wire.diagnostic.fix.description), editOf(entry, context));
+    return true;
+  }
+
+  private fixContext(): FixContext {
     const open = (file: string) => this.documents.get(file) ?? this.host.openDocument(file);
-    const versionOf = (file: string) => open(file)?.version ?? null;
-    const textOf = (file: string) => {
-      const found = open(file);
-      return found ? found.text : readText(file);
+    return {
+      versionOf: (file) => open(file)?.version ?? null,
+      textOf: (file) => {
+        const found = open(file);
+        return found ? found.text : readText(file);
+      },
+      uriOf: this.uriOf,
+      say: this.say,
+      documentChanges: this.host.documentChanges,
+      applyEdit: this.host.applyEdit,
     };
-    return codeActionsOf(this.current(path), range, ids, versionOf, textOf, this.uriOf, this.say, this.host.documentChanges);
   }
 
   /** Publishes every file again as it is (its messages written anew, see `say`). */

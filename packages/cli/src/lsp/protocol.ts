@@ -42,12 +42,27 @@ export interface WorkspaceEdit {
   changes?: Record<string, TextEdit[]>;
 }
 
+/**
+ * A fix as a command (`workspace/executeCommand`): the server makes its edit when it runs, against
+ * the text the files have then, and sends it with `workspace/applyEdit`.
+ */
+export const FIX_COMMAND = 'tactiql.applyFix';
+
+export interface FixArguments {
+  /** The file the diagnostic was published for, and its id there (`LspDiagnostic.data`). */
+  uri: string;
+  id: number;
+}
+
 export interface CodeAction {
   title: string;
   kind: 'quickfix';
   diagnostics: LspDiagnostic[];
   isPreferred?: boolean;
-  edit: WorkspaceEdit;
+  /** For an edit of open documents, each at its version, on a client that refuses one of another version. */
+  edit?: WorkspaceEdit;
+  /** Otherwise: made and guarded when it runs. */
+  command?: { title: string; command: typeof FIX_COMMAND; arguments: [FixArguments] };
 }
 
 export interface InitializeParams {
@@ -55,6 +70,7 @@ export interface InitializeParams {
     workspace?: {
       didChangeWatchedFiles?: { dynamicRegistration?: boolean; relativePatternSupport?: boolean };
       workspaceEdit?: { documentChanges?: boolean };
+      applyEdit?: boolean;
     };
   };
   rootUri?: string | null;

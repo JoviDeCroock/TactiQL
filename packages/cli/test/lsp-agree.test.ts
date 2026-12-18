@@ -23,7 +23,11 @@ const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ s
 const reader = (name: string) => `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
 const ENTRY = "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
 const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
-type Action = { title: string; edit: { documentChanges: { textDocument: { uri: string; version: number | null }; edits: { range: Diagnostic['range']; newText: string }[] }[] } };
+type TextEdits = { range: Diagnostic['range']; newText: string }[];
+type Edit = { documentChanges?: { textDocument: { uri: string; version: number | null }; edits: TextEdits }[]; changes?: Record<string, TextEdits> };
+type Action = { title: string; edit: Required<Pick<Edit, 'documentChanges'>>; command?: { title: string; command: string; arguments: unknown[] } };
+const warned = (client: LspClient, from: number) =>
+  client.received.slice(from).filter((message) => message.method === 'window/showMessage').map((message) => (message.params as { message: string }).message);
 /** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, found only linking. */
 const SIZED = ITEM.replace('function Avatar({ user }: { user: User })', 'function Avatar({ user, size }: { user: User; size: number })')
   .replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
@@ -227,6 +231,24 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       }
     });
 
+    it('does not apply a fix handed out for a closed file once the file has changed (QA finding cached-closed-edit)', { timeout: compileLimit(10) }, async () => {
+      const { client, snapshot, written } = await stale('snapshot-cached');
+      try {
+        const [diagnostic] = client.last(uriOf(snapshot)).diagnostics;
+        const [action] = await client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(snapshot) }, range: diagnostic!.range, context: { diagnostics: [diagnostic] } });
+        // Handed out as a command: its edit is made, and its text checked, when it runs.
+        expect(action!.command).toBeDefined();
+        writeFileSync(snapshot, `# another line\n${readFileSync(snapshot, 'utf8')}`);
+        const mark = client.mark;
+        client.notifyAll([watched([snapshot, 2])]);
+        expect(await client.runFix(action!.command!)).toBeUndefined();
+        expect(warned(client, mark)).toHaveLength(1);
+        expect(readFileSync(snapshot, 'utf8')).not.toBe(written);
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
+
     it('names the commands of the package manager the project has now, after its package.json changes (QA finding runner-after-package-change)', { timeout: compileLimit(10) }, async () => {
       const { root, client, snapshot } = await stale('snapshot-runner');
       try {
@@ -316,6 +338,37 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       client.change(item, 2, SIZED.replace('<Avatar user={todo.author} />', '<Avatar user={todo.author} size={24} />'));
       await client.checked('module', mark);
       expect(client.last(uriOf(item), mark).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('does not apply a fix handed out to an editor without versioned edits once the document has changed (QA finding legacy-cached-edit)', { timeout: compileLimit(10) }, async () => {
+    const root = project('legacy');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const client = new LspClient(root);
+    try {
+      await client.initialize({}, { workspaceEdit: { documentChanges: false } });
+      let mark = client.mark;
+      client.open(item, CAST);
+      await client.covered('file', uriOf(item), mark);
+      const ask = async () => {
+        const [diagnostic] = client.last(uriOf(item)).diagnostics;
+        return client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(item) }, range: diagnostic!.range, context: { diagnostics: [diagnostic] } });
+      };
+      const [action] = await ask();
+      expect(action!.command).toBeDefined();
+      // A line added above: the edit made for version 1 would land a line too high.
+      const above = `// above\n${CAST}`;
+      mark = client.mark;
+      client.change(item, 2, above);
+      expect(await client.runFix(action!.command!)).toBeUndefined();
+      expect(warned(client, mark)).toHaveLength(1);
+      // Checked again: its fix, made now, removes the cast.
+      await client.covered('file', uriOf(item), mark);
+      const [again] = await ask();
+      const edit = await client.runFix<Edit>(again!.command!);
+      expect(applyEdits(above, edit!.changes![uriOf(item)]!)).toBe(above.replace(' as any', ''));
     } finally {
       expect(await client.stop()).toBe(0);
     }

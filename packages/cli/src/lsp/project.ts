@@ -7,7 +7,7 @@
 import { basename, relative } from 'node:path';
 import { runnable, runner } from '../runner.ts';
 import { Checker } from './checker.ts';
-import { FileChangeType, type CodeAction, type LspDiagnostic, type Range } from './protocol.ts';
+import { FileChangeType, type CodeAction, type LspDiagnostic, type Range, type WorkspaceEdit } from './protocol.ts';
 import { PublishedFiles } from './published.ts';
 import { Schedule } from './schedule.ts';
 import { readText, type Edit } from './text.ts';
@@ -34,6 +34,10 @@ export interface ProjectHost {
   readonly closeDelay: number;
   readonly holdJobs: boolean;
   readonly documentChanges: boolean;
+  /** Whether the editor applies an edit the server sends: a fix it cannot guard by versions is a command then. */
+  readonly applyEdit: boolean;
+  /** Sends an edit to the editor to apply (`workspace/applyEdit`). */
+  sendEdit(label: string, edit: WorkspaceEdit): void;
   publish(uri: string, version: number | undefined, diagnostics: LspDiagnostic[]): void;
   notify(method: string, params: unknown): void;
   log(message: string): void;
@@ -314,6 +318,11 @@ export class Project {
   /** The fixes of the diagnostics at a range of a file, as code actions (see `PublishedFiles.codeActions`). */
   codeActions(path: string, document: Document | undefined, range: Range, ids: ReadonlySet<number>): CodeAction[] {
     return this.published.codeActions(path, document, range, ids);
+  }
+
+  /** Applies a fix command's fix, if the files it edits are still the text it was made for (see `PublishedFiles.applyFix`). */
+  applyFix(path: string, id: number): boolean {
+    return this.published.applyFix(path, id);
   }
 
   /** The config, schema or tsconfig changed: a new compiler, the open documents checked again. */

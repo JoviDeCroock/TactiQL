@@ -190,7 +190,7 @@ export class LspClient {
     const result = await this.request<{ capabilities: Record<string, unknown> }>('initialize', {
       processId: process.pid,
       rootUri: null,
-      capabilities: { workspace: { workspaceEdit: { documentChanges: true }, ...workspace } },
+      capabilities: { workspace: { workspaceEdit: { documentChanges: true }, applyEdit: true, ...workspace } },
       initializationOptions: options,
       ...params,
     });
@@ -205,6 +205,17 @@ export class LspClient {
 
   change(path: string, version: number, text: string): void {
     this.notify('textDocument/didChange', { textDocument: { uri: uriOf(path), version }, contentChanges: [{ text }] });
+  }
+
+  /**
+   * Runs a fix command (a code action's `command`): the edit the server sends for it
+   * (`workspace/applyEdit`), or undefined when it refused it (and said so).
+   */
+  async runFix<T = unknown>(command: { command: string; arguments: unknown[] }): Promise<T | undefined> {
+    const from = this.received.length;
+    await this.request('workspace/executeCommand', command);
+    const sent = this.received.slice(from).find((message) => message.method === 'workspace/applyEdit');
+    return (sent?.params as { edit: T } | undefined)?.edit;
   }
 
   /** Index of the next message, to wait for what comes after it. */
