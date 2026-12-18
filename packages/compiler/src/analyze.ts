@@ -2760,6 +2760,14 @@ export class ModuleAnalysis extends Operations {
     if (depth >= 3 || !objects(object) || this.facts.isList(object) || !this.isObjectish(object)) return [];
     const properties = this.checker.getPropertiesOfType(object);
     if (!properties.length || properties.length > 64) return [];
+    // Some of a schema type's own fields (`Pick<Todo, 'text' | 'author'>`, `Omit<>`, `Partial<Pick<>>`, an interface that
+    // extends one, with members of the app's beside them): that type's data, as `Todo` is. Taken as an object of members,
+    // `text` held no data and the readers' `row.text` was followed nowhere.
+    const projected = this.projectedFrom(properties);
+    if (projected) {
+      const on = this.schema.typeConditionFor([projected]);
+      return on ? [{ kind: 'query', on }] : [];
+    }
     const types = this.facts.typesOfSymbols(properties);
     const members = new Map<string, readonly Returned[]>();
     properties.forEach((property, index) => {
@@ -2767,6 +2775,29 @@ export class ModuleAnalysis extends Operations {
       if (shape.length) members.set(property.name, shape);
     });
     return members.size ? [{ kind: 'object', members }] : [];
+  }
+
+  /**
+   * The schema object type whose fields some of these properties are, declared in the generated module (a `Pick<>` or
+   * `Omit<>` keeps the field's declaration), when they are all one type's; the others are the app's own (`extra`).
+   */
+  private projectedFrom(properties: readonly Sync.Symbol[]): string | undefined {
+    const k = this.kind;
+    let found: string | undefined;
+    for (const property of properties) {
+      const handle = property.declarations[0];
+      if (!handle || handle.path !== this.host.generatedPath) continue;
+      const declaration = handle.resolve();
+      if (!declaration) return undefined;
+      // `interface Todo { text: string }`, or `type Todo = { text: string }`.
+      let owner: Ast.Node | undefined = declaration.parent;
+      if (owner?.kind === k.TypeLiteral) owner = owner.parent;
+      if (owner?.kind !== k.InterfaceDeclaration && owner?.kind !== k.TypeAliasDeclaration) return undefined;
+      const name = (owner as Ast.InterfaceDeclaration | Ast.TypeAliasDeclaration).name.text;
+      if (!this.schema.isComposite(name) || (found !== undefined && found !== name)) return undefined;
+      found = name;
+    }
+    return found;
   }
 
   /**

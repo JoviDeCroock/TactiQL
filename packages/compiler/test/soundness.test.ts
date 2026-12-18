@@ -4002,6 +4002,26 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect([...compilerOf('draftReads.tsx').analyze(file('draftReads.tsx'))!.fragments.values()].map((fragment) => fragment.name))
       .not.toContain('draftReads_Streamed_streams');
   });
+  it("follows what is read of a package function's result where it gives back its argument's type, and says the data handed to one that does not", () => {
+    // One row per function: its errors, or the fields its query selects when it has none.
+    const result = compile('passThrough.ts');
+    const lines = readFileSync(file('passThrough.ts'), 'utf8').split('\n');
+    const starts = exported('passThrough.ts').map((name) => [name, lines.findIndex((line) => line.startsWith(`export function ${name}(`)) + 1] as const);
+    const rows = Object.fromEntries(starts.map(([name, start], index) => {
+      const end = starts[index + 1]?.[1] ?? lines.length + 1;
+      const codes = failures(result.diagnostics).filter((diagnostic) => diagnostic.line >= start && diagnostic.line < end).map((diagnostic) => diagnostic.code);
+      const document = result.operations.find((operation) => operation.name === `passThrough_${name}Query`)?.document ?? '';
+      return [name, codes.length > 0 ? codes.join(' ') : flat(document).match(/todos\([^)]*\) \{ ([^}]*) \}/)?.[1]];
+    }));
+    expect(rows).toEqual({
+      KeptObject: '__typename text',
+      KeptRecordAny: '__typename text',
+      // The row that changes when the generated types are aliases: then '__typename text', as the two above.
+      KeptRecordUnknown: 'TACTIQL1352',
+      SavedObject: 'TACTIQL1352',
+      HashedObject: 'TACTIQL1352',
+    });
+  });
   it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
     // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
     expect(errors('packageTexts.tsx')).toEqual(['14:53 TACTIQL1352']);
@@ -5204,6 +5224,14 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       ['contextActions_LocalReaderQuery', ['done']], ['contextActions_OtherModuleQuery', ['done']], ['contextActions_DestructuredQuery', ['text']],
       ['contextActions_ThroughConstQuery', ['done']], ['contextActions_OnTheReadQuery', ['text']],
     ]);
+  });
+
+  it('selects what the readers of a context typed with some of a schema type\'s fields read, an object field among them', () => {
+    // Was `author { name }` alone for each: the value was taken as an object of the app's, `text` a member holding no data.
+    const selected = Object.entries(documents('contextPicked.tsx'))
+      .map(([name, document]) => [name.replace(/^contextPicked_|Query$/g, ''), /\btext\b/.test(document), /\bauthor\b/.test(document) && /\bname\b/.test(document)]);
+    expect(selected).toEqual(['ProvidesPicked', 'ProvidesOmitted', 'ProvidesPartlyPicked', 'ProvidesReadonlyPicked', 'ProvidesExtended', 'ProvidesHolder']
+      .map((name) => [name, true, true]));
   });
 
   it("selects what the caller of an action's run reads of the mutation result the action returns", async () => {
