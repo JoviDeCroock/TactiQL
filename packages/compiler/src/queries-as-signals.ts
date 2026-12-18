@@ -11,7 +11,7 @@ import { consumerName, dataMember, lazyValue } from './analyze-functions.ts';
 import { CALLED, COMPUTED, EMPTY, FEED_MEMBERS, LIVE_MEMBERS, REPORTED, SIGNAL_MODULE, SIGNAL_PATH } from './analyze-tables.ts';
 import type { Ast, Sync } from './backend.ts';
 import { isExternalPath } from './builtins.ts';
-import { CONNECT, ERRORS_OF, IS_STALE, LIVE, REFETCH } from './codegen.ts';
+import { CONNECT, ERRORS_OF, IS_REFRESHING, IS_STALE, LIVE, REFETCH } from './codegen.ts';
 import { codes } from './diagnostics.ts';
 import { FragmentArguments } from './fragment-arguments.ts';
 import { createSelectionSet, type FragmentIR } from './ir.ts';
@@ -827,7 +827,7 @@ export abstract class QueriesAsSignals extends FragmentArguments {
         const call = parent as Ast.CallExpression;
         if (same(call.expression, node)) return { node, what: `"${text}" is called,` };
         const entry = this.generatedEntry(call);
-        if (kind === 'live' && (entry === REFETCH || entry === ERRORS_OF || entry === IS_STALE)) return undefined;
+        if (kind === 'live' && (entry === REFETCH || entry === ERRORS_OF || entry === IS_STALE || entry === IS_REFRESHING)) return undefined;
         // `mockLive(current, fixture)` of @tactiql/runtime/testing reads nothing of it.
         if (kind === 'live' && same(call.arguments[0], node) && this.isMock(call, 'mockLive')) return undefined;
         const fn = this.calleeFunction(call);
