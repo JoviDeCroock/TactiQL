@@ -164,7 +164,8 @@ describe('the config\'s operationDirectives', () => {
   it('is checked against the schema, each error saying what the schema has', () => {
     const fails = (operationDirectives: Record<string, string[]>) => () => generatedFiles(config({ operationDirectives }));
     const declared = 'The schema\'s operation directives: @inContext (QUERY, MUTATION), @shop (QUERY, MUTATION, SUBSCRIPTION).';
-    expect(fails({ inContxt: ['country'] })).toThrow(`tactiql: the config's operationDirectives names @inContxt, which the schema does not declare. ${declared}`);
+    expect(fails({ inContxt: ['country'] })).toThrow(`tactiql: the config's operationDirectives names @inContxt, which the schema does not declare (the nearest is "inContext"). ${declared}`);
+    expect(fails({ costs: ['weight'] })).toThrow(`tactiql: the config's operationDirectives names @costs, which the schema does not declare. ${declared}`);
     expect(fails({ cost: ['weight'] })).toThrow(`tactiql: the config's operationDirectives names @cost, which the schema declares on FIELD_DEFINITION, not on an operation. ${declared}`);
     expect(fails({ inContext: ['currency'] })).toThrow(
       'tactiql: the config\'s operationDirectives.inContext names "currency", which @inContext does not take. Its arguments: country: CountryCode, language: LanguageCode, region: String.');
