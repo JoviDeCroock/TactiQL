@@ -89,7 +89,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
       Keys: ['author', 'done', 'name', 'tags', 'text'], Deps: ['done', 'text'], TemplateKey: ['tags'], RuntimeKey: [],
       GetValues: ['done', 'text'], GetValuesAt: ['author', 'name'], Submit: ['author', 'name'], WatchCallback: ['done'], Subscribe: ['text'],
       Validate: ['done', 'text'], DefaultsBack: ['tags'], ErrorsOnly: ['done'], Hooks: ['done', 'tags', 'text'], ControllerRender: ['done'],
-      FieldArray: ['author', 'text', 'todos'],
+      FieldArray: ['author', 'text', 'todos'], NamedSubmit: ['done', 'text'], ConstSubmit: ['author', 'done', 'name'],
+      SetValueAt: ['author', 'name'],
     });
     // A values object made of two queries' data: each path selects on the data that has that field (the viewer's is a
     // query of its own).
@@ -103,17 +104,22 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   });
 
   it('says where a react-hook-form form or its values go out of sight, at the data given to useForm', () => {
+    // (A function of the app given the form's methods, TACTIQL1055, and the resolver handing its values back, TACTIQL1013,
+    // are said where they are as before.)
     expect(errors('formsOut.tsx')).toEqual([
-      '14:44 TACTIQL1352', '23:49 TACTIQL1352', '33:41 TACTIQL1352', '38:35 TACTIQL1352', '49:41 TACTIQL1352', '56:67 TACTIQL1352',
+      '14:44 TACTIQL1352', '23:49 TACTIQL1352', '33:41 TACTIQL1352', '33:16 TACTIQL1055', '38:35 TACTIQL1352', '49:41 TACTIQL1352', '56:67 TACTIQL1352',
+      '67:63 TACTIQL1352', '74:63 TACTIQL1352', '19:19 TACTIQL1013',
     ]);
     const said = (line: number) => compile('formsOut.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
-    expect(said(14)).toContain('Cannot tell which fields "useForm" reads on "todo": the form it makes goes to FormProvider, where the compiler ' +
-      'does not follow it, so a field read through it there (useFormContext(), a component given the form) would be missing at run time.');
-    expect(said(23)).toContain('Cannot tell which fields "useForm" reads on "todo": the form gives its values to the resolver "resolver", ' +
-      'which may read any field of them where the compiler does not follow it, so a field it reads would be missing at run time.');
+    expect(said(14)).toContain('Cannot tell which fields "useForm" reads on "todo": the form it makes goes to "FormProvider", where the compiler ' +
+      'does not follow it, so a field read there would be missing at run time.');
+    expect(said(23)).toContain('Cannot tell which fields "useForm" reads on "todo": the form gives its values to its resolver "resolver", ' +
+      'which may read any field of them where the compiler does not follow it, so a field read there would be missing at run time.');
     expect(said(33)).toContain('the form it makes goes to "PassedFields"');
     expect(said(38)).toContain('the form it makes is returned from "useTodoForm"');
     expect(said(49)).toContain('the form it makes goes to "useRef"');
-    expect(said(56)).toContain('the form is given its default values by a function');
+    expect(said(67)).toContain('the form gives its values to "shared", where the compiler does not follow them');
+    expect(said(74)).toContain('the form gives its values to "onSave", where the compiler does not follow them');
+    expect(said(56)).toContain('"todo" is given to the form by the function at "defaultValues", whose result the compiler does not follow there');
   });
 });

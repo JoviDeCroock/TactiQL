@@ -56,3 +56,21 @@ export function AsyncDefaults() {
   const { register } = useForm<Todo>({ defaultValues: async () => todo });
   return <input {...register('text')} />;
 }
+
+function shared(values: Todo) {
+  console.log(values.text);
+}
+
+// A handler also called elsewhere, and one from the props.
+export function SharedHandler() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const { handleSubmit, register } = useForm({ defaultValues: todo });
+  shared(todo);
+  return <form onSubmit={handleSubmit(shared)}><input {...register('done')} /></form>;
+}
+
+export function PropHandler({ onSave }: { onSave: (values: Todo) => void }) {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const { handleSubmit, register } = useForm({ defaultValues: todo });
+  return <form onSubmit={handleSubmit(onSave)}><input {...register('done')} /></form>;
+}

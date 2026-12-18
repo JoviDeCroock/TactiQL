@@ -141,7 +141,7 @@ export function Hooks() {
   const { control } = useForm({ defaultValues: todo });
   const tags = useWatch({ control, name: 'tags' });
   const { field } = useController({ control, name: 'text' });
-  const { isDirty } = useFormState({ control, name: 'note' });
+  const { isDirty } = useFormState({ control, name: 'done' });
   return <p>{tags.join(', ')}{field.value}{String(isDirty)}</p>;
 }
 
@@ -156,4 +156,31 @@ export function FieldArray() {
   const { control } = useForm({ defaultValues: todo });
   const { fields } = useFieldArray({ control, name: 'author.todos' });
   return <ul>{fields.map((field) => <li key={field.id}>{field.text}</li>)}</ul>;
+}
+
+// A handler of this module given only to the form's handleSubmit is followed as one written there.
+function save(values: Todo) {
+  console.log(values.text);
+}
+
+export function NamedSubmit() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const { handleSubmit, register } = useForm({ defaultValues: todo });
+  return <form onSubmit={handleSubmit(save)}><input type="checkbox" {...register('done')} /></form>;
+}
+
+const onValid = (values: Todo) => console.log(values.author?.name);
+
+export function ConstSubmit() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const { handleSubmit, register } = useForm({ defaultValues: todo });
+  return <form onSubmit={handleSubmit(onValid)}><input type="checkbox" {...register('done')} /></form>;
+}
+
+// Data given at a path: the paths below it select on it.
+export function SetValueAt() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const { register, setValue } = useForm<Todo>();
+  useEffect(() => setValue('author', todo.author), [todo, setValue]);
+  return <input {...register('author.name')} />;
 }
