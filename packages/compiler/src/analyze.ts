@@ -133,7 +133,7 @@ import { framed, type Lazy } from './text-reads.ts';
 import {
   AGAIN_BINDING, ANY_MEMBER, BUILTIN_WRITES, CALLED, CALLS_DEEP, COMPUTED, COMPUTED_KEY, CYCLE,
   DEPENDENCY_HOOKS, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING,
-  HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, IS_TEMPORARY_BINDING, KEYS_BINDING,
+  DEFAULT_KEY_NAMES, HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, IS_TEMPORARY_BINDING, KEYS_BINDING,
   MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
   NOTHING_PASSED, NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROTOTYPE, QUIET_ANY_CALLEES,
@@ -4684,7 +4684,8 @@ export class ModuleAnalysis extends Operations {
         const data = (element: Ast.Node) => element.kind === k.SpreadElement || !this.primitiveType(this.constraintOf(this.typeAt(element)));
         const items = this.union(elements.filter(data));
         // A list of objects the code makes (`[{ open, closed }]`): each item has their members, as for `todos.map((todo) => ({ todo }))`.
-        const made = elements.length > 0 && elements.every((element) => this.skipOuter(element).kind === k.ObjectLiteralExpression);
+        // (An element may be a `const` of this module that holds one and is only placed, `[open, closed]`: see `placedObject`.)
+        const made = elements.length > 0 && elements.every((element) => this.skipOuter(element).kind === k.ObjectLiteralExpression || this.placedObject(element));
         if (made && (items.members || items.lazy) && !items.targets.length) return { ...items, page: true };
         // A tuple of what a function is given (`[item, b[index]!]` in `zip<A, B>(a, b)`): one value holds one parameter, so
         // each position is kept as a member of its own, which callers read by position (`([todo, author]) => ...`).
@@ -5968,6 +5969,37 @@ export class ModuleAnalysis extends Operations {
     if (value.kind === k.ArrayLiteralExpression) return (value as Ast.ArrayLiteralExpression).elements.some((element) => this.madeAround(element, depth + 1));
     // A name or a call at the top is not an object written here (see `writtenValue`); below one, any value it holds.
     return depth > 0 && !(value.kind === k.Identifier && (value as Ast.Identifier).text === 'undefined');
+  }
+
+  /**
+   * Whether a name is a `const` of this module holding an object literal that is only placed: each use of it besides its
+   * declaration is an element of a list written there (`[open, closed]`) or a prop's value (`rowProps={rowProps}`). Then
+   * what is written in the literal is what it holds wherever it is read. Not where anything may write it or what it holds:
+   * a member assigned (`own.items = closed`, also through an alias, `const alias = own`), `Object.assign(own, ...)`, handed
+   * to a function or to code out of sight (`keep(own)`), a member read, a spread: each of those is a use that is not a
+   * placement, so the object counts as one from elsewhere and its members' reads are said (TACTIQL1001).
+   */
+  private placedObject(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const name = this.skipOuter(expression);
+    if (name.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(name);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer ||
+      this.skipOuter(variable.initializer).kind !== k.ObjectLiteralExpression) return false;
+    const symbol = this.symbolAt(variable.name);
+    if (!symbol) return false;
+    const uses = this.referencesTo(symbol)
+      .map((handle) => handle.resolve())
+      .filter((reference) => !reference || !same(reference, variable.name));
+    return uses.every((reference) => {
+      if (!reference) return false;
+      let use: Ast.Node = reference;
+      while (use.parent && (use.parent.kind === k.ParenthesizedExpression || use.parent.kind === k.AsExpression || use.parent.kind === k.SatisfiesExpression)) use = use.parent;
+      const parent = use.parent;
+      return parent?.kind === k.ArrayLiteralExpression || (parent?.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute);
+    });
   }
 
   /** What an expression is written as: itself, or the value a `const` of this module is declared with. */
@@ -9715,8 +9747,17 @@ export class ModuleAnalysis extends Operations {
       // An object of data (`renderItem={({ item }) => ...}`): each property reads from
       // the data passed alongside that it can hold.
       const lazy = new Map<string, Lazy<Value>>();
+      // Given objects the code made with no data of their own (`rowProps={{ todos }}` beside a package's callback): each member
+      // is what is written at that name in them, every one of them; by type only where nothing is written there.
+      // (Each an object written there, or a `const` of one that is only placed, see `placedObject`: not a list of them, whose
+      // items count as made only where the list's resolution says so, `page`, returned above.)
+      const made = !sources.length && (source.members || source.lazy) && !!callback.sources?.length && callback.sources.every((node) =>
+        this.skipOuter(node).kind === this.kind.ObjectLiteralExpression || this.placedObject(node));
       for (const slot of this.recordSlots(this.typeAt(parameter))) {
         lazy.set(slot.name, framed(() => {
+          const written = made && (source.members?.has(slot.name) || source.lazy?.has(slot.name) || source.computed || source.open)
+            ? this.memberOf(source, slot.name, parameter, undefined) : undefined;
+          if (written) return written;
           const targets = this.compatible(sources, slot.carried);
           return targets.length ? { targets } : source.why ? { targets, why: source.why } : EMPTY;
         }));
@@ -12585,7 +12626,7 @@ export class ModuleAnalysis extends Operations {
       if (external) {
         // Library callees: what they call it with is what they were given. A prop or a member by name too (see `spreadHandedByName`).
         if (!this.isCallLike(node) || input.name !== undefined || input.nested) {
-          this.spreadHandedByName(node, input, fn, entry, expression, [receiver, ...others]);
+          this.spreadHandedByName(node, input, fn, entry, expression, [receiver, ...others], inputs.filter((other) => other !== input));
           continue;
         }
         const targets = this.rowTargets(this.union([receiver, ...others.filter((other) => !this.isFunctionLiteral(other))]));
@@ -12649,33 +12690,26 @@ export class ModuleAnalysis extends Operations {
    * that parameter (or to its member, for a slot one member down). Was: passed over, and what it reads not fetched. When
    * nothing beside it carries the data, TACTIQL1018 at the name.
    */
-  private spreadHandedByName(node: CallLike, input: Input, fn: FnNode | undefined, entry: Entry, expression: Ast.Node, others: readonly (Ast.Node | undefined)[]): void {
+  private spreadHandedByName(node: CallLike, input: Input, fn: FnNode | undefined, entry: Entry, expression: Ast.Node, others: readonly (Ast.Node | undefined)[],
+    named: readonly Input[]): void {
     // Followed already by `libraryKeys`' walk: a `const` of a function literal, through its value, and a function inside an
     // object below a prop or member (`components={{ Option: TodoOption }}`, said there of another module's).
     if (!fn || this.isFunctionLiteral(fn) || input.nested || input.name === undefined) return;
-    // Only where the package's declared type hands that parameter its own type parameter (`getOptionLabel: (option: Option)
-    // => string` of `Select<Option>`), which it fills with what it is given here: not a type the code named (a context's
-    // `value: (todo: Todo) => unknown`), nor a value it only copies (`Object.assign(r, { render })`).
-    const signature = this.signatureOf(node);
-    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
-    if (!declaration) return;
-    const declared = this.facts.declaredSignature(declaration);
-    const own = declared.typeParameters ?? [];
-    if (!own.length) return;
-    const callables = this.unionMembers(this.genericMember([this.facts.parameterType(declared, input.index)], input.name)
-      .map((type) => this.withoutNullish(type))).flatMap((type) => this.facts.callSignaturesOf(type));
-    const handed = (index: number, path: readonly string[]) => callables.some((callable) => {
-      if (index >= callable.parameters.length) return false;
-      let type: Sync.Type | undefined = this.facts.parameterType(callable, index);
-      if (path.length) type = this.facts.propertyType(this.withoutNullish(type), path[0]!);
-      return !!type && own.some((parameter) => this.typeMentions(type!, parameter, 0));
+    const byName = this.handedByName(node, input.index, input.name);
+    if (!byName) return;
+    const slots = entry.slots.flatMap((slot) => {
+      const through = slot.path.length <= 1 ? byName.handed(slot.index, slot.path) : undefined;
+      return through ? [{ slot, through }] : [];
     });
-    const slots = entry.slots.filter((slot) => slot.path.length <= 1 && handed(slot.index, slot.path));
     if (!slots.length) return;
     const sources = others.filter((other): other is Ast.Node => !!other && (this.carriedAt(other).length > 0 || this.heldTypenames(this.typeAt(other)).length > 0));
     const targets = sources.length ? this.rowTargets(this.union(sources)) : [];
-    for (const slot of slots) {
-      const rows = this.compatible(targets, this.schema.possibleTypes(slot.on));
+    for (const { slot, through } of slots) {
+      // A member the package's type does not name, that reaches the function through its own type parameter (react-window
+      // 2's `rowComponent: (props: { index, style } & RowProps) => ...`): the data the code gives at that member of the prop
+      // typed by the parameter (`rowProps={{ todos }}`, typed by a mapped type over it), not anything beside it.
+      const rows = this.compatible(through === true ? targets : this.handedThrough(node, through, slot.path[0]!, named, byName.declared),
+        this.schema.possibleTypes(slot.on));
       if (!rows.length) {
         const callee = this.calleeText(node);
         const label = this.text(expression);
@@ -12687,6 +12721,89 @@ export class ModuleAnalysis extends Operations {
       }
       this.addSpread(rows, slot, entry, node, undefined);
     }
+  }
+
+  /**
+   * For `spreadHandedByName` and `libraryKeys`: how code out of sight hands the data to a function given by name at a
+   * prop or member (`name`, of the argument at `index`). `handed(index, path)` says it for the function's parameter at
+   * `index` (or its member `path[0]`): `true` where the package's declared type for it names one of the package's own type
+   * parameters, which it fills with what it is given beside it (`getOptionLabel: (option: Option) => string` of
+   * `Select<Option>`); the type parameter itself where the member is not named but the parameter takes the type parameter
+   * whole beside what it names (`(props: { index, style } & RowProps) => ...`); undefined where neither: a type the code
+   * named (a context's `value: (todo: Todo) => unknown`), or a value the package only copies.
+   */
+  private handedByName(node: CallLike, index: number, name: string): {
+    declared: Sync.Signature; handed: (index: number, path: readonly string[]) => true | Sync.Type | undefined;
+  } | undefined {
+    const signature = this.signatureOf(node);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
+    if (!declaration) return undefined;
+    const declared = this.facts.declaredSignature(declaration);
+    const own = declared.typeParameters ?? [];
+    if (!own.length) return undefined;
+    const { TypeFlags } = this.host.backend.sync;
+    const callables = this.unionMembers(this.genericMember([this.facts.parameterType(declared, index)], name)
+      .map((type) => this.withoutNullish(type))).flatMap((type) => this.facts.callSignaturesOf(type));
+    const handed = (at: number, path: readonly string[]): true | Sync.Type | undefined => {
+      for (const callable of callables) {
+        if (at >= callable.parameters.length) continue;
+        const parameter = this.withoutNullish(this.facts.parameterType(callable, at));
+        const type = path.length ? this.facts.propertyType(parameter, path[0]!) : parameter;
+        if (type && own.some((each) => this.typeMentions(type, each, 0))) return true;
+        if (type || !path.length) continue;
+        const parts = parameter.flags & TypeFlags.Intersection ? (parameter as Sync.UnionOrIntersectionType).getTypes() : [parameter];
+        const through = parts.find((part) => own.includes(part.id));
+        if (through) return through;
+      }
+      return undefined;
+    };
+    return { declared, handed };
+  }
+
+  /**
+   * For `libraryKeys`: whether a function declaration of the project with a body, given by name at a prop or a member of an
+   * object argument (`rowComponent={TextRow}`), is followed where it is given (`spreadHandedByName`): the package's type
+   * hands each of its reads of the data (its fragment's slots) the data given beside it, or, with no read of the data, its
+   * first parameter takes what the package is given. Then what it reads is selected there, and nothing else is needed.
+   */
+  private followedByName(node: CallLike, value: Ast.Node, fn: FnNode): boolean {
+    const k = this.kind;
+    if (!fn.body || isExternalPath(fn.getSourceFile().fileName)) return false;
+    const holder = value.parent?.kind === k.JsxExpression ? value.parent.parent : value.parent;
+    let place: { index: number; name: string } | undefined;
+    if (holder?.kind === k.JsxAttribute && !this.isCallLike(node)) {
+      const name = this.nameOfProperty((holder as Ast.JsxAttribute).name);
+      if (name !== undefined) place = { index: 0, name };
+    } else if ((holder?.kind === k.PropertyAssignment || holder?.kind === k.ShorthandPropertyAssignment) && holder.parent?.kind === k.ObjectLiteralExpression &&
+      this.isCallLike(node)) {
+      const name = this.nameOfProperty((holder as Ast.PropertyAssignment).name);
+      const index = (node.arguments ?? []).findIndex((argument) => same(this.skipOuter(argument), holder.parent!));
+      if (name !== undefined && index >= 0) place = { index, name };
+    }
+    if (!place) return false;
+    const byName = this.handedByName(node, place.index, place.name);
+    if (!byName) return false;
+    const slots = this.host.entryFor(fn)?.slots ?? [];
+    if (!slots.length) return byName.handed(0, []) !== undefined;
+    return slots.every((slot) => slot.path.length <= 1 && byName.handed(slot.index, slot.path) !== undefined);
+  }
+
+  /**
+   * For `spreadHandedByName`: the data given at member `member` of the prop or member beside it that the package types by
+   * its type parameter `through` (`rowProps={{ todos }}` of `rowProps: ExcludeForbiddenKeys<RowProps>`, a mapped type over
+   * it): where the value is an object the compiler reads, that member's; else what the whole value holds.
+   */
+  private handedThrough(node: CallLike, through: Sync.Type, member: string, named: readonly Input[], declared: Sync.Signature): readonly Target[] {
+    const out: Target[] = [];
+    for (const other of named) {
+      if (other.name === undefined || other.spread || other.nested || this.isFunctionLiteral(this.skipOuter(other.expression))) continue;
+      const typed = this.genericMember([this.facts.parameterType(declared, other.index)], other.name).map((type) => this.withoutNullish(type));
+      if (!typed.some((type) => type.id === through.id || (type.isMappedType() && this.typeMentions(type, through.id, 0)))) continue;
+      const value = this.resolve(other.expression);
+      const written = value.members?.get(member);
+      out.push(...this.rowTargets(written ? this.union(written) : value));
+    }
+    return out;
   }
 
   /**
@@ -17392,6 +17509,10 @@ export class ModuleAnalysis extends Operations {
     const certainKeys = new Set<string>();
     /** Strings at a name position known to take a key whose first name is no field: TACTIQL1019 where a field is near. */
     const unfielded = new Map<string, Ast.Node>();
+    // The names written in a map of names to keys beside the rows (see `recordKeys`), and where the first one is.
+    const recordNamed: string[] = [];
+    let recordAt: Ast.Node | undefined;
+    let insideRecords = false;
     /** Strings at key positions not known here: the value, and the members of it they are (`accessorKey` of `columns`). */
     const unknown: { value: Ast.Node; where: readonly string[] }[] = [];
     // Functions the library calls with the data, in a value the walk cannot open (see `typed`): what they read is not seen.
@@ -17492,11 +17613,50 @@ export class ModuleAnalysis extends Operations {
         .flatMap((signature) => this.unionMembers([this.checker.getReturnTypeOfSignature(signature)]).map((each) => each.id))));
       return members.every((member) => functions.includes(member) || returned.has(member.id));
     };
+    /**
+     * A map of names to keys written beside the rows, typed by the package as strings under any name (chart.js's dataset
+     * `parsing: { xAxisKey: 'text', yAxisKey: 'done' }`, `{ [key: string]: string }`): the package reads each item by its
+     * values. It is a place for keys only where each value written out names a field or is near one: a record of other
+     * strings (class names, labels) is not, and its values select nothing and say nothing. Where it is, each value is a key
+     * there, as any other: a field path selected, a near miss TACTIQL1019, one known only when the program runs TACTIQL1013.
+     */
+    const recordKeys = (initializer: Ast.Node, declaredType: readonly Sync.Type[], path: readonly string[], depth: number): boolean => {
+      const record = this.skipOuter(initializer);
+      if (record.kind !== k.ObjectLiteralExpression || !declaredType.length || !this.keyRecord(declaredType)) return false;
+      const values = (record as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
+        property.kind === k.PropertyAssignment ? [this.skipOuter((property as Ast.PropertyAssignment).initializer)] : []);
+      const texts = values.flatMap((value) => value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral ? [(value as Ast.StringLiteral).text] : []);
+      const fieldOrNear = (text: string) => typenames.some((typename) => !!this.schema.field(typename, text.split('.')[0]!)) ||
+        !!this.misspeltNear(typenames, [text.split('.')[0]!], 0, item);
+      if (!texts.length || !texts.every(fieldOrNear)) return false;
+      recordNamed.push(...texts.map((text) => text.split('.')[0]!));
+      recordAt ??= record;
+      keyPlace = true;
+      for (const value of values) walk(value, [], true, false, path, depth + 1);
+      return true;
+    };
     const walk = (expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void => {
       if (depth > 8) return;
       const value = this.skipOuter(expression);
       const named = !path.length && (depth === 0 ? namePosition(type, argumentIndex) : namedElements.has(keyOf(value)) && namePosition(type));
-      if (same(value, this.skipOuter(input.expression))) return;
+      if (same(value, this.skipOuter(input.expression))) {
+        // Rows inside objects the code made around them (`data={{ datasets: [{ data: todos, parsing: {...} }] }}`): the
+        // maps of names to keys in the object that holds them, beside them.
+        const holder = rowsInside?.parent;
+        if (holder && !insideRecords && (holder.kind === k.PropertyAssignment || holder.kind === k.ShorthandPropertyAssignment) &&
+          holder.parent?.kind === k.ObjectLiteralExpression) {
+          insideRecords = true;
+          for (const property of (holder.parent as Ast.ObjectLiteralExpression).properties) {
+            if (property === holder || property.kind !== k.PropertyAssignment) continue;
+            const initializer = (property as Ast.PropertyAssignment).initializer;
+            const contextual = this.checker.getContextualType(initializer as Ast.Expression);
+            if (contextual) recordKeys(initializer, [contextual], [], depth);
+          }
+        }
+        return;
+      }
+      // A map of names to keys given beside the rows as a prop or an argument of its own.
+      if (depth === 0 && recordKeys(value, type, path, depth)) return;
       // A string or an element written there, in place or in a const, is what it shows: no key, no function it calls. (A
       // value that may hold a function is walked as any other.)
       if ((value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral || value.kind === k.TemplateExpression ||
@@ -17586,6 +17746,10 @@ export class ModuleAnalysis extends Operations {
             : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
           if (name === undefined || !initializer) continue;
           const declaredType = mapped ? [] : this.genericMember(type, name);
+          // (Beside the rows in the object that holds them, `plot({ data: todos, parsing: {...} })`: see `recordKeys`.)
+          if ((value as Ast.ObjectLiteralExpression).properties.some((other) => other.kind === k.PropertyAssignment &&
+            same(this.skipOuter((other as Ast.PropertyAssignment).initializer), this.skipOuter(input.expression))) &&
+            recordKeys(initializer, declaredType, path, depth)) continue;
           // A key of an object whose type maps over `T` (lodash's `PartialShallow<T>`, `{ done: true }`): a field, and
           // the keys of an object written as its value are fields under it.
           if (mapped || (!declaredType.length && type.some((each) => this.keyPosition(each, tied, 0)))) {
@@ -17669,8 +17833,11 @@ export class ModuleAnalysis extends Operations {
           : variable?.initializer && this.isFunctionLiteral(this.skipOuter(variable.initializer)) ? this.skipOuter(variable.initializer) as FnNode : undefined;
         const takesItem = !!given?.body && !isExternalPath(given.getSourceFile().fileName) &&
           given.parameters.some((parameter) => this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length > 0);
-        // (One that takes an item itself is followed where it is handed, `spreadsByReference`: a function beside the data.)
-        if (takesItem && !this.handlerType(type)) followedFunction = true;
+        // (One that takes an item itself is followed where it is handed, `spreadsByReference`: a function beside the data. So is
+        // one given at a prop or member whose every read of the data the package's type hands it, `spreadHandedByName`.)
+        if ((takesItem || (depth === 0 && given?.kind === k.FunctionDeclaration && this.followedByName(node, value, given))) && !this.handlerType(type)) {
+          followedFunction = true;
+        }
         if (depth > 0 && given?.body && !takesItem && !isExternalPath(given.getSourceFile().fileName)) {
           // Of this module: followed as one written in place, and said where it is given.
           if (given.getSourceFile().fileName === this.file) {
@@ -18246,6 +18413,24 @@ export class ModuleAnalysis extends Operations {
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
     for (const [name, at] of unfielded) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
+    // A package that reads its items by the keys a map beside them names reads by a default name the keys it leaves out (or
+    // all of them, with no map: chart.js's `x`, `y` and `r`). Where the item type has a field by such a name that the map
+    // does not name, the package may read it there, out of sight: said at the map. With no field by those names, nothing of
+    // the schema's is read by default, and the names written are the whole story. (Without a map nothing changes: the data
+    // given whole is said below.)
+    const defaulted = recordAt ? DEFAULT_KEY_NAMES.filter((name) => !recordNamed.includes(name) &&
+      typenames.some((typename) => !!this.schema.field(typename, name))) : [];
+    if (recordAt && defaulted.length && !this.reportedKeys.has(keyOf(recordAt))) {
+      this.reportedKeys.add(keyOf(recordAt));
+      const fields = this.fieldsToShow(typenames);
+      const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+      this.report('error', codes.libraryAny, recordAt,
+        `Cannot tell whether "${callee}" reads ${defaulted.map((name) => `"${name}"`).join(' and ')} on "${rowsText}": the keys written beside it ` +
+          `leave ${defaulted.length > 1 ? 'those fields' : 'that field'} of ${typenames.join(' | ')} out, and a package may read a key left out by its default ` +
+          `name, where the compiler cannot see it. Name ${defaulted.length > 1 ? 'them' : 'it'} there too, or hand it plain rows of the fields it shows: ` +
+          `${rowsText}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+        { recipe: 'plain-rows-for-the-library' });
+    }
     const whole = !call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
       (!beside.length || beside.some((each) => !each.empty));
     if (whole) {
@@ -18435,6 +18620,21 @@ export class ModuleAnalysis extends Operations {
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     return members.some((member) => member.flags & TypeFlags.String) && members.every((member) =>
       member.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void));
+  }
+
+  /**
+   * For `libraryKeys`' `recordKeys`: a map of names to strings, under any name (`{ [key: string]: string }`, chart.js's
+   * `parsing`), beside `false` or nothing: no named member, and each index signature's value a plain string.
+   */
+  private keyRecord(types: readonly Sync.Type[]): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = this.unionMembers(types.map((type) => this.withoutNullish(type))).filter((member) =>
+      !(member.flags & (TypeFlags.BooleanLiteral | TypeFlags.Boolean | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+    return members.length > 0 && members.every((member) => {
+      if (!(member.flags & TypeFlags.Object) || this.facts.callSignaturesOf(member).length) return false;
+      const [properties, indexes] = this.facts.recordMembers(member);
+      return !properties.length && indexes.length > 0 && indexes.every((info) => this.plainKeyType(info.valueType));
+    });
   }
 
   /** For `libraryKeys`: a list of such strings (minisearch's `fields: string[]`, `readonly string[]`). */

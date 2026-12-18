@@ -378,6 +378,7 @@ declare module 'option-select' {
     options: readonly (Option | GroupBase<Option>)[];
     getOptionLabel?: (option: Option) => string;
     Option?: (props: OptionProps<Option>) => JSX.Element;
+    formatGroupLabel?: (group: GroupBase<Option>) => string;
   }): JSX.Element;
   export const components: { Option: <Option>(props: OptionProps<Option>) => JSX.Element };
 }
@@ -444,6 +445,33 @@ declare module 'row-classes' {
   }
   export function feedOf<T>(rows: readonly T[]): Feed<T>;
   export function exportRows<T>(rows: readonly T[]): Exporter<T>;
+}
+// A list that renders a row component of the app's with the props it is given beside it (react-window 2's `List`): the
+// row component's props are the list's own `{ index, style }` and its type parameter, which `rowProps` fills.
+declare module 'window-rows' {
+  type ForbiddenKeys = 'ariaAttributes' | 'index' | 'style';
+  type ExcludeForbiddenKeys<Type> = { [Key in keyof Type]: Key extends ForbiddenKeys ? never : Type[Key] };
+  export type ListProps<RowProps extends object> = {
+    rowComponent: (props: { ariaAttributes: { role: 'listitem' }; index: number; style: { [key: string]: unknown } } & RowProps) => JSX.Element | null;
+    rowCount: number;
+    rowHeight: number | ((index: number, cellProps: RowProps) => number);
+    rowProps: ExcludeForbiddenKeys<RowProps>;
+  };
+  declare function ListComponent<RowProps extends object>(props: ListProps<RowProps>): JSX.Element;
+  export const List: typeof ListComponent & { displayName: string };
+  export type RowComponentProps<RowProps extends object = object> = Parameters<ListProps<RowProps>['rowComponent']>[0];
+  // A row component of the package's own: its code is out of sight.
+  export function PlainRow(props: RowComponentProps<{ items: readonly unknown[] }>): JSX.Element;
+}
+// A chart of a package that reads each item of a dataset's data by the keys its `parsing` names (chart.js through
+// react-chartjs-2's `Bar`), or by its default keys (`x`, `y`, `r`) where `parsing` leaves one out or is `false`.
+declare module 'chart-rows' {
+  type DeepPartial<T> = { [P in keyof T]?: T[P] extends object ? DeepPartial<T[P]> : T[P] };
+  export interface ParsingOptions { parsing: { [key: string]: string } | false; normalized: boolean }
+  export type ChartDataset<TData> = DeepPartial<ParsingOptions & { label: string; classNames: { [key: string]: string } }> & { data: TData };
+  export interface ChartData<TData = unknown> { labels?: unknown[]; datasets: ChartDataset<TData>[] }
+  export function Bar<TData = unknown>(props: { data: ChartData<TData>; options?: DeepPartial<ParsingOptions> }): JSX.Element;
+  export function plot<TData>(config: { data: TData; parsing?: { [key: string]: string } | false; label?: string }): void;
 }
 // A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
 declare module 'form-shell' {
