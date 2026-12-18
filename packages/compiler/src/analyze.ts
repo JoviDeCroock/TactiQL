@@ -356,6 +356,8 @@ export class ModuleAnalysis extends Operations {
   private forms = new Map<string, FormUses>();
   /** For `formCallbackSite`: the names this module hands to a call or element as written, by one walk of its text. */
   private formHandedNames: Set<string> | undefined;
+  /** For `formsPossible`. */
+  private formsGate: boolean | undefined;
   private erasures = new Map<string, string | null>();
   /** Schema data put where `any` stands in the type of the place: reported after the other checks (see `reportAnyInside`). */
   private anyPending: Ast.Node[] = [];
@@ -18558,8 +18560,28 @@ export class ModuleAnalysis extends Operations {
    * (`register('text')`) and give back the values, at a path or whole: what the form reads of the data is what those
    * name (see `formUses`), and what it gives back is followed where it is read (see `formValue`).
    */
+  /**
+   * Whether this module may make a package's form: it imports a value from a package other than React's, Preact's and
+   * TactiQL's own, by its text. A form is made by a call of such an import (or of a name this module gives one), so a
+   * module that imports none asks the checker nothing for the form rule. (A package's form hook re-exported by a module of
+   * the app and called here is not followed as a form: what it is given stays TACTIQL1352, see `libraryAny`.)
+   */
+  private formsPossible(): boolean {
+    if (this.formsGate !== undefined) return this.formsGate;
+    const k = this.kind;
+    this.formsGate = this.sourceFile.statements.some((statement) => {
+      if (statement.kind !== k.ImportDeclaration) return false;
+      const declaration = statement as Ast.ImportDeclaration;
+      // (One that imports only types opens it too: that costs requests, it misses nothing.)
+      if (!declaration.importClause || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
+      const from = (declaration.moduleSpecifier as Ast.StringLiteral).text;
+      return !from.startsWith('.') && !from.startsWith('/') && !/^(react|react-dom|preact)(\/|$)|^@tactiql\//.test(from);
+    });
+    return this.formsGate;
+  }
+
   private formMade(node: Ast.Node): boolean {
-    if (node.kind !== this.kind.CallExpression) return false;
+    if (node.kind !== this.kind.CallExpression || !this.formsPossible()) return false;
     const key = keyOf(node);
     const known = this.formsMade.get(key);
     if (known !== undefined) return known;
@@ -19031,6 +19053,7 @@ export class ModuleAnalysis extends Operations {
    * literal) every use of which is so handed to the same form. Undefined otherwise.
    */
   private formCallbackSite(fn: Ast.Node): Ast.Node | undefined {
+    if (!this.formsPossible()) return undefined;
     const k = this.kind;
     let name: Ast.Node | undefined;
     if (fn.kind === k.FunctionDeclaration) name = (fn as Ast.FunctionDeclaration).name;
@@ -19089,6 +19112,7 @@ export class ModuleAnalysis extends Operations {
 
   /** The form a call or element is a method or hook of, and the paths it is given; undefined when it is none. */
   private formSite(site: Ast.Node): { made: Ast.CallExpression; keys: FormKey[]; runtime: Ast.Node[] } | undefined {
+    if (!this.formsPossible()) return undefined;
     const k = this.kind;
     let made: Ast.CallExpression | undefined;
     let except: Ast.Node | undefined;
@@ -19214,6 +19238,7 @@ export class ModuleAnalysis extends Operations {
    * (TACTIQL1352). True when the data is accounted for here.
    */
   private formInput(input: Input, context: SinkContext): boolean {
+    if (!this.formsPossible()) return false;
     const k = this.kind;
     const node = context.node;
     if (node.kind !== k.CallExpression || input.held) return false;

@@ -745,7 +745,8 @@ function summaryLine(diff: SnapshotDiff, base: DiffBase): string {
   return `tactiql diff against ${against}: ${parts.join(', ')}.`;
 }
 
-function operationLines(operation: OperationDiff): string[] {
+/** An operation's lines in `tactiql diff`: its name and place, then each change with its details (what `formatDiff` prints). */
+export function operationLines(operation: OperationDiff): string[] {
   const lines = [`${operation.name}${operation.kind === 'query' ? '' : ` (${operation.kind})`}   ${operation.at}`];
   if (operation.renamed && operation.renamed.from !== operation.name) lines.push(`  ${renamedLine(operation.renamed)}`);
   for (const change of operation.changes) {
