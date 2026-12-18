@@ -205,7 +205,6 @@ function operationsOf(asking: Asking, inclusions: readonly WhyInclusion[]): Read
     seen.add(key);
     const ir = compiler.analyze(inclusion.operation.file)?.operations.find((operation) => operation.name === inclusion.operation.name);
     const when = formatConditions(inclusion.conditions);
-    const bound = asking.why.bound(inclusion);
     out.push({
       name: inclusion.operation.name,
       kind: inclusion.operation.kind,
@@ -215,7 +214,7 @@ function operationsOf(asking: Asking, inclusions: readonly WhyInclusion[]): Read
       path: [...inclusion.path],
       ...(when ? { when } : {}),
       ...(inclusion.sent?.length ? { sent: [...inclusion.sent] } : {}),
-      ...(bound ? { bound } : {}),
+      ...(inclusion.bound ? { bound: inclusion.bound } : {}),
     });
   }
   return out;

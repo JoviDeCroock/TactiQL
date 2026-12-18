@@ -3,7 +3,7 @@
  * product, on documents written here against a small schema.
  */
 import { describe, expect, it } from 'vitest';
-import { listBounds, SchemaModel } from '../src/index.ts';
+import { boundLine, listBounds, SchemaModel } from '../src/index.ts';
 
 const schema = SchemaModel.fromSDL(`
   type Query {
@@ -79,5 +79,21 @@ describe('the bound of a field of an operation', () => {
   it('gives nothing for a path under no list, or one the document does not select', () => {
     expect(bound('query Q { todos(limit: 3) { author { name } } }', ['todos', 'nope'])).toBeUndefined();
     expect(bound('query Q { todoPages(first: 1) { edges { node { id } } } }', ['todoPages'])).toBeUndefined();
+  });
+});
+
+describe('a bound in words, as why and a hover say it', () => {
+  const line = (document: string, path: string[]) => boundLine(bound(document, path)!);
+  it('says up to how many of each list, each under the one before, and at most how many where two or more numbers multiply', () => {
+    expect(line('query Q { todos(limit: 50) { comments(first: 5) { body } } }', ['todos', 'comments', 'body'])).toBe('up to 50 todos · up to 5 comments each · at most 250');
+    // One list: its number is the whole of it.
+    expect(line('query Q { todos(limit: 50) { text } }', ['todos', 'text'])).toBe('up to 50 todos');
+    // A connection's list, named with its object.
+    expect(line('query Q { todoPages(first: 10) { edges { node { text } } } }', ['todoPages', 'edges', 'node', 'text'])).toBe('up to 10 todoPages.edges');
+  });
+
+  it('says unbounded for a list without a limit argument and the variable that sets one, with no at most', () => {
+    expect(line('query Q { todos { comments(first: 5) { body } } }', ['todos', 'comments', 'body'])).toBe('unbounded todos · up to 5 comments each');
+    expect(line('query Q($n: Int) { todos(limit: $n) { comments(first: 5) { body } } }', ['todos', 'comments', 'body'])).toBe('up to $n todos · up to 5 comments each');
   });
 });

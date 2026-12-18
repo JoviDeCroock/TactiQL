@@ -38,6 +38,7 @@ import {
   untypedReadsOnLine,
   why,
   whyLine,
+  boundLine,
   didYouMean,
   fieldReads,
   UnknownCoordinate,
@@ -1815,7 +1816,7 @@ function explainField(context: Context, compiler: Compiler, coordinate: string):
       ok: true,
       diagnostics: [],
       coordinate,
-      reads: reads.map((read) => ({ ...read, file: context.display(read.file), operations: read.operations.map((operation) => ({ ...operation, file: context.display(operation.file) })) })),
+      reads: reads.map((read) => ({ ...read, file: context.display(read.file), operations: read.operations.map((operation) => ({ ...operation, file: context.display(operation.file), ...(operation.bound ? { limits: boundLine(operation.bound) } : {}) })) })),
     });
     return 0;
   }
@@ -1956,6 +1957,7 @@ function whyJson(context: Context, result: WhyResult) {
     operations: result.operations.map((inclusion) => ({
       ...inclusion,
       operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
+      ...(inclusion.bound ? { limits: boundLine(inclusion.bound) } : {}),
       ...(inclusion.dropped ? { dropped: inclusion.dropped.map((guard) => displayGuard(context, guard)) } : {}),
       conditions: inclusion.conditions.map((conditions) =>
         conditions.map((condition) => ({
@@ -2042,6 +2044,8 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       };
       const via = inclusion.via.length ? ` via ${inclusion.via.map(hop).join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
+      // Under lists: how many objects it is fetched for, as an editor's hover says it.
+      if (inclusion.bound) lines.push(`    ${boundLine(inclusion.bound)}`);
       if (inclusion.test) {
         lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: TACTIQL1320'}`);
       }
