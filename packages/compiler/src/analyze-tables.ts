@@ -146,6 +146,13 @@ export const NOTHING_PASSED: PassedValues = Object.freeze({
 export const UNKNOWN_PASSED: PassedValues = Object.freeze({ ...NOTHING_PASSED, restFrom: 0 });
 
 /**
+ * The names a package reads its items by where a map of names to keys beside them leaves a key out, or is not given
+ * (chart.js's `x`, `y` and `r`; see `recordKeys` in `libraryKeys`): an item type with a field by one of these names that
+ * the map does not name may be read there, out of sight, so that is said. Not a table per package: one list, because a
+ * field with one of these names is what makes a default read matter, whichever package reads by it.
+ */
+export const DEFAULT_KEY_NAMES: readonly string[] = ['x', 'y', 'r'];
+/**
  * A test's assertion packages, by the package or `declare module` their declarations are in (see `consumedWhole` and
  * `libraryReadsAnything`, where a parameter is typed any or unknown): an assertion compares what is there and asks for
  * nothing more. One that compares the whole value cannot hide a missing field: a field the expected value has and the

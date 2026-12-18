@@ -133,7 +133,7 @@ import { framed, type Lazy } from './text-reads.ts';
 import {
   AGAIN_BINDING, ANY_MEMBER, BUILTIN_WRITES, CALLED, CALLS_DEEP, COMPUTED, COMPUTED_KEY, CYCLE,
   DEPENDENCY_HOOKS, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING,
-  HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, IS_TEMPORARY_BINDING, KEYS_BINDING,
+  DEFAULT_KEY_NAMES, HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, IS_TEMPORARY_BINDING, KEYS_BINDING,
   MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
   NOTHING_PASSED, NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROTOTYPE, QUIET_ANY_CALLEES,
@@ -17468,6 +17468,10 @@ export class ModuleAnalysis extends Operations {
     const certainKeys = new Set<string>();
     /** Strings at a name position known to take a key whose first name is no field: TACTIQL1019 where a field is near. */
     const unfielded = new Map<string, Ast.Node>();
+    // The names written in a map of names to keys beside the rows (see `recordKeys`), and where the first one is.
+    const recordNamed: string[] = [];
+    let recordAt: Ast.Node | undefined;
+    let insideRecords = false;
     /** Strings at key positions not known here: the value, and the members of it they are (`accessorKey` of `columns`). */
     const unknown: { value: Ast.Node; where: readonly string[] }[] = [];
     // Functions the library calls with the data, in a value the walk cannot open (see `typed`): what they read is not seen.
@@ -17568,11 +17572,50 @@ export class ModuleAnalysis extends Operations {
         .flatMap((signature) => this.unionMembers([this.checker.getReturnTypeOfSignature(signature)]).map((each) => each.id))));
       return members.every((member) => functions.includes(member) || returned.has(member.id));
     };
+    /**
+     * A map of names to keys written beside the rows, typed by the package as strings under any name (chart.js's dataset
+     * `parsing: { xAxisKey: 'text', yAxisKey: 'done' }`, `{ [key: string]: string }`): the package reads each item by its
+     * values. It is a place for keys only where each value written out names a field or is near one: a record of other
+     * strings (class names, labels) is not, and its values select nothing and say nothing. Where it is, each value is a key
+     * there, as any other: a field path selected, a near miss TACTIQL1019, one known only when the program runs TACTIQL1013.
+     */
+    const recordKeys = (initializer: Ast.Node, declaredType: readonly Sync.Type[], path: readonly string[], depth: number): boolean => {
+      const record = this.skipOuter(initializer);
+      if (record.kind !== k.ObjectLiteralExpression || !declaredType.length || !this.keyRecord(declaredType)) return false;
+      const values = (record as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
+        property.kind === k.PropertyAssignment ? [this.skipOuter((property as Ast.PropertyAssignment).initializer)] : []);
+      const texts = values.flatMap((value) => value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral ? [(value as Ast.StringLiteral).text] : []);
+      const fieldOrNear = (text: string) => typenames.some((typename) => !!this.schema.field(typename, text.split('.')[0]!)) ||
+        !!this.misspeltNear(typenames, [text.split('.')[0]!], 0, item);
+      if (!texts.length || !texts.every(fieldOrNear)) return false;
+      recordNamed.push(...texts.map((text) => text.split('.')[0]!));
+      recordAt ??= record;
+      keyPlace = true;
+      for (const value of values) walk(value, [], true, false, path, depth + 1);
+      return true;
+    };
     const walk = (expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void => {
       if (depth > 8) return;
       const value = this.skipOuter(expression);
       const named = !path.length && (depth === 0 ? namePosition(type, argumentIndex) : namedElements.has(keyOf(value)) && namePosition(type));
-      if (same(value, this.skipOuter(input.expression))) return;
+      if (same(value, this.skipOuter(input.expression))) {
+        // Rows inside objects the code made around them (`data={{ datasets: [{ data: todos, parsing: {...} }] }}`): the
+        // maps of names to keys in the object that holds them, beside them.
+        const holder = rowsInside?.parent;
+        if (holder && !insideRecords && (holder.kind === k.PropertyAssignment || holder.kind === k.ShorthandPropertyAssignment) &&
+          holder.parent?.kind === k.ObjectLiteralExpression) {
+          insideRecords = true;
+          for (const property of (holder.parent as Ast.ObjectLiteralExpression).properties) {
+            if (property === holder || property.kind !== k.PropertyAssignment) continue;
+            const initializer = (property as Ast.PropertyAssignment).initializer;
+            const contextual = this.checker.getContextualType(initializer as Ast.Expression);
+            if (contextual) recordKeys(initializer, [contextual], [], depth);
+          }
+        }
+        return;
+      }
+      // A map of names to keys given beside the rows as a prop or an argument of its own.
+      if (depth === 0 && recordKeys(value, type, path, depth)) return;
       // A string or an element written there, in place or in a const, is what it shows: no key, no function it calls. (A
       // value that may hold a function is walked as any other.)
       if ((value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral || value.kind === k.TemplateExpression ||
@@ -17662,6 +17705,10 @@ export class ModuleAnalysis extends Operations {
             : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
           if (name === undefined || !initializer) continue;
           const declaredType = mapped ? [] : this.genericMember(type, name);
+          // (Beside the rows in the object that holds them, `plot({ data: todos, parsing: {...} })`: see `recordKeys`.)
+          if ((value as Ast.ObjectLiteralExpression).properties.some((other) => other.kind === k.PropertyAssignment &&
+            same(this.skipOuter((other as Ast.PropertyAssignment).initializer), this.skipOuter(input.expression))) &&
+            recordKeys(initializer, declaredType, path, depth)) continue;
           // A key of an object whose type maps over `T` (lodash's `PartialShallow<T>`, `{ done: true }`): a field, and
           // the keys of an object written as its value are fields under it.
           if (mapped || (!declaredType.length && type.some((each) => this.keyPosition(each, tied, 0)))) {
@@ -18325,6 +18372,24 @@ export class ModuleAnalysis extends Operations {
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
     for (const [name, at] of unfielded) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
+    // A package that reads its items by the keys a map beside them names reads by a default name the keys it leaves out (or
+    // all of them, with no map: chart.js's `x`, `y` and `r`). Where the item type has a field by such a name that the map
+    // does not name, the package may read it there, out of sight: said at the map. With no field by those names, nothing of
+    // the schema's is read by default, and the names written are the whole story. (Without a map nothing changes: the data
+    // given whole is said below.)
+    const defaulted = recordAt ? DEFAULT_KEY_NAMES.filter((name) => !recordNamed.includes(name) &&
+      typenames.some((typename) => !!this.schema.field(typename, name))) : [];
+    if (recordAt && defaulted.length && !this.reportedKeys.has(keyOf(recordAt))) {
+      this.reportedKeys.add(keyOf(recordAt));
+      const fields = this.fieldsToShow(typenames);
+      const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+      this.report('error', codes.libraryAny, recordAt,
+        `Cannot tell whether "${callee}" reads ${defaulted.map((name) => `"${name}"`).join(' and ')} on "${rowsText}": the keys written beside it ` +
+          `leave ${defaulted.length > 1 ? 'those fields' : 'that field'} of ${typenames.join(' | ')} out, and a package may read a key left out by its default ` +
+          `name, where the compiler cannot see it. Name ${defaulted.length > 1 ? 'them' : 'it'} there too, or hand it plain rows of the fields it shows: ` +
+          `${rowsText}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+        { recipe: 'plain-rows-for-the-library' });
+    }
     const whole = !call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
       (!beside.length || beside.some((each) => !each.empty));
     if (whole) {
@@ -18514,6 +18579,21 @@ export class ModuleAnalysis extends Operations {
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     return members.some((member) => member.flags & TypeFlags.String) && members.every((member) =>
       member.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void));
+  }
+
+  /**
+   * For `libraryKeys`' `recordKeys`: a map of names to strings, under any name (`{ [key: string]: string }`, chart.js's
+   * `parsing`), beside `false` or nothing: no named member, and each index signature's value a plain string.
+   */
+  private keyRecord(types: readonly Sync.Type[]): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = this.unionMembers(types.map((type) => this.withoutNullish(type))).filter((member) =>
+      !(member.flags & (TypeFlags.BooleanLiteral | TypeFlags.Boolean | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+    return members.length > 0 && members.every((member) => {
+      if (!(member.flags & TypeFlags.Object) || this.facts.callSignaturesOf(member).length) return false;
+      const [properties, indexes] = this.facts.recordMembers(member);
+      return !properties.length && indexes.length > 0 && indexes.every((info) => this.plainKeyType(info.valueType));
+    });
   }
 
   /** For `libraryKeys`: a list of such strings (minisearch's `fields: string[]`, `readonly string[]`). */
