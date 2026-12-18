@@ -229,7 +229,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     /** The runs the project's spec logged: the documents it sent, and what the reads returned. */
     const runs = (root: string): { sent: string[]; contact: unknown; badge: unknown; list: unknown; rendered: unknown }[] => {
       const file = join(root, 'documents.log');
-      return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+      return existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line)) : [];
     };
     const documentsOf = (run: { sent: string[] }) => documentsSent(run.sent);
 
