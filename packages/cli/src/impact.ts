@@ -42,7 +42,7 @@ const FAILS: Record<(typeof LEVELS)[number], readonly ImpactSeverity[]> = {
 const RANK: Record<ImpactSeverity, number> = { breaking: 0, unknown: 1, meaning: 2, deprecated: 3, safe: 4 };
 const HEADINGS: Record<Exclude<ImpactSeverity, 'safe'>, string> = {
   breaking: 'Breaking',
-  unknown: 'May break: read where the compiler cannot follow the data',
+  unknown: 'May break: read or written where the compiler cannot follow the data',
   meaning: 'Changes what it gets',
   deprecated: 'Deprecated and read',
 };
@@ -144,7 +144,7 @@ function addSource(context: Context, entries: Map<string, Entry>, source: Source
       entry.json.requests.push(...fetchedBy.map((operation) => ({ ...(several ? { project: source.label } : {}), operation, fetches: true })));
     }
     for (const site of impact.notKnown) {
-      entry.lines.push(`${prefix}may be read at ${context.display(site.file)}:${site.line}:${site.column}  ${site.text}  ${site.code ? `${site.code} ` : ''}${site.message}`);
+      entry.lines.push(`${prefix}may be ${site.writes ? 'written' : 'read'} at ${context.display(site.file)}:${site.line}:${site.column}  ${site.text}  ${site.code ? `${site.code} ` : ''}${site.message}`);
       entry.json.notKnown.push({ ...(several ? { project: source.label } : {}), ...site, file: context.display(site.file) });
     }
   }

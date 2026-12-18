@@ -97,7 +97,8 @@ const ROWS: Record<string, string> = {
     '  TodoInput.priority added, required (Int!) · 1 request; TypeScript reports the code that does not handle it once the schema module is generated',
     '    reads_addTodo_addTodoMutation data.addTodo  (src/reads.ts:43:9)  Expected value of type "TodoInput" to include required field "priority", found: { text: $text }.',
   ].join('\n'),
-  // Fields named without a request path: an optimistic value (its mutation selects the field), an insert value, a patch.
+  // Fields named without a request path: an optimistic value (its mutation selects the field), an insert value, a patch,
+  // and the optimistic value of a mutation that returns a scalar.
   'Todo.note removed': [
     '  Todo.note removed · 1 request',
     '    reads_renameTodo_renameMutation data.rename.note  (src/reads.ts:37:9)  Cannot query field "note" on type "Todo".',
@@ -109,6 +110,11 @@ const ROWS: Record<string, string> = {
   'Todo.archived removed': [
     '  Todo.archived removed · 1 write',
     '    src/reads.ts:47:9  the patch of reads_archiveAll_markDoneMutation writes Todo.archived',
+  ].join('\n'),
+  // A mutation that returns a scalar selects nothing for its optimistic value: what it writes is said all the same.
+  'Todo.legacy removed': [
+    '  Todo.legacy removed · 1 write',
+    '    src/reads.ts:55:9  the optimistic value of reads_retire_archiveMutation writes Todo.legacy',
   ].join('\n'),
   // May break: nothing reads the field, but a place the compiler cannot follow carries its type.
   'Gadget.secret removed': [
@@ -149,8 +155,8 @@ const ROWS: Record<string, string> = {
   ].join('\n'),
 };
 
-const HEADLINE = 'Against schema.graphql: 10 changes break this app, 2 may break it, 4 change what it gets, 1 deprecates what it reads, 4 are safe.';
-const SAFE = 'Safe: 2 removed that no request fetches (Book.blurb, Todo.legacy); 2 added.';
+const HEADLINE = 'Against schema.graphql: 11 changes break this app, 2 may break it, 4 change what it gets, 1 deprecates what it reads, 3 are safe.';
+const SAFE = 'Safe: 1 removed that no request fetches (Book.blurb); 2 added.';
 
 describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
   let root = '';
@@ -168,7 +174,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     const lines = text.stdout.trimEnd().split('\n');
     expect(lines[0]).toBe(HEADLINE);
     expect(lines.filter((line) => /^\S/.test(line)).slice(1)).toEqual([
-      'Breaking', 'May break: read where the compiler cannot follow the data', 'Changes what it gets', 'Deprecated and read', SAFE, 'Exit 1: --fail-on breaking.',
+      'Breaking', 'May break: read or written where the compiler cannot follow the data', 'Changes what it gets', 'Deprecated and read', SAFE, 'Exit 1: --fail-on breaking.',
     ]);
     // Every change line is one of the rows below.
     expect(lines.filter((line) => /^ {2}\S/.test(line)).length).toBe(Object.keys(ROWS).length);
@@ -182,18 +188,19 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     expect(json.status).toBe(1);
     const report = json.json;
     expect(Object.keys(report)).toEqual(['version', 'ok', 'diagnostics', 'against', 'projects', 'failOn', 'requests', 'counts', 'changes', 'safe', 'current', 'notKnown', 'incomplete', 'durationMs']);
-    expect(report).toMatchObject({ ok: false, against: ['schema.graphql'], projects: [{ config: 'tactiql.config.json', schema: ['schema.graphql'] }], failOn: 'breaking', requests: 11, current: [], incomplete: true });
-    expect(report.counts).toEqual({ breaking: 10, unknown: 2, meaning: 4, deprecated: 1, safe: 4 });
-    expect(report.safe).toEqual({ removedUnread: ['Book.blurb', 'Todo.legacy'], added: 2, other: 0 });
+    expect(report).toMatchObject({ ok: false, against: ['schema.graphql'], projects: [{ config: 'tactiql.config.json', schema: ['schema.graphql'] }], failOn: 'breaking', requests: 12, current: [], incomplete: true });
+    expect(report.counts).toEqual({ breaking: 11, unknown: 2, meaning: 4, deprecated: 1, safe: 3 });
+    expect(report.safe).toEqual({ removedUnread: ['Book.blurb'], added: 2, other: 0 });
     const byCoordinate = Object.fromEntries(report.changes.map((change: { kind: string; coordinate: string; severity: string }) => [`${change.kind} ${change.coordinate}`, change.severity]));
     expect(byCoordinate).toEqual({
       'field-removed Book.isbn': 'breaking', 'argument-added Query.search(first:)': 'breaking', 'argument-removed Query.todos(status:)': 'breaking',
       'member-removed SearchResult': 'breaking', 'enum-value-removed Status.DONE': 'breaking', 'field-removed Todo.archived': 'breaking',
-      'field-removed Todo.note': 'breaking', 'field-removed Todo.tags': 'breaking', 'field-removed Todo.text': 'breaking', 'input-field-added TodoInput.priority': 'breaking',
+      'field-removed Todo.legacy': 'breaking', 'field-removed Todo.note': 'breaking', 'field-removed Todo.tags': 'breaking', 'field-removed Todo.text': 'breaking',
+      'input-field-added TodoInput.priority': 'breaking',
       'field-removed Gadget.secret': 'unknown', 'field-removed User.bio': 'unknown',
       'argument-default Query.todos(limit:)': 'meaning', 'enum-value-added Status.ARCHIVED': 'meaning', 'field-nullable Todo.author': 'meaning', 'field-type User.name': 'meaning',
       'field-deprecated Query.openCount': 'deprecated',
-      'field-removed Book.blurb': 'safe', 'field-removed Todo.legacy': 'safe', 'field-added Todo.title': 'safe', 'field-added User.avatar': 'safe',
+      'field-removed Book.blurb': 'safe', 'field-added Todo.title': 'safe', 'field-added User.avatar': 'safe',
     });
     const text = report.changes.find((change: { coordinate: string }) => change.coordinate === 'Todo.text');
     expect(text).toMatchObject({ kind: 'field-removed', type: 'Todo', field: 'text', change: 'Todo.text removed (Todo.title added, String!: a rename?)', note: '1 read, 2 requests, 1 write' });
@@ -252,7 +259,7 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     copyFileSync(join(fixture, 'next.graphql'), join(parent, 'next.graphql'));
     const both = tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json']);
     expect(both.status).toBe(1);
-    expect(both.stdout.split('\n')[0]).toBe('Against web/schema.graphql, admin/schema.graphql (web, admin): 10 changes break these apps, 2 may break them, 4 change what they get, 1 deprecates what they read, 4 are safe.');
+    expect(both.stdout.split('\n')[0]).toBe('Against web/schema.graphql, admin/schema.graphql (web, admin): 11 changes break these apps, 2 may break them, 4 change what they get, 1 deprecates what they read, 3 are safe.');
     expect(block(both.stdout, 'Todo.tags removed')).toBe([
       '  Todo.tags removed · web: 1 write; admin: 1 write',
       '    web: src/reads.ts:43:86  the insert value of reads_addTodo_addTodoMutation writes Todo.tags',
@@ -267,6 +274,28 @@ describe.each(['typescript', 'tsrs'])('tactiql impact on %s', (backend) => {
     const text = tactiql(parent, ['impact', 'next.graphql', '--project', 'web/tactiql.config.json', '--project', 'admin/tactiql.config.json']);
     expect(text.stdout.split('\n')[1]).toBe('The projects read different schemas: each is compared against its own (web, admin).');
   }, compileLimit(12));
+
+  it('calls a removal "may break", never safe, where an optimistic value the compiler refused may write it', () => {
+    // A spread hides which fields the object gets (TACTIQL1070): it may be any type's, as its __typename may be.
+    const refused = project(backend);
+    writeFileSync(join(refused, 'src', 'refused.ts'), [
+      "import { startMutation } from './graphql';",
+      '',
+      'export async function restore(id: string, rest: { legacy: string | null }) {',
+      "  await startMutation().archive({ id }, { optimistic: { __typename: 'Todo', id, ...rest } });",
+      '}',
+      '',
+    ].join('\n'));
+    const result = tactiql(refused, ['impact', 'next.graphql', '--json']);
+    const blurb = result.json.changes.find((change: { coordinate: string }) => change.coordinate === 'Book.blurb');
+    expect(blurb).toMatchObject({ severity: 'unknown', note: 'may be written at 1 place the compiler cannot follow' });
+    expect(blurb.notKnown).toEqual([{
+      file: 'src/refused.ts', line: 4, column: 55, text: "{ __typename: 'Todo', id, ...rest }", code: 'TACTIQL1070', writes: true,
+      message: expect.stringMatching(/^the optimistic value of refused_restore_archiveMutation, refused: Write the fields of the Todo in the optimistic value of archive\(\) one by one instead of spreading "rest"/),
+      types: ['Book', 'Gadget', 'Query', 'Todo', 'User'],
+    }]);
+    expect(result.json.safe.removedUnread).toEqual([]);
+  }, compileLimit(6));
 });
 
 describe('tactiql impact --manifest', () => {

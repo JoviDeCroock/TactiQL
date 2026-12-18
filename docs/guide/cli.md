@@ -352,16 +352,19 @@ Each read line is the line `tactiql why Type.field` prints for that read. Under 
 - the requests that fail against the next schema, in GraphQL's own words (an argument now required, an input field
   added as required, an enum value or a union member gone, a fragment that can no longer be spread), with the operation
   and the path in its response; a request already listed by a read is not listed again;
-- the code that names a field without a request: a mutation's `patch` or an `insert` value that writes it, the config's
-  `keys` that find an object by it, and an `operationDirectives` directive the next schema no longer declares;
+- the code that names a field without a request: a mutation's `patch`, the optimistic value of one that returns a scalar
+  (it selects nothing) or an `insert` value that writes it, the config's `keys` that find an object by it, and an
+  `operationDirectives` directive the next schema no longer declares;
 - the enum values and input fields the app sends, for a change to what it sends.
 
 The groups, worst first:
 
 - **Breaking**: a request fails, or the code reads or writes a field that is gone.
 - **May break**: nothing reads the field where the compiler can see, but data of its type goes where it cannot follow
-  (a library typed `any`, TACTIQL1352; `JSON.stringify` of it whole, TACTIQL1351; a read it lost, TACTIQL1001). Those
-  places are listed with the change: `tactiql impact` never calls such a change safe.
+  (a library typed `any`, TACTIQL1352; `JSON.stringify` of it whole, TACTIQL1351; a read it lost, TACTIQL1001), or an
+  optimistic value or `patch` it refused may write it (`may be written at`: a spread, TACTIQL1070, or a value that is
+  not an object literal, TACTIQL1125, may write any type's fields). Those places are listed with the change:
+  `tactiql impact` never calls such a change safe.
 - **Changes what it gets**: a field that may now be null, of another type, a new default for an argument, a new or
   removed enum value or union member. Where TypeScript reports the code that does not handle it once the schema module is
   generated, the line says so; the others need a look at the reads listed.

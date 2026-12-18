@@ -107,9 +107,9 @@ export interface RequestFailure {
   reported?: true;
 }
 
-/** Code that names a field without a request: a mutation's `patch`, an `insert` value, the cache's key fields. */
+/** Code that names a field without a request: a mutation's `patch`, a scalar mutation's optimistic value, an `insert` value, the cache's key fields. */
 export interface FieldMention {
-  kind: 'patch' | 'insert' | 'key' | 'directive';
+  kind: 'patch' | 'optimistic' | 'insert' | 'key' | 'directive';
   /** Where it is written; for a key field or a directive, the config file (no line). */
   file: string;
   line?: number;
@@ -523,7 +523,10 @@ export function requestFailures(current: GraphQLSchema, next: GraphQLSchema, req
 }
 
 const RANK: Record<Severity, number> = { breaking: 0, unknown: 1, meaning: 2, deprecated: 3, safe: 4 };
+const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+/** What the code writes into the cache: a patch, an optimistic value, an insert value. */
+const isWrite = (mention: FieldMention) => mention.kind === 'patch' || mention.kind === 'optimistic' || mention.kind === 'insert';
 
 /** What the requests and the code show of each change: the evidence, then its severity (see the module's comment). */
 function classify(
@@ -621,7 +624,7 @@ function classify(
     const evidence = [
       ...(reads.length ? [count(reads.length, 'read')] : []),
       ...(failed.length ? [count(new Set(failed.map((each) => each.operation)).size, 'request')] : []),
-      ...(mentions.some((each) => each.kind === 'patch' || each.kind === 'insert') ? [count(mentions.filter((each) => each.kind === 'patch' || each.kind === 'insert').length, 'write')] : []),
+      ...(mentions.some(isWrite) ? [count(mentions.filter(isWrite).length, 'write')] : []),
       ...(mentions.some((each) => each.kind === 'key') ? ['a key field'] : []),
       ...(mentions.some((each) => each.kind === 'directive') ? ['sent by the config'] : []),
     ];
@@ -706,7 +709,9 @@ function classify(
     // Never safe over a place the compiler cannot follow that may read the type: it may break.
     const notKnown = severity === 'safe' && ['type-removed', 'type-kind', 'field-removed', 'field-type', 'field-nullable'].includes(kind) ? unknownOf(type) : [];
     if (notKnown.length) severity = 'unknown';
-    note = severity === 'unknown' ? `may be read at ${count(notKnown.length, 'place')} the compiler cannot follow`
+    const written = notKnown.filter((site) => site.writes).length;
+    const read = notKnown.length - written;
+    note = severity === 'unknown' ? `may be ${[read ? `read at ${count(read, 'place')}` : '', written ? `written at ${count(written, 'place')}` : ''].filter(Boolean).join(' and ')} the compiler cannot follow`
       : severity === 'safe' ? (isFetched ? '' : kind.endsWith('-added') ? '' : 'nothing fetches it')
       : [...evidence, ...(sends.length ? [count(sends.length, 'request') + ` sending ${type}`] : [])].join(', ');
     // Without the source, what shows a change that fails no request: the requests that fetch what it changes.
@@ -763,7 +768,11 @@ export function projectImpact(compiler: Compiler, next: GraphQLSchema): ImpactRe
   const changes = schemaChanges(current, next, compiler.config.operationDirectives);
   const { byChange, current: failingNow, maps } = requestFailures(current, next, requests, changes);
 
-  // What the code names without a request: each mutation's `patch` and `insert` value, by type and field.
+  const objectTypes = Object.values(current.getTypeMap())
+    .filter((type) => isObjectType(type) && !type.name.startsWith('__') && type !== current.getMutationType() && type !== current.getSubscriptionType())
+    .map((type) => type.name).sort();
+  // What the code names without a request: each mutation's `patch` and `insert` value, and the optimistic value of one
+  // that returns a scalar (it selects nothing), by type and field.
   const written: { type: string; field: string; mention: FieldMention }[] = [];
   for (const operation of checked.operations) {
     const analysis = analysisOf(operation.file);
@@ -775,6 +784,11 @@ export function projectImpact(compiler: Compiler, next: GraphQLSchema): ImpactRe
         written.push({ type, field, mention: { kind: 'patch', file: operation.file, ...call, text: `the patch of ${operation.name} writes ${type}.${field}` } });
       }
     }
+    for (const [type, fields] of Object.entries(own.optimisticWrites ?? {})) {
+      for (const field of fields) {
+        written.push({ type, field, mention: { kind: 'optimistic', file: operation.file, ...call, text: `the optimistic value of ${operation.name} writes ${type}.${field}` } });
+      }
+    }
     const objects = (own.inserts ?? []).flatMap((check) => check.values);
     const visitObject = (object: (typeof objects)[number]) => {
       for (const [field, below] of object.fields) {
@@ -783,6 +797,16 @@ export function projectImpact(compiler: Compiler, next: GraphQLSchema): ImpactRe
       }
     };
     objects.forEach(visitObject);
+    // A value it refused may write a field of any object type: never safe over it.
+    for (const range of own.writesNotKnown ?? []) {
+      const error = checked.diagnostics.find((each) => each.file === operation.file && each.severity === 'error' && each.start >= range.start && each.end <= range.end);
+      const text = analysis.sourceText.slice(range.start, range.end).replace(/\s+/g, ' ');
+      notKnown.push({
+        file: operation.file, ...lineColumn(analysis.sourceText, range.start), text: text.length > 80 ? `${text.slice(0, 77)}...` : text,
+        code: error?.code ?? '', message: `the ${range.option === 'patch' ? 'patch' : 'optimistic value'} of ${operation.name}, refused: ${error ? firstSentence(error.message) : 'the compiler cannot see which fields it writes.'}`,
+        types: objectTypes, writes: true,
+      });
+    }
   }
   const config = compiler.config;
   const configFile = config.configFile ?? config.root;
