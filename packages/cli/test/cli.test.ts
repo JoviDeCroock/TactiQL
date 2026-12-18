@@ -210,6 +210,8 @@ describe('tactiql CLI', () => {
       via: ['TodoItem_todo', 'TodoItem_Author_user'],
       path: [expect.stringMatching(/^todos_/), 'author', 'name'],
       conditions: [],
+      bound: { steps: [{ path: [expect.stringMatching(/^todos_/)], field: 'todos', label: 'todos(limit: 20, status: OPEN)', limit: 20, by: 'argument' }], atMost: 20 },
+      limits: 'up to 20 todos',
     });
     // TodoItem renders in a mutation result too.
     expect(json.operations).toContainEqual(expect.objectContaining({ path: ['addTodo', 'author', 'name'] }));
@@ -247,6 +249,18 @@ describe('tactiql CLI', () => {
     expect((await tactiql('why', 'src/conditions.tsx:10', '--brief')).stdout).toContain('author.name  when ($showAuthor) or ($details)');
   });
 
+  it('why: how many objects each operation fetches a read for, as a hover says it', async () => {
+    // `todo.comments({ first: comments })` in ArgItem, spread under lists of each query.
+    const text = (await tactiql('why', 'src/ArgItem.tsx:21:13')).stdout;
+    expect(text).toContain('  in query ArgListQuery via ArgItem_todo: data.todos_c05b16f7.comments_6f3bf6b4\n    up to 5 todos · up to 5 comments each · at most 25\n');
+    expect(text).toContain('  in query ArgList_ArgRowsQuery via ArgItem_todo: data.todos.comments_6f3bf6b4\n    unbounded todos · up to 3 comments each\n');
+    expect(text).toContain('    up to 10 todos · up to $first comments each\n');
+    const { json } = await tactiql('why', 'src/ArgItem.tsx:21:13', '--json');
+    const limits = Object.fromEntries(json.operations.map((inclusion: { operation: { name: string }; limits?: string }) => [inclusion.operation.name, inclusion.limits]));
+    expect(limits).toMatchObject({ ArgListQuery: 'up to 5 todos · up to 5 comments each · at most 25', ArgList_ArgSpreadQuery: 'up to 4 comments' });
+    expect(json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery').bound.atMost).toBe(25);
+  });
+
   it('why: a guard inside a fragment is named where the fragment tests it', async () => {
     const { json } = await tactiql('why', 'src/ArgItem.tsx:19:37', '--json');
     const query = json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery');
@@ -272,6 +286,8 @@ describe('tactiql CLI', () => {
       via: ['callbacks_Row_todo', 'callbacks_List_onSelect_t'],
       path: [expect.stringMatching(/^todos_/), 'done'],
       conditions: [],
+      bound: { steps: [{ path: [expect.stringMatching(/^todos_/)], field: 'todos', label: 'todos(limit: 10)', limit: 10, by: 'argument' }], atMost: 10 },
+      limits: 'up to 10 todos',
     }]);
     // Callers' callbacks are merged into the query of the component that calls them.
     const { stdout } = await tactiql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');

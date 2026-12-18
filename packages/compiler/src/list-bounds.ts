@@ -54,6 +54,25 @@ export interface ListBound {
   atMost?: number;
 }
 
+/**
+ * A bound in words, as `tactiql why` and an editor's hover say it, in the snapshot's terms: `up to 50 todos · up to 5
+ * comments each · at most 250`; `up to $limit todos` for a variable, `unbounded todos` for a list without a limit
+ * argument; `at most` only where two or more numbered lists multiply. A connection's list is named with its object
+ * (`up to 10 todoPages.edges`).
+ */
+export function boundLine(bound: ListBound): string {
+  const parts = bound.steps.map((step, index) => {
+    // `todoPages(first: 10).edges`: the list is named by the connection it is in.
+    const noun = step.label === step.field || step.label.startsWith(`${step.field}(`) ? step.field : `${/^[_A-Za-z]\w*/.exec(step.label)![0]}.${step.field}`;
+    const each = index ? ' each' : '';
+    if (step.by === 'argument') return `up to ${step.limit} ${noun}${each}`;
+    if (step.by === 'variable') return `up to $${step.variable} ${noun}${each}`;
+    return `unbounded ${noun}${each}`;
+  });
+  if (bound.steps.length > 1 && bound.atMost !== undefined) parts.push(`at most ${bound.atMost}`);
+  return parts.join(' · ');
+}
+
 /** What limits a list: the limit arguments of the field that `listLabel` takes them from. */
 export function listLimit(schema: SchemaModel, on: string, field: FieldNode): Pick<ListStep, 'limit' | 'variable' | 'by'> {
   const definition = schema.field(on, field.name.value);

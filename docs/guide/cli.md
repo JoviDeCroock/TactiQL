@@ -225,17 +225,30 @@ src/TodoItem.tsx:18:38: todo.author
       $detailed = !!(detailed), from "showAuthor" (src/TodoItem.tsx:18:8)
 ```
 
+Under each operation, a line says how many objects it fetches the read for, in the words of the operations
+snapshot: `up to 50 todos · up to 5 comments each · at most 250` for lists inside lists, `up to $limit todos` where a
+variable sets the limit, `unbounded todos` where no argument does.
+
 ```
-$ tactiql why src/TodoItem.tsx:5
-src/TodoItem.tsx:5:25: user.avatar
+$ tactiql why src/TodoItem.tsx:6
+src/TodoItem.tsx:6:25: user.avatar
   selects User.avatar in fragment TodoItem_Avatar_user (src/TodoItem.tsx) at avatar_70424ad1
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo → TodoItem_Avatar_user: data.todoAdded.author.avatar_70424ad1
+    sent with size: 24
   in query TodoListQuery via TodoItem_todo → TodoItem_Avatar_user: data.todos_10fafee0.author.avatar_70424ad1
+    up to $limit todos
+    sent with size: 24
+  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo → TodoItem_Avatar_user: data.todoPages_adc87858.edges.node.author.avatar_70424ad1
+    up to 2 todoPages.edges
+    sent with size: 24
 
-src/TodoItem.tsx:5:57: user.name
+src/TodoItem.tsx:6:57: user.name
   selects User.name in fragment TodoItem_Avatar_user (src/TodoItem.tsx) at name
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo → TodoItem_Avatar_user: data.todoAdded.author.name
   in query TodoListQuery via TodoItem_todo → TodoItem_Avatar_user: data.todos_10fafee0.author.name
+    up to $limit todos
+  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo → TodoItem_Avatar_user: data.todoPages_adc87858.edges.node.author.name
+    up to 2 todoPages.edges
 ```
 
 `tactiql why Todo.text` lists every read of a field in the project, one line each: where it is, its text, and the
@@ -243,7 +256,7 @@ operations that fetch the field because of it (`-> TodoListQuery data.todos_10fa
 conditional one. Ask it before renaming, removing or deprecating a field. A read on an interface the type implements
 counts, and so does, asked about an interface, a read on any type implementing it (the line says `on`). `--json` gives
 each read's `file`, `line`, `column`, `text`, `kind`, `on`, `field`, `arguments`, `deprecated` and `operations` (`name`,
-`path`, `via`, `when`, `sent`); a read the compiler lost (`untraced`) has none. When nothing reads the field the list is
+`path`, `via`, `when`, `sent`, `bound`, `limits`); a read the compiler lost (`untraced`) has none. When nothing reads the field the list is
 empty and the exit code 0; a type or field the schema does not have exits 2 and names the nearest one.
 
 `console.log(todo)` prints what the query fetched: the fields the code reads by name, not every field of the type. To see

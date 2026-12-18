@@ -17,7 +17,7 @@ import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
-import type { ListBound } from './list-bounds.ts';
+import { boundLine, type ListBound } from './list-bounds.ts';
 import { didYouMean, nearestNames, nearestTypeNames } from './nearest-names.ts';
 import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
@@ -146,6 +146,74 @@ function readAtIn(analysis: ModuleAnalysis, offset: number, asking: Asking, opti
   return result.kind === 'structural' && result.read ? describePlain(asking, result, offset) : undefined;
 }
 
+/** What an editor's hover says of a read (`hoverAt`): `readAt` with its operations, cut to what a hover holds. */
+export interface ReadHover {
+  /** The read's range, as `readAt` gives it. */
+  start: number;
+  end: number;
+  /** The fields it selects (`Todo.text`); for an untraced read, the ones it would. */
+  fields: string[];
+  /** The fragment or operation it adds the field to. */
+  landsIn?: { kind: 'operation' | 'fragment'; name: string };
+  /** Each operation that fetches it because of this read, once: when (as `why --brief` says it), and how many objects (`boundLine`). */
+  operations: { name: string; kind: string; when?: string; limits?: string }[];
+  /** A read the compiler does not follow: the error's code and first sentence, in place of operations. */
+  error?: { code: string; message: string };
+  /** The hover's Markdown, made from the fields above. */
+  markdown: string;
+}
+
+/** The most operations a hover lists; the rest are counted. */
+const HOVER_OPERATIONS = 6;
+
+/**
+ * What an editor's hover says of the read at an offset: its field, the fragment it lands in, the operations that fetch it
+ * because of it with their conditions and bounds (`up to 50 todos · up to 5 comments each · at most 250`); for a read
+ * the compiler does not follow, the error instead. Undefined where nothing is read (the editor's own hover then).
+ * The same `why` as `readAt` with `operations`: what the last check kept is reused, no other check is made.
+ */
+export function hoverAt(compiler: Compiler, file: string, offset: number): ReadHover | undefined {
+  const read = readAt(compiler, file, offset, { operations: true });
+  if (!read) return undefined;
+  // The field read, not the key fields a read handed whole adds (`edge.node` given to a component: `TodoEdge.node`).
+  const name = /([_$A-Za-z][\w$]*)\s*(?:\([\s\S]*\))?\s*$/.exec(read.text)?.[1];
+  const own = read.coordinates.filter((coordinate) => coordinate.field === name);
+  const fields = (own.length ? own : read.coordinates).map((coordinate) => `${coordinate.type}.${coordinate.field}`);
+  const root = read.roots[0];
+  const hover: Omit<ReadHover, 'markdown'> = { start: read.start, end: read.end, fields, ...(root ? { landsIn: { kind: root.kind, name: root.name } } : {}), operations: [] };
+  if (read.kind === 'untraced') {
+    const diagnostic = read.diagnostics.find((each) => each.severity === 'error') ?? read.diagnostics[0];
+    hover.error = diagnostic
+      ? { code: diagnostic.code, message: firstSentence(diagnostic.message) }
+      : { code: '', message: `The compiler cannot follow "${read.untraced?.text ?? read.text}" back to a query or a parameter.` };
+  } else {
+    const seen = new Set<string>();
+    for (const operation of read.operations ?? []) {
+      const limits = operation.bound && boundLine(operation.bound);
+      const entry = { name: operation.name, kind: operation.kind, ...(operation.when ? { when: operation.when } : {}), ...(limits ? { limits } : {}) };
+      const key = JSON.stringify(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hover.operations.push(entry);
+    }
+  }
+  return { ...hover, markdown: hoverMarkdown(hover) };
+}
+
+const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message)?.[0] ?? message;
+
+/** The Markdown of a hover: the field and where it lands, then a line per operation. */
+function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>): string {
+  const head = `**${hover.fields.join(' | ') || 'schema data'}**${hover.landsIn ? ` · in ${hover.landsIn.kind} \`${hover.landsIn.name}\`` : ''}`;
+  if (hover.error) return `${head}\n\nNot fetched: ${hover.error.code ? `${hover.error.code} ` : ''}${hover.error.message}`;
+  if (!hover.operations.length) return `${head}\n\nNo operation fetches it yet: nothing renders this with query data.`;
+  const lines = hover.operations.slice(0, HOVER_OPERATIONS).map((operation) =>
+    `- \`${operation.name}\`${operation.kind === 'query' ? '' : ` (${operation.kind})`}${operation.when ? ` · when \`${operation.when}\`` : ''}${operation.limits ? ` · ${operation.limits}` : ''}`);
+  const more = hover.operations.length - HOVER_OPERATIONS;
+  if (more > 0) lines.push(`- and ${more} more (\`tactiql why\`)`);
+  return `${head}\n\n${lines.join('\n')}`;
+}
+
 /** Every read that starts in a range of a module (a selection, a component), in source order. */
 export function readsIn(compiler: Compiler, file: string, start: number, end: number, options: ReadOptions = {}): ReadAt[] {
   const analysis = compiler.analyze(file);
@@ -205,7 +273,6 @@ function operationsOf(asking: Asking, inclusions: readonly WhyInclusion[]): Read
     seen.add(key);
     const ir = compiler.analyze(inclusion.operation.file)?.operations.find((operation) => operation.name === inclusion.operation.name);
     const when = formatConditions(inclusion.conditions);
-    const bound = asking.why.bound(inclusion);
     out.push({
       name: inclusion.operation.name,
       kind: inclusion.operation.kind,
@@ -215,7 +282,7 @@ function operationsOf(asking: Asking, inclusions: readonly WhyInclusion[]): Read
       path: [...inclusion.path],
       ...(when ? { when } : {}),
       ...(inclusion.sent?.length ? { sent: [...inclusion.sent] } : {}),
-      ...(bound ? { bound } : {}),
+      ...(inclusion.bound ? { bound: inclusion.bound } : {}),
     });
   }
   return out;
