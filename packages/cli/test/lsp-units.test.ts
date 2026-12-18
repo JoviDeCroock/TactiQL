@@ -14,7 +14,7 @@ import { Connection, type Message } from '../src/lsp/jsonrpc.ts';
 import { Project } from '../src/lsp/project.ts';
 import { serve } from '../src/lsp/server.ts';
 import { added, kindOf, keyOf, merged, type Kind } from '../src/lsp/stages.ts';
-import { applyChanges, editBetween, LineIndex, moveOffset, touches } from '../src/lsp/text.ts';
+import { applyChanges, editBetween, LineIndex, moveOffset, touches, touchesLines } from '../src/lsp/text.ts';
 import type { Diagnostic } from '@tactiql/compiler';
 
 describe('positions', () => {
@@ -47,7 +47,7 @@ describe('positions', () => {
     ]);
     expect(out).toBe('// party\r\nconst c = 2;\r\n');
     // Each change's edit, in the text before it.
-    expect(edits).toEqual([{ start: 17, end: 19, length: 5 }, { start: 0, end: 14, length: 0 }, { start: 16, end: 17, length: 1 }]);
+    expect(edits).toEqual([{ start: 17, end: 19, length: 5, text: 'party' }, { start: 0, end: 14, length: 0, text: '' }, { start: 16, end: 17, length: 1, text: 'c' }]);
     expect(applyChanges(out, [{ text: 'whole' }]).text).toBe('whole');
   });
 
@@ -55,7 +55,7 @@ describe('positions', () => {
     const before = 'one two three';
     const after = 'one 2 three';
     const edit = editBetween(before, after)!;
-    expect(edit).toEqual({ start: 4, end: 7, length: 1 });
+    expect(edit).toEqual({ start: 4, end: 7, length: 1, text: '2' });
     expect(moveOffset(2, edit, 'start')).toBe(2);
     expect(moveOffset(before.indexOf('three'), edit, 'start')).toBe(after.indexOf('three'));
     expect(moveOffset(before.indexOf('wo'), edit, 'start')).toBe(4);
@@ -64,23 +64,35 @@ describe('positions', () => {
     // A line inserted above: everything after it moves down by its length.
     expect(moveOffset(4, editBetween('x = 1;\n', '// new\nx = 1;\n')!, 'start')).toBe(11);
     // Typed right after a range: its end stays, its start does not move either; typed right before it: both move.
-    const typed = { start: 5, end: 5, length: 2 };
+    const typed = { start: 5, end: 5, length: 2, text: 'xx' };
     expect([moveOffset(2, typed, 'start'), moveOffset(5, typed, 'end')]).toEqual([2, 5]);
     expect([moveOffset(5, typed, 'start'), moveOffset(9, typed, 'end')]).toEqual([7, 11]);
   });
 
   it('says whether an edit changes the text of a range: typing at either end of it does not', () => {
     // The range [4, 8).
-    expect(touches({ start: 4, end: 4, length: 1 }, 4, 8)).toBe(false);
-    expect(touches({ start: 8, end: 8, length: 1 }, 4, 8)).toBe(false);
-    expect(touches({ start: 6, end: 6, length: 1 }, 4, 8)).toBe(true);
-    expect(touches({ start: 7, end: 9, length: 0 }, 4, 8)).toBe(true);
-    expect(touches({ start: 2, end: 4, length: 3 }, 4, 8)).toBe(false);
-    expect(touches({ start: 8, end: 10, length: 0 }, 4, 8)).toBe(false);
-    expect(touches({ start: 0, end: 12, length: 0 }, 4, 8)).toBe(true);
+    expect(touches({ start: 4, end: 4, length: 1, text: 'x' }, 4, 8)).toBe(false);
+    expect(touches({ start: 8, end: 8, length: 1, text: 'x' }, 4, 8)).toBe(false);
+    expect(touches({ start: 6, end: 6, length: 1, text: 'x' }, 4, 8)).toBe(true);
+    expect(touches({ start: 7, end: 9, length: 0, text: '' }, 4, 8)).toBe(true);
+    expect(touches({ start: 2, end: 4, length: 3, text: 'xxx' }, 4, 8)).toBe(false);
+    expect(touches({ start: 8, end: 10, length: 0, text: '' }, 4, 8)).toBe(false);
+    expect(touches({ start: 0, end: 12, length: 0, text: '' }, 4, 8)).toBe(true);
     // A change of the whole text touches only the part it differs in.
     expect(touches(editBetween('x = todo.author;', 'x = todo.author; y')!, 4, 15)).toBe(false);
     expect(touches(editBetween('x = todo.author;', 'x = todo .author;')!, 4, 15)).toBe(true);
+  });
+
+  it('says whether an edit is on the lines of a range: next to it on its line, or at either end of them', () => {
+    const text = 'a = 1;\r\n<Avatar user={user} />\nb = 2;';
+    const start = text.indexOf('Avatar');
+    const end = start + 'Avatar'.length;
+    const at = (offset: number) => ({ start: offset, end: offset, length: 1, text: 'x' });
+    expect(touchesLines(at(text.indexOf(' />')), text, start, end)).toBe(true);
+    expect(touchesLines(at(text.indexOf('<')), text, start, end)).toBe(true);
+    expect(touchesLines(at(text.indexOf('\nb')), text, start, end)).toBe(true);
+    expect(touchesLines(at(text.indexOf('1')), text, start, end)).toBe(false);
+    expect(touchesLines(at(text.indexOf('b')), text, start, end)).toBe(false);
   });
 });
 

@@ -76,11 +76,12 @@ export function textHash(text: string): string {
   return createHash('sha1').update(text).digest('base64');
 }
 
-/** One replacement in a text: `[start, end)` of the text before it became `length` code units. */
+/** One replacement in a text: `[start, end)` of the text before it became `text` (`length` code units). */
 export interface Edit {
   start: number;
   end: number;
   length: number;
+  text: string;
 }
 
 /** What one text became of another, as one edit: the part between their longest common start and end (undefined: the same). */
@@ -91,7 +92,7 @@ export function editBetween(before: string, after: string): Edit | undefined {
   while (prefix < shorter && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
   let suffix = 0;
   while (suffix < shorter - prefix && before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)) suffix++;
-  return { start: prefix, end: before.length - suffix, length: after.length - prefix - suffix };
+  return { start: prefix, end: before.length - suffix, length: after.length - prefix - suffix, text: after.slice(prefix, after.length - suffix) };
 }
 
 /**
@@ -111,7 +112,7 @@ export function applyChanges(text: string, changes: readonly ContentChange[]): {
     const index = new LineIndex(out);
     const start = index.offset(change.range.start);
     const end = Math.max(start, index.offset(change.range.end));
-    edits.push({ start, end, length: change.text.length });
+    edits.push({ start, end, length: change.text.length, text: change.text });
     out = out.slice(0, start) + change.text + out.slice(end);
   }
   return { text: out, edits };
@@ -136,6 +137,23 @@ export function moveOffset(offset: number, edit: Edit, side: 'start' | 'end'): n
  */
 export function touches(edit: Edit, start: number, end: number): boolean {
   return edit.start === edit.end ? start < edit.start && edit.start < end : edit.start < end && start < edit.end;
+}
+
+/**
+ * Whether an edit changes the lines `[start, end)` is on: it replaces or inserts anything from the
+ * start of the first to the end of the last (`text`: the text before the edit). Typing next to a
+ * range on its line can change what it says (an argument added after a call it points at).
+ */
+export function touchesLines(edit: Edit, text: string, start: number, end: number): boolean {
+  const lineStart = Math.max(text.lastIndexOf('\n', start - 1), text.lastIndexOf('\r', start - 1)) + 1;
+  const ends = [text.indexOf('\n', end), text.indexOf('\r', end)].filter((at) => at >= 0);
+  const lineEnd = ends.length ? Math.min(...ends) : text.length;
+  return edit.start <= lineEnd && edit.end >= lineStart;
+}
+
+/** A text after an edit. */
+export function applyEdit(text: string, edit: Edit): string {
+  return text.slice(0, edit.start) + edit.text + text.slice(edit.end);
 }
 
 /** A file's text on disk (undefined: not there, or not readable). */

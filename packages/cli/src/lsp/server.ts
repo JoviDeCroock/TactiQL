@@ -177,10 +177,11 @@ class Server {
         const { textDocument, contentChanges } = params as DidChangeParams;
         const document = this.document(textDocument.uri);
         if (!document) return;
-        const { text, edits } = applyChanges(document.text, contentChanges);
+        const before = document.text;
+        const { text, edits } = applyChanges(before, contentChanges);
         document.text = text;
         document.version = textDocument.version;
-        document.project?.change(document, edits);
+        document.project?.change(document, edits, before);
         return;
       }
       case 'textDocument/didSave': {

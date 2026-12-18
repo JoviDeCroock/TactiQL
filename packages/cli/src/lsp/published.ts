@@ -7,7 +7,7 @@
 import type { Document, ProjectHost } from './project.ts';
 import { DiagnosticSeverity, type CodeAction, type LspDiagnostic, type Range, type TextDocumentEdit, type WorkspaceEdit } from './protocol.ts';
 import { added, keyOf, merged, UNPARSABLE, type Kind } from './stages.ts';
-import { editBetween, LineIndex, moveOffset, readText, textHash, touches, type Edit } from './text.ts';
+import { applyEdit, editBetween, LineIndex, moveOffset, readText, textHash, touches, touchesLines, type Edit } from './text.ts';
 import type { JobResult, WireDiagnostic } from './wire.ts';
 
 export interface Entry {
@@ -29,26 +29,53 @@ export interface Published {
 const SEVERITY = { error: DiagnosticSeverity.Error, warning: DiagnosticSeverity.Warning, note: DiagnosticSeverity.Information } as const;
 
 /**
- * Entries of a file, moved through edits of its text in order (`text`: the text after them):
- * every offset each holds, its related locations in the file included. An entry whose own range
- * an edit changes is dropped: what it said was about text that is gone, and the stage that found
- * it says it again if it is still true.
+ * Entries of a file, moved through edits of its text in order (`before`, `text`: the text before
+ * and after them): every offset each holds, its related locations in the file included. An entry
+ * whose own range an edit changes is dropped: what it said was about text that is gone, and the
+ * stage that found it says it again if it is still true. So is one of a kind the next stages find
+ * again (`module`, `file`) when an edit is on the lines of its range: typing next to what it points
+ * at (an argument added to the call it is about) can make it untrue. One of kind `project` stays
+ * until the next whole check unless its own text changes.
  */
-export function moveEntries(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string): Entry[] {
+export function moveEntries(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string, before: string): Entry[] {
   if (!edits.length) return [...entries];
+  let moving = entries.map((entry) => ({ entry, diagnostic: entry.wire.diagnostic }));
+  let current = before;
+  for (const edit of edits) {
+    moving = moving.filter(({ entry, diagnostic }) => !touches(edit, diagnostic.start, diagnostic.end) &&
+      !(entry.kind !== 'project' && touchesLines(edit, current, diagnostic.start, diagnostic.end)));
+    moving = moving.map(({ entry, diagnostic }) => {
+      const related = diagnostic.related?.map((each) => (each.file === path ? { ...each, start: moveOffset(each.start, edit, 'start'), end: moveOffset(each.end, edit, 'end') } : each));
+      return { entry, diagnostic: { ...diagnostic, start: moveOffset(diagnostic.start, edit, 'start'), end: moveOffset(diagnostic.end, edit, 'end'), ...(related ? { related } : {}) } };
+    });
+    current = applyEdit(current, edit);
+  }
   const index = new LineIndex(text);
-  return entries.flatMap((entry): Entry[] => {
+  return moving.map(({ entry, diagnostic }) => ({ ...entry, wire: { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related: relatedIn(entry, diagnostic, path, index) } }));
+}
+
+/** An entry's related locations as published, those in `path` at the offsets `diagnostic` has now. */
+function relatedIn(entry: Entry, diagnostic: Entry['wire']['diagnostic'], path: string, index: LineIndex): Entry['wire']['related'] {
+  return entry.wire.related.map((each, at) => {
+    const moved = diagnostic.related?.[at];
+    return each.file === path && moved ? { ...each, range: index.range(moved.start, moved.end) } : each;
+  });
+}
+
+/**
+ * Entries of another file, whose related locations in `path` move through edits of its text (as
+ * `moveEntries`; an edit of a related location does not drop the entry). Undefined: none is there.
+ */
+export function moveRelated(entries: readonly Entry[], path: string, edits: readonly Edit[], text: string): Entry[] | undefined {
+  if (!edits.length || !entries.some((entry) => entry.wire.diagnostic.related?.some((each) => each.file === path))) return undefined;
+  const index = new LineIndex(text);
+  return entries.map((entry) => {
+    if (!entry.wire.diagnostic.related?.some((each) => each.file === path)) return entry;
     let diagnostic = entry.wire.diagnostic;
     for (const edit of edits) {
-      if (touches(edit, diagnostic.start, diagnostic.end)) return [];
-      const related = diagnostic.related?.map((each) => (each.file === path ? { ...each, start: moveOffset(each.start, edit, 'start'), end: moveOffset(each.end, edit, 'end') } : each));
-      diagnostic = { ...diagnostic, start: moveOffset(diagnostic.start, edit, 'start'), end: moveOffset(diagnostic.end, edit, 'end'), ...(related ? { related } : {}) };
+      diagnostic = { ...diagnostic, related: diagnostic.related!.map((each) => (each.file === path ? { ...each, start: moveOffset(each.start, edit, 'start'), end: moveOffset(each.end, edit, 'end') } : each)) };
     }
-    const related = entry.wire.related.map((each, at) => {
-      const moved = diagnostic.related?.[at];
-      return each.file === path && moved ? { ...each, range: index.range(moved.start, moved.end) } : each;
-    });
-    return [{ ...entry, wire: { ...entry.wire, diagnostic, range: index.range(diagnostic.start, diagnostic.end), related } }];
+    return { ...entry, wire: { ...entry.wire, diagnostic, related: relatedIn(entry, diagnostic, path, index) } };
   });
 }
 
@@ -118,6 +145,8 @@ let nextEntry = 1;
 /** What a project published, by file, and what it publishes next. */
 export class PublishedFiles {
   private readonly files = new Map<string, Published>();
+  /** Files whose related locations in an edited document moved since they were published. */
+  private readonly moved = new Set<string>();
   /** Documents not checked whose text differs from the one that is: cleared once, then sent nothing. */
   private readonly silenced = new WeakSet<Document>();
   private readonly host: ProjectHost;
@@ -139,10 +168,21 @@ export class PublishedFiles {
     return this.files.has(path);
   }
 
-  /** What is published of a file moves through edits of its open document (`text`: after them). */
-  move(path: string, edits: readonly Edit[], text: string): void {
+  /**
+   * What is published of a file moves through edits of its open document (`before`, `text`: the
+   * text before and after them), and so do related locations in it of other files, which are
+   * published again with the next stage's result.
+   */
+  move(path: string, edits: readonly Edit[], text: string, before: string): void {
     const published = this.files.get(path);
-    if (published) published.entries = moveEntries(published.entries, path, edits, text);
+    if (published) published.entries = moveEntries(published.entries, path, edits, text, before);
+    for (const [other, state] of this.files) {
+      if (other === path) continue;
+      const moved = moveRelated(state.entries, path, edits, text);
+      if (!moved) continue;
+      state.entries = moved;
+      this.moved.add(other);
+    }
   }
 
   /** A document is the one its path is checked as now: what is published of the path moves from `base`, the text it is in. */
@@ -150,7 +190,7 @@ export class PublishedFiles {
     this.silenced.delete(document);
     const published = this.files.get(document.path);
     const edit = published && editBetween(base, document.text);
-    if (published && edit) published.entries = moveEntries(published.entries, document.path, [edit], document.text);
+    if (published && edit) published.entries = moveEntries(published.entries, document.path, [edit], document.text, base);
   }
 
   /**
@@ -210,6 +250,12 @@ export class PublishedFiles {
         uris.push(...this.publishFile(path, entries));
       }
     }
+    // Related locations that moved with an edit of another document, in files this stage did not publish.
+    for (const path of this.moved) {
+      const published = this.files.get(path);
+      if (published && !uris.includes(this.uriOf(path))) uris.push(...this.publishFile(path, published.entries));
+    }
+    this.moved.clear();
     return uris;
   }
 

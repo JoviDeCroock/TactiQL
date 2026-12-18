@@ -143,12 +143,12 @@ export class Project {
     this.schedule.now();
   }
 
-  /** The document changed by `edits` (each in the text before it, in order): what is published of it moves with them. */
-  change(document: Document, edits: readonly Edit[]): void {
+  /** The document changed by `edits` (each in the text before it, in order) from `text`: what is published of it moves with them. */
+  change(document: Document, edits: readonly Edit[], text: string): void {
     this.revive();
     const before = this.documents.get(document.path);
     if (before === document) {
-      this.published.move(document.path, edits, document.text);
+      this.published.move(document.path, edits, document.text, text);
     } else {
       // Another URI of the file was the one checked: this one is now.
       this.activate(document, before?.text ?? readText(document.path) ?? '');

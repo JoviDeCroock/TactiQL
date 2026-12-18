@@ -24,6 +24,9 @@ const reader = (name: string) => `import type { User } from './graphql';\nconst 
 const ENTRY = "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
 const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
 type Action = { title: string; edit: { documentChanges: { textDocument: { uri: string; version: number | null }; edits: { range: Diagnostic['range']; newText: string }[] }[] } };
+/** A fragment argument TodoItem's own caller does not pass: TACTIQL1011 at the caller, found only linking. */
+const SIZED = ITEM.replace('function Avatar({ user }: { user: User })', 'function Avatar({ user, size }: { user: User; size: number })')
+  .replace('user.avatar({ size: 24 })', 'user.avatar({ size })');
 const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 const saving = (path: string) => ({ method: 'textDocument/didSave', params: { textDocument: { uri: uriOf(path) } } });
 const watched = (...changes: [string, number][]) =>
@@ -266,6 +269,53 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
         // What tactiql check --fix makes of it: the cast removed.
         expect(applyEdits(marked, actions[0]!.edit.documentChanges[0]!.edits)).toBe(marked.replace(' as any', ''));
       }
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('moves a related location in another open document with its edits, before the stage that finds it again (QA finding cross-related-offset)', { timeout: compileLimit(10) }, async () => {
+    const root = project('related-elsewhere');
+    const one = writeProjectFile(root, 'src/QAOne.tsx', reader('QAOne'));
+    writeProjectFile(root, 'src/QATwo.tsx', reader('QATwo'));
+    const entry = writeProjectFile(root, 'src/QAEntry.tsx', ENTRY);
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(one);
+      client.open(entry, RENDERS);
+      await client.covered('file', uriOf(one), mark);
+      const [found] = client.last(uriOf(one), mark).diagnostics;
+      const where = found!.relatedInformation!.find((each) => each.location.uri === uriOf(entry))!;
+      const was = textAt(RENDERS, where.location.range);
+      const above = `// above\n${RENDERS}`;
+      mark = client.mark;
+      client.change(entry, 2, above);
+      await client.checked('module', mark);
+      const moved = client.last(uriOf(one), mark).diagnostics[0]!.relatedInformation!.find((each) => each.location.uri === uriOf(entry))!;
+      expect(moved.location.range.start.line).toBe(where.location.range.start.line + 1);
+      expect(textAt(above, moved.location.range)).toBe(was);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('drops a diagnostic the idle check finds when an edit is on its line, next to its range (QA finding old-1)', { timeout: compileLimit(8) }, async () => {
+    const root = project('same-line');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(item, SIZED);
+      await client.covered('file', uriOf(item), mark);
+      expect(codes(client.last(uriOf(item), mark).diagnostics)).toEqual(['TACTIQL1011']);
+      // The argument passed, after the range of the diagnostic, on its line.
+      mark = client.mark;
+      client.change(item, 2, SIZED.replace('<Avatar user={todo.author} />', '<Avatar user={todo.author} size={24} />'));
+      await client.checked('module', mark);
+      expect(client.last(uriOf(item), mark).diagnostics).toEqual([]);
     } finally {
       expect(await client.stop()).toBe(0);
     }
