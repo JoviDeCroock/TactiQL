@@ -1,18 +1,19 @@
 /**
  * `isRefreshing(current.data.value)` for a live query (`api.live()`): `loading` with its data
  * shown, as for a component (`refreshing.ts`; a live query does not poll). Read in an effect, it
- * is followed as a signal: the effect runs again when it changes.
+ * is followed as a signal: the effect runs again when it changes. `isRefreshing(feed)` for a
+ * live feed: a page it shows asked again, never the page `loadMore()` asks for (`feed.loading`).
  */
 import { effect, signal } from '@preact/signals-core';
 import { cacheExchange as graphcache } from '@urql/exchange-graphcache';
 import { cacheExchange } from '@urql/core';
 import { describe, expect, it } from 'vitest';
-import { mutationExecutor, type CompiledDefinition } from '../src/client.ts';
+import { mutationExecutor, type CompiledDefinition, type CompiledFeedDefinition } from '../src/client.ts';
 import { afterCacheExchange, type OperationArtifact } from '../src/index.ts';
 import { connect, isRefreshing, isStale, refetch } from '../src/signals.ts';
 import { helpdeskServer, noteQuery, setStatus, ticketQuery } from './helpdesk.ts';
 import { gate } from './optimistic.ts';
-import { until } from './scenarios.ts';
+import { createServer, until } from './scenarios.ts';
 
 interface Shown {
   id: string;
@@ -87,5 +88,55 @@ describe.each([
     await until(() => expect(reader.last()).toBe('t2 LoginOPEN'));
     expect(reader.seen.filter((line) => line.includes('[refreshing]'))).toEqual([]);
     reader.stop();
+  });
+});
+
+/** Two todos a page by offset. */
+const listFeed: CompiledFeedDefinition = {
+  arity: 0,
+  artifact: {
+    kind: 'query',
+    name: 'LiveListPagesQuery',
+    id: 'live-list-pages',
+    document: 'query LiveListPagesQuery($offset: Int!, $limit: Int!) { todoList(offset: $offset, limit: $limit) { __typename id text } }',
+    typenames: ['Todo'],
+  },
+  variables: (param) => [{ offset: param ?? 0, limit: 2 }, param ?? 0],
+  read: (data) => (data as { todoList: unknown[] }).todoList,
+  next: (page, param) => ((page as unknown[]).length === 2 ? (param as number) + 2 : null),
+  pages: true,
+};
+
+describe.each([
+  ['the document cache', true],
+  ['Graphcache', 'graphcache'],
+] as const)('isRefreshing of a live feed (%s)', (_name, cache) => {
+  it('is true while refetch(feed) asks its pages again, and never while loadMore() loads a page', async () => {
+    const server = createServer(5);
+    let held: ReturnType<typeof gate> | undefined;
+    server.hold = (_number, variables) => ('offset' in variables ? held?.promise : undefined);
+    const feed = connect(server.client(cache === true ? true : graphcache())).live(listFeed);
+    const seen: string[] = [];
+    const stop = effect(() => {
+      const rows = (feed.pages.value as { text: string }[][]).flat().map((row) => row.text).join(',');
+      seen.push(`${rows}${feed.loading.value ? ' [loading]' : ''}${isRefreshing(feed) ? ' [refreshing]' : ''}`);
+    });
+    await until(() => expect(seen.at(-1)).toBe('t1,t2'));
+    held = gate();
+    const more = feed.loadMore();
+    await until(() => expect(seen.at(-1)).toBe('t1,t2 [loading]'));
+    held.release();
+    await more;
+    await until(() => expect(seen.at(-1)).toBe('t1,t2,t3,t4'));
+    expect(seen.filter((line) => line.includes('[refreshing]'))).toEqual([]);
+    held = gate();
+    server.todos[0]!.text = 'one';
+    const again = refetch(feed);
+    await until(() => expect(seen.at(-1)).toBe('t1,t2,t3,t4 [refreshing]'));
+    held.release();
+    await again;
+    await until(() => expect(seen.at(-1)).toBe('one,t2,t3,t4'));
+    stop();
+    feed.dispose();
   });
 });

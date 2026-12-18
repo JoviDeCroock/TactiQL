@@ -10,7 +10,7 @@
 import { CombinedError, createRequest, stringifyVariables, type Client, type DocumentInput, type OperationContext, type OperationResult } from '@urql/core';
 import { answerOf, cachelessFrom, cachePartial, carried, emptyFailure, fromNetwork, missedElsewhere, readCache, requestPolicyOf } from './client.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
-import { because, currentReason, requestOnItsWay, tagOf, type RequestTag } from './reasons.ts';
+import { because, currentReason, refreshing as refreshingKey, requestOnItsWay, tagOf, watchRefreshing, type RequestTag } from './reasons.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import { errorEntries, feedError, NO_ERRORS, queryError, type FeedError, type FeedFailure } from './errors.ts';
 import { guardAs, markStale, sentVariables, unguarded } from './guard.ts';
@@ -318,6 +318,8 @@ export interface PagesView {
   readonly errors: readonly QueryErrorEntry[];
   /** Its pages overlapped and are asked for again: what shows may change. */
   readonly stale: boolean;
+  /** A page it shows is asked for again, not by `loadMore()` nor a poll: `isRefreshing(feed)`. */
+  readonly refreshing: boolean;
 }
 
 /** A feed run outside rendering: `api.live()` of a feed definition (see `runPages`). */
@@ -334,11 +336,26 @@ export interface PagesRun {
   stop(): void;
 }
 
-/** What `errorsOf` and `isStale` say about a `Pages` object handed out. */
+/** What `errorsOf`, `isStale` and `isRefreshing` say about a `Pages` object handed out. */
 interface Handed {
   errors: readonly QueryErrorEntry[];
   stale: boolean;
+  refreshing: boolean;
 }
+
+/**
+ * `isRefreshing(feed)`: a page the list shows is asked for again (after a mutation, by
+ * `refetch(feed)`, `cache-and-network`), and not by a poll. A page `loadMore()` asked for is
+ * not one the list shows yet, and a feed whose list is of earlier arguments or `isStale` is not.
+ */
+const refreshingPages = (feed: Feed): boolean =>
+  feed.pages.some((page) => !!page.good && !page.more && refreshingKey(feed.client, page.key));
+
+/** Tells `told` whenever a request for one of the feed's pages goes out or is answered. */
+const watchPages = (feed: Feed, told: () => void): (() => void) => {
+  const stops = feed.pages.map((page) => watchRefreshing(feed.client, page.key, told));
+  return () => stops.forEach((stop) => stop());
+};
 
 /**
  * Whether two page parameters are the same: `Object.is` for primitives, and by
@@ -647,6 +664,8 @@ export function createPages(host: PagesHost) {
     return Object.keys(entity).find((key) => unguarded((entity as Record<string, unknown>)[key]) === raw);
   };
   const handed = new WeakMap<object, Handed>();
+  /** What a `Pages` object handed out last said (`handed` is another name inside `startPages`). */
+  const saidOf = (pages: Pages<unknown> | undefined) => (pages ? handed.get(pages) : undefined);
 
   /**
    * Orders requests: it advances with every result a page receives, so requests sent
@@ -1969,6 +1988,15 @@ export function createPages(host: PagesHost) {
     // effect above: `site.update` renders a mounted site only).
     const seen = directivesSeen(client);
     host.useEffect(() => onDirectivesChange(client, site.update, seen), [client, site]);
+    // `isRefreshing(feed)`: rendered again when a request asking again for a page it shows goes
+    // out or is answered. Watched again each commit: `loadMore()` adds pages.
+    host.useLayoutEffect(() => {
+      if (!rendered.complete || feed.skipped) return () => {};
+      return watchPages(current, () => {
+        const last = saidOf(site.last);
+        if (site.feed === current && last && !last.stale && refreshingPages(current) !== last.refreshing) site.update();
+      });
+    }, [site, current, rendered]);
     // Registered once a render of it has its data: Preact runs the layout effects of a render
     // that suspended, and never cleans them up. A feed watched so, its page one never in, would
     // say that page is on its way (`replacing`) for good, and hold a patch over it.
@@ -2077,7 +2105,9 @@ export function createPages(host: PagesHost) {
     // A nested feed's parent shown for its query's previous arguments (`keepPrevious`): so is the feed.
     const parentStale = !!feed.nested && typeof source?.value === 'object' && source.value !== null && host.parentStale(client, unguarded(source.value) as object);
     rendered.complete = true;
-    return handOutPages(site, shown, loading, feed.error, false, partial, backward, !!feed.refresh?.overlap || parentStale);
+    const checking = !!feed.refresh?.overlap || parentStale;
+    // Never on the server: the first client render matches its HTML.
+    return handOutPages(site, shown, loading, feed.error, false, partial, backward, checking, !checking && typeof document !== 'undefined' && refreshingPages(feed));
   };
 
   /**
@@ -2105,7 +2135,7 @@ export function createPages(host: PagesHost) {
   };
 
   /** The `Pages` object for a list: the one handed out last when nothing changed. */
-  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: FeedError | undefined, previous: boolean, partial: boolean, backward: boolean, checking = false): Pages<unknown> => {
+  const handOutPages = (site: Site, shown: Shown, loading: boolean, error: FeedError | undefined, previous: boolean, partial: boolean, backward: boolean, checking = false, refreshing = false): Pages<unknown> => {
     const last = site.last as (Pages<unknown> & PreviousPages<unknown>) | undefined;
     // Data of earlier arguments: the development check does not check the arguments of reads on it.
     for (const value of shown.values) markStale(value, previous);
@@ -2113,7 +2143,7 @@ export function createPages(host: PagesHost) {
     const values = backward ? inListOrder(shown.values) : shown.values;
     const more = !previous && shown.hasMore;
     if (last && last.pages === values && (backward ? last.hasPrevious : last.hasMore) === more && last.loading === loading && last.error === error &&
-      handed.get(last)?.stale === stale) {
+      handed.get(last)?.stale === stale && handed.get(last)?.refreshing === refreshing) {
       return last;
     }
     // A `{ previous }` feed: the pages in list order, and the members of its direction.
@@ -2127,7 +2157,7 @@ export function createPages(host: PagesHost) {
     const errors = partial && feed
       ? sources.flatMap((source) => givenErrors.get(source.good) ?? errorEntries(feed.query, source.good.error))
       : [];
-    handed.set(pages, { errors: errors.length ? Object.freeze(errors) : NO_ERRORS, stale });
+    handed.set(pages, { errors: errors.length ? Object.freeze(errors) : NO_ERRORS, stale, refreshing });
     sites.set(pages, site);
     site.last = pages;
     return pages;
@@ -2167,6 +2197,14 @@ export function createPages(host: PagesHost) {
     const unwatch = watch(feed);
     activate(feed);
     let view: PagesView | undefined;
+    // `isRefreshing`: watched again when the pages change (`loadMore()` adds one).
+    let watched: { keys: string; stop: () => void } | undefined;
+    const watchKeys = () => {
+      const keys = feed.pages.map((page) => page.key).join();
+      if (watched?.keys === keys) return;
+      watched?.stop();
+      watched = { keys, stop: watchPages(feed, () => { if (run.mounted && view && view.refreshing !== (!view.stale && !!view.values && refreshingPages(feed))) update(); }) };
+    };
     const read = (): PagesView => {
       // What a callback threw while the feed settled: the reader gets it.
       if (feed.thrown) throw feed.thrown.error;
@@ -2199,10 +2237,12 @@ export function createPages(host: PagesHost) {
         error: feed.error,
         errors: errors.length ? Object.freeze(errors) : NO_ERRORS,
         stale: !!feed.refresh?.overlap,
+        refreshing: !feed.refresh?.overlap && !!shown && refreshingPages(feed),
       };
+      if (run.mounted) watchKeys();
       // The same view when nothing changed: signals compare with `===`.
       if (view && view.values === next.values && view.hasMore === next.hasMore && view.loading === next.loading && view.error === next.error &&
-        view.stale === next.stale && (view.errors === next.errors || (!view.errors.length && !next.errors.length))) {
+        view.stale === next.stale && view.refreshing === next.refreshing && (view.errors === next.errors || (!view.errors.length && !next.errors.length))) {
         return view;
       }
       return (view = next);
@@ -2219,6 +2259,7 @@ export function createPages(host: PagesHost) {
         run.mounted = false;
         deactivate(feed);
         unwatch();
+        watched?.stop();
       },
     };
   };
@@ -2233,6 +2274,10 @@ export function createPages(host: PagesHost) {
     /** `isStale` for a `Pages` object; undefined for anything else. */
     isStale(target: unknown): boolean | undefined {
       return typeof target === 'object' && target !== null ? handed.get(target)?.stale : undefined;
+    },
+    /** `isRefreshing` for a `Pages` object; undefined for anything else. */
+    isRefreshing(target: unknown): boolean | undefined {
+      return typeof target === 'object' && target !== null ? handed.get(target)?.refreshing : undefined;
     },
     /** `refetch` for a `Pages` object `startPages()` returned; undefined for anything else. */
     refetcher(target: unknown): ((requestPolicy: RequestPolicy) => Promise<void>) | undefined {

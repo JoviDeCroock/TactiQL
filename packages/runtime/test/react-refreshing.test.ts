@@ -1,5 +1,6 @@
 import { Window } from 'happy-dom';
 import { describe } from 'vitest';
+import { refreshingFeedScenarios } from './refreshing-feeds.ts';
 import { refreshingScenarios } from './refreshing.ts';
 
 // react-dom decides whether it can use the DOM when it loads, so the window comes first.
@@ -27,6 +28,31 @@ let container: HTMLElement | undefined;
 
 describe('isRefreshing: a request asking again for what is on screen (React)', () => {
   refreshingScenarios(
+    {
+      h: createElement as never,
+      Suspense,
+      StrictMode,
+      Boundary,
+      effects: { useLayoutEffect: useLayoutEffect as never, useEffect: useEffect as never },
+      render(tree) {
+        if (!root) {
+          container = window.document.createElement('div') as unknown as HTMLElement;
+          root = createRoot(container);
+        }
+        root.render(tree as never);
+      },
+      text: () => container?.textContent ?? '',
+      unmount() {
+        root?.unmount();
+        root = undefined;
+      },
+    },
+    bindings,
+  );
+});
+
+describe('isRefreshing of a feed: a page asked again (React)', () => {
+  refreshingFeedScenarios(
     {
       h: createElement as never,
       Suspense,

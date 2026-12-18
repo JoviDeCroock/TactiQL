@@ -1709,6 +1709,8 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     isRefreshing(target) {
       const live = targetOf(target);
       if (live) return live.refreshing?.() ?? false;
+      const feed = pages.isRefreshing(target);
+      if (feed !== undefined) return feed;
       return (typeof target === 'object' && target !== null && handed.get(target)?.refreshing) || false;
     },
 
