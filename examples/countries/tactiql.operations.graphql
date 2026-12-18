@@ -1,15 +1,17 @@
 # tactiql operations: every request this app sends, field by field. Generated: do not edit.
 # `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
 # A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
-# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
-# a read changes nothing here. `__typename` is left out.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
 
 # App_ContinentsQuery · query · src/App.tsx › Continents · id e66e8d1bbd5e
 query App_ContinentsQuery {
   #@ read at src/App.tsx › Continents
-  continents {  # list
+  continents {  # list · unbounded
     #@ read at src/App.tsx › Continents
     code  # per item of continents
     #@ read at src/App.tsx › Continents
@@ -28,7 +30,7 @@ query CountryDetailsQuery($code: ID = "", $code_2: Boolean!) {
     #@ read at src/CountryDetails.tsx › CountryDetails
     emoji  # when $code_2
     #@ read at src/CountryDetails.tsx › CountryDetails
-    languages {  # list · when $code_2
+    languages {  # list · unbounded · when $code_2
       #@ read at src/CountryDetails.tsx › CountryDetails
       name  # per item of country(code: $code).languages · when $code_2
     }
@@ -44,7 +46,7 @@ query CountryDetailsQuery($code: ID = "", $code_2: Boolean!) {
 # useCountriesQuery · query · src/useCountries.ts › useCountries · id f045ae5dbad5
 query useCountriesQuery($continent: String, $namePattern: String) {
   #@ read at src/useCountries.ts › useCountries
-  countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } }) {  # list
+  countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } }) {  # list · unbounded
     #@ read at src/App.tsx › Countries, src/CountryRow.tsx › CountryRow · from src/useCountries.ts › useCountries `startQuery({ keepPrevious: true }).countries(...`
     code  # per item of countries(filter: { continent: { eq: $continent }, name: { regex: $namePattern } })
     #@ read at src/CountryRow.tsx › CountryRow · from src/useCountries.ts › useCountries `startQuery({ keepPrevious: true }).countries(...`

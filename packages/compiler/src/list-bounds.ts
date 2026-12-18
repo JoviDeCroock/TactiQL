@@ -41,6 +41,8 @@ export interface ListStep {
   label: string;
   /** Up to how many items: set when `by` is `argument`. */
   limit?: number;
+  /** The operation variable that limits it (`limit` of `$limit`): set when `by` is `variable`. */
+  variable?: string;
   /** `argument`: a number written in the document (a constant the compiler folded in); `variable`: an operation variable; `unbounded`: no limit argument. */
   by: 'argument' | 'variable' | 'unbounded';
 }
@@ -53,7 +55,7 @@ export interface ListBound {
 }
 
 /** What limits a list: the limit arguments of the field that `listLabel` takes them from. */
-export function listLimit(schema: SchemaModel, on: string, field: FieldNode): Pick<ListStep, 'limit' | 'by'> {
+export function listLimit(schema: SchemaModel, on: string, field: FieldNode): Pick<ListStep, 'limit' | 'variable' | 'by'> {
   const definition = schema.field(on, field.name.value);
   const limits = (field.arguments ?? []).filter((argument: ArgumentNode) => {
     if (!LIMIT_ARGUMENTS.includes(argument.name.value)) return false;
@@ -61,7 +63,8 @@ export function listLimit(schema: SchemaModel, on: string, field: FieldNode): Pi
     return !!type && getNamedType(type).name === 'Int' && !isListType(getNullableType(type));
   });
   if (!limits.length) return { by: 'unbounded' };
-  if (limits.some((argument) => argument.value.kind === Kind.VARIABLE)) return { by: 'variable' };
+  const variable = limits.find((argument) => argument.value.kind === Kind.VARIABLE)?.value;
+  if (variable?.kind === Kind.VARIABLE) return { variable: variable.name.value, by: 'variable' };
   const numbers = limits.flatMap((argument) => (argument.value.kind === Kind.INT ? [Number(argument.value.value)] : []));
   // `null` written for a limit: no limit.
   if (!numbers.length) return { by: 'unbounded' };

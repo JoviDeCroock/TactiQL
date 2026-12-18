@@ -1,11 +1,11 @@
 **tactiql diff against origin/main (merge base 012345678)**: 2 operations changed.
 
 <details>
-<summary><code>PageQuery</code>: + comments(first: 2) { id }   in todo(id: $id)</summary>
+<summary><code>PageQuery</code>: + comments(first: 2) { id }   up to 2 · in todo(id: $id)</summary>
 
 ```text
 PageQuery   src/Page.tsx:4
-  + comments(first: 2) { id }   in todo(id: $id)
+  + comments(first: 2) { id }   up to 2 · in todo(id: $id)
       read at src/Page.tsx:5
   persisted id  6c18d37f5a1c → 6ba4ab55faec
 ```

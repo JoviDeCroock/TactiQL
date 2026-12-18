@@ -19,6 +19,7 @@
           "kind": "list-field",
           "field": "comments(first: 2) { id }",
           "path": "todo(id: $id)",
+          "limit": "up to 2",
           "provenance": "read at src/Page.tsx:5"
         }
       ]

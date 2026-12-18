@@ -1,10 +1,12 @@
 # tactiql operations: every request this app sends, field by field. Generated: do not edit.
 # `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
 # A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
-# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
-# a read changes nothing here. `__typename` is left out.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
 
 # AllTodos_deleteTodoMutation · mutation · src/AllTodos.tsx › AllTodos · id 4a334ac139d0
 mutation AllTodos_deleteTodoMutation($id: ID!) {
@@ -72,7 +74,7 @@ subscription LatestTodo_todoAddedSubscription2 {
 # SearchQuery · query · src/Search.tsx › Search · id 3f99031248d4
 query SearchQuery($text: String!) {
   #@ read at src/Search.tsx › Search
-  search(text: $text) {  # list
+  search(text: $text) {  # list · unbounded
     ... on Todo {
       #@ read at src/Search.tsx › Search
       id  # per item of search(text: $text) · key
@@ -91,7 +93,7 @@ query SearchQuery($text: String!) {
 # TeamQuery · query · src/Team.tsx › Team · id 55e199fe7e32
 query TeamQuery {
   #@ read at src/Team.tsx › Team
-  todos(limit: 5) {  # list
+  todos(limit: 5) {  # list · up to 5
     #@ read at src/Team.tsx › Team
     author {  # per item of todos(limit: 5)
       #@ read at src/Team.tsx › Team
@@ -113,7 +115,7 @@ query TodoDetails_AuthorTodos_feedPagesQuery($id: ID!, $after: String) {
       #@ read at src/TodoDetails.tsx › AuthorTodos › feed
       todoPages(after: $after, first: 2) {
         #@ read at src/TodoDetails.tsx › AuthorTodos
-        edges {  # list
+        edges {  # list · up to 2
           #@ read at src/TodoDetails.tsx › AuthorTodos
           node {  # per item of todoPages(after: $after, first: 2).edges
             #@ read at src/TodoDetails.tsx › AuthorTodos
@@ -161,7 +163,7 @@ query TodoListQuery($limit: Int, $showComments: Boolean!) {
   #@ read at src/TodoList.tsx › TodoList
   openCount
   #@ read at src/TodoList.tsx › TodoList, src/TodoList.tsx › TodoList › onSubmit
-  todos(limit: $limit) {  # list
+  todos(limit: $limit) {  # list · up to $limit
     #@ read at src/TodoItem.tsx › TodoItem · from src/TodoList.tsx › TodoList `todo`
     author {  # per item of todos(limit: $limit)
       #@ read at src/TodoItem.tsx › Avatar · from src/TodoList.tsx › TodoList `todo`
@@ -172,7 +174,7 @@ query TodoListQuery($limit: Int, $showComments: Boolean!) {
       name  # per item of todos(limit: $limit)
     }
     #@ read at src/TodoList.tsx › TodoList
-    comments(first: 2) @include(if: $showComments) {  # list · per item of todos(limit: $limit)
+    comments(first: 2) @include(if: $showComments) {  # list · up to 2 · per item of todos(limit: $limit)
       #@ read at src/TodoList.tsx › TodoList
       author {  # per item of todos(limit: $limit) › comments(first: 2) · when $showComments
         id  # per item of todos(limit: $limit) › comments(first: 2) · when $showComments · key
@@ -258,7 +260,7 @@ query details_todoDetailsQuery($id: ID!) {
       #@ read at src/TodoDetails.tsx › AuthorTodos › feed
       todoPages(after: null, first: 2) {  # first page of TodoDetails_AuthorTodos_feedPagesQuery
         #@ read at src/TodoDetails.tsx › AuthorTodos
-        edges {  # list
+        edges {  # list · up to 2
           #@ read at src/TodoDetails.tsx › AuthorTodos
           node {  # per item of todoPages(after: null, first: 2).edges
             #@ read at src/TodoDetails.tsx › AuthorTodos
@@ -277,7 +279,7 @@ query details_todoDetailsQuery($id: ID!) {
       }
     }
     #@ read at src/TodoDetails.tsx › TodoDetails
-    comments(first: 5) {  # list
+    comments(first: 5) {  # list · up to 5
       #@ read at src/TodoDetails.tsx › TodoDetails
       body  # per item of comments(first: 5)
       #@ read at src/TodoDetails.tsx › TodoDetails
@@ -296,7 +298,7 @@ query feeds_allTodosPagesQuery($after: String) {
   #@ read at src/feeds.ts › allTodos
   todoPages(after: $after, first: 2) {
     #@ read at src/AllTodos.tsx › AllTodos, src/report.ts › allTexts
-    edges {  # list
+    edges {  # list · up to 2
       #@ read at src/AllTodos.tsx › AllTodos
       cursor  # per item of todoPages(after: $after, first: 2).edges
       #@ read at src/AllTodos.tsx › AllTodos, src/report.ts › allTexts
@@ -333,7 +335,7 @@ query pageQueries_todoCommentsQuery($id: ID!) {
   #@ read at src/pageQueries.ts › todoComments
   todo(id: $id) {
     #@ read at src/pageQueries.ts › todoComments
-    comments(first: 20) {  # list
+    comments(first: 20) {  # list · up to 20
       #@ read at src/TodoPage.tsx › Comments · from src/pageQueries.ts › todoComments `query.todo({ id })?.comments({ first: 20 }) ?...`
       body  # per item of comments(first: 20)
       #@ read at src/TodoPage.tsx › Comments · from src/pageQueries.ts › todoComments `query.todo({ id })?.comments({ first: 20 }) ?...`

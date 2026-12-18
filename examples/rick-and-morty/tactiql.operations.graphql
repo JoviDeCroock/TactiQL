@@ -1,10 +1,12 @@
 # tactiql operations: every request this app sends, field by field. Generated: do not edit.
 # `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
 # A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
-# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
-# a read changes nothing here. `__typename` is left out.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
 
 # EpisodePageQuery · query · src/EpisodePage.tsx › EpisodePage · id c501d41c7998
 query EpisodePageQuery($id: ID!) {
@@ -13,7 +15,7 @@ query EpisodePageQuery($id: ID!) {
     #@ read at src/EpisodePage.tsx › EpisodePage
     air_date
     #@ read at src/EpisodePage.tsx › EpisodePage
-    characters {  # list
+    characters {  # list · unbounded
       #@ read at src/CharacterCard.tsx › CharacterCard, src/EpisodePage.tsx › EpisodePage · from src/EpisodePage.tsx › EpisodePage `character`
       id  # per item of episode(id: $id).characters · key
       #@ read at src/CharacterCard.tsx › CharacterCard · from src/EpisodePage.tsx › EpisodePage `character`
@@ -43,7 +45,7 @@ query LocationPageQuery($id: ID!) {
     #@ read at src/LocationPage.tsx › LocationPage
     name
     #@ read at src/LocationPage.tsx › LocationPage
-    residents {  # list
+    residents {  # list · unbounded
       #@ read at src/CharacterCard.tsx › CharacterCard, src/LocationPage.tsx › LocationPage · from src/LocationPage.tsx › LocationPage `character`
       id  # per item of location(id: $id).residents · key
       #@ read at src/CharacterCard.tsx › CharacterCard · from src/LocationPage.tsx › LocationPage `character`
@@ -65,7 +67,7 @@ query queries_characterDetailsQuery($id: ID!) {
   #@ read at src/queries.ts › characterDetails
   character(id: $id) {
     #@ read at src/CharacterDetails.tsx › CharacterDetails
-    episode {  # list
+    episode {  # list · unbounded
       #@ read at src/EpisodeRow.tsx › EpisodeRow · from src/CharacterDetails.tsx › CharacterDetails `episode`
       episode  # per item of character(id: $id).episode
       #@ read at src/CharacterDetails.tsx › CharacterDetails, src/EpisodeRow.tsx › EpisodeRow · from src/CharacterDetails.tsx › CharacterDetails `episode`
@@ -115,7 +117,7 @@ query queries_characterListPagesQuery($page: Int, $filter: FilterCharacter) {
       next
     }
     #@ read at src/CharacterList.tsx › CharacterList › list
-    results {  # list
+    results {  # list · unbounded
       #@ read at src/CharacterCard.tsx › CharacterCard, src/CharacterList.tsx › CharacterList · from src/CharacterList.tsx › CharacterList `character`
       id  # per item of characters(filter: $filter, page: $page).results · key
       #@ read at src/CharacterCard.tsx › CharacterCard · from src/CharacterList.tsx › CharacterList `character`

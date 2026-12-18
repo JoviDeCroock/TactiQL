@@ -13,7 +13,10 @@
       "changes": [
         {
           "kind": "new-operation",
-          "field": "todo(id: $id) { comments(first: 10) { body id } id }"
+          "field": "todo(id: $id) { comments(first: 10) { body id } id }",
+          "lists": [
+            "comments(first: 10): up to 10"
+          ]
         }
       ]
     }
