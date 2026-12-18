@@ -2265,7 +2265,11 @@ export class Compiler implements AnalysisHost {
     return this.config.keyFields.length ? this.keyFieldsOf(type) : identityFields(this.schema, [], type, this.config.keys);
   }
 
-  /** Brings the compiler up to date with file changes. Invalidates all analyses. */
+  /**
+   * Brings the compiler up to date with file changes. Invalidates all analyses. A text given (an
+   * overlay, a file read again) is taken without its byte order mark, as the checker reads a file:
+   * offsets are in the text without it, whichever way it came.
+   */
   update(options: UpdateOptions = {}): void {
     // Without writes, the generated files in memory stay what codegen writes, whatever happens on disk.
     const onDisk = (files: readonly string[] | undefined) => (files ?? []).filter((file) => !this.generatedInMemory.has(file));
@@ -2273,7 +2277,7 @@ export class Compiler implements AnalysisHost {
     const deleted = onDisk(options.deleted);
     let changed = onDisk(options.changed);
     for (const [file, text] of Object.entries(options.overlay ?? {})) {
-      this.overlay.set(file, text);
+      this.overlay.set(file, withoutBom(text));
       this.shadowed.delete(file);
     }
     // Snapshots keep earlier overlays, so a file that changed on disk has to be
@@ -2282,17 +2286,17 @@ export class Compiler implements AnalysisHost {
     for (const file of onDisk(options.restored)) {
       if (!this.overlay.delete(file)) continue;
       this.shadowed.add(file);
-      if (existsSync(file)) once.set(file, readFileSync(file, 'utf8'));
+      if (existsSync(file)) once.set(file, withoutBom(readFileSync(file, 'utf8')));
       else if (!deleted.includes(file)) deleted.push(file);
     }
     for (const file of deleted) if (this.overlay.delete(file)) this.shadowed.add(file);
-    for (const file of created) if (this.shadowed.has(file) && existsSync(file)) once.set(file, readFileSync(file, 'utf8'));
+    for (const file of created) if (this.shadowed.has(file) && existsSync(file)) once.set(file, withoutBom(readFileSync(file, 'utf8')));
     const gone: string[] = [];
     for (const file of changed) {
       if (!this.overlay.has(file) && !this.shadowed.has(file)) continue;
       if (existsSync(file)) {
-        if (this.overlay.has(file)) this.overlay.set(file, readFileSync(file, 'utf8'));
-        else once.set(file, readFileSync(file, 'utf8'));
+        if (this.overlay.has(file)) this.overlay.set(file, withoutBom(readFileSync(file, 'utf8')));
+        else once.set(file, withoutBom(readFileSync(file, 'utf8')));
       } else {
         // The snapshot would keep the last text it was given: the file is deleted.
         if (this.overlay.delete(file)) this.shadowed.add(file);
@@ -5451,4 +5455,9 @@ function laterDefersNothing(operation: string, fragment: string, part: EmptyPart
   const why = reasons.length ? reasons.join('; ') : 'it selects only __typename, which the compiler selects with every object';
   return `<Later> defers nothing in ${operation}: everything ${fragment} selects comes with the first part (${why}). ` +
     'Read the slow fields only inside <Later>, or render the component without <Later>.';
+}
+
+/** A file's text as the checker reads it from disk: without a leading byte order mark. */
+function withoutBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }

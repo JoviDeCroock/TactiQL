@@ -164,6 +164,27 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a compiler for an editor on 
     }
   });
 
+  it('a byte order mark: offsets are in the text without it, whether the file is read from disk, given, or read again', { timeout: compileLimit(6) }, async () => {
+    const config = project(`bom-${backend}`);
+    const page = join(config.root, 'src', 'Page.tsx');
+    writeFileSync(page, `\uFEFF${UNCALLED}`);
+    const compiler = await Compiler.create(config, undefined, { writes: false });
+    try {
+      const at = () => compiler.moduleDiagnostics(page)!.map((diagnostic) => [diagnostic.code, diagnostic.start, diagnostic.end]);
+      const start = UNCALLED.indexOf('user.avatar');
+      expect(at()).toEqual([['TACTIQL1002', start, start + 'user.avatar'.length]]);
+      // Given as a buffer with its mark, and the file read again after the buffer ended.
+      compiler.update({ overlay: { [page]: `\uFEFF// a line\n${UNCALLED}` } });
+      expect(compiler.sourceTextOf(page)).toBe(`// a line\n${UNCALLED}`);
+      expect(at()).toEqual([['TACTIQL1002', start + 10, start + 10 + 'user.avatar'.length]]);
+      compiler.update({ restored: [page] });
+      expect(compiler.sourceTextOf(page)).toBe(UNCALLED);
+      expect(at()).toEqual([['TACTIQL1002', start, start + 'user.avatar'.length]]);
+    } finally {
+      compiler.close();
+    }
+  });
+
   it('checkerProcess: the pid of the checker, and a promise that settles when it ends', { timeout: compileLimit(6) }, async () => {
     const config = project(`process-${backend}`);
     const compiler = await Compiler.create(config, undefined, { writes: false });
