@@ -18105,11 +18105,10 @@ export class ModuleAnalysis extends Operations {
       if (!opaque.length && !unknown.length) {
         const instances = this.childInstances(node as Ast.JsxOpeningLikeElement, this.facts.parameterType(declared, 0),
           (name) => name === input.name || position(0, name).some((each) => mentionsTied(each)));
-        // (A key that names no field and is near one: TACTIQL1019 at it, below.)
-        const columns = childColumns(instances, (name) => typenames.some((typename) => !!this.schema.field(typename, name)), (literal) =>
-          !!this.misspeltNear(typenames, [literal.split('.')[0]!], 0, item));
-        for (const { path, prop } of columns.misspelt) {
-          this.misspeltKey(typenames, path.split('.'), 0, prop.value, this.shortText((node as Ast.JsxOpeningLikeElement).tagName), input.expression, item);
+        const columns = childColumns(instances, (name) => typenames.some((typename) => !!this.schema.field(typename, name)));
+        // (A key of the child's type parameter that names no field: TACTIQL1019 or TACTIQL1013 at it, or the rows' own.)
+        for (const { path, prop } of columns.unfielded) {
+          this.unfieldedKey(typenames, path.split('.'), 0, prop.value, this.shortText((node as Ast.JsxOpeningLikeElement).tagName), input.expression, item);
         }
         // (A child with a prop that takes a field name, `<Column field>`, `<Bar dataKey>`: a place to write one, see the end.
         // Not a `children` prop alone: chart.js's and react-window's come from the DOM's attributes and name nothing.)
@@ -18236,7 +18235,7 @@ export class ModuleAnalysis extends Operations {
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
-    for (const [name, at] of unfielded) this.misspeltKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
+    for (const [name, at] of unfielded) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
     const whole = !call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
       (!beside.length || beside.some((each) => !each.empty));
     if (whole) {
@@ -18264,7 +18263,8 @@ export class ModuleAnalysis extends Operations {
     // A call or `new` of code out of sight given the data whole at a place of its own type parameter, with nothing in the
     // call that names a field or reads one, and a result that does not give the data back (`Papa.unparse(todos)`,
     // `utils.json_to_sheet(todos)`, `useForm({ values: todo })`): the library consumed the data where it may read any field.
-    if (call && !curried && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
+    // (Not a call with a string at a name position that names no field: it names something, said above or the rows' own.)
+    if (call && !curried && !names.size && !unfielded.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
       this.consumedWhole(node as Ast.CallExpression, declared, own, tied, input, typenames)) {
       const list = this.facts.isList(this.withoutNullish(given));
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
@@ -19319,14 +19319,8 @@ export class ModuleAnalysis extends Operations {
         return;
       }
       if (!fields.length) {
-        if (rows && this.misspeltKey(types, path, at, written, callee, site, rows)) return;
-        if (!at) return;
-        if (this.reportedKeys.has(`${keyOf(written)}:${path.join('.')}`)) return;
-        this.reportedKeys.add(`${keyOf(written)}:${path.join('.')}`);
-        this.report('error', codes.computedKey, written,
-          `"${callee}" reads "${path.join('.')}" of "${this.shortText(site)}" by key, and "${name}" is no field of ${types.join(' or ')}: ` +
-            `it reads undefined at run time. Name a field of ${types.join(' or ')} there (${this.keyExample(types)}).`,
-          { recipe: 'type-key' });
+        if (rows) this.unfieldedKey(types, path, at, written, callee, site, rows);
+        else if (at) this.noFieldKey(types, path, at, written, callee, site);
         return;
       }
       if (fields.some((field) => field!.args.some((arg) => isNonNullType(arg.type)) || field!.args.length > 0)) {
@@ -19344,6 +19338,32 @@ export class ModuleAnalysis extends Operations {
       if (!named) return;
       types = this.schema.possibleTypes(named);
     }
+  }
+
+  /**
+   * A name, `path[at]`, written in `written` at a position known to take a key of the rows (see `libraryKeys`'
+   * `certainKeys`), that is no field of `types`: TACTIQL1019 where a field is near it (`misspeltKey`); nothing where the
+   * rows' own type has it or a name as near (`texts` of `Todo & { texts: number }`: the code's), or may have any (`any`);
+   * else TACTIQL1013, as a later name of a path that is no field: the library reads undefined there.
+   */
+  private unfieldedKey(types: readonly string[], path: readonly string[], at: number, written: Ast.Node, callee: string, site: Ast.Node, rows: Sync.Type): void {
+    if (this.misspeltKey(types, path, at, written, callee, site, rows)) return;
+    const name = path[at]!;
+    const own = /^\d+$/.test(name) ? undefined : this.rowsNames(rows, path.slice(0, at));
+    if (!own || own.includes(name)) return;
+    // (Near none of the fields, as `misspeltKey` found: one near here is a name of the rows' own.)
+    if (nearestNames(name, [...this.byKeyFields(types).keys(), ...own]).length) return;
+    this.noFieldKey(types, path, at, written, callee, site);
+  }
+
+  /** TACTIQL1013: a library reads `path` by key, and `path[at]` is no field of `types`, so it reads undefined at run time. */
+  private noFieldKey(types: readonly string[], path: readonly string[], at: number, written: Ast.Node, callee: string, site: Ast.Node): void {
+    if (this.reportedKeys.has(`${keyOf(written)}:${path.join('.')}`)) return;
+    this.reportedKeys.add(`${keyOf(written)}:${path.join('.')}`);
+    this.report('error', codes.computedKey, written,
+      `"${callee}" reads "${path.join('.')}" of "${this.shortText(site)}" by key, and "${path[at]}" is no field of ${types.join(' or ')}: ` +
+        `it reads undefined at run time. Name a field of ${types.join(' or ')} there (${this.keyExample(types)}).`,
+      { recipe: 'type-key' });
   }
 
   /**

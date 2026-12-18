@@ -2503,7 +2503,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // `map(todos, 'author.nmae')` was TACTIQL1013 with no name, and <Bar dataKey="txet"> kept the chart's TACTIQL1352.
     const result = compile('nearestField.tsx');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
-      ['9:55', '13:68', '17:56', '21:55', '25:52', '29:70', '32:70', '36:57', '43:20'].map((at) => `${at} TACTIQL1019 nearest-field`));
+      ['9:55', '13:68', '17:56', '21:55', '25:52', '29:70', '32:70', '36:57', '43:20', '50:52'].map((at) => `${at} TACTIQL1019 nearest-field`));
     const said = (line: number) => result.diagnostics.find((diagnostic) => diagnostic.line === line)!;
     expect(said(9).message).toContain('"txet" names no field of Todo, so nothing is fetched for it and it reads undefined at run time. ' +
       'It is most likely a misspelling of "text" of Todo: write \'text\'.');
@@ -2521,13 +2521,28 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(fixed(25)).toContain("map(startQuery().todos({ limit: 5 }), 'author.name')");
     expect(fixed(32)).toContain("'endCursor')");
     expect(fixed(43)).toContain('<Bar dataKey="text" />');
+    expect(fixed(50)).toContain("map(startQuery().todos({ limit: 7 }), 'text')");
     expect(said(36).fix).toBeUndefined();
     // The chart's other key is selected: the misspelt one reads nothing that is fetched.
     expect(rootFields(result.operations.find((operation) => operation.name === 'nearestField_ChartKeyQuery')!.document, 'todos')).toEqual(['done']);
     // Not said: the value of a `[key, value]` pair, a list of iteratees, a name of the rows' own type or as near to one,
-    // strings too far for their length; a string in a list of plain strings keeps its TACTIQL1352, as does a chart's key
-    // that names a property the code gave the rows.
-    expect(errors('nearestFieldQuiet.tsx')).toEqual(['25:21 TACTIQL1352', '49:84 TACTIQL1352']);
+    // also a chart's key. Strings too far for their length are TACTIQL1013 (no field, see below); a string in a list of
+    // plain strings keeps its TACTIQL1352.
+    expect(errors('nearestFieldQuiet.tsx')).toEqual(['45:28 TACTIQL1013', '45:56 TACTIQL1013', '45:86 TACTIQL1013', '45:118 TACTIQL1013', '49:84 TACTIQL1352']);
+  });
+
+  it('says a string at a key of the rows that names no field and is near none as TACTIQL1013, as a later name of a path', () => {
+    // Was on the merge of AP-b's rule: `map(todos, 'zzzz')` was a call given the data whole (TACTIQL1352, nothing in the
+    // call names a field); `sortBy(todos, 'zzzz')` said nothing; <Bar dataKey="zzzz"> kept the chart's TACTIQL1352.
+    const result = compile('noFieldKey.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
+      ['10:52', '14:55', '21:20'].map((at) => `${at} TACTIQL1013 type-key`));
+    expect(failures(result.diagnostics)[0]!.message).toBe(
+      '"map" reads "zzzz" of "startQuery().todos({ limit: 1 })" by key, and "zzzz" is no field of Todo: it reads undefined at run time. Name a field of Todo there (\'text\').');
+    const operations = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    // The chart's other keys are selected, and the rows' own names say nothing.
+    expect(rootFields(operations.noFieldKey_ChartKeyQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(operations.noFieldKey_RowsOwnKeyQuery!, 'todos')).toEqual(['text']);
   });
 
   it("says options a call hands a package that the compiler cannot see, where a member typed plain string names the field it reads, and selects one typed as field names", () => {
