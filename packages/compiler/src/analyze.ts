@@ -18561,21 +18561,23 @@ export class ModuleAnalysis extends Operations {
    * name (see `formUses`), and what it gives back is followed where it is read (see `formValue`).
    */
   /**
-   * Whether this module may make a package's form: it imports a value from a package other than React's, Preact's and
-   * TactiQL's own, by its text. A form is made by a call of such an import (or of a name this module gives one), so a
-   * module that imports none asks the checker nothing for the form rule. (A package's form hook re-exported by a module of
-   * the app and called here is not followed as a form: what it is given stays TACTIQL1352, see `libraryAny`.)
+   * Whether this module may make a package's form: it imports from react-hook-form, or from a package that depends on it
+   * (a kit that hands on its `useForm`), by the import's text and `formPackages` (the program's files and package.json
+   * files), so a module that imports none, and every module of a program without react-hook-form, asks the checker nothing
+   * for the form rule. (react-hook-form's hook re-exported by a module of the app and called here is not followed as a
+   * form: what it is given stays TACTIQL1352, see `libraryAny`.)
    */
   private formsPossible(): boolean {
     if (this.formsGate !== undefined) return this.formsGate;
     const k = this.kind;
-    this.formsGate = this.sourceFile.statements.some((statement) => {
+    const makers = this.host.formPackages();
+    this.formsGate = makers.size > 0 && this.sourceFile.statements.some((statement) => {
       if (statement.kind !== k.ImportDeclaration) return false;
       const declaration = statement as Ast.ImportDeclaration;
-      // (One that imports only types opens it too: that costs requests, it misses nothing.)
+      // (One that imports only types opens it too: a form's method typed by it may be handed here.)
       if (!declaration.importClause || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
-      const from = (declaration.moduleSpecifier as Ast.StringLiteral).text;
-      return !from.startsWith('.') && !from.startsWith('/') && !/^(react|react-dom|preact)(\/|$)|^@tactiql\//.test(from);
+      const steps = (declaration.moduleSpecifier as Ast.StringLiteral).text.split('/');
+      return makers.has(steps[0]!.startsWith('@') ? steps.slice(0, 2).join('/') : steps[0]!);
     });
     return this.formsGate;
   }

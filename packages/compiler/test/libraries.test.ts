@@ -9,9 +9,11 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { runtimeStub } from './projectRuntime.ts';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, resolveConfig, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
+import { BuildSession, Compiler, resolveConfig, writeSchemaModule, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'libraries');
 const file = (name: string) => join(root, 'src', 'libraries', name);
@@ -154,4 +156,40 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     expect(compile('formsWrapped.tsx').diagnostics.find((diagnostic) => diagnostic.line === 9)!.message)
       .toContain('Cannot tell which fields "useAppForm" reads on "todo"');
   });
+
+  it('follows a react-hook-form form once the package is installed, and one a package that depends on it hands on', async () => {
+    // The form rule is off in a program without react-hook-form (`formPackages`); an install brings its files in, and the
+    // session compiles every module again with it on.
+    const installed = join(import.meta.dirname, '..', 'node_modules');
+    const at = mkdtempSync(join(tmpdir(), 'tactiql-forms-'));
+    mkdirSync(join(at, 'src'));
+    mkdirSync(join(at, 'node_modules', '@types'), { recursive: true });
+    symlinkSync(join(installed, '@types', 'react'), join(at, 'node_modules', '@types', 'react'));
+    copyFileSync(runtimeStub, join(at, 'src', 'runtime.d.ts'));
+    for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(at, name));
+    // A kit that hands on react-hook-form's hook under its own name, and says it depends on it.
+    mkdirSync(join(at, 'node_modules', 'form-kit'));
+    writeFileSync(join(at, 'node_modules', 'form-kit', 'package.json'), JSON.stringify({ name: 'form-kit', types: 'index.d.ts', peerDependencies: { 'react-hook-form': '*' } }));
+    writeFileSync(join(at, 'node_modules', 'form-kit', 'index.d.ts'), "export { useForm as useKitForm } from 'react-hook-form';\n");
+    const body = (hook: string) => `import { startQuery } from './graphql';\nexport function useEdit() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n` +
+      `  const { register } = ${hook}({ defaultValues: todo });\n  return register('text');\n}\n`;
+    writeFileSync(join(at, 'src', 'edit.ts'), `import { useForm } from 'react-hook-form';\n${body('useForm')}`);
+    writeFileSync(join(at, 'src', 'kit.ts'), `import { useKitForm } from 'form-kit';\n${body('useKitForm')}`);
+    const session = new BuildSession({ config: { root: at, schema: 'schema.graphql', backend, keyFields: false } });
+    try {
+      await session.start(at, { serve: false, production: false });
+      const outcome = (name: string) => {
+        const result = session.transform(join(at, 'src', name), readFileSync(join(at, 'src', name), 'utf8'))!;
+        return [...result.errors.map((error) => error.code), ...result.operations.map((operation) => /\btext\b/.test(operation.document) ? 'text' : 'no text')];
+      };
+      // Not installed: its hook is typed any where it is imported.
+      expect([outcome('edit.ts'), outcome('kit.ts')]).toEqual([['TACTIQL1160', 'no text'], ['TACTIQL1160', 'no text']]);
+      symlinkSync(join(installed, 'react-hook-form'), join(at, 'node_modules', 'react-hook-form'));
+      expect(session.changed([{ file: join(at, 'node_modules', 'react-hook-form'), event: 'create' }]).map((file) => file.slice(at.length))).toEqual(['/src/edit.ts', '/src/kit.ts']);
+      expect([outcome('edit.ts'), outcome('kit.ts')]).toEqual([['text'], ['text']]);
+    } finally {
+      session.close();
+      rmSync(at, { recursive: true, force: true });
+    }
+  }, compileLimit(4));
 });

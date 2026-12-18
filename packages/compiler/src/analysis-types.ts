@@ -113,6 +113,8 @@ export interface AnalysisHost {
   memberFunctions(member: Member): Passed;
   /** The keys every call of a function passes for a parameter, or undefined (see `Compiler.keysPassed`). */
   keysPassed(fn: FnNode, index: number): string[] | undefined;
+  /** The packages a module may import a react-hook-form form from; none when react-hook-form is not in the program (see `Compiler.formPackages`). */
+  formPackages(): ReadonlySet<string>;
   /** Where what a function returns may be changed out of sight: a reference to it other than a call, or a call whose result is (see `Compiler.returnedUse`). */
   returnedUse(fn: FnNode): Ast.Node | undefined;
   /** What the values a function returns hold at a name, asked of its module (see `ModuleAnalysis.returnedValues`). */
