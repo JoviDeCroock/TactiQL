@@ -252,12 +252,13 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
       expect(codes(again)).toEqual(['TACTIQL1011']);
       expect(again[0]!.data?.id).not.toBe(kept.diagnostics[0]!.data?.id);
 
-      // Fixed: the module stage cannot know, so it stays; the linked stage clears it.
+      // Fixed on its line: the module stage cannot know, but an edit on the lines of a kept
+      // diagnostic drops it; the linked stage does not find it again.
       const passed = moved.replace('<Avatar user={todo.author} />', '<Avatar user={todo.author} size={24} />');
       mark = client.mark;
       client.change(item, 4, passed);
       await client.checked('module', mark);
-      expect(codes(client.last(uriOf(item), mark).diagnostics)).toEqual(['TACTIQL1011']);
+      expect(client.last(uriOf(item), mark)).toEqual({ uri: uriOf(item), version: 4, diagnostics: [] });
       await client.checked('file', mark);
       expect(client.last(uriOf(item), mark)).toEqual({ uri: uriOf(item), version: 4, diagnostics: [] });
 
