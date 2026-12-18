@@ -935,7 +935,10 @@ describe('tactiql CLI', () => {
     expect(missing.stderr).not.toContain('analysed the whole project');
     expect(missing.stderr).toMatch(/^No operation's name contains "NoSuchOperationAnywhere"\. The project has \d+ operations: pnpm exec tactiql print --json lists them\. /m);
     // A typo: the name it most likely meant.
-    expect((await tactiql('print', 'conditions_ConditinalQuery')).stderr).toContain('No operation\'s name contains "conditions_ConditinalQuery" (did you mean conditions_ConditionalQuery?).');
+    expect((await tactiql('print', 'conditions_ConditinalQuery')).stderr).toMatch(
+      /^No operation's name contains "conditions_ConditinalQuery"\. Did you mean "conditions_ConditionalQuery"\? The project has \d+ operations: /m);
+    expect((await tactiql('print', 'conditions_ConditinalQuery', '--json')).json.nearest).toEqual(['conditions_ConditionalQuery']);
+    expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).not.toHaveProperty('nearest');
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });

@@ -1441,11 +1441,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   if (unmatched.length) {
     const all = compiler.check();
     const known = [...all.operations, ...all.unsent].map((operation) => operation.name);
-    const nearest = unmatched.flatMap((name) => nearestName(name, known) ?? []);
+    const nearest = [...new Set(unmatched.flatMap((name) => nearestName(name, known) ?? []))];
     const listed = known.length <= 20 ? ` The operations: ${known.join(', ')}.` : ` The project has ${known.length} operations: tactiql print --json lists them.`;
     throw new UsageError(
-      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}${nearest.length ? ` (did you mean ${nearest.join(', ')}?)` : ''}.${listed} ` +
+      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}.${didYouMean(nearest)}${listed} ` +
         '"tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.',
+      'usage', undefined, nearest,
     );
   }
   if (looked && !context.json) context.log(looked);
