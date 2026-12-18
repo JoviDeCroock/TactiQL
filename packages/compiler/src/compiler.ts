@@ -80,7 +80,7 @@ import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
 import './analysis-frames.ts';
-import { assertWatched, entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
+import { assertWatched, currentFrame, entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 export interface LinkedOperation {
@@ -687,6 +687,12 @@ export class Compiler implements AnalysisHost {
   private filesInSnapshot: readonly string[] | undefined;
   /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
   private snapshotData = new Map<string, unknown>();
+  /**
+   * What a question asked from outside any frame reads (an editor's, the CLI's: `why`, `print --fields`), until the
+   * program changes. Nothing it computes outlives the snapshot, so it owes no other frame; one asked under a frame (a
+   * module's output) records in that frame instead.
+   */
+  private readonly questions: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
   private sourcesInSnapshot: readonly string[] | undefined;
   /** Module names by base name (see `moduleNameFor`), of the program. */
   private moduleNames: Map<string, Map<string, string>> | undefined;
@@ -929,6 +935,8 @@ export class Compiler implements AnalysisHost {
     forgetWalks(this);
     this.filesInSnapshot = undefined;
     this.snapshotData.clear();
+    this.questions.texts.clear();
+    this.questions.entered.clear();
     this.sourcesInSnapshot = undefined;
     this.moduleNames = undefined;
     this.naming = undefined;
@@ -2419,9 +2427,14 @@ export class Compiler implements AnalysisHost {
    * program changes. Plain data only, no nodes: it is built from analyses and links, each of which records what it read
    * in its own frame, and asked from outside any (an editor, the CLI).
    */
+  /** @internal The frame of a question asked from outside any frame, undefined under one (see `questions`). */
+  questionFrame(): ReadFrame | undefined {
+    return currentFrame() ? undefined : this.questions;
+  }
+
   perSnapshot<T>(name: string, build: () => T): T {
     if (this.snapshotData.has(name)) return this.snapshotData.get(name) as T;
-    const value = build();
+    const value = currentFrame() ? build() : within(this.questions, build);
     this.snapshotData.set(name, value);
     return value;
   }

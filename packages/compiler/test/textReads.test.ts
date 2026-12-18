@@ -114,7 +114,10 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'snapshot.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
   'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf'].map((name) =>
     [name, "a build session's bookkeeping: results it handed out and digests of files (`account`, under its own frame)"])),
-  'why.ts': Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts', 'schemaFieldNames', 'modulesByPath', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
+  'why.ts': {
+    ...Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts', 'schemaFieldNames', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
+    bounds: "an operation's list bounds by its id, parsed from its document and the schema: no source text",
+  },
   'scope.ts': Object.fromEntries(['states', 'computedNames', 'executorFields'].map((name) => [name, 'CLI questions after a check (`tactiql scope`): nothing kept'])),
   'text-reads.ts': { strays: 'the records', traced: 'the records', watched: 'the API modules watched', entries: "a ReadingCache's own entries, with what computing each read" },
   'node-keys.ts': { fileIds: 'ids of file names', fileIdOf: 'ids of file names' },
