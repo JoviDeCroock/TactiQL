@@ -5,12 +5,12 @@
 // a hit reads nothing a frame would not record; a function an analysis makes for later is
 // `Lazy` (made by `framed`, run under its maker's frame); and a full check, a scoped check and
 // a transform of the todos example read nothing outside a frame.
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { BuildSession, Compiler, resolveConfig, type BackendName, type BuildMode } from '../src/index.ts';
 import { ReadingCache, readText, within, type ReadFrame } from '../src/text-reads.ts';
 
 const src = join(import.meta.dirname, '../src');
@@ -24,7 +24,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   analyses: 'each analysis is a frame: `analyze` runs it (`run`), which enters it',
   analysisUses: 'the records themselves',
   linkUses: 'the records themselves',
-  diagnosticUses: 'the records themselves',
+  outputUses: 'the records themselves',
   links: 'a link is a frame (`link`), which the frame asking enters',
   unattributed: 'the reads with no frame, emptied with the snapshot',
   serverGraph: 'its reads go to its own frame (`ServerGraph.frame`); whoever takes it owes every file (`WHOLE_PROJECT`)',
@@ -45,6 +45,81 @@ const PLAIN: Readonly<Record<string, string>> = {
   filesInSnapshot: "the program's file names",
 };
 
+/** Modules whose class fields belong to one frame: filled and read only under it. */
+const OWN_FRAME: Readonly<Record<string, string>> = {
+  'analyze.ts': "a ModuleAnalysis's own, under its frame: its ways in from outside are framed (analysis-frames.ts)",
+  'ambient-values.ts': 'a section of ModuleAnalysis',
+  'checker-access.ts': 'a section of ModuleAnalysis',
+  'fragment-arguments.ts': 'a section of ModuleAnalysis',
+  'hoisting.ts': 'a section of ModuleAnalysis',
+  'operations.ts': 'a section of ModuleAnalysis',
+  'places.ts': 'a section of ModuleAnalysis',
+  'queries-as-signals.ts': 'a section of ModuleAnalysis',
+  'syntax-helpers.ts': 'a section of ModuleAnalysis',
+  'write-rule.ts': 'a section of ModuleAnalysis',
+  'operation-link.ts': "an OperationLink's own: one link, under the link's frame",
+};
+
+/**
+ * Every other long-lived map or set of the compiler that is no ReadingCache, with why a frame
+ * that takes an entry reads no text it does not record: the fields of shared objects (and of
+ * the compiler outside `bind()`), and module-level maps.
+ */
+const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'compiler.ts': {
+    baseNamesOfChanged: 'file names',
+    linkBindings: 'keyed by a linked operation, which its taker had from `link`, which enters the link',
+    emptied: 'IR made from the key, which its taker had from an analysis it entered',
+    standIns: 'IR made from the key, which its taker had from an analysis it entered',
+    overlay: 'the texts an editor gave: what an update reads, not a frame',
+    miscased: 'file names',
+    sharedReads: 'keyed by a linked operation, which its taker had from `link`; made from `projectQueries` (WHOLE_PROJECT)',
+    carried: 'keyed by a linked operation, which its taker had from `link`; made from `projectQueries` (WHOLE_PROJECT)',
+    callerNames: 'names (the `names` dependency)',
+    watchesImporters: 'file names (the `importers` dependency)',
+    searchedMembers: 'member names (the `names` dependency)',
+    staleQueries: 'file names',
+    searchingKeys: 'a cycle guard',
+    noted: 'keyed by a linked operation, which its taker had from `link`',
+    notesOf: 'keyed by a linked operation, which its taker had from `link`',
+  },
+  'facts.ts': Object.fromEntries(['declaredSignatures', 'propertyTypes', 'propertySymbols', 'callSignatures', 'argumentsByType', 'childrenByType', 'objectNames',
+    'directNames', 'carriedNames', 'held', 'executorKinds', 'arrays', 'symbolTypes', 'parameterTypes', 'aliases', 'ownNames', 'deepNamesOf', 'definitions', 'apis']
+    .map((name) => [name, 'types, symbols and names of the checker: no node (a declaration is a handle, recorded where it resolves)']).concat(
+    [['referencesByFile', 'handles: `referencesInFile` records the file for every frame that asks, the first and each later one']])),
+  'link.ts': {
+    computing: 'a cycle guard',
+    planning: 'a cycle guard',
+    overflowing: "set while computing `complete`, whose entries replay what that read; read with the fragment's arguments",
+  },
+  'callers.ts': {
+    files: 'source files: `textOf` and `filesContaining` record the file for the frame that asks',
+    bridges: 'source files: `textOf` and `filesContaining` record the file for the frame that asks',
+    byToken: 'file names by token: a file that starts naming one is the `names` dependency',
+    resolutions: 'import resolutions: the `importers` dependency',
+    canonical: 'paths',
+    nonlocalReferences: 'a flag of a source file its asker read, recorded where it took the file',
+  },
+  'shared-fields.ts': Object.fromEntries(['contributors', 'argumentsBy', 'counts', 'sorted', 'entries'].map((name) =>
+    [name, 'what the queries of the project read, kept across edits: whoever asks owes every file (WHOLE_PROJECT in `sharedFields`, `readsOn`, `argumentsRead`, `projectQueries`)'])),
+  'field-writes.ts': {
+    active: 'a recursion of summaries: taking one replays the frame that began it (`makers`)',
+    provisional: 'a recursion of summaries: taking one replays the frame that began it (`makers`)',
+    makers: 'the frames themselves',
+  },
+  'server.ts': { loads: "the server graph's, read under its own frame (WHOLE_PROJECT for whoever takes the graph)" },
+  'schema.ts': { possible: 'the schema' },
+  'snapshot.ts': { sections: 'the snapshot of a build session: printed operations, no checker data' },
+  'build.ts': Object.fromEntries(['handed', 'dependents', 'operations', 'seen', 'accounted', 'prepared', 'snapshotChanges', 'snapshotReached', 'notesOf'].map((name) =>
+    [name, "a build session's bookkeeping: results it handed out and digests of files (`account`, under its own frame)"])),
+  'why.ts': Object.fromEntries(['placesOf', 'keyedOf', 'siteContexts', 'schemaFieldNames', 'modulesByPath', 'documents', 'files', 'structural'].map((name) => [name, 'CLI questions after a check (`print --why`): nothing kept'])),
+  'scope.ts': Object.fromEntries(['states', 'computedNames', 'executorFields'].map((name) => [name, 'CLI questions after a check (`tactiql scope`): nothing kept'])),
+  'text-reads.ts': { strays: 'the records', traced: 'the records', watched: 'the API modules watched', entries: "a ReadingCache's own entries, with what computing each read" },
+  'node-keys.ts': { fileIds: 'ids of file names', fileIdOf: 'ids of file names' },
+  'link-functions.ts': { lackingBySchema: 'the schema' },
+  'fields.ts': { branchOf: 'a flag of a guard its asker holds' },
+};
+
 describe('text reads', () => {
   it('every cache bind() empties replays what its entries read, or says why it reads none', () => {
     const text = read('compiler.ts');
@@ -56,6 +131,26 @@ describe('text reads', () => {
     expect(unexplained, 'a new per-snapshot cache: a ReadingCache, or a row of PLAIN with why a hit reads no text').toEqual([]);
     expect(Object.keys(PLAIN).filter((name) => !emptied.has(name) || caches.has(name)), 'rows of PLAIN bind() no longer empties as a plain cache').toEqual([]);
     expect(caches.size).toBeGreaterThan(10);
+  });
+
+  it('every other long-lived cache is a ReadingCache, belongs to one frame, or says why it reads no text', () => {
+    const files = readdirSync(src).filter((file) => file.endsWith('.ts'));
+    const text = read('compiler.ts');
+    const start = text.indexOf('  private bind(): void {');
+    const emptied = new Set([...text.slice(start, text.indexOf('\n  }\n', start)).matchAll(/this\.(\w+)(?:\.clear\(\)| = undefined;)/g)].map((match) => match[1]!));
+    const found: Record<string, string[]> = {};
+    for (const file of files) {
+      const source = read(file);
+      const fields = OWN_FRAME[file] ? [] : [...source.matchAll(/^ {2}(?:(?:private|protected|public|readonly|static) )*(\w+)(?:: [^=\n]+)? = new (?:Map|WeakMap|Set|WeakSet)</gm)].map((match) => match[1]!);
+      const modules = [...source.matchAll(/^(?:const|let) (\w+) = new (?:Map|WeakMap|Set|WeakSet)</gm)].map((match) => match[1]!);
+      const names = [...fields, ...modules].filter((name) => file !== 'compiler.ts' || !emptied.has(name));
+      if (names.length) found[file] = names.sort();
+    }
+    const unexplained = Object.entries(found).flatMap(([file, names]) => names.filter((name) => !SHARED[file]?.[name]).map((name) => `${file}: ${name}`));
+    expect(unexplained, 'a new cache: a ReadingCache, or a row of SHARED with why a frame taking an entry reads no text it does not record').toEqual([]);
+    const stale = Object.entries(SHARED).flatMap(([file, rows]) => Object.keys(rows).filter((name) => !found[file]?.includes(name)).map((name) => `${file}: ${name}`));
+    expect(stale, 'rows of SHARED for caches that are gone or ReadingCaches now').toEqual([]);
+    for (const file of Object.keys(OWN_FRAME)) expect(files, 'a module of OWN_FRAME that is gone').toContain(file);
   });
 
   it('a cache entry is owed by the frame that computed it, as by each that finds it later', () => {
@@ -105,7 +200,7 @@ afterAll(() => {
 function copy(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-text-reads-')));
   projects.push(root);
-  cpSync(example, root, { recursive: true, filter: (path) => !relative(example, path).startsWith('node_modules') });
+  cpSync(example, root, { recursive: true, filter: (path) => !/^(node_modules|\.)/.test(relative(example, path)) });
   symlinkSync(join(example, 'node_modules'), join(root, 'node_modules'));
   return root;
 }
@@ -140,4 +235,20 @@ describe.each<BackendName>(['typescript', 'tsrs'])('text reads of the todos exam
       compiler.close();
     }
   }, compileLimit(6));
+
+  it.each<[string, BuildMode]>([['dev', { serve: true, production: false }], ['watch', { serve: false, production: false }], ['build', { serve: false, production: true }]])(
+    'reads nothing outside a frame when a build session starts in %s mode, and when it serves every module', async (_, mode) => {
+      const root = copy();
+      const session = new BuildSession({ config: { root, backend, ...settings } });
+      try {
+        await session.start(root, mode);
+        const compiler = session.compiler!;
+        expect([...compiler.textReads().unattributed.keys()], 'read with no frame by the start').toEqual([]);
+        if (mode.serve) for (const module of compiler.sourceFiles()) session.transform(module, readFileSync(module, 'utf8'));
+        else compiler.check();
+        expect([...compiler.textReads().unattributed.keys()], 'read with no frame after it').toEqual([]);
+      } finally {
+        session.close();
+      }
+    }, compileLimit(6));
 });

@@ -4,6 +4,7 @@
  * without needing the checker or holding onto syntax trees.
  */
 import type { PropertyNames } from './facts.ts';
+import { currentFrame, replay, type ReadFrame } from './text-reads.ts';
 
 /**
  * What a function writes, as its callers see it: the property names it writes on objects
@@ -109,12 +110,24 @@ export class FieldWriteCycles {
   /** Functions on the stack, with the last round of each (undefined on the first pass). */
   private readonly active = new Map<string, WriteRound | undefined>();
   private readonly provisional = new Map<string, FieldWrites>();
+  /** The frame each function's summary was begun under: a module that takes a summary another made owes what that frame owes. */
+  private readonly makers = new Map<string, ReadFrame | undefined>();
+
+  /** Records that the running frame took a summary the frame that began it made (see text-reads.ts). */
+  private owe(key: string): void {
+    const maker = this.makers.get(key);
+    if (maker && maker !== currentFrame()) replay(maker);
+  }
 
   summarize(key: string, source: WriteSource): FieldWrites {
     const known = this.provisional.get(key);
     // An assumption about a function that has since finished would hide its actual writes.
-    if (known?.pending && [...known.pending].every((pending) => this.active.has(pending))) return known;
+    if (known?.pending && [...known.pending].every((pending) => this.active.has(pending))) {
+      this.owe(key);
+      return known;
+    }
     if (this.active.has(key)) {
+      this.owe(key);
       const previous = this.active.get(key);
       const writes = source.unknownWrites('assumed');
       for (const write of previous?.writes ?? []) if (!write.assumed) writes.push(write);
@@ -122,6 +135,7 @@ export class FieldWriteCycles {
     }
 
     this.active.set(key, undefined);
+    this.makers.set(key, currentFrame());
     try {
       for (let round = 0; ; round++) {
         const scan = source.scan();
@@ -146,7 +160,10 @@ export class FieldWriteCycles {
       }
     } finally {
       this.active.delete(key);
-      if (!this.active.size) this.provisional.clear();
+      if (!this.active.size) {
+        this.provisional.clear();
+        this.makers.clear();
+      }
     }
   }
 }
