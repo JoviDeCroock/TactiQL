@@ -64,7 +64,7 @@ import * as optimism from './optimistic.ts';
 import { createPages, sameParam, type PagesRun, type PagesView } from './pages.ts';
 import { answeredSince, lastWrite } from './ledger.ts';
 import { callDirectives, changedBy, onDirectivesChange, type DirectiveValues } from './directives.ts';
-import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, readingNow } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, readingNow, refreshing as refreshingKey } from './reasons.ts';
 import { followParts, pageError, partsMissing, place } from './parts.ts';
 
 export { defineQuery, definePages, isDefinition, isFeedDefinition } from './client.ts';
@@ -315,6 +315,13 @@ function live(clients: Clients, compiled: CompiledDefinition, argument: unknown,
     refetch: (requestPolicy) => refetch(requestPolicy),
     errors: () => state.errors,
     stale: () => state.stale,
+    // `loading` with the argument's data shown, but not for a poll (the request log's tag): read as a
+    // signal, so what calls it (a component, an effect, a `computed`) follows it.
+    refreshing: () => {
+      if (!loading.value) return false;
+      const { client, key, data, stale } = state;
+      return data !== undefined && !stale && !!client && key !== undefined && refreshingKey(client, key);
+    },
   };
 
   const publish = (next: State) => {
@@ -1392,4 +1399,9 @@ export function errorsOf(target: unknown): readonly QueryErrorEntry[] {
 /** Whether a live query started with `keepPrevious: true` shows the data of an earlier argument. */
 export function isStale(target: unknown): boolean {
   return targetOf(target)?.stale() ?? false;
+}
+
+/** Whether the network is being asked again for the data a live query shows, not by a poll: `loading` with its data shown. */
+export function isRefreshing(target: unknown): boolean {
+  return targetOf(target)?.refreshing?.() ?? false;
 }

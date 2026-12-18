@@ -5007,7 +5007,7 @@ describe('schema module', () => {
     expect(code).not.toMatch(/Mutation|Subscription/);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@tactiql/runtime";
-      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale } from "@tactiql/runtime/react";
+      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, isRefreshing as $isRefreshing } from "@tactiql/runtime/react";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client } from "@tactiql/runtime/react";"
     `);
   });
@@ -5061,6 +5061,13 @@ describe('schema module', () => {
 
       /** Whether a query started with \`{ keepPrevious: true }\` shows the data of earlier arguments while new data loads. */
       export const isStale: (target: unknown) => boolean = $isStale as never;
+
+      /**
+       * Whether the network is being asked again for the arguments a query (or feed) shows, from the request
+       * going out until its answer is in: after a mutation, \`refetch()\`, \`cache-and-network\`. Not for a poll,
+       * a first load, \`loadMore()\`, nor while \`isStale\` shows data of earlier arguments.
+       */
+      export const isRefreshing: (target: unknown) => boolean = $isRefreshing as never;
 
       /** Runs definitions, ad-hoc queries, mutations and subscriptions on a urql client: \`connect(client)\`. */
       export interface $Api {
@@ -5155,7 +5162,7 @@ describe('schema module', () => {
     `);
     expect(code.split('\n').slice(2, 5).join('\n')).toMatchInlineSnapshot(`
       "import { defineQuery as $defineQuery, definePages as $definePages, connect as $connect } from "@tactiql/runtime";
-      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, startMutation as $startMutation, startSubscription as $startSubscription } from "@tactiql/runtime/react";
+      import { startQuery as $startQuery, useAction as $useAction, startPages as $startPages, refetch as $refetch, errorsOf as $errorsOf, isStale as $isStale, isRefreshing as $isRefreshing, startMutation as $startMutation, startSubscription as $startSubscription } from "@tactiql/runtime/react";
       import type { FetchOptions as $FetchOptions, WatchState as $WatchState, Watching as $Watching, Pages as $Pages, PreviousPages as $PreviousPages, PagesOptions as $PagesOptions, QueryErrorEntry as $QueryErrorEntry, QueryOptions as $QueryOptions, RefetchOptions as $RefetchOptions, Client as $Client, MutationOptions as $MutationOptions, EntityRef as $EntityRef, SubscriptionOptions as $SubscriptionOptions, StreamOptions as $StreamOptions } from "@tactiql/runtime/react";"
     `);
     expect(code.slice(code.indexOf('export interface $Mutation'))).toMatchInlineSnapshot(`

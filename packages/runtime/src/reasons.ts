@@ -944,6 +944,30 @@ export function requestOnItsWay(client: Client, key: number): boolean {
   return onItsWaySince(client, key);
 }
 
+/** A poll's request (`refetch`, cause `poll`): as the request log tags it. */
+const polls = (operation: Operation) => {
+  const tag = tagOf(operation);
+  return tag?.reason === 'refetch' && tag.cause?.name === 'poll';
+};
+
+/**
+ * Whether the network is being asked again for the key (`isRefreshing`): a `network-only`
+ * request of it is on its way, or an ask again that such a request answers, other than a
+ * poll's. A mutation's ask, `refetch()`, `cache-and-network` asking after the cache answered,
+ * the refresh of restored data: what the request log lists, by the same tags. The caller asks
+ * only of a key whose data is on screen: a first load is not a refresh.
+ */
+export function refreshing(client: Client, key: number): boolean {
+  const state = tagging.get(client);
+  return !!state && state.ledger.requests(key).some((operation) => !polls(operation));
+}
+
+/** Tells `told` a microtask after what `refreshing(client, key)` looks at changed; returns what stops it. */
+export function watchRefreshing(client: Client, key: number, told: () => void): () => void {
+  tagRequests(client);
+  return tagging.get(client)!.ledger.watch(key, told);
+}
+
 /**
  * The answer of the key's `network-only` request on its way, when one is that was sent
  * after this client's last write (or after `since`, a patch's tick): what `refetch` takes

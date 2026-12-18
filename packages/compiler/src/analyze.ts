@@ -56,7 +56,7 @@ import {
   type GraphQLInputType,
 } from 'graphql';
 import type { Ast, Sync } from './backend.ts';
-import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, ERRORS_OF, IS_STALE, LATER, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
+import { CONNECT, DEFINE_PAGES, DEFINE_QUERY, ERRORS_OF, IS_REFRESHING, IS_STALE, LATER, LIVE, REFETCH, START_MUTATION, START_PAGES, START_QUERY, START_SUBSCRIPTION, USE_ACTION } from './codegen.ts';
 import { loadedBy, loaderArgument, loadsModule, replacedBy, type Loaded } from './loader.ts';
 import { childColumns, type ChildInstance, type ChildProp } from './children-columns.ts';
 import { codes, type Code, type Diagnostic, type RecipeId } from './diagnostics.ts';
@@ -12092,7 +12092,7 @@ export class ModuleAnalysis extends Operations {
     // The generated entry points take no schema data, except `refetch()`, which only
     // needs to know which query to run again.
     const generated = node.kind === this.kind.CallExpression ? this.generatedEntry(node as Ast.CallExpression) : undefined;
-    if (generated === REFETCH || generated === ERRORS_OF || generated === IS_STALE) return this.checkRefetch(node as Ast.CallExpression, generated);
+    if (generated === REFETCH || generated === ERRORS_OF || generated === IS_STALE || generated === IS_REFRESHING) return this.checkRefetch(node as Ast.CallExpression, generated);
     if (generated === START_QUERY || generated === START_PAGES) return;
     // A provider of a context that carries schema data: its readers' fragments are spread
     // on its value (see `spreadContextReaders`).

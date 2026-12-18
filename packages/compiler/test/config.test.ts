@@ -44,7 +44,7 @@ describe('runtime setting', () => {
   it('rejects a module of your own that lacks what the generated module imports', async () => {
     const partial = project('partial', 'export function startQuery(): never { throw new Error(); }\n');
     await expect(Compiler.create(resolveConfig({ root: partial, schema: 'schema.graphql', runtime: './runtime', backend: 'typescript' }))).rejects.toThrow(
-      'tactiql: the runtime "./runtime" does not export useAction, defineQuery, definePages, startPages, refetch, errorsOf, isStale, connect, FetchOptions, ' +
+      'tactiql: the runtime "./runtime" does not export useAction, defineQuery, definePages, startPages, refetch, errorsOf, isStale, isRefreshing, connect, FetchOptions, ' +
         'WatchState, Watching, Pages, PreviousPages, PagesOptions, QueryErrorEntry, QueryOptions, RefetchOptions, Client, QueryBoundary, which the generated module imports.',
     );
     const complete = project('complete', [

@@ -55,7 +55,7 @@ import {
 } from './client.ts';
 import { isRestored, sharedRender, streams } from './hydration.ts';
 import { answeredSince, lastWrite, now as tickNow } from './ledger.ts';
-import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, restComing, tagOf, tagRequests, whenRead, type RequestCause } from './reasons.ts';
+import { answerOnItsWay, answerOrAsk, because, becauseUnless, currentReason, isPartError, isRestoredPart, readingNow, refreshing as refreshingKey, restComing, tagOf, tagRequests, watchRefreshing, whenRead, type RequestCause } from './reasons.ts';
 import { askedAgain, followParts, pageError, partGiven, partsEnded, partsMissing, place } from './parts.ts';
 import { errorEntries, NO_ERRORS, queryError } from './errors.ts';
 import { guardData, markStale } from './guard.ts';
@@ -194,6 +194,8 @@ export interface Bindings {
   errorsOf(target: unknown): readonly QueryErrorEntry[];
   /** Whether what a query shows belongs to earlier arguments (`keepPrevious`); see the generated `isStale`. */
   isStale(target: unknown): boolean;
+  /** Whether the network is being asked again for the arguments a query shows (not by a poll); see the generated `isRefreshing`. */
+  isRefreshing(target: unknown): boolean;
   /**
    * `startQuery(definition, arg?, options?)`: runs a definition (see `defineQuery`) and
    * returns what its callback reads from the data. Source code calls it this way; it is
@@ -326,6 +328,8 @@ interface QuerySite {
   /** The latest result of the request on screen, and whether it is being refreshed. */
   last: object | undefined;
   loading: boolean;
+  /** What `isRefreshing` said of the data the last render handed out: the call site renders again when it changes. */
+  refreshing: boolean;
   /**
    * The request the call site mounted with while its client was hydrating (no query on it
    * had committed yet): `cache-and-network` and `network-only`, the call's or the client's,
@@ -361,10 +365,11 @@ interface Root {
   request: Fetch | undefined;
 }
 
-/** What `errorsOf` and `isStale` say about data `startQuery()` handed out. */
+/** What `errorsOf`, `isStale` and `isRefreshing` say about data `startQuery()` handed out. */
 interface Handed {
   errors: readonly QueryErrorEntry[];
   stale: boolean;
+  refreshing: boolean;
 }
 
 export { skippedBy };
@@ -372,7 +377,7 @@ export { skippedBy };
 export { sameShape };
 const NO_VARIABLES: Record<string, unknown> = Object.freeze({}) as Record<string, unknown>;
 const IDLE = Object.freeze({ pending: false, error: undefined });
-const NOT_STALE: Handed = Object.freeze({ errors: NO_ERRORS, stale: false });
+const NOT_STALE: Handed = Object.freeze({ errors: NO_ERRORS, stale: false, refreshing: false });
 
 /**
  * One subscription stream, from when it is opened until it is closed. Events and a
@@ -1258,6 +1263,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
         empty: undefined,
         last: undefined,
         loading: false,
+        refreshing: false,
         // Hydrating: no query committed on the client yet, or a <Hydrate> restored this one's result.
         hydrating: mounting && (!committed.has(client) || isRestored(client, key, hydratingHTML)) ? key : undefined,
         handed: undefined,
@@ -1421,10 +1427,11 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       // the call site had is let go, so asking again later is a first load.
       site.good = undefined;
       const empty = (site.empty ??= Object.freeze({ __typename: artifact.skip!.root }));
+      // As many dependencies as the effect of a call site that is sent (`[site, good, stale]`, below).
       useLayoutEffect(() => {
         site.shown = undefined;
         return () => {};
-      }, [site, empty]);
+      }, [site, empty, false]);
       // In place of the hold of a call site that is sent (below): the same hooks in the same order.
       useLayoutEffect(() => () => {}, [site, client, key, held, parts]);
       const value = handOut(empty, artifact, variables);
@@ -1584,8 +1591,14 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       site.shown = good;
       // The call site shows another request now: overlays held over the one before may go (rule 3).
       if (before !== undefined && before !== good.key) optimism.moved(client);
-      return () => {};
-    }, [site, good]);
+      // `isRefreshing`: rendered again when a request asking again for what it shows goes out or is
+      // in, though urql's hook has nothing new to hand out (a held call site, a key already stale).
+      if (stale) return () => {};
+      const shownKey = good.key;
+      return watchRefreshing(client, shownKey, () => {
+        if (refreshingKey(client, shownKey) !== site.refreshing) site.update();
+      });
+    }, [site, good, stale]);
     // What a held call site rendered of the request `awaitResult` reads (see `partCame`).
     const rendered = held ? awaited.get(client)?.get(key)?.result : undefined;
     useLayoutEffect(() => {
@@ -1634,6 +1647,10 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     // does not check the arguments of reads made on it (they are the new ones).
     const value = handOut(patched, artifact, good.variables);
     markStale(value, stale);
+    // Asked again for these arguments while they show: not for data of earlier ones (`isStale`'s), not
+    // on the server, nor in the render that hydrates the server's HTML (it shows what the server did).
+    const refreshing = !stale && !hydratingHTML && typeof document !== 'undefined' && refreshingKey(client, good.key);
+    site.refreshing = refreshing;
     // The objects the parts arrive on, for `<Later>`: retrying asks the request again, as `refetch` does.
     // A `<Later>` that retries asks the request again, as `refetch` does (`refetch: retry`).
     if (partsOwnErrors && request) {
@@ -1643,7 +1660,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const retry = () => void because({ reason: 'refetch', cause: { name: 'retry' } }, () => execute(request, 'network-only', true)).catch(() => {});
       place(client, key, artifact, patched, retry, partial, result.operation?.key === key ? (result as OperationResult) : undefined, good);
     }
-    const state = stale || good.errors.length ? { errors: good.errors, stale } : NOT_STALE;
+    const state = stale || refreshing || good.errors.length ? { errors: good.errors, stale, refreshing } : NOT_STALE;
     handed.set(value as object, state);
     remember(value, patched, site, request!);
     if (!read) return value;
@@ -1687,6 +1704,12 @@ export function createBindings(hooks: UrqlHooks): Bindings {
       const feed = pages.isStale(target);
       if (feed !== undefined) return feed;
       return (typeof target === 'object' && target !== null && handed.get(target)?.stale) || false;
+    },
+
+    isRefreshing(target) {
+      const live = targetOf(target);
+      if (live) return live.refreshing?.() ?? false;
+      return (typeof target === 'object' && target !== null && handed.get(target)?.refreshing) || false;
     },
 
     startPages(artifact, variables, ...rest) {

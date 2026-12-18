@@ -1764,13 +1764,13 @@ const entries = {
     ],
   },
   TACTIQL1066: {
-    title: 'refetch() is not given what startQuery() or startPages() returned',
+    title: 'refetch(), errorsOf(), isStale() or isRefreshing() is not given what startQuery() or startPages() returned',
     topic: 'pagination',
-    rule: 'Refetch what startQuery() or startPages() returned',
+    rule: 'Give the helpers what startQuery() or startPages() returned',
     explanation:
-      'refetch() runs the query that returned its argument again, and the runtime knows which one only for the value ' +
-      'startQuery() or startPages() returned (or a hook returned of it). Data read from a query, or received by a component, ' +
-      'cannot tell which query it came from.',
+      'refetch() runs the query that returned its argument again, and errorsOf(), isStale() and isRefreshing() tell of that ' +
+      'query. The runtime knows which one only for the value startQuery() or startPages() returned (or a hook returned of it). ' +
+      'Data read from a query, or received by a component, cannot tell which query it came from.',
     recipes: [
       {
         id: 'refetch-query',
@@ -3329,7 +3329,7 @@ const entries = {
     title: 'A helper is given a result of a definition that may not be an object, away from where it starts',
     rule: 'Ask about the const startQuery() returned',
     explanation:
-      'errorsOf(), isStale() and refetch() find what they ask about by the value startQuery() returned. Called on the name a ' +
+      'errorsOf(), isStale(), isRefreshing() and refetch() find what they ask about by the value startQuery() returned. Called on the name a ' +
       'const declares with startQuery(definition, arg), they are compiled against that call, whatever the definition returns. ' +
       'Anywhere else (a prop, what a hook returned, another variable) they get only the value, and a string, a number or null ' +
       'cannot tell which query it came from: the helper would find nothing.',
