@@ -249,11 +249,25 @@ calling it, data cast to `any`); when you stop typing, what the queries of every
 with the queries of other modules their reads are part of, so that an edit in one file shows and
 clears problems in another, open or not; on save, the whole project, as `tactiql check` reports it
 (an operations snapshot that is not what codegen would write is a problem of its file, whose quick
-fix, also from the problems list, writes it again). A step shows only what it can
-know: a problem only a later step sees stays until that step runs, and a file that does not parse
-keeps its diagnostics until it parses again. A diagnostic kept that way follows the text it points
-at, and goes away as soon as you edit that text; the step that found it shows it again if it is
-still true.
+fix, also from the problems list, writes it again). The whole project is also checked again after a
+change on disk that can move problems into files you have not opened: a module of the project
+created, changed or deleted, the snapshot written, or the config, the schema or a tsconfig changed.
+A step shows only what it can know: a problem only a later step sees stays until that step runs,
+so a snapshot that your edits make out of date shows when you save them. A file that does not parse
+keeps the diagnostics it had until it parses again, where `tactiql check` reports the parse error
+(TACTIQL2008) that your editor's TypeScript already shows. A diagnostic kept that way follows the
+text it points at, and goes away as soon as you edit a line it covers (one only a save finds: the
+text it covers); the step that found it shows it again if it is still true.
+
+A quick fix for a file you have open is an edit of the version that was checked, which the editor
+refuses once you have changed the text. A fix that writes a file you have not opened (the snapshot,
+another module), or any fix in an editor that cannot apply an edit to a given version, runs on the
+server when you choose it: the server makes the edit only if the files are still the text it
+checked, and otherwise says so and leaves them alone; ask for the fix again once the file is
+checked. An editor that can do neither is offered no quick fix for such a diagnostic. A file open
+under two paths, through a symbolic link, is checked as the text of the path you opened or changed
+last; the other path shows the same diagnostics while its text is the same, and none while it
+differs, rather than ones found in other text.
 
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server loads the
