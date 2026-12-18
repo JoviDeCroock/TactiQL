@@ -9,7 +9,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
-import type { FromWorker, Job, JobResult, Ready } from './wire.ts';
+import type { Position } from './text.ts';
+import type { FromWorker, HoverAnswer, Job, JobResult, Ready } from './wire.ts';
 
 export interface CheckerEvents {
   /** A line for the log (the worker's own error). */
@@ -44,6 +45,9 @@ export class Checker {
   private closing: Promise<void> | undefined;
   private restarting: Promise<void> | undefined;
   private release: (() => void) | undefined;
+  /** Hovers asked of the worker, by id: each is answered, or settled with nothing when the worker stops. */
+  private readonly hovers = new Map<number, (hover: HoverAnswer['hover']) => void>();
+  private hoverIds = 0;
 
   constructor(configFile: string, root: string, events: CheckerEvents) {
     this.configFile = configFile;
@@ -69,6 +73,7 @@ export class Checker {
     worker.on('exit', () => {
       if (this.worker !== worker) return;
       this.worker = undefined;
+      this.settleHovers();
       // Ended on its own (or terminated): its checker is not closed by it.
       if (!this.release) endChecker(this.checkerPid);
       this.release?.();
@@ -82,6 +87,22 @@ export class Checker {
 
   post(job: Job): void {
     this.worker?.postMessage(job);
+  }
+
+  /** A hover of the worker (see `runHover`), after the jobs given it before; nothing when no worker runs or it stops first. */
+  hover(file: string, text: string, position: Position): Promise<HoverAnswer['hover']> {
+    const worker = this.worker;
+    if (!worker || this.closed || this.closing) return Promise.resolve(undefined);
+    const id = ++this.hoverIds;
+    return new Promise((resolve) => {
+      this.hovers.set(id, resolve);
+      worker.postMessage({ type: 'hover', id, file, text, position });
+    });
+  }
+
+  private settleHovers(): void {
+    for (const resolve of this.hovers.values()) resolve(undefined);
+    this.hovers.clear();
   }
 
   private received(worker: Worker, message: FromWorker): void {
@@ -109,6 +130,10 @@ export class Checker {
         return;
       case 'error':
         this.events.error(message);
+        return;
+      case 'hover':
+        this.hovers.get(message.id)?.(message.hover);
+        this.hovers.delete(message.id);
         return;
     }
   }
@@ -161,6 +186,8 @@ export class Checker {
         resolve();
       };
       worker.postMessage({ type: 'close' });
+      // What it would still answer is dropped from now on.
+      this.settleHovers();
       if (this.events.cutting()) {
         this.interrupted++;
         endChecker(pid);

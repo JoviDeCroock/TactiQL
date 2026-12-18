@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { BYTE_ORDER_MARK, hasByteOrderMark, type Diagnostic } from '@tactiql/compiler';
 import type { Kind, Stage } from './stages.ts';
-import { LineIndex, textHash, type Range } from './text.ts';
+import { LineIndex, textHash, type Position, type Range } from './text.ts';
 
 export interface Job {
   type: 'job';
@@ -74,14 +74,35 @@ export interface Ready {
   snapshot: string | undefined;
 }
 
+/**
+ * A hover asked of the worker, at a position of an open document's `text` (as the editor has it: a
+ * byte order mark, CR LF line ends): answered only while the compiler holds that text.
+ */
+export interface HoverAsk {
+  type: 'hover';
+  id: number;
+  file: string;
+  text: string;
+  position: Position;
+}
+
+export interface HoverAnswer {
+  type: 'hover';
+  id: number;
+  /** What `hoverAt` says, its range in the text asked about; undefined: nothing read there, or the compiler holds other text. */
+  hover: { markdown: string; range: Range } | undefined;
+  ms: number;
+}
+
 export type FromWorker =
   | Ready
   | JobResult
+  | HoverAnswer
   | { type: 'failed'; message: string }
   | { type: 'error'; message: string; generation: number; stage: Stage; ended: boolean }
   | { type: 'closed'; watchdogs: number; timers: number };
 
-export type ToWorker = Job | { type: 'close' };
+export type ToWorker = Job | HoverAsk | { type: 'close' };
 
 /**
  * The worker's side: ranges for one result, each file's text read once (the checker's, else the

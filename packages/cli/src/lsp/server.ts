@@ -17,6 +17,8 @@ import {
   TextDocumentSyncKind,
   type FixArguments,
   type CodeActionParams,
+  type Hover,
+  type HoverParams,
   type DidChangeParams,
   type FileEvent,
   type InitializeParams,
@@ -123,6 +125,8 @@ class Server {
           return this.connection.reply(id, null);
         case 'textDocument/codeAction':
           return this.connection.reply(id, this.codeActions(params as CodeActionParams));
+        case 'textDocument/hover':
+          return this.connection.reply(id, await this.hover(params as HoverParams));
         case 'workspace/executeCommand':
           return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':
@@ -158,6 +162,7 @@ class Server {
         positionEncoding: 'utf-16',
         textDocumentSync: { openClose: true, change: TextDocumentSyncKind.Incremental, save: { includeText: false } },
         codeActionProvider: { codeActionKinds: ['quickfix'] },
+        hoverProvider: true,
         executeCommandProvider: { commands: [FIX_COMMAND] },
       },
       serverInfo: { name: 'tactiql', version: this.version },
@@ -326,6 +331,14 @@ class Server {
     if (!project) return [];
     const ids = new Set((params.context.diagnostics ?? []).flatMap((diagnostic) => (typeof diagnostic.data?.id === 'number' ? [diagnostic.data.id] : [])));
     return project.codeActions(path, document, params.range, ids);
+  }
+
+  /** What the read at a position of an open document fetches (`Project.hover`); null elsewhere, and for a text that is no longer the document's. */
+  private async hover(params: HoverParams): Promise<Hover | null> {
+    const document = this.document(params.textDocument.uri);
+    if (!document?.project) return null;
+    const found = await document.project.hover(document, params.position);
+    return found && { contents: { kind: 'markdown', value: found.markdown }, range: found.range };
   }
 
   /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */

@@ -3,10 +3,11 @@
  * the stage's check, its diagnostics with ranges in the text checked and the kind of each (see
  * stages.ts). Runs in the project's worker thread.
  */
-import { hasByteOrderMark, sourceText, type Compiler, type Diagnostic } from '@tactiql/compiler';
+import { hasByteOrderMark, hoverAt, sourceText, type Compiler, type Diagnostic } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
-import { markedOnDisk, wireOf, type Job, type JobResult, type WireDiagnostic } from './wire.ts';
+import { LineIndex } from './text.ts';
+import { markedOnDisk, wireOf, type HoverAnswer, type HoverAsk, type Job, type JobResult, type WireDiagnostic } from './wire.ts';
 
 /** Of each compiler, the files it has as buffers, and whether each began with a byte order mark (which the checker drops). */
 const buffers = new WeakMap<Compiler, Map<string, boolean>>();
@@ -104,3 +105,18 @@ export function runJob(c: Compiler, job: Job): JobResult {
   return { type: 'result', stage: job.stage, generation: job.generation, covered, outside, scope, projectChanged, diagnostics, ms: performance.now() - started };
 }
 
+
+/**
+ * A hover (`hoverAt`), only while the compiler holds the text it was asked in: never an answer from
+ * another text. No check is made for it; the position is moved into the compiler's offsets (past a
+ * byte order mark) and the read's range back into the text asked in.
+ */
+export function runHover(c: Compiler, ask: HoverAsk): HoverAnswer {
+  const started = performance.now();
+  const answer = (hover: HoverAnswer['hover']): HoverAnswer => ({ type: 'hover', id: ask.id, hover, ms: performance.now() - started });
+  if (c.sourceTextOf(ask.file) !== sourceText(ask.text)) return answer(undefined);
+  const index = new LineIndex(ask.text);
+  const shift = hasByteOrderMark(ask.text) ? 1 : 0;
+  const found = hoverAt(c, ask.file, Math.max(0, index.offset(ask.position) - shift));
+  return answer(found && { markdown: found.markdown, range: index.range(found.start + shift, found.end + shift) });
+}

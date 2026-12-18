@@ -7,7 +7,7 @@
 import { basename, relative } from 'node:path';
 import { runnable, runner } from '../runner.ts';
 import { Checker } from './checker.ts';
-import { FileChangeType, type CodeAction, type LspDiagnostic, type Range, type WorkspaceEdit } from './protocol.ts';
+import { FileChangeType, type CodeAction, type LspDiagnostic, type Position, type Range, type WorkspaceEdit } from './protocol.ts';
 import { PublishedFiles } from './published.ts';
 import { Schedule } from './schedule.ts';
 import { readText, type Edit } from './text.ts';
@@ -26,6 +26,14 @@ export interface Document {
    * the file, or the file changed under it.
    */
   overlaid: boolean;
+}
+
+/** A hover asked at a version of a document, waiting for the worker to have that text (see `Project.hover`). */
+interface PendingHover {
+  document: Document;
+  version: number;
+  position: Position;
+  resolve: (hover: { markdown: string; range: Range } | null) => void;
 }
 
 export interface ProjectHost {
@@ -74,6 +82,7 @@ export class Project {
   private form: string;
   private closeTimer: NodeJS.Timeout | undefined;
   private closed = false;
+  private hovers: PendingHover[] = [];
 
   constructor(configFile: string, root: string, host: ProjectHost) {
     this.configFile = configFile;
@@ -88,7 +97,10 @@ export class Project {
       log: (message) => host.log(this.say(message)),
       cutting: () => this.schedule.cutting(),
       ready: (message) => this.ready(message),
-      failed: (message) => host.error(this.say(`tactiql: the project of ${this.configFile} did not start: ${message}`)),
+      failed: (message) => {
+        this.settleHovers();
+        host.error(this.say(`tactiql: the project of ${this.configFile} did not start: ${message}`));
+      },
       result: (result) => this.finished(result),
       error: (message) => {
         this.schedule.busy = undefined;
@@ -99,6 +111,8 @@ export class Project {
       },
       exited: () => {
         this.schedule.busy = undefined;
+        // Until a document event starts it again: nothing answers them.
+        this.settleHovers();
       },
     });
     this.checker.start();
@@ -162,6 +176,8 @@ export class Project {
     this.schedule.changed();
     this.schedule.queue(document.path);
     this.schedule.typing();
+    // A hover asked at the version before is in other text: it says nothing.
+    this.askHovers();
   }
 
   save(document: Document): void {
@@ -274,8 +290,13 @@ export class Project {
     this.published.republish();
   }
 
-  /** Gives the worker the job that is due, when it is free. */
+  /** Gives the worker the job that is due, when it is free; then the hovers that wait for what it sends. */
   private pump(): void {
+    this.post();
+    this.askHovers();
+  }
+
+  private post(): void {
     if (this.state !== 'ready' || this.schedule.busy || !this.checker.running) return;
     const job = this.schedule.next(this.documents, () => this.published.fileScope(), (path) => this.generated.has(path));
     if (!job) return;
@@ -285,6 +306,53 @@ export class Project {
       return;
     }
     this.checker.post(job);
+  }
+
+  /**
+   * What `hoverAt` says at a position of an open document, in the text of this version only. It
+   * waits until the worker has that text, after the jobs before it (a change not sent yet goes with
+   * the module stage, which may run now); a newer version, or the worker holding other text,
+   * answers null, never what another text has there. No check is made for it.
+   */
+  hover(document: Document, position: Position): Promise<{ markdown: string; range: Range } | null> {
+    if (this.generated.has(document.path) || this.closed) return Promise.resolve(null);
+    const asked = new Promise<{ markdown: string; range: Range } | null>((resolve) => this.hovers.push({ document, version: document.version, position, resolve }));
+    this.schedule.hurry();
+    this.pump();
+    return asked;
+  }
+
+  /** Whether a hover is still of the text the document has (its version, the document still open as it was). */
+  private current(hover: PendingHover): boolean {
+    const { document } = hover;
+    if (document.version !== hover.version || this.opened.get(document.path)?.get(document.uri) !== document) return false;
+    // Another URI of the file is the one checked: this one is answered only while its text is the same.
+    return this.documents.get(document.path)?.text === document.text;
+  }
+
+  /** Asks the worker the hovers whose text it has (or will, from the jobs posted), drops those of an older text. */
+  private askHovers(): void {
+    const waiting: PendingHover[] = [];
+    for (const hover of this.hovers) {
+      if (!this.current(hover)) {
+        hover.resolve(null);
+        continue;
+      }
+      const { document } = hover;
+      const checked = this.documents.get(document.path)!;
+      const sent = !checked.overlaid || this.schedule.sentText(checked.path) === checked.text;
+      if (this.state !== 'ready' || !this.checker.running || this.schedule.held || !sent) {
+        waiting.push(hover);
+        continue;
+      }
+      void this.checker.hover(document.path, document.text, hover.position).then((found) => hover.resolve(found && this.current(hover) ? found : null));
+    }
+    this.hovers = waiting;
+  }
+
+  private settleHovers(): void {
+    for (const hover of this.hovers) hover.resolve(null);
+    this.hovers = [];
   }
 
   /** For tests (`holdJobs`): starts the job that waits. */
@@ -346,6 +414,7 @@ export class Project {
   async shutdown(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.settleHovers();
     this.checker.close();
     this.schedule.stopTimers();
     clearTimeout(this.closeTimer);

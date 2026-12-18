@@ -109,6 +109,16 @@ export interface CodeActionParams {
   context: { diagnostics?: LspDiagnostic[]; only?: string[] };
 }
 
+export interface HoverParams {
+  textDocument: { uri: string };
+  position: Position;
+}
+
+export interface Hover {
+  contents: { kind: 'markdown'; value: string };
+  range: Range;
+}
+
 export interface FileEvent {
   uri: string;
   type: number;

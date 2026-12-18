@@ -300,6 +300,15 @@ under two paths, through a symbolic link, is checked as the text of the path you
 last; the other path shows the same diagnostics while its text is the same, and none while it
 differs, rather than ones found in other text.
 
+Hovering a read shows what it fetches: the field, the fragment or operation it lands in, each
+operation that fetches it with the condition it is fetched under and how many objects at most
+(`up to 50 todos · up to 5 comments each · at most 250`), and the schema's reason when the field is
+deprecated. Elsewhere the editor's own hover shows. A hover answers for the text you see: asked
+while a change is not checked yet, it waits for the server to have that text, and a hover of a
+version you have since changed shows nothing. The first hover of a read after an edit follows it
+into every operation it lands in, which in an app where a component is rendered by many queries
+takes about as long as checking the project; hovers after it, until the next edit, are immediate.
+
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server loads the
 config as the CLI and the plugins do, running a `tactiql.config.ts` as code: start it for projects

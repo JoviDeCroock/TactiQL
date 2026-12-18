@@ -6,7 +6,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { Compiler, generatedFiles, liveWatchdogs, loadConfig, staleGeneratedFiles } from '@tactiql/compiler';
-import { runJob } from './jobs.ts';
+import { runHover, runJob } from './jobs.ts';
 import type { FromWorker, ToWorker } from './wire.ts';
 
 const port = parentPort!;
@@ -38,6 +38,16 @@ async function close(): Promise<void> {
 port.on('message', (message: ToWorker) => {
   if (message.type === 'close') {
     void close();
+    return;
+  }
+  if (message.type === 'hover') {
+    let answer: FromWorker = { type: 'hover', id: message.id, hover: undefined, ms: 0 };
+    try {
+      if (compiler) answer = runHover(compiler, message);
+    } catch {
+      // A hover that fails (the checker ended) says nothing; the next job reports the failure.
+    }
+    post(answer);
     return;
   }
   if (!compiler) return;

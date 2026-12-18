@@ -1,0 +1,121 @@
+/**
+ * Hover in `tactiql lsp --stdio`: what `hoverAt` answers on a fresh compiler given the same texts, at the read under
+ * the position, in the text of the version asked about and no other; on both backends, on a copy of the todos example.
+ */
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Compiler, hoverAt, loadConfig } from '@tactiql/compiler';
+import { afterAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { copyTodos, LspClient, positionAt, textAt, todos, uriOf, type Range } from './lspClient.ts';
+
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-hover-')));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const MARK = '﻿';
+const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
+/** TodoItem moved: CR LF line ends, a line above, and an astral character before the read of `user.name` on its line. */
+const MOVED = `// a line above\r\n${ITEM.replace('alt={user.name}', 'title="🎉" alt={user.name}').replace(/\r?\n/g, '\r\n')}`;
+
+type Hover = { contents: { kind: string; value: string }; range: Range } | null;
+
+describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) => {
+  const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  /** What `hoverAt` answers on a fresh compiler given `text` for the file, at `delta` into the first `at` of it, in the text without a mark. */
+  const fresh = async (root: string, file: string, text: string, at: string, delta: number) => {
+    const compiler = await Compiler.create(await loadConfig(root), undefined, { writes: false });
+    try {
+      compiler.update({ overlay: { [file]: text } });
+      const plain = text.startsWith(MARK) ? text.slice(1) : text;
+      return hoverAt(compiler, file, plain.indexOf(at) + delta);
+    } finally {
+      compiler.close();
+    }
+  };
+  /** The hover the server answers at `delta` into the first `at` of the document's `text`. */
+  const hover = (client: LspClient, file: string, text: string, at: string, delta: number) =>
+    client.request<Hover>('textDocument/hover', { textDocument: { uri: uriOf(file) }, position: positionAt(text, text.indexOf(at) + delta) });
+
+  it('answers what hoverAt answers on a fresh compiler with the same text, after an edit that moves the read before any stage ran', { timeout: compileLimit(12) }, async () => {
+    const root = project('moves');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const client = new LspClient(root);
+    try {
+      // No stage runs on its own after a change: the hover sends the text it is asked in.
+      const { capabilities } = await client.initialize({ debounce: 600_000, idle: 600_000 });
+      expect(capabilities.hoverProvider).toBe(true);
+      const mark = client.mark;
+      client.open(item);
+      await client.covered('file', uriOf(item), mark);
+      const first = await hover(client, item, ITEM, 'user.name', 'user.'.length);
+      const expected = (await fresh(root, item, ITEM, 'user.name', 'user.'.length))!;
+      expect(first).toEqual({ contents: { kind: 'markdown', value: expected.markdown }, range: expect.anything() });
+      expect(textAt(ITEM, first!.range)).toBe('user.name');
+      expect(first!.contents.value).toContain('**User.name**');
+
+      client.change(item, 2, MOVED);
+      const moved = await hover(client, item, MOVED, 'user.name', 'user.'.length);
+      const again = (await fresh(root, item, MOVED, 'user.name', 'user.'.length))!;
+      expect(moved?.contents.value).toBe(again.markdown);
+      expect(textAt(MOVED, moved!.range)).toBe('user.name');
+      expect(moved!.range.start).toEqual(positionAt(MOVED, MOVED.indexOf('user.name')));
+      // Where nothing is read: nothing (the editor's own hover).
+      expect(await hover(client, item, MOVED, 'a line above', 2)).toBeNull();
+      expect(await fresh(root, item, MOVED, 'a line above', 2)).toBeUndefined();
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('answers in a text that starts with a byte order mark, open as a buffer or as the file', { timeout: compileLimit(12) }, async () => {
+    const root = project('bom');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const marked = MARK + MOVED;
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      const expected = (await fresh(root, item, marked, 'user.name', 'user.'.length))!;
+      for (const onDisk of [false, true]) {
+        if (onDisk) writeFileSync(item, marked);
+        const mark = client.mark;
+        if (onDisk) client.notifyAll([{ method: 'textDocument/didClose', params: { textDocument: { uri: uriOf(item) } } }, LspClient.opening(item, marked, 3)]);
+        else client.open(item, marked);
+        await client.covered('file', uriOf(item), mark);
+        const found = await hover(client, item, marked, 'user.name', 'user.'.length);
+        expect(found?.contents.value).toBe(expected.markdown);
+        expect(textAt(marked, found!.range)).toBe('user.name');
+      }
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it('answers a hover asked at a version that changes before the worker has its text with nothing, never from another text', { timeout: compileLimit(10) }, async () => {
+    const root = project('newer');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const client = new LspClient(root);
+    try {
+      // Every job waits for `tactiql/release`: the hover at version 2 waits for the job that sends its text.
+      await client.initialize({ holdJobs: true });
+      const held = (from: number) => client.next((message) => (message.method === 'tactiql/held' ? message : undefined), from);
+      let mark = client.mark;
+      client.open(item);
+      await held(mark);
+      mark = client.mark;
+      await client.request('tactiql/release', null);
+      await held(mark);
+      mark = client.mark;
+      await client.request('tactiql/release', null);
+      await client.covered('file', uriOf(item), mark);
+
+      client.change(item, 2, MOVED);
+      const asked = hover(client, item, MOVED, 'user.name', 'user.'.length);
+      // Version 3 puts other text where the position was.
+      client.change(item, 3, ITEM);
+      expect(await asked).toBeNull();
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
+});

@@ -98,6 +98,11 @@ export class Schedule {
     this.wake();
   }
 
+  /** A hover waits for the text the editor has: the module stage, which sends it, may run now (the project pumps). */
+  hurry(): void {
+    this.moduleDue = true;
+  }
+
   typing(): void {
     this.moduleDue = false;
     this.idleDue = false;
