@@ -15146,10 +15146,12 @@ export class ModuleAnalysis extends Operations {
       if (passed.fns.length || passed.params.length) this.feedCallbacks(target);
       const callee = this.calleeText(node);
       const label = input.name === undefined ? `argument ${input.index + 1}` : `"${input.name}"`;
-      if (passed.unknown) {
-        const local = passed.unknown.getSourceFile().fileName === this.file;
-        const what = local ? `"${this.codeLine(passed.unknown)}"` : `"${this.foreignText(passed.unknown)}" (${this.host.position(passed.unknown)})`;
-        this.report('error', codes.callbackUnbound, local ? passed.unknown : input.expression,
+      // Each part it cannot see into, at that part (`flag ? made() : madeOther()`: both): an error on one branch says
+      // nothing of the other.
+      for (const unknown of passed.unknowns ?? (passed.unknown ? [passed.unknown] : [])) {
+        const local = unknown.getSourceFile().fileName === this.file;
+        const what = local ? `"${this.codeLine(unknown)}"` : `"${this.foreignText(unknown)}" (${this.host.position(unknown)})`;
+        this.report('error', codes.callbackUnbound, local ? unknown : input.expression,
           `Cannot see which function ${what} is: "${callee}" calls what is passed as ${label} with schema data, and what ` +
           'that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.', { recipe: 'pass-function-written' });
       }
@@ -15356,9 +15358,16 @@ export class ModuleAnalysis extends Operations {
     return this.functionsCalled(callee);
   }
 
+  /** For `callbacksIn`: a part the compiler cannot see into, the first as `unknown` and each one in `unknowns`. */
+  private unseenPart(out: Passed & { unknown?: Ast.Node }, node: Ast.Node): void {
+    out.unknown ??= node;
+    if (!(out.unknowns ??= []).includes(node)) out.unknowns.push(node);
+  }
+
   /**
    * The functions an expression handed over as a callback may be, the parameters of the
-   * function around it that it passes on, and the first part the compiler cannot tell.
+   * function around it that it passes on, the first part the compiler cannot tell (`unknown`), and each such part
+   * (`unknowns`: `flag ? made() : madeOther()` has two).
    */
   protected callbacksIn(expression: Ast.Node, out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] }, depth = 0): Passed & { unknown?: Ast.Node } {
     const k = this.kind;
@@ -15396,7 +15405,7 @@ export class ModuleAnalysis extends Operations {
       if (found.values.length || found.params.length || (found.unknown && this.keptLost.has(keyOf(found.unknown)))) {
         for (const value of found.values) this.callbacksIn(value, out, depth + 1);
         out.params.push(...found.params);
-        if (found.unknown) out.unknown ??= found.unknown;
+        if (found.unknown) this.unseenPart(out, found.unknown);
         return out;
       }
     }
@@ -15408,7 +15417,7 @@ export class ModuleAnalysis extends Operations {
       if (implemented) {
         out.fns.push(...implemented.fns);
         out.params.push(...implemented.params);
-        if (implemented.unknown) out.unknown ??= implemented.unknown;
+        if (implemented.unknown) this.unseenPart(out, implemented.unknown);
         return out;
       }
     }
@@ -15419,7 +15428,7 @@ export class ModuleAnalysis extends Operations {
       if (bound) {
         for (const value of bound.values) this.callbacksIn(value, out, depth + 1);
         out.params.push(...bound.params);
-        if (bound.unknown) out.unknown ??= bound.unknown;
+        if (bound.unknown) this.unseenPart(out, bound.unknown);
         return out;
       }
     }
@@ -15430,7 +15439,7 @@ export class ModuleAnalysis extends Operations {
           (variable as Ast.VariableDeclaration).name.kind === k.Identifier && this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(node))).length) {
         const assigned = this.reassigned(variable);
         if (assigned === 'unknown' || assigned === undefined) {
-          out.unknown ??= node;
+          this.unseenPart(out, node);
           return out;
         }
         const initializer = (variable as Ast.VariableDeclaration).initializer;
@@ -15439,13 +15448,15 @@ export class ModuleAnalysis extends Operations {
       }
     }
     if (depth < 8 && node.kind === k.Identifier) {
-      // `const onSelect = compact ? selectId : selectAll`: whichever it holds.
+      // `const onSelect = compact ? selectId : selectAll`: whichever it holds. (`const fa = A`: what `A` is, a `memo()` or
+      // `forwardRef()` of a function as well as the function. `const none: typeof A | null = null`: no function.)
       const declaration = this.declarationOf(node);
       const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
       if (initializer && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
         const inner = this.skipOuter(initializer);
         if (inner.kind === k.ConditionalExpression || inner.kind === k.BinaryExpression || inner.kind === k.ElementAccessExpression ||
-            inner.kind === k.PropertyAccessExpression || inner.kind === k.CallExpression) {
+            inner.kind === k.PropertyAccessExpression || inner.kind === k.CallExpression || inner.kind === k.Identifier ||
+            inner.kind === k.NullKeyword) {
           return this.callbacksIn(inner, out, depth + 1);
         }
       }
@@ -15466,7 +15477,7 @@ export class ModuleAnalysis extends Operations {
       if (returned) {
         out.fns.push(...returned.fns);
         out.params.push(...returned.params);
-        if (returned.unknown) out.unknown ??= returned.unknown;
+        if (returned.unknown) this.unseenPart(out, returned.unknown);
         return out;
       }
     }
@@ -15476,7 +15487,7 @@ export class ModuleAnalysis extends Operations {
       return out;
     }
     // `null`, `undefined`, a flag: no function. (`const cell = pick(kind)`: the call it comes from.)
-    if (this.facts.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= this.madeBy(node) ?? node;
+    if (this.facts.callSignaturesOf(this.typeAt(node)).length) this.unseenPart(out, this.madeBy(node) ?? node);
     return out;
   }
 

@@ -77,9 +77,9 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     compiler?.close();
     rmSync(root, { recursive: true, force: true });
     // The full matrix also guards against rejecting programs we used to follow.
-    if (checked === all.length) expect(followed).toBeGreaterThanOrEqual(670);
+    if (checked === all.length) expect(followed).toBeGreaterThanOrEqual(738);
     // A report, not a check (Vitest shows no console.log of a test that passed).
-    process.stdout.write(`oracle matrix on ${backend}, the second oracle: ${ran.programs} programs run; unjudged: ${ran.loose.length} with a read only near an error` +
+    process.stdout.write(`oracle matrix on ${backend}: ${followed} of ${checked} followed; the second oracle: ${ran.programs} programs run; unjudged: ${ran.loose.length} with a read only near an error` +
       `${ran.loose.length ? ` (${ran.loose.join(', ')})` : ''}, ${ran.handed} with reads of the data handed in; ${ran.refusedAllSelected} refused with every read selected; ` +
       `${ran.threw} refused that threw as written\n`);
   });
