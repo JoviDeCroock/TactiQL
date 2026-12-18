@@ -5,15 +5,13 @@
  * items, say, would be missing from the query. That is an error (TACTIQL1353), in each module
  * that imports an entry, and nothing where the runtime resolves.
  */
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/backend.ts';
 import { BuildSession, Compiler, resolveConfig, type Diagnostic, type LinkedOperation } from '../src/index.ts';
-
-const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'src');
+import { runtimeStub } from './projectRuntime.ts';
 
 const SDL = `
 type Query { team: Team! }
@@ -72,24 +70,24 @@ export function Row({ user }: { user: User }) {
 `,
 };
 
-/** How the project finds @tactiql/runtime: mapped to its sources, or not at all. */
-type Runtime = 'mapped' | 'missing';
+/** How the project finds @tactiql/runtime: declared (the stub the other compiler tests use), or not at all. */
+type Runtime = 'declared' | 'missing';
 
 describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose runtime does not resolve, on %s', (backend) => {
   const roots: string[] = [];
   const compilers: Compiler[] = [];
   const results = new Map<Runtime, { diagnostics: Diagnostic[]; operations: readonly LinkedOperation[] }>();
   beforeAll(async () => {
-    for (const kind of ['mapped', 'missing'] as const) {
+    for (const kind of ['declared', 'missing'] as const) {
       const root = realpathSync(mkdtempSync(join(tmpdir(), `tactiql-unresolved-${kind}-`)));
       roots.push(root);
       mkdirSync(join(root, 'src'));
       writeFileSync(join(root, 'schema.graphql'), SDL);
-      const paths = kind === 'mapped' ? { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] } : undefined;
       writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
-        compilerOptions: { target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [], ...(paths ? { paths } : {}) },
+        compilerOptions: { target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [] },
         include: ['src'],
       }));
+      if (kind === 'declared') copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
       for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
       const config = resolveConfig({ root, schema: 'schema.graphql', backend });
       const compiler = await Compiler.create(config);
@@ -107,12 +105,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a generated module whose run
     .map((diagnostic) => `${diagnostic.file.split('/').pop()}:${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`);
 
   it('says nothing where the runtime resolves, and the feed selects what its items read', () => {
-    expect(errors('mapped')).toEqual([]);
-    expect(results.get('mapped')!.operations.find((operation) => operation.name === 'MembersQuery')!.document).toMatch(/items \{[^}]*\bname\b/);
+    expect(errors('declared')).toEqual([]);
+    expect(results.get('declared')!.operations.find((operation) => operation.name === 'MembersQuery')!.document).toMatch(/items \{[^}]*\bname\b/);
   });
 
   it('selects each row a feed in a .ts module reads, where the runtime resolves', () => {
-    const feeds = results.get('mapped')!.operations.filter((operation) => operation.file.endsWith('Feeds.ts'));
+    const feeds = results.get('declared')!.operations.filter((operation) => operation.file.endsWith('Feeds.ts'));
     const todos = feeds.filter((operation) => /\btodos\b/.test(operation.document));
     expect(todos.length).toBeGreaterThanOrEqual(3);
     for (const operation of todos) expect(operation.document).toMatch(/nodes \{[^}]*\btext\b/);
