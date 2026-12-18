@@ -114,7 +114,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
   let module: Record<string, unknown>;
   let compiler: Compiler;
   beforeAll(async () => {
-    compiler = await fixtureCompiler(backend);
+    // `src/keys` compiles to the same modules in a project of its own as in the whole app, without the app's analysis.
+    compiler = await fixtureCompiler(backend, ['keys']);
     const { out, errors } = compileFixtures(compiler, 'keys');
     expect(errors.map((error) => `${error.file.split('/src/')[1]}:${error.line} ${error.code}`)).toEqual([
       'keys/sharedErrors.tsx:10 TACTIQL2005',
@@ -140,7 +141,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('sites with keys of their own
   it('renders each screen on the fixture tactiql print --fixture prints for it', async () => {
     const shown: Record<string, string[]> = { Header: ['96:avatar', '24:avatar'], Mixed: ['24:avatar', '48:avatar'], Rows: ['16:avatar', '64:avatar'], Paged: ['8:avatar', '80:avatar'] };
     for (const [name, expected] of Object.entries(shown)) {
-      const printed = screenFixtureOf(compiler, name, { files: [join(app, 'src/keys/Faces.tsx')] })!;
+      const printed = screenFixtureOf(compiler, name, { files: [join(compiler.config.root, 'src/keys/Faces.tsx')] })!;
       const client = new Function('mockClient', `return ${printed.code};`)((value: object) => mockClientOf(table, value as never)) as Client;
       render(module[name], client);
       // A plain value answers every size: each site shows it.
