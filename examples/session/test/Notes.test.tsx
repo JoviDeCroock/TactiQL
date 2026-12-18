@@ -55,12 +55,12 @@ it('shows the userErrors of the payload next to the field, and no note; a text i
   submit('Call mum');
   await until(() => text().includes('Call mum'));
   expect(container.querySelector('[role=alert]')).toBeNull();
-  // The refused text returned no Note, so the list was not asked again; the note added was (`after 7`: the entry of that mutation).
+  // The refused text returned no Note, so the list was not asked again; the note added was (`after 6`: the entry of that mutation).
   expect(log.sent).toEqual([
     'query session_viewerQuery (mount)',
     'mutation addNote (call)',
     'mutation addNote (call)',
-    'query session_viewerQuery (mutation: addNote) after 7',
+    'query session_viewerQuery (mutation: addNote) after 6',
   ]);
 });
 
