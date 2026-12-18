@@ -707,6 +707,8 @@ export class Compiler implements AnalysisHost {
   private readonly packageDirs = new Map<string, boolean>();
   /** The package.json files asked which files TactiQL's own packages publish (see `PackageManifests`), of the program. */
   private readonly manifests = MANIFESTS;
+  /** The package.json files nearest the program's files outside node_modules (see `manifestFiles`), of the program. */
+  private manifestsInSnapshot: readonly string[] | undefined;
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   /** How many `analyze` calls are running, one inside another (see `analyze`). */
@@ -934,6 +936,7 @@ export class Compiler implements AnalysisHost {
     this.strangerNames.clear();
     this.packageDirs.clear();
     this.manifests.clear();
+    this.manifestsInSnapshot = undefined;
     this.checker = project.checker;
     this.languageService = project.languageService;
     const generated = within(SCHEMA_READS, () => this.program.getSourceFile(config.output));
@@ -941,6 +944,7 @@ export class Compiler implements AnalysisHost {
       throw new Error(`tactiql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
     }
     this.generatedPath = generated.path;
+    this.refuseOwnPackages();
     this.facts = new TypeFacts(this.backend, this.api, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
@@ -2363,6 +2367,45 @@ export class Compiler implements AnalysisHost {
     return this.sourceFiles();
   }
 
+  /**
+   * A file the project includes that one of TactiQL's own packages publishes (a config run from inside the runtime's
+   * `src`, an app whose package.json is named `@tactiql/runtime`): it is that package's code, which a project never
+   * compiles as its own (`isOwnPackagePath`). Said as an error of the config, not checked as an empty project.
+   */
+  private refuseOwnPackages(): void {
+    for (const file of this.program.getRootFileNames()) {
+      if (!/\.[cm]?[jt]sx?$/.test(file) || /\.d\.[cm]?ts$/.test(file)) continue;
+      const published = this.manifests.publisherOf(file);
+      if (!published) continue;
+      const { manifest, entry } = published;
+      const why = entry === undefined
+        ? `${manifest.file} names it "${manifest.name}" and has no "files": every file of it is published`
+        : `${manifest.file} names it "${manifest.name}" and publishes "${entry}" ("files")`;
+      throw new Error(
+        `tactiql: ${file} is a file of ${manifest.name}, a package TactiQL publishes (${why}), so it is that package's code ` +
+        `and is not compiled as the project's, yet ${this.config.tsconfig} includes it. Compile the app from a directory ` +
+        `outside the package, or, if it is your app, give its package.json a name of its own.`,
+      );
+    }
+  }
+
+  /**
+   * The package.json nearest each file of the program outside node_modules: what decides which of them TactiQL's own
+   * packages publish (`isOwnPackagePath`). A change of one (a name, `files`) is a change of the project's options.
+   */
+  manifestFiles(): string[] {
+    if (!this.manifestsInSnapshot) {
+      const found = new Set<string>();
+      for (const file of this.programFiles()) {
+        if (file.includes('/node_modules/')) continue;
+        const manifest = this.manifests.nearest(dirname(file));
+        if (manifest) found.add(manifest.file);
+      }
+      this.manifestsInSnapshot = [...found].sort();
+    }
+    return [...this.manifestsInSnapshot];
+  }
+
   /** What groups modules that may need their directories in their names: the base name, in any case (see `moduleParts`). */
   baseNameKey(file: string): string {
     let key = this.baseNameKeys.get(file);
@@ -3555,7 +3598,7 @@ export class Compiler implements AnalysisHost {
    * generated module, the tsconfig and the files it extends, and the config file.
    */
   configFiles(): string[] {
-    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles(), ...this.config.configFiles])];
+    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles(), ...this.config.configFiles, ...this.manifestFiles()])];
   }
 
   /**

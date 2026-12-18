@@ -1,12 +1,12 @@
 // TactiQL's own packages reached as files (`own-packages.ts`): a file one of them publishes is the package's code, not
 // the project's, however the project reaches it (`paths` to the runtime's src, a workspace link); the rest of such a
 // package, and any package of another name, is what it is to any app.
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { BuildSession, Compiler, resolveConfig, type BackendName } from '../src/index.ts';
 import { isOwnPackagePath, MANIFESTS, tactiqlPackageOf } from '../src/own-packages.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
@@ -89,6 +89,36 @@ describe("which files are TactiQL's own", () => {
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])("TactiQL's own packages on %s", (backend) => {
+  it('a project that includes files a package of TactiQL publishes is an error of its config, which names the package.json', async () => {
+    const dir = scratch();
+    // Run from inside the published src of a package named @tactiql/runtime.
+    write(join(dir, 'runtime', 'package.json'), JSON.stringify({ name: '@tactiql/runtime', files: ['src'] }));
+    const inside = app(join(dir, 'runtime', 'src', 'app'), { 'Page.ts': page });
+    await expect(Compiler.create(resolveConfig({ root: inside, schema: 'schema.graphql', backend }))).rejects.toThrow(
+      `tactiql: ${join(inside, 'src', 'Page.ts')} is a file of @tactiql/runtime, a package TactiQL publishes ` +
+      `(${join(dir, 'runtime', 'package.json')} names it "@tactiql/runtime" and publishes "src" ("files")), so it is that package's code ` +
+      `and is not compiled as the project's, yet ${join(inside, 'tsconfig.json')} includes it. Compile the app from a directory ` +
+      'outside the package, or, if it is your app, give its package.json a name of its own.',
+    );
+    // An app named as one of TactiQL's packages.
+    const named = app(join(dir, 'named'), { 'Page.ts': page }, { name: '@tactiql/runtime' });
+    await expect(Compiler.create(resolveConfig({ root: named, schema: 'schema.graphql', backend }))).rejects.toThrow(
+      `tactiql: ${join(named, 'src', 'Page.ts')} is a file of @tactiql/runtime, a package TactiQL publishes ` +
+      `(${join(named, 'package.json')} names it "@tactiql/runtime" and has no "files": every file of it is published), so it is ` +
+      `that package's code and is not compiled as the project's, yet ${join(named, 'tsconfig.json')} includes it. Compile the app ` +
+      'from a directory outside the package, or, if it is your app, give its package.json a name of its own.',
+    );
+    // Of the scope, not of TactiQL: an app.
+    const shop = app(join(dir, 'shop'), { 'Page.ts': page }, { name: '@tactiql/shop' });
+    const compiler = await Compiler.create(resolveConfig({ root: shop, schema: 'schema.graphql', backend }));
+    try {
+      expect(compiler.sourceFiles()).toContain(join(shop, 'src', 'Page.ts'));
+      expect(compiler.check().operations.map((operation) => operation.name)).toEqual(['Page_pageQuery']);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(2));
+
   it("an output depends on the runtime's source it reaches, which is no module of the project: an edit of the runtime compiles it again", async () => {
     const root = app(scratch(), { 'Page.ts': "import { refetch, startQuery } from './graphql';\nexport function page() {\n  const query = startQuery();\n  void refetch(query);\n  return query.todo({ id: 'x' })?.text;\n}\n" });
     const runtime = join(repo, 'packages', 'runtime', 'src');
@@ -107,10 +137,60 @@ describe.each<BackendName>(['typescript', 'tsrs'])("TactiQL's own packages on %s
       // The import graph keeps the package's files: they can change (an edit, a new build), and what imports them with them.
       const depends = compiler.dependencyOf(pageFile).files;
       expect(depends).toContain(join(runtime, 'react.ts'));
+      expect(depends).toContain(join(repo, 'packages', 'runtime', 'package.json'));
       expect(compiler.reachedFrom([pageFile])).toContain(join(runtime, 'index.ts'));
     } finally {
       compiler.close();
     }
   }, compileLimit(2));
 
+  it("update() with a package.json changed keeps no answer of the package.json before: a file TactiQL's own package published is the project's", async () => {
+    const dir = scratch();
+    const manifest = write(join(dir, 'helpers', 'package.json'), JSON.stringify({ name: '@tactiql/next', files: ['src'] }));
+    const helper = write(join(dir, 'helpers', 'src', 'label.ts'), 'export const label = (text: string) => `${text}!`;\n');
+    const root = app(join(dir, 'app'), {
+      'Page.ts': "import { startQuery } from './graphql';\nimport { label } from '../../helpers/src/label';\n" +
+        "export function page() {\n  return label(startQuery().todo({ id: 'x' })?.text ?? '');\n}\n",
+    });
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    try {
+      expect(compiler.sourceFiles()).not.toContain(helper);
+      writeFileSync(manifest, JSON.stringify({ name: 'helpers', files: ['src'] }));
+      compiler.update({ changed: [manifest] });
+      expect(compiler.sourceFiles()).toContain(helper);
+      writeFileSync(manifest, JSON.stringify({ name: '@tactiql/next', files: ['src'] }));
+      compiler.update({ changed: [manifest] });
+      expect(compiler.sourceFiles()).not.toContain(helper);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(2));
+
+  it("a change of the package.json that makes a file TactiQL's own reaches a running session: the file is the project's again", async () => {
+    const dir = scratch();
+    const manifest = write(join(dir, 'helpers', 'package.json'), JSON.stringify({ name: '@tactiql/next', files: ['src'] }));
+    const helper = write(join(dir, 'helpers', 'src', 'label.ts'), 'export const label = (text: string) => `${text}!`;\n');
+    const root = app(join(dir, 'app'), {
+      'Page.ts': "import { startQuery } from './graphql';\nimport { label } from '../../helpers/src/label';\n" +
+        "export function page() {\n  return label(startQuery().todo({ id: 'x' })?.text ?? '');\n}\n",
+    });
+    const session = new BuildSession({ config: { root, schema: 'schema.graphql', backend } });
+    try {
+      await session.start(root, { serve: true, production: false });
+      const compiler = session.compiler!;
+      const pageFile = join(root, 'src', 'Page.ts');
+      expect(session.transform(pageFile, readFileSync(pageFile, 'utf8'))!.code).toBeDefined();
+      expect(compiler.sourceFiles()).not.toContain(helper);
+      expect(compiler.manifestFiles()).toContain(manifest);
+      expect(compiler.configFiles()).toContain(manifest);
+      writeFileSync(manifest, JSON.stringify({ name: 'helpers', files: ['src'] }));
+      // Taken as a change (its digest differs), the compiler takes it in, as a change of the tsconfig: the label is the project's.
+      // (Page's output is the same with it: no module is handed out again.)
+      expect(session.changed([{ file: manifest, event: 'update' }])).toEqual([]);
+      expect(session.lastChanged).toEqual([manifest]);
+      expect(session.compiler!.sourceFiles()).toContain(helper);
+    } finally {
+      session.close();
+    }
+  }, compileLimit(2));
 });

@@ -209,7 +209,7 @@ export class BuildSession {
     this.watchingSharedReads = false;
     this.seen.clear();
     this.prepared.clear();
-    for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles(), ...this.config.configFiles]) this.remember(file);
+    for (const file of [...this.config.schema, ...this.compiler.tsconfigFiles(), ...this.compiler.manifestFiles(), ...this.config.configFiles]) this.remember(file);
     this.account(this.compiler);
     this.missing = this.compiler.missingPackages();
     this.snapshotTracker = undefined;
@@ -355,8 +355,9 @@ export class BuildSession {
       if (restarted) return restarted;
     }
     // The tsconfig, what it extends and the projects it references: a change of any is one
-    // of the project's options or files, which the checker reads from the tsconfig.
-    const tsconfigs = new Set(compiler.tsconfigFiles());
+    // of the project's options or files, which the checker reads from the tsconfig. So is a
+    // package.json that decides which files TactiQL's own packages publish (`manifestFiles`).
+    const tsconfigs = new Set([...compiler.tsconfigFiles(), ...compiler.manifestFiles()]);
     const options = changes.some((change) => tsconfigs.has(change.file));
     const created: string[] = [];
     const updated: string[] = [];
@@ -392,7 +393,7 @@ export class BuildSession {
     const everything = created.length > 0 || deleted.length > 0 || options;
     this.missing = compiler.missingPackages();
     // What it extends now.
-    if (options) for (const file of compiler.tsconfigFiles()) if (!this.seen.has(file)) this.remember(file);
+    if (options) for (const file of [...compiler.tsconfigFiles(), ...compiler.manifestFiles()]) if (!this.seen.has(file)) this.remember(file);
     // A changed import can bring an existing file outside tsconfig.include into
     // the program. Its next edit also has to be visible to rebuild().
     if (this.watchingSharedReads) this.watchProjectFiles();
@@ -441,7 +442,7 @@ export class BuildSession {
     this.snapshotChanges.clear();
     this.snapshotReached.clear();
     this.notesOf.clear();
-    for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...config.configFiles]) this.remember(known);
+    for (const known of [...config.schema, ...compiler.tsconfigFiles(), ...compiler.manifestFiles(), ...config.configFiles]) this.remember(known);
     this.account(compiler);
     this.missing = compiler.missingPackages();
     if (file !== undefined) this.log(`tactiql: ${relative(config.root, file)} changed: compiled again with it.`);

@@ -28,7 +28,8 @@ export interface Published {
 
 /**
  * The package.json files read to answer `ownPackageOf`, by directory, and the answers by file. They are of the file
- * system, not of the program: `Compiler.bind` empties them with each snapshot.
+ * system, not of the program: `Compiler.bind` empties them with each snapshot, and a change of one reaches a running
+ * compiler as a change of the project's options (`Compiler.manifestFiles`, which the build session watches).
  */
 export class PackageManifests {
   private readonly byDir = new Map<string, Manifest | null>();
