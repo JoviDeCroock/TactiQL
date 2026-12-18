@@ -30,6 +30,8 @@ export class Schedule {
   private readonly fileQueue = new Set<string>();
   private fullWanted = false;
   private moduleDue = false;
+  /** A question waits for what is not sent yet: a module stage runs for it, even with no module to check. */
+  private asked = false;
   private idleDue = false;
   private debounceTimer: NodeJS.Timeout | undefined;
   private idleTimer: NodeJS.Timeout | undefined;
@@ -98,9 +100,15 @@ export class Schedule {
     this.wake();
   }
 
-  /** A hover waits for the text the editor has: the module stage, which sends it, may run now (the project pumps). */
+  /** A question (a hover, references) waits for the texts the editor has: the module stage, which sends them, may run now (the project pumps). */
   hurry(): void {
     this.moduleDue = true;
+    this.asked = true;
+  }
+
+  /** Whether a change the worker's compiler does not have waits for a job: a file to read again, one changed on disk. */
+  unsent(): boolean {
+    return this.restore.size > 0 || Object.values(this.disk).some((files) => files.size > 0);
   }
 
   typing(): void {
@@ -132,7 +140,8 @@ export class Schedule {
   next(documents: ReadonlyMap<string, Document>, fileScope: () => Iterable<string>, generated: (path: string) => boolean): Job | undefined {
     let stage: Stage;
     let files: string[] = [];
-    if (this.moduleDue && this.moduleQueue.size) {
+    const waiting = () => this.unsent() || [...documents.values()].some((document) => document.overlaid && this.sent.get(document.path) !== document.text);
+    if (this.moduleDue && (this.moduleQueue.size || (this.asked && waiting()))) {
       stage = 'module';
       files = [...this.moduleQueue];
       this.moduleQueue.clear();
@@ -148,6 +157,7 @@ export class Schedule {
     } else {
       return undefined;
     }
+    this.asked = false;
     const job: Job = {
       type: 'job', stage, files, generation: this.generation, overlay: {}, asOnDisk: {},
       restored: [...this.restore], changed: [...this.disk.changed], created: [...this.disk.created], deleted: [...this.disk.deleted],

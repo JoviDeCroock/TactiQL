@@ -3,11 +3,11 @@
  * the stage's check, its diagnostics with ranges in the text checked and the kind of each (see
  * stages.ts). Runs in the project's worker thread.
  */
-import { hasByteOrderMark, hoverAt, sourceText, type Compiler, type Diagnostic } from '@tactiql/compiler';
+import { generatedMember, hasByteOrderMark, hoverAt, readsAt, sourceText, type Compiler, type Diagnostic } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
 import { LineIndex } from './text.ts';
-import { markedOnDisk, wireOf, type HoverAnswer, type HoverAsk, type Job, type JobResult, type WireDiagnostic } from './wire.ts';
+import { markedOnDisk, placesOf, wireOf, type HoverAnswer, type HoverAsk, type Job, type JobResult, type ReferencesAnswer, type ReferencesAsk, type WireDiagnostic } from './wire.ts';
 
 /** Of each compiler, the files it has as buffers, and whether each began with a byte order mark (which the checker drops). */
 const buffers = new WeakMap<Compiler, Map<string, boolean>>();
@@ -32,7 +32,7 @@ export function runJob(c: Compiler, job: Job): JobResult {
   }
   const modulesAfter = modulesBefore && new Set(c.sourceFiles());
   const projectChanged = onDisk.some((file) => modulesBefore!.has(file) || modulesAfter!.has(file));
-  const wire = wireOf((file) => c.sourceTextOf(file), (file) => marks.get(file) ?? markedOnDisk(file));
+  const wire = wireOf((file) => c.sourceTextOf(file), markedOf(c));
   const covered: string[] = [];
   const outside: string[] = [];
   const scope: string[] = [];
@@ -119,4 +119,27 @@ export function runHover(c: Compiler, ask: HoverAsk): HoverAnswer {
   const shift = hasByteOrderMark(ask.text) ? 1 : 0;
   const found = hoverAt(c, ask.file, Math.max(0, index.offset(ask.position) - shift));
   return answer(found && { markdown: found.markdown, range: index.range(found.start + shift, found.end + shift) });
+}
+
+/** Whether the text the editor has of a file starts with a byte order mark: its buffer's, else the file's. */
+function markedOf(c: Compiler): (file: string) => boolean {
+  const marks = buffers.get(c);
+  return (file) => marks?.get(file) ?? markedOnDisk(file);
+}
+
+/**
+ * The places `readsAt` lists for the read or the generated member at a position, in the text of
+ * the document asked about, the members of their fields first with `declaration`; nothing unless
+ * the compiler holds that text. Every place is a range in its file's text as the editor has it.
+ */
+export function runReferences(c: Compiler, ask: ReferencesAsk): ReferencesAnswer {
+  const started = performance.now();
+  const answer = (locations: ReferencesAnswer['locations']): ReferencesAnswer => ({ type: 'references', id: ask.id, locations, ms: performance.now() - started });
+  if (c.sourceTextOf(ask.file) !== sourceText(ask.text)) return answer(undefined);
+  const shift = hasByteOrderMark(ask.text) ? 1 : 0;
+  const found = readsAt(c, ask.file, Math.max(0, new LineIndex(ask.text).offset(ask.position) - shift));
+  if (!found) return answer(undefined);
+  const places = placesOf((file) => c.sourceTextOf(file), markedOf(c));
+  const members = ask.declaration ? found.fields.flatMap((field) => generatedMember(c, field) ?? []) : [];
+  return answer([...members, ...found.reads].map((place) => ({ file: place.file, range: places.range(place.file, place.start, place.end) })));
 }

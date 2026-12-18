@@ -10,7 +10,7 @@
 import { spawnSync } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import type { Position } from './text.ts';
-import type { FromWorker, HoverAnswer, Job, JobResult, Ready } from './wire.ts';
+import type { FromWorker, HoverAnswer, HoverAsk, Job, JobResult, Ready, ReferencesAnswer, ReferencesAsk } from './wire.ts';
 
 export interface CheckerEvents {
   /** A line for the log (the worker's own error). */
@@ -45,9 +45,9 @@ export class Checker {
   private closing: Promise<void> | undefined;
   private restarting: Promise<void> | undefined;
   private release: (() => void) | undefined;
-  /** Hovers asked of the worker, by id: each is answered, or settled with nothing when the worker stops. */
-  private readonly hovers = new Map<number, (hover: HoverAnswer['hover']) => void>();
-  private hoverIds = 0;
+  /** Questions asked of the worker (hovers, references), by id: each is answered, or settled with nothing when the worker stops. */
+  private readonly questions = new Map<number, (answer: HoverAnswer | ReferencesAnswer | undefined) => void>();
+  private questionIds = 0;
 
   constructor(configFile: string, root: string, events: CheckerEvents) {
     this.configFile = configFile;
@@ -73,7 +73,7 @@ export class Checker {
     worker.on('exit', () => {
       if (this.worker !== worker) return;
       this.worker = undefined;
-      this.settleHovers();
+      this.settleQuestions();
       // Ended on its own (or terminated): its checker is not closed by it.
       if (!this.release) endChecker(this.checkerPid);
       this.release?.();
@@ -90,19 +90,28 @@ export class Checker {
   }
 
   /** A hover of the worker (see `runHover`), after the jobs given it before; nothing when no worker runs or it stops first. */
-  hover(file: string, text: string, position: Position): Promise<HoverAnswer['hover']> {
+  async hover(file: string, text: string, position: Position): Promise<HoverAnswer['hover']> {
+    return ((await this.ask({ type: 'hover', file, text, position })) as HoverAnswer | undefined)?.hover;
+  }
+
+  /** The references the worker finds (see `runReferences`), as for a hover. */
+  async references(file: string, text: string, position: Position, declaration: boolean): Promise<ReferencesAnswer['locations']> {
+    return ((await this.ask({ type: 'references', file, text, position, declaration })) as ReferencesAnswer | undefined)?.locations;
+  }
+
+  private ask(question: Omit<HoverAsk, 'id'> | Omit<ReferencesAsk, 'id'>): Promise<HoverAnswer | ReferencesAnswer | undefined> {
     const worker = this.worker;
     if (!worker || this.closed || this.closing) return Promise.resolve(undefined);
-    const id = ++this.hoverIds;
+    const id = ++this.questionIds;
     return new Promise((resolve) => {
-      this.hovers.set(id, resolve);
-      worker.postMessage({ type: 'hover', id, file, text, position });
+      this.questions.set(id, resolve);
+      worker.postMessage({ ...question, id });
     });
   }
 
-  private settleHovers(): void {
-    for (const resolve of this.hovers.values()) resolve(undefined);
-    this.hovers.clear();
+  private settleQuestions(): void {
+    for (const resolve of this.questions.values()) resolve(undefined);
+    this.questions.clear();
   }
 
   private received(worker: Worker, message: FromWorker): void {
@@ -132,8 +141,9 @@ export class Checker {
         this.events.error(message);
         return;
       case 'hover':
-        this.hovers.get(message.id)?.(message.hover);
-        this.hovers.delete(message.id);
+      case 'references':
+        this.questions.get(message.id)?.(message);
+        this.questions.delete(message.id);
         return;
     }
   }
@@ -187,7 +197,7 @@ export class Checker {
       };
       worker.postMessage({ type: 'close' });
       // What it would still answer is dropped from now on.
-      this.settleHovers();
+      this.settleQuestions();
       if (this.events.cutting()) {
         this.interrupted++;
         endChecker(pid);

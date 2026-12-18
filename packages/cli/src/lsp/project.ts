@@ -7,7 +7,7 @@
 import { basename, relative } from 'node:path';
 import { runnable, runner } from '../runner.ts';
 import { Checker } from './checker.ts';
-import { FileChangeType, type CodeAction, type LspDiagnostic, type Position, type Range, type WorkspaceEdit } from './protocol.ts';
+import { FileChangeType, type CodeAction, type Location, type LspDiagnostic, type Position, type Range, type WorkspaceEdit } from './protocol.ts';
 import { PublishedFiles } from './published.ts';
 import { Schedule } from './schedule.ts';
 import { readText, type Edit } from './text.ts';
@@ -28,12 +28,16 @@ export interface Document {
   overlaid: boolean;
 }
 
-/** A hover asked at a version of a document, waiting for the worker to have that text (see `Project.hover`). */
-interface PendingHover {
+/** A question about a version of a document (a hover, references), waiting for the worker to have that text (see `Project.hover`). */
+interface PendingQuestion {
   document: Document;
   version: number;
-  position: Position;
-  resolve: (hover: { markdown: string; range: Range } | null) => void;
+  /** Its answer is of every module (references): it also waits for the other documents' texts and the files to read again. */
+  everyText: boolean;
+  /** Asks the worker; what it answers is given only while the question is current. */
+  ask(): void;
+  /** Answers null. */
+  drop(): void;
 }
 
 export interface ProjectHost {
@@ -82,7 +86,7 @@ export class Project {
   private form: string;
   private closeTimer: NodeJS.Timeout | undefined;
   private closed = false;
-  private hovers: PendingHover[] = [];
+  private questions: PendingQuestion[] = [];
 
   constructor(configFile: string, root: string, host: ProjectHost) {
     this.configFile = configFile;
@@ -98,7 +102,7 @@ export class Project {
       cutting: () => this.schedule.cutting(),
       ready: (message) => this.ready(message),
       failed: (message) => {
-        this.settleHovers();
+        this.settleQuestions();
         host.error(this.say(`tactiql: the project of ${this.configFile} did not start: ${message}`));
       },
       result: (result) => this.finished(result),
@@ -112,7 +116,7 @@ export class Project {
       exited: () => {
         this.schedule.busy = undefined;
         // Until a document event starts it again: nothing answers them.
-        this.settleHovers();
+        this.settleQuestions();
       },
     });
     this.checker.start();
@@ -171,13 +175,14 @@ export class Project {
       // Another URI of the file was the one checked: this one is now.
       this.activate(document, before?.text ?? readText(document.path) ?? '');
     }
-    if (this.generated.has(document.path)) return;
-    document.overlaid = true;
-    this.schedule.changed();
-    this.schedule.queue(document.path);
-    this.schedule.typing();
-    // A hover asked at the version before is in other text: it says nothing.
-    this.askHovers();
+    if (!this.generated.has(document.path)) {
+      document.overlaid = true;
+      this.schedule.changed();
+      this.schedule.queue(document.path);
+      this.schedule.typing();
+    }
+    // A question asked at the version before is of other text: it is answered with nothing.
+    this.askQuestions();
   }
 
   save(document: Document): void {
@@ -290,10 +295,10 @@ export class Project {
     this.published.republish();
   }
 
-  /** Gives the worker the job that is due, when it is free; then the hovers that wait for what it sends. */
+  /** Gives the worker the job that is due, when it is free; then the questions that wait for what it sends. */
   private pump(): void {
     this.post();
-    this.askHovers();
+    this.askQuestions();
   }
 
   private post(): void {
@@ -316,43 +321,68 @@ export class Project {
    */
   hover(document: Document, position: Position): Promise<{ markdown: string; range: Range } | null> {
     if (this.generated.has(document.path) || this.closed) return Promise.resolve(null);
-    const asked = new Promise<{ markdown: string; range: Range } | null>((resolve) => this.hovers.push({ document, version: document.version, position, resolve }));
+    return this.question(document, false, () => this.checker.hover(document.path, document.text, position));
+  }
+
+  /**
+   * The reads `readsAt` lists for the read, or the generated member, at a position of an open
+   * document (with the members of their fields first, `declaration`), as for a hover, and once the
+   * worker also has every other document's text and the files changed on disk: each place is in its
+   * file's text as the editor has it. The first after a change makes the compiler's whole check.
+   */
+  references(document: Document, position: Position, declaration: boolean): Promise<Location[] | null> {
+    if (this.closed) return Promise.resolve(null);
+    return this.question(document, true, async () => {
+      const found = await this.checker.references(document.path, document.text, position, declaration);
+      return found?.map((place) => ({ uri: this.published.uriOf(place.file), range: place.range }));
+    });
+  }
+
+  private question<T>(document: Document, everyText: boolean, asking: () => Promise<T | undefined>): Promise<T | null> {
+    const asked = new Promise<T | null>((resolve) => {
+      const question: PendingQuestion = {
+        document,
+        version: document.version,
+        everyText,
+        ask: () => void asking().then((found) => resolve(found !== undefined && this.current(question) ? found : null)),
+        drop: () => resolve(null),
+      };
+      this.questions.push(question);
+    });
     this.schedule.hurry();
     this.pump();
     return asked;
   }
 
-  /** Whether a hover is still of the text the document has (its version, the document still open as it was). */
-  private current(hover: PendingHover): boolean {
-    const { document } = hover;
-    if (document.version !== hover.version || this.opened.get(document.path)?.get(document.uri) !== document) return false;
+  /** Whether a question is still of the text the document has (its version, the document still open as it was). */
+  private current(question: PendingQuestion): boolean {
+    const { document } = question;
+    if (document.version !== question.version || this.opened.get(document.path)?.get(document.uri) !== document) return false;
     // Another URI of the file is the one checked: this one is answered only while its text is the same.
     return this.documents.get(document.path)?.text === document.text;
   }
 
-  /** Asks the worker the hovers whose text it has (or will, from the jobs posted), drops those of an older text. */
-  private askHovers(): void {
-    const waiting: PendingHover[] = [];
-    for (const hover of this.hovers) {
-      if (!this.current(hover)) {
-        hover.resolve(null);
-        continue;
-      }
-      const { document } = hover;
-      const checked = this.documents.get(document.path)!;
-      const sent = !checked.overlaid || this.schedule.sentText(checked.path) === checked.text;
-      if (this.state !== 'ready' || !this.checker.running || this.schedule.held || !sent) {
-        waiting.push(hover);
-        continue;
-      }
-      void this.checker.hover(document.path, document.text, hover.position).then((found) => hover.resolve(found && this.current(hover) ? found : null));
-    }
-    this.hovers = waiting;
+  /** Whether the worker has (or will have, from the jobs posted) the texts a question is asked in. */
+  private sent(question: PendingQuestion): boolean {
+    const sent = (document: Document) => !document.overlaid || this.schedule.sentText(document.path) === document.text;
+    if (!question.everyText) return sent(this.documents.get(question.document.path)!);
+    return !this.schedule.unsent() && [...this.documents.values()].every(sent);
   }
 
-  private settleHovers(): void {
-    for (const hover of this.hovers) hover.resolve(null);
-    this.hovers = [];
+  /** Asks the worker the questions whose texts it has (or will, from the jobs posted), drops those of an older text. */
+  private askQuestions(): void {
+    const waiting: PendingQuestion[] = [];
+    for (const question of this.questions) {
+      if (!this.current(question)) question.drop();
+      else if (this.state !== 'ready' || !this.checker.running || this.schedule.held || !this.sent(question)) waiting.push(question);
+      else question.ask();
+    }
+    this.questions = waiting;
+  }
+
+  private settleQuestions(): void {
+    for (const question of this.questions) question.drop();
+    this.questions = [];
   }
 
   /** For tests (`holdJobs`): starts the job that waits. */
@@ -414,7 +444,7 @@ export class Project {
   async shutdown(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    this.settleHovers();
+    this.settleQuestions();
     this.checker.close();
     this.schedule.stopTimers();
     clearTimeout(this.closeTimer);

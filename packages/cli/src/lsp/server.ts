@@ -19,6 +19,8 @@ import {
   type CodeActionParams,
   type Hover,
   type HoverParams,
+  type Location,
+  type ReferenceParams,
   type DidChangeParams,
   type FileEvent,
   type InitializeParams,
@@ -127,6 +129,8 @@ class Server {
           return this.connection.reply(id, this.codeActions(params as CodeActionParams));
         case 'textDocument/hover':
           return this.connection.reply(id, await this.hover(params as HoverParams));
+        case 'textDocument/references':
+          return this.connection.reply(id, await this.references(params as ReferenceParams));
         case 'workspace/executeCommand':
           return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':
@@ -163,6 +167,7 @@ class Server {
         textDocumentSync: { openClose: true, change: TextDocumentSyncKind.Incremental, save: { includeText: false } },
         codeActionProvider: { codeActionKinds: ['quickfix'] },
         hoverProvider: true,
+        referencesProvider: true,
         executeCommandProvider: { commands: [FIX_COMMAND] },
       },
       serverInfo: { name: 'tactiql', version: this.version },
@@ -339,6 +344,13 @@ class Server {
     if (!document?.project) return null;
     const found = await document.project.hover(document, params.position);
     return found && { contents: { kind: 'markdown', value: found.markdown }, range: found.range };
+  }
+
+  /** Every read of the field read, or declared in the generated module, at a position of an open document (`Project.references`); null elsewhere, as for a hover. */
+  private async references(params: ReferenceParams): Promise<Location[] | null> {
+    const document = this.document(params.textDocument.uri);
+    if (!document?.project) return null;
+    return document.project.references(document, params.position, params.context?.includeDeclaration === true);
   }
 
   /** Runs a fix command: its edit, made against the files' text now, is sent to the editor, or it says why not. */

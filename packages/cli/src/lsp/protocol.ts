@@ -119,6 +119,12 @@ export interface Hover {
   range: Range;
 }
 
+export interface ReferenceParams {
+  textDocument: { uri: string };
+  position: Position;
+  context: { includeDeclaration: boolean };
+}
+
 export interface FileEvent {
   uri: string;
   type: number;

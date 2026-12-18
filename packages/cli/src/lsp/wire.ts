@@ -94,23 +94,45 @@ export interface HoverAnswer {
   ms: number;
 }
 
+/**
+ * Find references asked of the worker, at a position of an open document's `text` (as for a hover):
+ * the reads `readsAt` lists, and the generated members of their fields too with `declaration`.
+ */
+export interface ReferencesAsk {
+  type: 'references';
+  id: number;
+  file: string;
+  text: string;
+  position: Position;
+  declaration: boolean;
+}
+
+export interface ReferencesAnswer {
+  type: 'references';
+  id: number;
+  /** Each place, as a range in its file's text as the editor has it; undefined: no read of a field there, or the compiler holds other text. */
+  locations: { file: string; range: Range }[] | undefined;
+  ms: number;
+}
+
 export type FromWorker =
   | Ready
   | JobResult
   | HoverAnswer
+  | ReferencesAnswer
   | { type: 'failed'; message: string }
   | { type: 'error'; message: string; generation: number; stage: Stage; ended: boolean }
   | { type: 'closed'; watchdogs: number; timers: number };
 
-export type ToWorker = Job | HoverAsk | { type: 'close' };
+export type ToWorker = Job | HoverAsk | ReferencesAsk | { type: 'close' };
 
 /**
- * The worker's side: ranges for one result, each file's text read once (the checker's, else the
- * disk's). The compiler's offsets are in a file's text without its byte order mark (see the
- * compiler's `sourceText`); where the text the editor and the disk have starts with one (`marked`,
- * or the disk's text read here), they are moved into the text with it.
+ * Places in the text the editor has, of offsets the compiler gives, each file's text read once (the
+ * checker's, else the disk's). The compiler's offsets are in a file's text without its byte order
+ * mark (see the compiler's `sourceText`); where the text the editor and the disk have starts with
+ * one (`marked`, or the disk's text read here), they are moved into the text with it.
  */
-export function wireOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
+export function placesOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
   const texts = new Map<string, { index: LineIndex; hash: string | undefined; text: string; shift: number }>();
   const read = (file: string) => {
     let found = texts.get(file);
@@ -132,12 +154,26 @@ export function wireOf(textOf: (file: string) => string | undefined, marked: (fi
     }
     return found;
   };
-  const at = (file: string, offset: number) => offset + read(file).shift;
-  const index = (file: string) => read(file).index;
-  const hash = (file: string) => {
-    const found = read(file);
-    return (found.hash ??= textHash(found.text));
+  return {
+    /** An offset of the compiler's, in the text with the mark. */
+    at: (file: string, offset: number) => offset + read(file).shift,
+    /** The lines of the text with the mark. */
+    index: (file: string) => read(file).index,
+    /** A range of offsets of the compiler's. */
+    range: (file: string, start: number, end: number) => {
+      const { index, shift } = read(file);
+      return index.range(start + shift, end + shift);
+    },
+    hash: (file: string) => {
+      const found = read(file);
+      return (found.hash ??= textHash(found.text));
+    },
   };
+}
+
+/** The worker's side: ranges for one result's diagnostics, in the text the editor has (`placesOf`). */
+export function wireOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
+  const { at, index, hash } = placesOf(textOf, marked);
   return (found: Diagnostic, kind: Kind): WireDiagnostic => {
     // Offsets in the text the editor has.
     const diagnostic: Diagnostic = {

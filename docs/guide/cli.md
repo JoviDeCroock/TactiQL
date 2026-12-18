@@ -309,6 +309,15 @@ version you have since changed shows nothing. The first hover of a read after an
 into every operation it lands in, which in an app where a component is rendered by many queries
 takes about as long as checking the project; hovers after it, until the next edit, are immediate.
 
+Find references on a read, or on a field's member in the generated module (`readonly title:
+string`), lists every read of that field in the project, the list `tactiql why Todo.title` gives,
+with the member itself when the editor asks for the declaration too. Reads through an interface
+count: a type's field also lists the reads of it on an interface the type implements, and an
+interface's field lists its reads on every type that implements it. It waits until the server has
+the text of every document you changed, so each place is where your buffer has it. The first one
+after an edit checks the whole project, as saving does; the ones after it, until the next edit, are
+immediate.
+
 Each project, the nearest `tactiql.config.*` above an open file, gets a checker of its own, started
 when its first file opens and stopped 30 seconds after its last one closes. The server loads the
 config as the CLI and the plugins do, running a `tactiql.config.ts` as code: start it for projects

@@ -6,7 +6,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { Compiler, generatedFiles, liveWatchdogs, loadConfig, staleGeneratedFiles } from '@tactiql/compiler';
-import { runHover, runJob } from './jobs.ts';
+import { runHover, runJob, runReferences } from './jobs.ts';
 import type { FromWorker, ToWorker } from './wire.ts';
 
 const port = parentPort!;
@@ -40,12 +40,12 @@ port.on('message', (message: ToWorker) => {
     void close();
     return;
   }
-  if (message.type === 'hover') {
-    let answer: FromWorker = { type: 'hover', id: message.id, hover: undefined, ms: 0 };
+  if (message.type === 'hover' || message.type === 'references') {
+    let answer: FromWorker = message.type === 'hover' ? { type: 'hover', id: message.id, hover: undefined, ms: 0 } : { type: 'references', id: message.id, locations: undefined, ms: 0 };
     try {
-      if (compiler) answer = runHover(compiler, message);
+      if (compiler) answer = message.type === 'hover' ? runHover(compiler, message) : runReferences(compiler, message);
     } catch {
-      // A hover that fails (the checker ended) says nothing; the next job reports the failure.
+      // A question that fails (the checker ended) is answered with nothing; the next job reports the failure.
     }
     post(answer);
     return;
