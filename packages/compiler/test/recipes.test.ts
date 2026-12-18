@@ -72,6 +72,8 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1353/import-generated': 'an import that does not resolve breaks the program the recipes compile in: soundness.test.ts reports it (unresolvedGenerated.ts)',
   'TACTIQL1260/file-name-case': 'a file on disk in another case than the import: imports.test.ts "reports an import that names a file in other case, with the spelling on disk (TACTIQL1260)"',
   'TACTIQL1261/persisted-exchange': 'a tactiql.config.ts change (documents stripped) and a client module using Graphcache: imports.test.ts "reports Graphcache in a project that strips documents (TACTIQL1261)"',
+  'TACTIQL1372/read-replacement': 'needs a schema with a deprecated field (fixtures/deprecated): test/deprecated.test.ts reports the before and not the after',
+  'TACTIQL1372/send-replacement': 'needs a schema with a deprecated argument (fixtures/deprecated): test/deprecated.test.ts reports the before and not the after',
   'TACTIQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',
   'TACTIQL1340/turn-off': 'a tactiql.config.ts change',
   'TACTIQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',

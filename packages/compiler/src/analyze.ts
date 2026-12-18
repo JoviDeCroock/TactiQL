@@ -22303,6 +22303,58 @@ export class ModuleAnalysis extends Operations {
     return this;
   }
 
+  /**
+   * TACTIQL1372: each read written in this module of a field the schema deprecates, by the schema type of what it reads
+   * from, and each deprecated argument it sends. A field the compiler adds without a read here (a key field, one kept
+   * for the cache) is not one; the snapshot shows those. Asks the checker nothing the reads have not asked.
+   */
+  private checkDeprecatedReads(accesses: readonly Ast.Node[], bindings: readonly Ast.BindingElement[]): void {
+    const k = this.kind;
+    const sentence = (reason: string) => (/[.!?]$/.test(reason.trim()) ? reason.trim() : `${reason.trim()}.`);
+    // An interface's own deprecation, else those of the types that implement it.
+    const typesOf = (typenames: readonly string[], deprecated: (type: string) => boolean) => [...new Set(typenames.flatMap((typename) =>
+      this.schema.isAbstract(typename) && !deprecated(typename) ? this.schema.possibleTypes(typename) : [typename]))];
+    const said = (reasons: Map<string, string[]>) => [...reasons].map(([reason, coordinates]) =>
+      `${coordinates.join(' and ')} ${coordinates.length > 1 ? 'are' : 'is'} deprecated: ${sentence(reason)}`).join(' ');
+    const check = (node: Ast.Node, typenames: readonly string[], names: readonly string[]) => {
+      for (const name of names) {
+        const reasons = new Map<string, string[]>();
+        for (const type of typesOf(typenames, (type) => this.schema.field(type, name)?.deprecationReason != null)) {
+          const reason = this.schema.field(type, name)?.deprecationReason;
+          if (reason != null) reasons.set(reason, [...(reasons.get(reason) ?? []), `${type}.${name}`]);
+        }
+        if (reasons.size) {
+          const first = [...reasons.values()][0]![0]!;
+          this.report('warning', codes.deprecatedRead, node, `${said(reasons)} Every read of it: tactiql why ${first}.`, { recipe: 'read-replacement' });
+        }
+        const call = this.callOf(node);
+        const literal = call?.arguments[0] && this.skipOuter(call.arguments[0]);
+        if (literal?.kind !== k.ObjectLiteralExpression) continue;
+        for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+          const argument = property.kind === k.SpreadAssignment ? undefined : this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          if (argument === undefined) continue;
+          const sent = new Map<string, string[]>();
+          for (const type of typesOf(typenames, () => false)) {
+            const reason = this.schema.field(type, name)?.args.find((each) => each.name === argument)?.deprecationReason;
+            if (reason != null) sent.set(reason, [...(sent.get(reason) ?? []), `${type}.${name}`]);
+          }
+          if (!sent.size) continue;
+          const fields = [...new Set([...sent.values()].flat())];
+          const reason = [...sent.keys()].map(sentence).join(' ');
+          this.report('warning', codes.deprecatedRead, property, `The argument "${argument}" of ${fields.join(' and ')} is deprecated: ${reason}`, { recipe: 'send-replacement' });
+        }
+      }
+    };
+    for (const access of accesses) {
+      if (this.notReads.has(keyOf(access))) continue;
+      check(access, this.facts.direct(this.typeAt((access as Ast.PropertyAccessExpression).expression)), this.accessNames(access));
+    }
+    for (const binding of bindings) {
+      const name = this.nameOfProperty(binding.propertyName ?? binding.name);
+      if (name !== undefined) check(binding, this.facts.direct(this.typeAt(binding.parent)), [name]);
+    }
+  }
+
   run(): this {
     if (this.ran) return this;
     this.ran = true;
@@ -22340,6 +22392,7 @@ export class ModuleAnalysis extends Operations {
         this.resolveBindingElement(binding);
       }
     }
+    this.checkDeprecatedReads(followed, bindings);
     // Callbacks are found by what a callee and the values handed to it are declared as
     // (see `callbackSlot`, `passCallbacks`, `bindCallbacks`): look those names up together.
     this.prefetchSymbols(calls.flatMap((call) => {

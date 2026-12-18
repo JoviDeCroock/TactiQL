@@ -5132,11 +5132,14 @@ export class Compiler implements AnalysisHost {
   /**
    * The diagnostics the project shows: without the notes and warnings its config turns off
    * (`diagnostics: { TACTIQL1342: 'off' }`), and those under a `tactiql-ignore <code>` comment on
-   * the line before (or at the end of their line). Errors are always shown.
+   * the line before (or at the end of their line); those it makes errors (`{ TACTIQL1372: 'error' }`)
+   * as errors. Errors are always shown. The one place a severity is decided: the editor, a dev
+   * server, the plugins and `tactiql check` all report what this returns.
    */
   shown(diagnostics: readonly Diagnostic[]): Diagnostic[] {
     const off = this.config.off ?? new Set<string>();
-    return diagnostics.filter((diagnostic) => {
+    const raised = this.config.raised;
+    const kept = diagnostics.filter((diagnostic) => {
       if (diagnostic.severity === 'error') return true;
       if (off.has(diagnostic.code)) return false;
       const text = this.analysisOf(diagnostic.file)?.sourceText;
@@ -5145,6 +5148,8 @@ export class Compiler implements AnalysisHost {
       const ignores = (line: string | undefined) => !!line && new RegExp(`tactiql-ignore\\b[^\\n]*\\b${diagnostic.code}\\b`).test(line);
       return !ignores(lines[diagnostic.line - 2]) && !ignores(lines[diagnostic.line - 1]);
     });
+    if (!raised?.size) return kept;
+    return kept.map((diagnostic) => (diagnostic.severity !== 'error' && raised.has(diagnostic.code) ? { ...diagnostic, severity: 'error' as const } : diagnostic));
   }
 
   /**
