@@ -76,6 +76,8 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     emptied: 'IR made from the key, which its taker had from an analysis it entered',
     standIns: 'IR made from the key, which its taker had from an analysis it entered',
     overlay: 'the texts an editor gave: what an update reads, not a frame',
+    shadowed: 'file names: of files an update gives the checker again from disk, not a frame',
+    generatedInMemory: 'file names: of generated files the checker has from memory, not a frame',
     miscased: 'file names',
     sharedReads: 'keyed by a linked operation, which its taker had from `link`; made from `projectQueries` (WHOLE_PROJECT)',
     carried: 'keyed by a linked operation, which its taker had from `link`; made from `projectQueries` (WHOLE_PROJECT)',
