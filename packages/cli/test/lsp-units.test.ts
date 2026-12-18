@@ -135,7 +135,7 @@ describe('stages', () => {
 });
 
 describe('the publisher', () => {
-  it("places a related location in the text of the document checked now: another URI of the file, of other text, moves it there (QA19 finding 3)", () => {
+  it("places a related location in the text of the document checked now: another URI of the file, of other text, moves it there, or drops it where that text differs inside it (QA19 finding 3)", () => {
     const owner = '/qa/Item.tsx';
     const caller = '/qa/Caller.tsx';
     const item = '<Avatar user={todo.author} />\n';
@@ -174,6 +174,25 @@ describe('the publisher', () => {
     const [diagnostic] = sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics;
     const shift = aliased.indexOf('user.avatar');
     expect(diagnostic!.relatedInformation).toEqual([{ location: { uri: alias.uri, range: new LineIndex(aliased).range(shift, shift + 'user.avatar'.length) }, message: 'Caller' }]);
+
+    // A third URI of the same text: nothing moves.
+    const same: Document = { uri: 'file:///qa/Same.tsx', path: caller, version: 1, text: aliased, overlaid: true };
+    opened.get(caller)!.set(same.uri, same);
+    documents.set(caller, same);
+    files.activated(same, aliased);
+    files.publish(job('module', [owner], []));
+    expect(sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics[0]!.relatedInformation).toEqual(diagnostic!.relatedInformation);
+
+    // A fourth whose text differs inside the related expression: it has no place there, and is dropped, the diagnostic kept.
+    const inside = aliased.replace('user.avatar', 'user.av_atar');
+    const differs: Document = { uri: 'file:///qa/Differs.tsx', path: caller, version: 1, text: inside, overlaid: true };
+    opened.get(caller)!.set(differs.uri, differs);
+    documents.set(caller, differs);
+    files.activated(differs, aliased);
+    files.publish(job('module', [owner], []));
+    const [kept] = sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics;
+    expect(kept!.code).toBe('TACTIQL1135');
+    expect(kept!.relatedInformation).toBeUndefined();
   });
 });
 

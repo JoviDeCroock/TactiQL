@@ -79,6 +79,15 @@ export function moveRelated(entries: readonly Entry[], path: string, edits: read
   });
 }
 
+/** An entry without its related locations in `path` whose text an edit changes (the same entry when none is). */
+function withoutRelatedIn(entry: Entry, path: string, edit: Edit): Entry {
+  const related = entry.wire.diagnostic.related;
+  const gone = (at: number) => related?.[at]?.file === path && touches(edit, related[at]!.start, related[at]!.end);
+  if (!related?.some((_, at) => gone(at))) return entry;
+  const diagnostic = { ...entry.wire.diagnostic, related: related.filter((_, at) => !gone(at)) };
+  return { ...entry, wire: { ...entry.wire, diagnostic, related: entry.wire.related.filter((_, at) => !gone(at)) } };
+}
+
 /** A diagnostic as published; `say`: its text with the commands it names as the project runs them (`runnable`). */
 export function lspDiagnostic(entry: Entry, uriOf: (path: string) => string, say: (text: string) => string): LspDiagnostic {
   const { diagnostic, range, related } = entry.wire;
@@ -217,13 +226,23 @@ export class PublishedFiles {
 
   /**
    * A document is the one its path is checked as now: what is published of the path moves from
-   * `base`, the text it is in, to the document's, as an edit of it would move it; so do related
-   * locations in it of other files, published again with the next stage's result.
+   * `base`, the text it is in, to the document's, through the one edit the two texts differ by (no
+   * edit was made: the part from the first character they differ at to the last); so do related
+   * locations in it of other files, published again with the next stage's result. A related
+   * location whose own text differs has no place in the document's: it is dropped, not guessed,
+   * until the stage that finds it again runs. Equal texts move nothing.
    */
   activated(document: Document, base: string): void {
     this.silenced.delete(document);
     const edit = editBetween(base, document.text);
-    if (edit) this.move(document.path, [edit], document.text, base);
+    if (!edit) return;
+    for (const [other, state] of this.files) {
+      const kept = state.entries.map((entry) => withoutRelatedIn(entry, document.path, edit));
+      if (kept.every((entry, at) => entry === state.entries[at])) continue;
+      state.entries = kept;
+      if (other !== document.path) this.moved.add(other);
+    }
+    this.move(document.path, [edit], document.text, base);
   }
 
   /**
