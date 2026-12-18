@@ -15,7 +15,8 @@
  * 6. a value that cannot carry a field name (a number, a boolean, an element, a prop typed as what React renders, an
  *    object with no string in its type): inert;
  * 7. a function: inert when its parameters cannot reach a row, or a parameter that can is never read into (formatted,
- *    compared, handed to `String`, `Number` or a template); `opaque` otherwise;
+ *    compared, handed to `String`, `Number` or a template), or when the app types its parameter as a row of the element's
+ *    (`body={(issue: Issue) => ...}`: followed as called with one, `followed`); `opaque` otherwise;
  * 8. a value for a prop the element also takes from React's DOM attribute types (`className`, `stroke`): passed to the
  *    DOM, inert.
  * Anything else (a string known only at run time anywhere else, a spread it cannot read, a component of the project
@@ -38,6 +39,8 @@ export interface ChildProp<N> {
   inert: boolean;
   /** What leaves the rows' reads unseen: a function that reads into a row, a spread, a component of the project. */
   opaque?: 'function' | 'spread' | 'component' | undefined;
+  /** Rule 7: a function the analysis follows as called with a row, its parameter typed as one (inert here). */
+  followed?: boolean | undefined;
   /** How a message shows it (`<Bar dataKey="number">`). */
   text: string;
 }

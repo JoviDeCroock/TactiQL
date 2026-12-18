@@ -85,7 +85,7 @@ describe('diagnostics', () => {
     const [diagnostic] = compiler.transform(file('errors.ts'))!.diagnostics;
     const text = formatDiagnostic(diagnostic!, { cwd: root, color: false });
     expect(text.split('\n').slice(0, 4).join('\n')).toMatchInlineSnapshot(`
-      "src/errors.ts:7:10 - error TACTIQL1001: Cannot tell where "todo" comes from: the code of "loadTodo" is out of sight (a function-typed value, say), so it may return data from anywhere. Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
+      "src/errors.ts:7:10 - error TACTIQL1001: Cannot tell where "todo" comes from: the code of "loadTodo" is out of sight (a function-typed value, say), so it may return data from anywhere. Read the data from startQuery() where it is used or receive it as a parameter, or write the function where the compiler sees its code (inline, or declared with its body in the project). Schema data has to be read from startQuery() or from a parameter of the function it is used in, so the compiler knows which query to add the fields to.
         |
       7 |   return todo.text;
         |          ^^^^"

@@ -35,7 +35,7 @@ import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcache
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
 import { TypeLists, writeArtifact } from './compact.ts';
 import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport, type RequestWatch } from './checker-failure.ts';
-import { limitsOf, Watchdog } from './checker-watchdog.ts';
+import { limitsOf, startWatchdog, type Watchdog } from './checker-watchdog.ts';
 import { during } from './doing.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
@@ -796,7 +796,9 @@ export class Compiler implements AnalysisHost {
     this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
     const transport = (this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport;
     const pid = transport?.child?.pid;
-    this.watchdog = limits && pid ? new Watchdog(pid, { limits }) : undefined;
+    // (A compile does not fail for want of its watchdog: without a worker thread it goes on unwatched.)
+    const watchdog = limits && pid ? startWatchdog(pid, { limits }, () => { if (this.watchdog === watchdog) this.watchdog = undefined; }) : undefined;
+    this.watchdog = watchdog;
     guardTransport(transport, () => this.watching());
     this.snapshot = this.api.createSnapshot({ openProjects: [config.tsconfig] });
     this.bind();
@@ -5200,9 +5202,13 @@ export class Compiler implements AnalysisHost {
       const big = paths(b);
       return [...paths(a)].every((path) => big.has(path));
     };
-    for (const linked of operations) {
+    // In the order of the source, by file and then position: the first of two is kept, whichever
+    // order the program lists its files in (which an edit can change).
+    const definitions = operations.flatMap((linked) => {
       const operation = this.analyze(linked.file)?.operations.find((candidate) => candidate.name === linked.name);
-      if (!operation?.definition || !operation.set.fields.size) continue;
+      return operation?.definition && operation.set.fields.size ? [{ linked, operation }] : [];
+    }).sort((a, b) => (a.operation.file < b.operation.file ? -1 : a.operation.file > b.operation.file ? 1 : a.operation.start - b.operation.start));
+    for (const { linked, operation } of definitions) {
       const analysis = this.analyze(operation.file)!;
       // A definition with an error is reported for that first.
       if (analysis.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.start >= operation.start && diagnostic.end <= operation.end)) continue;

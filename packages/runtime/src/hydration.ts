@@ -39,6 +39,7 @@ import { now, processUniqueId } from './clock.ts';
 import { withDirectiveIsolation } from './isolation.ts';
 import { canonicalDirectives, copyDirectives, directiveValuesOf, directivesOfClient, fingerprintsOf, madeByTactiql, noteRun, setDirectiveValues, type DirectiveValues } from './directives.ts';
 import { letGo } from './ledger.ts';
+import { documentCache, replacedFor } from './optimistic.ts';
 import { isPartError, listen, markPartError, markRestComing, markRestoredPart, markSentByServer, mayComeInParts, tagOf, tellPayload, withAfterCache } from './reasons.ts';
 
 declare const process: { env: { NODE_ENV?: string } };
@@ -636,6 +637,8 @@ export function createClient(given: ConnectOptions, tab?: string): Client {
   exchanges.splice(Math.max(1, exchanges.length - 1), 0, hydrating(hydration));
   const client = new Client({ ...options, exchanges });
   madeByTactiql(client);
+  // urql's document cache lets go of a query's result after a mutation of its types: what a view that left showed answers its next mount (see optimistic.ts `Retired`).
+  if ((options.exchanges ?? [cacheExchange]).includes(cacheExchange)) documentCache(client);
   setDirectiveValues(client, directives);
   hydrations.set(client, hydration);
   clientsOf.set(hydration, client);
@@ -1076,6 +1079,8 @@ export function restore(client: Client, payload: Pick<HydrationPayload, 'results
     const known = hydration.restored.get(key);
     if (known && !newer(fetched, known)) continue;
     hydration.restored.set(key, fetched);
+    // Newer than the cache's: what a view that left kept of the key is older (see optimistic.ts `Retired`).
+    replacedFor(client, key);
     // The rest of a first part: `restParts` hands it to its operation, or keeps it for its reader.
     if (rest && hydration.partial.has(key)) continue;
     if (!hydration.operations.has(key)) continue;
