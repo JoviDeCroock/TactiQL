@@ -777,7 +777,15 @@ class Why {
 
   /** Reads that start in a range, schema data or structural, by the offset of their name. */
   readsIn(start: number, end: number): number[] {
-    const offsets = [...this.analysis.readsIn(start, end).map((read) => read.at), ...this.structuralReads(start, end).map((read) => read.at)];
+    const reads = this.analysis.readsIn(start, end);
+    const names = new Set(reads.map((read) => read.at));
+    // A value handed whole to a structural type (`summary(q.todos({ limit: 2 }))`) starts where the read in it does
+    // (`q.todos`), and at that position `readAt` gives the read: it is explained once, at its name.
+    const named = reads.filter((read) => {
+      const there = this.analysis.readAt(read.at);
+      return !there || there.at === read.at || !names.has(there.at);
+    });
+    const offsets = [...named.map((read) => read.at), ...this.structuralReads(start, end).map((read) => read.at)];
     return [...new Set(offsets)].sort((a, b) => a - b);
   }
 

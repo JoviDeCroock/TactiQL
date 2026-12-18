@@ -14,6 +14,7 @@ import {
   readIndex,
   resolveConfig,
   whyFile,
+  whyLine,
   type FieldRow,
   type LinkedOperation,
 } from '../src/index.ts';
@@ -135,6 +136,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
     expect(at('todos_63f06fd0.author.name').when).toBe('($showAuthor) or ($details)');
     expect(at('todos_63f06fd0.done').when).toBe('($not_details) or ($details)');
     expect(at('todos_63f06fd0.text').when).toBeUndefined();
+  });
+
+  it('gives a read handed whole to a structural type once, at its name', () => {
+    // `summary(q.todos({ limit: 2 }))` in sinks.tsx: the value handed to `summary` starts where the read does.
+    const row = fields('sinks_NestedQuery').rows.find((each) => /^todos_\w+$/.test(each.path))!;
+    expect(row.because.filter((entry) => entry.kind === 'read').map((entry) => 'line' in entry && `${entry.line}:${entry.column} ${entry.text}`)).toEqual(['27:21 q.todos']);
+    expect(whyLine(compiler, join(app, 'src', 'sinks.tsx'), 27)!.map((result) => `${result.column} ${result.kind} ${result.read?.text}`)).toEqual([
+      '21 read q.todos',
+      '72 read todo.author',
+    ]);
   });
 
   it('names a guard the query could not keep, with why, unless another read needs the field anyway', () => {
