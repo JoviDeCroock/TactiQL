@@ -19,13 +19,13 @@ in the component and this in the snapshot's diff:
 +# ListQuery · query · src/List.tsx › List · id cf6411874d27
  query ListQuery {
    #@ read at src/List.tsx › List
-   todos(limit: 50) {  # list
+   todos(limit: 50) {  # list · up to 50
 +    #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
-+    comments(first: 5) {  # list · per item of todos(limit: 50)
++    comments(first: 5) {  # list · up to 5 · per item of todos(limit: 50) · at most 250
 +      #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
-+      body  # per item of todos(limit: 50) › comments(first: 5)
++      body  # per item of todos(limit: 50) › comments(first: 5) · at most 250
 +      #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`
-+      id  # per item of todos(limit: 50) › comments(first: 5) · key
++      id  # per item of todos(limit: 50) › comments(first: 5) · at most 250 · key
 +    }
      #@ read at src/List.tsx › List
      id  # per item of todos(limit: 50) · key
@@ -38,7 +38,7 @@ $ tactiql diff
 tactiql diff against origin/main (merge base 012345678): 1 operation changed.
 
 ListQuery   src/List.tsx:9
-  + comments(first: 5) { body id }   per item of todos(limit: 50)
+  + comments(first: 5) { body id }   up to 5 · per item of todos(limit: 50) · at most 250
       read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
       why every item: the object comes out of the list, so each item may be the one. When the schema fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
   persisted id  7a918b8689e8 → cf6411874d27
@@ -71,6 +71,25 @@ query TodoPanelQuery($id: ID!) { todo_ddac779b: todo(id: $id) { comments_6b375b7
 query TodoChooserQuery { todos_7c969688: todos(limit: 50) { id text } }
 ```
 
+How many items a list has is on its line. `up to 50` is what its `first`, `last`, `limit` or
+`take` argument asks, `up to $limit` says a variable sets it, and `unbounded` says it has none:
+the server decides how many come, and that is the line to look at in a review. Under two or
+more lists with numbers, `at most 250` is their product: the most objects the field is fetched
+for. The numbers go by those argument names, as an `Int`, because a schema cannot say which
+argument limits a list: they are upper bounds, never counts. From the todos example's snapshot:
+
+```text
+search(text: $text) {  # list · unbounded
+todos(limit: $limit) {  # list · up to $limit
+comments(first: 2) @include(if: $showComments) {  # list · up to 2 · per item of todos(limit: $limit)
+```
+
+A changed limit is a change of cost in `tactiql diff`. With `todos(limit: 50)` and
+`comments(first: 5)` under it, raising the limit to 500 reads
+`~ todos(limit: 50) → todos(limit: 500)   up to 50 → 500 · at most 250 → 2500`; dropping
+the argument reads `up to 50 → unbounded`. A new request lists each of its lists with its
+bound (`list search(text: $text): unbounded`).
+
 With `mutationResults: 'shared'` (the default) a read on a screen the mutation's result
 leaves alone (one that holds the object by its key) changes the mutation's response and its
 persisted id; `tactiql diff` names the read:
@@ -82,8 +101,9 @@ Add_addTodoMutation (mutation)   src/Add.tsx:5
 ```
 
 The kinds of change, most expensive first (the names `--fail-on` and `--json` use):
-`new-operation` (a new request), `list-field` (a field fetched per item of a list, with the
-lists and their page size; a `why every item` line when one item was picked out of the list),
+`new-operation` (a new request, with its lists and their bounds), `list-field` (a field
+fetched per item of a list, with the lists, their page size and `at most` how many objects; a
+`why every item` line when one item was picked out of the list),
 `asked` (how often a `startQuery(todo)` is asked changed: `~ asked once per item of todos that
 renders Details now (was asked once per Details mounted)`; a new one says it on its `new request`
 line), `unconditional` (a field no longer under `@include`), `first-part` (a field that came later,
@@ -91,7 +111,8 @@ in a part of the response, now with the first part), `refetch` (a query a mutati
 again, where its result patched it or its call's `refetch` left it alone: what `tactiql print
 <mutation>` computes), `patch` (a call that now writes a field beside its result, `this mutation
 now writes Ticket.commentCount itself; CommentCountQuery is asked again after it`), `field`,
-`arguments`, `shared` (a field a read elsewhere puts in a mutation's response), `conditional`,
+`arguments` (with how a list's bound changed: `up to 50 → 500`), `shared` (a field a read
+elsewhere puts in a mutation's response), `conditional`,
 `later` (a field now in a part of the response, `<Later>`: `~ comments(first: 20) now arrives
 later, in part TodoPage_Comments`), `retry` (what a `<Later>`'s retry of a part asks: `~ <Later>
 TodoPage_Comments: a retry asks the part alone, by todo(id:): TodoPage_Comments_retry · id
@@ -102,8 +123,9 @@ own operation is not a new request of its own), `patched`, `left-alone` (a query
 
 - **The file.** One per config, a `.graphql` file with comments: every operation as it is
   sent, fragments merged in, sorted by name and fields by name, so one field read is one line
-  added, with the `#@` line above it. After a field: `list`, `per item of` the lists it is
-  under, why no read selects it (`key`, `for the cache`, `for other queries`, `first page of
+  added, with the `#@` line above it. After a field: `list` with `up to` how many items or
+  `unbounded`, `per item of` the lists it is under and `at most` how many objects, why no
+  read selects it (`key`, `for the cache`, `for other queries`, `first page of
   ...`), `later, in part <label>` where a part of the response starts (`<Later>`). Above it: where it is read, for a field under a list where the item came from, and a
   guard the query cannot keep (`fetched whatever "open" says (declared after startQuery())`,
   the TACTIQL1342 note's words): why every row pays for a field that looks conditional. A
@@ -140,7 +162,8 @@ own operation is not a new request of its own), `patched`, `left-alone` (a query
   one, exit code 0. `--markdown`: a line per operation with the details folded; `--json`:
   `{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, renamed?: {
   from, because?, parts?, through? }, id?: { before, after }, changes: [{ kind, field?, path?,
-  perItemOf?, provenance?, everyItem?, because?, before?, after?, query? }] }], counts }`;
+  limit?, perItemOf?, atMost?, lists?, cost?, provenance?, everyItem?, because?, before?,
+  after?, query? }] }], counts }`;
   `status` is `added`, `removed`, `changed` or `renamed`: an operation whose module's name took
   a directory because a module of its file name came (`renamed: was PageQuery; its module's
   name took a directory, since src/admin/Page.tsx has the same file name`, and its new

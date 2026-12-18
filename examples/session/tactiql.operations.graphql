@@ -1,10 +1,12 @@
 # tactiql operations: every request this app sends, field by field. Generated: do not edit.
 # `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
 # A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
-# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
-# a read changes nothing here. `__typename` is left out.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
 
 # Notes_add_addNoteMutation · mutation · src/Notes.tsx › Notes › add · id 7c627f72c37c
 mutation Notes_add_addNoteMutation($text: String!) {
@@ -14,7 +16,7 @@ mutation Notes_add_addNoteMutation($text: String!) {
       id  # key
     }
     #@ read at src/Notes.tsx › Notes › add
-    userErrors {  # list
+    userErrors {  # list · unbounded
       #@ read at src/Notes.tsx › Notes › add
       field  # per item of addNote(text: $text).userErrors
       #@ read at src/Notes.tsx › Notes › add
@@ -32,7 +34,7 @@ query session_viewerQuery {
     #@ read at src/App.tsx › Header, src/Notes.tsx › Notes
     name
     #@ read at src/Notes.tsx › Notes
-    notes {  # list
+    notes {  # list · unbounded
       #@ read at src/Notes.tsx › Notes
       id  # per item of notes · key
       #@ read at src/Notes.tsx › Notes

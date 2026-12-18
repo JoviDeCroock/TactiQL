@@ -3680,7 +3680,7 @@ const entries = {
         when: 'The code changed (or a merge conflicts in the file) and the snapshot was not written again',
         title: 'Write it again and commit it',
         before: '    text  # per item of todos(limit: 50)',
-        after: '    comments(first: 5) {  # list · per item of todos(limit: 50)\n    ...\n    text  # per item of todos(limit: 50)',
+        after: '    comments(first: 5) {  # list · up to 5 · per item of todos(limit: 50) · at most 250\n    ...\n    text  # per item of todos(limit: 50)',
       },
       {
         id: 'turn-off',

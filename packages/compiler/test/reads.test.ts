@@ -390,8 +390,17 @@ function boundsAsSnapshot(compiler: Compiler): { compared: number; bounded: numb
       expect(own.path, id).toEqual(operation.path);
       const inner = field.children[0] && perItemOf(field.children[0].field).at(-1);
       if (inner) expect([id, own.label]).toEqual([id, inner]);
+      // A list of objects says what limits it as the step does.
+      if (field.children.length) expect([id, field.field.notes[1]]).toEqual([id, own.by === 'argument' ? `up to ${own.limit}` : own.by === 'variable' ? `up to $${own.variable}` : 'unbounded']);
     }
-    for (const step of steps) expect(step.limit === undefined, `${id} ${step.label}`).toBe(step.by !== 'argument');
+    // `at most`: where two or more numbered lists multiply, a list of scalars' own not among them.
+    const counted = own && !field.children.length ? steps.slice(0, -1) : steps;
+    const product = counted.length > 1 && counted.every((step) => step.by === 'argument') ? `at most ${counted.reduce((total, step) => total * step.limit!, 1)}` : undefined;
+    expect([id, field.field.notes.find((note) => note.startsWith('at most '))]).toEqual([id, product]);
+    for (const step of steps) {
+      expect(step.limit === undefined, `${id} ${step.label}`).toBe(step.by !== 'argument');
+      expect(step.variable === undefined, `${id} ${step.label}`).toBe(step.by !== 'variable');
+    }
     expect(operation.bound?.atMost, id).toBe(steps.length && steps.every((step) => step.by === 'argument') ? steps.reduce((product, step) => product * step.limit!, 1) : undefined);
     compared++;
     if (operation.bound) bounded++;

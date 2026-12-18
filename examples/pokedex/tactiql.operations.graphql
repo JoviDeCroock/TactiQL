@@ -1,15 +1,17 @@
 # tactiql operations: every request this app sends, field by field. Generated: do not edit.
 # `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
 # A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
-# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
-# a read changes nothing here. `__typename` is left out.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
 
 # PokemonDetailsQuery · query · src/PokemonDetails.tsx › PokemonDetails · id 5b795e830805
 query PokemonDetailsQuery($id: Int) {
   #@ read at src/PokemonDetails.tsx › PokemonDetails
-  pokemon(limit: 1, where: { id: { _eq: $id } }) {  # list
+  pokemon(limit: 1, where: { id: { _eq: $id } }) {  # list · up to 1
     #@ read at src/PokemonDetails.tsx › PokemonDetails
     height  # per item of pokemon(limit: 1, where: { id: { _eq: $id } })
     #@ read at src/PokemonDetails.tsx › PokemonDetails
@@ -17,7 +19,7 @@ query PokemonDetailsQuery($id: Int) {
     #@ read at src/PokemonDetails.tsx › PokemonDetails
     name  # per item of pokemon(limit: 1, where: { id: { _eq: $id } })
     #@ read at src/PokemonDetails.tsx › PokemonDetails
-    pokemonabilities {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+    pokemonabilities {  # list · unbounded · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
       #@ read at src/PokemonDetails.tsx › PokemonDetails
       ability {  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonabilities
         id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonabilities · key
@@ -34,7 +36,7 @@ query PokemonDetailsQuery($id: Int) {
       evolutionchain {  # per item of pokemon(limit: 1, where: { id: { _eq: $id } })
         id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) · key
         #@ read at src/EvolutionChain.tsx › EvolutionChain · from src/PokemonDetails.tsx › PokemonDetails `chain`
-        pokemonspecies(order_by: [{ order: asc }]) {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+        pokemonspecies(order_by: [{ order: asc }]) {  # list · unbounded · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
           #@ read at src/EvolutionChain.tsx › EvolutionChain · from src/PokemonDetails.tsx › PokemonDetails `chain`
           id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonspecies(order_by: [{ order: asc }]) · key
           #@ read at src/EvolutionChain.tsx › EvolutionChain · from src/PokemonDetails.tsx › PokemonDetails `chain`
@@ -44,13 +46,13 @@ query PokemonDetailsQuery($id: Int) {
       id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) · key
     }
     #@ read at src/PokemonDetails.tsx › PokemonDetails
-    pokemonsprites(limit: 1) {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
-      id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonsprites(limit: 1) · key
+    pokemonsprites(limit: 1) {  # list · up to 1 · per item of pokemon(limit: 1, where: { id: { _eq: $id } }) · at most 1
+      id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonsprites(limit: 1) · at most 1 · key
       #@ read at src/PokemonDetails.tsx › PokemonDetails
-      sprites(path: "other.official-artwork.front_default")  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonsprites(limit: 1)
+      sprites(path: "other.official-artwork.front_default")  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonsprites(limit: 1) · at most 1
     }
     #@ read at src/PokemonDetails.tsx › PokemonDetails
-    pokemonstats {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+    pokemonstats {  # list · unbounded · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
       #@ read at src/StatBar.tsx › StatBar · from src/PokemonDetails.tsx › PokemonDetails `stat`
       base_stat  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemonstats
       #@ read at src/PokemonDetails.tsx › PokemonDetails
@@ -63,7 +65,7 @@ query PokemonDetailsQuery($id: Int) {
       }
     }
     #@ read at src/PokemonDetails.tsx › PokemonDetails
-    pokemontypes(order_by: [{ slot: asc }]) {  # list · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
+    pokemontypes(order_by: [{ slot: asc }]) {  # list · unbounded · per item of pokemon(limit: 1, where: { id: { _eq: $id } })
       id  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemontypes(order_by: [{ slot: asc }]) · key
       #@ read at src/PokemonDetails.tsx › PokemonDetails
       slot  # per item of pokemon(limit: 1, where: { id: { _eq: $id } }) › pokemontypes(order_by: [{ slot: asc }])
@@ -82,19 +84,19 @@ query PokemonDetailsQuery($id: Int) {
 # TeamQuery · query · src/Team.tsx › Team · id f44d36d45e39
 query TeamQuery($ids: [Int!]) {
   #@ read at src/Team.tsx › Team
-  pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) {  # list
+  pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) {  # list · unbounded
     #@ read at src/PokemonCard.tsx › PokemonCard, src/Team.tsx › Team · from src/Team.tsx › Team `member`
     id  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) · key
     #@ read at src/PokemonCard.tsx › PokemonCard · from src/Team.tsx › Team `member`
     name  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } })
     #@ read at src/PokemonCard.tsx › PokemonCard · from src/Team.tsx › Team `member`
-    pokemonsprites(limit: 1) {  # list · per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } })
+    pokemonsprites(limit: 1) {  # list · up to 1 · per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } })
       id  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemonsprites(limit: 1) · key
       #@ read at src/PokemonCard.tsx › PokemonCard · from src/Team.tsx › Team `member`
       sprites(path: "front_default")  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemonsprites(limit: 1)
     }
     #@ read at src/PokemonCard.tsx › PokemonCard · from src/Team.tsx › Team `member`
-    pokemontypes(order_by: [{ slot: asc }]) {  # list · per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } })
+    pokemontypes(order_by: [{ slot: asc }]) {  # list · unbounded · per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } })
       id  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemontypes(order_by: [{ slot: asc }]) · key
       #@ read at src/PokemonCard.tsx › PokemonCard · from src/Team.tsx › Team `member`
       slot  # per item of pokemon(order_by: [{ id: asc }], where: { id: { _in: $ids } }) › pokemontypes(order_by: [{ slot: asc }])
@@ -111,7 +113,7 @@ query TeamQuery($ids: [Int!]) {
 # TypeFilterQuery · query · src/TypeFilter.tsx › TypeFilter · id 6048494e279b
 query TypeFilterQuery {
   #@ read at src/TypeFilter.tsx › TypeFilter
-  type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } }) {  # list
+  type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } }) {  # list · unbounded
     #@ read at src/TypeFilter.tsx › TypeFilter
     id  # per item of type(order_by: [{ id: asc }], where: { id: { _lt: 10000 } }) · key
     #@ read at src/TypeFilter.tsx › TypeFilter
@@ -130,19 +132,19 @@ query TypeFilterQuery {
 # usePokedexPagesQuery · query · src/usePokedex.ts › usePokedex · id ad077948dc00
 query usePokedexPagesQuery($offset: Int, $pattern: String, $ofType: pokemontype_bool_exp) {
   #@ read at src/usePokedex.ts › usePokedex
-  pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) {  # list
+  pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) {  # list · up to 25
     #@ read at src/PokemonCard.tsx › PokemonCard, src/PokemonGrid.tsx › PokemonGrid · from src/usePokedex.ts › usePokedex `startPages( // One more than shown: a next pa...`
     id  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) · key
     #@ read at src/PokemonCard.tsx › PokemonCard · from src/usePokedex.ts › usePokedex `startPages( // One more than shown: a next pa...`
     name  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType })
     #@ read at src/PokemonCard.tsx › PokemonCard · from src/usePokedex.ts › usePokedex `startPages( // One more than shown: a next pa...`
-    pokemonsprites(limit: 1) {  # list · per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType })
-      id  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemonsprites(limit: 1) · key
+    pokemonsprites(limit: 1) {  # list · up to 1 · per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) · at most 25
+      id  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemonsprites(limit: 1) · at most 25 · key
       #@ read at src/PokemonCard.tsx › PokemonCard · from src/usePokedex.ts › usePokedex `startPages( // One more than shown: a next pa...`
-      sprites(path: "front_default")  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemonsprites(limit: 1)
+      sprites(path: "front_default")  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemonsprites(limit: 1) · at most 25
     }
     #@ read at src/PokemonCard.tsx › PokemonCard · from src/usePokedex.ts › usePokedex `startPages( // One more than shown: a next pa...`
-    pokemontypes(order_by: [{ slot: asc }]) {  # list · per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType })
+    pokemontypes(order_by: [{ slot: asc }]) {  # list · unbounded · per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType })
       id  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemontypes(order_by: [{ slot: asc }]) · key
       #@ read at src/PokemonCard.tsx › PokemonCard · from src/usePokedex.ts › usePokedex `startPages( // One more than shown: a next pa...`
       slot  # per item of pokemon(limit: 25, offset: $offset, order_by: [{ id: asc }], where: { is_default: { _eq: true }, name: { _ilike: $pattern }, pokemontypes: $ofType }) › pokemontypes(order_by: [{ slot: asc }])
