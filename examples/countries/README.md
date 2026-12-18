@@ -83,6 +83,7 @@ fragment CountryRow_country on Country {
 src/CountryRow.tsx:7:47: country.code
   selects Country.code in fragment CountryRow_country (src/CountryRow.tsx) at code
   in query useCountriesQuery via App_Countries_useCountries → CountryRow_country: data.countries_65fe0597.code
+    unbounded countries
 ```
 
 Then [`src/CountryDetails.tsx`](src/CountryDetails.tsx): a second query by `code`, so the list
