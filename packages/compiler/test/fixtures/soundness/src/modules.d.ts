@@ -44,6 +44,8 @@ declare module 'react' {
   export type Ref<T> = ((instance: T | null) => void) | { current: T | null } | null;
   export function forwardRef<T, P>(render: (props: P, ref: Ref<T>) => JSX.Element | null): ExoticComponent<P>;
   export function Suspense(props: { fallback?: unknown; children?: unknown }): JSX.Element;
+  // An element given new props (copyProps.tsx).
+  export function cloneElement<P>(element: JSX.Element, props?: Partial<P>): JSX.Element;
   // The DOM's attributes, as React declares them (children-columns fixtures: a prop the DOM takes is no key).
   export interface HTMLAttributes<T> { className?: string | undefined; id?: string | undefined; title?: string | undefined; onClick?: (event: { target: T }) => void }
   export interface SVGAttributes<T> { fill?: string | undefined; stroke?: string | undefined; name?: string | undefined; onClick?: (event: { target: T }) => void }
