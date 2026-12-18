@@ -1,4 +1,4 @@
-import { startQuery } from '../graphql';
+import { startQuery } from '../graphql'; import { useMemo } from 'react';
 import { Session } from './contextReaders';
 
 // TACTIQL1139 provide-query-data, with useMemo: "Provide query data, or an object literal or useMemo

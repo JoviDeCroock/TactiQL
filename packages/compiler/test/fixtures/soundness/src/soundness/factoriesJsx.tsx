@@ -1,6 +1,6 @@
 import { startQuery } from '../graphql';
 
-function Run<T>(p: { fallback: T; make: () => T; render: (value: T) => JSX.Element }) {
+function Run<T>(p: { fallback: T; make: () => T; render: (value: T) => React.JSX.Element }) {
   return p.render(p.make());
 }
 
