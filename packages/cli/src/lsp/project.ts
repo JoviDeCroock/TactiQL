@@ -231,11 +231,12 @@ export class Project {
 
   /** A file changed on disk (`workspace/didChangeWatchedFiles`). */
   fileChanged(path: string, type: number): void {
+    // Before a restart: a package.json the compiler reads (its own packages) also says how the project runs tactiql.
+    if (RUNNER_FILES.has(basename(path))) this.runnerChanged();
     if (this.watched.has(path)) {
       void this.restart();
       return;
     }
-    if (RUNNER_FILES.has(basename(path))) this.runnerChanged();
     // The operations snapshot: only the whole check compares it.
     if (path === this.snapshot) {
       this.schedule.wantFull();
