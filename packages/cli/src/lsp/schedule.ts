@@ -55,6 +55,13 @@ export class Schedule {
     this.fullWanted = true;
   }
 
+  /** A question waits for the whole check (find references): it runs as soon as the worker is free, after what was typed. */
+  wholeNow(): void {
+    this.fullWanted = true;
+    this.moduleDue = true;
+    this.idleDue = true;
+  }
+
   /** The text the checker reads changed: what runs or waits checks an older one. */
   changed(): void {
     this.generation++;

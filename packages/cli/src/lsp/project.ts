@@ -37,7 +37,10 @@ interface PendingQuestion {
   kind: 'hover' | 'references';
   document: Document;
   version: number;
-  /** Its answer is of every module (references): it also waits for the other documents' texts and the files to read again. */
+  /**
+   * Its answer is of every module (references): it also waits for the other documents' texts and
+   * the files to read again, and for the whole check of them, which makes its answer a lookup.
+   */
   everyText: boolean;
   /** Asks the worker; what it answers is given only while the question is current. `done`: the worker is free again. */
   ask(done: () => void): void;
@@ -100,6 +103,8 @@ export class Project {
   private asking: PendingQuestion | undefined;
   /** Questions given to the worker, for `tactiql/status`. */
   private asked = 0;
+  /** The generation of the texts the last whole check that was published checked (none since a start). */
+  private wholeGeneration: number | undefined;
 
   constructor(configFile: string, root: string, host: ProjectHost) {
     this.configFile = configFile;
@@ -362,7 +367,7 @@ export class Project {
     this.dropStale();
     if (this.state !== 'ready' || this.schedule.busy || this.asking || !this.checker.running) return;
     const next = (moduleOnly: boolean) => this.schedule.next(this.documents, () => this.published.fileScope(), (path) => this.generated.has(path), moduleOnly);
-    const question = this.questions.find((each) => this.sent(each));
+    const question = this.questions.find((each) => this.sent(each) && (!each.everyText || this.wholeGeneration === this.schedule.generation));
     let job = question ? next(true) : next(false);
     if (!job && question) {
       this.questions.splice(this.questions.indexOf(question), 1);
@@ -397,9 +402,10 @@ export class Project {
 
   /**
    * The reads `readsAt` lists for the read, or the generated member, at a position of an open
-   * document (with the members of their fields first, `declaration`), as for a hover, and once the
-   * worker also has every other document's text and the files changed on disk: each place is in its
-   * file's text as the editor has it. The first after a change makes the compiler's whole check.
+   * document (with the members of their fields first, `declaration`), as for a hover, once the worker
+   * has every other document's text and the files changed on disk, and the whole check of those
+   * texts has run (the one a save runs, its diagnostics published; asked for now when none has):
+   * `readsAt` is then a lookup. Each place is in its file's text as the editor has it.
    */
   references(document: Document, position: Position, declaration: boolean, signal?: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
     if (this.closed) return Promise.resolve(null);
@@ -432,7 +438,7 @@ export class Project {
               if (again) {
                 again = false;
                 this.questions.push(question);
-                this.schedule.hurry();
+                this.schedule.wholeNow();
               } else {
                 resolve(null);
               }
@@ -449,6 +455,7 @@ export class Project {
       const replaced = this.questions.findIndex((each) => each.kind === kind && each.document.uri === document.uri);
       if (replaced >= 0) this.questions.splice(replaced, 1)[0]!.cancel();
       this.questions.push(question);
+      if (everyText && this.wholeGeneration !== this.schedule.generation) this.schedule.wholeNow();
       signal?.addEventListener('abort', () => {
         const at = this.questions.indexOf(question);
         // Asked already: it runs to its end, and answers.
@@ -504,6 +511,7 @@ export class Project {
     // A module of the project changed on disk: any file may report something else, which the whole check says.
     if (result.projectChanged) this.schedule.wantFull();
     const uris = current ? this.published.publish(result) : [];
+    if (current && result.stage === 'full') this.wholeGeneration = result.generation;
     this.host.notify('tactiql/checked', { project: this.configFile, stage: result.stage, generation: result.generation, dropped: !current, uris, ms: Math.round(result.ms) });
     this.pump();
   }

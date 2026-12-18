@@ -111,7 +111,17 @@ describe.each(['typescript', 'tsrs'])('the order of jobs and questions in tactiq
       mark = client.mark;
       await client.request('tactiql/release', null);
       expect((await second.reply).error).toBeUndefined();
-      expect((await references.reply).error).toBeUndefined();
+      // Find references waits for the whole check of the texts (asked for now): the file stage, then the whole check, each held.
+      const answered = references.reply.then((reply) => reply);
+      let replied = false;
+      void answered.then(() => (replied = true));
+      for (const stage of ['file', 'full']) {
+        expect((await held(client, mark)).stage).toBe(stage);
+        expect(replied).toBe(false);
+        mark = client.mark;
+        await client.request('tactiql/release', null);
+      }
+      expect((await answered).error).toBeUndefined();
       expect(await asked(client)).toBe(before + 2);
     } finally {
       expect(await client.stop()).toBe(0);

@@ -124,8 +124,10 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
       const mark = client.mark;
       client.open(item);
       client.open(generated);
-      await client.covered('file', uriOf(item), mark);
-      // Asked from the member; TodoItem moves its read before the worker's answer comes back.
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
+      // The whole check of these texts has run: the request is asked of the worker at once.
+      await client.checked('full', mark);
+      // Asked from the member; TodoItem moves its read before the worker's answer comes back, which is asked again in the new texts.
       const moved = await client.requestThen<Location[] | null>('textDocument/references', {
         textDocument: { uri: uriOf(generated) }, position: positionAt(types, name.start), context: { includeDeclaration: false },
       }, [{ method: 'textDocument/didChange', params: { textDocument: { uri: uriOf(item), version: 2 }, contentChanges: [{ text: MOVED }] } }]);
