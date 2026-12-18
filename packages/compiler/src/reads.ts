@@ -18,7 +18,7 @@ import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
 import type { ListBound } from './list-bounds.ts';
-import { nearestNames, nearestTypeNames } from './nearest-names.ts';
+import { didYouMean, nearestNames, nearestTypeNames } from './nearest-names.ts';
 import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
@@ -387,13 +387,6 @@ export class UnknownCoordinate extends Error {
     this.name = 'UnknownCoordinate';
     this.nearest = nearest;
   }
-}
-
-/** ` Did you mean "Todo.text"?`, or ` Did you mean "Todo.done" or "Todo.todos"?`; empty for none. */
-function didYouMean(nearest: readonly string[]): string {
-  if (!nearest.length) return '';
-  const quoted = nearest.map((each) => `"${each}"`);
-  return ` Did you mean ${quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} or ${quoted.at(-1)}` : quoted[0]}?`;
 }
 
 /**

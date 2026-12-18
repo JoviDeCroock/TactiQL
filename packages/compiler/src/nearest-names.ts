@@ -46,6 +46,16 @@ export function nearestNote(name: string, candidates: Iterable<string>): string 
   return nearestPhrase(nearestNames(name, candidates));
 }
 
+/**
+ * ` Did you mean "check"?`, or ` Did you mean "a" or "b"?`, after the sentence that names what was not found; empty for
+ * none. Every misspelt-name message of the compiler and the CLI says it this way.
+ */
+export function didYouMean(nearest: readonly string[]): string {
+  if (!nearest.length) return '';
+  const quoted = nearest.map((name) => `"${name}"`);
+  return ` Did you mean ${quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} or ${quoted.at(-1)}` : quoted[0]}?`;
+}
+
 /** ` (the nearest is "text")`, or ` (the nearest are "done" and "todos")`, for names already found; empty for none. */
 export function nearestPhrase(nearest: readonly string[]): string {
   if (!nearest.length) return '';

@@ -38,6 +38,7 @@ import {
   untypedReadsOnLine,
   why,
   whyLine,
+  didYouMean,
   fieldReads,
   UnknownCoordinate,
   type FieldRead,
@@ -86,7 +87,7 @@ import {
   type WhyGuarded,
 } from '@tactiql/compiler';
 import { diffCommand } from './diff.ts';
-import { didYouMean, UsageError } from './errors.ts';
+import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicAlone, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
 import { runnable, runner, runtimeInstall } from './runner.ts';
