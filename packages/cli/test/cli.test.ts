@@ -1501,6 +1501,37 @@ describe('tactiql agents', () => {
     expect(JSON.parse(cli('check', '--fix', '--json').stdout)).toMatchObject({ ok: true, fixed: [] });
   });
 
+  it('check --fix leaves a suggested fix (TACTIQL1019) unapplied, says what it would write, and exits as the check after it', () => {
+    const dir = mkdtempSync(join(scratch, 'suggested-'));
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
+    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', noEmit: true, types: [] }, include: ['src'] }));
+    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+    write('tactiql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false\n}\n');
+    const list = "import { startQuery } from './graphql';\n\ntype Iteratee<T> = ((row: T) => unknown) | string;\n" +
+      'declare function sortBy<T>(rows: readonly T[], iteratee: Iteratee<T>): T[];\n\n' +
+      "export function sorted() {\n  return sortBy(startQuery().todos({ limit: 10 }), 'txet').length;\n}\n";
+    write('src/list.ts', list);
+    const cli = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', join(dir, 'tactiql.config.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    expect(cli('codegen').status).toBe(0);
+    const fixed = cli('check', '--fix');
+    expect(fixed.status).toBe(1);
+    expect(fixed.stderr.split('\n').filter((line) => /^(Fixed|Left|Applied|Nothing)/.test(line))).toEqual([
+      "Left TACTIQL1019 at src/list.ts:7:52: Write 'text' (a suggestion: --fix does not apply it)",
+      'Nothing to fix',
+    ]);
+    expect(readFileSync(join(dir, 'src', 'list.ts'), 'utf8')).toBe(list);
+    // --json: the fix is listed with its edits, and kept in the diagnostic, flagged, for whoever chooses it.
+    const json = JSON.parse(cli('check', '--fix', '--json').stdout);
+    expect(json).toMatchObject({ ok: false, fixed: [], suggested: [{ code: 'TACTIQL1019', file: 'src/list.ts', line: 7, column: 52, description: "Write 'text'",
+      edits: [{ file: 'src/list.ts', range: { start: { line: 7, column: 53 }, end: { line: 7, column: 57 } }, text: 'text' }] }] });
+    expect(json.diagnostics.find((diagnostic: { code: string }) => diagnostic.code === 'TACTIQL1019').fix).toMatchObject({ suggested: true, description: "Write 'text'" });
+    expect(readFileSync(join(dir, 'src', 'list.ts'), 'utf8')).toBe(list);
+  });
+
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', async () => {
     const dir = mkdtempSync(join(scratch, 'agents-'));
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');

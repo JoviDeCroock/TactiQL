@@ -2498,6 +2498,38 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryKeyLists_NotKeysQuery!, 'todos')).toEqual(['text']);
   });
 
+  it('says a string at a key of the rows that names no field and is near one, naming that field, with a suggested fix', () => {
+    // Was: `sortBy(todos, 'txet')` selected nothing and said nothing (a first name that is no field was taken for no key),
+    // `map(todos, 'author.nmae')` was TACTIQL1013 with no name, and <Bar dataKey="txet"> kept the chart's TACTIQL1352.
+    const result = compile('nearestField.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
+      ['9:55', '13:68', '17:56', '21:55', '25:52', '29:70', '32:70', '36:57', '43:20'].map((at) => `${at} TACTIQL1019 nearest-field`));
+    const said = (line: number) => result.diagnostics.find((diagnostic) => diagnostic.line === line)!;
+    expect(said(9).message).toContain('"txet" names no field of Todo, so nothing is fetched for it and it reads undefined at run time. ' +
+      'It is most likely a misspelling of "text" of Todo: write \'text\'.');
+    expect(said(36).message).toContain('It is as near to "done" of Todo as to "todos" of User: write the one meant (\'done\' or \'todos\').');
+    // The fix writes the field in place of the name, the rest of the path kept, and is a suggestion: a tie has none.
+    const source = readFileSync(file('nearestField.tsx'), 'utf8');
+    const fixed = (line: number) => {
+      const { fix } = said(line);
+      expect(fix?.suggested).toBe(true);
+      const [edit] = fix!.edits;
+      return source.slice(source.lastIndexOf('\n', edit!.start) + 1, edit!.start) + edit!.text + source.slice(edit!.end, source.indexOf('\n', edit!.end));
+    };
+    expect(fixed(9)).toContain("sortBy(startQuery().todos({ limit: 1 }), 'text')");
+    expect(fixed(17)).toContain("orderBy(startQuery().todos({ limit: 3 }), 'text')");
+    expect(fixed(25)).toContain("map(startQuery().todos({ limit: 5 }), 'author.name')");
+    expect(fixed(32)).toContain("'endCursor')");
+    expect(fixed(43)).toContain('<Bar dataKey="text" />');
+    expect(said(36).fix).toBeUndefined();
+    // The chart's other key is selected: the misspelt one reads nothing that is fetched.
+    expect(rootFields(result.operations.find((operation) => operation.name === 'nearestField_ChartKeyQuery')!.document, 'todos')).toEqual(['done']);
+    // Not said: the value of a `[key, value]` pair, a list of iteratees, a name of the rows' own type or as near to one,
+    // strings too far for their length; a string in a list of plain strings keeps its TACTIQL1352, as does a chart's key
+    // that names a property the code gave the rows.
+    expect(errors('nearestFieldQuiet.tsx')).toEqual(['25:21 TACTIQL1352', '49:84 TACTIQL1352']);
+  });
+
   it("says options a call hands a package that the compiler cannot see, where a member typed plain string names the field it reads, and selects one typed as field names", () => {
     // Was: a parameter, a prop or another module's value at `options: PickOptions<T>` selected nothing and said nothing,
     // where `{ field: 'text' }` written in the call selects text; `{ field: 'text' | 'done' }` selected nothing either.

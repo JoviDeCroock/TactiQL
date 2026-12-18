@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import { codes } from './diagnostics.ts';
+import { nearestNote } from './nearest-names.ts';
 import { codegenWork } from './generated-record.ts';
 import {
   buildASTSchema,
@@ -163,6 +164,18 @@ export class SchemaModel {
     const type = this.type(typeName);
     if (type && (isObjectType(type) || isInterfaceType(type))) return type.getFields()[fieldName];
     return undefined;
+  }
+
+  /**
+   * ` (the nearest is "text")` for a message that says `name` is no field of `types`: their fields it is most likely a
+   * misspelling of (see `nearestNames`), those without arguments only where `keyed`; empty when none is near.
+   */
+  nearestField(types: readonly string[], name: string, keyed = false): string {
+    const names = types.flatMap((typeName) => {
+      const type = this.type(typeName);
+      return type && (isObjectType(type) || isInterfaceType(type)) ? Object.values(type.getFields()).filter((field) => !keyed || !field.args.length).map((field) => field.name) : [];
+    });
+    return nearestNote(name, names);
   }
 
   /** Whether any object or interface type has a field of this name; a cheap filter. */

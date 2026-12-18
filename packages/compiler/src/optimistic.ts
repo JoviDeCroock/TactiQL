@@ -120,7 +120,7 @@ export function keysProblems(schema: SchemaModel, keys: Readonly<Record<string, 
     }
     for (const name of fields ?? []) {
       const field = schema.field(type, name);
-      if (!field) problems.push(`keys: { ${type}: [...] }: ${type} has no field "${name}".`);
+      if (!field) problems.push(`keys: { ${type}: [...] }: ${type} has no field "${name}"${schema.nearestField([type], name, true)}.`);
       else if (field.args.length) problems.push(`keys: { ${type}: [...] }: ${type}.${name} takes arguments; a key field takes none.`);
       else if (isCompositeType(getNamedType(field.type))) {
         problems.push(`keys: { ${type}: [...] }: ${type}.${name} is ${String(field.type)}, an object; a key field holds a value (a scalar or an enum) of ${type} itself.`);
@@ -584,7 +584,7 @@ function rootShape(host: OptimisticHost, value: Ast.Node, type: string, where: s
     const definition = host.schema.field(type, named);
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, property, `${type} has no field "${named}", so a patch cannot show one.`, 'field');
+      host.report(codes.optimisticTarget, property, `${type} has no field "${named}"${host.schema.nearestField([type], named)}, so a patch cannot show one.`, 'field');
       continue;
     }
     if (definition.args.length) {
@@ -727,7 +727,7 @@ function objectShape(host: OptimisticHost, value: Ast.Node, type: string, set: S
     const definition = definitions[0]?.definition;
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, entry.property, `${type} has no field "${name}", so ${inPatch(where) ? 'a patch' : 'an optimistic value'} cannot show one.`, 'field');
+      host.report(codes.optimisticTarget, entry.property, `${type} has no field "${name}"${host.schema.nearestField(whole ? [type] : types, name)}, so ${inPatch(where) ? 'a patch' : 'an optimistic value'} cannot show one.`, 'field');
       continue;
     }
     const named = getNamedType(definition.type);
@@ -844,7 +844,7 @@ function pathShape(
     const definition = definitions[0]?.definition;
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, entry.property, `${types.join(' | ')} has no field "${name}", so ${inPatch(where) ? 'a patch' : 'an optimistic value'} cannot show one.`, 'field');
+      host.report(codes.optimisticTarget, entry.property, `${types.join(' | ')} has no field "${name}"${host.schema.nearestField(types, name)}, so ${inPatch(where) ? 'a patch' : 'an optimistic value'} cannot show one.`, 'field');
       continue;
     }
     if (definition.args.length) {
@@ -1185,7 +1185,7 @@ function valueObject(
     const definition = host.schema.field(concrete, name);
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, entry.property, `${concrete} has no field "${name}", so ${where} cannot have one.`, 'field');
+      host.report(codes.optimisticTarget, entry.property, `${concrete} has no field "${name}"${host.schema.nearestField([concrete], name)}, so ${where} cannot have one.`, 'field');
       continue;
     }
     const named = getNamedType(definition.type);
@@ -1276,7 +1276,7 @@ function partObject(
     const definition = host.schema.field(concrete, name);
     if (!definition) {
       ok = false;
-      host.report(codes.optimisticTarget, entry.property, `${concrete} has no field "${name}", so ${where} cannot have one.`, 'field');
+      host.report(codes.optimisticTarget, entry.property, `${concrete} has no field "${name}"${host.schema.nearestField([concrete], name)}, so ${where} cannot have one.`, 'field');
       continue;
     }
     const named = getNamedType(definition.type);
