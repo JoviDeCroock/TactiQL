@@ -229,6 +229,11 @@ export class PublishedFiles {
     return codeActionsOf(this.current(path), range, ids, versionOf, textOf, this.uriOf, this.say, this.host.documentChanges);
   }
 
+  /** Publishes every file again as it is (its messages written anew, see `say`). */
+  republish(): void {
+    for (const [path, { entries }] of this.files) this.publishFile(path, entries);
+  }
+
   /** Clears what was published, under every open URI of each file. */
   clear(): void {
     for (const path of this.files.keys()) {

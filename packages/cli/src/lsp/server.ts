@@ -161,7 +161,8 @@ class Server {
       case 'initialized':
         if (this.watchFiles) {
           // Modules, schemas, configs and tsconfigs changed by something else than the editor (git, codegen).
-          const globs = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', '**/*.{graphql,gql,json}', '**/tactiql.config.*'];
+          // And the lockfiles the commands in messages are written for (`runner`).
+          const globs = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', '**/*.{graphql,gql,json}', '**/tactiql.config.*', '**/{pnpm-lock.yaml,pnpm-workspace.yaml,yarn.lock,bun.lock,bun.lockb}'];
           this.connection.request('client/registerCapability', {
             registrations: [{ id: 'tactiql-files', method: 'workspace/didChangeWatchedFiles', registerOptions: { watchers: globs.map((globPattern) => ({ globPattern })) } }],
           });

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runner } from '../src/runner.ts';
 import { copyTodos, LspClient, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-agree-')));
@@ -217,6 +218,26 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
         client.notifyAll([watched([snapshot, 2])]);
         await client.checked('full', mark);
         expect(client.last(uriOf(snapshot), mark).diagnostics).toEqual([]);
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
+    });
+
+    it('names the commands of the package manager the project has now, after its package.json changes (QA finding runner-after-package-change)', { timeout: compileLimit(10) }, async () => {
+      const { root, client, snapshot } = await stale('snapshot-runner');
+      try {
+        const before = runner(root);
+        expect(client.last(uriOf(snapshot)).diagnostics[0]!.message).toContain(before);
+        const manifest = join(root, 'package.json');
+        writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), packageManager: 'yarn@4.5.0' }));
+        const after = runner(root);
+        expect(after).not.toBe(before);
+        const mark = client.mark;
+        client.notifyAll([watched([manifest, 2])]);
+        await client.next((message) => (message.method === 'textDocument/publishDiagnostics' && (message.params as { uri: string }).uri === uriOf(snapshot) ? true : undefined), mark);
+        const [diagnostic] = client.last(uriOf(snapshot), mark).diagnostics;
+        expect(diagnostic!.message).toContain(after);
+        expect(diagnostic!.message).not.toContain(before);
       } finally {
         expect(await client.stop()).toBe(0);
       }

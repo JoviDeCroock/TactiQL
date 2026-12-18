@@ -4,7 +4,7 @@
  * worker and its checker (checker.ts), when each stage runs (schedule.ts), what is published for
  * each file (published.ts).
  */
-import { relative } from 'node:path';
+import { basename, relative } from 'node:path';
 import { runnable, runner } from '../runner.ts';
 import { Checker } from './checker.ts';
 import { FileChangeType, type CodeAction, type LspDiagnostic, type Range } from './protocol.ts';
@@ -12,6 +12,9 @@ import { PublishedFiles } from './published.ts';
 import { Schedule } from './schedule.ts';
 import { readText, type Edit } from './text.ts';
 import type { JobResult, Ready } from './wire.ts';
+
+/** The files `runner` reads the project's package manager from. */
+const RUNNER_FILES = new Set(['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']);
 
 export interface Document {
   uri: string;
@@ -63,6 +66,8 @@ export class Project {
   private watched: Set<string>;
   private generated = new Set<string>();
   private snapshot: string | undefined;
+  /** How the project runs tactiql (`runner`): its package manager, from package.json and the lockfiles. */
+  private form: string;
   private closeTimer: NodeJS.Timeout | undefined;
   private closed = false;
 
@@ -70,8 +75,8 @@ export class Project {
     this.configFile = configFile;
     this.root = root;
     this.host = host;
-    const form = runner(root);
-    this.say = (text) => runnable(text, form);
+    this.form = runner(root);
+    this.say = (text) => runnable(text, this.form);
     this.watched = new Set([configFile]);
     this.published = new PublishedFiles(host, this.documents, this.opened, this.say);
     this.schedule = new Schedule(host, () => this.pump());
@@ -226,6 +231,7 @@ export class Project {
       void this.restart();
       return;
     }
+    if (RUNNER_FILES.has(basename(path))) this.runnerChanged();
     // The operations snapshot: only the whole check compares it.
     if (path === this.snapshot) {
       this.schedule.wantFull();
@@ -255,6 +261,13 @@ export class Project {
     this.schedule.typing();
   }
 
+  /** A package.json or a lockfile changed: the commands messages name may be another package manager's now. */
+  private runnerChanged(): void {
+    const form = runner(this.root);
+    if (form === this.form) return;
+    this.form = form;
+    this.published.republish();
+  }
 
   /** Gives the worker the job that is due, when it is free. */
   private pump(): void {
