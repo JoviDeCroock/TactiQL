@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { Compiler, hoverAt, loadConfig } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { PENDING_NOTE } from '../src/lsp/jobs.ts';
 import { copyTodos, LspClient, positionAt, textAt, todos, uriOf, type Range } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-hover-')));
@@ -22,13 +23,19 @@ type Hover = { contents: { kind: string; value: string }; range: Range } | null;
 
 describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
-  /** What `hoverAt` answers on a fresh compiler given `text` for the file, at `delta` into the first `at` of it, in the text without a mark. */
-  const fresh = async (root: string, file: string, text: string, at: string, delta: number) => {
+  /**
+   * What `hoverAt` answers on a fresh compiler given `text` for the file, at `delta` into the first `at` of it, in the
+   * text without a mark: with `operations: 'known'` (what the server asks), or the whole hover (`all`, what the server
+   * shows once the session's whole check holds the operations). The Markdown as the server shows it: a pending one
+   * says that a save computes them.
+   */
+  const fresh = async (root: string, file: string, text: string, at: string, delta: number, operations: 'known' | 'all' = 'known') => {
     const compiler = await Compiler.create(await loadConfig(root), undefined, { writes: false });
     try {
       compiler.update({ overlay: { [file]: text } });
       const plain = text.startsWith(MARK) ? text.slice(1) : text;
-      return hoverAt(compiler, file, plain.indexOf(at) + delta);
+      const found = hoverAt(compiler, file, plain.indexOf(at) + delta, { operations });
+      return found && { ...found, markdown: found.pending ? `${found.markdown} ${PENDING_NOTE}` : found.markdown };
     } finally {
       compiler.close();
     }
@@ -53,6 +60,9 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
       expect(first).toEqual({ contents: { kind: 'markdown', value: expected.markdown }, range: expect.anything() });
       expect(textAt(ITEM, first!.range)).toBe('user.name');
       expect(first!.contents.value).toContain('**User.name**');
+      // No whole check yet: the operations are not computed, and the hover says a save computes them.
+      expect(expected.pending).toBe(true);
+      expect(first!.contents.value).toContain(PENDING_NOTE);
 
       client.change(item, 2, MOVED);
       const moved = await hover(client, item, MOVED, 'user.name', 'user.'.length);
@@ -63,6 +73,15 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
       // Where nothing is read: nothing (the editor's own hover).
       expect(await hover(client, item, MOVED, 'a line above', 2)).toBeNull();
       expect(await fresh(root, item, MOVED, 'a line above', 2)).toBeUndefined();
+
+      // Saved: the whole check runs, and the same hover shows the operations, as the whole hover on a fresh compiler.
+      writeFileSync(item, MOVED);
+      const saved = client.mark;
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
+      await client.checked('full', saved);
+      const whole = (await fresh(root, item, MOVED, 'user.name', 'user.'.length, 'all'))!;
+      expect(whole.pending).toBeUndefined();
+      expect((await hover(client, item, MOVED, 'user.name', 'user.'.length))?.contents.value).toBe(whole.markdown);
     } finally {
       expect(await client.stop()).toBe(0);
     }

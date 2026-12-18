@@ -106,10 +106,15 @@ export function runJob(c: Compiler, job: Job): JobResult {
 }
 
 
+/** Said after a hover whose operations are not computed yet: the save's whole check computes them. */
+export const PENDING_NOTE = 'Saving the file computes them.';
+
 /**
- * A hover (`hoverAt`), only while the compiler holds the text it was asked in: never an answer from
- * another text. No check is made for it; the position is moved into the compiler's offsets (past a
- * byte order mark) and the read's range back into the text asked in.
+ * A hover (`hoverAt` with `operations: 'known'`: the read's module, and the operations only where
+ * the last whole check holds them), only while the compiler holds the text it was asked in: never
+ * an answer from another text. No check is made for it, and it never links the operations itself:
+ * it costs about a module stage. The position is moved into the compiler's offsets (past a byte
+ * order mark) and the read's range back into the text asked in.
  */
 export function runHover(c: Compiler, ask: HoverAsk): HoverAnswer {
   const started = performance.now();
@@ -117,8 +122,8 @@ export function runHover(c: Compiler, ask: HoverAsk): HoverAnswer {
   if (c.sourceTextOf(ask.file) !== sourceText(ask.text)) return answer(undefined);
   const index = new LineIndex(ask.text);
   const shift = hasByteOrderMark(ask.text) ? 1 : 0;
-  const found = hoverAt(c, ask.file, Math.max(0, index.offset(ask.position) - shift));
-  return answer(found && { markdown: found.markdown, range: index.range(found.start + shift, found.end + shift) });
+  const found = hoverAt(c, ask.file, Math.max(0, index.offset(ask.position) - shift), { operations: 'known' });
+  return answer(found && { markdown: found.pending ? `${found.markdown} ${PENDING_NOTE}` : found.markdown, range: index.range(found.start + shift, found.end + shift) });
 }
 
 /** Whether the text the editor has of a file starts with a byte order mark: its buffer's, else the file's. */
