@@ -977,6 +977,30 @@ export function Chat({ channel }: { channel: string }) {
     const { json } = tactiqlIn(dir, 'print', 'src/Chat.tsx', '--json');
     expect(json.operations).toMatchObject([{ name: 'Chat_feedPagesQuery', direction: 'previous' }]);
   });
+
+  it('nothing to print and no error is exit 0, ok: true and empty lists, with --fields, --opportunities and --json in any combination', async () => {
+    const dir = mkdtempSync(join(scratch, 'empty-'));
+    mkdirSync(join(dir, 'src'));
+    cpSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+    for (const file of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts']) cpSync(join(fixture, 'src', file), join(dir, 'src', file));
+    writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }\n');
+    writeFileSync(join(dir, 'src', 'page.ts'), "export const content = 'static route';\n");
+    const seen: string[] = [];
+    for (const selector of [[], ['src/page.ts']]) for (const fields of [[], ['--fields']]) for (const opportunities of [[], ['--opportunities']]) for (const json of [[], ['--json']]) {
+      const args = ['print', ...selector, ...fields, ...opportunities, ...json];
+      const run = answer(args, inProcess ? await runHere(dir, args) : runProcess(dir, args));
+      const shown = run.json
+        ? { ok: run.json.ok, operations: run.json.operations, diagnostics: run.json.diagnostics, fragments: run.json.fragments, opportunities: run.json.opportunities, ...(fields.length ? { errors: run.json.errors } : {}) }
+        : { stderr: run.stderr.includes('No operations or fragments match.') };
+      seen.push(`${args.join(' ')}: ${run.status} ${JSON.stringify(shown)}`);
+      expect(run.status, args.join(' ')).toBe(0);
+      expect(shown, args.join(' ')).toEqual(run.json
+        ? { ok: true, operations: [], diagnostics: [], fragments: [], opportunities: opportunities.length ? { sharedRoots: [], readerLists: [] } : undefined, ...(fields.length ? { errors: 0 } : {}) }
+        : { stderr: true });
+    }
+    expect(seen).toHaveLength(16);
+  }, compileLimit(6));
 });
 
 describe("tactiql print: a <Later>'s retry", () => {
