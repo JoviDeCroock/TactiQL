@@ -990,6 +990,30 @@ export function Chat({ channel }: { channel: string }) {
     const { json } = tactiqlIn(dir, 'print', 'src/Chat.tsx', '--json');
     expect(json.operations).toMatchObject([{ name: 'Chat_feedPagesQuery', direction: 'previous' }]);
   });
+
+  it('nothing to print and no error is exit 0, ok: true and empty lists, with --fields, --opportunities and --json in any combination', async () => {
+    const dir = mkdtempSync(join(scratch, 'empty-'));
+    mkdirSync(join(dir, 'src'));
+    cpSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+    for (const file of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts']) cpSync(join(fixture, 'src', file), join(dir, 'src', file));
+    writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }\n');
+    writeFileSync(join(dir, 'src', 'page.ts'), "export const content = 'static route';\n");
+    const seen: string[] = [];
+    for (const selector of [[], ['src/page.ts']]) for (const fields of [[], ['--fields']]) for (const opportunities of [[], ['--opportunities']]) for (const json of [[], ['--json']]) {
+      const args = ['print', ...selector, ...fields, ...opportunities, ...json];
+      const run = answer(args, inProcess ? await runHere(dir, args) : runProcess(dir, args));
+      const shown = run.json
+        ? { ok: run.json.ok, operations: run.json.operations, diagnostics: run.json.diagnostics, fragments: run.json.fragments, opportunities: run.json.opportunities, ...(fields.length ? { errors: run.json.errors } : {}) }
+        : { stderr: run.stderr.includes('No operations or fragments match.') };
+      seen.push(`${args.join(' ')}: ${run.status} ${JSON.stringify(shown)}`);
+      expect(run.status, args.join(' ')).toBe(0);
+      expect(shown, args.join(' ')).toEqual(run.json
+        ? { ok: true, operations: [], diagnostics: [], fragments: [], opportunities: opportunities.length ? { sharedRoots: [], readerLists: [] } : undefined, ...(fields.length ? { errors: 0 } : {}) }
+        : { stderr: true });
+    }
+    expect(seen).toHaveLength(16);
+  }, compileLimit(6));
 });
 
 describe("tactiql print: a <Later>'s retry", () => {
@@ -1507,9 +1531,9 @@ describe('tactiql agents', () => {
     const fixed = cli('check', '--fix');
     expect(fixed.status).toBe(0);
     expect(fixed.stderr.split('\n').filter((line) => /^(Fixed|Applied)/.test(line))).toEqual([
+      "Fixed TACTIQL1186 at src/app/home/page.tsx:4:20: Make a client per request with React's cache() (changed src/app/home/page.tsx)",
       'Fixed TACTIQL1120 at src/held.ts:5:9: Call fetch() on api (changed src/held.ts)',
       'Fixed TACTIQL1147 at src/live.ts:4:24: Set signals: true in tactiql.config.json (changed tactiql.config.json)',
-      "Fixed TACTIQL1186 at src/app/home/page.tsx:4:20: Make a client per request with React's cache() (changed src/app/home/page.tsx)",
       "Fixed TACTIQL1186 at src/held.ts:4:13: Make a client per request with React's cache() (changed src/held.ts)",
       'Applied 4 fix(es)',
     ]);
@@ -1527,6 +1551,37 @@ describe('tactiql agents', () => {
     expect(left).toEqual(['TACTIQL1186 src/live.ts -']);
     // Nothing more to do: --json says what was fixed (nothing).
     expect(JSON.parse(cli('check', '--fix', '--json').stdout)).toMatchObject({ ok: true, fixed: [] });
+  });
+
+  it('check --fix leaves a suggested fix (TACTIQL1019) unapplied, says what it would write, and exits as the check after it', () => {
+    const dir = mkdtempSync(join(scratch, 'suggested-'));
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    cpSync(join(fixture, '..', 'rsc', 'schema.graphql'), join(dir, 'schema.graphql'));
+    write('tsconfig.json', JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', noEmit: true, types: [] }, include: ['src'] }));
+    write('src/runtime.d.ts', readFileSync(join(fixture, 'src', 'runtime.d.ts'), 'utf8'));
+    write('tactiql.config.json', '{\n  "schema": "schema.graphql",\n  "keyFields": false\n}\n');
+    const list = "import { startQuery } from './graphql';\n\ntype Iteratee<T> = ((row: T) => unknown) | string;\n" +
+      'declare function sortBy<T>(rows: readonly T[], iteratee: Iteratee<T>): T[];\n\n' +
+      "export function sorted() {\n  return sortBy(startQuery().todos({ limit: 10 }), 'txet').length;\n}\n";
+    write('src/list.ts', list);
+    const cli = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', join(dir, 'tactiql.config.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+    expect(cli('codegen').status).toBe(0);
+    const fixed = cli('check', '--fix');
+    expect(fixed.status).toBe(1);
+    expect(fixed.stderr.split('\n').filter((line) => /^(Fixed|Left|Applied|Nothing)/.test(line))).toEqual([
+      "Left TACTIQL1019 at src/list.ts:7:52: Write 'text' (a suggestion: --fix does not apply it)",
+      'Nothing to fix',
+    ]);
+    expect(readFileSync(join(dir, 'src', 'list.ts'), 'utf8')).toBe(list);
+    // --json: the fix is listed with its edits, and kept in the diagnostic, flagged, for whoever chooses it.
+    const json = JSON.parse(cli('check', '--fix', '--json').stdout);
+    expect(json).toMatchObject({ ok: false, fixed: [], suggested: [{ code: 'TACTIQL1019', file: 'src/list.ts', line: 7, column: 52, description: "Write 'text'",
+      edits: [{ file: 'src/list.ts', range: { start: { line: 7, column: 53 }, end: { line: 7, column: 57 } }, text: 'text' }] }] });
+    expect(json.diagnostics.find((diagnostic: { code: string }) => diagnostic.code === 'TACTIQL1019').fix).toMatchObject({ suggested: true, description: "Write 'text'" });
+    expect(readFileSync(join(dir, 'src', 'list.ts'), 'utf8')).toBe(list);
   });
 
   it('init --agents writes a marked section into AGENTS.md and replaces it the next time', async () => {
@@ -1763,6 +1818,7 @@ describe('print, in words an agent acts on', () => {
     const names = ['IssueListQuery', 'IssuePageQuery', 'ViewerQuery', 'CommentBox_addCommentMutation'];
     expect(nearestName('IssueLst', names)).toBe('IssueListQuery');
     expect(nearestName('vewer', names)).toBe('ViewerQuery');
+    expect(nearestName('Veiw', names)).toBe('ViewerQuery');
     expect(nearestName('addComent', names)).toBe('CommentBox_addCommentMutation');
     expect(nearestName('Billing', names)).toBeUndefined();
   });

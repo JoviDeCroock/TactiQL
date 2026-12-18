@@ -75,6 +75,7 @@ import {
   renamedNote,
   snapshotFile,
   snapshotState,
+  swapDistance,
   writeSnapshot,
   CHANGE_KINDS,
   type WhyGuarded,
@@ -160,7 +161,8 @@ const COMMANDS: Record<string, Command> = {
       'or never. --poll [ms]: no file system events, only looking, every ms (1000 by default): for a network volume.\n' +
       '--fix applies the edits of every diagnostic that has a fix (a fix whose edits overlap another\'s waits for the\n' +
       'next round, up to 10), prints each fix and the files it changed (--json: fixed), then checks again: the exit\n' +
-      'code is that check\'s. A fix of the config file (TACTIQL1147) regenerates the schema module.\n' +
+      'code is that check\'s. A fix of the config file (TACTIQL1147) regenerates the schema module. A suggested fix\n' +
+      '(TACTIQL1019\'s nearest field, a guess) is not applied: each is printed with what it would write (--json: suggested).\n' +
       'Checking a module that only has fragments reports its own problems; problems of a fragment inside a query\n' +
       '(arguments, conflicts) are reported for the module that starts the query. The operations of other modules\n' +
       'that its reads are part of (the query of a hook it reads from) are checked too and listed (--json: feeds).',
@@ -182,7 +184,7 @@ const COMMANDS: Record<string, Command> = {
       'adds fields to each operation: a row per field, { path, on, field, when?, because: [{ kind, ... }] } (kinds:\n' +
       `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it. With --fields the exit\n` +
       'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
-      'count), 1 when none matches or a module they are built from has an error.\n' +
+      'count), 1 when a module given or one they are built from has an error; nothing to print is 0.\n' +
       '--opportunities compares the selected queries. It shows matching root fields and lists needed by only some readers of a shared definition.\n' +
       'Check runtime values, cache policy and error boundaries before combining requests.\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
@@ -294,26 +296,17 @@ export function askFewer(rows: readonly { readonly outcome: string }[]): string[
 
 /**
  * The operation name a mistyped part of one most likely meant: the one with a stretch of its name
- * fewest edits away (`IssueLst` → `IssueListQuery`, one edit from `IssueList`), case aside; none
- * further than a third of what was typed.
+ * fewest edits away (`IssueLst` → `IssueListQuery`, one edit from `IssueList`; a swap of two neighbouring
+ * letters is one edit, `swapDistance`), case aside; none further than a third of what was typed.
  */
 export function nearestName(typed: string, names: readonly string[]): string | undefined {
   const want = typed.toLowerCase();
-  const distance = (a: string, b: string) => {
-    let row = Array.from({ length: b.length + 1 }, (_, index) => index);
-    for (let i = 1; i <= a.length; i++) {
-      const next = [i];
-      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
-      row = next;
-    }
-    return row[b.length]!;
-  };
   let best: { name: string; edits: number } | undefined;
   for (const name of names) {
     const lower = name.toLowerCase();
     for (let length = Math.max(1, want.length - 2); length <= want.length + 2; length++) {
       for (let start = 0; start + length <= lower.length; start++) {
-        const edits = distance(want, lower.slice(start, start + length));
+        const edits = swapDistance(want, lower.slice(start, start + length));
         if (!best || edits < best.edits) best = { name, edits };
       }
     }
@@ -372,7 +365,8 @@ interface JsonDiagnostic {
   file: string;
   range: { start: Position; end: Position };
   related: { file: string; range: { start: Position; end: Position }; message: string }[];
-  fix: { description: string; edits: { file: string; range: { start: Position; end: Position }; text: string }[] } | undefined;
+  /** `suggested`: a guess (TACTIQL1019's nearest field) a person or an agent chooses; `check --fix` leaves it. */
+  fix: { description: string; suggested?: true; edits: { file: string; range: { start: Position; end: Position }; text: string }[] } | undefined;
 }
 
 /** Turns offsets into 1-based lines and columns, reading each file once. */
@@ -456,6 +450,7 @@ class Context {
       })),
       fix: diagnostic.fix && {
         description: diagnostic.fix.description,
+        ...(diagnostic.fix.suggested ? { suggested: true as const } : {}),
         edits: diagnostic.fix.edits.map((edit) => ({
           file: this.display(edit.file),
           range: positions.range(edit.file, edit.start, edit.end),
@@ -799,14 +794,27 @@ interface FixedEntry {
   changed: string[];
 }
 
+/** A suggested fix `check --fix` left (TACTIQL1019's nearest field): where, and the edits that would apply it. */
+interface SuggestedEntry {
+  code: string;
+  file: string;
+  line: number;
+  column: number;
+  description: string;
+  edits: { file: string; range: { start: Position; end: Position }; text: string }[];
+}
+
 /**
  * `tactiql check --fix`: the fixes of what check reports, applied and written, in rounds (a fix
  * whose edits overlap one taken in this round is reported again, at its new offsets, by the
  * next check). A round that changes the config file starts the compiler again from it, with
- * the schema module generated for it (signals: true changes what connect() returns).
+ * the schema module generated for it (signals: true changes what connect() returns). A suggested
+ * fix (a guess, TACTIQL1019's nearest field) is not applied: each one the last check reports is
+ * listed, with the edits that would apply it.
  */
-async function fixProject(context: Context, configFile: string | undefined, args: string[]): Promise<FixedEntry[]> {
+async function fixProject(context: Context, configFile: string | undefined, args: string[]): Promise<{ fixed: FixedEntry[]; suggested: SuggestedEntry[] }> {
   const fixed: FixedEntry[] = [];
+  let left: Diagnostic[] = [];
   let regenerate = false;
   for (let round = 0, restart = true; restart && round < 10;) {
     restart = false;
@@ -821,7 +829,8 @@ async function fixProject(context: Context, configFile: string | undefined, args
         // The whole project's check adds the snapshot's diagnostic, as `tactiql check` reports it.
         const checked = compiler.check(files);
         const diagnostics = files ? checked.diagnostics : [...checked.diagnostics, ...snapshotCheck(compiler, checked, (file) => context.display(file))];
-        const fixable = diagnostics.filter((diagnostic) => diagnostic.fix?.edits.length);
+        const fixable = diagnostics.filter((diagnostic) => diagnostic.fix?.edits.length && !diagnostic.fix.suggested);
+        left = diagnostics.filter((diagnostic) => diagnostic.fix?.edits.length && diagnostic.fix.suggested);
         const changes = applyFixes(fixable, (file) => readFileSync(file, 'utf8'));
         if (!changes.length) return;
         for (const { file, text } of changes) {
@@ -852,8 +861,22 @@ async function fixProject(context: Context, configFile: string | undefined, args
       }
     });
   }
-  if (!context.json) context.log(fixed.length ? `Applied ${fixed.length} fix(es)` : 'Nothing to fix');
-  return fixed;
+  const { positions } = context;
+  const suggested = left.map((diagnostic): SuggestedEntry => ({
+    code: diagnostic.code,
+    file: context.display(diagnostic.file),
+    line: diagnostic.line,
+    column: diagnostic.column,
+    description: diagnostic.fix!.description,
+    edits: diagnostic.fix!.edits.map((edit) => ({ file: context.display(edit.file), range: positions.range(edit.file, edit.start, edit.end), text: edit.text })),
+  }));
+  if (!context.json) {
+    for (const entry of suggested) {
+      context.log(`Left ${entry.code} at ${entry.file}:${entry.line}:${entry.column}: ${entry.description} (a suggestion: --fix does not apply it)`);
+    }
+    context.log(fixed.length ? `Applied ${fixed.length} fix(es)` : 'Nothing to fix');
+  }
+  return { fixed, suggested };
 }
 
 /**
@@ -1013,7 +1036,7 @@ async function run(
         }, { poll });
       }
       if (options.poll !== undefined) throw new UsageError('--poll goes with --watch: tactiql check --watch --poll.');
-      const fixed = options.fix ? await fixProject(context, options.config, args) : undefined;
+      const { fixed, suggested } = options.fix ? await fixProject(context, options.config, args) : { fixed: undefined, suggested: undefined };
       return withCompiler(context, options.config, (compiler) => {
         const files = args.length ? modules(context, compiler, args) : undefined;
         const checked = compiler.check(files);
@@ -1056,6 +1079,7 @@ async function run(
           context.emit({
             ok,
             ...(fixed ? { fixed } : {}),
+            ...(suggested?.length ? { suggested } : {}),
             topics,
             ...(missing || note || unkept || invalid || keyless || finite.length ? { notes: [missing, invalid, note, unkept, keyless, ...finite].filter(Boolean) } : {}),
             diagnostics: context.diagnostics(diagnostics),
@@ -1467,10 +1491,11 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // A mutation: what makes a cached result from before it older, per type and per field of `patch`.
   const laterOf = (operation: LinkedOperation) => (operation.kind === 'mutation' ? laterMount(operation.entities, operation, patchOf(operation) ?? []) : undefined);
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
-  // whatever errors other modules have (counted in `errors`). It fails when none matched, or
-  // when a module they are built from (theirs, their fragments') has an error.
+  // whatever errors other modules have (counted in `errors`). It fails when a module given or
+  // one they are built from (theirs, their fragments') has an error. Nothing to print is no error:
+  // an app or module without operations answers with empty lists, as without --fields.
   const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-  const answered = withFields ? selected.length > 0 && !errors.some((diagnostic) => built.includes(diagnostic.file)) : ok;
+  const answered = withFields ? !errors.some((diagnostic) => built.includes(diagnostic.file) || canonical.has(diagnostic.file)) : ok;
   const opportunities = withOpportunities && answered ? queryOpportunities(compiler, selected, reads!) : undefined;
   if (context.json) {
     context.emit({

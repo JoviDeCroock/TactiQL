@@ -93,3 +93,4 @@ export { CHANGE_KINDS, changesOfKinds, diffJson, diffSnapshots, formatDiff, form
 export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, SnapshotDiff } from './snapshot-diff.ts';
 export type { RefetchOption } from './optimistic.ts';
 export { hasDefault, isRequiredInput, type Defaulted } from './schema-defaults.ts';
+export { nearestCodes, nearestNames, nearestNote, nearestPhrase, nearestTypeNames, swapDistance } from './nearest-names.ts';

@@ -297,14 +297,19 @@ export function queryOpportunities(compiler: Compiler, operations: readonly Link
 
     const index = reads.get(op.name);
     if (!index) continue;
-    const readers = new Set<string>();
+    // A reader is a call site of the definition, by its consumer fragments: one per result the
+    // call's data is read through, all at the call (`start`), and one that nothing reads (a result
+    // the component does not destructure) is not a reader.
+    const read = new Set<string>();
+    for (const reasons of index.values()) for (const reason of reasons) if (reason.kind === 'read' || reason.kind === 'structural') read.add(reason.via[0] ?? '');
+    const readers = new Map<string, string>();
     for (const fragment of op.fragments) {
-      if (!fragment.merged) continue;
+      if (!fragment.merged || !read.has(fragment.name)) continue;
       const analysis = compiler.analyze(fragment.file);
       const ir = analysis?.fragments.get(fragment.name);
-      if (analysis && ir && analysis.ownerOf(ir).definition) readers.add(fragment.name);
+      if (analysis && ir && analysis.ownerOf(ir).definition) readers.set(fragment.name, `${fragment.file}:${ir.start}`);
     }
-    if (readers.size < 2) continue;
+    if (new Set(readers.values()).size < 2) continue;
     // A deeply nested read belongs to the outermost definition reader on its path.
     // A list selected directly by the definition, or reached through ambiguous paths,
     // is not a cost we can attribute exclusively to some of its readers.
@@ -334,7 +339,8 @@ export function queryOpportunities(compiler: Compiler, operations: readonly Link
       const field = lists.get(path)!;
       if (!index.has(path)) continue;
       if (!owners.size || [...owners].some(name => !readers.has(name))) continue;
-      const otherReaders = [...readers].filter(name => !owners.has(name)).sort();
+      const sites = new Set([...owners].map(name => readers.get(name)));
+      const otherReaders = [...readers.keys()].filter(name => !sites.has(readers.get(name))).sort();
       if (otherReaders.length) readerLists.push({ operation: op.name, path, field, readBy: [...owners].sort(), otherReaders });
     }
   }

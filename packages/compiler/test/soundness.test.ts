@@ -2498,6 +2498,53 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rootFields(all.libraryKeyLists_NotKeysQuery!, 'todos')).toEqual(['text']);
   });
 
+  it('says a string at a key of the rows that names no field and is near one, naming that field, with a suggested fix', () => {
+    // Was: `sortBy(todos, 'txet')` selected nothing and said nothing (a first name that is no field was taken for no key),
+    // `map(todos, 'author.nmae')` was TACTIQL1013 with no name, and <Bar dataKey="txet"> kept the chart's TACTIQL1352.
+    const result = compile('nearestField.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
+      ['9:55', '13:68', '17:56', '21:55', '25:52', '29:70', '32:70', '36:57', '43:20', '50:52'].map((at) => `${at} TACTIQL1019 nearest-field`));
+    const said = (line: number) => result.diagnostics.find((diagnostic) => diagnostic.line === line)!;
+    expect(said(9).message).toContain('"txet" names no field of Todo, so nothing is fetched for it and it reads undefined at run time. ' +
+      'It is most likely a misspelling of "text" of Todo: write \'text\'.');
+    expect(said(36).message).toContain('It is as near to "done" of Todo as to "todos" of User: write the one meant (\'done\' or \'todos\').');
+    // The fix writes the field in place of the name, the rest of the path kept, and is a suggestion: a tie has none.
+    const source = readFileSync(file('nearestField.tsx'), 'utf8');
+    const fixed = (line: number) => {
+      const { fix } = said(line);
+      expect(fix?.suggested).toBe(true);
+      const [edit] = fix!.edits;
+      return source.slice(source.lastIndexOf('\n', edit!.start) + 1, edit!.start) + edit!.text + source.slice(edit!.end, source.indexOf('\n', edit!.end));
+    };
+    expect(fixed(9)).toContain("sortBy(startQuery().todos({ limit: 1 }), 'text')");
+    expect(fixed(17)).toContain("orderBy(startQuery().todos({ limit: 3 }), 'text')");
+    expect(fixed(25)).toContain("map(startQuery().todos({ limit: 5 }), 'author.name')");
+    expect(fixed(32)).toContain("'endCursor')");
+    expect(fixed(43)).toContain('<Bar dataKey="text" />');
+    expect(fixed(50)).toContain("map(startQuery().todos({ limit: 7 }), 'text')");
+    expect(said(36).fix).toBeUndefined();
+    // The chart's other key is selected: the misspelt one reads nothing that is fetched.
+    expect(rootFields(result.operations.find((operation) => operation.name === 'nearestField_ChartKeyQuery')!.document, 'todos')).toEqual(['done']);
+    // Not said: the value of a `[key, value]` pair, a list of iteratees, a name of the rows' own type or as near to one,
+    // also a chart's key. Strings too far for their length are TACTIQL1013 (no field, see below); a string in a list of
+    // plain strings keeps its TACTIQL1352.
+    expect(errors('nearestFieldQuiet.tsx')).toEqual(['45:28 TACTIQL1013', '45:56 TACTIQL1013', '45:86 TACTIQL1013', '45:118 TACTIQL1013', '49:84 TACTIQL1352']);
+  });
+
+  it('says a string at a key of the rows that names no field and is near none as TACTIQL1013, as a later name of a path', () => {
+    // Was on the merge of AP-b's rule: `map(todos, 'zzzz')` was a call given the data whole (TACTIQL1352, nothing in the
+    // call names a field); `sortBy(todos, 'zzzz')` said nothing; <Bar dataKey="zzzz"> kept the chart's TACTIQL1352.
+    const result = compile('noFieldKey.tsx');
+    expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`)).toEqual(
+      ['10:52', '14:55', '21:20'].map((at) => `${at} TACTIQL1013 type-key`));
+    expect(failures(result.diagnostics)[0]!.message).toBe(
+      '"map" reads "zzzz" of "startQuery().todos({ limit: 1 })" by key, and "zzzz" is no field of Todo: it reads undefined at run time. Name a field of Todo there (\'text\').');
+    const operations = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
+    // The chart's other keys are selected, and the rows' own names say nothing.
+    expect(rootFields(operations.noFieldKey_ChartKeyQuery!, 'todos')).toEqual(['done']);
+    expect(rootFields(operations.noFieldKey_RowsOwnKeyQuery!, 'todos')).toEqual(['text']);
+  });
+
   it("says options a call hands a package that the compiler cannot see, where a member typed plain string names the field it reads, and selects one typed as field names", () => {
     // Was: a parameter, a prop or another module's value at `options: PickOptions<T>` selected nothing and said nothing,
     // where `{ field: 'text' }` written in the call selects text; `{ field: 'text' | 'done' }` selected nothing either.
@@ -3746,6 +3793,34 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     const docs = reportedDocuments('consumedWhole.tsx');
     expect(docs.consumedWhole_KeptQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(flat(docs.consumedWhole_ComparedQuery!)).toMatch(/author \{ __typename name \}/);
+  });
+  it('says rows a package class takes when nothing it gives back holds them, and stays quiet where a member, a method or a callback gives them back', () => {
+    // Was: silent for Exported, Renamed, Returned and Printed, with nothing selected: the class's type names the rows'
+    // type, which was taken for holding them. Picked (a method returns a row), Held (a public member holds the rows) and
+    // Fed (an interface calls back with them) stay as they were.
+    expect(errors('classCarries.tsx').sort()).toEqual(['13:30 TACTIQL1352', '17:30 TACTIQL1352', '22:26 TACTIQL1352', '7:32 TACTIQL1352']);
+    const said = compile('classCarries.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.map((diagnostic) => diagnostic.recipe)).toEqual(['map-to-fields', 'map-to-fields', 'map-to-fields', 'hand-the-fields']);
+    expect(said[1]!.message).toContain('Cannot tell which fields "Export" reads on "todos"');
+    const docs = reportedDocuments('classCarries.tsx');
+    expect(flat(docs.classCarries_PickedQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.classCarries_HeldQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.classCarries_FedQuery!)).toMatch(/todos \{ __typename text \}/);
+    // An optional method, an optional member and a getter give the rows back as a required one does (OptionalPicked was
+    // said: TypeFacts.heldTypes asked an optional method, typed with undefined beside it, for no signatures).
+    expect(flat(docs.classCarries_OptionalPickedQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.classCarries_OptionalHeldQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.classCarries_GetterPickedQuery!)).toMatch(/todos \{ __typename text \}/);
+  });
+  it('stays quiet where a test asserts on rows (vitest, Jest, chai, node\'s assert), and says the same shapes from another package', () => {
+    // An assertion compares what is there and asks for nothing more: one that compares the whole value cannot hide a
+    // missing field, as a field the expected value has and the fetched one lacks fails it out loud, in the test. That holds
+    // at a type parameter (`expect<T>(actual: T)`) and at a parameter typed any or unknown (chai's `expect(val: any)`,
+    // node's `deepEqual(actual: unknown)`). Another package's `record(todo)` and `keepAny(todo)` are said.
+    expect(errors('assertionsQuiet.tsx').sort()).toEqual(['43:10 TACTIQL1352', '49:11 TACTIQL1352']);
+    const said = compile('assertionsQuiet.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.find((diagnostic) => diagnostic.line === 43)!.message).toContain('Cannot tell which fields "record" reads on "todo"');
+    expect(said.find((diagnostic) => diagnostic.line === 49)!.message).toContain('handed to "keepAny" as its parameter "value", typed any');
   });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.

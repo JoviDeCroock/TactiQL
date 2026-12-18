@@ -114,6 +114,7 @@ import {
 } from './builtins.ts';
 import { graphqlName, moduleNameOf } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
+import { nearestNames } from './nearest-names.ts';
 import { Operations } from './operations.ts';
 import type {
   AmbientRead, AmbientValueRead, AnalysisHost, ArgumentSide, BoundSite, CallLike,
@@ -136,7 +137,7 @@ import {
   MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
   NOTHING_PASSED, NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROTOTYPE, QUIET_ANY_CALLEES,
-  RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
+  ASSERTION_PACKAGES, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
   SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, UNKNOWN_PASSED, VERIFY_BINDING,
   WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
 } from './analyze-tables.ts';
@@ -16184,6 +16185,16 @@ export class ModuleAnalysis extends Operations {
     const path = declared.getSourceFile().fileName.replace(/\\/g, '/');
     const found = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(path)?.[1];
     if (found) return found.startsWith('@types/') ? found.slice(7).replace(/^(.+)__/, '@$1/') : found;
+    return this.ambientModuleOf(declared);
+  }
+
+  /** Whether a declaration is of a test's assertion package (`ASSERTION_PACKAGES`), by its package or `declare module`. */
+  private assertionPackage(declared: Ast.Node): boolean {
+    return [this.packageOf(declared), this.ambientModuleOf(declared)].some((name) => !!name && ASSERTION_PACKAGES.has(name));
+  }
+
+  /** The `declare module 'name'` a declaration is in (`assert` of @types/node, a stub of a package). */
+  private ambientModuleOf(declared: Ast.Node): string | undefined {
     for (let at: Ast.Node | undefined = declared.parent; at; at = at.parent) {
       if (at.kind === this.kind.ModuleDeclaration && (at as Ast.ModuleDeclaration).name.kind === this.kind.StringLiteral) {
         return ((at as Ast.ModuleDeclaration).name as Ast.StringLiteral).text;
@@ -17377,6 +17388,10 @@ export class ModuleAnalysis extends Operations {
     const addName = (name: string) => { if (!names.has(name)) names.set(name, namingArgument ?? input.expression); };
     /** The string written in the code that names a path, where one does: a name that is no field is said there. */
     const writtenAt = new Map<string, Ast.Node>();
+    /** Paths written as one string at a position known to take a key, not a value (see `walk`): a name in it that is no field and is near one is TACTIQL1019. */
+    const certainKeys = new Set<string>();
+    /** Strings at a name position known to take a key whose first name is no field: TACTIQL1019 where a field is near. */
+    const unfielded = new Map<string, Ast.Node>();
     /** Strings at key positions not known here: the value, and the members of it they are (`accessorKey` of `columns`). */
     const unknown: { value: Ast.Node; where: readonly string[] }[] = [];
     // Functions the library calls with the data, in a value the walk cannot open (see `typed`): what they read is not seen.
@@ -17498,13 +17513,23 @@ export class ModuleAnalysis extends Operations {
       if (key) keyPlace = true;
       if (value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral) {
         const text = (value as Ast.StringLiteral).text;
+        // Known to be a key, not a value that may be data (the value of lodash's `[key, value]` pair): the string itself
+        // at the position, not an item of a list there. One that names no field is said where a field is near (TACTIQL1019).
+        const sure = (key || named) && !this.inList(value);
         if (key) {
           addName([...path, text].join('.'));
           if (!writtenAt.has([...path, text].join('.'))) writtenAt.set([...path, text].join('.'), value);
+          if (sure) certainKeys.add([...path, text].join('.'));
         }
         // At a name position (lodash's `map(todos, 'author.name')` resolves to `iteratee?: string`, a dotted path being no
         // `keyof T`): a field path of the data, read by name, where it starts with a field. At worst fetched and not read.
-        else if (named && typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) addName(text);
+        else if (named && typenames.some((typename) => this.schema.field(typename, text.split('.')[0]!))) {
+          addName(text);
+          if (sure) {
+            certainKeys.add(text);
+            if (!writtenAt.has(text)) writtenAt.set(text, value);
+          }
+        } else if (sure && !unfielded.has(text)) unfielded.set(text, value);
         return;
       }
       if (value.kind === k.ArrayLiteralExpression && plainList !== undefined) {
@@ -18091,6 +18116,10 @@ export class ModuleAnalysis extends Operations {
         const instances = this.childInstances(node as Ast.JsxOpeningLikeElement, this.facts.parameterType(declared, 0),
           (name) => name === input.name || position(0, name).some((each) => mentionsTied(each)));
         const columns = childColumns(instances, (name) => typenames.some((typename) => !!this.schema.field(typename, name)));
+        // (A key of the child's type parameter that names no field: TACTIQL1019 or TACTIQL1013 at it, or the rows' own.)
+        for (const { path, prop } of columns.unfielded) {
+          this.unfieldedKey(typenames, path.split('.'), 0, prop.value, this.shortText((node as Ast.JsxOpeningLikeElement).tagName), input.expression, item);
+        }
         // (A child with a prop that takes a field name, `<Column field>`, `<Bar dataKey>`: a place to write one, see the end.
         // Not a `children` prop alone: chart.js's and react-window's come from the DOM's attributes and name nothing.)
         if (instances.some((instance) => !instance.parent && instance.props.some((prop) => prop.typedKey || prop.plainString))) keyPlace = true;
@@ -18111,6 +18140,7 @@ export class ModuleAnalysis extends Operations {
           for (const { path, prop } of columns.keys) {
             if (!names.has(path)) names.set(path, prop.value);
             if (!writtenAt.has(path)) writtenAt.set(path, prop.value);
+            if (prop.typedKey && prop.literal !== undefined) certainKeys.add(path);
           }
         } else if (blocking && instances.some((instance) => !instance.parent)) {
           const keys = columns.keys.map(({ path }) => path);
@@ -18215,6 +18245,7 @@ export class ModuleAnalysis extends Operations {
     // it names a field the compiler can see (no string naming one, no function it follows) and nothing above said so
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
+    for (const [name, at] of unfielded) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
     const whole = !call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
       (!beside.length || beside.some((each) => !each.empty));
     if (whole) {
@@ -18242,7 +18273,8 @@ export class ModuleAnalysis extends Operations {
     // A call or `new` of code out of sight given the data whole at a place of its own type parameter, with nothing in the
     // call that names a field or reads one, and a result that does not give the data back (`Papa.unparse(todos)`,
     // `utils.json_to_sheet(todos)`, `useForm({ values: todo })`): the library consumed the data where it may read any field.
-    if (call && !curried && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
+    // (Not a call with a string at a name position that names no field: it names something, said above or the rows' own.)
+    if (call && !curried && !names.size && !unfielded.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
       this.consumedWhole(node as Ast.CallExpression, declared, own, tied, input, typenames)) {
       const list = this.facts.isList(this.withoutNullish(given));
       const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
@@ -18258,7 +18290,9 @@ export class ModuleAnalysis extends Operations {
         { recipe: list ? 'map-to-fields' : 'hand-the-fields' });
       return true;
     }
-    for (const [name, at] of names) this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name));
+    for (const [name, at] of names) {
+      this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name), certainKeys.has(name) ? item : undefined);
+    }
     return true;
   }
 
@@ -18276,13 +18310,27 @@ export class ModuleAnalysis extends Operations {
     typenames: readonly string[]): boolean {
     const k = this.kind;
     const signature = this.signatureOf(call);
-    const path = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.path;
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    const path = declaration?.path;
     if (!path || path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]|[\\/]lib\.[\w.]+\.d\.ts$/.test(path)) return false;
+    // A test's assertion (`expect(todo)`, `assert.deepStrictEqual(value, todo)`): it compares what it is given, and a
+    // field missing there fails the test (see `ASSERTION_PACKAGES`).
+    const declaredAt = declaration?.resolve();
+    if (declaredAt && this.assertionPackage(declaredAt)) return false;
     const callee = this.skipOuter(call.expression);
     if (this.libraryHook(call) || (callee.kind === k.Identifier && HOOKS_THAT_DO_NOT_THROW.has((callee as Ast.Identifier).text))) return false;
     // (A function that lists every key of it, `keys(todo)`, is TACTIQL1351's: see `checkWholeReads`.)
     if (input.name === undefined && this.enumeratesArgument(call, input.index)) return false;
     const { TypeFlags } = this.host.backend.sync;
+    const mentions = (type: Sync.Type) => [...tied].some((parameter) => this.typeMentions(type, parameter, 0));
+    // A function, or an object of functions (rxjs's `Partial<Observer<T>>`), that is called with the data.
+    const calledWith = (type: Sync.Type, depth: number): boolean => depth <= 2 && this.unionMembers([this.withoutNullish(type)]).some((member) => {
+      const signatures = this.facts.callSignaturesOf(member);
+      if (signatures.length) return signatures.some((each) => each.parameters.some((_, at) => mentions(this.facts.parameterType(each, at))));
+      return !!(member.flags & TypeFlags.Object) && !this.facts.isList(member) &&
+        this.checker.getPropertiesOfType(member).some((property) => calledWith(this.checker.getTypeOfSymbol(property), depth + 1));
+    });
+    const opening = new Set<number>();
     const carries = (type: Sync.Type | undefined, opened: boolean, depth: number): boolean => {
       if (!type || depth > 5) return false;
       if (tied.has(type.id)) return true;
@@ -18292,7 +18340,23 @@ export class ModuleAnalysis extends Operations {
       if (type.isIndexedAccessType()) return next(type.getObjectType());
       if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);
       if (type.isMappedType()) return next(type.getConstraintType()) || next(type.getTemplateType());
-      if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
+      if (type.isTypeReference()) {
+        if (!this.checker.getTypeArguments(type).some(next)) return false;
+        // The language's own containers (`Promise<T>`, `Map<K, V>`, a list, a tuple) hold what they are made of. A class
+        // or interface of a package (`Fuse<T>`, `Exporter<T>`) gives the data back only through its members: one that
+        // holds it, a method that returns it or calls back with it, an index signature of it. One that only takes it and
+        // gives back strings (`new Exporter(todos).toCsv()`) consumed it where it may read any field.
+        const declarations = type.getSymbol()?.declarations ?? [];
+        if (this.facts.isList(type) || this.checker.isTupleType(type) || !declarations.length ||
+          declarations.every((declaration) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(declaration.path))) return true;
+        if (opening.has(type.id)) return false;
+        opening.add(type.id);
+        // What it holds is what a generic of the project is taken to hold (`TypeFacts.heldTypes`): its members' types, its
+        // methods' results, its index signatures. Beside that, a method that calls back with the data gives it back there.
+        if (this.facts.heldTypes(type).some((held) => carries(held, false, depth + 1))) return true;
+        return this.facts.typesOfSymbols(this.facts.recordMembers(type)[0]).some((member) => !!member &&
+          this.facts.callSignaturesOf(this.withoutNullish(member)).some((each) => each.parameters.some((_, at) => calledWith(this.facts.parameterType(each, at), 0))));
+      }
       // An object written out (`{ data: T; refetch(): void }`): a member that holds the data, not a function, nor what the
       // objects in it hold (react-hook-form's `control._options.values`).
       if (opened || !(type.flags & TypeFlags.Object)) return false;
@@ -19038,6 +19102,9 @@ export class ModuleAnalysis extends Operations {
     if (path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(path)) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration || (declaration as { body?: Ast.Node }).body) return false;
+    // A test's assertion typed any or unknown (chai's `expect(val: any)`, node's `deepEqual(actual: unknown)`): it compares
+    // the whole value, and a field the expected value has and the fetched one lacks fails it out loud (`ASSERTION_PACKAGES`).
+    if (this.assertionPackage(declaration)) return false;
     // A type guard or assertion (`isComment(value: unknown): value is Comment`) tells what the value is, as TACTIQL1096
     // takes it (`checkSerialized`); a read it guards is selected on the type it narrows to.
     if ((declaration as { type?: Ast.Node }).type?.kind === k.TypePredicate) return false;
@@ -19276,10 +19343,11 @@ export class ModuleAnalysis extends Operations {
    * (`'author.todos.0.text'`, AG Grid's paths) is its item, whose fields follow. A first name that is no field of the type
    * is none of the data's, or no key at all (the value of lodash's `[key, value]` pair, `find(todos, ['text', 'x'])`):
    * left out. A later one (`'author.bogus'`) reads undefined at run time, whatever is fetched: TACTIQL1013 at the string. A
-   * field that takes arguments cannot be read by key: TACTIQL1007.
+   * field that takes arguments cannot be read by key: TACTIQL1007. Where `rows` is given (the type of the rows, the path
+   * written as one string at a position known to take a key), a name that is no field and is near one is TACTIQL1019.
    */
   private selectPath(targets: readonly Target[], typenames: readonly string[], path: readonly string[], site: Ast.Node, callee: string,
-    read: Ast.Node = site, written: Ast.Node = read): void {
+    read: Ast.Node = site, written: Ast.Node = read, rows?: Sync.Type): void {
     let current = targets;
     let types = typenames;
     let list = false;
@@ -19294,13 +19362,8 @@ export class ModuleAnalysis extends Operations {
         return;
       }
       if (!fields.length) {
-        if (!at) return;
-        if (this.reportedKeys.has(`${keyOf(written)}:${path.join('.')}`)) return;
-        this.reportedKeys.add(`${keyOf(written)}:${path.join('.')}`);
-        this.report('error', codes.computedKey, written,
-          `"${callee}" reads "${path.join('.')}" of "${this.shortText(site)}" by key, and "${name}" is no field of ${types.join(' or ')}: ` +
-            `it reads undefined at run time. Name a field of ${types.join(' or ')} there (${this.keyExample(types)}).`,
-          { recipe: 'type-key' });
+        if (rows) this.unfieldedKey(types, path, at, written, callee, site, rows);
+        else if (at) this.noFieldKey(types, path, at, written, callee, site);
         return;
       }
       if (fields.some((field) => field!.args.some((arg) => isNonNullType(arg.type)) || field!.args.length > 0)) {
@@ -19318,6 +19381,131 @@ export class ModuleAnalysis extends Operations {
       if (!named) return;
       types = this.schema.possibleTypes(named);
     }
+  }
+
+  /**
+   * A name, `path[at]`, written in `written` at a position known to take a key of the rows (see `libraryKeys`'
+   * `certainKeys`), that is no field of `types`: TACTIQL1019 where a field is near it (`misspeltKey`); nothing where the
+   * rows' own type has it or a name as near (`texts` of `Todo & { texts: number }`: the code's), or may have any (`any`);
+   * else TACTIQL1013, as a later name of a path that is no field: the library reads undefined there.
+   */
+  private unfieldedKey(types: readonly string[], path: readonly string[], at: number, written: Ast.Node, callee: string, site: Ast.Node, rows: Sync.Type): void {
+    if (this.misspeltKey(types, path, at, written, callee, site, rows)) return;
+    const name = path[at]!;
+    const own = /^\d+$/.test(name) ? undefined : this.rowsNames(rows, path.slice(0, at));
+    if (!own || own.includes(name)) return;
+    // (Near none of the fields, as `misspeltKey` found: one near here is a name of the rows' own.)
+    if (nearestNames(name, [...this.byKeyFields(types).keys(), ...own]).length) return;
+    this.noFieldKey(types, path, at, written, callee, site);
+  }
+
+  /** TACTIQL1013: a library reads `path` by key, and `path[at]` is no field of `types`, so it reads undefined at run time. */
+  private noFieldKey(types: readonly string[], path: readonly string[], at: number, written: Ast.Node, callee: string, site: Ast.Node): void {
+    if (this.reportedKeys.has(`${keyOf(written)}:${path.join('.')}`)) return;
+    this.reportedKeys.add(`${keyOf(written)}:${path.join('.')}`);
+    this.report('error', codes.computedKey, written,
+      `"${callee}" reads "${path.join('.')}" of "${this.shortText(site)}" by key, and "${path[at]}" is no field of ${types.join(' or ')}: ` +
+        `it reads undefined at run time. Name a field of ${types.join(' or ')} there (${this.keyExample(types)}).`,
+      { recipe: 'type-key' });
+  }
+
+  /**
+   * TACTIQL1019: `path[at]`, written in `written` where a key of the rows goes (see `libraryKeys`' `certainKeys`), names no
+   * field of `types`, and a field of theirs is near it (`nearestNames`): the library reads undefined there, and the field it
+   * is near is most likely the one meant. Not where the rows' own type has a property by that name (`texts` of `Todo & {
+   * texts: number }`: a name the code gave them), or one as near (see `misspeltNear`). The fix, where one field is nearest and the string is written in this module as it reads,
+   * writes that field in its place, the rest of the path kept; it is a suggestion. True when said.
+   */
+  private misspeltKey(types: readonly string[], path: readonly string[], at: number, written: Ast.Node, callee: string, site: Ast.Node, rows: Sync.Type): boolean {
+    const name = path[at]!;
+    const near = this.misspeltNear(types, path, at, rows);
+    if (!near) return false;
+    const { owners, nearest } = near;
+    const once = `misspelt:${keyOf(written)}:${path.slice(0, at + 1).join('.')}`;
+    if (this.reportedKeys.has(once)) return true;
+    this.reportedKeys.add(once);
+    const whose = (field: string) => `"${field}" of ${owners.get(field)!.join(' and ')}`;
+    const replaced = (field: string) => [...path.slice(0, at), field, ...path.slice(at + 1)].join('.');
+    const string = this.skipOuter(written);
+    const raw = (string.kind === this.kind.StringLiteral || string.kind === this.kind.NoSubstitutionTemplateLiteral) && string.getSourceFile().fileName === this.file
+      ? this.sourceFile.text.slice(string.getStart(this.sourceFile) + 1, string.end - 1) : undefined;
+    const fix = nearest.length === 1 && raw === path.join('.') ? (() => {
+      const start = string.getStart(this.sourceFile) + 1 + path.slice(0, at).reduce((sum, each) => sum + each.length + 1, 0);
+      return { description: `Write '${replaced(nearest[0]!)}'`, suggested: true, edits: [{ file: this.file, start, end: start + name.length, text: nearest[0]! }] };
+    })() : undefined;
+    this.report('error', codes.misspeltField, written,
+      `"${callee}" reads "${path.join('.')}" of "${this.shortText(site)}" by key, and "${name}" names no field of ${types.join(' or ')}, so nothing ` +
+        'is fetched for it and it reads undefined at run time. ' +
+        (nearest.length === 1
+          ? `It is most likely a misspelling of ${whose(nearest[0]!)}: write '${replaced(nearest[0]!)}'.`
+          : `It is as near to ${nearest.map(whose).join(' as to ')}: write the one meant (${nearest.map((field) => `'${replaced(field)}'`).join(' or ')}).`),
+      { recipe: 'nearest-field', ...(fix ? { fix } : {}) });
+    return true;
+  }
+
+  /**
+   * For `misspeltKey`: the fields of `types` that `path[at]`, no field of theirs, is near, with the types that have each.
+   * Undefined where none is, or where the name is the rows' own or as near to one of theirs that is no field (`texts` of
+   * `Todo & { texts: number }`): the code's, not a misspelling.
+   */
+  private misspeltNear(types: readonly string[], path: readonly string[], at: number, rows: Sync.Type): { owners: Map<string, string[]>; nearest: string[] } | undefined {
+    const name = path[at]!;
+    const own = /^\d+$/.test(name) ? undefined : this.rowsNames(rows, path.slice(0, at));
+    if (!own || own.includes(name)) return undefined;
+    const owners = this.byKeyFields(types);
+    const nearest = nearestNames(name, [...owners.keys(), ...own]);
+    return nearest.length && nearest.every((each) => owners.has(each)) ? { owners, nearest } : undefined;
+  }
+
+  /** The fields of `types` a library can read by key (no arguments), each with the types that have it. */
+  private byKeyFields(types: readonly string[]): Map<string, string[]> {
+    const owners = new Map<string, string[]>();
+    for (const type of types) {
+      const named = this.schema.schema.getType(type);
+      const fields = named && 'getFields' in named ? Object.values((named as { getFields(): Record<string, GraphQLField<unknown, unknown>> }).getFields()) : [];
+      for (const field of fields) if (!field.args.length) owners.set(field.name, [...owners.get(field.name) ?? [], type]);
+    }
+    return owners;
+  }
+
+  /**
+   * The TypeScript types the rows hold at `path` (a list's items by an index, or by the next name), each member of a union
+   * apart; undefined where one is any or unknown, which may hold any name.
+   */
+  private rowsAt(rows: Sync.Type, path: readonly string[]): Sync.Type[] | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    let current: Sync.Type[] = [rows];
+    for (const step of path) {
+      const next: Sync.Type[] = [];
+      for (const member of this.unionMembers(current)) {
+        if (member.flags & (TypeFlags.Any | TypeFlags.Unknown)) return undefined;
+        const items = this.facts.isList(member) ? this.listItemTypes(member) : [];
+        if (items.length && /^\d+$/.test(step)) next.push(...items);
+        for (const owner of items.length ? items : [member]) {
+          const property = owner.flags & TypeFlags.Object || owner.flags & TypeFlags.Intersection ? this.facts.propertyType(owner, step) : undefined;
+          if (property) next.push(property);
+        }
+      }
+      current = next;
+    }
+    return this.unionMembers(current);
+  }
+
+  /** The names of the properties the TypeScript types of the rows have at `path`; undefined where they may have any. */
+  private rowsNames(rows: Sync.Type, path: readonly string[]): string[] | undefined {
+    const { TypeFlags } = this.host.backend.sync;
+    const types = this.rowsAt(rows, path);
+    if (!types || types.some((type) => type.flags & (TypeFlags.Any | TypeFlags.Unknown))) return undefined;
+    return types.flatMap((type) => type.flags & (TypeFlags.Object | TypeFlags.Intersection) ? this.checker.getPropertiesOfType(type).map((property) => property.name) : []);
+  }
+
+  /** Whether a value is an item of a list written in place (`['text', 'x']`), through parentheses and casts. */
+  private inList(value: Ast.Node): boolean {
+    const k = this.kind;
+    let parent = value.parent;
+    while (parent && (parent.kind === k.ParenthesizedExpression || parent.kind === k.AsExpression || parent.kind === k.SatisfiesExpression ||
+      parent.kind === k.NonNullExpression || parent.kind === k.TypeAssertionExpression)) parent = parent.parent;
+    return parent?.kind === k.ArrayLiteralExpression || parent?.kind === k.SpreadElement;
   }
 
   /** The declared type of a property of an object type (each member of a union that has it), generic or not. */

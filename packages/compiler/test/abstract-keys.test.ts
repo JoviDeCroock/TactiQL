@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { Compiler, generatedFiles, resolveConfig, SchemaModel } from '../src/index.ts';
+import { refetchProblem } from '../src/schema.ts';
 import { runtimeStub } from './projectRuntime.ts';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
@@ -288,10 +289,25 @@ describe("the config's keys must fit the schema", () => {
     expect(problem({ Actor: ['login'] })).toBe(
       "tactiql: the config's keys do not fit the schema. keys: { Actor: ... }: Actor is not an object type; keys are an object type's. Name each " +
         'type it can be (Bot, Mannequin, Organization, ...).');
-    expect(problem({ Repo: null })).toBe("tactiql: the config's keys do not fit the schema. keys: { Repo: ... }: there is no type Repo in the schema.");
+    // A type name a type's name starts with (or the other way round), case aside: that type named.
+    expect(problem({ Repo: null })).toBe(
+      "tactiql: the config's keys do not fit the schema. keys: { Repo: ... }: there is no type Repo in the schema (the nearest is \"Repository\").");
+    expect(problem({ Widget: null })).toBe("tactiql: the config's keys do not fit the schema. keys: { Widget: ... }: there is no type Widget in the schema.");
     expect(problem({ Repository: ['issue'] })).toContain('Repository.issue takes arguments; a key field takes none.');
     expect(problem({ Team: ['handle'] })).toContain('Team has no field "handle".');
+    // A name a letter or two off a field without arguments: that field named.
+    expect(problem({ Team: ['slgu'] })).toContain('Team has no field "slgu" (the nearest is "slug").');
     expect(problem({ Team: ['slug'], Mannequin: null })).toBeUndefined();
+  });
+
+  it("names the nearest type and the nearest Query field that returns the type in the config's refetch", () => {
+    const model = SchemaModel.fromSDL(ACTOR_SDL);
+    expect(refetchProblem(model, 'repository', 'repository')).toBe('there is no type repository in the schema (the nearest is "Repository").');
+    expect(refetchProblem(model, 'Repo', 'repository')).toBe('there is no type Repo in the schema (the nearest is "Repository").');
+    expect(refetchProblem(model, 'Repository', 'repositry')).toBe('Query has no field "repositry" (the nearest is "repository").');
+    // Only a field that returns one Repository is near: node returns a Node, which a Repository is.
+    expect(refetchProblem(model, 'Repository', 'nod')).toBe('Query has no field "nod" (the nearest is "node").');
+    expect(refetchProblem(model, 'Team', 'repositry')).toBe('Query has no field "repositry".');
   });
 
   it('each a list of field names, or null', () => {

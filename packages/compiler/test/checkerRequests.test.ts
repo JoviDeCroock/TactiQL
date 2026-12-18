@@ -232,13 +232,17 @@ declare const empty: Empty<Todo>;
         const declaration = (statement as Ast.VariableStatement).declarationList?.declarations[0];
         if (declaration) types.set((declaration.name as Ast.Identifier).text, checker.getTypeAtLocation(declaration.name));
       });
-      const { SignatureKind } = compiler.backend.sync;
-      // What one request per member and per signature gives.
-      const oneByOne = (type: Sync.Type) => {
+      const { SignatureKind, TypeFlags } = compiler.backend.sync;
+      const membersOf = (type: Sync.Type) => {
         const [properties, indexes] = facts.recordMembers(type);
-        const members = [...(properties.length ? facts.typesOfSymbols(properties) : []), ...indexes.map((info) => info.valueType)];
-        return members.filter((member) => !!member).flatMap((member) => {
-          const signatures = checker.getSignaturesOfType(member, SignatureKind.Call);
+        return [...(properties.length ? facts.typesOfSymbols(properties) : []), ...indexes.map((info) => info.valueType)]
+          .filter((member): member is Sync.Type => !!member);
+      };
+      // What one request per member and per signature gives (an optional method, `maybe?: () => T`, asked as what it is
+      // when it is there).
+      const oneByOne = (type: Sync.Type) => {
+        return membersOf(type).flatMap((member) => {
+          const signatures = checker.getSignaturesOfType(member.flags & TypeFlags.Union ? checker.getNonNullableType(member) : member, SignatureKind.Call);
           return signatures.length ? signatures.map((signature) => checker.getReturnTypeOfSignature(signature)) : [member];
         });
       };
@@ -247,10 +251,13 @@ declare const empty: Empty<Todo>;
         // (Its members' own types first, as heldTypes asks them: what is counted is the members' signatures and returns.)
         const [properties] = facts.recordMembers(type);
         if (properties.length) facts.typesOfSymbols(properties);
+        const unions = membersOf(type).some((member) => member.flags & TypeFlags.Union);
         const counts = countRequests(compiler);
         const first = held(type);
-        // Two batches at most (was a request per member and one per signature: 6000 for the wide one); none for no member.
-        expect([...counts.values()].reduce((sum, count) => sum + count, 0), name).toBeLessThanOrEqual(name === 'empty' ? 0 : 2);
+        // Two batches at most (was a request per member and one per signature: 6000 for the wide one), and one more where a
+        // member is a union (Mixed's `maybe?`, Tree's `parent?`, Indexed's value), for what it is without undefined; none for
+        // no member.
+        expect([...counts.values()].reduce((sum, count) => sum + count, 0), name).toBeLessThanOrEqual(name === 'empty' ? 0 : unions ? 3 : 2);
         counts.clear();
         // Asked again: the same answer, with no request.
         expect(held(type), name).toBe(first);

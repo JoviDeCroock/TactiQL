@@ -14,7 +14,8 @@ tactiql diff [--base <ref>]        what a change costs: the operations against t
                                  first; --markdown, --json, --fail-on <kinds>
 tactiql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query); --fix: apply
-                                 every diagnostic's fix, say what changed, and exit as the check after it
+                                 every diagnostic's fix, say what changed, and exit as the check after it; a
+                                 suggested fix (a nearest field name, TACTIQL1019) is listed, not applied
 tactiql check --watch              check the project again on every change: prints the diagnostics that changed and a
                                  summary line; --json: one line per check (the envelope plus changed, configError?);
                                  --poll [ms]: no file system events, look every ms (1000) instead
@@ -48,7 +49,8 @@ schema, the config or TactiQL changed, or the file is not as it was written: a r
 
 Run `tactiql print --opportunities` to compare all queries, or give it two or
 more operation names to compare just those. It adds advice to the printout.
-With `--json`, look under `opportunities` for two lists.
+With `--json`, look under `opportunities` for two lists, empty when there is nothing to
+compare; it is left out when the selected operations did not compile (`ok: false`).
 
 - `sharedRoots` groups operations that ask for the same direct root field with
   the same printed arguments and variable declarations. The same `$id` can
@@ -153,8 +155,10 @@ needs the field whatever its guard says. In text, `print` comments each field no
 selected with those reasons (`# key`, `# for the cache`), says
 `# N fields are fetched whatever their guard says`, and names the command. With `--fields`
 the exit code is about the operations asked for: 0 when they compiled, whatever errors
-other modules have (`errors` counts them), 1 when a module they are built from (theirs,
-their fragments') has an error. A name no operation's contains is a usage problem (exit 2), as
+other modules have (`errors` counts them), 1 when a module given or one they are built from
+(theirs, their fragments') has an error. Nothing to print (an app or a module without
+operations) is 0 and `ok: true` with empty lists, with or without `--fields` and
+`--opportunities`. A name no operation's contains is a usage problem (exit 2), as
 a path that is not there, with or without `--fields`. A guard is reported wherever the read is
 followed: in a handler or a `computed` (`in onClick`), around one (`the read is in
 onClick`), in a helper; never one the document carries as `@include`, and never a feed's
@@ -257,7 +261,7 @@ tactiql is built to be driven by an agent that edits code, runs a command and fi
 - `tactiql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`, `costs`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
 - `tactiql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
 - `tactiql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
-- The loop: edit; `tactiql check <changed files> --json`; apply `fix.edits` (`--fix` applies all) or follow `help` until exit code 0; verify with `tactiql print` and `tactiql why`; then `tactiql codegen` and `tactiql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
+- The loop: edit; `tactiql check <changed files> --json`; apply `fix.edits` (`--fix` applies all but a `suggested` one, a guess such as the nearest field name of TACTIQL1019, which you or the agent choose) or follow `help` until exit code 0; verify with `tactiql print` and `tactiql why`; then `tactiql codegen` and `tactiql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
 
 ---
 

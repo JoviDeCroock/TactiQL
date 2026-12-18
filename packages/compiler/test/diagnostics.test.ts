@@ -237,9 +237,11 @@ describe.each(['typescript', 'tsrs'] as const)('mutation options, one mistake, o
       '10:31 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Pass the options second, after the arguments:',
       '11:43 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
       '12:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
+      '13:48 TACTIQL1032 A mutation or subscription call does not have its arguments and options where they go: Use the options the runtime has:',
     ]);
     expect(diagnostics[0]!.message).toContain('clearCompleted({ optimistic: ... })');
     expect(diagnostics[5]!.message).toContain('optimistc for optimistic?');
+    expect(diagnostics[6]!.message).toContain('optimsitc for optimistic?');
   }, compileLimit(1)); // it starts a compiler of its own
 
   it('names every option that options of type any may hide', () => {
