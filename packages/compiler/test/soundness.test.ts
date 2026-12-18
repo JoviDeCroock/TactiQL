@@ -165,7 +165,9 @@ const $lazy = (load) => {
   };
 };
 const $libs = {
-  react: { lazy: $lazy, memo: (component) => component, forwardRef: (render) => (props) => render(props, 'no ref'), Suspense: (props) => props.children },
+  react: { lazy: $lazy, memo: (component) => component, forwardRef: (render) => (props) => render(props, 'no ref'), Suspense: (props) => props.children, useMemo: (compute) => compute() },
+  // A package's function, as it runs: lodash's get of one key.
+  lodash: { get: (object, key) => object?.[key] },
   'preact/compat': { lazy: $lazy },
   'next/dynamic': { default: (loader) => $lazy(typeof loader === 'function' ? loader : loader.loader) },
 };
@@ -350,8 +352,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('soundness on %s', (backend) 
       // (A module the compiler leaves as it is has no code of its own: its source runs. JSX: calls of `$h`, see `JSX_RUNTIME`.)
       const body = stripTypeScriptTypes(jsxToCalls(code ?? readFileSync(file(named), 'utf8')))
         // A library's module: its stand-in (`$libs`). `import()` of a module of the project: loaded a tick later.
-        .replace(/import\s+([\w$]+)\s+from\s*'((?:react|preact\/compat|next\/dynamic))';?/g, (_, local: string, from: string) => `const ${local} = $libs['${from}'].default;`)
-        .replace(/import\s*\{([^}]*)\}\s*from\s*'((?:react|preact\/compat|next\/dynamic))';?/g, (_, names: string, from: string) => `const { ${names.replace(/\bas\b/g, ':')} } = $libs['${from}'];`)
+        .replace(/import\s+([\w$]+)\s+from\s*'((?:react|preact\/compat|next\/dynamic|lodash))';?/g, (_, local: string, from: string) => `const ${local} = $libs['${from}'].default;`)
+        .replace(/import\s*\{([^}]*)\}\s*from\s*'((?:react|preact\/compat|next\/dynamic|lodash))';?/g, (_, names: string, from: string) => `const { ${names.replace(/\bas\b/g, ':')} } = $libs['${from}'];`)
         .replace(/\bimport\(\s*'\.\/(\w+)'\s*\)/g, (_, from: string) => (link(from), `new Promise((resolve) => setTimeout(resolve, 1)).then(() => $require('${from}'))`))
         .replace(/\bexport\s+default\s+function\s+([\w$]+)/g, (_, local: string) => {
           defaults.push(`Object.defineProperty($exports, 'default', { get: () => ${local}, enumerable: true });`);
@@ -4089,6 +4091,35 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       SavedObject: 'TACTIQL1352',
       HashedObject: 'TACTIQL1352',
     });
+  });
+  it("follows what a function reads of a schema object inside a prop typed with some of a schema type's fields, and says what to type where the type is all there is", async () => {
+    // Was: each component (as written, memo, forwardRef, Omit, Partial, Readonly, an interface extending a Pick, the object
+    // field a list, read two deep, handed on to a child or a package) and the parameter's object TACTIQL1001 at
+    // `todo.author` and TACTIQL1007 at the element, `author` selected empty. The parameter and the hook were followed.
+    expect(errors('pickedProps.tsx')).toEqual([]);
+    // (Text between two expressions in JSX that is only a space is dropped, as the run renders it.)
+    const rendered: Record<string, string> = {
+      Prop: 'todo 1user 1', Param: 'todo 1user 1', Hook: 'todo 1user 1', Memoized: 'todo 1user 1', Forwarded: 'todo 1user 1',
+      Omitted: 'todo 1user 1', Partly: 'todo 1user 1', Frozen: 'todo 1user 1', Extended: 'todo 1user 1', Listed: 'user 1todo 1',
+      Deep: 'user 1', Child: 'todo 1user 1', Packaged: 'todo 1user 1', RestPassed: 'todo 1user 1', Boxed: 'user 1',
+    };
+    expect(exported('pickedProps.tsx')).toEqual(Object.keys(rendered));
+    // The oracle: each renders with what its query fetched, and a read the query does not fetch throws.
+    for (const [fn, value] of Object.entries(rendered)) expect([fn, (await runProgram('pickedProps.tsx', 'pickedProps.tsx', fn)).value]).toEqual([fn, value]);
+    // The type states the selection of its other fields: those of the Omit, read or not.
+    expect(flat(documents('pickedProps.tsx').pickedProps_RestPassedQuery!)).toMatch(/todos\(limit: 14\) \{ __typename author \{ __typename \.\.\.pickedProps_ShowRest_todo_author \} done id text \}/);
+    expect(compile('pickedPropsErrors.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}] ${d.message}`)).toEqual([
+      expect.stringMatching(/^16:27 TACTIQL1001\[type-the-parameter\] Cannot tell where "todo\.author" comes from: "todo" is a parameter of "Row", but it holds the data inside a type of the project's own, .*Type "todo" by the schema type, or by the fields it reads\./),
+      '10:38 TACTIQL1007[type-with-fields] Cannot see what reads the User data passed as "todo": "save" is declared without a body the compiler can see. ' +
+        '"todo.author" is the whole User there: type it with only the fields read of it, like author: Pick<User, \'id\' | \'name\'>, or pass the data to a component or function defined in this project.',
+      expect.stringMatching(/^20:21 TACTIQL1007\[type-with-fields\] Cannot see what reads the User data passed as "todo": "Row" does not get a fragment for it: it takes the data inside a type of the project's own, .*"todo\.author" is the whole User there/),
+      '29:26 TACTIQL1016[pick-what-is-read] "rest" is passed as "todo", typed Omit<Todo, \'id\'>, which includes "note": note takes arguments, so the query cannot fetch it as a plain field. ' +
+        'Type "todo" by the fields "ShowRest" reads, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'id\' | \'note\'>.',
+      // (Of a union's member, the advice there was before.)
+      expect.stringMatching(/^35:46 TACTIQL1007\[type-with-fields\] Cannot see what reads the Todo data passed as "result": "keepResult" is declared without a body the compiler can see\. Pass it to a component or function defined in this project, or type the parameter/),
+      '43:26 TACTIQL1016[pick-what-is-read] "rest" is passed where Omit<Todo, \'author\' | \'comments\' | \'id\'> is expected, which includes "note": note takes arguments, so the query cannot fetch it as a plain field. ' +
+        'Type it by the fields read of it, Pick<Todo, ...>, or leave note out as well: Omit<Todo, \'author\' | \'comments\' | \'id\' | \'note\'>.',
+    ]);
   });
   it('follows a key function in a list in an options object, says a deep copy of the values once, and offers only fixes that apply', () => {
     // Was: TACTIQL1001 at the key function's parameter; TACTIQL1016 and TACTIQL1017 beside the TACTIQL1352 for the defaults.
