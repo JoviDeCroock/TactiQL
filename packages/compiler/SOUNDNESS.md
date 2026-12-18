@@ -603,7 +603,7 @@ analysis.
 | `sealedHelper` | 2 | mixed | the helper's own declaration, checked to be in M (own), and whether a name is that declaration (identity) |
 | `handsData` | 1 | path | whether a name a function in an argument closes over is declared in M, and only then where in M: inside that function or not |
 | `libraryReadsAnything` | 3 | mixed | whether the callee's file is the language's library, the runtime or the generated module (path); whether its declaration has a body or a type predicate, and its parameter's name (a message only) |
-| `consumedWhole` | 1 | path | whether the callee's file is the language's, the runtime or the generated module |
+| `consumedWhole` | 3 | path | whether the callee's file is the language's, the runtime or the generated module, and the package it is declared in (the directory under node_modules of its file, or the module a `declare module` names), for a test's assertion package; whether every declaration of a type the result holds is in the language's library (`lib.*.d.ts`), for its own containers |
 | `codeUnseen` | 3 | mixed | whether the callee's file is the runtime or the generated module (path); the declaration a call or tag names, for whether it is a function without a body and without an implementation, or a const declared without a value in an ambient context (nodes) |
 | `returnedToAnything` | 1 | nodes | the declaration a name handed to code out of sight names, for whether it may be a function: a function declaration, or a const whose value is a function, a conditional, a reference or a `useCallback` (kinds and initializer) |
 | `spreadHandedByName` | 1 | type | the callee's declaration, for its generic signature: its type parameters and the declared type of the prop or member a function is given at |

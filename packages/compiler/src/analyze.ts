@@ -18254,11 +18254,12 @@ export class ModuleAnalysis extends Operations {
     typenames: readonly string[]): boolean {
     const k = this.kind;
     const signature = this.signatureOf(call);
-    const path = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.path;
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    const path = declaration?.path;
     if (!path || path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]|[\\/]lib\.[\w.]+\.d\.ts$/.test(path)) return false;
     // A test's assertion (`expect(todo)`, `assert.deepStrictEqual(value, todo)`): it compares what it is given, and a
     // field missing there fails the test (see `ASSERTION_PACKAGES`).
-    const declaredAt = signature.declaration?.resolve();
+    const declaredAt = declaration?.resolve();
     if (declaredAt && this.assertionPackage(declaredAt)) return false;
     const callee = this.skipOuter(call.expression);
     if (this.libraryHook(call) || (callee.kind === k.Identifier && HOOKS_THAT_DO_NOT_THROW.has((callee as Ast.Identifier).text))) return false;
