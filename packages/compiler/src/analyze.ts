@@ -17805,8 +17805,17 @@ export class ModuleAnalysis extends Operations {
       return true;
     };
     const walk = (expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void => {
-      if (depth > 8) return;
       const value = this.skipOuter(expression);
+      // Deeper than the walk takes values apart (a helper's columns in a group's columns in a helper's): what its type says
+      // it holds at each key position, as for any value not written out here, never nothing.
+      if (depth > 8) {
+        // (A function written there is followed as at any depth: what it reads walks no further.)
+        if (this.isFunctionLiteral(value)) {
+          if (!this.handlerType(type)) followedFunction = true;
+          untied(value as FnNode, type);
+        } else typed(this.typeAt(value), type, keyed, path, value, [], 0);
+        return;
+      }
       const named = !path.length && (depth === 0 ? namePosition(type, argumentIndex) : namedElements.has(keyOf(value)) && namePosition(type));
       if (same(value, this.skipOuter(input.expression))) {
         // Rows inside objects the code made around them (`data={{ datasets: [{ data: todos, parsing: {...} }] }}`): the
@@ -18049,7 +18058,14 @@ export class ModuleAnalysis extends Operations {
         return;
       }
       if (value.kind === k.CallExpression && this.libraryColumn(value as Ast.CallExpression, (argument) => walk(argument, [], true, false, path, depth + 1),
-        (argument) => walk(argument, [], false, false, path, depth + 1))) return;
+        (argument, declared, ties) => {
+          // The helper's own data type (`TData` of `ColumnHelper<TFeatures, TData>`), where it is the rows' type: a key of it
+          // in what the argument holds (`helper.columns([{ accessorKey: 'author.name' }])`) is a key of the rows. Walked by
+          // its declared type only where that names it: a definition typed without it (`{ id: string }`) names no key.
+          const rows = ties.filter((tie) => this.facts.direct(this.withoutNullish(tie.type)).some((typename) => typenames.includes(typename)));
+          for (const tie of rows) tied.add(tie.id);
+          walk(argument, rows.length ? declared : [], false, false, path, depth + 1);
+        })) return;
       // A string at a name position known only when the program runs (`map(todos, column)`, `column: string`): TACTIQL1013,
       // as at a key position; a union of string literals names each that is a field.
       if (named && !key) {
@@ -20824,6 +20840,39 @@ export class ModuleAnalysis extends Operations {
   }
 
   /**
+   * For `libraryColumn`: the type parameters of the type a helper's method is declared in that the declared types name
+   * (`TFeatures` and `TData` of `ColumnHelper<TFeatures, TData>`, in `ReadonlyArray<ColumnDef<TFeatures, TData>>`), each with
+   * what the receiver's type gives it (`createColumnHelper<typeof features, Todo>()`: `TData` is `Todo`), matched by name
+   * to the type alias or interface the receiver's type is. None where the receiver's type says no such thing.
+   */
+  private helperTies(call: Ast.CallExpression, declared: readonly Sync.Type[]): { id: number; type: Sync.Type }[] {
+    const k = this.kind;
+    const callee = this.skipOuter(call.expression);
+    if (callee.kind !== k.PropertyAccessExpression) return [];
+    const receiver = this.withoutNullish(this.typeAt((callee as Ast.PropertyAccessExpression).expression));
+    const alias = receiver.getAliasSymbol();
+    const symbol = alias ?? receiver.getSymbol();
+    const args = alias ? receiver.getAliasTypeArguments() : this.facts.typeArguments(receiver);
+    const declaration = symbol?.declarations[0]?.resolve() as { typeParameters?: readonly Ast.TypeParameterDeclaration[] } | undefined;
+    const names = (declaration?.typeParameters ?? []).map((parameter) => parameter.name.text);
+    if (!names.length || names.length !== args.length) return [];
+    const found = new Map<number, Sync.Type>();
+    const gather = (type: Sync.Type | undefined, depth: number): void => {
+      if (!type || depth > 6) return;
+      if (type.isTypeParameter()) {
+        const at = names.indexOf(type.getSymbol()?.name ?? '');
+        if (at >= 0) found.set(type.id, args[at]!);
+        return;
+      }
+      for (const arg of type.getAliasTypeArguments()) gather(arg, depth + 1);
+      if (this.facts.isList(type)) for (const item of this.listItemTypes(type)) gather(item, depth + 1);
+      if (type.flags & this.host.backend.sync.TypeFlags.UnionOrIntersection) for (const member of (type as Sync.UnionOrIntersectionType).getTypes()) gather(member, depth + 1);
+    };
+    for (const type of declared) gather(type, 0);
+    return [...found].map(([id, type]) => ({ id, type }));
+  }
+
+  /**
    * For `libraryKeys`: a value made by a call of code out of sight (`helper.accessor('text', { header })` of TanStack's
    * column helper, declared `accessor<K extends keyof T>(key: K, ...)`). Each argument at a position its declaration
    * types `keyof` something names fields: `key` is given it. A function it is given reads the data itself, as any
@@ -20831,7 +20880,8 @@ export class ModuleAnalysis extends Operations {
    * rest of a column's definition, whose functions the table calls with its rows). True when a key or a function says what
    * the value holds.
    */
-  private libraryColumn(call: Ast.CallExpression, key: (argument: Ast.Node) => void, other?: (argument: Ast.Node) => void): boolean {
+  private libraryColumn(call: Ast.CallExpression, key: (argument: Ast.Node) => void,
+    other?: (argument: Ast.Node, declared: readonly Sync.Type[], ties: readonly { id: number; type: Sync.Type }[]) => void): boolean {
     const k = this.kind;
     const made = this.signatureOf(call);
     const handle = this.checker.isUnknownSignature(made) ? undefined : made.declaration;
@@ -20863,13 +20913,23 @@ export class ModuleAnalysis extends Operations {
       if (argument.kind === k.SpreadElement) return;
       if (this.isFunctionLiteral(this.skipOuter(argument)) || this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(argument))).length) {
         said = true;
-      } else if (keyOf(this.facts.parameterType(generic, index))) {
+      } else if (this.skipOuter(argument).kind !== k.ObjectLiteralExpression && keyOf(this.facts.parameterType(generic, index))) {
+        // (An object written there is a column's definition, not a key, also where its type is an alias applied to the
+        // data's type, `group(column: GroupColumnDef<TFeatures, TData>)`.)
         key(argument);
         said = true;
       } else if (other) {
         // The rest of a column's definition (`{ cell: (info) => info.row.original.text }`): its functions are given the rows
-        // too. Written out there (an object or a list, `column.columns([...])`), it says what the column holds.
-        other(argument);
+        // too. Written out there (an object or a list, `column.columns([...])`, `column.group({ columns: [...] })`), it says
+        // what the column holds, by its declared type, whose members name the keys of the data (`accessorKey`): the
+        // method's own type parameter by its constraint, also as the items of a list (`[...TColumns]`,
+        // `ReadonlyArray<ColumnDef<TFeatures, TData>>`).
+        const bare = (type: Sync.Type): Sync.Type | undefined => type.isTypeParameter() ? own.has(type.id) ? type.getConstraint() : undefined : type;
+        const declared = this.facts.parameterType(generic, index);
+        const items = this.facts.isList(declared) ? this.listItemTypes(declared) : [];
+        const types = (items.length > 0 && items.every((each) => each.isTypeParameter()) ? items.map(bare) : [bare(declared)])
+          .filter((each): each is Sync.Type => !!each);
+        other(argument, types, this.helperTies(call, types));
         const inner = this.skipOuter(argument);
         if (inner.kind === k.ObjectLiteralExpression || inner.kind === k.ArrayLiteralExpression) said = true;
       }
