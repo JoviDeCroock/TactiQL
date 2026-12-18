@@ -5,6 +5,7 @@
 import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { Kind, parse, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import {
@@ -16,9 +17,12 @@ import {
   readIndex,
   readsIn,
   resolveConfig,
+  snapshotOf,
   UnknownCoordinate,
   type BackendName,
   type ReadBecause,
+  type ReadOperation,
+  type SnapshotField,
 } from '../src/index.ts';
 
 const here = import.meta.dirname;
@@ -84,7 +88,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the reads of a module, from 
       via: ['TodoItem_todo', 'TodoItem_Avatar_user'],
       path: [expect.stringMatching(/^todos_/), 'author', expect.stringMatching(/^avatar_/)],
       sent: ['size: 24'],
+      // Under `todos(limit: $limit)`: limited by a variable, so no number.
+      bound: { steps: [{ path: [expect.stringMatching(/^todos_/)], field: 'todos', label: 'todos(limit: $limit)', by: 'variable' }] },
     });
+    // A feed's page: `todoPages(after: $after, first: 2)`, whose `edges` are up to 2.
+    expect(read.operations).toContainEqual(expect.objectContaining({
+      name: 'feeds_allTodosPagesQuery',
+      bound: { steps: [{ path: [expect.stringMatching(/^todoPages_/), 'edges'], field: 'edges', label: 'todoPages(after: $after, first: 2).edges', limit: 2, by: 'argument' }], atMost: 2 },
+    }));
+    // A subscription's event under no list.
+    expect(read.operations).toContainEqual(expect.not.objectContaining({ bound: expect.anything() }));
     expect(JSON.parse(JSON.stringify(read))).toEqual(read);
     expect(readsIn(compiler, item, 0, 1e9, { operations: true }).every((each) => each.operations!.length > 0)).toBe(true);
   });
@@ -280,6 +293,127 @@ function sameAsFields(compiler: Compiler): { rows: number; readRows: number; rea
   expect([...compiler.textReads().unattributed.keys()], 'read with no frame').toEqual([]);
   return { rows: count, readRows, reads: found.size, otherType };
 }
+
+/** A snapshot's field with the fields under it, `... on Type` lines passed through. */
+interface SnapshotNode {
+  field: SnapshotField;
+  children: SnapshotNode[];
+}
+
+/**
+ * Each `bound` of the operations every read of a project names against the snapshot: the field at the operation's
+ * path has a `per item of` note with the labels of the steps above it (none without steps), and a list field's own step
+ * is labelled as its fields' `per item of` ends. Returns how many operations it compared and how many had a bound.
+ */
+function boundsAsSnapshot(compiler: Compiler): { compared: number; bounded: number; products: number } {
+  const linked = compiler.check().operations;
+  const trees = new Map<string, SnapshotNode[]>();
+  for (const operation of snapshotOf(compiler, linked).operations) {
+    const top: SnapshotNode[] = [];
+    const stack: SnapshotNode[][] = [top];
+    const base = operation.fields[0]?.depth ?? 0;
+    for (const field of operation.fields) {
+      const into = stack[field.depth - base]!;
+      stack.length = field.depth - base + 1;
+      if (field.text.startsWith('... on ')) {
+        stack.push(into);
+        continue;
+      }
+      const node = { field, children: [] };
+      into.push(node);
+      stack.push(node.children);
+    }
+    if (!trees.has(operation.name)) trees.set(operation.name, top);
+  }
+  /** The names a response key is an alias of in an operation's document. */
+  const aliases = new Map<string, Map<string, Set<string>>>();
+  const aliasOf = (operation: string, key: string): string | undefined => {
+    let found = aliases.get(operation);
+    if (!found) {
+      aliases.set(operation, (found = new Map()));
+      for (const each of linked.filter((candidate) => candidate.name === operation)) {
+        visit(parse(each.document), {
+          Field(node) {
+            if (node.alias) (found!.get(node.alias.value) ?? found!.set(node.alias.value, new Set()).get(node.alias.value)!).add(node.name.value);
+          },
+        });
+      }
+    }
+    const names = found.get(key);
+    return names?.size === 1 ? [...names][0] : undefined;
+  };
+  const perItemOf = (field: SnapshotField) => field.notes.find((note) => note.startsWith('per item of '))?.slice('per item of '.length).split(' › ') ?? [];
+  const nameOf = (text: string) => /^(?:\w+: )?(\w+)/.exec(text)![1]!;
+  const at = (operation: string, path: readonly string[]): SnapshotNode[] | undefined => {
+    let nodes = trees.get(operation);
+    const out: SnapshotNode[] = [];
+    for (const key of path) {
+      if (!nodes) return undefined;
+      const name = aliasOf(operation, key);
+      const node = nodes.find((each) => each.field.text.startsWith(`${key}: `)) ?? nodes.find((each) => nameOf(each.field.text) === key && !/^\w+: /.test(each.field.text)) ?? (name ? nodes.find((each) => nameOf(each.field.text) === name) : undefined);
+      if (!node) return undefined;
+      out.push(node);
+      nodes = node.children;
+    }
+    return out;
+  };
+  const seen = new Set<string>();
+  // An operation with an error is never sent, and may select one response key twice with other arguments.
+  const failed = new Set(linked.filter((operation) => operation.diagnostics.some((diagnostic) => diagnostic.severity === 'error')).map((operation) => operation.name));
+  let compared = 0;
+  let bounded = 0;
+  let products = 0;
+  const check = (operation: ReadOperation) => {
+    const id = `${operation.name} ${operation.path.join('.')}`;
+    if (seen.has(id) || !trees.has(operation.name) || failed.has(operation.name)) return;
+    seen.add(id);
+    // `__typename`, which the snapshot leaves out, is under the lists its siblings are.
+    const typename = operation.path.at(-1) === '__typename';
+    const nodes = at(operation.name, typename ? operation.path.slice(0, -1) : operation.path);
+    expect(nodes, `${id} in the snapshot`).toBeDefined();
+    if (typename) {
+      const sibling = nodes!.at(-1)!.children[0];
+      if (sibling) expect([id, (operation.bound?.steps ?? []).map((step) => step.label)]).toEqual([id, perItemOf(sibling.field)]);
+      compared++;
+      return;
+    }
+    const field = nodes!.at(-1)!;
+    const perItem = perItemOf(field.field);
+    const steps = operation.bound?.steps ?? [];
+    const own = field.field.notes.includes('list') ? steps.at(-1) : undefined;
+    expect([id, steps.slice(0, own ? -1 : undefined).map((step) => step.label)]).toEqual([id, perItem]);
+    if (own) {
+      expect(own.path, id).toEqual(operation.path);
+      const inner = field.children[0] && perItemOf(field.children[0].field).at(-1);
+      if (inner) expect([id, own.label]).toEqual([id, inner]);
+    }
+    for (const step of steps) expect(step.limit === undefined, `${id} ${step.label}`).toBe(step.by !== 'argument');
+    expect(operation.bound?.atMost, id).toBe(steps.length && steps.every((step) => step.by === 'argument') ? steps.reduce((product, step) => product * step.limit!, 1) : undefined);
+    compared++;
+    if (operation.bound) bounded++;
+    if (operation.bound?.atMost !== undefined) products++;
+  };
+  for (const file of compiler.sourceFiles()) {
+    const analysis = compiler.analyze(file);
+    if (!analysis || analysis.file !== file) continue;
+    for (const read of readsIn(compiler, file, 0, analysis.sourceText.length, { operations: true })) for (const operation of read.operations ?? []) check(operation);
+  }
+  return { compared, bounded, products };
+}
+
+describe.each<BackendName>(['typescript', 'tsrs'])('the lists a read is under in each operation, on %s', (backend) => {
+  it.each([['the fixture app', app, 'schema.graphql'], ['todos', todos, undefined]] as const)('are the snapshot\'s per item of, over %s', async (_, root, schema) => {
+    const compiler = await Compiler.create(schema ? resolveConfig({ root, schema, backend }) : { ...(await loadConfig(root)), backend });
+    try {
+      const counts = boundsAsSnapshot(compiler);
+      // Some reads under lists that all have a number, some under none.
+      expect(counts.products).toBeGreaterThan(0);
+      expect(counts.bounded).toBeLessThan(counts.compared);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(40));
+});
 
 describe.each<BackendName>(['typescript', 'tsrs'])('the reads an editor finds are the reasons print --fields gives, on %s', (backend) => {
   it('over the fixture app', async () => {

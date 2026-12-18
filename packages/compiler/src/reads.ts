@@ -17,6 +17,7 @@ import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
+import type { ListBound } from './list-bounds.ts';
 import { nearestNames, nearestTypeNames } from './nearest-names.ts';
 import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
@@ -53,6 +54,12 @@ export interface ReadOperation {
   when?: string;
   /** The arguments it sends the field with (`size: 24`, `first: $first = props.first`). */
   sent?: string[];
+  /**
+   * The lists the field is under in the operation's response, outermost first (its own when it is one), each with what
+   * limits it, and the most objects it is fetched for when every one has a number (`up to 50 todos · up to 5 comments
+   * each · at most 250`); absent under no list. As the snapshot's `per item of` labels them.
+   */
+  bound?: ListBound;
 }
 
 export interface ReadDiagnostic {
@@ -198,6 +205,7 @@ function operationsOf(asking: Asking, inclusions: readonly WhyInclusion[]): Read
     seen.add(key);
     const ir = compiler.analyze(inclusion.operation.file)?.operations.find((operation) => operation.name === inclusion.operation.name);
     const when = formatConditions(inclusion.conditions);
+    const bound = asking.why.bound(inclusion);
     out.push({
       name: inclusion.operation.name,
       kind: inclusion.operation.kind,
@@ -207,6 +215,7 @@ function operationsOf(asking: Asking, inclusions: readonly WhyInclusion[]): Read
       path: [...inclusion.path],
       ...(when ? { when } : {}),
       ...(inclusion.sent?.length ? { sent: [...inclusion.sent] } : {}),
+      ...(bound ? { bound } : {}),
     });
   }
   return out;

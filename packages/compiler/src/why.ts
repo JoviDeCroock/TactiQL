@@ -9,6 +9,7 @@
  * the type names. `why` finds those call sites through the property's declaration.
  */
 import { firstPartHas } from './later.ts';
+import { listBounds, type ListBound } from './list-bounds.ts';
 import { printInline } from './print.ts';
 import type { ArgumentSite, GuardContext, KeyedQuery, LineCall, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 import type { Compiler, LinkedOperation } from './compiler.ts';
@@ -642,6 +643,9 @@ class Why {
   private files = new Map<StructuralSelection, ModuleAnalysis>();
   /** Printed documents, parsed (see `conditionsAlong`). */
   private documents = new Map<string, DocumentNode | null>();
+  /** The operations it has said include a read, by id, and the list bounds of each (see `bound`). */
+  private linked = new Map<string, LinkedOperation>();
+  private bounds = new Map<string, ReturnType<typeof listBounds>>();
 
   constructor(compiler: Compiler, analysis: ModuleAnalysis, options: WhyOptions = {}) {
     this.compiler = compiler;
@@ -906,6 +910,23 @@ class Why {
     return result;
   }
 
+  /** An operation as an inclusion names it, kept by id for `bound`. */
+  private describe(operation: LinkedOperation): WhyInclusion['operation'] {
+    this.linked.set(operation.id, operation);
+    return describeOperation(operation);
+  }
+
+  /** The lists on the way to an inclusion's field in its operation and what limits each (list-bounds.ts). */
+  bound(inclusion: Pick<WhyInclusion, 'operation' | 'path'>): ListBound | undefined {
+    let bounds = this.bounds.get(inclusion.operation.id);
+    if (!bounds) {
+      const operation = this.linked.get(inclusion.operation.id);
+      if (!operation) return undefined;
+      this.bounds.set(inclusion.operation.id, (bounds = listBounds(this.compiler.schema, operation)));
+    }
+    return bounds(inclusion.path);
+  }
+
   /** The arguments an operation sends a field at a response path with (see `WhyInclusion.sent`). */
   private sent(operation: LinkedOperation, path: readonly string[]): { sent?: string[] } {
     const sent = new Set<string>();
@@ -1007,7 +1028,7 @@ class Why {
       const parents = only ?? (fragments.length ? operationsIncluding(this.compiler, fragments) : this.compiler.check().operations);
       return parents.flatMap((parent) => (parent.routes ?? []).filter((route) => route.feed === root.name)).map((route) => {
         const full = [...route.path, ...path];
-        return { operation: describeOperation(route.pages), via: [], path: full, conditions: this.conditions(route.pages, full), ...this.sent(route.pages, full) };
+        return { operation: this.describe(route.pages), via: [], path: full, conditions: this.conditions(route.pages, full), ...this.sent(route.pages, full) };
       });
     }
     if (root.kind === 'operation') {
@@ -1017,7 +1038,7 @@ class Why {
       if (!operation) return [];
       const conditions = this.conditions(operation, path);
       const dropped = this.droppedAlong(operation, [], conditions, path, read);
-      return [{ operation: describeOperation(operation), via: [], path, conditions, ...this.sent(operation, path), ...(dropped.length ? { dropped } : {}) }];
+      return [{ operation: this.describe(operation), via: [], path, conditions, ...this.sent(operation, path), ...(dropped.length ? { dropped } : {}) }];
     }
     const operations = only ?? operationsIncluding(this.compiler, [root]);
     const out: WhyInclusion[] = [];
@@ -1038,7 +1059,7 @@ class Why {
         const dropped = this.droppedAlong(operation, inclusion.chain, conditions, full, read);
         const label = inclusion.chain.findLast((link) => link.spread.defer !== undefined)?.spread.defer;
         const part = label ? { part: { label, first: firstPartHas(operation.document, full, label) } } : {};
-        out.push({ operation: describeOperation(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}), ...part });
+        out.push({ operation: this.describe(operation), via: inclusion.via, path: full, conditions, ...this.sent(operation, full), ...key, ...test, ...(dropped.length ? { dropped } : {}), ...(inclusion.through ? { through: inclusion.through } : {}), ...part });
       }
     }
     return clean(out);
@@ -1459,6 +1480,8 @@ export interface WhyOfModule {
   readOffsets(start: number, end: number): number[];
   /** The operations that include the field of a root of the module at a response path, as `structuralSites` gives them. */
   includedIn(root: RootIR, path: string[]): WhyInclusion[];
+  /** The lists on the way to the field of an inclusion `includedIn` gave and what limits each; undefined under no list. */
+  bound(inclusion: WhyInclusion): ListBound | undefined;
 }
 
 /** `why` of a module, keeping what it finds between questions, as `whyFile` does (for reads.ts). */
@@ -1470,6 +1493,7 @@ export function whyOfModule(compiler: Compiler, file: string, options: WhyOption
     at: (offset) => context.at(context.position(offset).line, offset, true),
     readOffsets: (start, end) => context.readsIn(start, end),
     includedIn: (root, path) => context.includedIn(root, path),
+    bound: (inclusion) => context.bound(inclusion),
   };
 }
 
