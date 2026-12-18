@@ -69,12 +69,14 @@ fragment TodoItem_todo_cbe8fda7 on Todo {
 src/TodoItem.tsx:18:36: todo.author
   selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
+    up to $limit todos
     fetched only when $detailed
       $detailed = !!(detailed), from "showAuthor" (src/TodoItem.tsx:18:8)
 
 src/TodoItem.tsx:18:43: todo.author.name
   selects User.name in fragment TodoItem_todo (src/TodoItem.tsx) at author.name
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author.name
+    up to $limit todos
     fetched only when $detailed
       $detailed = !!(detailed), from "showAuthor" (src/TodoItem.tsx:18:8)
 ```

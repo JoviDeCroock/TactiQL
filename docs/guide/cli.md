@@ -253,7 +253,8 @@ src/TodoItem.tsx:6:57: user.name
 
 `tactiql why Todo.text` lists every read of a field in the project, one line each: where it is, its text, and the
 operations that fetch the field because of it (`-> TodoListQuery data.todos_10fafee0.text`), with `when` for a
-conditional one. Ask it before renaming, removing or deprecating a field. A read on an interface the type implements
+conditional one; a field the schema deprecates is said first, with the schema's reason. Ask it before renaming, removing
+or deprecating a field. A read on an interface the type implements
 counts, and so does, asked about an interface, a read on any type implementing it (the line says `on`). `--json` gives
 each read's `file`, `line`, `column`, `text`, `kind`, `on`, `field`, `arguments`, `deprecated` and `operations` (`name`,
 `path`, `via`, `when`, `sent`, `bound`, `limits`); a read the compiler lost (`untraced`) has none. When nothing reads the field the list is

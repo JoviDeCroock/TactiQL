@@ -41,6 +41,7 @@ import {
   boundLine,
   didYouMean,
   fieldReads,
+  schemaCoordinate,
   UnknownCoordinate,
   type FieldRead,
   guardedFields,
@@ -1820,6 +1821,9 @@ function explainField(context: Context, compiler: Compiler, coordinate: string):
     });
     return 0;
   }
+  const asked = schemaCoordinate(compiler, coordinate);
+  const deprecated = compiler.schema.field(asked.type, asked.field)?.deprecationReason;
+  if (deprecated != null) console.log(`${asked.type}.${asked.field} is deprecated: ${deprecated}`);
   if (!reads.length) console.log(`Nothing in the project reads ${coordinate}.`);
   for (const read of reads) {
     const on = `${read.on}.${read.field}` === coordinate ? '' : ` (on ${read.on})`;

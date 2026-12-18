@@ -87,7 +87,9 @@ it is selected in both:
 src/PokemonCard.tsx:23:51: pokemon.id
   selects pokemon.id in fragment PokemonCard_pokemon (src/PokemonCard.tsx) at id
   in query TeamQuery via PokemonCard_pokemon: data.pokemon_384ca531.id
+    unbounded pokemon
   in query usePokedexPagesQuery via PokemonGrid_usePokedex_pages → PokemonCard_pokemon: data.pokemon_81d0c572.id
+    up to 25 pokemon
 ```
 
 Then [`PokemonDetails`](src/PokemonDetails.tsx) (a query by id, started when a card is opened,

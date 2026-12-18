@@ -206,7 +206,7 @@ describe("the config's diagnostics", () => {
       compiler.close();
     }
     expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1342: 'warning' as 'off' } })).toThrow(
-      `tactiql: "diagnostics" sets TACTIQL1342 to "warning". The only setting is 'off': { TACTIQL1342: 'off' }.`,
+      `tactiql: "diagnostics" sets TACTIQL1342 to "warning". The settings are 'off' and 'error': { TACTIQL1342: 'off' } leaves it out, { TACTIQL1342: 'error' } reports it as an error.`,
     );
     expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { guards: 'off' } })).toThrow(/"guards", which is not a code/);
     // A code of the right shape that tactiql does not have: the nearest named, a swap of two digits before another digit.

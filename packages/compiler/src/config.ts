@@ -137,11 +137,13 @@ export interface TactiqlConfig {
    */
   operationDirectives?: Record<string, string[]>;
   /**
-   * Diagnostics to leave out, by code: `{ TACTIQL1342: 'off' }`. Only notes and warnings can be
-   * turned off (an error means the code does not do what it reads as). For one place, write
-   * `// tactiql-ignore TACTIQL1342` (in JSX, `{/* tactiql-ignore TACTIQL1342 *\/}`) on the line before it.
+   * Notes and warnings to leave out, or to report as errors, by code: `{ TACTIQL1342: 'off' }`,
+   * `{ TACTIQL1372: 'error' }` (a read of a deprecated field fails `tactiql check` and the build).
+   * An error stays an error either way (it means the code does not do what it reads as). For one
+   * place, write `// tactiql-ignore TACTIQL1342` (in JSX, `{/* tactiql-ignore TACTIQL1342 *\/}`) on
+   * the line before it; that leaves out a code made an error too.
    */
-  diagnostics?: Record<string, 'off'>;
+  diagnostics?: Record<string, 'off' | 'error'>;
 }
 
 /**
@@ -207,6 +209,8 @@ export interface ResolvedConfig {
   operationDirectives: Readonly<Record<string, readonly string[]>>;
   /** The notes and warnings left out, by code (see `TactiqlConfig.diagnostics`). */
   off: ReadonlySet<string>;
+  /** The notes and warnings reported as errors, by code (see `TactiqlConfig.diagnostics`). */
+  raised?: ReadonlySet<string> | undefined;
   /** The file loadConfig read the config from. */
   configFile?: string | undefined;
 }
@@ -285,7 +289,7 @@ export function resolveConfig(config: TactiqlConfig, cwd: string = process.cwd()
       : { file: abs(typeof config.snapshot === 'string' ? config.snapshot : SNAPSHOT_FILE), explicit: config.snapshot !== undefined },
     later: laterOf(config.later),
     operationDirectives: operationDirectivesConfig(config.operationDirectives),
-    off: offCodes(config.diagnostics),
+    ...diagnosticCodes(config.diagnostics),
   };
 }
 
@@ -336,9 +340,13 @@ function laterOf(later: unknown): 'defer' | undefined {
   throw new Error(`tactiql: "later" is ${JSON.stringify(later)}. The only setting is 'defer' (the server answers @defer although its SDL does not declare it): later: 'defer'.`);
 }
 
-/** The codes `diagnostics` turns off; a value other than `'off'`, or a key that is not a code, is a config error. */
-function offCodes(diagnostics: TactiqlConfig['diagnostics']): ReadonlySet<string> {
+/**
+ * The codes `diagnostics` turns off, and those it makes errors; a value other than `'off'` or `'error'`, or a key that is
+ * not a code, is a config error. Either on a code that is an error changes nothing: an error stays one.
+ */
+function diagnosticCodes(diagnostics: TactiqlConfig['diagnostics']): { off: ReadonlySet<string>; raised: ReadonlySet<string> } {
   const off = new Set<string>();
+  const raised = new Set<string>();
   for (const [code, value] of Object.entries(diagnostics ?? {})) {
     // A code by the name it had before the rename (NOGQL1342): the name it has now.
     const renamed = /^NOGQL(\d{4})$/i.exec(code);
@@ -350,10 +358,12 @@ function offCodes(diagnostics: TactiqlConfig['diagnostics']): ReadonlySet<string
     }
     if (!/^TACTIQL\d{4}$/.test(code)) throw new Error(`tactiql: "diagnostics" has "${code}", which is not a code. Name one as tactiql prints it: { TACTIQL1342: 'off' }.`);
     if (!registry[code]) throw new Error(`tactiql: "diagnostics" has "${code}", which is no code tactiql has${nearestPhrase(nearestCodes(code, Object.keys(registry)))}. Run "tactiql explain" for the list.`);
-    if (value !== 'off') throw new Error(`tactiql: "diagnostics" sets ${code} to ${JSON.stringify(value)}. The only setting is 'off': { ${code}: 'off' }.`);
-    off.add(code);
+    if (value !== 'off' && value !== 'error') {
+      throw new Error(`tactiql: "diagnostics" sets ${code} to ${JSON.stringify(value)}. The settings are 'off' and 'error': { ${code}: 'off' } leaves it out, { ${code}: 'error' } reports it as an error.`);
+    }
+    (value === 'off' ? off : raised).add(code);
   }
-  return off;
+  return { off, raised };
 }
 
 /**

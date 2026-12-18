@@ -261,6 +261,32 @@ describe('tactiql CLI', () => {
     expect(json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery').bound.atMost).toBe(25);
   });
 
+  it("check warns of a read of a deprecated field, fails on it with diagnostics: 'error', and why Type.field says it first", async () => {
+    // A copy of the compiler's fixture with deprecated fields, an argument and an interface's field.
+    const root = join(scratch, 'deprecated');
+    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), root, { recursive: true });
+    const config = { schema: 'schema.graphql', snapshot: false, keys: { User: ['login'] } };
+    writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify(config));
+    const warned = await runHere(root, ['check']);
+    expect(warned.status).toBe(0);
+    expect(warned.stdout + warned.stderr).toContain('warning TACTIQL1372: Todo.title is deprecated: Use `text`. Every read of it: ');
+    expect(warned.stdout + warned.stderr).toContain('help: Send the argument the deprecation reason names');
+    const why = await runHere(root, ['why', 'Todo.title']);
+    expect(why.stdout.split('\n').slice(0, 3)).toEqual([
+      'Todo.title is deprecated: Use `text`.',
+      'src/reads.tsx:4:11  title  -> reads_PageQuery data.todos.title',
+      'src/reads.tsx:7:13  todo.title  -> reads_PageQuery data.todos.title',
+    ]);
+    // A project of its own: the CLI keeps a project's compiler, with its config, for the commands after.
+    const strict = join(scratch, 'deprecated-error');
+    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), strict, { recursive: true });
+    writeFileSync(join(strict, 'tactiql.config.json'), JSON.stringify({ ...config, diagnostics: { TACTIQL1372: 'error' } }));
+    const failed = await runHere(strict, ['check', '--json']);
+    expect(failed.status).toBe(1);
+    const codes = (JSON.parse(failed.stdout) as { diagnostics: { code: string; severity: string }[] }).diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1372');
+    expect(codes.map((diagnostic) => diagnostic.severity)).toEqual(Array(6).fill('error'));
+  });
+
   it('why: a guard inside a fragment is named where the fragment tests it', async () => {
     const { json } = await tactiql('why', 'src/ArgItem.tsx:19:37', '--json');
     const query = json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery');
