@@ -1479,9 +1479,9 @@ describe('tactiql agents', () => {
     const fixed = cli('check', '--fix');
     expect(fixed.status).toBe(0);
     expect(fixed.stderr.split('\n').filter((line) => /^(Fixed|Applied)/.test(line))).toEqual([
+      "Fixed TACTIQL1186 at src/app/home/page.tsx:4:20: Make a client per request with React's cache() (changed src/app/home/page.tsx)",
       'Fixed TACTIQL1120 at src/held.ts:5:9: Call fetch() on api (changed src/held.ts)',
       'Fixed TACTIQL1147 at src/live.ts:4:24: Set signals: true in tactiql.config.json (changed tactiql.config.json)',
-      "Fixed TACTIQL1186 at src/app/home/page.tsx:4:20: Make a client per request with React's cache() (changed src/app/home/page.tsx)",
       "Fixed TACTIQL1186 at src/held.ts:4:13: Make a client per request with React's cache() (changed src/held.ts)",
       'Applied 4 fix(es)',
     ]);
