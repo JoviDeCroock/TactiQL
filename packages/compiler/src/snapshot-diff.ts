@@ -7,7 +7,7 @@
  */
 import { configFileOf, type ResolvedConfig } from './config.ts';
 import { codes, type Diagnostic } from './diagnostics.ts';
-import { compare, fileOfPlace, filesOf, FIRST_PART_NOTE, indexOutside, LATER_NOTE, LIST_ITEM_COST, movedName, parseSnapshot, PICKED, retriedAlone, retryLabel, retryNameOf, splitOutside, type Snapshot, type SnapshotField, type SnapshotOperation, type SnapshotState } from './snapshot.ts';
+import { compare, DEPRECATED_NOTE, fileOfPlace, filesOf, FIRST_PART_NOTE, indexOutside, isDeprecatedNote, LATER_NOTE, LIST_ITEM_COST, movedName, parseSnapshot, PICKED, retriedAlone, retryLabel, retryNameOf, splitOutside, type Snapshot, type SnapshotField, type SnapshotOperation, type SnapshotState } from './snapshot.ts';
 
 // ---------------------------------------------------------------------------------------
 // The diff
@@ -30,6 +30,7 @@ export const CHANGE_KINDS = [
   'patched',
   'left-alone',
   'unpatch',
+  'deprecated',
   'removed-field',
   'removed-operation',
 ] as const;
@@ -70,6 +71,11 @@ export interface Change {
   asked?: string[];
   /** `new-operation` and `retry`: what a `<Later>`'s retry of each part asks (the snapshot's `# <Later> ...` lines). */
   retries?: string[];
+  /**
+   * A field that came, and `new-operation`: the fields in it the schema deprecates, by name, its own first (`title`,
+   * `author { login }`'s `login`, `label on Todo` for an interface's field deprecated on the types named).
+   */
+  deprecated?: string[];
 }
 
 export interface OperationDiff {
@@ -156,6 +162,14 @@ const directivesOf = (text: string) => {
 const nameOf = (bare: string) => bare.replace(/\(.*$/, '');
 
 /** A field with what it selects, on one line: `comments(first: 2) { author { name } body }`. */
+/** The fields the schema deprecates in the one at `key` and what it selects, its own first: `title`, `label on Todo` (see `isDeprecatedNote`). */
+function deprecatedIn(flat: Map<string, Flat>, key: string): string[] {
+  const own = flat.get(key)!;
+  const children = [...flat.values()].filter((each) => each.parent === key);
+  const note = own.field.notes.find(isDeprecatedNote);
+  return [...(note ? [`${own.bare}${note.slice(DEPRECATED_NOTE.length)}`] : []), ...children.flatMap((child) => deprecatedIn(flat, child.key))];
+}
+
 function folded(flat: Map<string, Flat>, key: string): string {
   const children = [...flat.values()].filter((each) => each.parent === key);
   const own = flat.get(key)!;
@@ -244,8 +258,10 @@ export function diffSnapshots(before: Snapshot, after: Snapshot, namesakes?: (fi
     if (!previous) {
       // Its parts' retry operations are said on its line: requests of its own, persisted with it.
       const alone = (operation.retries ?? []).filter(retriedAlone);
-      const lists = listsUnder(flatten(operation));
-      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation), ...(lists.length ? { lists } : {}), ...(operation.asked?.length ? { asked: operation.asked } : {}), ...(alone.length ? { retries: alone } : {}) }] });
+      const flat = flatten(operation);
+      const lists = listsUnder(flat);
+      const deprecated = [...flat.values()].filter((each) => !each.parent).flatMap((each) => deprecatedIn(flat, each.key));
+      operations.push({ name: operation.name, kind: operation.kind, at: operation.line ?? operation.at, status: 'added', changes: [{ kind: 'new-operation', field: rootsOf(operation), ...(lists.length ? { lists } : {}), ...(operation.asked?.length ? { asked: operation.asked } : {}), ...(alone.length ? { retries: alone } : {}), ...(deprecated.length ? { deprecated } : {}) }] });
       continue;
     }
     // A query in both snapshots: one that came or went is its own change (new-operation, removed-operation).
@@ -478,6 +494,7 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
     const limit = limitOf(field);
     const atMost = atMostOf(field);
     const inside = listsUnder(now, key).slice(limit ? 1 : 0);
+    const deprecated = deprecatedIn(now, key);
     changes.push({
       kind,
       field: folded(now, key),
@@ -490,6 +507,7 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
       ...(provenance && kind !== 'shared' ? { provenance } : {}),
       ...(kind === 'list-field' && lists.length && from && PICKED.test(from.replace(/`$/, '').replace(/^[^`]*`/, '')) ? { everyItem: LIST_ITEM_COST } : {}),
       ...(shared ? { because: `${shared[2]} read${shared[2]!.includes(',') ? '' : 's'} ${shared[1]} (mutationResults: 'shared')` } : {}),
+      ...(deprecated.length ? { deprecated } : {}),
     });
   }
   for (const key of removed) {
@@ -512,6 +530,21 @@ function diffOperation(before: SnapshotOperation, after: SnapshotOperation, exis
       ...(lists.length ? { perItemOf: lists } : {}),
       before: wasWhen || 'always',
       after: isWhen || 'always',
+      ...(flat.field.provenance ? { provenance: flat.field.lines ?? flat.field.provenance } : {}),
+    });
+  }
+  // The same field, which the schema deprecates now (or on more of the types an interface's field is of).
+  for (const [key, flat] of now) {
+    const was = oldMoved.get(key);
+    const note = flat.field.notes.find(isDeprecatedNote);
+    const had = was?.field.notes.find(isDeprecatedNote);
+    // `deprecated on Todo` that was `deprecated`: the interface's own field is not any more, which is no new deprecation.
+    if (!was || !note || note === had || had === DEPRECATED_NOTE) continue;
+    changes.push({
+      kind: 'deprecated',
+      field: flat.bare,
+      after: note,
+      ...(flat.parent ? { path: flat.parent } : {}),
       ...(flat.field.provenance ? { provenance: flat.field.lines ?? flat.field.provenance } : {}),
     });
   }
@@ -631,11 +664,22 @@ export interface DiffBase {
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
+/**
+ * ` (deprecated)` after a field that came alone and the schema deprecates (` (deprecated on Todo)`); after one that came
+ * with what it selects, the fields deprecated in it: ` (deprecated: login)`.
+ */
+const deprecatedNote = (change: Change) => {
+  const [only, ...more] = change.deprecated ?? [];
+  if (only === undefined) return '';
+  if (!more.length && (only === change.field || only.startsWith(`${change.field} on `))) return ` (deprecated${only.slice(change.field!.length)})`;
+  return ` (deprecated: ${change.deprecated!.join(', ')})`;
+};
+
 /** The headline of a change, as one line. */
 function headline(change: Change): string {
   switch (change.kind) {
     case 'new-operation':
-      return `new request: ${change.field}${change.asked ? `, ${change.asked.join('; ')}` : ''}${change.retries ? `; ${change.retries.join('; ')}` : ''}`;
+      return `new request: ${change.field}${deprecatedNote(change)}${change.asked ? `, ${change.asked.join('; ')}` : ''}${change.retries ? `; ${change.retries.join('; ')}` : ''}`;
     case 'asked':
       return `~ ${change.asked!.join('; ')} now${change.before ? ` (was ${change.before})` : ''}`;
     case 'retry':
@@ -647,10 +691,10 @@ function headline(change: Change): string {
       // As the snapshot notes it: `up to 5 · per item of todos(limit: 50) · at most 250`.
       const notes = [change.limit, change.perItemOf && `per item of ${change.perItemOf.join(' › ')}`, change.atMost !== undefined && `at most ${change.atMost}`].filter(Boolean);
       const where = change.path && !change.perItemOf ? `in ${change.path}` : '';
-      return `+ ${change.field}${notes.length || where ? `   ${[...notes, ...(where ? [where] : [])].join(' · ')}` : ''}${change.part ? `, later, in part ${change.part}` : ''}`;
+      return `+ ${change.field}${deprecatedNote(change)}${notes.length || where ? `   ${[...notes, ...(where ? [where] : [])].join(' · ')}` : ''}${change.part ? `, later, in part ${change.part}` : ''}`;
     }
     case 'shared':
-      return `+ ${change.field}   in the response${change.because ? `: ${change.because}` : ''}`;
+      return `+ ${change.field}${deprecatedNote(change)}   in the response${change.because ? `: ${change.because}` : ''}`;
     case 'removed-field':
       return `- ${change.field}${change.path ? `   in ${change.path}` : ''}`;
     case 'arguments':
@@ -671,6 +715,8 @@ function headline(change: Change): string {
       return `~ ${change.query} is patched by it now (was asked again: ${change.before})`;
     case 'left-alone':
       return `~ ${change.query} is not asked again after it now: ${change.after} (was asked again: ${change.before})`;
+    case 'deprecated':
+      return `~ now ${change.after}: ${change.field}${change.path ? `   in ${change.path}` : ''}`;
     case 'unpatch':
       return `~ this mutation no longer writes ${change.field}; ${change.query} ${change.query?.includes(', ') ? 'are' : 'is'} not asked again for it`;
   }

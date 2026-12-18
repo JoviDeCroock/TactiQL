@@ -119,11 +119,14 @@ TodoPage_Comments: a retry asks the part alone, by todo(id:): TodoPage_Comments_
 …`, or the whole query and why; a new query says it on its `new request` line, and the part's
 own operation is not a new request of its own), `patched`, `left-alone` (a query a call's `refetch: false` or
 `refetch: ['User']` no longer asks: [Lists](mutations.md#lists-remove-and-insert)), `unpatch` (a call that no longer writes a field),
-`removed-field`, `removed-operation`. A changed persisted id is said once per operation.
+`deprecated` (a field the app fetched already that the schema now deprecates: `~ now deprecated:
+title   in todos`; a field or request that comes says the deprecated fields in it on its own
+line, `+ title (deprecated)`, `+ viewer { login name } (deprecated: login)`), `removed-field`, `removed-operation`. A changed persisted id is said once per operation.
 
 - **The file.** One per config, a `.graphql` file with comments: every operation as it is
   sent, fragments merged in, sorted by name and fields by name, so one field read is one line
-  added, with the `#@` line above it. After a field: `list` with `up to` how many items or
+  added, with the `#@` line above it. After a field: `deprecated` when the schema deprecates it
+  (`deprecated on Todo` for an interface's field that only the types named deprecate), `list` with `up to` how many items or
   `unbounded`, `per item of` the lists it is under and `at most` how many objects, why no
   read selects it (`key`, `for the cache`, `for other queries`, `first page of
   ...`), `later, in part <label>` where a part of the response starts (`<Later>`). Above it: where it is read, for a field under a list where the item came from, and a
@@ -163,7 +166,7 @@ own operation is not a new request of its own), `patched`, `left-alone` (a query
   `{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, renamed?: {
   from, because?, parts?, through? }, id?: { before, after }, changes: [{ kind, field?, path?,
   limit?, perItemOf?, atMost?, lists?, cost?, provenance?, everyItem?, because?, before?,
-  after?, query? }] }], counts }`;
+  after?, query?, deprecated? }] }], counts }`;
   `status` is `added`, `removed`, `changed` or `renamed`: an operation whose module's name took
   a directory because a module of its file name came (`renamed: was PageQuery; its module's
   name took a directory, since src/admin/Page.tsx has the same file name`, and its new

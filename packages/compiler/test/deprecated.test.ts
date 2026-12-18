@@ -1,14 +1,15 @@
 /**
  * Reads of what the schema deprecates (fixtures/deprecated): the warning at each read written in the code (TACTIQL1372),
  * none for a field the compiler selects without a read (a key field), `diagnostics: { CODE: 'error' }` making it an
- * error wherever diagnostics are reported, and the hover's line.
+ * error wherever diagnostics are reported, the hover's line, the generated types' JSDoc, and the operations
+ * snapshot's `deprecated` note with what `tactiql diff` says of it.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, hoverAt, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
+import { Compiler, diffJson, diffSnapshots, formatDiff, hoverAt, parseSnapshot, renderSnapshot, resolveConfig, snapshotOf, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'deprecated');
 const file = join(root, 'src', 'reads.tsx');
@@ -91,6 +92,60 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads of what the schema dep
       // Under tactiql-ignore too: the editor knows nothing of it.
       `6385 title@${text.indexOf('todo.title', offsetOf('tactiql-ignore')) + 5}`,
     ]);
+  });
+
+  it('notes each field the schema deprecates in the operations snapshot, and tactiql diff says a request that adds one and a field that is now', () => {
+    const text = renderSnapshot(snapshotOf(compiler, compiler.check().operations));
+    // An interface's field the interface does not deprecate: the types that do. A key field nothing reads too.
+    expect(text.split('\n').filter((line) => line.includes('deprecated'))).toEqual([
+      '    label  # deprecated on Todo · per item of items',
+      '    done  # deprecated · per item of todos',
+      '    label  # deprecated · per item of todos',
+      '    title  # deprecated · per item of todos',
+      '    login  # deprecated · key',
+    ]);
+    const base = { ref: 'origin/main', commit: '0123456789abcdef', mergeBase: true };
+    // The same operations, before the schema deprecated anything.
+    const before = parseSnapshot(text.replace(/  # deprecated(?: on Todo)? · /g, '  # ').replace(/  # deprecated(?: on Todo)?$/gm, ''));
+    const now = diffSnapshots(before, parseSnapshot(text));
+    expect(formatDiff(now, base)).toBe([
+      'tactiql diff against origin/main (merge base 012345678): 1 operation changed.',
+      '',
+      'reads_PageQuery   src/reads.tsx › Page',
+      '  ~ now deprecated on Todo: label   in items',
+      '      read at src/reads.tsx › Label · from src/reads.tsx › Page `item`',
+      '  ~ now deprecated: done   in todos',
+      '      read at src/reads.tsx › Row · from src/reads.tsx › Page `todo`',
+      '  ~ now deprecated: label   in todos',
+      '      read at src/reads.tsx › Row · from src/reads.tsx › Page `todo`',
+      '  ~ now deprecated: title   in todos',
+      '      read at src/reads.tsx › Kept, src/reads.tsx › Row · from src/reads.tsx › Page `todo`',
+      '  ~ now deprecated: login   in viewer',
+      '',
+    ].join('\n'));
+    expect(diffJson(now, base).counts.deprecated).toBe(5);
+    // The other way, the schema no longer deprecating them, is no change: nothing more is fetched.
+    expect(diffSnapshots(parseSnapshot(text), before).operations).toEqual([]);
+    // Fields that came, and the deprecated ones in what came with them.
+    const fewer = text.replace(/\n *#@[^\n]*\n *title  #[^\n]*/, '').replace(/\n *#@[^\n]*\n *label  # deprecated on[^\n]*/, '').replace(/\n  #@[^\n]*\n  viewer \{[\s\S]*?\n  \}/, '');
+    const added = diffSnapshots(parseSnapshot(fewer), parseSnapshot(text));
+    expect(formatDiff(added, base)).toBe([
+      'tactiql diff against origin/main (merge base 012345678): 1 operation changed.',
+      '',
+      'reads_PageQuery   src/reads.tsx › Page',
+      '  + label (deprecated on Todo)   per item of items',
+      '      read at src/reads.tsx › Label · from src/reads.tsx › Page `item`',
+      '  + title (deprecated)   per item of todos',
+      '      read at src/reads.tsx › Kept, src/reads.tsx › Row · from src/reads.tsx › Page `todo`',
+      '  + viewer { login name } (deprecated: login)',
+      '      read at src/reads.tsx › Page',
+      '',
+    ].join('\n'));
+    expect(added.operations[0]!.changes.map((change) => change.deprecated)).toEqual([['label on Todo'], ['title'], ['login']]);
+    // A new request: every deprecated field in it.
+    const request = diffSnapshots({ ...before, operations: [] }, parseSnapshot(text));
+    expect(formatDiff(request, base).split('\n')[3]).toBe('  new request: items { id label } todos { avatar(px: 24) avatar(size: 24) done id label text title } viewer { login name } ' +
+      '(deprecated: label on Todo, done, label, title, login)');
   });
 
   it('says in a hover that the field is deprecated, with the reason', () => {

@@ -152,10 +152,11 @@ const COMMANDS: Record<string, Command> = {
       'request, a field fetched per item of a list (with the page size, and why every item when one item was picked out\n' +
       'of the list), a field fetched always that was under @include, a query a mutation now has asked again, a field,\n' +
       'arguments changed, a field a read elsewhere puts in a mutation\'s response (mutationResults: \'shared\'), then a\n' +
-      'field put under @include, a query a mutation now patches, removed fields and operations; a changed persisted id\n' +
-      'once per operation. --markdown: a summary line per operation with the details folded, for a pull request\n' +
-      'comment. --json: { base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before, after },\n' +
-      'changes: [{ kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query? }] }],\n' +
+      'field put under @include, a query a mutation now patches, a field the schema now deprecates, removed fields and\n' +
+      'operations; a changed persisted id once per operation. A field or request that comes says the deprecated fields\n' +
+      'in it. --markdown: a summary line per operation with the details folded, for a pull request comment. --json:\n' +
+      '{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before, after }, changes: [{\n' +
+      'kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query?, deprecated? }] }],\n' +
       `counts }. Exit code 0, or 1 with --fail-on <kinds> (comma-separated: ${CHANGE_KINDS.join(', ')}) when a change of\n` +
       'one of them is there. A base without a snapshot: says how to get one, exit code 0.',
     example: 'tactiql diff --base origin/main --markdown',
