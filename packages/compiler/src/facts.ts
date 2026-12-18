@@ -370,11 +370,50 @@ export class TypeFacts {
         names = base.id !== type.id ? this.direct(base) : NONE;
       } else {
         const name = this.objectName(type);
-        names = name ? [name] : type.isMappedType() ? this.mappedOver(type) : NONE;
+        names = name ? [name] : type.isMappedType() ? this.mappedOver(type) : this.copyOf(type);
       }
       this.directNames.set(type.id, names);
     }
     return names;
+  }
+
+  /**
+   * A copy of the data (`{ ...todo }`, `{ ...todo, selected: true }`, what a helper or a `map` callback makes so): an object
+   * literal's type with the `__typename` of schema object types (as the generated types have) and every field of each. Or
+   * the rest of the data (`const { id, ...rest } = todo`): its type keeps `__typename` and has only fields of them. A value
+   * of it is the data copied, read where it is read, as `Todo & { selected: boolean }` is (`direct`).
+   */
+  copyOf(type: Sync.Type): readonly string[] {
+    const { TypeFlags, ObjectFlags, SymbolFlags } = this.backend.sync;
+    const { SyntaxKind } = this.backend.ast;
+    if (!(type.flags & TypeFlags.Object) || !((type as Sync.ObjectType).objectFlags & (ObjectFlags.ObjectLiteral | ObjectFlags.Anonymous))) return NONE;
+    // Made by an object literal with a spread in it (a spread's type is the literal's, also as a `map` callback's rows), or
+    // by a rest element: its symbol, the kind of its declaration and its syntax are known here, so a function's type, a type
+    // written out and a literal of its own fields (`{ limit: 2 }`) ask the checker nothing.
+    const symbol = type.getSymbol();
+    const declaration = symbol?.declarations[0];
+    let rest = false;
+    if (symbol && symbol.flags & SymbolFlags.ObjectLiteral && declaration?.kind === SyntaxKind.ObjectLiteralExpression) {
+      const literal = declaration.resolve() as Ast.ObjectLiteralExpression | undefined;
+      if (!literal?.properties.some((property) => property.kind === SyntaxKind.SpreadAssignment)) return NONE;
+    } else if (symbol && symbol.flags & SymbolFlags.Variable && declaration?.kind === SyntaxKind.BindingElement) {
+      if (!(declaration.resolve() as Ast.BindingElement | undefined)?.dotDotDotToken) return NONE;
+      rest = true;
+    } else {
+      return NONE;
+    }
+    const typename = this.propertyType(type, '__typename');
+    if (!typename) return NONE;
+    const literals = typename.flags & TypeFlags.Union ? (typename as Sync.UnionOrIntersectionType).getTypes() : [typename];
+    const names = literals.map((literal) => literal.isStringLiteralType() ? (literal as Sync.StringLiteralType).value : undefined);
+    if (!names.length || names.some((name) => name === undefined)) return NONE;
+    const own = this.checker.getPropertiesOfType(type).map((property) => property.name);
+    return names.every((name) => {
+      const named = this.schema.type(name!);
+      if (!named || !('getInterfaces' in named)) return false;
+      const fields = named.getFields();
+      return rest ? own.every((property) => property === '__typename' || property in fields) : Object.keys(fields).every((field) => own.includes(field));
+    }) ? [...new Set(names as string[])].sort() : NONE;
   }
 
   /**

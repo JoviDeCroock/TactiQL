@@ -7,13 +7,13 @@ function cell(row: Record<string, unknown>, column: string) {
 // The call supplies its field name. The unbounded record annotation below loses it.
 export function Rows() {
   const todos = startQuery().todos({ limit: 2 });
-  // @ts-expect-error: the generated Todo is an interface, which TypeScript does not let stand for an index signature; the record-typed parameter is the form under test
+  // @ts-expect-error: generated types are interfaces: no implicit index signature; the record-typed parameter is the form under test
   return todos.map((todo) => cell(todo, 'text'));
 }
 
 export function Table() {
   const todos = startQuery().todos({ limit: 2 });
-  // @ts-expect-error: the generated list is readonly and its Todo an interface; the record-typed list is the form under test
+  // @ts-expect-error: generated types are interfaces: no implicit index signature, and the list is readonly; the record-typed list is the form under test
   const rows: Record<string, unknown>[] = todos;
   return rows.map((row) => String(row['done']));
 }
