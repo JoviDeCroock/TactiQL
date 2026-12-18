@@ -96,6 +96,7 @@ export function JsxSpreadTyped() {
 
 export function JsxSpreadTypedHeld() {
   const todo = startQuery().todo({ id: '11' });
+  if (!todo) return null;
   const props = { todo };
-  return todo && <TypedRow {...props} />;
+  return <TypedRow {...props} />;
 }
