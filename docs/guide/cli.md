@@ -125,7 +125,10 @@ machine sleeps does not count. Where the checker's CPU time and state cannot be 
 ```
 
 `related` points at a second place involved (the first of two conflicting spreads, the
-component that needs an argument); `fix` is present only when the fix is certain.
+component that needs an argument); `fix` is present only when the fix is certain. Lines and
+columns count from 1; an `offset` counts UTF-16 code units from the start of the file's text after
+its byte order mark, if it has one, as TypeScript counts them, so apply edits to the text without
+the mark and put it back, as `check --fix` does.
 `print --json` adds `document`, `variables: [{ name, type, expression }]` (the GraphQL
 type, and the source expression the value is computed from), `rootFields: [{ responseKey,
 field }]` (where each root field's data is in the response: aliased when it has

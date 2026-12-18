@@ -3,7 +3,7 @@
  * the stage's check, its diagnostics with ranges in the text checked and the kind of each (see
  * stages.ts). Runs in the project's worker thread.
  */
-import type { Compiler, Diagnostic } from '@tactiql/compiler';
+import { hasByteOrderMark, sourceText, type Compiler, type Diagnostic } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
 import { markedOnDisk, wireOf, type Job, type JobResult, type WireDiagnostic } from './wire.ts';
@@ -15,13 +15,13 @@ export function runJob(c: Compiler, job: Job): JobResult {
   const started = performance.now();
   let marks = buffers.get(c);
   if (!marks) buffers.set(c, (marks = new Map()));
-  for (const [file, text] of Object.entries(job.overlay)) marks.set(file, text.charCodeAt(0) === 0xfeff);
+  for (const [file, text] of Object.entries(job.overlay)) marks.set(file, hasByteOrderMark(text));
   for (const file of job.restored) marks.delete(file);
   // A document the checker reads as the file, whose file it last read with other text: read again.
   const changed = [...job.changed];
   for (const [file, text] of Object.entries(job.asOnDisk)) {
     const held = c.sourceTextOf(file);
-    if (held !== undefined && held !== withoutBom(text) && !changed.includes(file)) changed.push(file);
+    if (held !== undefined && held !== sourceText(text) && !changed.includes(file)) changed.push(file);
   }
   // A watched change of a module of the project, before or after it (a file created, deleted).
   const onDisk = [...job.changed, ...job.created, ...job.deleted];
@@ -104,7 +104,3 @@ export function runJob(c: Compiler, job: Job): JobResult {
   return { type: 'result', stage: job.stage, generation: job.generation, covered, outside, scope, projectChanged, diagnostics, ms: performance.now() - started };
 }
 
-/** A text as the checker holds it: without a leading byte order mark. */
-function withoutBom(text: string): string {
-  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-}

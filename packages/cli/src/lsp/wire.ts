@@ -4,7 +4,7 @@
  * text the checker had (the server may no longer hold that text, for a file it never opened).
  */
 import { readFileSync } from 'node:fs';
-import type { Diagnostic } from '@tactiql/compiler';
+import { BYTE_ORDER_MARK, hasByteOrderMark, type Diagnostic } from '@tactiql/compiler';
 import type { Kind, Stage } from './stages.ts';
 import { LineIndex, textHash, type Range } from './text.ts';
 
@@ -85,8 +85,9 @@ export type ToWorker = Job | { type: 'close' };
 
 /**
  * The worker's side: ranges for one result, each file's text read once (the checker's, else the
- * disk's). The checker holds a file without its byte order mark (`marked`: the text the editor and
- * the disk have starts with one), and counts its offsets there: they are moved into the text with it.
+ * disk's). The compiler's offsets are in a file's text without its byte order mark (see the
+ * compiler's `sourceText`); where the text the editor and the disk have starts with one (`marked`,
+ * or the disk's text read here), they are moved into the text with it.
  */
 export function wireOf(textOf: (file: string) => string | undefined, marked: (file: string) => boolean = () => false) {
   const texts = new Map<string, { index: LineIndex; hash: string | undefined; text: string; shift: number }>();
@@ -101,8 +102,9 @@ export function wireOf(textOf: (file: string) => string | undefined, marked: (fi
         } catch {
           text = '';
         }
+        if (hasByteOrderMark(text)) shift = 1;
       } else if (marked(file)) {
-        text = `\uFEFF${text}`;
+        text = BYTE_ORDER_MARK + text;
         shift = 1;
       }
       texts.set(file, (found = { index: new LineIndex(text), hash: undefined, text, shift }));

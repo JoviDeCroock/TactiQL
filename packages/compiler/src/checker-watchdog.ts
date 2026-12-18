@@ -373,7 +373,8 @@ const place = () => {
   const offset = Atomics.load(slots, S.OFFSET);
   if (offset < 0) return file;
   try {
-    const text = readFileSync(file, 'utf8');
+    // The node's pos is in the text without a byte order mark, as the checker reads it.
+    const text = readFileSync(file, 'utf8').replace(/^\\uFEFF/, '');
     // From the node's pos, past the spaces and comments before it.
     const trivia = /^(?:\\s|\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)*/.exec(text.slice(offset))[0].length;
     const before = text.slice(0, offset + trivia).split('\\n');

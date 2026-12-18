@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   applyFixes,
+  readSourceText,
   mutationAsks,
   laterMount,
   laterMountLine,
@@ -407,7 +408,10 @@ interface JsonDiagnostic {
   fix: { description: string; suggested?: true; edits: { file: string; range: { start: Position; end: Position }; text: string }[] } | undefined;
 }
 
-/** Turns offsets into 1-based lines and columns, reading each file once. */
+/**
+ * Turns offsets into 1-based lines and columns, reading each file once: its text without a byte order mark, which
+ * the compiler's offsets are in (see `sourceText`).
+ */
 class Positions {
   private texts = new Map<string, string>();
 
@@ -415,7 +419,7 @@ class Positions {
     let text = this.texts.get(file);
     if (text === undefined) {
       try {
-        text = readFileSync(file, 'utf8');
+        text = readSourceText(file);
       } catch {
         text = '';
       }
