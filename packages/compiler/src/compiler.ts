@@ -82,7 +82,7 @@ import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
 import './analysis-frames.ts';
-import { assertWatched, currentFrame, entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
+import { assertWatched, currentFrame, entered, ReadingCache, readText, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 export interface LinkedOperation {
@@ -711,6 +711,9 @@ function originNoun(origin: ServerOrigin): string {
   }
 }
 
+/** The package whose forms the form rule follows (`ModuleAnalysis.formMade`). */
+const FORM_PACKAGE = 'react-hook-form';
+
 export class Compiler implements AnalysisHost {
   readonly config: ResolvedConfig;
   readonly backend: Backend;
@@ -756,6 +759,8 @@ export class Compiler implements AnalysisHost {
   private readonly manifests = MANIFESTS;
   /** The package.json files nearest the program's files outside node_modules (see `manifestFiles`), of the program. */
   private manifestsInSnapshot: readonly string[] | undefined;
+  /** The packages a module may import a react-hook-form form from (see `formPackages`), of the program. */
+  private formMakers = new ReadingCache<'', ReadonlySet<string>>();
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   /** How many `analyze` calls are running, one inside another (see `analyze`). */
@@ -988,6 +993,7 @@ export class Compiler implements AnalysisHost {
     this.packageDirs.clear();
     this.manifests.clear();
     this.manifestsInSnapshot = undefined;
+    this.formMakers.clear();
     this.checker = project.checker;
     this.languageService = project.languageService;
     const generated = within(SCHEMA_READS, () => this.program.getSourceFile(config.output));
@@ -2542,6 +2548,61 @@ export class Compiler implements AnalysisHost {
     return [...this.manifestsInSnapshot];
   }
 
+  /**
+   * The packages a module may import a react-hook-form form from (`ModuleAnalysis.formsPossible`), from the program's file
+   * names and package.json files, with no checker request: none when no file of react-hook-form is in the program, installed
+   * or declared by a declaration file of the project (`declare module 'react-hook-form'`); otherwise react-hook-form and each
+   * package in the program whose package.json depends on one of them (a kit that hands on its `useForm`). An install that
+   * brings react-hook-form in changes the program's files, which makes a new snapshot.
+   */
+  formPackages(): ReadonlySet<string> {
+    return this.formMakers.get('', () => {
+      const dirs = new Map<string, string>();
+      for (const file of this.programFiles()) {
+        const found = /^(.*\/node_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(file.replace(/\\/g, '/'));
+        if (!found) continue;
+        const name = found[2]!.startsWith('@types/') ? found[2]!.slice(7).replace(/^(.+)__/, '@$1/') : found[2]!;
+        if (!dirs.has(name)) dirs.set(name, found[1]!);
+      }
+      // A stand-in for the package written in the project (a test's declarations): its text is read, as a frame records.
+      const declared = () => this.projectFiles().some((file) => {
+        if (!/\.d\.[cm]?ts$/.test(file) || file === this.config.output) return false;
+        readText(file);
+        const text = this.overlay.get(file) ?? (existsSync(file) ? readFileSync(file, 'utf8') : '');
+        return new RegExp(`declare\\s+module\\s+['"]${FORM_PACKAGE}['"]`).test(text);
+      });
+      if (!dirs.has(FORM_PACKAGE) && !declared()) return new Set<string>();
+      const makers = new Set([FORM_PACKAGE]);
+      const dependencies = new Map<string, readonly string[]>();
+      const dependsOn = (name: string): readonly string[] => {
+        let found = dependencies.get(name);
+        if (!found) {
+          found = [];
+          try {
+            const manifest = JSON.parse(readFileSync(join(dirs.get(name)!, 'package.json'), 'utf8')) as Record<string, unknown>;
+            for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+              const listed = manifest[field];
+              if (listed && typeof listed === 'object') found = [...found, ...Object.keys(listed)];
+            }
+          } catch {
+            // No package.json to read (a directory of loose declarations): it depends on nothing we can see.
+          }
+          dependencies.set(name, found);
+        }
+        return found;
+      };
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const name of dirs.keys()) {
+          if (makers.has(name) || !dependsOn(name).some((each) => makers.has(each))) continue;
+          makers.add(name);
+          grew = true;
+        }
+      }
+      return makers;
+    });
+  }
+
   /** What groups modules that may need their directories in their names: the base name, in any case (see `moduleParts`). */
   baseNameKey(file: string): string {
     let key = this.baseNameKeys.get(file);
@@ -2650,6 +2711,8 @@ export class Compiler implements AnalysisHost {
       keyFieldsOf: (type) => compiler.keyFieldsOf(type),
       refetchFieldOf: (type) => compiler.refetchFieldOf(type),
       keyless: (type) => compiler.keyless(type),
+      // From the program's file names and package.json files, per snapshot: a change of either makes a new snapshot.
+      formPackages: () => compiler.formPackages(),
       // What another module's analysis says of its own functions and values.
       entryFor: (fn) => (analyses.add(fileOf(fn)), compiler.entryFor(fn)),
       summaryFor: (fn) => (analyses.add(fileOf(fn)), compiler.summaryFor(fn)),
