@@ -141,7 +141,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       expect(differ).toEqual([]);
       // A module declaring globals can be used without an import.
       expect(fromProject).toEqual(root === app ? ['src/soundness/declaredGlobalImpl.ts'] : []);
-    }, compileLimit(32)); // the soundness project's walks on tsrs, the larger
+    }, compileLimit(MEASURES.scopeWalksSoundness.cpu)); // the app's are fewer
 
     it('looks for each fragment in the modules that can name its function', async () => {
       expect(functionsMissed(whole, await textAndWalks())).toEqual([]);
@@ -152,7 +152,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
     it.skipIf(root === app)('gives every field of every operation a reason, and names no null test as a guard', async () => {
       const compiler = await textAndWalks();
       checkReasons(compiler, compiler.check().operations);
-    }, compileLimit(48));
+    }, compileLimit(MEASURES.scopeReasonsSoundness.cpu));
 
     if (root !== app) return;
 
