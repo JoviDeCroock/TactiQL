@@ -63,6 +63,7 @@ src/report.ts:56:23: me.name
 src/report.ts:56:66: todo.text
   selects Todo.text in fragment report_todosByStatus (src/report.ts) at text
   in query queries_todosByStatusQuery via report_todosByStatus: data.todos_a805a53f.text
+    unbounded todos
 ```
 
 ## Run it, and its test

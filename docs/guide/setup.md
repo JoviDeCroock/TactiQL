@@ -167,6 +167,7 @@ type-check under 5.x. `backend` in the config picks one.
 | `later` | from the schema | `'defer'`: the server answers `@defer` although its SDL leaves the directive out, so [`<Later>`](later.md#a-slow-part-of-a-page) can ask for a part (the directive counts as declared) |
 | `graphcache` | when the package depends on `@urql/exchange-graphcache` | `true`: write `graphql.cache.ts` anyway; `'schema'`: with the whole schema in it; `false`: never ([the cache](mutations.md#the-cache)) |
 | `operationDirectives` | `{}` | Directives of the schema sent on every operation, with the arguments to send: `{ inContext: ['country', 'language'] }`. `connect` takes their values as `directives`, and a call its own ([Operation directives](definitions.md#operation-directives)) |
+| `diagnostics` | `{}` | Notes and warnings by code: `'off'` leaves one out, `'error'` reports it as an error in the editor, the dev server, the build and `tactiql check` (`{ TACTIQL1372: 'error' }`: a read of a deprecated field fails CI). An error stays an error. For one place, `// tactiql-ignore <code>` on the line before |
 
 Paths in the config resolve against the config file's directory, also when the CLI is
 pointed at it with `--config path/to/tactiql.config.ts`.
@@ -431,6 +432,17 @@ schema data passed to one of its components is TACTIQL1007: the compiler cannot 
 component reads. Either consume the package as source, as above, or have its props list what
 they read, `todo: Pick<Todo, 'id' | 'text'> & { author: Pick<User, 'name'> }`: the fields
 named there are the ones selected where the data is passed.
+
+TactiQL's own packages (`@tactiql/runtime`, `@tactiql/compiler`, `@tactiql/cli`, `@tactiql/next`,
+`@tactiql/unplugin`, `@tactiql/vite-plugin`) are never modules of the app, however the app reaches
+them: a monorepo that compiles `@tactiql/runtime` from its `src` (tsconfig `paths`, or a workspace
+link) gets the same queries and diagnostics as an app that installs it, and a check costs no more.
+Which files are theirs is said by their `package.json`: its `name`, and the files it publishes
+(`files`). A change of one of those `package.json` files is taken as a change of the tsconfig. A
+tsconfig that includes such a file (a config run from inside the runtime's `src`, or an app whose
+`package.json` is named `@tactiql/runtime`) is an error when the compiler starts, which names the
+`package.json`. Only those six names count: an app of any other name, in the `@tactiql` scope or
+not, is an app.
 
 ## Persisted operations
 

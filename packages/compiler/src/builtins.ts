@@ -5,6 +5,7 @@
  * `builtinLeaves` (whether a built-in's call runs code of the program). Copying never runs the
  * program's code; iterating, converting and resolving may, which the analysis decides (the hooks).
  */
+import { isOwnPackagePath } from './own-packages.ts';
 import type { Ast, Sync } from './backend.ts';
 import type { AnalysisHost, CalleeTarget, FnNode } from './analyze.ts';
 import type { TypeFacts } from './facts.ts';
@@ -110,8 +111,14 @@ export const ARRAY_CALLBACKS = new Set([
   'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted',
 ]);
 
-/** Declarations in libraries and declaration files: code the compiler cannot see into. */
-export const isExternalPath = (path: string): boolean => path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(path);
+/**
+ * Declarations in libraries and declaration files: code the compiler cannot see into. A file TactiQL's own packages
+ * publish, reached as source (`paths` to the runtime's `src`), is one: the package's code, as its declarations are.
+ */
+export const isExternalPath = (path: string): boolean => path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(path) || isOwnPackagePath(path);
+
+/** A package's file: under `node_modules`, or published by one of TactiQL's own packages (see `isOwnPackagePath`). */
+export const isPackagePath = (path: string): boolean => path.includes('/node_modules/') || isOwnPackagePath(path);
 
 /**
  * What a built-in of the language runs of what it is handed: the iterator of an

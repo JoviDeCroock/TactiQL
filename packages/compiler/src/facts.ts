@@ -1,4 +1,5 @@
 import type { Ast, Backend, Sync } from './backend.ts';
+import { isExternalPath } from './builtins.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
 import { readText } from './text-reads.ts';
@@ -310,7 +311,7 @@ export class TypeFacts {
   isContext(type: Sync.Type): boolean {
     const symbol = type.getSymbol();
     if (symbol?.name !== 'Context' || !symbol.declarations.length) return false;
-    if (!symbol.declarations.every((declaration) => declaration.path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(declaration.path))) return false;
+    if (!symbol.declarations.every((declaration) => isExternalPath(declaration.path))) return false;
     return this.checker.getPropertiesOfType(type).some((property) => property.name === 'Provider');
   }
 
@@ -479,7 +480,7 @@ export class TypeFacts {
     if (!this.typeArguments(type).length) return false;
     const declarations = type.getSymbol()?.declarations ?? [];
     return declarations.length > 0 && declarations.every((declaration) =>
-      !declaration.path.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(declaration.path) && declaration.path !== this.generatedPath);
+      !isExternalPath(declaration.path) && declaration.path !== this.generatedPath);
   }
 
   /**

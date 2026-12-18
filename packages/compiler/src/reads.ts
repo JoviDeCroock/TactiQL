@@ -155,6 +155,8 @@ export interface ReadHover {
   fields: string[];
   /** The fragment or operation it adds the field to. */
   landsIn?: { kind: 'operation' | 'fragment'; name: string };
+  /** The schema's reason, when a field it selects is deprecated (with the field's name before it where the fields differ). */
+  deprecated?: string;
   /** Each operation that fetches it because of this read, once: when (as `why --brief` says it), and how many objects (`boundLine`). */
   operations: { name: string; kind: string; when?: string; limits?: string }[];
   /** A read the compiler does not follow: the error's code and first sentence, in place of operations. */
@@ -178,9 +180,17 @@ export function hoverAt(compiler: Compiler, file: string, offset: number): ReadH
   // The field read, not the key fields a read handed whole adds (`edge.node` given to a component: `TodoEdge.node`).
   const name = /([_$A-Za-z][\w$]*)\s*(?:\([\s\S]*\))?\s*$/.exec(read.text)?.[1];
   const own = read.coordinates.filter((coordinate) => coordinate.field === name);
-  const fields = (own.length ? own : read.coordinates).map((coordinate) => `${coordinate.type}.${coordinate.field}`);
+  const selected = own.length ? own : read.coordinates;
+  const fields = selected.map((coordinate) => `${coordinate.type}.${coordinate.field}`);
   const root = read.roots[0];
   const hover: Omit<ReadHover, 'markdown'> = { start: read.start, end: read.end, fields, ...(root ? { landsIn: { kind: root.kind, name: root.name } } : {}), operations: [] };
+  const deprecated = selected.filter((coordinate) => coordinate.deprecated !== undefined);
+  if (deprecated.length) {
+    const reasons = new Set(deprecated.map((coordinate) => coordinate.deprecated));
+    hover.deprecated = reasons.size === 1 && deprecated.length === selected.length
+      ? deprecated[0]!.deprecated!
+      : deprecated.map((coordinate) => `${coordinate.type}.${coordinate.field}: ${coordinate.deprecated}`).join('; ');
+  }
   if (read.kind === 'untraced') {
     const diagnostic = read.diagnostics.find((each) => each.severity === 'error') ?? read.diagnostics[0];
     hover.error = diagnostic
@@ -204,7 +214,8 @@ const firstSentence = (message: string) => /^[\s\S]*?[.!?](?=\s|$)/.exec(message
 
 /** The Markdown of a hover: the field and where it lands, then a line per operation. */
 function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>): string {
-  const head = `**${hover.fields.join(' | ') || 'schema data'}**${hover.landsIn ? ` · in ${hover.landsIn.kind} \`${hover.landsIn.name}\`` : ''}`;
+  const head = `**${hover.fields.join(' | ') || 'schema data'}**${hover.landsIn ? ` · in ${hover.landsIn.kind} \`${hover.landsIn.name}\`` : ''}` +
+    (hover.deprecated !== undefined ? `\n\nDeprecated: ${hover.deprecated}` : '');
   if (hover.error) return `${head}\n\nNot fetched: ${hover.error.code ? `${hover.error.code} ` : ''}${hover.error.message}`;
   if (!hover.operations.length) return `${head}\n\nNo operation fetches it yet: nothing renders this with query data.`;
   const lines = hover.operations.slice(0, HOVER_OPERATIONS).map((operation) =>
@@ -525,6 +536,11 @@ function fieldReadIndex(compiler: Compiler): ReadonlyMap<string, readonly FieldR
     }
     return index;
   });
+}
+
+/** Every read of the project by the `Type.field` it selects (the type it is selected on): `fieldReads`' index, for `schemaUsage`. */
+export function allFieldReads(compiler: Compiler): ReadonlyMap<string, readonly FieldRead[]> {
+  return fieldReadIndex(compiler);
 }
 
 /**
