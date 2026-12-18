@@ -43,6 +43,7 @@ export class TypeFacts {
   private declaredSignatures = new WeakMap<Ast.Node, Sync.Signature>();
   private propertyTypes = new Map<string, Sync.Type | undefined>();
   private propertySymbols = new Map<string, Sync.Symbol | undefined>();
+  private nonNullables = new Map<number | string, Sync.Type>();
   private callSignatures = new Map<number, readonly Sync.Signature[]>();
   private argumentsByType = new Map<number, readonly Sync.Type[]>();
   private childrenByType = new Map<number, readonly Sync.Type[]>();
@@ -105,6 +106,41 @@ export class TypeFacts {
     const key = `${type.id}:${name}`;
     if (!this.propertyTypes.has(key)) this.propertyTypes.set(key, this.checker.getTypeOfPropertyOfType(type, name));
     return this.propertyTypes.get(key);
+  }
+
+  /** The type without null and undefined, asked once per type. */
+  nonNullable(type: Sync.Type): Sync.Type {
+    let found = this.nonNullables.get(type.id);
+    if (!found) this.nonNullables.set(type.id, (found = this.checker.getNonNullableType(type)));
+    return found;
+  }
+
+  /**
+   * The property of each type without null and undefined, by name, for many reads at once (the destructured names of a
+   * module, see `plainReadsIn`): two round trips, not two per read. `nonNullable` and `propertySymbol` then answer.
+   */
+  prefetchProperties(reads: readonly { type: Sync.Type; name: string }[]): void {
+    try {
+      const types = [...new Map(reads.map(({ type }) => [type.id, type])).values()].filter((type) => !this.nonNullables.has(type.id));
+      if (types.length > 1) this.api.batch(...types.map((type) => this.prefetchNonNullable(type)));
+      const pairs = new Map<string, { type: Sync.Type; name: string }>();
+      for (const { type, name } of reads) {
+        const present = this.nonNullable(type);
+        const key = `${present.id}:${name}`;
+        if (!this.propertySymbols.has(key)) pairs.set(key, { type: present, name });
+      }
+      if (pairs.size > 1) this.api.batch(...[...pairs.values()].map(({ type, name }) => this.prefetchProperty(type, name)));
+    } catch {
+      // A prefetch only saves round trips: what it did not answer is asked one by one.
+    }
+  }
+
+  private *prefetchNonNullable(type: Sync.Type) {
+    this.nonNullables.set(type.id, yield* this.checker.getNonNullableType.gen(type));
+  }
+
+  private *prefetchProperty(type: Sync.Type, name: string) {
+    this.propertySymbols.set(`${type.id}:${name}`, yield* this.checker.getPropertyOfType.gen(type, name));
   }
 
   /**
