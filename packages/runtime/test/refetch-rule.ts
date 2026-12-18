@@ -928,6 +928,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     // The insert's list is asked by tactiql itself, as before; nothing by type.
     await seen.mutate(addCommentToTicket, 'addCommentToTicket', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
     await until(() => expect(text()).toBe('comments: t1 OPEN first/second;other: t2 Login OPEN Grace;'));
+    // The list's request is waited for, not given a fixed time: on a busy machine it goes out later than `settle` waits.
+    await until(() => expect(sent(log)).toHaveLength(2));
     await settle();
     expect(sent(log)).toEqual(['mutation addCommentToTicket (call)', `query CommentsQuery (mutation: addCommentToTicket) after ${mutationOf(log).id}`]);
     expect(mutationOf(log).skipped).toBeUndefined();
