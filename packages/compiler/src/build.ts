@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isPackagePath } from './builtins.ts';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Compiler, manifestText, type LinkedOperation, type ModuleDependencies, type TransformResult } from './compiler.ts';
@@ -264,7 +265,7 @@ export class BuildSession {
 
   /** Whether a module is one the compiler may rewrite. */
   accepts(id: string): boolean {
-    return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !id.includes('/node_modules/') && id !== this.config.output &&
+    return !!this.compiler && !id.includes('?') && !id.includes('\0') && SOURCE.test(id) && !isPackagePath(id) && id !== this.config.output &&
       id !== companionPath(this.config.output, 'cache') && id !== companionPath(this.config.output, 'testing');
   }
 

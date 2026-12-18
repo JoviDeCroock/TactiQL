@@ -38,6 +38,7 @@
  * `analyze-functions.ts` (pure helpers), `analyze-messages.ts` (what its diagnostics say),
  * `builtins.ts` (the language's built-ins as the analysis knows them).
  */
+import { isOwnPackagePath, ownPackageOf, tactiqlPackageOf } from './own-packages.ts';
 import { basename, dirname, relative } from 'node:path';
 import {
   getNamedType,
@@ -101,6 +102,7 @@ import {
   FILLER_CALLS,
   FILLERS,
   isExternalPath,
+  isPackagePath,
   ITEM_CALLBACKS,
   ITEM_RESULTS,
   MAP_READS,
@@ -134,10 +136,10 @@ import {
   AGAIN_BINDING, ANY_MEMBER, BUILTIN_WRITES, CALLED, CALLS_DEEP, COMPUTED, COMPUTED_KEY, CYCLE,
   DEPENDENCY_HOOKS, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING,
   HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, IS_TEMPORARY_BINDING, KEYS_BINDING,
-  MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
+  MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_FILE, MOCK_MODULE,
   NOTHING_PASSED, NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROTOTYPE, QUIET_ANY_CALLEES,
-  ASSERTION_PACKAGES, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
+  ASSERTION_PACKAGES, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, SAME_ELEMENTS,
   SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, UNKNOWN_PASSED, VERIFY_BINDING,
   WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
 } from './analyze-tables.ts';
@@ -1110,7 +1112,7 @@ export class ModuleAnalysis extends Operations {
     // declared in the library and has the project's properties: those are looked at.
     const symbol = base.getSymbol();
     const mapped = base.flags & TypeFlags.Object && (base as Sync.ObjectType).objectFlags & this.host.backend.sync.ObjectFlags.Mapped;
-    if (!mapped && symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return [];
+    if (!mapped && symbol && symbol.declarations.some((declaration) => isPackagePath(declaration.path))) return [];
     // typeHolds checks index signatures next if no named property carries data.
     const properties = prefetchIndexes ? this.facts.recordMembers(base)[0] : this.checker.getPropertiesOfType(base);
     if (!properties.length || properties.length > 64) return [];
@@ -4455,7 +4457,8 @@ export class ModuleAnalysis extends Operations {
   protected isMock(call: Ast.CallExpression, name = 'mock'): boolean {
     const target = this.calleeTarget(call.expression);
     if (!target?.symbol || target.symbol.name !== name) return false;
-    return target.symbol.declarations.some((declaration) => MOCK_PATH.test(declaration.path) || this.declaredInModule(declaration, MOCK_MODULE));
+    return target.symbol.declarations.some((declaration) => (tactiqlPackageOf(declaration.path) === '@tactiql/runtime' && MOCK_FILE.test(declaration.path)) ||
+      this.declaredInModule(declaration, MOCK_MODULE));
   }
 
   /** Whether a declaration is inside `declare module '<name>'` with a name `pattern` matches. */
@@ -6939,7 +6942,7 @@ export class ModuleAnalysis extends Operations {
     const { TypeFlags } = this.host.backend.sync;
     if (!(type.flags & TypeFlags.Object) || this.facts.isList(type)) return false;
     const symbol = type.getSymbol();
-    const library = symbol?.declarations.filter((declaration) => declaration.path.includes('/node_modules/')) ?? [];
+    const library = symbol?.declarations.filter((declaration) => isPackagePath(declaration.path)) ?? [];
     if (library.length && (this.checker.getPropertiesOfType(type).length || library.some((declaration) => declaration.kind !== this.kind.TypeLiteral))) return false;
     return this.checker.getIndexInfosOfType(type).some((info) => this.facts.carried(info.valueType).length > 0);
   }
@@ -10019,7 +10022,7 @@ export class ModuleAnalysis extends Operations {
     let symbol = this.symbolAt(callee);
     if (!symbol) return false;
     if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
-    return symbol.name === USE_ACTION && symbol.declarations.some((declaration) => RUNTIME_PATH.test(declaration.path));
+    return symbol.name === USE_ACTION && symbol.declarations.some((declaration) => tactiqlPackageOf(declaration.path) === '@tactiql/runtime');
   }
 
   /**
@@ -10143,7 +10146,7 @@ export class ModuleAnalysis extends Operations {
     const declaration = this.signatureOf(node).declaration;
     if (
       declaration &&
-      !declaration.path.includes('/node_modules/') &&
+      !isPackagePath(declaration.path) &&
       (declaration.kind === k.FunctionDeclaration ||
         declaration.kind === k.FunctionExpression ||
         declaration.kind === k.ArrowFunction ||
@@ -11565,7 +11568,8 @@ export class ModuleAnalysis extends Operations {
     const k = this.kind;
     const tag = element.tagName;
     const fn = this.calleeFunction(element);
-    if (fn) return { fn, packaged: !fn.body && isExternalPath(fn.getSourceFile().fileName) };
+    // A component TactiQL's own package publishes, compiled from source, is a package's as its declaration is (`isExternalPath`).
+    if (fn) return { fn, packaged: (!fn.body || isOwnPackagePath(fn.getSourceFile().fileName)) && isExternalPath(fn.getSourceFile().fileName) };
     const declared = tag.kind === k.Identifier || tag.kind === k.PropertyAccessExpression ? this.declarationOf(tag) : undefined;
     // A const declared without a value and typed by its call signatures (`declare const DataGrid: DataGridComponent`, as MUI X
     // declares its grids) is the one component its type names, as a declared function is.
@@ -11587,7 +11591,7 @@ export class ModuleAnalysis extends Operations {
     if (!this.isCallLike(node)) return this.tagComponent(node).packaged;
     const declaration = this.signatureOf(node).declaration;
     return !!declaration && isExternalPath(declaration.path) && declaration.path !== this.host.generatedPath &&
-      !/[\\/]lib\.[\w.]+\.d\.ts$|[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(declaration.path) &&
+      !(/[\\/]lib\.[\w.]+\.d\.ts$/.test(declaration.path) || !!tactiqlPackageOf(declaration.path)) &&
       !this.isActionRun(declaration.resolve());
   }
 
@@ -16183,6 +16187,8 @@ export class ModuleAnalysis extends Operations {
   /** The package a declaration is in: its directory under node_modules (`@types/x` is `x`'s), or the module a `declare module 'x'` names. */
   private packageOf(declared: Ast.Node): string | undefined {
     const path = declared.getSourceFile().fileName.replace(/\\/g, '/');
+    const own = ownPackageOf(path);
+    if (own) return own;
     const found = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(path)?.[1];
     if (found) return found.startsWith('@types/') ? found.slice(7).replace(/^(.+)__/, '@$1/') : found;
     return this.ambientModuleOf(declared);
@@ -18312,7 +18318,7 @@ export class ModuleAnalysis extends Operations {
     const signature = this.signatureOf(call);
     const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
     const path = declaration?.path;
-    if (!path || path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]|[\\/]lib\.[\w.]+\.d\.ts$/.test(path)) return false;
+    if (!path || path === this.host.generatedPath || /[\\/]lib\.[\w.]+\.d\.ts$/.test(path) || !!tactiqlPackageOf(path)) return false;
     // A test's assertion (`expect(todo)`, `assert.deepStrictEqual(value, todo)`): it compares what it is given, and a
     // field missing there fails the test (see `ASSERTION_PACKAGES`).
     const declaredAt = declaration?.resolve();
@@ -19099,7 +19105,7 @@ export class ModuleAnalysis extends Operations {
     const signature = this.signatureOf(node);
     if (this.checker.isUnknownSignature(signature) || !signature.declaration) return false;
     const path = signature.declaration.path;
-    if (path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(path)) return false;
+    if (path === this.host.generatedPath || !!tactiqlPackageOf(path)) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration || (declaration as { body?: Ast.Node }).body) return false;
     // A test's assertion typed any or unknown (chai's `expect(val: any)`, node's `deepEqual(actual: unknown)`): it compares
@@ -19198,7 +19204,7 @@ export class ModuleAnalysis extends Operations {
       return bodiless(tag.kind === k.Identifier ? this.declarationOf(tag) : undefined);
     }
     const declaration = this.signatureOf(node).declaration;
-    if (!declaration || declaration.path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(declaration.path)) return false;
+    if (!declaration || declaration.path === this.host.generatedPath || !!tactiqlPackageOf(declaration.path)) return false;
     return bodiless(declaration.resolve());
   }
 

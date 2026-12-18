@@ -40,7 +40,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   baseNameKeys: 'module names by file name (`names` and `baseNames` of the uses)',
   strangerNames: 'module names by file name (`names` and `baseNames` of the uses)',
   packageDirs: 'whether a directory is a package: the file system',
-  tactiqlDirs: 'whether a directory holds TactiQL: the file system',
+  manifests: "which files TactiQL's own packages publish: package.json files, the file system, read again with each snapshot",
   filesInSnapshot: "the program's file names",
   sourcesInSnapshot: "the program's source file names, by path",
 };
