@@ -7287,8 +7287,8 @@ export class ModuleAnalysis extends Operations {
       case 'opaque':
         return returned.lost ? { targets: EMPTY.targets, why: returned.why, lost: returned.lost } : { targets: EMPTY.targets, why: returned.why };
       case 'query': {
-        // (A tag that returns data of its own query: only a call by name gets its consumer fragment.)
-        const consumer = call.kind === this.kind.CallExpression ? this.consumerFragment(call as Ast.CallExpression, fn, path, returned.on, returned.split) : undefined;
+        // (A tag named where it is used gets its consumer fragment as a call by name does.)
+        const consumer = this.consumerFragment(call, fn, path, returned.on, returned.split);
         if (consumer && returned.whole) this.wholeResults.add(consumer);
         if (consumer) return { targets: [{ set: consumer.set, root: consumer }] };
         const name = this.functionName(fn) ?? 'the function';
@@ -7355,9 +7355,9 @@ export class ModuleAnalysis extends Operations {
    * `Compiler.consumersOf`): by its name, through imports, or through bindings that do
    * not change (see `calledFunctions`).
    */
-  private callsFunction(call: Ast.CallExpression, fn: FnNode): boolean {
+  private callsFunction(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): boolean {
     if (this.isDirectCall(call, fn)) return true;
-    return !!this.calledFunctions(call.expression)?.some((other) => same(other, fn));
+    return !!this.calledFunctions(this.calleeOf(call))?.some((other) => same(other, fn));
   }
 
   /**
@@ -7445,9 +7445,9 @@ export class ModuleAnalysis extends Operations {
   }
 
   /** Whether a call names a function directly (through imports), the way its module finds its call sites. */
-  private isDirectCall(call: Ast.CallExpression, fn: FnNode): boolean {
+  private isDirectCall(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): boolean {
     const k = this.kind;
-    const symbol = this.calleeTarget(call.expression, 'literal')?.symbol;
+    const symbol = this.calleeTarget(this.calleeOf(call), 'literal')?.symbol;
     const declaration = (symbol?.valueDeclaration ?? symbol?.declarations[0])?.resolve();
     if (!declaration) return false;
     let target: Ast.Node | undefined = declaration;
@@ -7470,11 +7470,11 @@ export class ModuleAnalysis extends Operations {
    */
   callersOf(fn: FnNode): { base: string; start: number }[] {
     const k = this.kind;
-    const calls = this.prepare().calls.filter((call): call is Ast.CallExpression => call.kind === k.CallExpression);
+    const calls = this.consumerCalls();
     if (!this.calleesFetched) {
       this.calleesFetched = true;
       this.prefetchSymbols(calls.flatMap((call) => {
-        const name = this.nameNodeOf(call.expression);
+        const name = this.nameNodeOf(this.calleeOf(call));
         return name ? [name] : [];
       }));
     }
@@ -7486,12 +7486,12 @@ export class ModuleAnalysis extends Operations {
     return out;
   }
 
-  consumerBase(call: Ast.CallExpression, fn: FnNode): string | undefined {
+  consumerBase(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode): string | undefined {
     // A definition is run by passing it, not by calling it: named after the definition.
-    const use = this.isFunctionLiteral(fn) && this.definitionUse(call);
+    const use = this.isFunctionLiteral(fn) && call.kind === this.kind.CallExpression && this.definitionUse(call as Ast.CallExpression);
     if (use) return use.kind !== 'preload' && use.kind !== 'live' && same(use.fn, fn) ? this.consumerBases().get(`${keyOf(call)}#definition`) : undefined;
     if (!this.callsFunction(call, fn)) return undefined;
-    const callee = this.skipOuter(call.expression);
+    const callee = this.skipOuter(this.calleeOf(call));
     if (callee.kind !== this.kind.ConditionalExpression) return this.consumerBases().get(keyOf(call));
     // A conditional callee: named after the branch that runs it.
     for (const branch of this.branchesOf(callee)) {
@@ -7516,6 +7516,16 @@ export class ModuleAnalysis extends Operations {
     if (callee.kind === k.PropertyAccessExpression) return (callee as Ast.PropertyAccessExpression).name.text;
     if (callee.kind === k.ElementAccessExpression) return this.calleeTarget(callee, 'literal')?.text;
     return undefined;
+  }
+
+  /**
+   * The calls that may read what a function returns through a consumer fragment, in source order: calls, and tagged
+   * templates, whose tag runs its function as a call does (`firstTodo\`1\``, as `firstTodo(strings)`).
+   */
+  private consumerCalls(): (Ast.CallExpression | Ast.TaggedTemplateExpression)[] {
+    const { calls, tags } = this.prepare();
+    // (Both are collected in source order: a stable sort by start keeps each one's.)
+    return [...calls.filter((call): call is Ast.CallExpression => call.kind === this.kind.CallExpression), ...tags].sort((a, b) => a.pos - b.pos);
   }
 
   /** The consumer base name of every call in the module that names its callee, computed in one pass. */
@@ -7543,9 +7553,8 @@ export class ModuleAnalysis extends Operations {
       return '';
     };
     // Calls are collected in source order, so ordinals count the calls before each one.
-    for (const call of this.prepare().calls) {
-      if (call.kind !== k.CallExpression) continue;
-      const callee = this.skipOuter((call as Ast.CallExpression).expression);
+    for (const call of this.consumerCalls()) {
+      const callee = this.skipOuter(this.calleeOf(call));
       const name = (name: string, key: string) => {
         const counter = `${ownerKey(call)}:${name}`;
         const ordinal = (ordinals.get(counter) ?? 0) + 1;
@@ -7562,7 +7571,7 @@ export class ModuleAnalysis extends Operations {
       const named = this.branchName(callee);
       if (named !== undefined) name(named, keyOf(call));
       // `startQuery(issue, n)`: what it reads is named after the definition, `<Module>_<function>_issue`.
-      const use = this.definitionUse(call as Ast.CallExpression);
+      const use = call.kind === k.CallExpression ? this.definitionUse(call) : undefined;
       const definition = use && use.kind !== 'preload' && use.kind !== 'live' ? this.branchName(use.arg) : undefined;
       if (definition !== undefined) name(definition, `${keyOf(call)}#definition`);
     }
@@ -7570,7 +7579,7 @@ export class ModuleAnalysis extends Operations {
   }
 
   /** The fragment a direct call reads what `fn` returns at a member path through (`split`: one of several types, see `Returned`). */
-  private consumerFragment(call: Ast.CallExpression, fn: FnNode, path: readonly string[], on: string, split?: true): FragmentIR | undefined {
+  private consumerFragment(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, path: readonly string[], on: string, split?: true): FragmentIR | undefined {
     const base = this.consumerBase(call, fn);
     if (!base) return undefined;
     const name = consumerNameOn(base, path, split && on);
@@ -7590,7 +7599,7 @@ export class ModuleAnalysis extends Operations {
         arguments: [],
         start: call.getStart(this.sourceFile),
         end: call.end,
-        consumer: this.functionName(fn) ?? this.text(call.expression),
+        consumer: this.functionName(fn) ?? this.text(this.calleeOf(call)),
       };
       this.fragments.set(name, fragment);
       this.consumers.set(fragment, fragment.consumer!);
@@ -7632,6 +7641,16 @@ export class ModuleAnalysis extends Operations {
           }
         };
         visit(this.host.summaryFor(fn), []);
+      }
+    }
+    // A tag named where it is used (`firstTodo\`1\``): the functions it runs, as `resolveTagged` follows them.
+    for (const tagged of this.prepare().tags) {
+      if (this.operationsByCall.get(keyOf(tagged)) || (!this.carriedAt(tagged).length && !this.typeHolds(this.typeAt(tagged)) && !this.isObjectish(this.typeAt(tagged)))) continue;
+      const found = this.functionsCalled(tagged.tag);
+      if (found.unknown || found.params.length) continue;
+      for (const declared of found.fns) {
+        const fn = this.implementationOf(declared) ?? declared;
+        this.visitQueryReturns(this.host.summaryFor(fn), [], (path, on, split) => this.consumerFragment(tagged, fn, path, on, split));
       }
     }
   }
@@ -15072,10 +15091,23 @@ export class ModuleAnalysis extends Operations {
         continue;
       }
       const name = path.filter((segment) => segment !== ELEMENT).join('.');
+      const list = this.text(unknown);
+      // Its type is all that is known: the function may call what the items hold, or only add to the list.
+      const may = `Cannot see which functions "${list}" holds: "${this.calleeText(node)}" may call the "${name}" of its items with schema data, ` +
+        'and what those functions read has to be added to the query';
+      // A const list that some module adds to (it may be the function it is handed to): where.
+      const held = this.skipOuter(unknown);
+      const declaration = held.kind === this.kind.Identifier ? this.declarationOf(held) : undefined;
+      const writer = declaration?.kind === this.kind.VariableDeclaration ? this.host.listWriter(declaration as Ast.VariableDeclaration) : undefined;
+      if (writer) {
+        this.report('error', codes.callbackUnbound, unknown,
+          `${may}, but ${this.changedAt(list, writer, true)}. Write every item where "${list}" is declared and have no module add to it or change ` +
+          `its items (\`[...${list}, more]\` makes another list instead).`, { recipe: 'write-holder-out' });
+        return;
+      }
       this.report('error', codes.callbackUnbound, unknown,
-        `Cannot see which functions "${this.text(unknown)}" holds: "${this.calleeText(node)}" calls the "${name}" of its items with schema data, ` +
-        'and what those functions read has to be added to the query. Pass a list written here (or a const holding one that nothing adds to), ' +
-        'with functions written in it or declared in this project.', { recipe: 'const-written-list' });
+        `${may}. Pass a list written here (or a const holding one that nothing adds to), with functions written in it or declared in this project.`,
+        { recipe: 'const-written-list' });
       return;
     }
   }

@@ -773,6 +773,7 @@ analysis.
 | `expandArguments` | 1 | nodes | a const's initializer (an array literal spread into a call), where `unchangedList` finds nothing changes it (this module: `assignedWrite`; another: the host's `listWriter`) |
 | `passCallbacks` | 1 | nodes | the function a call runs |
 | `bindCallbacks` | 4 | nodes | the function a call runs |
+| `bindListedCallbacks` | 1 | nodes | the kind of a held list's declaration (a message only: where a module changes it, the host's `listWriter`) |
 | `callbacksIn` | 3 | nodes | a variable's kind and initializer |
 | `readLazyComponent` | 1 | nodes | what a loaded module exports (through `exportsNamed`), followed to a function |
 | `constLoader` | 1 | nodes | a const's initializer (a loader) |
