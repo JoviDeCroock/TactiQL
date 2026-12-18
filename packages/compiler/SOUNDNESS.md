@@ -928,6 +928,15 @@ the table of `test/textReads.test.ts`. A node, or a function the checker API han
 only in a frame's own results or in a `ReadingCache`: one kept anywhere else is read later by a
 frame that never asked for it, which records nothing.
 
+The record is not all a module depends on: the checker hands an analysis types made from files
+whose nodes it never resolves (a union of keys two imports away, a re-export retargeted to
+another file). So an edit makes fall (`Compiler.lastEdit`) every frame whose module or recorded
+reads the edited file is, every frame of a module that imports, at any depth and through
+re-exports, an edited file whose declaration output changed or that has a syntax error (whose
+emit says nothing), and every frame that entered one that fell. A declaration file or JSON
+counts by its text. A file that is no file of the program (a config file, a schema), a
+package's file, or a file created or deleted makes every frame fall.
+
 A dev server asks the session what a change affects (`BuildSession.changed`), and the session
 holds every use. Webpack, Rspack and Next's loader hold only the files a module's output
 depends on (`SessionResult.dependencies`) and compile it again when one of them changes. An
