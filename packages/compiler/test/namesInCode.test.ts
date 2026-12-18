@@ -61,7 +61,8 @@ async function missing(root: string, backend: BackendName, config?: object): Pro
 describe.each<BackendName>(['typescript', 'tsrs'])('the names a module\'s code holds, on %s', (backend) => {
   it('are listed for every operation, fragment and part name in the soundness project\'s outputs', async () => {
     expect(await missing(join(here, 'fixtures', 'soundness'), backend, { schema: 'schema.graphql' })).toEqual([]);
-  }, compileLimit(15));
+    // The soundness project gains fixtures with every rule: alone it takes 40 s of CPU now (15 when this test was written).
+  }, compileLimit(40));
 
   // A `<Later>` part's label in a module that spreads its fragment and runs no operation.
   it('are listed for every part label in the later project\'s outputs', async () => {
