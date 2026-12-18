@@ -619,6 +619,40 @@ function readsAtIn(compiler: Compiler, file: string, offset: number): ReadsAt | 
   return { ...named, reads: [...reads.values()].sort(byPlace) };
 }
 
+/**
+ * Where the generated module declares a field (`Todo.title`): its member's name in the interface of the type, where
+ * `readsAt` answers for it; an editor's "find references" lists it as the declaration. Read as text, as `readsAt` reads
+ * it; undefined for a field the module has no member of (an input type's, a type the schema does not have).
+ */
+export function generatedMember(compiler: Compiler, field: string): { file: string; start: number; end: number } | undefined {
+  const frame = compiler.questionFrame();
+  return frame ? within(frame, () => generatedMemberIn(compiler, field)) : generatedMemberIn(compiler, field);
+}
+
+function generatedMemberIn(compiler: Compiler, field: string): { file: string; start: number; end: number } | undefined {
+  const [type, name] = field.split('.');
+  const file = compiler.config.output;
+  const text = compiler.sourceTextOf(file);
+  if (text === undefined || !type || !name) return undefined;
+  const head = `export interface ${type} {\n`;
+  let at = text.startsWith(head) ? 0 : text.indexOf(`\n${head}`) + 1;
+  if (at === 0 && !text.startsWith(head)) return undefined;
+  at += head.length;
+  // Its lines, up to the one at the margin that closes it.
+  while (at < text.length && text[at] !== '}') {
+    const end = text.indexOf('\n', at);
+    const line = text.slice(at, end < 0 ? text.length : end);
+    const member = MEMBER.exec(line);
+    if (member?.[2] === name) {
+      const start = at + 2 + (member[1]?.length ?? 0);
+      return { file, start, end: start + name.length };
+    }
+    if (end < 0) break;
+    at = end + 1;
+  }
+  return undefined;
+}
+
 /** A member of the generated module's interface for an object type, on its first line: `  readonly title: string;`, `  todos(args?: ...)`. */
 const MEMBER = /^ {2}(readonly )?([_A-Za-z][_0-9A-Za-z]*)(?:<\$R>)?\??[(:]/;
 
