@@ -244,7 +244,7 @@ export class Project {
   /** Gives the worker the job that is due, when it is free. */
   private pump(): void {
     if (this.state !== 'ready' || this.schedule.busy || !this.checker.running) return;
-    const job = this.schedule.next(this.documents, () => this.published.fileScope());
+    const job = this.schedule.next(this.documents, () => this.published.fileScope(), (path) => this.generated.has(path));
     if (!job) return;
     if (this.host.holdJobs) {
       this.schedule.held = job;

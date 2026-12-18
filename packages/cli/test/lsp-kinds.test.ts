@@ -30,7 +30,7 @@ async function changedByStages(config: ResolvedConfig): Promise<string[]> {
   const compiler = await Compiler.create(config, undefined, { writes: false });
   try {
     const job = (stage: Stage, files: string[] = []) =>
-      runJob(compiler, { type: 'job', stage, files, generation: 0, overlay: {}, restored: [], changed: [], created: [], deleted: [] });
+      runJob(compiler, { type: 'job', stage, files, generation: 0, overlay: {}, asOnDisk: {}, restored: [], changed: [], created: [], deleted: [] });
     const full = byFile(job('full'));
     const changed: string[] = [];
     for (const file of compiler.sourceFiles()) {

@@ -10,8 +10,14 @@ import { wireOf, type Job, type JobResult, type WireDiagnostic } from './wire.ts
 
 export function runJob(c: Compiler, job: Job): JobResult {
   const started = performance.now();
-  if (Object.keys(job.overlay).length || job.restored.length || job.changed.length || job.created.length || job.deleted.length) {
-    c.update({ overlay: job.overlay, restored: job.restored, changed: job.changed, created: job.created, deleted: job.deleted });
+  // A document the checker reads as the file, whose file it last read with other text: read again.
+  const changed = [...job.changed];
+  for (const [file, text] of Object.entries(job.asOnDisk)) {
+    const held = c.sourceTextOf(file);
+    if (held !== undefined && held !== withoutBom(text) && !changed.includes(file)) changed.push(file);
+  }
+  if (Object.keys(job.overlay).length || job.restored.length || changed.length || job.created.length || job.deleted.length) {
+    c.update({ overlay: job.overlay, restored: job.restored, changed, created: job.created, deleted: job.deleted });
   }
   const wire = wireOf((file) => c.sourceTextOf(file));
   const covered: string[] = [];
@@ -71,4 +77,9 @@ export function runJob(c: Compiler, job: Job): JobResult {
     covered.push(...c.sourceFiles());
   }
   return { type: 'result', stage: job.stage, generation: job.generation, covered, outside, diagnostics, ms: performance.now() - started };
+}
+
+/** A text as the checker holds it: without a leading byte order mark. */
+function withoutBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }

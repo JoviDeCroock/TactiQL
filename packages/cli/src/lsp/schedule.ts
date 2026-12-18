@@ -121,9 +121,10 @@ export class Schedule {
   /**
    * The job that is due, now the worker is free (it is `busy` from now on), with the changes
    * since the last one: the overlays of `documents` that are not sent yet, the files read again.
-   * `fileScope`: what a `file` stage checks besides the files queued and the open documents.
+   * `fileScope`: what a `file` stage checks besides the files queued and the open documents;
+   * `generated`: a file the checker has from memory, whatever the document says.
    */
-  next(documents: ReadonlyMap<string, Document>, fileScope: () => Iterable<string>): Job | undefined {
+  next(documents: ReadonlyMap<string, Document>, fileScope: () => Iterable<string>, generated: (path: string) => boolean): Job | undefined {
     let stage: Stage;
     let files: string[] = [];
     if (this.moduleDue && this.moduleQueue.size) {
@@ -141,14 +142,18 @@ export class Schedule {
       return undefined;
     }
     const job: Job = {
-      type: 'job', stage, files, generation: this.generation, overlay: {},
+      type: 'job', stage, files, generation: this.generation, overlay: {}, asOnDisk: {},
       restored: [...this.restore], changed: [...this.disk.changed], created: [...this.disk.created], deleted: [...this.disk.deleted],
     };
     this.restore.clear();
     for (const set of Object.values(this.disk)) set.clear();
     for (const path of job.restored) this.sent.delete(path);
     for (const document of documents.values()) {
-      if (!document.overlaid || this.sent.get(document.path) === document.text) continue;
+      if (!document.overlaid) {
+        if (!generated(document.path)) job.asOnDisk[document.path] = document.text;
+        continue;
+      }
+      if (this.sent.get(document.path) === document.text) continue;
       job.overlay[document.path] = document.text;
       this.sent.set(document.path, document.text);
     }

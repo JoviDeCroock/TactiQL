@@ -17,6 +17,12 @@ export interface Job {
   generation: number;
   /** Changes since the last job: the compiler's `update`. */
   overlay: Record<string, string>;
+  /**
+   * The text of each open document the checker reads as the file: a file written with no watched
+   * change since the checker last read it (a save before its change was checked, a document opened
+   * and saved at once) is read again first, so that the job checks what the document says.
+   */
+  asOnDisk: Record<string, string>;
   restored: string[];
   changed: string[];
   created: string[];
