@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { Kind, parse, visit } from 'graphql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
+import { countRequests } from '../bench/app.ts';
 import {
   Compiler,
   fieldReads,
@@ -24,6 +25,7 @@ import {
   type ReadOperation,
   type SnapshotField,
 } from '../src/index.ts';
+import { withinMeasure } from './measures.ts';
 
 const here = import.meta.dirname;
 const examples = join(here, '..', '..', '..', 'examples');
@@ -140,6 +142,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads an editor asks about i
       own.close();
     }
     const sound = await Compiler.create(resolveConfig({ root: soundness, schema: 'schema.graphql', backend, keyFields: false }));
+    const counted = countRequests(sound);
     try {
       // `tag\`1\`.text`, with a tag the compiler cannot follow: TACTIQL1001, and the field it would select.
       const tagged = join(soundness, 'src', 'soundness', 'taggedByValue.ts');
@@ -152,10 +155,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads an editor asks about i
         diagnostics: [{ code: 'TACTIQL1001', recipe: 'call-it-by-name' }],
       });
       expect([...sound.textReads().unattributed.keys()], 'read with no frame').toEqual([]);
+      withinMeasure('readsSoundness', counted);
     } finally {
       sound.close();
     }
-  }, compileLimit(4));
+  }, compileLimit(MEASURES.readsSoundness.cpu));
 });
 
 const copies: string[] = [];
