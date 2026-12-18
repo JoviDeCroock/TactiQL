@@ -42,7 +42,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   packageDirs: 'whether a directory is a package: the file system',
   tactiqlDirs: 'whether a directory holds TactiQL: the file system',
   filesInSnapshot: "the program's file names",
-  snapshotData: "plain data built from analyses and links (fieldReads' index), no nodes; each analysis and link records its reads in its own frame",
+  snapshotData: "plain data built from analyses and links (fieldReads' index, the operations' documents for reads.ts), no nodes; each analysis and link records its reads in its own frame",
 };
 
 describe('text reads', () => {

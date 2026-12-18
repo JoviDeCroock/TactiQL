@@ -2,15 +2,28 @@
  * What an editor asks of reads (reads.ts): the read at a position, or every read in a range, what it selects, where it
  * lands and the operations that fetch it because of it; every read of a field in the project. All plain data.
  */
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, fieldReads, loadConfig, readAt, readsIn, resolveConfig, UnknownCoordinate, type BackendName } from '../src/index.ts';
+import {
+  Compiler,
+  fieldReads,
+  loadConfig,
+  operationFields,
+  readAt,
+  readIndex,
+  readsIn,
+  resolveConfig,
+  UnknownCoordinate,
+  type BackendName,
+  type ReadBecause,
+} from '../src/index.ts';
 
 const here = import.meta.dirname;
-const todos = join(here, '..', '..', '..', 'examples', 'todos');
+const examples = join(here, '..', '..', '..', 'examples');
+const todos = join(examples, 'todos');
 const app = join(here, 'fixtures', 'app');
 const soundness = join(here, 'fixtures', 'soundness');
 
@@ -192,4 +205,96 @@ describe.each<BackendName>(['typescript', 'tsrs'])('every read of a field, on %s
       compiler.close();
     }
   }, compileLimit(8));
+});
+
+function add(map: Map<string, Set<string>>, key: string, value?: string): void {
+  const set = map.get(key) ?? map.set(key, new Set()).get(key)!;
+  if (value !== undefined) set.add(value);
+}
+
+/**
+ * Holds reads.ts to `print --fields` over a project: every reason of a row that is code reading the field (`read`,
+ * `structural`) is the read `readAt` finds at that position, naming that operation, response path and fragments; every
+ * operation a read names has a row there that lists the read; `fieldReads` of a row's field lists each of its reads;
+ * the first stage gives each read as the second does, without operations; and nothing is read outside a frame.
+ */
+function sameAsFields(compiler: Compiler): { rows: number; readRows: number; reads: number; otherType: number } {
+  const index = readIndex(compiler);
+  const rows = new Map<string, Set<string>>();
+  const fields = new Map<string, Set<string>>();
+  let count = 0;
+  let readRows = 0;
+  for (const operation of compiler.check().operations) {
+    for (const row of operationFields(compiler, operation, index).rows) {
+      count++;
+      const reads = row.because.filter((entry): entry is ReadBecause => entry.kind === 'read' || entry.kind === 'structural');
+      if (reads.length) readRows++;
+      for (const entry of reads) {
+        const at = `${entry.file}:${entry.line}:${entry.column}`;
+        add(rows, at, `${operation.name} ${row.path} ${entry.via.join('>')}`);
+        add(fields, `${row.on}.${row.field}`, at);
+      }
+    }
+  }
+  const found = new Map<string, Set<string>>();
+  /** The types each read selects a field on, by position and field (`fieldReads` lists it under those). */
+  const typesAt = new Map<string, Set<string>>();
+  for (const file of compiler.sourceFiles()) {
+    const analysis = compiler.analyze(file);
+    if (!analysis || analysis.file !== file) continue;
+    for (const read of readsIn(compiler, file, 0, analysis.sourceText.length, { operations: true })) {
+      const lines = analysis.sourceText.slice(0, read.at).split('\n');
+      const at = `${file}:${lines.length}:${lines.at(-1)!.length + 1}`;
+      add(found, at);
+      for (const operation of read.operations ?? []) add(found, at, `${operation.name} ${operation.path.join('.')} ${operation.via.join('>')}`);
+      for (const coordinate of read.coordinates) add(typesAt, `${at} ${coordinate.field}`, coordinate.type);
+      // The first stage gives the read as the second does. (Not a place handing data to a structural type, which
+      // `readAt` there gives as the read whose landings it adds, nor a read of a value typed like `{ name: string }`,
+      // found only with operations.)
+      if (read.kind !== 'structural') {
+        const fast = readAt(compiler, file, read.at);
+        expect([at, fast && { ...fast, diagnostics: [] }]).toEqual([at, { ...read, operations: undefined, diagnostics: [] }]);
+      }
+    }
+  }
+  const missing = [...rows].flatMap(([at, entries]) => [...entries].filter((entry) => !found.get(at)?.has(entry)).map((entry) => `${at} ${entry}`));
+  expect(missing, 'a reason print --fields gives that readsIn does not').toEqual([]);
+  const extra = [...found].flatMap(([at, entries]) => [...entries].filter((entry) => !rows.get(at)?.has(entry)).map((entry) => `${at} ${entry}`));
+  expect(extra, 'an operation readsIn names whose row in print --fields does not list the read').toEqual([]);
+  // A row is one response path; selected under inline fragments of several types (`... on Todo { id } ... on User { id }`)
+  // it names one of them (`on`), and a read in the other's branch is listed under the type it is read on.
+  const listed = (coordinate: string) => new Set(fieldReads(compiler, coordinate).map((read) => `${read.file}:${read.line}:${read.column}`));
+  let otherType = 0;
+  for (const [coordinate, positions] of fields) {
+    const here = listed(coordinate);
+    const field = coordinate.slice(coordinate.indexOf('.') + 1);
+    const unlisted = [...positions].filter((at) => {
+      if (here.has(at)) return false;
+      otherType++;
+      return ![...(typesAt.get(`${at} ${field}`) ?? [])].some((type) => listed(`${type}.${field}`).has(at));
+    });
+    expect([coordinate, unlisted]).toEqual([coordinate, []]);
+  }
+  expect([...compiler.textReads().unattributed.keys()], 'read with no frame').toEqual([]);
+  return { rows: count, readRows, reads: found.size, otherType };
+}
+
+describe.each<BackendName>(['typescript', 'tsrs'])('the reads an editor finds are the reasons print --fields gives, on %s', (backend) => {
+  it('over the fixture app', async () => {
+    const compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend }));
+    try {
+      expect(sameAsFields(compiler).readRows).toBeGreaterThan(100);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(40));
+
+  it.each(readdirSync(examples).filter((name) => readdirSync(join(examples, name)).includes('tactiql.config.ts')))('over %s', async (name) => {
+    const compiler = await Compiler.create({ ...(await loadConfig(join(examples, name))), backend });
+    try {
+      expect(sameAsFields(compiler).readRows).toBeGreaterThan(0);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(15));
 });

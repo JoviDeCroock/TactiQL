@@ -11,13 +11,13 @@
  * editor shows the first and completes it with the second. A read of a value typed like `{ name: string }` is selected
  * where callers hand schema data in: it is found only with `operations`.
  */
-import { isInterfaceType, isObjectType } from 'graphql';
+import { isInterfaceType, isObjectType, isUnionType, type DocumentNode } from 'graphql';
 import type { ReadProvenance, StructuralSelection } from './analysis-results.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
-import { formatConditions, whyAtOffset, whyIncludedIn, whyReadOffsets, type WhyInclusion, type WhyResult } from './why.ts';
+import { documentSelects, formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
 export interface FieldCoordinate {
@@ -96,48 +96,70 @@ export interface ReadOptions {
   operations?: boolean;
 }
 
+/** What the operations stage asks of one module: its `why`, made when first asked, and the documents it parsed. */
+class Asking {
+  private module: WhyOfModule | undefined;
+  readonly documents = new Map<string, DocumentNode | null>();
+  readonly compiler: Compiler;
+  readonly analysis: ModuleAnalysis;
+  constructor(compiler: Compiler, analysis: ModuleAnalysis) {
+    this.compiler = compiler;
+    this.analysis = analysis;
+  }
+  get why(): WhyOfModule {
+    return (this.module ??= whyOfModule(this.compiler, this.analysis.file)!);
+  }
+}
+
 /** The innermost read at an offset of a module; undefined where nothing is read. */
 export function readAt(compiler: Compiler, file: string, offset: number, options: ReadOptions = {}): ReadAt | undefined {
   const analysis = compiler.analyze(file);
-  if (!analysis) return undefined;
+  return analysis && readAtIn(analysis, offset, new Asking(compiler, analysis), options);
+}
+
+function readAtIn(analysis: ModuleAnalysis, offset: number, asking: Asking, options: ReadOptions): ReadAt | undefined {
+  const { compiler } = asking;
+  const file = analysis.file;
   const read = analysis.readAt(offset);
   if (read) {
     const described = describeRead(compiler, analysis, read);
     if (!options.operations) return described;
     // As `why` at the read's name, which `whyFile` and `print --fields` take it at.
-    const result = whyAtOffset(compiler, file, read.at);
+    const result = asking.why.at(read.at);
     return {
       ...described,
-      diagnostics: result ? result.diagnostics.filter((diagnostic) => diagnostic.file === file).map(plainDiagnostic) : described.diagnostics,
-      operations: operationsOf(compiler, result?.operations ?? []),
+      diagnostics: result.diagnostics.filter((diagnostic) => diagnostic.file === file).map(plainDiagnostic),
+      operations: operationsOf(asking, result.operations),
     };
   }
   const site = innermostSite(analysis.structural, offset);
-  if (site) return withSiteOperations(compiler, analysis, describeSite(compiler, analysis, site), site, options);
+  if (site) return withSiteOperations(asking, describeSite(compiler, analysis, site), site, options);
   if (!options.operations) return undefined;
-  const result = whyAtOffset(compiler, file, offset);
-  return result?.kind === 'structural' && result.read ? describePlain(compiler, analysis, result, offset) : undefined;
+  const result = asking.why.at(offset);
+  return result.kind === 'structural' && result.read ? describePlain(asking, result, offset) : undefined;
 }
 
 /** Every read that starts in a range of a module (a selection, a component), in source order. */
 export function readsIn(compiler: Compiler, file: string, start: number, end: number, options: ReadOptions = {}): ReadAt[] {
   const analysis = compiler.analyze(file);
   if (!analysis) return [];
+  const asking = new Asking(compiler, analysis);
   const out: ReadAt[] = [];
-  const offsets = options.operations ? whyReadOffsets(compiler, file, start, end) : analysis.readsIn(start, end).map((read) => read.at);
+  const offsets = options.operations ? asking.why.readOffsets(start, end) : analysis.readsIn(start, end).map((read) => read.at);
   for (const offset of new Set(offsets)) {
-    const read = readAt(compiler, file, offset, options);
+    const read = readAtIn(analysis, offset, asking, options);
     // (A structural site found at the name of a read is listed below, once.)
     if (read && read.at === offset) out.push(read);
   }
   for (const site of analysis.structural) {
-    if (site.start >= start && site.start <= end) out.push(withSiteOperations(compiler, analysis, describeSite(compiler, analysis, site), site, options));
+    if (site.start >= start && site.start <= end) out.push(withSiteOperations(asking, describeSite(compiler, analysis, site), site, options));
   }
   return out.sort((a, b) => a.at - b.at || a.start - b.start);
 }
 
 /** A read of a structurally typed value, from `why`: selected where callers hand schema data in (`selectedAt`). */
-function describePlain(compiler: Compiler, analysis: ModuleAnalysis, result: WhyResult, at: number): ReadAt {
+function describePlain(asking: Asking, result: WhyResult, at: number): ReadAt {
+  const { compiler, analysis } = asking;
   const coordinates: FieldCoordinate[] = [];
   const roots: ReadRoot[] = [];
   for (const selected of result.selectedAt) {
@@ -155,24 +177,34 @@ function describePlain(compiler: Compiler, analysis: ModuleAnalysis, result: Why
     coordinates,
     roots,
     diagnostics: result.diagnostics.filter((diagnostic) => diagnostic.file === analysis.file).map(plainDiagnostic),
-    operations: operationsOf(compiler, result.operations),
+    operations: operationsOf(asking, result.operations),
   };
 }
 
-function withSiteOperations(compiler: Compiler, analysis: ModuleAnalysis, read: ReadAt, site: StructuralSelection, options: ReadOptions): ReadAt {
+function withSiteOperations(asking: Asking, read: ReadAt, site: StructuralSelection, options: ReadOptions): ReadAt {
   if (!options.operations) return read;
   const path = read.roots[0]?.path;
-  return { ...read, operations: path ? operationsOf(compiler, whyIncludedIn(compiler, analysis.file, site.root, path)) : [] };
+  return { ...read, operations: path ? operationsOf(asking, asking.why.includedIn(site.root, path)) : [] };
+}
+
+/** The document of each operation of the project, by file and name: a whole check, once per snapshot. */
+function documentsOf(compiler: Compiler): ReadonlyMap<string, string> {
+  return compiler.perSnapshot('documents', () => new Map(compiler.check().operations.map((operation) => [`${operation.file}\0${operation.name}`, operation.document])));
 }
 
 /** The operations `why` says include a read, each once, with where it starts. */
-function operationsOf(compiler: Compiler, inclusions: readonly WhyInclusion[]): ReadOperation[] {
+function operationsOf(asking: Asking, inclusions: readonly WhyInclusion[]): ReadOperation[] {
+  const { compiler, documents } = asking;
   const out: ReadOperation[] = [];
   const seen = new Set<string>();
   for (const inclusion of inclusions) {
     const key = JSON.stringify([inclusion.operation.file, inclusion.operation.name, inclusion.via, inclusion.path]);
     if (seen.has(key)) continue;
     seen.add(key);
+    // A fragment argument the operation passes as a constant can leave the field out (`compact` given as `true` around
+    // `compact ? null : todo.done`): the operation spreads the fragment but does not fetch the field.
+    const document = documentsOf(compiler).get(`${inclusion.operation.file}\0${inclusion.operation.name}`);
+    if (document !== undefined && !documentSelects(document, inclusion.path, documents)) continue;
     const ir = compiler.analyze(inclusion.operation.file)?.operations.find((operation) => operation.name === inclusion.operation.name);
     const when = formatConditions(inclusion.conditions);
     out.push({
@@ -357,14 +389,20 @@ export class UnknownCoordinate extends Error {
   }
 }
 
-/** `Type.field` of an object or interface type of the schema; `UnknownCoordinate` naming the nearest otherwise. */
+/**
+ * `Type.field` of an object or interface type of the schema, or `Type.__typename` of any type with fields or a union;
+ * `UnknownCoordinate` naming the nearest otherwise.
+ */
 export function schemaCoordinate(compiler: Compiler, coordinate: string): { type: string; field: string } {
   const match = /^([_A-Za-z][_0-9A-Za-z]*)\.([_A-Za-z][_0-9A-Za-z]*)$/.exec(coordinate);
   if (!match) throw new UnknownCoordinate(`"${coordinate}" is no field: write it as Type.field, like Todo.text.`, undefined);
   const typeName = match[1]!;
   const fieldName = match[2]!;
-  const types = Object.values(compiler.schema.schema.getTypeMap()).filter((type) => (isObjectType(type) || isInterfaceType(type)) && !type.name.startsWith('__'));
+  const typename = fieldName === '__typename';
+  const types = Object.values(compiler.schema.schema.getTypeMap())
+    .filter((type) => (isObjectType(type) || isInterfaceType(type) || (typename && isUnionType(type))) && !type.name.startsWith('__'));
   const type = types.find((candidate) => candidate.name === typeName);
+  if (type && typename) return { type: typeName, field: fieldName };
   if (!type || !(isObjectType(type) || isInterfaceType(type))) {
     const nearest = closest(typeName, types.map((candidate) => candidate.name));
     throw new UnknownCoordinate(`The schema has no object or interface type "${typeName}"${nearest ? `: did you mean ${nearest}.${fieldName}?` : '.'}`, nearest && `${nearest}.${fieldName}`);
@@ -461,6 +499,11 @@ export function fieldReads(compiler: Compiler, coordinate: string): FieldRead[] 
   if (isInterfaceType(named)) {
     const implementations = schema.getImplementations(named);
     for (const each of [...implementations.objects, ...implementations.interfaces]) types.add(each.name);
+  }
+  if (isUnionType(named)) for (const member of named.getTypes()) types.add(member.name);
+  // `__typename` read on a union of the type (`result.__typename` of a SearchResult).
+  if (field === '__typename' && isObjectType(named)) {
+    for (const each of Object.values(schema.getTypeMap())) if (isUnionType(each) && each.getTypes().some((member) => member.name === type)) types.add(each.name);
   }
   const index = fieldReadIndex(compiler);
   return [...types]

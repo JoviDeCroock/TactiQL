@@ -1449,24 +1449,26 @@ export function untypedReadsOnLine(compiler: Compiler, file: string, line: numbe
   });
 }
 
-/** `why` at an offset of a module, as `why` at its line and that column (for reads.ts). */
-export function whyAtOffset(compiler: Compiler, file: string, offset: number, options: WhyOptions = {}): WhyResult | undefined {
+/** One module's `why`, asked many times (for reads.ts). */
+export interface WhyOfModule {
+  /** `why` at an offset, as at its line and that column. */
+  at(offset: number): WhyResult;
+  /** Where the name of each read that starts in a range is, schema data or structural, as `whyFile` takes them. */
+  readOffsets(start: number, end: number): number[];
+  /** The operations that include the field of a root of the module at a response path, as `structuralSites` gives them. */
+  includedIn(root: RootIR, path: string[]): WhyInclusion[];
+}
+
+/** `why` of a module, keeping what it finds between questions, as `whyFile` does (for reads.ts). */
+export function whyOfModule(compiler: Compiler, file: string, options: WhyOptions = {}): WhyOfModule | undefined {
   const analysis = compiler.analyze(file);
   if (!analysis) return undefined;
   const context = new Why(compiler, analysis, options);
-  return context.at(context.position(offset).line, offset, true);
-}
-
-/** Where the name of each read that starts in a range of a module is, schema data or structural, as `whyFile` takes them (for reads.ts). */
-export function whyReadOffsets(compiler: Compiler, file: string, start: number, end: number): number[] {
-  const analysis = compiler.analyze(file);
-  return analysis ? new Why(compiler, analysis).readsIn(start, end) : [];
-}
-
-/** The operations that include the field of a root of a module at a response path, as `structuralSites` gives them (for reads.ts). */
-export function whyIncludedIn(compiler: Compiler, file: string, root: RootIR, path: string[], options: WhyOptions = {}): WhyInclusion[] {
-  const analysis = compiler.analyze(file);
-  return analysis ? new Why(compiler, analysis, options).includedIn(root, path) : [];
+  return {
+    at: (offset) => context.at(context.position(offset).line, offset, true),
+    readOffsets: (start, end) => context.readsIn(start, end),
+    includedIn: (root, path) => context.includedIn(root, path),
+  };
 }
 
 /** `why` for every read of a module, schema data or structural, in source order; each one's line and column point at its name. */
@@ -1511,6 +1513,11 @@ export function formatConditions(alternatives: readonly (readonly WhyCondition[]
   const all = (conditions: readonly WhyCondition[]) => conditions.map((condition) => `${condition.include ? '' : 'not '}$${condition.variable}`).join(' and ');
   if (alternatives.length === 1) return all(alternatives[0]!);
   return alternatives.map((conditions) => `(${all(conditions)})`).join(' or ');
+}
+
+/** Whether a printed document selects a field at a response path, through its fragments (a guard folded to false leaves it out). */
+export function documentSelects(document: string, path: readonly string[], cache = new Map<string, DocumentNode | null>()): boolean {
+  return fieldsAlong(document, path, cache).length > 0;
 }
 
 /** The conditions on each way to a field of a printed document, by its response path (see `WhyInclusion.conditions`), without their sources. */
