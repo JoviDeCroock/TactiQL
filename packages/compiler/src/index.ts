@@ -53,7 +53,7 @@ export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './why.ts';
 export { boundLine, LIMIT_ARGUMENTS, listBounds, listLabel, listLimit, type ListBound, type ListField, type ListStep } from './list-bounds.ts';
-export { fieldReads, readAt, readsIn, schemaCoordinate, UnknownCoordinate, type FieldCoordinate, type FieldRead, type ReadAt, type ReadDiagnostic, type ReadOperation, type ReadOptions, type ReadRoot } from './reads.ts';
+export { fieldReads, hoverAt, readAt, readsIn, schemaCoordinate, UnknownCoordinate, type FieldCoordinate, type FieldRead, type ReadAt, type ReadDiagnostic, type ReadHover, type ReadOperation, type ReadOptions, type ReadRoot } from './reads.ts';
 export type { WhyOptions } from './why.ts';
 export {
   answerFromProject,

@@ -12,6 +12,7 @@ import { countRequests } from '../bench/app.ts';
 import {
   Compiler,
   fieldReads,
+  hoverAt,
   loadConfig,
   operationFields,
   readAt,
@@ -114,10 +115,33 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the reads of a module, from 
     const start = offsetOf(item, 'user.name');
     expect(readsIn(compiler, item, start, start + 'user.name'.length).map((read) => read.text)).toEqual(['user.name']);
   });
+
+  it('says in a hover the field, where it lands, and each operation that fetches it with how many objects', () => {
+    const at = offsetOf(item, 'avatar({ size: 24 })');
+    expect(hoverAt(compiler, item, at)).toEqual({
+      start: offsetOf(item, 'user.avatar'),
+      end: offsetOf(item, 'avatar({ size: 24 })', 'avatar({ size: 24 })'.length),
+      fields: ['User.avatar'],
+      landsIn: { kind: 'fragment', name: 'TodoItem_Avatar_user' },
+      operations: [
+        // A subscription's event: under no list.
+        { name: 'LatestTodo_todoAddedSubscription', kind: 'subscription' },
+        { name: 'TodoListQuery', kind: 'query', limits: 'up to $limit todos' },
+        // A connection's list, named with its object.
+        { name: 'feeds_allTodosPagesQuery', kind: 'query', limits: 'up to 2 todoPages.edges' },
+      ],
+      markdown: '**User.avatar** · in fragment `TodoItem_Avatar_user`\n\n' +
+        '- `LatestTodo_todoAddedSubscription` (subscription)\n' +
+        '- `TodoListQuery` · up to $limit todos\n' +
+        '- `feeds_allTodosPagesQuery` · up to 2 todoPages.edges',
+    });
+    // Nothing read: nothing to say (an editor shows its own hover).
+    expect(hoverAt(compiler, item, 0)).toBeUndefined();
+  });
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('reads an editor asks about in the fixtures, on %s', (backend) => {
-  it('says the argument a read is computed for, and what an untraced read would select', async () => {
+  it('says the argument a read is computed for, what an untraced read would select, and what a hover says of them', async () => {
     const own = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend }));
     try {
       const hooks = join(app, 'src', 'actionHooks.ts');
@@ -138,6 +162,31 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads an editor asks about i
       expect(readAt(own, conditions, offsetOf(conditions, 'todo.text', 5), { operations: true })!.operations).toEqual([
         expect.not.objectContaining({ when: expect.anything() }),
       ]);
+      // A hover: when it is fetched, and under which lists.
+      expect(hoverAt(own, conditions, offsetOf(conditions, 'todo.author?.name', 'todo.author?.'.length))).toMatchObject({
+        fields: ['User.name'],
+        landsIn: { kind: 'operation', name: 'conditions_ConditionalQuery' },
+        operations: [{ name: 'conditions_ConditionalQuery', kind: 'query', when: '($showAuthor) or ($details)', limits: 'up to 3 todos' }],
+        markdown: '**User.name** · in operation `conditions_ConditionalQuery`\n\n- `conditions_ConditionalQuery` · when `($showAuthor) or ($details)` · up to 3 todos',
+      });
+      // Two numbered lists multiply; a list without a limit, or one a variable sets, says so; past six, a count.
+      const item = join(app, 'src', 'ArgItem.tsx');
+      const comments = hoverAt(own, item, offsetOf(item, 'comments({ first: comments })'))!;
+      expect(comments.operations.slice(0, 3)).toEqual([
+        { name: 'ArgListQuery', kind: 'query', limits: 'up to 5 todos · up to 5 comments each · at most 25' },
+        { name: 'ArgList_ArgRowsQuery', kind: 'query', limits: 'unbounded todos · up to 3 comments each' },
+        { name: 'ArgList_ArgPageQuery', kind: 'query', limits: 'up to 10 todos · up to $first comments each' },
+      ]);
+      expect(comments.operations).toHaveLength(7);
+      expect(comments.markdown.split('\n').at(-1)).toBe('- and 1 more (`tactiql why`)');
+      // A read the compiler does not follow: the error's code and first sentence, no operations.
+      const binding = join(app, 'src', 'bindingErrors.tsx');
+      expect(hoverAt(own, binding, offsetOf(binding, 'todo?.text', 6))).toMatchObject({
+        fields: ['Todo.text'],
+        operations: [],
+        error: { code: 'TACTIQL1001', message: 'Cannot tell where "todo" comes from: "todo" is assigned at line 8 in a way the compiler cannot follow; assign it with "todo = value" instead.' },
+        markdown: expect.stringMatching(/^\*\*Todo\.text\*\*\n\nNot fetched: TACTIQL1001 Cannot tell where "todo" comes from/),
+      });
     } finally {
       own.close();
     }
@@ -230,6 +279,30 @@ function add(map: Map<string, Set<string>>, key: string, value?: string): void {
   const set = map.get(key) ?? map.set(key, new Set()).get(key)!;
   if (value !== undefined) set.add(value);
 }
+
+describe.each<BackendName>(['typescript', 'tsrs'])('a hover, asked on every pointer rest, on %s', (backend) => {
+  it('costs what readAt costs: every read of todos after a whole check, without checking again', async () => {
+    const own = await Compiler.create({ ...(await loadConfig(todos)), backend });
+    const counted = countRequests(own);
+    const made = () => [...counted.values()].reduce((sum, count) => sum + count, 0);
+    try {
+      own.check();
+      const check = made();
+      let hovered = 0;
+      for (const file of own.sourceFiles()) {
+        const analysis = own.analyze(file);
+        if (!analysis || analysis.file !== file) continue;
+        for (const read of readsIn(own, file, 0, analysis.sourceText.length)) if (hoverAt(own, file, read.at)) hovered++;
+      }
+      expect(hovered).toBeGreaterThan(100);
+      // Measured: 193 requests for 121 hovers after a check of 3942, on both backends. A second whole check would
+      // ask about as many as the first.
+      expect(made() - check, `${hovered} hovers after a check of ${check} requests`).toBeLessThan(check / 10);
+    } finally {
+      own.close();
+    }
+  }, compileLimit(8));
+});
 
 /**
  * Holds reads.ts to `print --fields` over a project: every reason of a row that is code reading the field (`read`,
