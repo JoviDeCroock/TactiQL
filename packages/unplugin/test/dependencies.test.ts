@@ -188,11 +188,22 @@ async function watches(root: string, state: State, rollup = false): Promise<void
   }
 }
 
+/**
+ * The backend each tool's test runs on: one, alternating across the tools, so both meet the
+ * steps (the Vite plugin's dependencies.test.ts runs the session itself on both). What a tool
+ * does with a change does not depend on the backend: the session hands it to the checker the
+ * same way whichever tool reported it, and the compiler's edit matrix
+ * (`editMatrixCut.test.ts`) compares the session's compiles with cold builds on both backends.
+ */
+const backendOf = { rollup: 'tsrs', rolldown: 'typescript', rebuild: 'typescript', watch: 'tsrs' } as const satisfies Record<string, BackendName>;
+
 describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depends on, on %s', (backend) => {
   const config = { schema: 'schema.graphql', backend };
+  /** Whether the test runs on this backend (`backendOf`). */
+  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
   const input = (root: string) => Object.fromEntries(entries.map((name) => [name, join(root, 'src', files[name]!)]));
 
-  it('Rollup watch mode', { timeout: compileLimit(10) }, async () => {
+  it.runIf(on('rollup'))('Rollup watch mode', { timeout: compileLimit(10) }, async () => {
     const root = depsProject(`rollup-${backend}`);
     const state = newState();
     const watcher = rollupWatch({
@@ -212,7 +223,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('Rolldown watch mode', { timeout: compileLimit(9) }, async () => {
+  it.runIf(on('rolldown'))('Rolldown watch mode', { timeout: compileLimit(9) }, async () => {
     const root = depsProject(`rolldown-${backend}`);
     const state = newState();
     const watcher = rolldownWatch({
@@ -233,7 +244,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('esbuild context().rebuild()', { timeout: compileLimit(2) }, async () => {
+  it.runIf(on('rebuild'))('esbuild context().rebuild()', { timeout: compileLimit(2) }, async () => {
     const root = depsProject(`esbuild-${backend}`);
     const context = await esbuild.context({
       absWorkingDir: root,
@@ -260,7 +271,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('what a compiled module depen
     }
   });
 
-  it('esbuild context().watch() follows unbundled readers without an explicit rebuild', async () => {
+  it.runIf(on('watch'))('esbuild context().watch() follows unbundled readers without an explicit rebuild', async () => {
     const root = depsProject(`esbuild-native-watch-${backend}`);
     const tsconfigFile = join(root, 'tsconfig.json');
     const tsconfig = JSON.parse(readFileSync(tsconfigFile, 'utf8'));
