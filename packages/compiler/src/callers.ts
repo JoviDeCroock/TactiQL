@@ -35,7 +35,13 @@
  */
 import { dirname, resolve } from 'node:path';
 import type { Ast, Sync } from './backend.ts';
-import { readText } from './text-reads.ts';
+import { readText, within, type ReadFrame } from './text-reads.ts';
+
+/**
+ * The frame the index finds its importers in, when first asked (not when refreshed: see `Compiler.callerIndex`): like
+ * the files it refreshes from, the files it reads are its own, recorded as names and importers, not the asker's.
+ */
+const indexFrame = (): ReadFrame => ({ id: '', file: '', texts: new Set(), entered: new Set(), barrier: true });
 
 /** A pseudo-token for files that read a property named `default`. */
 export const DEFAULT_READ = '.default';
@@ -284,6 +290,10 @@ export class CallerIndex {
    */
   private hasPackageBoundary(): boolean {
     if (this.packagesReachProject !== undefined) return this.packagesReachProject;
+    return within(indexFrame(), () => this.packageBoundaryNow());
+  }
+
+  private packageBoundaryNow(): boolean {
     const program = this.program!;
     const api = this.api!;
     const packages = program.getSourceFileNames().filter(isPackageFile);
@@ -402,6 +412,10 @@ export class CallerIndex {
 
   private resolveImporters(): Importers | null {
     if (this.importers !== undefined) return this.importers;
+    return within(indexFrame(), () => this.importersNow());
+  }
+
+  private importersNow(): Importers | null {
     try {
       const program = this.program!;
       this.resolve([...this.files.values()].map(({ source }) => source));

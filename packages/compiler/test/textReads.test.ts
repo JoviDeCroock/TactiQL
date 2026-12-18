@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, resolveConfig, type BackendName } from '../src/index.ts';
+import { Compiler, loadConfig, readIndex, resolveConfig, type BackendName } from '../src/index.ts';
 
 const src = join(import.meta.dirname, '../src');
 const read = (file: string) => readFileSync(join(src, file), 'utf8');
@@ -113,4 +113,17 @@ describe.each<BackendName>(['typescript', 'tsrs'])('text reads of the todos exam
       compiler.close();
     }
   }, compileLimit(6));
+});
+
+describe.each<BackendName>(['typescript', 'tsrs'])('text reads of print --fields asked first, on %s', (backend) => {
+  it('reads nothing outside a frame when the caller index finds the importers for it', async () => {
+    // The countries example hands data to structural types: why looks for their callers before any check ran.
+    const compiler = await Compiler.create({ ...(await loadConfig(join(import.meta.dirname, '..', '..', '..', 'examples', 'countries'))), backend });
+    try {
+      readIndex(compiler);
+      expect([...compiler.textReads().unattributed.keys()], 'read with no frame').toEqual([]);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(3));
 });
