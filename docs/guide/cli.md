@@ -172,7 +172,8 @@ a file, the project's own (no operations snapshot kept: `tactiql codegen --snaps
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
 `dependencies` are the files a module's output is computed from (what it and the modules
 whose reads or fragments its documents hold import, files declaring globals, the schema,
-the generated module, the tsconfig), `dependents` the modules whose output its reads, or the
+the generated module, the tsconfig, and the `package.json` nearest the project's files, which
+says which of them TactiQL's own packages publish), `dependents` the modules whose output its reads, or the
 reads of a module importing it, are part of, also those that do not list it yet (a
 definition it starts running).
 

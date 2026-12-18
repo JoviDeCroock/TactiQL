@@ -123,7 +123,8 @@ export const SIGNAL_PATH = /\/@preact\/signals(?:-core|-react)?\//;
 export const MOCK_MODULE = /^@tactiql\/runtime\/testing$/;
 /** The entries of the generated module that start or define operations: a module that imports one is compiled by them. */
 export const OPERATION_ENTRIES: ReadonlySet<string> = new Set([START_QUERY, START_PAGES, START_MUTATION, START_SUBSCRIPTION, DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
-export const MOCK_PATH = /\/(?:@tactiql\/runtime|packages\/runtime)\/(?:dist|src)\/testing\.(?:d\.)?ts$/;
+/** The module of `mock()` within the runtime's files (installed, or its published `dist` or `src`: see `tactiqlPackageOf`). */
+export const MOCK_FILE = /[\\/](?:dist|src)[\\/]testing\.(?:d\.)?ts$/;
 
 /** `why` of a value whose error was reported where it comes from; reads stay quiet. */
 export const REPORTED = 'reported';
@@ -164,8 +165,6 @@ export const ASSERTION_PACKAGES: ReadonlySet<string> = new Set([
   'vitest', '@vitest/expect', 'expect', '@jest/expect', '@jest/globals', 'jest', 'chai', 'assert', 'assert/strict', 'node:assert',
   'node:assert/strict',
 ]);
-/** Where the runtime's declarations are: its package, or its sources in this repository. */
-export const RUNTIME_PATH = /[\\/](@tactiql[\\/]runtime|packages[\\/]runtime)[\\/]/;
 /** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */
 export const PRESENCE = '\u0001';
 export const COMPUTED_KEY = '\u0000';

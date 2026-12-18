@@ -433,6 +433,17 @@ component reads. Either consume the package as source, as above, or have its pro
 they read, `todo: Pick<Todo, 'id' | 'text'> & { author: Pick<User, 'name'> }`: the fields
 named there are the ones selected where the data is passed.
 
+TactiQL's own packages (`@tactiql/runtime`, `@tactiql/compiler`, `@tactiql/cli`, `@tactiql/next`,
+`@tactiql/unplugin`, `@tactiql/vite-plugin`) are never modules of the app, however the app reaches
+them: a monorepo that compiles `@tactiql/runtime` from its `src` (tsconfig `paths`, or a workspace
+link) gets the same queries and diagnostics as an app that installs it, and a check costs no more.
+Which files are theirs is said by their `package.json`: its `name`, and the files it publishes
+(`files`). A change of one of those `package.json` files is taken as a change of the tsconfig. A
+tsconfig that includes such a file (a config run from inside the runtime's `src`, or an app whose
+`package.json` is named `@tactiql/runtime`) is an error when the compiler starts, which names the
+`package.json`. Only those six names count: an app of any other name, in the `@tactiql` scope or
+not, is an app.
+
 ## Persisted operations
 
 Every operation has a stable id (SHA-256 of its document), sent to urql as

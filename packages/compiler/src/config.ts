@@ -225,6 +225,15 @@ export const RUNTIME_ENTRIES: Readonly<Record<string, string>> = {
   '@tactiql/runtime': 'no view library: definitions and connect(), for Workers and scripts',
 };
 
+/**
+ * The packages TactiQL publishes. A file one of them publishes is that package's code wherever a project reaches it
+ * (see `ownPackageOf`): never a module of the project, and a call into it a call into a package. Only these names
+ * count, not the scope: an app named `@tactiql/shop` is an app.
+ */
+export const TACTIQL_PACKAGES: ReadonlySet<string> = new Set([
+  '@tactiql/runtime', '@tactiql/compiler', '@tactiql/cli', '@tactiql/next', '@tactiql/unplugin', '@tactiql/vite-plugin',
+]);
+
 /** What to tell someone whose `runtime` setting does not provide what the generated module imports. */
 export function runtimeHelp(): string {
   const entries = Object.entries(RUNTIME_ENTRIES).map(([entry, use]) => `"${entry}" (${use})`).join(', ');
