@@ -12,9 +12,9 @@ export function KeptRecordAny() {
   const todo = startQuery().todos({ limit: 2 })[0]!;
   return keepRecordAny(todo).text;
 }
-// Changes when the generated types are aliases: an interface has no implicit index signature, so `Todo` is no
-// `Record<string, unknown>`, inference falls back to the constraint, and the data is handed where the type lets the package
-// read anything (TACTIQL1352). An alias infers `Todo`, and this is followed as the two above.
+// Changed when the generated types became aliases: an alias of an object type is a `Record<string, unknown>`, so this infers
+// `Todo` and is followed as the two above. An interface has no implicit index signature: inference fell back to the
+// constraint, and the data was handed where the type lets the package read anything (TACTIQL1352).
 export function KeptRecordUnknown() {
   const todo = startQuery().todos({ limit: 3 })[0]!;
   return keepRecordUnknown(todo).text;

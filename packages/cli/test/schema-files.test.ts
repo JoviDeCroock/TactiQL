@@ -69,7 +69,7 @@ describe('an introspection result as the schema', () => {
       'local.graphql': 'extend type Todo {\n  pinned: Boolean!\n}\n',
     });
     expect(tactiql(dir, 'codegen').status).toBe(0);
-    expect(generated(dir)[0]).toMatch(/export interface Todo \{\n  readonly __typename: 'Todo';\n(  .*\n)*  readonly pinned: boolean;\n\}/);
+    expect(generated(dir)[0]).toMatch(/export type Todo = \{\n  readonly __typename: 'Todo';\n(  .*\n)*  readonly pinned: boolean;\n\};/);
   });
 
   it('tactiql init --schema takes it, and the config names it', () => {
