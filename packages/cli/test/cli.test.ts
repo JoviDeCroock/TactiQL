@@ -824,6 +824,19 @@ describe('tactiql CLI', () => {
     expect((await tactiql('why', `src/ArgBoth.tsx:${line}:1`)).stdout).toMatch(/no read of schema data at this position\. The nearest read on line \d+ is ".+" at column \d+/);
   });
 
+  it('why Type.field lists every read of the field, with the operations that fetch it; a field the schema lacks is a usage error naming the nearest', async () => {
+    const { status, json } = await tactiql('why', 'User.name', '--json');
+    expect(status).toBe(0);
+    expect(json.coordinate).toBe('User.name');
+    const read = json.reads.find((each: { file: string; line: number }) => each.file === 'src/TodoItem.tsx' && each.line === 4);
+    expect(read).toMatchObject({ column: 22, text: 'user.name', kind: 'read', on: 'User', field: 'name', arguments: [] });
+    expect(read.operations).toContainEqual(expect.objectContaining({ name: 'TodoListQuery', file: 'src/TodoList.tsx', via: ['TodoItem_todo', 'TodoItem_Author_user'] }));
+    expect((await tactiql('why', 'User.name')).stdout).toMatch(/^src\/TodoItem\.tsx:4:22 {2}user\.name {2}-> (.+, )?TodoListQuery data\.todos_\w+\.author\.name/m);
+    const unknown = await tactiql('why', 'User.nmae', '--json');
+    expect(unknown.status).toBe(2);
+    expect(unknown.json.diagnostics[0].message).toContain('User has no field "nmae": did you mean User.name?');
+  });
+
   it('every command what it prints names is written as the project runs it, never bare and never plain npx', { timeout: compileLimit(10) }, async () => {
     // The fixture is in this repository, a pnpm workspace: its form is `pnpm exec tactiql`.
     const bare = /(?<![\w@/.-]|exec |yarn |-- |install )(?:npx )?tactiql (?:init|codegen|diff|check|print|why|transform|persist|agents|explain|<command>)(?![\w-])(?! (?:against|stopped) )/;
@@ -1164,6 +1177,21 @@ describe('tactiql transform', () => {
     expect(tactiqlIn(root, 'transform', 'src/app.ts').status).toBe(2);
     expect(tactiqlIn(root, 'transform', '--stdout').status).toBe(2);
   });
+});
+
+describe('why Type.field in an app with no operations', () => {
+  it('exits 0 with an empty list', () => {
+    const root = mkdtempSync(join(scratch, 'no-operations-'));
+    cpSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src', 'main.ts'), 'export const answer = 42;\n');
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, module: 'preserve', target: 'es2022' }, include: ['src'] }));
+    writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
+    linkRuntime(root);
+    const { status, json } = tactiqlIn(root, 'why', 'Todo.text', '--json');
+    expect([status, json.ok, json.reads]).toEqual([0, true, []]);
+    expect(tactiqlIn(root, 'why', 'Todo.text').stdout).toBe('Nothing in the project reads Todo.text.\n');
+  }, compileLimit(5));
 });
 
 describe('config problems', () => {

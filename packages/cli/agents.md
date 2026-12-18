@@ -356,7 +356,7 @@ persisted ids too; sign out: a server action deletes the cookie, then `window.lo
 3. `tactiql print <file>`: what a component fetches, which functions contribute, where merged reads landed (`# merges X
    ... into Y`), the `# typenames` that refetch it; why each field is there: `print <name> --json --fields` (exit 0 when that operation compiled, 2 when no operation's name contains it).
 4. `tactiql why <file>:<line> --brief --json`: every read on a line, with its column, kind, operation and response path;
-   an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read.
+   an untraced read's `lost` is where the data was lost. Without `--brief`, in full; `<file>:<line>:<column>`: one read; `why Type.field --json`: every read of a field and the operations that fetch it, before changing the field.
 5. A runtime error `tactiql: "x" was read from the data of ...` is a read the compiler did not see: find the cast or
    `any` around it and type the value with the generated types (if `tactiql print` selects it: a stale build, restart).
    `DataCloneError` in development only (`postMessage` to another window): pass `unguarded(data)` (`@tactiql/runtime`).

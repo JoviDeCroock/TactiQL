@@ -36,6 +36,9 @@ import {
   untypedReadsOnLine,
   why,
   whyLine,
+  fieldReads,
+  UnknownCoordinate,
+  type FieldRead,
   guardedFields,
   ambientText,
   type WhyCall,
@@ -210,7 +213,8 @@ const COMMANDS: Record<string, Command> = {
       'like { name: string }: selected where callers pass schema data in, listed with their positions), or none\n' +
       '(no read there: the nearest read on the line is named). A line without reads lists its calls (array methods,\n' +
       'functions) and what each does with schema data. --brief: one row per read and operation that includes it:\n' +
-      'line, column, text, kind, operation, path, when (its conditions), and lost (the expression the compiler could not follow).',
+      'line, column, text, kind, operation, path, when (its conditions), and lost (the expression the compiler could not follow).\n' +
+      'why Type.field: every read of the field in the project, with the operations that fetch it because of it.',
     example: 'tactiql why src/TodoItem.tsx:5 --brief --json',
   },
   transform: {
@@ -1649,8 +1653,10 @@ function sentDefinitions(document: string, name: string): string[] {
 }
 
 function explainRead(context: Context, compiler: Compiler, spec: string | undefined, brief: boolean): number {
+  // `Todo.text`: a position always has a line (`:5`), and a module a file extension.
+  if (spec && /^[_A-Za-z]\w*\.[_A-Za-z]\w*$/.test(spec) && !/\.[cm]?[jt]sx?$/.test(spec)) return explainField(context, compiler, spec);
   const match = spec && /^(.*?):(\d+)(?::(\d+))?$/.exec(spec);
-  if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20.\n\n${help('why')}`);
+  if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20, or a field, like Todo.text.\n\n${help('why')}`);
   const [, file, line, column] = match;
   const [path] = modules(context, compiler, [file!]);
   // A line past the end is a usage problem, as a file that is not there.
@@ -1719,6 +1725,38 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
     context.report(diagnostics);
   }
   return ok ? 0 : 1;
+}
+
+/**
+ * `why Type.field`: every read of the field in the project and the operations that fetch it because of each, from the
+ * compiler's `fieldReads`. Exit 0, also when nothing reads it; 2 when the schema has no such type or field.
+ */
+function explainField(context: Context, compiler: Compiler, coordinate: string): number {
+  let reads: FieldRead[];
+  try {
+    reads = fieldReads(compiler, coordinate);
+  } catch (error) {
+    if (error instanceof UnknownCoordinate) throw new UsageError(error.message);
+    throw error;
+  }
+  if (context.json) {
+    context.emit({
+      ok: true,
+      diagnostics: [],
+      coordinate,
+      reads: reads.map((read) => ({ ...read, file: context.display(read.file), operations: read.operations.map((operation) => ({ ...operation, file: context.display(operation.file) })) })),
+    });
+    return 0;
+  }
+  if (!reads.length) console.log(`Nothing in the project reads ${coordinate}.`);
+  for (const read of reads) {
+    const on = `${read.on}.${read.field}` === coordinate ? '' : ` (on ${read.on})`;
+    const fetched = read.operations.length
+      ? read.operations.map((operation) => `${operation.name} data.${operation.path.join('.')}${operation.when ? ` when ${operation.when}` : ''}`).join(', ')
+      : read.kind === 'untraced' ? 'not fetched: the compiler lost the data before this read (TACTIQL1001, tactiql check shows it)' : 'no operation';
+    console.log(`${context.display(read.file)}:${read.line}:${read.column}  ${read.text}${on}  -> ${fetched}`);
+  }
+  return 0;
 }
 
 /** The reads on a line the compiler does not follow, and the diagnostic on the type of what they read from. */
