@@ -141,7 +141,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       expect(differ).toEqual([]);
       // A module declaring globals can be used without an import.
       expect(fromProject).toEqual(root === app ? ['src/soundness/declaredGlobalImpl.ts'] : []);
-    });
+    }, compileLimit(32)); // the soundness project's walks on tsrs, the larger
 
     it('looks for each fragment in the modules that can name its function', async () => {
       expect(functionsMissed(whole, await textAndWalks())).toEqual([]);
