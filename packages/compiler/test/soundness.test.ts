@@ -2834,7 +2834,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects the field named by a keyed helper and rejects reading whole schema data through an unbounded record', () => {
     const { diagnostics } = compile('keyedReads.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['17:43 TACTIQL1013[read-by-name]']);
+      .toEqual(['16:43 TACTIQL1013[read-by-name]']);
   });
 
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {

@@ -38,7 +38,7 @@ export function BodyPicked() {
 // A row a member of the parameter holds (`event.data`), on the element itself.
 export function RowEvent() {
   return (
-    // @ts-expect-error: the generated Todo is an interface, which TypeScript does not let stand for DataTableValue's index signature; the annotated row is the form under test
+    // @ts-expect-error: the handler is called with DataTableValue rows, which are no Todo; the annotated row is the form under test
     <DataTable value={startQuery().todos({ limit: 5 }).slice()} onRowClick={(event: { data: Todo }) => console.log(event.data.author?.name)}>
       <Column field="text" />
     </DataTable>
