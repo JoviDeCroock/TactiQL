@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import { codes } from './diagnostics.ts';
-import { nearestNote } from './nearest-names.ts';
+import { nearestNote, nearestPhrase, nearestTypeNames } from './nearest-names.ts';
 import { codegenWork } from './generated-record.ts';
 import {
   buildASTSchema,
@@ -178,6 +178,12 @@ export class SchemaModel {
     return nearestNote(name, names);
   }
 
+  /** ` (the nearest is "Repository")` for a message that says `name` is no type: the object, interface or union types it most likely meant (`nearestTypeNames`); empty when none is near. */
+  nearestType(name: string): string {
+    const types = Object.values(this.schema.getTypeMap()).filter((type) => !type.name.startsWith('__') && isCompositeType(type)).map((type) => type.name);
+    return nearestPhrase(nearestTypeNames(name, types));
+  }
+
   /** Whether any object or interface type has a field of this name; a cheap filter. */
   isFieldName(name: string): boolean {
     if (!this.names) {
@@ -287,11 +293,18 @@ export function keyFragmentsOf(model: SchemaModel, keysOf: (type: string) => rea
  */
 export function refetchProblem(model: SchemaModel, type: string, name: string): string | undefined {
   const query = model.queryType;
-  if (!model.type(type)) return `there is no type ${type} in the schema.`;
+  if (!model.type(type)) return `there is no type ${type} in the schema${model.nearestType(type)}.`;
   const field = query ? model.field(query, name) : undefined;
-  if (!field) return `${query ?? 'the schema'} has no field "${name}".`;
-  const returned = getNamedType(field.type).name;
-  if (returned !== type && !model.possibleTypes(returned).includes(type) && !model.possibleTypes(type).every((one) => model.possibleTypes(returned).includes(one))) {
+  const returns = (field: GraphQLField<unknown, unknown>) => {
+    const returned = getNamedType(field.type).name;
+    return returned === type || model.possibleTypes(returned).includes(type) || model.possibleTypes(type).every((one) => model.possibleTypes(returned).includes(one));
+  };
+  if (!field) {
+    // The nearest among the Query fields that return one of the type.
+    const fitting = Object.values(model.schema.getQueryType()?.getFields() ?? {}).filter((each) => returns(each) && !isListType(getNullableType(each.type))).map((each) => each.name);
+    return `${query ?? 'the schema'} has no field "${name}"${nearestNote(name, fitting)}.`;
+  }
+  if (!returns(field)) {
     return `${query}.${name} returns ${String(field.type)}, not ${type}.`;
   }
   if (isListType(getNullableType(field.type))) return `${query}.${name} returns a list, ${String(field.type)}, not one ${type}.`;

@@ -3,7 +3,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { BackendName } from './backend.ts';
-import type { Fix, TextEdit } from './diagnostics.ts';
+import { registry, type Fix, type TextEdit } from './diagnostics.ts';
+import { nearestCodes, nearestPhrase } from './nearest-names.ts';
 import { displayed, notJson } from './schema.ts';
 import { isNextProject, loadNextOptions, nextRoutes, type NextOptions, type NextRoutes } from './next.ts';
 
@@ -340,6 +341,7 @@ function offCodes(diagnostics: TactiqlConfig['diagnostics']): ReadonlySet<string
   const off = new Set<string>();
   for (const [code, value] of Object.entries(diagnostics ?? {})) {
     if (!/^TACTIQL\d{4}$/.test(code)) throw new Error(`tactiql: "diagnostics" has "${code}", which is not a code. Name one as tactiql prints it: { TACTIQL1342: 'off' }.`);
+    if (!registry[code]) throw new Error(`tactiql: "diagnostics" has "${code}", which is no code tactiql has${nearestPhrase(nearestCodes(code, Object.keys(registry)))}. Run "tactiql explain" for the list.`);
     if (value !== 'off') throw new Error(`tactiql: "diagnostics" sets ${code} to ${JSON.stringify(value)}. The only setting is 'off': { ${code}: 'off' }.`);
     off.add(code);
   }

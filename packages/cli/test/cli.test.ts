@@ -1766,6 +1766,7 @@ describe('print, in words an agent acts on', () => {
     const names = ['IssueListQuery', 'IssuePageQuery', 'ViewerQuery', 'CommentBox_addCommentMutation'];
     expect(nearestName('IssueLst', names)).toBe('IssueListQuery');
     expect(nearestName('vewer', names)).toBe('ViewerQuery');
+    expect(nearestName('Veiw', names)).toBe('ViewerQuery');
     expect(nearestName('addComent', names)).toBe('CommentBox_addCommentMutation');
     expect(nearestName('Billing', names)).toBeUndefined();
   });

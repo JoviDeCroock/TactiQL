@@ -72,6 +72,7 @@ import {
   renamedNote,
   snapshotFile,
   snapshotState,
+  swapDistance,
   writeSnapshot,
   CHANGE_KINDS,
   type WhyGuarded,
@@ -291,26 +292,17 @@ export function askFewer(rows: readonly { readonly outcome: string }[]): string[
 
 /**
  * The operation name a mistyped part of one most likely meant: the one with a stretch of its name
- * fewest edits away (`IssueLst` → `IssueListQuery`, one edit from `IssueList`), case aside; none
- * further than a third of what was typed.
+ * fewest edits away (`IssueLst` → `IssueListQuery`, one edit from `IssueList`; a swap of two neighbouring
+ * letters is one edit, `swapDistance`), case aside; none further than a third of what was typed.
  */
 export function nearestName(typed: string, names: readonly string[]): string | undefined {
   const want = typed.toLowerCase();
-  const distance = (a: string, b: string) => {
-    let row = Array.from({ length: b.length + 1 }, (_, index) => index);
-    for (let i = 1; i <= a.length; i++) {
-      const next = [i];
-      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
-      row = next;
-    }
-    return row[b.length]!;
-  };
   let best: { name: string; edits: number } | undefined;
   for (const name of names) {
     const lower = name.toLowerCase();
     for (let length = Math.max(1, want.length - 2); length <= want.length + 2; length++) {
       for (let start = 0; start + length <= lower.length; start++) {
-        const edits = distance(want, lower.slice(start, start + length));
+        const edits = swapDistance(want, lower.slice(start, start + length));
         if (!best || edits < best.edits) best = { name, edits };
       }
     }

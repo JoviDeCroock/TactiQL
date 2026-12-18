@@ -11,7 +11,7 @@ import { getNamedType, getNullableType, isCompositeType, isInputObjectType, isLi
 import { askedAgain } from './again.ts';
 import type { Edit, Entry, KeyedQuery, Slot } from './analysis-results.ts';
 import type { CallLike, DefinitionUse, ExecutorCall, ExecutorMeta, FnNode, KeyedMeta, NestedMeta, NestedPath, PagesMeta, Target, Value } from './analysis-types.ts';
-import { constant, distance, isOptionalArgument, lazyValue, outermost, printDefault, responsePath, shortHash } from './analyze-functions.ts';
+import { constant, isOptionalArgument, lazyValue, outermost, printDefault, responsePath, shortHash } from './analyze-functions.ts';
 import { EMPTY, IS_TEMPORARY_BINDING, PROMISE_OWN_MEMBERS, REPORTED } from './analyze-tables.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Ast, Sync } from './backend.ts';
@@ -21,6 +21,7 @@ import { Hoisting } from './hoisting.ts';
 import { createSelectionSet, type Argument, type ArgValue, type FeedOrigin, type FragmentIR, type JsLiteral, type OperationIR, type RootIR, type SelectionSet, type VariableDef } from './ir.ts';
 import { graphqlName } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
+import { nearestNames } from './nearest-names.ts';
 import { alternatives, listed, MUTATION_OPTIONS, optimisticShape, patchShape, readOptions, refetchOption, type ListOptionsHost, type OptimisticHost } from './optimistic.ts';
 import { listOptions } from './optimistic-lists.ts';
 import { printArguments } from './print.ts';
@@ -1613,10 +1614,9 @@ export abstract class Operations extends Hoisting {
     const unknown = keys?.filter((key) => !(MUTATION_OPTIONS as readonly string[]).includes(key)) ?? [];
     if (unknown.length) {
       // A misspelled option (`optimistc`), or arguments given to a mutation that has none.
-      const near = (key: string) => MUTATION_OPTIONS.find((option) => distance(option, key.toLowerCase()) <= 2);
       const meant = unknown.flatMap((key) => {
-        const option = near(key);
-        return option ? [`${key} for ${option}`] : [];
+        const options = nearestNames(key, MUTATION_OPTIONS);
+        return options.length ? [`${key} for ${listed(options, 'or')}`] : [];
       });
       const asArguments = !takes && !meant.length;
       this.report('error', codes.executorSpread, options!,
