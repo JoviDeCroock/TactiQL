@@ -700,6 +700,7 @@ export class Compiler implements AnalysisHost {
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
   private filesInSnapshot: readonly string[] | undefined;
+  private sourcesInSnapshot: readonly string[] | undefined;
   /** Module names by base name (see `moduleNameFor`), of the program. */
   private moduleNames: Map<string, Map<string, string>> | undefined;
   /**
@@ -973,6 +974,7 @@ export class Compiler implements AnalysisHost {
     // What a walk up from a fragment found (scope.ts) is of the program before.
     forgetWalks(this);
     this.filesInSnapshot = undefined;
+    this.sourcesInSnapshot = undefined;
     this.moduleNames = undefined;
     this.naming = undefined;
     this.baseNameKeys.clear();
@@ -2435,7 +2437,7 @@ export class Compiler implements AnalysisHost {
       if (group) group.push(file);
       else byKey.set(key, [file]);
       const lower = file.toLowerCase();
-      // Two files whose paths differ only by case: the first, as the program lists them.
+      // Two files whose paths differ only by case: the first by path (`sourceFiles`), upper case first.
       if (!spelled.has(lower)) spelled.set(lower, file);
     }
     return this.naming = { byKey, spelled };
@@ -2493,8 +2495,10 @@ export class Compiler implements AnalysisHost {
 
   /** Source files of the project that may contain selections. */
   sourceFiles(): string[] {
-    return this.programFiles()
-      .filter((file) => !file.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(file) && file !== this.config.output);
+    // By path, not in the program's order, which an edit can change: what comes out of a check (the
+    // order of its operations and diagnostics, which of two of one name is reported) is a cold check's.
+    return [...(this.sourcesInSnapshot ??= this.programFiles()
+      .filter((file) => !file.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(file) && file !== this.config.output).sort())];
   }
 
   private analysisOf(file: string): ModuleAnalysis | undefined {
@@ -5119,8 +5123,13 @@ export class Compiler implements AnalysisHost {
     const diagnostics: Diagnostic[] = [];
     const operations: LinkedOperation[] = [];
     const stubs: LinkedOperation[] = [];
-    const seenOperations = new Map<string, OperationIR>();
-    const seenFragments = new Map<string, FragmentIR>();
+    // Every fragment and operation by name, to report two of one name after the loop (see `duplicateNames`).
+    const named = new Map<string, { root: OperationIR | FragmentIR; analysis: ModuleAnalysis }[]>();
+    const name = (key: string, root: OperationIR | FragmentIR, analysis: ModuleAnalysis) => {
+      const group = named.get(key);
+      if (group) group.push({ root, analysis });
+      else named.set(key, [{ root, analysis }]);
+    };
     const elsewhere = (root: OperationIR | FragmentIR) =>
       ({ related: [this.locate(root.file, root.start, root.end, `the other "${root.name}"`)] });
 
@@ -5144,21 +5153,10 @@ export class Compiler implements AnalysisHost {
       for (const fragment of analysis.fragments.values()) {
         // `Foo.test.tsx` and `Foo.tsx` make the same names: the test's reads are never in the app's
         // documents (see `appLinker`), and a test's own query that uses both is reported where it is linked.
-        const named = `${this.testOnly(fragment.file) ? 'test' : 'app'}:${fragment.name}`;
-        const other = seenFragments.get(named);
-        if (other && other.file !== fragment.file) {
-          diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, fragment.start, fragment.end,
-            `Fragment "${fragment.name}" is also produced by ${relative(this.config.root, other.file)}. Rename one of the functions or modules.`), elsewhere(other)));
-        }
-        seenFragments.set(named, fragment);
+        name(`fragment:${this.testOnly(fragment.file) ? 'test' : 'app'}:${fragment.name}`, fragment, analysis);
       }
       for (const operation of analysis.operations) {
-        const other = seenOperations.get(operation.name);
-        if (other) {
-          diagnostics.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, operation.start, operation.end,
-            `Operation "${operation.name}" is also produced by ${relative(this.config.root, other.file)}. Rename one of the functions or modules.`), elsewhere(other)));
-        }
-        seenOperations.set(operation.name, operation);
+        name(`operation:${operation.name}`, operation, analysis);
         const linked = during({ task: 'linking', operation: operation.name, file: operation.file }, () => this.link(operation));
         diagnostics.push(...linked.diagnostics);
         // A feed read again by each parent's path is never sent: its routes' pages operations are (`unsent`).
@@ -5170,6 +5168,7 @@ export class Compiler implements AnalysisHost {
       }
     }
 
+    diagnostics.push(...this.duplicateNames(named, elsewhere));
     diagnostics.push(...this.duplicateDefinitions(operations));
     const graphcache = this.graphcacheDiagnostic();
     if (graphcache) diagnostics.push(enrich(graphcache));
@@ -5246,6 +5245,26 @@ export class Compiler implements AnalysisHost {
    * cache entry, and fetch what the readers of the other read. Anything that differs
    * (a variable's expression, an `@include`) is a different query, and is not reported.
    */
+  /**
+   * Two fragments or operations of one name (TACTIQL2001): the first by file and position stands,
+   * and each other one is reported, whichever order the modules were checked in.
+   */
+  private duplicateNames(named: ReadonlyMap<string, readonly { root: OperationIR | FragmentIR; analysis: ModuleAnalysis }[]>,
+    elsewhere: (root: OperationIR | FragmentIR) => Pick<Diagnostic, 'related'>): Diagnostic[] {
+    const out: Diagnostic[] = [];
+    for (const [key, group] of named) {
+      const [first, ...others] = [...group].sort((a, b) => (a.root.file < b.root.file ? -1 : a.root.file > b.root.file ? 1 : a.root.start - b.root.start));
+      const kind = key.startsWith('fragment:') ? 'Fragment' : 'Operation';
+      for (const { root, analysis } of others) {
+        // A fragment made twice by one module is one fragment (its places); of operations, each counts.
+        if (kind === 'Fragment' && root.file === first!.root.file) continue;
+        out.push(Object.assign(analysis.diagnostic('error', codes.duplicateName, root.start, root.end,
+          `${kind} "${root.name}" is also produced by ${relative(this.config.root, first!.root.file)}. Rename one of the functions or modules.`), elsewhere(first!.root)));
+      }
+    }
+    return out;
+  }
+
   private duplicateDefinitions(operations: readonly LinkedOperation[]): Diagnostic[] {
     const diagnostics: Diagnostic[] = [];
     const seen = new Map<string, OperationIR[]>();

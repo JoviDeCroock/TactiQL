@@ -30,6 +30,11 @@ export interface TextEdit {
 export interface Fix {
   description: string;
   edits: TextEdit[];
+  /**
+   * A guess, not what the code means (TACTIQL1019's nearest field: `total` for `totals` changes what a chart shows): a
+   * person or an agent chooses it. Nothing applies it unasked; `tactiql check --fix` lists it and leaves it.
+   */
+  suggested?: boolean | undefined;
 }
 
 export interface Diagnostic {
@@ -79,6 +84,7 @@ export const codes = {
   structuralArguments: 'TACTIQL1016',
   structuralDepth: 'TACTIQL1017',
   callbackData: 'TACTIQL1018',
+  misspeltField: 'TACTIQL1019',
   tooManyPassedThrough: 'TACTIQL1040',
   callbackUnbound: 'TACTIQL1055',
   callbackReturn: 'TACTIQL1056',
@@ -1289,6 +1295,30 @@ const entries = {
         after: 'todos.forEach(show);\nreturn <p>{todos.length}</p>;',
         setup: 'class Runner {\n  constructor(public visit: (todo: Todo) => void) {}\n}\nfunction show(todo: Todo) {\n  console.log(todo.text);\n}\n' +
           'export function Page() {\n  const todos = startQuery().todos({ limit: 2 });\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+    ],
+  },
+  TACTIQL1019: {
+    title: 'A string where a field name goes names no field, and is near one',
+    rule: 'Write the field name as the schema spells it',
+    explanation:
+      'A library that reads rows by key (lodash\'s `sortBy(todos, \'text\')`, a chart\'s `dataKey="text"`) reads the field ' +
+      'the string names, and the compiler selects it. A string there that names no field of the rows is fetched as nothing: ' +
+      'the library reads undefined at run time. When a field differs from it only by case or by a letter or two, it is ' +
+      'most likely a misspelling of that field, and the diagnostic names it, with a suggested fix that writes it. The fix ' +
+      'is a guess, so `tactiql check --fix` lists it and leaves it to you. A string that names a property the code gave ' +
+      'the rows itself, or that may be a value rather than a name (the value of lodash\'s `[key, value]` pair), is not said.',
+    recipes: [
+      {
+        id: 'nearest-field',
+        when: 'A string at a key of the rows is one or two letters off a field of their type',
+        title: 'Write the field it is near',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <p>{sortBy(todos, 'txet').length}</p>;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <p>{sortBy(todos, 'text').length}</p>;",
+        setup: 'type Iteratee<T> = ((row: T) => unknown) | string;\n' +
+          'declare function sortBy<T>(rows: readonly T[], iteratee: Iteratee<T>): T[];\n' +
+          'export function Page() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
     ],
@@ -4038,7 +4068,8 @@ const entries = {
       'typed with the fields gets those, one typed by a type parameter gets what the same call names in terms of it (a ' +
       'callback, a field name such as sortBy(todos, \'text\') or accessorKey: \'text\'). A parameter typed any, unknown, ' +
       'object, {}, an index signature or a list of those says nothing about which fields the library reads, so none would ' +
-      'be fetched for it and a field it reads would be missing at run time. Hand it a plain object of the fields it needs. ' +
+      'be fetched for it and a field it reads would be missing at run time. The same holds for data a function handed to it ' +
+      'returns where its type lets it read anything (react-virtualized\'s rowGetter). Hand it a plain object of the fields it needs. ' +
       'Built-ins that only compare or keep the reference (Object.is, Array.isArray, Object.freeze, String), console.log() ' +
       'and the dependency lists of React\'s and Preact\'s hooks stay quiet.',
     recipes: [
@@ -4099,6 +4130,16 @@ const entries = {
         after: "const todos = startQuery().todos({ limit: 10 });\n  return <Grid rows={todos.map((todo) => ({ id: todo.id, text: todo.text }))} columns={[{ field: name }]} />;",
         setup: 'declare const Grid: <T>(props: { rows: readonly T[]; columns: readonly { field: string; render?: (row: T) => unknown }[] }) => JSX.Element;\n' +
           'export function Page({ name }: { name: string }) {\n  {{recipe}}\n}',
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'return-the-fields',
+        when: "A function handed to a library returns the data where its type lets the library read anything (react-virtualized's rowGetter)",
+        title: 'Return the fields it needs as a plain object',
+        before: "const todos = startQuery().todos({ limit: 10 });\n  return <Table rowCount={todos.length} rowGetter={({ index }) => todos[index]} />;",
+        after: "const todos = startQuery().todos({ limit: 10 });\n  return <Table rowCount={todos.length} rowGetter={({ index }) => ({ text: todos[index]?.text })} />;",
+        setup: 'declare const Table: (props: { rowCount: number; rowGetter: (info: { index: number }) => any }) => JSX.Element;\n' +
+          'export function Page() {\n  {{recipe}}\n}',
         reads: ['Todo.text'],
       },
       {

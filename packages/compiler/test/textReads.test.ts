@@ -42,6 +42,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   packageDirs: 'whether a directory is a package: the file system',
   tactiqlDirs: 'whether a directory holds TactiQL: the file system',
   filesInSnapshot: "the program's file names",
+  sourcesInSnapshot: "the program's source file names, by path",
 };
 
 describe('text reads', () => {

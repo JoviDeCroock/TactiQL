@@ -291,6 +291,8 @@ describe("the config's keys must fit the schema", () => {
     expect(problem({ Repo: null })).toBe("tactiql: the config's keys do not fit the schema. keys: { Repo: ... }: there is no type Repo in the schema.");
     expect(problem({ Repository: ['issue'] })).toContain('Repository.issue takes arguments; a key field takes none.');
     expect(problem({ Team: ['handle'] })).toContain('Team has no field "handle".');
+    // A name a letter or two off a field without arguments: that field named.
+    expect(problem({ Team: ['slgu'] })).toContain('Team has no field "slgu" (the nearest is "slug").');
     expect(problem({ Team: ['slug'], Mannequin: null })).toBeUndefined();
   });
 

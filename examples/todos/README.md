@@ -103,15 +103,15 @@ The row's `todo.author.id === viewer?.id` reads from two places, a fragment and 
 ```text
 src/TodoItem.tsx:28:13: todo.author
   selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
-  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo: data.todoPages_adc87858.edges.node.author
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo: data.todoAdded.author
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
+  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo: data.todoPages_adc87858.edges.node.author
 
 src/TodoItem.tsx:28:20: todo.author.id
   selects User.id in fragment TodoItem_todo (src/TodoItem.tsx) at author.id
-  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo: data.todoPages_adc87858.edges.node.author.id
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo: data.todoAdded.author.id
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author.id
+  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo: data.todoPages_adc87858.edges.node.author.id
 
 src/TodoItem.tsx:28:35: viewer?.id
   selects User.id in fragment TodoItem_ViewerContext (src/TodoItem.tsx) at id
