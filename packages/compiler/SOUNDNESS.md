@@ -609,6 +609,7 @@ analysis.
 | `handedByName` | 1 | type | the callee's declaration, for its generic signature: its type parameters and the declared type of the prop or member a function is given at, and of the prop or member typed by a type parameter that a member comes through |
 | `handedBackToPackage` | 4 | path | the package a spread parameter's type and the element or call it is spread into are declared in: the directory under node_modules of each declaration's file, or the module a `declare module` names |
 | `writtenValue` | 1 | path | whether the declaration a name points to is a `const` of this module, and only then its initializer |
+| `placedObject` | 1 | path | whether the declaration a name points to is a `const` of this module holding an object literal, and only then its uses in this module (each an element of a list or a prop's value) |
 | `libraryColumn` | 2 | nodes | the declaration of a function out of sight that makes a column (its generic signature, and that it has no body) |
 | `madeColumns` | 1 | path |  |
 | `addedMemberOwner` | 3 | path | whether a member is declared only by signatures of the project's interfaces, and whether the type it is read on is the library's with an interface of the project merged in (paths and kinds) |

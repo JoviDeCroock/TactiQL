@@ -4684,7 +4684,8 @@ export class ModuleAnalysis extends Operations {
         const data = (element: Ast.Node) => element.kind === k.SpreadElement || !this.primitiveType(this.constraintOf(this.typeAt(element)));
         const items = this.union(elements.filter(data));
         // A list of objects the code makes (`[{ open, closed }]`): each item has their members, as for `todos.map((todo) => ({ todo }))`.
-        const made = elements.length > 0 && elements.every((element) => this.skipOuter(element).kind === k.ObjectLiteralExpression);
+        // (An element may be a `const` of this module that holds one and is only placed, `[open, closed]`: see `placedObject`.)
+        const made = elements.length > 0 && elements.every((element) => this.skipOuter(element).kind === k.ObjectLiteralExpression || this.placedObject(element));
         if (made && (items.members || items.lazy) && !items.targets.length) return { ...items, page: true };
         // A tuple of what a function is given (`[item, b[index]!]` in `zip<A, B>(a, b)`): one value holds one parameter, so
         // each position is kept as a member of its own, which callers read by position (`([todo, author]) => ...`).
@@ -5968,6 +5969,37 @@ export class ModuleAnalysis extends Operations {
     if (value.kind === k.ArrayLiteralExpression) return (value as Ast.ArrayLiteralExpression).elements.some((element) => this.madeAround(element, depth + 1));
     // A name or a call at the top is not an object written here (see `writtenValue`); below one, any value it holds.
     return depth > 0 && !(value.kind === k.Identifier && (value as Ast.Identifier).text === 'undefined');
+  }
+
+  /**
+   * Whether a name is a `const` of this module holding an object literal that is only placed: each use of it besides its
+   * declaration is an element of a list written there (`[open, closed]`) or a prop's value (`rowProps={rowProps}`). Then
+   * what is written in the literal is what it holds wherever it is read. Not where anything may write it or what it holds:
+   * a member assigned (`own.items = closed`, also through an alias, `const alias = own`), `Object.assign(own, ...)`, handed
+   * to a function or to code out of sight (`keep(own)`), a member read, a spread: each of those is a use that is not a
+   * placement, so the object counts as one from elsewhere and its members' reads are said (TACTIQL1001).
+   */
+  private placedObject(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const name = this.skipOuter(expression);
+    if (name.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(name);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer ||
+      this.skipOuter(variable.initializer).kind !== k.ObjectLiteralExpression) return false;
+    const symbol = this.symbolAt(variable.name);
+    if (!symbol) return false;
+    const uses = this.referencesTo(symbol)
+      .map((handle) => handle.resolve())
+      .filter((reference) => !reference || !same(reference, variable.name));
+    return uses.every((reference) => {
+      if (!reference) return false;
+      let use: Ast.Node = reference;
+      while (use.parent && (use.parent.kind === k.ParenthesizedExpression || use.parent.kind === k.AsExpression || use.parent.kind === k.SatisfiesExpression)) use = use.parent;
+      const parent = use.parent;
+      return parent?.kind === k.ArrayLiteralExpression || (parent?.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute);
+    });
   }
 
   /** What an expression is written as: itself, or the value a `const` of this module is declared with. */
@@ -9715,8 +9747,17 @@ export class ModuleAnalysis extends Operations {
       // An object of data (`renderItem={({ item }) => ...}`): each property reads from
       // the data passed alongside that it can hold.
       const lazy = new Map<string, Lazy<Value>>();
+      // Given objects the code made with no data of their own (`rowProps={{ todos }}` beside a package's callback): each member
+      // is what is written at that name in them, every one of them; by type only where nothing is written there.
+      // (Each an object written there, or a `const` of one that is only placed, see `placedObject`: not a list of them, whose
+      // items count as made only where the list's resolution says so, `page`, returned above.)
+      const made = !sources.length && (source.members || source.lazy) && !!callback.sources?.length && callback.sources.every((node) =>
+        this.skipOuter(node).kind === this.kind.ObjectLiteralExpression || this.placedObject(node));
       for (const slot of this.recordSlots(this.typeAt(parameter))) {
         lazy.set(slot.name, framed(() => {
+          const written = made && (source.members?.has(slot.name) || source.lazy?.has(slot.name) || source.computed || source.open)
+            ? this.memberOf(source, slot.name, parameter, undefined) : undefined;
+          if (written) return written;
           const targets = this.compatible(sources, slot.carried);
           return targets.length ? { targets } : source.why ? { targets, why: source.why } : EMPTY;
         }));
