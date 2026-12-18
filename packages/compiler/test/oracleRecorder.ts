@@ -164,8 +164,10 @@ export class Recorder {
         if (key === '__typename') return object.name;
         const field = fields[key];
         if (!field) return undefined;
-        const whole = enumerating > 0;
-        if (whole) enumerating--;
+        const listed = enumerating > 0;
+        if (listed) enumerating--;
+        // Listed by enumerating this object, or a copy of it (see `copyOf`).
+        const whole = listed || copyListing > 0;
         const at = [...path, { type: object.name, field: key }];
         recorder.record(root, at, whole);
         if (!values.has(key)) {
@@ -240,6 +242,8 @@ const proxies = new WeakMap<object, { type: string; recorder: Recorder }>();
 let passing = 0;
 const views = new WeakMap<object, object>();
 const isView = new WeakSet<object>();
+/** The object each view is of. */
+const viewed = new WeakMap<object, object>();
 const elementTypes = new Set([Symbol.for('react.transitional.element'), Symbol.for('react.element')]);
 
 /**
@@ -281,6 +285,7 @@ function passed(value: unknown): unknown {
   });
   views.set(object, view);
   isView.add(view);
+  viewed.set(view, object);
   const data = proxies.get(object);
   if (data) proxies.set(view, data);
   return view;
@@ -307,6 +312,129 @@ function callable(value: unknown): unknown {
   });
 }
 
+/*
+ * Copies of the data (`{ ...todo }`, `{ ...todo, extra: 1 }`, the rest of `const { id, ...rest } = todo`,
+ * `Object.assign({}, todo)`, `structuredClone(todo)`, the props of `<Show {...todo} />`). Copied as the engine copies, the
+ * spread would read every field there, and what the copy is read for later (`copy.text` in the component it is handed to)
+ * would be a plain value no one records. So a copy is lazy: the spread reads nothing, and each field of the copy that came
+ * from the data reads it when the copy's field is read, with the stack of that read. A field written over
+ * (`{ ...todo, text: draft }`) is the copy's own. Enumerating the copy (`Object.keys`, `for…in`, `JSON.stringify`, a spread
+ * into a plain object) reads each field it lists there, as a whole read, as enumerating the data does.
+ * `instrument` writes the program's spreads and rests to `__lazy`, `__copy` and `__rest`; `Object.assign` and
+ * `structuredClone` are the module's own (`load`).
+ */
+
+/** A field of a copy that comes from `source` and is not read yet. */
+class Pending {
+  readonly source: object;
+  readonly key: string | symbol;
+  constructor(source: object, key: string | symbol) {
+    this.source = source;
+    this.key = key;
+  }
+}
+/** A copy's own fields, by the copy. */
+const copyStores = new WeakMap<object, object>();
+/** Above 0 while a copy is enumerated: what it reads of the data is a whole read. */
+let copyListing = 0;
+
+const settle = (value: unknown): unknown => (value instanceof Pending ? Reflect.get(value.source, value.key) : value);
+
+/** The keys a spread of `source` copies, without reading anything. */
+function copiedKeys(of: object): (string | symbol)[] {
+  // (A view of the data or of a copy, after an error's expression, copies what it is of.)
+  let source = of;
+  while (viewed.has(source)) source = viewed.get(source)!;
+  const data = proxies.get(source);
+  if (data) return ['__typename', ...Object.keys((data.recorder.schema.getType(data.type) as GraphQLObjectType).getFields())];
+  const store = copyStores.get(source);
+  if (store) return Reflect.ownKeys(store);
+  return Reflect.ownKeys(source).filter((key) => Reflect.getOwnPropertyDescriptor(source, key)?.enumerable);
+}
+
+/** What a spread of `source` copies: each field as a `Pending` of it. */
+function lazyOf(source: unknown): unknown {
+  if (source === null || typeof source !== 'object') return source;
+  if (Array.isArray(source)) return source;
+  return new Proxy({}, {
+    get: (_target, key) => new Pending(source, key),
+    ownKeys: () => copiedKeys(source),
+    getOwnPropertyDescriptor: (_target, key) => (copiedKeys(source).includes(key) ? { configurable: true, enumerable: true, writable: true, value: undefined } : undefined),
+  });
+}
+
+/** The source of a destructuring with a rest: the names it reads are read, the rest is copied lazily. */
+function restOf(source: unknown): unknown {
+  if (source === null || typeof source !== 'object') return source;
+  let listed = false;
+  return new Proxy({}, {
+    get: (_target, key) => (listed ? new Pending(source, key) : Reflect.get(source, key)),
+    ownKeys: () => {
+      listed = true;
+      return copiedKeys(source);
+    },
+    getOwnPropertyDescriptor: (_target, key) => (copiedKeys(source).includes(key) ? { configurable: true, enumerable: true, writable: true, value: undefined } : undefined),
+  });
+}
+
+/** An object whose fields may be `Pending`, as a copy that reads each of them when it is read. */
+function copyOf(store: unknown): unknown {
+  if (store === null || typeof store !== 'object' || copyStores.has(store)) return store;
+  const copy = new Proxy({}, {
+    get: (_target, key) => settle(Reflect.get(store, key)),
+    set: (_target, key, value) => Reflect.set(store, key, value),
+    has: (_target, key) => Reflect.has(store, key),
+    deleteProperty: (_target, key) => Reflect.deleteProperty(store, key),
+    ownKeys: () => Reflect.ownKeys(store),
+    getOwnPropertyDescriptor(_target, key) {
+      const own = Reflect.getOwnPropertyDescriptor(store, key);
+      if (!own) return undefined;
+      if (own.value instanceof Pending) {
+        // Listed: read here, as a whole read, and kept.
+        copyListing++;
+        try {
+          own.value = settle(own.value);
+        } finally {
+          copyListing--;
+        }
+        Reflect.set(store, key, own.value);
+      }
+      return { ...own, configurable: true };
+    },
+    defineProperty: (_target, key, descriptor) => Reflect.defineProperty(store, key, descriptor),
+    getPrototypeOf: () => Reflect.getPrototypeOf(store),
+  });
+  copyStores.set(copy, store);
+  return copy;
+}
+
+const hasPending = (object: object) => Object.values(object).some((value) => value instanceof Pending);
+
+/** `Object` in the program: `Object.assign` copies lazily, and gives the copy. */
+const programObject = new Proxy(Object, {
+  get: (target, key) => (key === 'assign' ? (into: object, ...sources: unknown[]) => copyOf(Object.assign(into, ...sources.map(lazyOf))) : Reflect.get(target, key)),
+});
+
+/** `structuredClone` in the program: a lazy copy of each object (data in it stays the data, whose reads are recorded). */
+function programClone(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(programClone);
+  return copyOf({ ...(lazyOf(value) as object) });
+}
+
+/** A component given props with fields not read yet (`<Show {...todo} />`) is given them as a copy. */
+const lazyProps = new WeakMap<(...args: unknown[]) => unknown, (...args: unknown[]) => unknown>();
+function withLazyProps(type: (...args: unknown[]) => unknown): (...args: unknown[]) => unknown {
+  let wrapped = lazyProps.get(type);
+  if (!wrapped) {
+    wrapped = function (this: unknown, props: unknown, ...rest: unknown[]) {
+      return type.call(this, copyOf({ ...(props as object) }), ...rest);
+    };
+    lazyProps.set(type, wrapped);
+  }
+  return wrapped;
+}
+
 /**
  * A function of unknown behaviour (typed any, not resolved, not exported, a package without types): it gives back what
  * it is given (a single function of no parameters it calls, as a hook or `useMemo` would), and calls each callback it is
@@ -329,7 +457,11 @@ export interface Imports {
 }
 
 const React = fromRuntime('react') as typeof import('react');
-const { transformSync: transform } = fromUnplugin('rolldown/experimental') as { transformSync(name: string, code: string, options: object): { code: string; map: object; errors: unknown[] } };
+const { transformSync: transform, parseSync } = fromUnplugin('rolldown/experimental') as {
+  transformSync(name: string, code: string, options: object): { code: string; map: object; errors: unknown[] };
+  parseSync(name: string, code: string): { program: AstNode; errors: unknown[] };
+};
+interface AstNode { type: string; start: number; end: number; [key: string]: unknown }
 
 /**
  * A module of the program, compiled from its own text (types stripped, JSX as `createElement`) and run, its imports
@@ -380,8 +512,8 @@ export class ProgramLoader {
     const exported = names.map((name) => (name.startsWith('default:') ? `default: __dflt` : name)).join(', ');
     const name = `${file}#oracle${this.count++}`;
     loaded.set(name, { file, map: new SourceMap(result.map as ConstructorParameters<typeof SourceMap>[0]), back });
-    const run = runInThisContext(`(function (__import, __dynamic, __h, React, __passed) {\n${code}\nreturn { ${exported} };\n})`, { filename: name, lineOffset: -1 }) as
-      (imports: (from: string) => unknown, dynamic: (from: string) => Promise<unknown>, h: unknown, react: unknown, seen: unknown) => Record<string, unknown>;
+    const run = runInThisContext(`(function (__import, __dynamic, __h, React, __passed, __lazy, __copy, __rest, Object, structuredClone) {\n${code}\nreturn { ${exported} };\n})`, { filename: name, lineOffset: -1 }) as
+      (imports: (from: string) => unknown, dynamic: (from: string) => Promise<unknown>, h: unknown, react: unknown, seen: unknown, ...copies: unknown[]) => Record<string, unknown>;
     const module = run(
       (from) => this.resolve(file, from),
       async (from) => this.resolve(file, from),
@@ -390,10 +522,28 @@ export class ProgramLoader {
         if (at) this.elements().push(at);
         // A marked tag name (`<Read`): the component passes the mark.
         const tag = at && at.file === file && tags.has(`${at.line}:${at.column}`);
+        // Props spread from the data (`<Show {...todo} />`): a function component reads them as a copy; anything else
+        // (a DOM element, `memo()`) reads them all where it is made.
+        if (props !== null && typeof props === 'object' && hasPending(props)) {
+          if (typeof type === 'function' && !(type.prototype as { isReactComponent?: unknown } | undefined)?.isReactComponent) type = withLazyProps(type as (...args: unknown[]) => unknown);
+          else props = Object.fromEntries(Object.entries(props).map(([key, value]) => {
+            copyListing++;
+            try {
+              return [key, settle(value)];
+            } finally {
+              copyListing--;
+            }
+          }));
+        }
         return React.createElement((tag ? passed(type) : type) as never, props as never, ...(children as never[]));
       },
       React,
       passed,
+      lazyOf,
+      copyOf,
+      restOf,
+      programObject,
+      programClone,
     );
     this.modules.set(file, module);
     return module;
@@ -435,17 +585,65 @@ function compiles(file: string, text: string): Transformed | undefined {
   }
 }
 
+/** Text written into a module at `at`: the start (`open`) or end of something `width` long, or a prefix (width 0). */
+interface Insert { at: number; text: string; width: number; open: boolean }
+
+/** Where several start or end at one place, ends first, the inner one first; starts the outer one first. */
+const inOrder = (a: Insert, b: Insert) => a.at - b.at || Number(a.open) - Number(b.open) || (a.open ? b.width - a.width : a.width - b.width);
+
+/**
+ * The program's copies, written lazily (see `copyOf`): an object literal with a spread `{ ...x, a }` as
+ * `__copy({ ...__lazy(x), a })`, a JSX spread `{...x}` as `{...__lazy(x)}`, and `const { id, ...rest } = x;` as
+ * `const { id, ...__r_rest } = __rest(x);; const rest = __copy(__r_rest);`. A rest in a parameter is copied as the
+ * engine copies (read whole there).
+ */
+function copySites(file: string, text: string): Insert[] {
+  const inserts: Insert[] = [];
+  const around = (node: AstNode, before: string, after: string) => {
+    inserts.push({ at: node.start, text: before, width: node.end - node.start, open: true }, { at: node.end, text: after, width: node.end - node.start, open: false });
+  };
+  const visit = (node: AstNode, parent: AstNode | undefined) => {
+    if (node.type === 'ObjectExpression' && (node.properties as AstNode[]).some((property) => property.type === 'SpreadElement')) {
+      around(node, '__copy(', ')');
+      for (const property of node.properties as AstNode[]) if (property.type === 'SpreadElement') around(property.argument as AstNode, '__lazy(', ')');
+    }
+    if (node.type === 'JSXSpreadAttribute') around(node.argument as AstNode, '__lazy(', ')');
+    if (node.type === 'VariableDeclaration' && !parent?.type.startsWith('For') && (node.declarations as AstNode[]).length === 1) {
+      const [declaration] = node.declarations as AstNode[];
+      const pattern = declaration!.id as AstNode;
+      const rest = pattern.type === 'ObjectPattern' ? (pattern.properties as AstNode[]).at(-1) : undefined;
+      const name = rest?.type === 'RestElement' && (rest.argument as AstNode).type === 'Identifier' ? (rest.argument as AstNode & { name: string }).name : undefined;
+      if (name && declaration!.init) {
+        around(declaration!.init as AstNode, '__rest(', ')');
+        inserts.push({ at: (rest!.argument as AstNode).start, text: '__r_', width: 0, open: true });
+        inserts.push({ at: node.end, text: `; ${node.kind as string} ${name} = __copy(__r_${name});`, width: 0, open: false });
+      }
+    }
+    for (const value of Object.values(node)) {
+      for (const child of Array.isArray(value) ? value : [value]) {
+        if (child && typeof child === 'object' && typeof (child as AstNode).type === 'string') visit(child as AstNode, node);
+      }
+    }
+  };
+  visit(parseSync(file, text).program, undefined);
+  return inserts;
+}
+
 /**
  * A module's text compiled with each marked expression `e` written `(__passed(e))`, where that still compiles (a mark
- * on a declared name or a type does not), and the way from a place in that text back to the module's own.
+ * on a declared name or a type does not), its copies written lazily (`copySites`), and the way from a place in that text
+ * back to the module's own.
  */
 function instrument(file: string, text: string, marked: readonly Marked[]) {
-  const plain = compiles(file, text);
-  if (!plain) throw new Error(`oracle: ${file} does not compile`);
+  const copies = copySites(file, text);
   const open = '(__passed(';
   const close = '))';
   const writes = (kept: readonly Marked[]) => {
-    const inserts = kept.flatMap((mark) => [{ at: mark.start, text: open }, { at: mark.end, text: close }]).sort((a, b) => a.at - b.at);
+    // A mark on the same expression as a copy is outside it (`(__passed(__copy(...)))`).
+    const inserts = [...copies, ...kept.flatMap((mark): Insert[] => [
+      { at: mark.start, text: open, width: mark.end - mark.start + 0.5, open: true },
+      { at: mark.end, text: close, width: mark.end - mark.start + 0.5, open: false },
+    ])].sort(inOrder);
     let out = '';
     let from = 0;
     for (const insert of inserts) {
@@ -454,6 +652,8 @@ function instrument(file: string, text: string, marked: readonly Marked[]) {
     }
     return { out: out + text.slice(from), inserts };
   };
+  const plain = compiles(file, writes([]).out);
+  if (!plain) throw new Error(`oracle: ${file} does not compile`);
   // Marks that nest or are apart, widest first; one that crosses a kept one is left out.
   const kept: Marked[] = [];
   let result = plain;
