@@ -23,6 +23,8 @@ import {
   manifestText,
   printFragment,
   findTopic,
+  TOPIC_NAMES,
+  TOPICS,
   recipeOf,
   registry,
   topicOf,
@@ -75,13 +77,16 @@ import {
   renamedNote,
   snapshotFile,
   snapshotState,
+  nearestCodes,
+  nearestNames,
+  nearestTypeNames,
   swapDistance,
   writeSnapshot,
   CHANGE_KINDS,
   type WhyGuarded,
 } from '@tactiql/compiler';
 import { diffCommand } from './diff.ts';
-import { UsageError } from './errors.ts';
+import { didYouMean, UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicAlone, topicList, VERSION as CLI_VERSION } from './guide.ts';
 import { initProject } from './init.ts';
 import { runnable, runner, runtimeInstall } from './runner.ts';
@@ -629,7 +634,7 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
       console.log(help(command));
       return;
     }
-    if (!COMMANDS[command]) throw new UsageError(`Unknown command "${command}".\n\n${help()}`);
+    if (!COMMANDS[command]) throw unknownCommand(command, `\n\n${help()}`);
     context = new Context(resolve(values.cwd ?? process.cwd()), values.json ?? false);
     context.command = command;
     process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], failOn: values['fail-on'], dryRun: values['dry-run'] });
@@ -657,8 +662,8 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         related: [],
       };
       const durationMs = Math.round(performance.now() - (context?.started ?? started));
-      const nearest = error instanceof UsageError && error.nearest ? { nearest: error.nearest } : {};
-      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, ...nearest, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
+      const nearest = error instanceof UsageError ? error.nearest : undefined;
+      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, ...(nearest ? { nearest } : {}), diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
     }
     // Where it was thrown only when asked: what it was doing is what a report needs.
     console.error(process.env.TACTIQL_DEBUG && process.env.TACTIQL_DEBUG !== '0' ? `${said}\n${(error as Error)?.stack ?? ''}` : said);
@@ -1157,7 +1162,13 @@ async function run(
         return ok ? 0 : 1;
       });
   }
-  throw new UsageError(`Unknown command "${command}".`);
+  throw unknownCommand(command, '');
+}
+
+/** `Unknown command "chek". Did you mean "check"?`, then what follows. */
+function unknownCommand(command: string, after: string): UsageError {
+  const nearest = nearestNames(command, Object.keys(COMMANDS));
+  return new UsageError(`Unknown command "${command}".${didYouMean(nearest)}${after}`, 'usage', undefined, nearest);
 }
 
 /** `, 3 operations only tests use, not in the manifest`, or nothing. */
@@ -1183,7 +1194,10 @@ function agents(args: string[], options: { topics?: boolean | undefined; all?: b
   const topic = findTopic(args.join(' '));
   if (!topic) {
     // A usage problem, as an unknown code or operation name.
-    console.error(`No topic "${args.join(' ')}". The topics:`);
+    const typed = args.join(' ').trim().toLowerCase().replace(/[\s_]+/g, '-');
+    const nearest = [...new Set(nearestNames(typed, TOPIC_NAMES.flatMap((name) => [name, ...TOPICS[name].aliases]))
+      .map((name) => findTopic(name)!))].sort();
+    console.error(`No topic "${args.join(' ')}".${didYouMean(nearest)} The topics:`);
     process.stdout.write(topicList());
     return 2;
   }
@@ -1202,13 +1216,37 @@ function explain(context: Context, code: string | undefined): number {
     }
     return 0;
   }
-  // `TACTIQL1349`, any case, or the number alone.
-  const key = /^\d+$/.test(code) ? `TACTIQL${code}` : code.toUpperCase();
+  // `TACTIQL1349`, any case, or the number alone; an O typed for a 0 in the number.
+  // A code by the name it had before the rename (NOGQL1342): explained by the name it has now, and said so.
+  const upper = code.trim().toUpperCase();
+  const renamed = /^NOGQL\d{4}$/.test(upper);
+  const key = renamed ? `TACTIQL${upper.slice(-4)}`
+    : /^(TACTIQL)?[\dO]{4}$/.test(upper) ? `TACTIQL${upper.slice(-4).replace(/O/g, '0')}` : /^\d+$/.test(upper) ? `TACTIQL${upper}` : upper;
   const info = registry[key];
-  if (!info) throw new UsageError(`Unknown code "${code}". Run "tactiql explain" for the list.`);
+  if (!info) {
+    const nearest = nearestCodes(key, Object.keys(registry));
+    throw new UsageError(`Unknown code "${code}".${didYouMean(nearest)} Run "tactiql explain" for the list.`, 'usage', undefined, nearest);
+  }
+  if (renamed) console.error(`${code} is ${key} now: tactiql's codes are named TACTIQL.`);
   if (context.json) context.emit({ ok: true, diagnostics: [], codes: [{ code: key, ...info }] });
   else console.log(formatExplanation(key));
   return 0;
+}
+
+/**
+ * The functions `print --fixture` prints, for the nearest to a name none has: those whose parameters receive schema data
+ * or that read a live query (the owners of the fragments of the modules looked in).
+ */
+function fixtureNames(compiler: Compiler, paths: ReadonlySet<string> | undefined): string[] {
+  const names = new Set<string>();
+  for (const file of paths ?? compiler.sourceFiles()) {
+    const analysis = compiler.analyze(file);
+    for (const fragment of analysis?.fragments.values() ?? []) {
+      const owner = analysis!.ownerOf(fragment);
+      if (owner.function && !owner.calledBy) names.add(owner.function);
+    }
+  }
+  return [...names];
 }
 
 /**
@@ -1224,17 +1262,22 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
   // A component that receives data is printed as it is in its module: its screen is that module's.
   const screen = screenFixtureOf(compiler, component, { type, files: paths ? [...paths] : fixtures.length ? [...new Set(fixtures.map((fixture) => fixture.file))] : undefined });
   if (!fixtures.length && !screen) {
+    const nearest = nearestNames(component, fixtureNames(compiler, paths));
+    const what = 'a component whose parameter has a schema type, that reads a live query, or that starts a query (there or in a component it renders).';
     throw new UsageError(
-      `No function named "${component}"${paths ? ` in ${files.join(', ')}` : ''} receives schema data or starts a query: name a component whose parameter has a schema type, ` +
-        'that reads a live query, or that starts a query (there or in a component it renders).',
+      `No function named "${component}"${paths ? ` in ${files.join(', ')}` : ''} receives schema data or starts a query` +
+        (nearest.length ? `.${didYouMean(nearest)} Name ${what}` : `: name ${what}`),
+      'usage', undefined, nearest,
     );
   }
   const types = [...new Set([...fixtures.flatMap((fixture) => fixture.types ?? []), ...(screen?.types ?? [])])];
   if (type !== undefined && !types.includes(type)) {
+    const nearest = nearestTypeNames(type, types);
     throw new UsageError(
       types.length
-        ? `--type ${type}: no interface or union value ${component} reads can be a ${type}. It can be: ${types.join(', ')}.`
+        ? `--type ${type}: no interface or union value ${component} reads can be a ${type}.${didYouMean(nearest)} It can be: ${types.join(', ')}.`
         : `--type ${type}: ${component} reads no value of an interface or union, so there is no type to choose.`,
+      'usage', undefined, nearest,
     );
   }
   if (context.json) {
@@ -1402,11 +1445,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   if (unmatched.length) {
     const all = compiler.check();
     const known = [...all.operations, ...all.unsent].map((operation) => operation.name);
-    const nearest = unmatched.flatMap((name) => nearestName(name, known) ?? []);
+    const nearest = [...new Set(unmatched.flatMap((name) => nearestName(name, known) ?? []))];
     const listed = known.length <= 20 ? ` The operations: ${known.join(', ')}.` : ` The project has ${known.length} operations: tactiql print --json lists them.`;
     throw new UsageError(
-      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}${nearest.length ? ` (did you mean ${nearest.join(', ')}?)` : ''}.${listed} ` +
+      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}.${didYouMean(nearest)}${listed} ` +
         '"tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.',
+      'usage', undefined, nearest,
     );
   }
   if (looked && !context.json) context.log(looked);

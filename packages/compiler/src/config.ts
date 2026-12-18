@@ -340,6 +340,14 @@ function laterOf(later: unknown): 'defer' | undefined {
 function offCodes(diagnostics: TactiqlConfig['diagnostics']): ReadonlySet<string> {
   const off = new Set<string>();
   for (const [code, value] of Object.entries(diagnostics ?? {})) {
+    // A code by the name it had before the rename (NOGQL1342): the name it has now.
+    const renamed = /^NOGQL(\d{4})$/i.exec(code);
+    if (renamed) {
+      const now = `TACTIQL${renamed[1]}`;
+      throw new Error(registry[now]
+        ? `tactiql: "diagnostics" has "${code}": tactiql's codes are named TACTIQL now. Write "${now}": { ${now}: 'off' }.`
+        : `tactiql: "diagnostics" has "${code}": tactiql's codes are named TACTIQL now, and ${now} is no code tactiql has${nearestPhrase(nearestCodes(now, Object.keys(registry)))}. Run "tactiql explain" for the list.`);
+    }
     if (!/^TACTIQL\d{4}$/.test(code)) throw new Error(`tactiql: "diagnostics" has "${code}", which is not a code. Name one as tactiql prints it: { TACTIQL1342: 'off' }.`);
     if (!registry[code]) throw new Error(`tactiql: "diagnostics" has "${code}", which is no code tactiql has${nearestPhrase(nearestCodes(code, Object.keys(registry)))}. Run "tactiql explain" for the list.`);
     if (value !== 'off') throw new Error(`tactiql: "diagnostics" sets ${code} to ${JSON.stringify(value)}. The only setting is 'off': { ${code}: 'off' }.`);
