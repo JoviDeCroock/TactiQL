@@ -104,7 +104,8 @@ describe('SOUNDNESS.md', () => {
   const copy = join(here, '.scratch', `sites-src-${process.pid}`);
   afterAll(() => rmSync(copy, { recursive: true, force: true }));
 
-  it('reaches each row\'s sites from its fixture', { timeout: compileLimit(15) }, async () => {
+  // Each row's fixture of the soundness project compiled with an instrumented copy of src: 50 s of CPU alone (user + sys).
+  it('reaches each row\'s sites from its fixture', { timeout: compileLimit(50) }, async () => {
     rmSync(copy, { recursive: true, force: true });
     mkdirSync(dirname(copy), { recursive: true });
     cpSync(src, copy, { recursive: true });

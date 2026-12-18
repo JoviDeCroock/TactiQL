@@ -20,6 +20,7 @@ import {
   type CheckResult,
   type LinkedOperation,
 } from '../src/index.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
 import { computesNames } from '../src/scope.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -103,7 +104,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
       whole = await Compiler.create(config);
       answerFromProject(whole);
       project = whole.check();
-    });
+    }, compileLimit(32)); // the soundness project whole: 32 s of CPU alone (user + sys)
     afterEach(() => {
       scoped?.close();
       scoped = undefined;

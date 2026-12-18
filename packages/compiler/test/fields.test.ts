@@ -107,7 +107,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
     } finally {
       own.close();
     }
-  }, compileLimit(30));
+  }, compileLimit(48)); // the soundness project whole: 48 s of CPU alone (user + sys), with the suite's hook
 
   it('joins why --brief rows on operation, path and when', () => {
     for (const name of ['conditions.tsx', 'TodoItem.tsx', 'variables.ts', 'policy.tsx', 'ArgEdge.tsx']) {

@@ -132,5 +132,5 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the edit matrix, cut, on %s'
     } finally {
       rmSync(cut, { recursive: true, force: true });
     }
-  }, compileLimit(80));
+  }, compileLimit(112)); // the soundness rows, the largest: 111 s of CPU alone (user + sys) on typescript, 102 on tsrs
 });
