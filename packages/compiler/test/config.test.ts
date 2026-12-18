@@ -50,7 +50,7 @@ describe('runtime setting', () => {
     const complete = project('complete', [
       'export function startQuery(): never { throw new Error(); }',
       'export const startPages = startQuery, refetch = startQuery, defineQuery = startQuery, definePages = startQuery, connect = startQuery;',
-      'export const errorsOf = startQuery, isStale = startQuery, useAction = startQuery;',
+      'export const errorsOf = startQuery, isStale = startQuery, isRefreshing = startQuery, useAction = startQuery;',
       'export const QueryBoundary = startQuery;',
       'export type Pages<T> = { pages: T[] };',
       'export type PreviousPages<T> = { pages: T[] };',
