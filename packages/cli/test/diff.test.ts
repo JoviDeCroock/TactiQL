@@ -317,6 +317,36 @@ describe('tactiql diff', () => {
     expect(tactiql(root, 'diff', '--base', 'HEAD').stdout).toMatch(/^tactiql diff against HEAD \(merge base \w{9}\): 1 operation changed\./);
     expect(tactiql(root, 'diff', '--base', 'nope').status).toBe(2);
   }, compileLimit(6));
+
+  it('with files: only what an edit of them costs, the operations they start or their fragments are part of', () => {
+    const root = project('diff-files', { schema: 'schema.graphql', snapshot: true });
+    tactiql(root, 'codegen');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'snapshot');
+    git(root, 'checkout', '-q', '-b', 'feature');
+    // Two edits: the details panel reads the todo's comments (its fragment is part of ListQuery); Add logs the new todo's text.
+    writeFileSync(join(root, 'src', 'Details.tsx'), DETAILS.replace('{todo.text}', '{todo.text}{todo.comments({ first: 5 }).map((comment) => <i key={comment.id}>{comment.body}</i>)}'));
+    writeFileSync(join(root, 'src', 'Add.tsx'), FILES['src/Add.tsx']!.replace(')).id)', ')).text)'));
+    const names = (args: string[]) => tactiql(root, 'diff', ...args, '--json').json.operations.map((operation: { name: string }) => operation.name);
+    expect(names([])).toEqual(expect.arrayContaining(['ListQuery', expect.stringMatching(/Mutation$/)]));
+    expect(names([]).length).toBe(2);
+
+    const details = tactiql(root, 'diff', 'src/Details.tsx');
+    expect(details.status).toBe(0);
+    expect(details.stdout).toMatch(/^tactiql diff against main \(merge base \w{9}\) for src\/Details\.tsx: 1 operation changed\.\n\nListQuery   src\/List\.tsx:9\n  \+ comments\(first: 5\)/);
+    expect(names(['src/Details.tsx'])).toEqual(['ListQuery']);
+    expect(names(['src/Add.tsx'])).toEqual([expect.stringMatching(/Mutation$/)]);
+    expect(names(['src/Add.tsx', 'src/Details.tsx']).length).toBe(2);
+    expect(tactiql(root, 'diff', 'src/Add.tsx', '--json').json).toMatchObject({ files: ['src/Add.tsx'], counts: { 'list-field': 0 } });
+    expect(tactiql(root, 'diff', 'src/Add.tsx', '--markdown').stdout).toMatch(/^\*\*tactiql diff against main \(merge base \w{9}\) for src\/Add\.tsx\*\*: 1 operation changed\./);
+    // --fail-on counts only the changes of those files' operations.
+    expect(tactiql(root, 'diff', 'src/Add.tsx', '--fail-on', 'list-field').status).toBe(0);
+    expect(tactiql(root, 'diff', 'src/Details.tsx', '--fail-on', 'list-field').status).toBe(1);
+    // A file the edit does not concern: nothing changes; a file that is no module: a usage problem.
+    writeFileSync(join(root, 'src', 'Quiet.tsx'), 'export const quiet = 1;\n');
+    expect(tactiql(root, 'diff', 'src/Quiet.tsx').stdout).toMatch(/^tactiql diff against main \(merge base \w{9}\) for src\/Quiet\.tsx: no operation changes\.\n$/);
+    expect(tactiql(root, 'diff', 'src/Nope.tsx').status).toBe(2);
+  }, compileLimit(8));
 });
 
 describe('a snapshot committed before arguments were kept on one line', () => {
