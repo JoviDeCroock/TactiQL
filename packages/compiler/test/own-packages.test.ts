@@ -119,6 +119,37 @@ describe.each<BackendName>(['typescript', 'tsrs'])("TactiQL's own packages on %s
     }
   }, compileLimit(2));
 
+  it("a form package's useForm in the @tactiql scope or under a packages/runtime path is any form package's: TactiQL's own are the six names", async () => {
+    // A form package (react-hook-form's shape, `formMade`): the paths its methods are given select those fields.
+    const forms = 'type Path<T> = { [K in keyof T & string]: NonNullable<T[K]> extends object ? K | `${K}.${keyof NonNullable<T[K]> & string}` : K }[keyof T & string];\n' +
+      'export declare function useForm<T>(options: { defaultValues?: T }): { register<N extends Path<T>>(name: N): { name: N }; getValues(): T };\n';
+    const formPage = (from: string) => `import { startQuery } from './graphql';\nimport { useForm } from '${from}';\n` +
+      "export function page() {\n  const todo = startQuery().todo({ id: 'x' })!;\n  const form = useForm({ defaultValues: todo });\n  return [form.register('text'), form.register('author.name')];\n}\n";
+    const dir = scratch();
+    const root = app(join(dir, 'app'), { 'Plain.ts': formPage('forms'), 'Scoped.ts': formPage('@tactiql/forms'), 'Pathed.ts': formPage('../../packages/runtime/forms') });
+    write(join(root, 'node_modules', 'forms', 'package.json'), JSON.stringify({ name: 'forms', types: 'index.d.ts' }));
+    write(join(root, 'node_modules', 'forms', 'index.d.ts'), forms);
+    write(join(root, 'node_modules', '@tactiql', 'forms', 'package.json'), JSON.stringify({ name: '@tactiql/forms', types: 'index.d.ts' }));
+    write(join(root, 'node_modules', '@tactiql', 'forms', 'index.d.ts'), forms);
+    write(join(dir, 'packages', 'runtime', 'package.json'), JSON.stringify({ name: 'my-runtime' }));
+    write(join(dir, 'packages', 'runtime', 'forms.d.ts'), forms);
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+    try {
+      const seen = (name: string) => {
+        const output = compiler.transform(join(root, 'src', name))!;
+        return { documents: output.operations.map((operation) => operation.document.replace(/\w+_pageQuery/, 'pageQuery')), codes: output.diagnostics.map((diagnostic) => diagnostic.code) };
+      };
+      const plain = seen('Plain.ts');
+      expect(plain.codes).toEqual([]);
+      expect(plain.documents.join('\n')).toMatch(/\btext\b/);
+      expect(plain.documents.join('\n')).toMatch(/author \{[^}]*\bname\b/);
+      expect(seen('Scoped.ts')).toEqual(plain);
+      expect(seen('Pathed.ts')).toEqual(plain);
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(2));
+
   it("an output depends on the runtime's source it reaches, which is no module of the project: an edit of the runtime compiles it again", async () => {
     const root = app(scratch(), { 'Page.ts': "import { refetch, startQuery } from './graphql';\nexport function page() {\n  const query = startQuery();\n  void refetch(query);\n  return query.todo({ id: 'x' })?.text;\n}\n" });
     const runtime = join(repo, 'packages', 'runtime', 'src');
