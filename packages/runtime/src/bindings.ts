@@ -1002,6 +1002,7 @@ export function createBindings(hooks: UrqlHooks): Bindings {
     toDocument: (artifact) => toDocument(artifact),
     skipped: skippedBy,
     sameShape,
+    useHydrating: hooks.useHydrating,
     parentStale(client, object) {
       for (const [data, patched] of staleShown.get(client)?.values() ?? []) {
         if (optimism.pathIn(data, object) || optimism.pathIn(patched, object)) return true;

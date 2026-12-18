@@ -96,6 +96,8 @@ export interface PagesHost {
   parentStale(client: Client, object: object): boolean;
   /** The `context.tactiql.id` of the operation whose answer a query rendered the object from. */
   parentTag(client: Client, object: object): number | undefined;
+  /** React: whether this render hydrates the server's HTML (or runs on the server); a hook, called every render. */
+  useHydrating?(): boolean;
 }
 
 interface Deferred<T = void> {
@@ -1901,6 +1903,8 @@ export function createPages(host: PagesHost) {
     if (!direction) throw new Error('tactiql: startPages() takes the function of the page after one, or { next } or { previous }, after the page function.');
     const { next, backward } = direction;
     const client = host.useClient('startPages');
+    // `isRefreshing(feed)` is false while hydrating: the first client render matches the server's HTML.
+    const hydratingHTML = host.useHydrating?.() ?? false;
     const [, setVersion] = host.useState(() => 0);
     const [site] = host.useState<Site>(() => {
       const created: Site = {
@@ -2107,7 +2111,7 @@ export function createPages(host: PagesHost) {
     rendered.complete = true;
     const checking = !!feed.refresh?.overlap || parentStale;
     // Never on the server: the first client render matches its HTML.
-    return handOutPages(site, shown, loading, feed.error, false, partial, backward, checking, !checking && typeof document !== 'undefined' && refreshingPages(feed));
+    return handOutPages(site, shown, loading, feed.error, false, partial, backward, checking, !checking && !hydratingHTML && typeof document !== 'undefined' && refreshingPages(feed));
   };
 
   /**
