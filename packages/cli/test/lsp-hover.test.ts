@@ -76,6 +76,8 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
     try {
       await client.initialize();
       const expected = (await fresh(root, item, marked, 'user.name', 'user.'.length))!;
+      // Just before the read, nothing: an offset not taken past the mark would be on the read.
+      expect(await fresh(root, item, marked, '{user.name', 0)).toBeUndefined();
       for (const onDisk of [false, true]) {
         if (onDisk) writeFileSync(item, marked);
         const mark = client.mark;
@@ -85,6 +87,7 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
         const found = await hover(client, item, marked, 'user.name', 'user.'.length);
         expect(found?.contents.value).toBe(expected.markdown);
         expect(textAt(marked, found!.range)).toBe('user.name');
+        expect(await hover(client, item, marked, '{user.name', 0)).toBeNull();
       }
     } finally {
       expect(await client.stop()).toBe(0);
