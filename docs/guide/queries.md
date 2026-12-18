@@ -610,17 +610,18 @@ add to or remove from lists, see [Optimistic updates](mutations.md#optimistic-up
 
 ```tsx
 // src/Inbox.tsx
-import { refetch, startQuery } from './graphql';
+import { isRefreshing, refetch, startQuery } from './graphql';
 export function Inbox() {
   const query = startQuery();
   const todos = query.todos({ limit: 5 }).map((todo) => <li key={todo.id}>{todo.text}</li>);
-  return <div><button onClick={() => refetch(query)}>Refresh</button><ul>{todos}</ul></div>;
+  return <div><button disabled={isRefreshing(query)} onClick={() => refetch(query)}>Refresh</button><ul>{todos}</ul></div>;
 }
 ```
 
 `refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh`
 prop), keeps the data on screen and resolves when fresh data is in, or rejects (the data
-stays). The fresh data shows in the next render: a variable read before the `await` keeps
+stays); `isRefreshing(query)` is `true` until then ([Keeping data on screen](#keeping-data-on-screen)).
+The fresh data shows in the next render: a variable read before the `await` keeps
 its old value. Lists already refresh after a mutation (pattern 4).
 
 **6. Page numbers**: the page is an argument; one page at a time.
@@ -1270,7 +1271,7 @@ answer every key of a field; `print --fields` gives a keyed field the reason `si
 
 There is no `pause`: write the condition around the reads ([Not running a query](#not-running-a-query)).
 A definition rendered with `startQuery(definition, arg, options)` takes the same options and
-behaves the same; `errorsOf`, `isStale` and `refetch` take what it returned, whatever that
+behaves the same; `errorsOf`, `isStale`, `isRefreshing` and `refetch` take what it returned, whatever that
 is: called on the `const` declared with the call (`const name = startQuery(viewerName);
 isStale(name)`), they are compiled against the call itself, so a string, a number, an array
 or `null` works too. Where the result travelled (a prop, a hook's return value), they find it
@@ -1344,6 +1345,50 @@ on screen, without a Suspense fallback, until the new data is in; `isStale(query
 under another condition can lack the fields this render reads, so then it suspends. A feed
 keeps its pages while the first page of the new variables loads (`isStale(feed)`). The
 development check of arguments does not check reads on stale data.
+
+`isRefreshing(query)` says the data on screen is being asked for again:
+
+```tsx
+// src/RecentTodos.tsx
+import { isRefreshing, isStale, refetch, startQuery } from './graphql';
+
+export function RecentTodos({ limit }: { limit: number }) {
+  const query = startQuery({ keepPrevious: true });
+  const todos = query.todos({ limit });
+  return (
+    <section aria-busy={isRefreshing(query)}>
+      <button onClick={() => void refetch(query)}>Refresh</button>
+      {isRefreshing(query) && <small>Updating…</small>}
+      <ul style={{ opacity: isStale(query) ? 0.5 : 1 }}>{todos.map((todo) => <li key={todo.id}>{todo.text}</li>)}</ul>
+    </section>
+  );
+}
+```
+
+- `isStale(query)`: what is on screen is the data of earlier variables, kept while the new
+  ones load.
+- `isRefreshing(query)`: what is on screen is the data of these variables, and the network
+  is being asked for it again.
+
+Mounted with `limit` 5 and nothing on its way, both are `false`. Given `limit` 10,
+`isStale` is `true` until the ten are in, and `isRefreshing` stays `false`. After a click on
+Refresh, `isRefreshing` is `true` until the answer is in, and `isStale` stays `false`.
+
+- `isRefreshing` is `true` from the request going out until its answer is in: a mutation
+  that asks the query again ([the cache](mutations.md#the-cache)), `refetch(query)`, a
+  `'cache-and-network'` request, the one refresh of data restored from the server's HTML.
+  An answer with an error ends it too; the error is where it always is (`refetch` rejects).
+  A query a mutation's result updates without asking is never refreshing.
+- A poll is not refreshing: a list that dims every 30 seconds says nothing useful. The
+  request log tells the two apart by the same tag (`refetch` with cause `poll`).
+- A first load is not refreshing (it suspends), nor a page `loadMore()` asks for
+  (`feed.loading`). `isRefreshing(feed)` is `true` while a page the feed shows is asked for
+  again (`refetch(feed)`, a mutation); the feed has no field for it.
+- It is `false` on the server and while hydrating, so the first client render matches the
+  server's HTML; the restored data's refresh shows from the next render on.
+- Like `isStale`, it takes what `startQuery()` or `startPages()` returned, a definition's
+  result, or a live query's `current.data.value`; data read from them is an error
+  (TACTIQL1066).
 
 ### Request policies
 
