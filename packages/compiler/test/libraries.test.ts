@@ -146,4 +146,12 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     expect(said(74)).toContain('the form gives its values to "onSave", where the compiler does not follow them');
     expect(said(56)).toContain('"todo" is given to the form by the function at "defaultValues", whose result the compiler does not follow there');
   });
+
+  it('says what a react-hook-form hook is given when the module calls it by the app\'s own name and imports no package', () => {
+    // The form rule runs only in a module that imports a package (it costs every other module checker requests), so
+    // useForm re-exported by an app module is not followed as a form here: the data it is given is said, as before the rule.
+    expect(errors('formsWrapped.tsx')).toEqual(['9:52 TACTIQL1352', '16:25 TACTIQL1013']);
+    expect(compile('formsWrapped.tsx').diagnostics.find((diagnostic) => diagnostic.line === 9)!.message)
+      .toContain('Cannot tell which fields "useAppForm" reads on "todo"');
+  });
 });
