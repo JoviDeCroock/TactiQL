@@ -93,6 +93,22 @@ describe('test-changed', () => {
     }
   });
 
+  it("names, for a package's or an example's own vitest config, the tests it includes; only the root configs concern every test", () => {
+    const everyTest = 'changed: that concerns every test, run pnpm test.';
+    // The example's own tests run Vitest with it.
+    expect(named('examples/next/vitest.unit.config.ts')).toContainEqual(['examples/next/test/unit.test.ts', 'runs with examples/next/vitest.unit.config.ts']);
+    expect(run('--list', '--changed=examples/next/vitest.unit.config.ts')).not.toContain(everyTest);
+    // The end-to-end test's: no test of the root run includes it.
+    const e2e = run('--list', '--changed=examples/next/vitest.config.ts');
+    expect(e2e).toContain('examples/next/vitest.config.ts (e2e/**/*.test.ts) changed: its tests are not in pnpm test, run them with that config.');
+    expect(e2e).not.toContain(everyTest);
+    // A package's: its tests, and no other package's.
+    const compiler = named('packages/compiler/vitest.config.ts');
+    expect(compiler).toContainEqual(['packages/compiler/test/fixtures.test.ts', 'runs with packages/compiler/vitest.config.ts']);
+    expect(compiler.filter(([test, why]) => why !== 'contract' && !test!.startsWith('packages/compiler/test/'))).toEqual([]);
+    for (const file of ['vitest.config.ts', 'vitest.shared.ts', 'vitest.matrix.config.ts']) expect(run('--list', `--changed=${file}`)).toContain(`${file} ${everyTest}`);
+  });
+
   it('names its own test for a change to the script', () => {
     expect(named('scripts/test-changed.mjs')).toContainEqual(['packages/cli/test/test-changed.test.ts', 'runs this script']);
   });

@@ -1,4 +1,7 @@
-// React's and Preact's modules, for fixtures that import their hooks (under other names too).
+// React's and Preact's modules, for fixtures that import their hooks (under other names too). These are stubs, not
+// the packages' types: this ambient `react` wins over @types/react, so a type it lacks (`FC`, `ComponentType`) is an
+// error type here, not React's. What React's own types give a component (`FC<P>`, `forwardRef<T, P>`, ...) is tested
+// against the real declarations in fixtures/libraries (libraries.test.ts).
 declare module 'react' {
   export type ReactNode = unknown;
   // A component's props, as React's types infer them (looseHandoff*.tsx: `ComponentProps<typeof BarChart>` types the rows unknown).
@@ -36,7 +39,9 @@ declare module 'react' {
   }
   export function lazy<P>(load: () => Promise<{ default: (props: P) => JSX.Element | null }>): ExoticComponent<P>;
   export function memo<P>(component: (props: P) => JSX.Element | null): ExoticComponent<P>;
-  export function forwardRef<P, R>(render: (props: P, ref: R) => JSX.Element | null): ExoticComponent<P>;
+  // React's order of type arguments: the instance first, then the props.
+  export type Ref<T> = ((instance: T | null) => void) | { current: T | null } | null;
+  export function forwardRef<T, P>(render: (props: P, ref: Ref<T>) => JSX.Element | null): ExoticComponent<P>;
   export function Suspense(props: { fallback?: unknown; children?: unknown }): JSX.Element;
   // The DOM's attributes, as React declares them (children-columns fixtures: a prop the DOM takes is no key).
   export interface HTMLAttributes<T> { className?: string | undefined; id?: string | undefined; title?: string | undefined; onClick?: (event: { target: T }) => void }
@@ -373,6 +378,7 @@ declare module 'option-select' {
     options: readonly (Option | GroupBase<Option>)[];
     getOptionLabel?: (option: Option) => string;
     Option?: (props: OptionProps<Option>) => JSX.Element;
+    formatGroupLabel?: (group: GroupBase<Option>) => string;
   }): JSX.Element;
   export const components: { Option: <Option>(props: OptionProps<Option>) => JSX.Element };
 }
@@ -400,6 +406,72 @@ declare module 'rows-out' {
     constructor(list: readonly T[], options?: { keys?: Array<string | string[] | { name: string | string[]; weight?: number; getFn?: (item: T) => string }> });
     search(pattern: string): { item: T; score: number }[];
   }
+}
+// Classes and interfaces a package hands back around the rows it is given: what their members and methods give back.
+declare module 'row-classes' {
+  export class Exporter<T> {
+    constructor(rows: readonly T[]);
+    toCsv(): string;
+    download(name: string): void;
+  }
+  export class Picker<T> {
+    constructor(rows: readonly T[]);
+    first(): T | undefined;
+  }
+  export class Holder<T> {
+    constructor(rows: readonly T[]);
+    readonly rows: readonly T[];
+    count(): number;
+  }
+  export class Printer<T> {
+    constructor(row: T);
+    line(): string;
+  }
+  export class Optional<T> {
+    constructor(rows: readonly T[]);
+    first?(): T;
+  }
+  export class Maybe<T> {
+    constructor(rows: readonly T[]);
+    readonly rows?: readonly T[];
+  }
+  export class Gotten<T> {
+    constructor(rows: readonly T[]);
+    get first(): T | undefined;
+  }
+  export interface Feed<T> {
+    each(callback: (row: T) => void): void;
+    readonly size: number;
+  }
+  export function feedOf<T>(rows: readonly T[]): Feed<T>;
+  export function exportRows<T>(rows: readonly T[]): Exporter<T>;
+}
+// A list that renders a row component of the app's with the props it is given beside it (react-window 2's `List`): the
+// row component's props are the list's own `{ index, style }` and its type parameter, which `rowProps` fills.
+declare module 'window-rows' {
+  type ForbiddenKeys = 'ariaAttributes' | 'index' | 'style';
+  type ExcludeForbiddenKeys<Type> = { [Key in keyof Type]: Key extends ForbiddenKeys ? never : Type[Key] };
+  export type ListProps<RowProps extends object> = {
+    rowComponent: (props: { ariaAttributes: { role: 'listitem' }; index: number; style: { [key: string]: unknown } } & RowProps) => JSX.Element | null;
+    rowCount: number;
+    rowHeight: number | ((index: number, cellProps: RowProps) => number);
+    rowProps: ExcludeForbiddenKeys<RowProps>;
+  };
+  declare function ListComponent<RowProps extends object>(props: ListProps<RowProps>): JSX.Element;
+  export const List: typeof ListComponent & { displayName: string };
+  export type RowComponentProps<RowProps extends object = object> = Parameters<ListProps<RowProps>['rowComponent']>[0];
+  // A row component of the package's own: its code is out of sight.
+  export function PlainRow(props: RowComponentProps<{ items: readonly unknown[] }>): JSX.Element;
+}
+// A chart of a package that reads each item of a dataset's data by the keys its `parsing` names (chart.js through
+// react-chartjs-2's `Bar`), or by its default keys (`x`, `y`, `r`) where `parsing` leaves one out or is `false`.
+declare module 'chart-rows' {
+  type DeepPartial<T> = { [P in keyof T]?: T[P] extends object ? DeepPartial<T[P]> : T[P] };
+  export interface ParsingOptions { parsing: { [key: string]: string } | false; normalized: boolean }
+  export type ChartDataset<TData> = DeepPartial<ParsingOptions & { label: string; classNames: { [key: string]: string } }> & { data: TData };
+  export interface ChartData<TData = unknown> { labels?: unknown[]; datasets: ChartDataset<TData>[] }
+  export function Bar<TData = unknown>(props: { data: ChartData<TData>; options?: DeepPartial<ParsingOptions> }): JSX.Element;
+  export function plot<TData>(config: { data: TData; parsing?: { [key: string]: string } | false; label?: string }): void;
 }
 // A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
 declare module 'form-shell' {
@@ -506,4 +578,49 @@ declare module 'box-package' {
   export class Indexed<T> { constructor(items: readonly T[]); addNamed<U extends T & { text: string }>(item: U): void; first(): T }
   // As Fuse.js's: what a search finds, with the row it found.
   export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
+}
+// A test's assertion entry points, each as its package declares it (see `ASSERTION_PACKAGES`), and a package of the same
+// shape that is not one.
+declare module 'vitest' {
+  export interface Assertion<T> { toEqual(expected: unknown): void; toMatchObject(expected: object): void }
+  export function expect<T>(actual: T, message?: string): Assertion<T>;
+}
+declare module '@vitest/expect' {
+  export function expect<T>(actual: T, message?: string): { toEqual(expected: unknown): void };
+}
+declare module 'expect' {
+  export interface Matchers<T> { toEqual(expected: unknown): void }
+  export function expect<T = unknown>(actual: T): Matchers<T>;
+}
+declare module '@jest/expect' {
+  export function jestExpect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module '@jest/globals' {
+  export function expect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module 'jest' {
+  export function expect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module 'chai' {
+  export interface Assertion { equal(value: unknown): Assertion }
+  export function expect(val: any, message?: string): Assertion;
+  export const assert: { deepEqual<T>(actual: T, expected: T, message?: string): void };
+}
+declare module 'assert' {
+  export function deepEqual(actual: unknown, expected: unknown, message?: string | Error): void;
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'assert/strict' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'node:assert' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'node:assert/strict' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'snapshot-kit' {
+  export interface Recorder<T> { save(): void }
+  export function record<T>(actual: T): Recorder<T>;
+  export function keepAny(value: any): void;
 }

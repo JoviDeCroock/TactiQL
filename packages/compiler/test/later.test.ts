@@ -327,7 +327,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
     const fields = operationFields(compiler, operation, readIndex(compiler, fieldModules([operation])));
     expect(fields.rows.find((row) => row.path === 'todo_ddac779b.comments_6b375b7f')!.parts).toEqual(['list_Two_Comments', 'list_Two_Comments_2']);
     const text = renderSnapshot(snapshotOf(compiler, [operation]));
-    expect(text).toContain('    comments(first: 5) {  # list · later, in part list_Two_Comments or list_Two_Comments_2\n');
+    expect(text).toContain('    comments(first: 5) {  # list · up to 5 · later, in part list_Two_Comments or list_Two_Comments_2\n');
     const before = parseSnapshot(text.replace(/ · later, in part [\w ]+\n/, '\n'));
     expect(formatDiff(diffSnapshots(before, parseSnapshot(text)), { ref: 'main', commit: '0123456789', mergeBase: true }))
       .toContain('  ~ comments(first: 5) now arrives later, in part list_Two_Comments or list_Two_Comments_2   in todo(id: $id)\n');
@@ -336,7 +336,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('<Later> on %s', (backend) =>
   it('the snapshot says where a part starts; tactiql diff says a field that moved into or out of one', () => {
     const operations = ['page', 'first'].flatMap((name) => transform(name).operations);
     const text = renderSnapshot(snapshotOf(compiler, operations));
-    expect(text).toContain('    comments(first: 20) {  # list · later, in part page_TodoPage_Comments\n');
+    expect(text).toContain('    comments(first: 20) {  # list · up to 20 · later, in part page_TodoPage_Comments\n');
     expect(renderSnapshot(parseSnapshot(text))).toBe(text);
     // The same page before <Later>: every field with the first part.
     const before = parseSnapshot(text.replace(/ · later, in part \w+/g, ''));

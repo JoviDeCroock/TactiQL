@@ -210,6 +210,8 @@ describe('tactiql CLI', () => {
       via: ['TodoItem_todo', 'TodoItem_Author_user'],
       path: [expect.stringMatching(/^todos_/), 'author', 'name'],
       conditions: [],
+      bound: { steps: [{ path: [expect.stringMatching(/^todos_/)], field: 'todos', label: 'todos(limit: 20, status: OPEN)', limit: 20, by: 'argument' }], atMost: 20 },
+      limits: 'up to 20 todos',
     });
     // TodoItem renders in a mutation result too.
     expect(json.operations).toContainEqual(expect.objectContaining({ path: ['addTodo', 'author', 'name'] }));
@@ -247,6 +249,85 @@ describe('tactiql CLI', () => {
     expect((await tactiql('why', 'src/conditions.tsx:10', '--brief')).stdout).toContain('author.name  when ($showAuthor) or ($details)');
   });
 
+  it('why: how many objects each operation fetches a read for, as a hover says it', async () => {
+    // `todo.comments({ first: comments })` in ArgItem, spread under lists of each query.
+    const text = (await tactiql('why', 'src/ArgItem.tsx:21:13')).stdout;
+    expect(text).toContain('  in query ArgListQuery via ArgItem_todo: data.todos_c05b16f7.comments_6f3bf6b4\n    up to 5 todos · up to 5 comments each · at most 25\n');
+    expect(text).toContain('  in query ArgList_ArgRowsQuery via ArgItem_todo: data.todos.comments_6f3bf6b4\n    unbounded todos · up to 3 comments each\n');
+    expect(text).toContain('    up to 10 todos · up to $first comments each\n');
+    const { json } = await tactiql('why', 'src/ArgItem.tsx:21:13', '--json');
+    const limits = Object.fromEntries(json.operations.map((inclusion: { operation: { name: string }; limits?: string }) => [inclusion.operation.name, inclusion.limits]));
+    expect(limits).toMatchObject({ ArgListQuery: 'up to 5 todos · up to 5 comments each · at most 25', ArgList_ArgSpreadQuery: 'up to 4 comments' });
+    expect(json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery').bound.atMost).toBe(25);
+  });
+
+  it("check warns of a read of a deprecated field, fails on it with diagnostics: 'error', and why Type.field says it first", async () => {
+    // A copy of the compiler's fixture with deprecated fields, an argument and an interface's field.
+    const root = join(scratch, 'deprecated');
+    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), root, { recursive: true });
+    const config = { schema: 'schema.graphql', snapshot: false, keys: { User: ['login'] } };
+    writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify(config));
+    const warned = await runHere(root, ['check']);
+    expect(warned.status).toBe(0);
+    expect(warned.stdout + warned.stderr).toContain('warning TACTIQL1372: Todo.title is deprecated: Use `text`. Every read of it: ');
+    expect(warned.stdout + warned.stderr).toContain('help: Send the argument the deprecation reason names');
+    const why = await runHere(root, ['why', 'Todo.title']);
+    expect(why.stdout.split('\n').slice(0, 3)).toEqual([
+      'Todo.title is deprecated: Use `text`.',
+      'src/reads.tsx:4:11  title  -> reads_PageQuery data.todos.title',
+      'src/reads.tsx:7:13  todo.title  -> reads_PageQuery data.todos.title',
+    ]);
+    // A project of its own: the CLI keeps a project's compiler, with its config, for the commands after.
+    const strict = join(scratch, 'deprecated-error');
+    cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), strict, { recursive: true });
+    writeFileSync(join(strict, 'tactiql.config.json'), JSON.stringify({ ...config, diagnostics: { TACTIQL1372: 'error' } }));
+    const failed = await runHere(strict, ['check', '--json']);
+    expect(failed.status).toBe(1);
+    const codes = (JSON.parse(failed.stdout) as { diagnostics: { code: string; severity: string }[] }).diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1372');
+    expect(codes.map((diagnostic) => diagnostic.severity)).toEqual(Array(6).fill('error'));
+  });
+
+  it('usage: each field the app fetches, the unused ones, the deprecated ones, and where it cannot tell', async () => {
+    const copy = (name: string) => {
+      const root = join(scratch, name);
+      cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), root, { recursive: true });
+      writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', snapshot: false, keys: { User: ['login'] } }));
+      return root;
+    };
+    const root = copy('usage');
+    const user = await runHere(root, ['usage', 'User']);
+    expect(user.status).toBe(0);
+    expect(user.stdout).toBe([
+      "Fields fetched by this app's operations (1 type; other clients of the API are not seen):",
+      '',
+      'User',
+      '  login  key, no read · 1 operation · deprecated',
+      '  name   1 read in 1 module · 1 operation',
+      '',
+    ].join('\n'));
+    const deprecated = await runHere(root, ['usage', 'Todo', '--deprecated']);
+    expect(deprecated.stdout).toContain('Todo.title: Use `text`. (1 operation)\n  src/reads.tsx:4:11  title\n  src/reads.tsx:7:13  todo.title\n');
+    expect((await runHere(root, ['usage', 'Usr'])).status).toBe(2);
+    expect((await runHere(root, ['usage', '--unused', '--deprecated'])).status).toBe(2);
+    // With data handed to JSON.stringify whole: the list of unused fields is incomplete, and says so.
+    const dumped = copy('usage-dump');
+    writeFileSync(join(dumped, 'src', 'dump.tsx'), "import { startQuery } from './graphql';\n\nexport function Dump() {\n  const query = startQuery();\n  return <pre>{JSON.stringify(query.viewer)}</pre>;\n}\n");
+    const unused = await runHere(dumped, ['usage', '--unused']);
+    expect(unused.status).toBe(1);
+    expect(unused.stdout).toMatch(/^Incomplete: 1 place the compiler cannot follow may read fields of these types \(Not known, below\)\.\n/);
+    expect(unused.stdout).toContain('User\n  id      may be read at src/dump.tsx:5:');
+    expect(unused.stdout).toContain('\nNot known: 1 place where schema data goes that the compiler cannot follow; any field of these types may be read there:\n  src/dump.tsx:5:');
+    const json = await runHere(dumped, ['usage', '--unused', '--json']);
+    expect(json.status).toBe(1);
+    const answer = JSON.parse(json.stdout);
+    expect(answer).toMatchObject({ ok: false, scope: "fetched by this app's operations", incomplete: true, unused: [{ type: 'Todo', field: 'author' }, { type: 'User', field: 'id', mayBeReadAt: [0] }] });
+    expect(answer.notKnown).toEqual([expect.objectContaining({ file: 'src/dump.tsx', line: 5, code: 'TACTIQL1351', types: ['User'] })]);
+    expect(answer.fetched.find((entry: { type: string; field: string }) => entry.type === 'User' && entry.field === 'login')).toEqual({
+      // Dump's own query fetches the key too.
+      type: 'User', field: 'login', reads: 0, modules: 0, operations: ['dump_DumpQuery', 'reads_PageQuery'], key: true, deprecated: 'No longer supported',
+    });
+  });
+
   it('why: a guard inside a fragment is named where the fragment tests it', async () => {
     const { json } = await tactiql('why', 'src/ArgItem.tsx:19:37', '--json');
     const query = json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery');
@@ -272,6 +353,8 @@ describe('tactiql CLI', () => {
       via: ['callbacks_Row_todo', 'callbacks_List_onSelect_t'],
       path: [expect.stringMatching(/^todos_/), 'done'],
       conditions: [],
+      bound: { steps: [{ path: [expect.stringMatching(/^todos_/)], field: 'todos', label: 'todos(limit: 10)', limit: 10, by: 'argument' }], atMost: 10 },
+      limits: 'up to 10 todos',
     }]);
     // Callers' callbacks are merged into the query of the component that calls them.
     const { stdout } = await tactiql('print', 'src/callbacks/Picker.tsx', 'src/callbacks/pickers.tsx');
@@ -733,6 +816,14 @@ describe('tactiql CLI', () => {
     expect((await tactiql('print', '--fixture', 'Union', '--json')).json.fixtures[0].types).toEqual(['Todo', 'User']);
     const wrong = await tactiql('print', '--fixture', 'Union', '--type', 'Comment');
     expect([wrong.status, wrong.stderr]).toEqual([2, expect.stringContaining('no interface or union value Union reads can be a Comment. It can be: Todo, User.')]);
+    const near = await tactiql('print', '--fixture', 'Union', '--type', 'Usr');
+    expect([near.status, near.stderr]).toEqual([2, '--type Usr: no interface or union value Union reads can be a Usr. Did you mean "User"? It can be: Todo, User.\n']);
+    expect((await tactiql('print', '--fixture', 'Union', '--type', 'Usr', '--json')).json.nearest).toEqual(['User']);
+    // A misspelt function: the nearest that receives schema data or starts a query.
+    const named = await tactiql('print', '--fixture', 'Unoin');
+    expect(named.status).toBe(2);
+    expect(named.stderr).toMatch(/^No function named "Unoin" receives schema data or starts a query\. Did you mean "Union"\? Name a component /);
+    expect((await tactiql('print', '--fixture', 'Unoin', '--json')).json.nearest).toEqual(['Union']);
     expect((await tactiql('print', '--fixture', 'Shell', '--type', 'User')).status).toBe(2);
   });
 
@@ -824,6 +915,20 @@ describe('tactiql CLI', () => {
     expect((await tactiql('why', `src/ArgBoth.tsx:${line}:1`)).stdout).toMatch(/no read of schema data at this position\. The nearest read on line \d+ is ".+" at column \d+/);
   });
 
+  it('why Type.field lists every read of the field, with the operations that fetch it; a field the schema lacks is a usage error naming the nearest', async () => {
+    const { status, json } = await tactiql('why', 'User.name', '--json');
+    expect(status).toBe(0);
+    expect(json.coordinate).toBe('User.name');
+    const read = json.reads.find((each: { file: string; line: number }) => each.file === 'src/TodoItem.tsx' && each.line === 4);
+    expect(read).toMatchObject({ column: 22, text: 'user.name', kind: 'read', on: 'User', field: 'name', arguments: [] });
+    expect(read.operations).toContainEqual(expect.objectContaining({ name: 'TodoListQuery', file: 'src/TodoList.tsx', via: ['TodoItem_todo', 'TodoItem_Author_user'] }));
+    expect((await tactiql('why', 'User.name')).stdout).toMatch(/^src\/TodoItem\.tsx:4:22 {2}user\.name {2}-> (.+, )?TodoListQuery data\.todos_\w+\.author\.name/m);
+    const unknown = await tactiql('why', 'User.nmae', '--json');
+    expect(unknown.status).toBe(2);
+    expect(unknown.json.diagnostics[0].message).toBe('User has no field "nmae". Did you mean "User.name"?');
+    expect(unknown.json.nearest).toEqual(['User.name']);
+  });
+
   it('every command what it prints names is written as the project runs it, never bare and never plain npx', { timeout: compileLimit(10) }, async () => {
     // The fixture is in this repository, a pnpm workspace: its form is `pnpm exec tactiql`.
     const bare = /(?<![\w@/.-]|exec |yarn |-- |install )(?:npx )?tactiql (?:init|codegen|diff|check|print|why|transform|persist|agents|explain|<command>)(?![\w-])(?! (?:against|stopped) )/;
@@ -868,6 +973,22 @@ describe('tactiql CLI', () => {
     expect(bare.status).toBe(0);
     expect(bare.stdout).toBe((await tactiql('explain', 'TACTIQL1349')).stdout);
     expect(bare.stdout).toMatch(/^TACTIQL1349: /);
+    // An O typed for a 0, as a code read off a screen.
+    expect((await tactiql('explain', 'TACTIQL1O19')).stdout).toBe((await tactiql('explain', 'TACTIQL1019')).stdout);
+    expect((await tactiql('explain', '1O19')).stdout).toMatch(/^TACTIQL1019: /);
+    // A code tactiql does not have: the nearest named before the list, and in --json.
+    const unknown = await tactiql('explain', 'TACTIQL1324');
+    expect([unknown.status, unknown.stderr]).toEqual([2, 'Unknown code "TACTIQL1324". Did you mean "TACTIQL1342"? Run "pnpm exec tactiql explain" for the list.\n']);
+    expect((await tactiql('explain', 'TACTIQL1910')).stderr).toContain('Did you mean "TACTIQL1010" or "TACTIQL1110"?');
+    const unknownJson = await tactiql('explain', 'TACTIQL1324', '--json');
+    expect([unknownJson.status, unknownJson.json.nearest]).toEqual([2, ['TACTIQL1342']]);
+    // A code by the name it had before the rename: explained by the name it has now, and said so.
+    const renamed = await tactiql('explain', 'nogql1342');
+    expect([renamed.status, renamed.stdout, renamed.stderr]).toEqual([0, (await tactiql('explain', 'TACTIQL1342')).stdout, "nogql1342 is TACTIQL1342 now: tactiql's codes are named TACTIQL.\n"]);
+    expect((await tactiql('explain', 'NOGQL1342', '--json')).json.codes[0].code).toBe('TACTIQL1342');
+    const renamedUnknown = await tactiql('explain', 'NOGQL1999');
+    expect([renamedUnknown.status, renamedUnknown.stderr]).toEqual([2, 'Unknown code "NOGQL1999". Did you mean "TACTIQL1099"? Run "pnpm exec tactiql explain" for the list.\n']);
+    expect((await tactiql('explain', 'TACTIQL9999')).stderr).toBe('Unknown code "TACTIQL9999". Run "pnpm exec tactiql explain" for the list.\n');
 
     const usage = tactiqlProcess('why', 'src/errors.ts', '--json');
     expect(usage.status).toBe(2);
@@ -891,6 +1012,14 @@ describe('tactiql CLI', () => {
     });
     expect((await tactiql('check', 'src/nope.ts')).status).toBe(2);
     expect((await tactiql('frobnicate')).status).toBe(2);
+    // A misspelt command: the nearest named before the help.
+    const misspelt = await tactiql('chek');
+    expect(misspelt.status).toBe(2);
+    expect(misspelt.stderr).toMatch(/^Unknown command "chek"\. Did you mean "check"\?\n\n/);
+    expect((await tactiql('frobnicate')).stderr).toMatch(/^Unknown command "frobnicate"\.\n\n/);
+    const misspeltJson = await tactiql('chek', '--json');
+    expect([misspeltJson.status, misspeltJson.json.nearest]).toEqual([2, ['check']]);
+    expect((await tactiql('frobnicate', '--json')).json).not.toHaveProperty('nearest');
   });
 
   it('print and why say whether they needed the whole project: scope, and a note on stderr', async () => {
@@ -903,7 +1032,10 @@ describe('tactiql CLI', () => {
     expect(missing.stderr).not.toContain('analysed the whole project');
     expect(missing.stderr).toMatch(/^No operation's name contains "NoSuchOperationAnywhere"\. The project has \d+ operations: pnpm exec tactiql print --json lists them\. /m);
     // A typo: the name it most likely meant.
-    expect((await tactiql('print', 'conditions_ConditinalQuery')).stderr).toContain('No operation\'s name contains "conditions_ConditinalQuery" (did you mean conditions_ConditionalQuery?).');
+    expect((await tactiql('print', 'conditions_ConditinalQuery')).stderr).toMatch(
+      /^No operation's name contains "conditions_ConditinalQuery"\. Did you mean "conditions_ConditionalQuery"\? The project has \d+ operations: /m);
+    expect((await tactiql('print', 'conditions_ConditinalQuery', '--json')).json.nearest).toEqual(['conditions_ConditionalQuery']);
+    expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).not.toHaveProperty('nearest');
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });
@@ -977,6 +1109,30 @@ export function Chat({ channel }: { channel: string }) {
     const { json } = tactiqlIn(dir, 'print', 'src/Chat.tsx', '--json');
     expect(json.operations).toMatchObject([{ name: 'Chat_feedPagesQuery', direction: 'previous' }]);
   });
+
+  it('nothing to print and no error is exit 0, ok: true and empty lists, with --fields, --opportunities and --json in any combination', async () => {
+    const dir = mkdtempSync(join(scratch, 'empty-'));
+    mkdirSync(join(dir, 'src'));
+    cpSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
+    for (const file of ['jsx.d.ts', 'modules.d.ts', 'react.d.ts', 'runtime.d.ts', 'signals.d.ts']) cpSync(join(fixture, 'src', file), join(dir, 'src', file));
+    writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
+    writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }\n');
+    writeFileSync(join(dir, 'src', 'page.ts'), "export const content = 'static route';\n");
+    const seen: string[] = [];
+    for (const selector of [[], ['src/page.ts']]) for (const fields of [[], ['--fields']]) for (const opportunities of [[], ['--opportunities']]) for (const json of [[], ['--json']]) {
+      const args = ['print', ...selector, ...fields, ...opportunities, ...json];
+      const run = answer(args, inProcess ? await runHere(dir, args) : runProcess(dir, args));
+      const shown = run.json
+        ? { ok: run.json.ok, operations: run.json.operations, diagnostics: run.json.diagnostics, fragments: run.json.fragments, opportunities: run.json.opportunities, ...(fields.length ? { errors: run.json.errors } : {}) }
+        : { stderr: run.stderr.includes('No operations or fragments match.') };
+      seen.push(`${args.join(' ')}: ${run.status} ${JSON.stringify(shown)}`);
+      expect(run.status, args.join(' ')).toBe(0);
+      expect(shown, args.join(' ')).toEqual(run.json
+        ? { ok: true, operations: [], diagnostics: [], fragments: [], opportunities: opportunities.length ? { sharedRoots: [], readerLists: [] } : undefined, ...(fields.length ? { errors: 0 } : {}) }
+        : { stderr: true });
+    }
+    expect(seen).toHaveLength(16);
+  }, compileLimit(6));
 });
 
 describe("tactiql print: a <Later>'s retry", () => {
@@ -1003,13 +1159,13 @@ describe('tactiql transform', () => {
     expect(status).toBe(0);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
-    // The linked runtime's declarations (its real path is outside the root and node_modules) are dependencies too; below,
-    // the files under the root.
+    // The linked runtime's declarations (its real path is outside the root and node_modules) are dependencies too, and its
+    // package.json (what of it the runtime publishes, `manifestFiles`); below, the files under the root.
     const under = (path: string) => !path.startsWith('..') && !isAbsolute(path);
     const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
     const outside = json.files.flatMap(({ dependencies }: { dependencies: string[] }) => dependencies.filter((path) => !under(path)));
     expect(outside.length).toBeGreaterThan(0);
-    expect(outside.filter((path: string) => !(resolve(root, path).startsWith(`${runtime}/`) && /\.d\.[cm]?ts$/.test(path)))).toEqual([]);
+    expect(outside.filter((path: string) => !(resolve(root, path).startsWith(`${runtime}/`) && (/\.d\.[cm]?ts$/.test(path) || resolve(root, path) === join(runtime, 'package.json'))))).toEqual([]);
     expect(json.files.map((file: { dependencies: string[] }) => ({ ...file, dependencies: file.dependencies.filter(under) }))).toEqual(expect.arrayContaining([
       // `connect(client).query()` asked the project for every member named `query`: the generated testing module writes one.
       { file: 'src/app.ts', compiled: true, dependencies: ['schema.graphql', 'src/graphql.testing.ts', 'src/graphql.ts', 'src/todo.ts', 'tactiql.config.json', 'tsconfig.json'], dependents: [], output: 'out/src/app.ts', map: 'out/src/app.ts.map' },
@@ -1042,14 +1198,14 @@ describe('tactiql transform', () => {
     linkRuntime(root);
     const { status, json } = tactiqlIn(root, 'transform', 'src/queries.ts', 'src/card.ts', 'src/contact.ts', 'src/badge.ts', '--out-dir', 'out', '--json');
     expect(status).toBe(0);
-    // The linked runtime's declarations (its real path is outside the root and node_modules) are dependencies too: a
+    // The linked runtime's declarations (its real path is outside the root and node_modules), and its package.json, are dependencies too: a
     // new build of it compiles the modules again. Below, the files under the root.
     const files: { file: string; dependencies: string[]; dependents: string[] }[] = json.files;
     const under = (path: string) => !path.startsWith('..') && !isAbsolute(path);
     const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
     const outside = files.flatMap(({ dependencies }) => dependencies.filter((path) => !under(path)));
     expect(outside.length).toBeGreaterThan(0);
-    expect(outside.filter((path) => !(resolve(root, path).startsWith(`${runtime}/`) && /\.d\.[cm]?ts$/.test(path)))).toEqual([]);
+    expect(outside.filter((path) => !(resolve(root, path).startsWith(`${runtime}/`) && (/\.d\.[cm]?ts$/.test(path) || resolve(root, path) === join(runtime, 'package.json'))))).toEqual([]);
     expect(files.map(({ file, dependencies, dependents }) => ({ file, dependencies: dependencies.filter(under), dependents }))).toEqual([
       // The definition holds what its readers read; the parent, its child's fragment. Every
       // output depends on the config, the schema, the generated module, the tsconfig and what it imports.
@@ -1164,6 +1320,21 @@ describe('tactiql transform', () => {
     expect(tactiqlIn(root, 'transform', 'src/app.ts').status).toBe(2);
     expect(tactiqlIn(root, 'transform', '--stdout').status).toBe(2);
   });
+});
+
+describe('why Type.field in an app with no operations', () => {
+  it('exits 0 with an empty list', () => {
+    const root = mkdtempSync(join(scratch, 'no-operations-'));
+    cpSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src', 'main.ts'), 'export const answer = 42;\n');
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, module: 'preserve', target: 'es2022' }, include: ['src'] }));
+    writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
+    linkRuntime(root);
+    const { status, json } = tactiqlIn(root, 'why', 'Todo.text', '--json');
+    expect([status, json.ok, json.reads]).toEqual([0, true, []]);
+    expect(tactiqlIn(root, 'why', 'Todo.text').stdout).toBe('Nothing in the project reads Todo.text.\n');
+  }, compileLimit(5));
 });
 
 describe('config problems', () => {
@@ -1431,8 +1602,11 @@ describe('tactiql agents', () => {
   it('an unknown topic prints the list and exits 2, a usage problem', async () => {
     const { status, stdout, stderr } = await tactiql('agents', 'graphql-strings');
     expect(status).toBe(2);
-    expect(stderr).toContain('No topic "graphql-strings"');
+    expect(stderr).toBe('No topic "graphql-strings". The topics:\n');
     expect(stdout).toBe((await tactiql('agents', '--topics')).stdout);
+    // A misspelt topic: the nearest named before the list.
+    const misspelt = await tactiql('agents', 'paginaton');
+    expect([misspelt.status, misspelt.stderr]).toEqual([2, 'No topic "paginaton". Did you mean "pagination"? The topics:\n']);
   });
 
   it('--all prints the guide and every topic, each once', async () => {
@@ -1766,6 +1940,7 @@ describe('print, in words an agent acts on', () => {
     const names = ['IssueListQuery', 'IssuePageQuery', 'ViewerQuery', 'CommentBox_addCommentMutation'];
     expect(nearestName('IssueLst', names)).toBe('IssueListQuery');
     expect(nearestName('vewer', names)).toBe('ViewerQuery');
+    expect(nearestName('Veiw', names)).toBe('ViewerQuery');
     expect(nearestName('addComent', names)).toBe('CommentBox_addCommentMutation');
     expect(nearestName('Billing', names)).toBeUndefined();
   });

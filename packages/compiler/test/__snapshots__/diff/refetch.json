@@ -19,6 +19,7 @@
           "kind": "list-field",
           "field": "comments(first: 2) { id }",
           "path": "todo(id: $id)",
+          "limit": "up to 2",
           "provenance": "read at src/Page.tsx:5"
         }
       ]
@@ -64,6 +65,7 @@
     "patched": 0,
     "left-alone": 0,
     "unpatch": 0,
+    "deprecated": 0,
     "removed-field": 1,
     "removed-operation": 0
   }

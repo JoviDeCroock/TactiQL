@@ -1,6 +1,6 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { countRequests } from '../bench/app.ts';
@@ -188,6 +188,62 @@ export function c() { return label(startQuery().todo({ id: 'c' })!) + keep(start
       .toEqual(['done', 'done', 'done', 'text', 'text', 'text']);
     expect(requests('getReferencesToSymbolInFile')).toBe(3);
   }, compileLimit(1));
+
+  it("asks no more of the checker with TactiQL's runtime compiled from its source than with its declarations", async () => {
+    // A monorepo app, or a test of TactiQL, maps @tactiql/runtime to the runtime's src through `paths`: its modules were
+    // the project's, each analysed on every check (about 27,600 requests, 20 s, for two components of the app's).
+    // Published by @tactiql/runtime, they are the package's code, as its declarations are for an app that installs it.
+    const runtime = join(import.meta.dirname, '..', '..', 'runtime');
+    const page = `import { refetch, startQuery, type Todo } from './graphql';
+function titleOf(todo: Todo) { return todo.text; }
+export function page(id: string) {
+  const query = startQuery();
+  const todo = query.todo({ id });
+  void refetch(query);
+  return todo ? titleOf(todo) + todo.comments({ first: 20 }).map((comment) => comment.body).join() : '';
+}
+`;
+    const compile = async (built: 'src' | 'dist') => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-own-runtime-')));
+      let compiler: Compiler | undefined;
+      try {
+        mkdirSync(join(root, 'src'));
+        copyFileSync(join(import.meta.dirname, 'fixtures', 'app', 'schema.graphql'), join(root, 'schema.graphql'));
+        const at = (name: string) => join(runtime, built, built === 'src' ? `${name}.ts` : `${name}.d.ts`);
+        writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+          compilerOptions: {
+            target: 'es2023', module: 'esnext', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
+            paths: { '@tactiql/runtime': [at('index')], '@tactiql/runtime/*': [at('*')] },
+          },
+          include: ['src'],
+        }));
+        writeFileSync(join(root, 'src', 'Page.ts'), page);
+        compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', backend }));
+        compiler.writeSchemaModule();
+        compiler.update({ created: [compiler.config.output] });
+        const counts = countRequests(compiler);
+        const result = compiler.check();
+        return {
+          requests: [...counts.values()].reduce((sum, count) => sum + count, 0),
+          sources: compiler.sourceFiles().map((file) => relative(root, file)),
+          documents: result.operations.map((operation) => operation.document),
+          diagnostics: result.diagnostics.map(({ code, line, message }) => ({ code, line, message })),
+        };
+      } finally {
+        compiler?.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+    const [source, declared] = [await compile('src'), await compile('dist')];
+    // Inferred from the source, the runtime's types still take a few more requests than its built declarations state (14 to
+    // 38 per cent more, measured). Its dist is the build's (`pnpm build`), as for the tests that install it.
+    expect(source.requests, `${source.requests} from the runtime's source, ${declared.requests} from its declarations`)
+      .toBeLessThanOrEqual(declared.requests * 1.5);
+    expect(source.sources.filter((file) => file.startsWith('..')), "the runtime's modules among the sources").toEqual([]);
+    expect(source.documents).toEqual(declared.documents);
+    expect(source.documents[0]).toMatch(/comments\(first: 20\)/);
+    expect(source.diagnostics).toEqual(declared.diagnostics);
+  }, compileLimit(2));
 });
 
 describe.each<BackendName>(['typescript', 'tsrs'])('held types on %s', (backend) => {
@@ -232,13 +288,17 @@ declare const empty: Empty<Todo>;
         const declaration = (statement as Ast.VariableStatement).declarationList?.declarations[0];
         if (declaration) types.set((declaration.name as Ast.Identifier).text, checker.getTypeAtLocation(declaration.name));
       });
-      const { SignatureKind } = compiler.backend.sync;
-      // What one request per member and per signature gives.
-      const oneByOne = (type: Sync.Type) => {
+      const { SignatureKind, TypeFlags } = compiler.backend.sync;
+      const membersOf = (type: Sync.Type) => {
         const [properties, indexes] = facts.recordMembers(type);
-        const members = [...(properties.length ? facts.typesOfSymbols(properties) : []), ...indexes.map((info) => info.valueType)];
-        return members.filter((member) => !!member).flatMap((member) => {
-          const signatures = checker.getSignaturesOfType(member, SignatureKind.Call);
+        return [...(properties.length ? facts.typesOfSymbols(properties) : []), ...indexes.map((info) => info.valueType)]
+          .filter((member): member is Sync.Type => !!member);
+      };
+      // What one request per member and per signature gives (an optional method, `maybe?: () => T`, asked as what it is
+      // when it is there).
+      const oneByOne = (type: Sync.Type) => {
+        return membersOf(type).flatMap((member) => {
+          const signatures = checker.getSignaturesOfType(member.flags & TypeFlags.Union ? checker.getNonNullableType(member) : member, SignatureKind.Call);
           return signatures.length ? signatures.map((signature) => checker.getReturnTypeOfSignature(signature)) : [member];
         });
       };
@@ -247,10 +307,13 @@ declare const empty: Empty<Todo>;
         // (Its members' own types first, as heldTypes asks them: what is counted is the members' signatures and returns.)
         const [properties] = facts.recordMembers(type);
         if (properties.length) facts.typesOfSymbols(properties);
+        const unions = membersOf(type).some((member) => member.flags & TypeFlags.Union);
         const counts = countRequests(compiler);
         const first = held(type);
-        // Two batches at most (was a request per member and one per signature: 6000 for the wide one); none for no member.
-        expect([...counts.values()].reduce((sum, count) => sum + count, 0), name).toBeLessThanOrEqual(name === 'empty' ? 0 : 2);
+        // Two batches at most (was a request per member and one per signature: 6000 for the wide one), and one more where a
+        // member is a union (Mixed's `maybe?`, Tree's `parent?`, Indexed's value), for what it is without undefined; none for
+        // no member.
+        expect([...counts.values()].reduce((sum, count) => sum + count, 0), name).toBeLessThanOrEqual(name === 'empty' ? 0 : unions ? 3 : 2);
         counts.clear();
         // Asked again: the same answer, with no request.
         expect(held(type), name).toBe(first);

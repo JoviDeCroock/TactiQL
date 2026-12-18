@@ -4,3 +4,10 @@ next-env.d.ts
 persisted-operations.json
 tsconfig.tsbuildinfo
 .next-e2e-*
+# What the end-to-end test writes into the app (e2e/generated.ts): a run killed before its cleanup leaves it.
+/src/app/e2e/
+/src/app/added/
+/src/app/island/
+/src/app/unchecked/
+/src/app/layout.cc.tsx
+/src/app/graphql/route.cc.ts

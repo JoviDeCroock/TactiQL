@@ -97,6 +97,20 @@ function doc(description: string | null | undefined, deprecation: string | null 
 }
 
 /**
+ * The inline type of a field's arguments, `{ size?: number; px?: number }`. With a deprecated argument, one member a
+ * line and the deprecation above it as JSDoc: TypeScript takes a member's JSDoc only from the lines before it, and then
+ * strikes the argument through where a call writes it (`avatar({ px: 24 })`). Members at `indent` and two more.
+ */
+function argumentsType<A extends { readonly deprecationReason?: string | null | undefined }>(list: readonly A[], member: (arg: A) => string, indent: string): string {
+  if (!list.some((arg) => arg.deprecationReason != null)) return `{ ${list.map(member).join('; ')} }`;
+  const lines = list.flatMap((arg) => [
+    ...(arg.deprecationReason != null ? [`${indent}  /** @deprecated ${arg.deprecationReason.replace(/\s*\n\s*/g, ' ').replace(/\*\//g, '*\\/')} */`] : []),
+    `${indent}  ${member(arg)};`,
+  ]);
+  return `{\n${lines.join('\n')}\n${indent}}`;
+}
+
+/**
  * The custom scalars of a schema that `scalars` gives no TypeScript type: the generated
  * module types them `unknown` until it does. One whose name starts with `_` is the server's own
  * (federation's `_Any`, `_FieldSet`), which an app does not read or send.
@@ -172,9 +186,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
   const isOptionalInput = (arg: Parameters<typeof isRequiredInput>[0]) => !isRequiredInput(arg);
 
   const args = (list: readonly GraphQLArgument[]): string => {
-    const members = list.map((arg) => `${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${input(arg.type)}`);
     const optional = list.every(isOptionalInput);
-    return `args${optional ? '?' : ''}: { ${members.join('; ')} }`;
+    return `args${optional ? '?' : ''}: ${argumentsType(list, (arg) => `${arg.name}${isOptionalInput(arg) ? '?' : ''}: ${input(arg.type)}`, '  ')}`;
   };
 
   /**
@@ -339,8 +352,8 @@ export function generateSchemaModule(model: SchemaModel, options: CodegenOptions
     const comment = doc(def.description, def.deprecationReason, '  ');
     if (def.args.length && isNonNullType(def.type) && def.args.every(isOptionalInput)) {
       optionalFields = true;
-      const members = def.args.map((arg) => `${arg.name}?: ${input(arg.type)}`);
-      return `${comment}  readonly ${def.name}: $Field<${output(def.type)}, { ${members.join('; ')} }>;\n`;
+      const members = argumentsType(def.args, (arg) => `${arg.name}?: ${input(arg.type)}`, '  ');
+      return `${comment}  readonly ${def.name}: $Field<${output(def.type)}, ${members}>;\n`;
     }
     if (def.args.length) return `${comment}  ${def.name}(${args(def.args)}): ${output(def.type)};\n`;
     return `${comment}  readonly ${def.name}: ${output(def.type)};\n`;

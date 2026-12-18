@@ -296,16 +296,16 @@ describe('tactiql diff', () => {
     expect(head).toMatch(/^tactiql diff against main \(merge base \w{9}\): 1 operation changed\.$/);
     expect(text.stdout.slice(head.length)).toMatch(new RegExp(
       '^\n\nListQuery   src/List\\.tsx:9\n' +
-      '  \\+ comments\\(first: 5\\) \\{ body id \\}   per item of todos\\(limit: 50\\)\n' +
+      '  \\+ comments\\(first: 5\\) \\{ body id \\}   up to 5 · per item of todos\\(limit: 50\\) · at most 250\n' +
       '      read at src/Details\\.tsx:5 · from src/List\\.tsx:13 `todos\\.find\\(\\(todo\\) => todo\\.id === selected\\)`\n' +
       `      why every item: ${LIST_ITEM_COST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n` +
       '  persisted id  \\w{12} → \\w{12}\n$',
     ));
     const markdown = tactiql(root, 'diff', '--markdown').stdout;
-    expect(markdown).toContain('<summary><code>ListQuery</code>: + comments(first: 5) { body id }   per item of todos(limit: 50)</summary>');
+    expect(markdown).toContain('<summary><code>ListQuery</code>: + comments(first: 5) { body id }   up to 5 · per item of todos(limit: 50) · at most 250</summary>');
     const json = tactiql(root, 'diff', '--json').json;
     expect(json).toMatchObject({ version: 1, ok: true, base: { ref: 'main', mergeBase: true }, counts: { 'list-field': 1, 'new-operation': 0 } });
-    expect(json.operations[0].changes[0]).toMatchObject({ kind: 'list-field', perItemOf: ['todos(limit: 50)'], everyItem: LIST_ITEM_COST });
+    expect(json.operations[0].changes[0]).toMatchObject({ kind: 'list-field', limit: 'up to 5', perItemOf: ['todos(limit: 50)'], atMost: 250, everyItem: LIST_ITEM_COST });
 
     // --fail-on: exit code 1 when a change of those kinds is there; an unknown kind is a usage error.
     expect(tactiql(root, 'diff', '--fail-on', 'new-operation').status).toBe(0);
@@ -329,7 +329,7 @@ describe('a snapshot committed before arguments were kept on one line', () => {
     writeFileSync(join(root, 'src', 'List.tsx'), FILES['src/List.tsx']!.replace('todos({ limit: 50 })', "todos({ limit: 50, filter: { done: false, authorIds: ['an-author-with-a-rather-long-id', 'another-author'] } })"));
     expect(tactiql(root, 'codegen').status).toBe(0);
     const text = readFileSync(join(root, SNAPSHOT), 'utf8');
-    expect(text).toContain(`  todos(filter: ${FILTER}, limit: 50) {  # list\n`);
+    expect(text).toContain(`  todos(filter: ${FILTER}, limit: 50) {  # list · up to 50\n`);
     expect(text).toContain(`    text  # per item of todos(filter: ${FILTER}, limit: 50)\n`);
     writeFileSync(join(root, SNAPSHOT), text.replaceAll(FILTER, WRAPPED));
     git(root, 'add', '-A');

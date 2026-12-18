@@ -20,7 +20,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/index.ts';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
 import { closeMatrixParser, cutOf, groupsOf, orderDifferences, runMatrix } from './editMatrix.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -132,5 +132,5 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the edit matrix, cut, on %s'
     } finally {
       rmSync(cut, { recursive: true, force: true });
     }
-  }, compileLimit(80));
+  }, compileLimit(MEASURES.editMatrixCutSoundness.cpu)); // the soundness rows, the largest
 });

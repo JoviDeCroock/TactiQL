@@ -72,6 +72,8 @@ export const notCompiled: Record<string, string> = {
   'TACTIQL1353/import-generated': 'an import that does not resolve breaks the program the recipes compile in: soundness.test.ts reports it (unresolvedGenerated.ts)',
   'TACTIQL1260/file-name-case': 'a file on disk in another case than the import: imports.test.ts "reports an import that names a file in other case, with the spelling on disk (TACTIQL1260)"',
   'TACTIQL1261/persisted-exchange': 'a tactiql.config.ts change (documents stripped) and a client module using Graphcache: imports.test.ts "reports Graphcache in a project that strips documents (TACTIQL1261)"',
+  'TACTIQL1372/read-replacement': 'needs a schema with a deprecated field (fixtures/deprecated): test/deprecated.test.ts reports the before and not the after',
+  'TACTIQL1372/send-replacement': 'needs a schema with a deprecated argument (fixtures/deprecated): test/deprecated.test.ts reports the before and not the after',
   'TACTIQL1340/run-codegen': 'a generated file: snapshot.test.ts and cli.test.ts check a stale snapshot',
   'TACTIQL1340/turn-off': 'a tactiql.config.ts change',
   'TACTIQL1341/run-codegen': 'a generated file: cli.test.ts checks a missing snapshot the config asks for',
@@ -204,8 +206,9 @@ const alsoReported: Record<string, string[]> = {
   // A callback typed (row: object) => void, given the data by a generic function (TACTIQL1007): the function passed for it
   // casts its parameter to read a field, and that parameter comes from nowhere the compiler follows (TACTIQL1001).
   'TACTIQL1007/callback-of-type-parameter': ['TACTIQL1001'],
-  // A parameter that cannot become a fragment (TACTIQL1008): the reads of it are then from nowhere (TACTIQL1001).
-  'TACTIQL1008/split-parameter': ['TACTIQL1001'],
+  // A parameter that cannot become a fragment (TACTIQL1008): the reads of it are then from nowhere (TACTIQL1001), and the data
+  // handed to it at the call has nothing to read it (TACTIQL1007).
+  'TACTIQL1008/split-parameter': ['TACTIQL1001', 'TACTIQL1007'],
   // A definition the compiler cannot build (TACTIQL1090) is then run as something it cannot tell (TACTIQL1095).
   'TACTIQL1090/write-inline': ['TACTIQL1095'],
   // A function given to api.query() by name (TACTIQL1097) also reads a value that is not its parameter (TACTIQL1005).

@@ -5,10 +5,13 @@
 export class UsageError extends Error {
   readonly kind: 'usage' | 'config';
   readonly file: string | undefined;
+  /** The names a misspelt one most likely meant, said in the message (`Did you mean "check"?`) and in `--json` as `nearest`. */
+  readonly nearest: readonly string[] | undefined;
 
-  constructor(message: string, kind: 'usage' | 'config' = 'usage', file?: string) {
+  constructor(message: string, kind: 'usage' | 'config' = 'usage', file?: string, nearest?: readonly string[]) {
     super(message);
     this.kind = kind;
     this.file = file;
+    this.nearest = nearest?.length ? nearest : undefined;
   }
 }

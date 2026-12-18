@@ -105,17 +105,36 @@ src/TodoItem.tsx:28:13: todo.author
   selects Todo.author in fragment TodoItem_todo (src/TodoItem.tsx) at author
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo: data.todoAdded.author
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author
+    up to $limit todos
   in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo: data.todoPages_adc87858.edges.node.author
+    up to 2 todoPages.edges
 
 src/TodoItem.tsx:28:20: todo.author.id
   selects User.id in fragment TodoItem_todo (src/TodoItem.tsx) at author.id
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo: data.todoAdded.author.id
   in query TodoListQuery via TodoItem_todo: data.todos_10fafee0.author.id
+    up to $limit todos
   in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo: data.todoPages_adc87858.edges.node.author.id
+    up to 2 todoPages.edges
 
 src/TodoItem.tsx:28:35: viewer?.id
   selects User.id in fragment TodoItem_ViewerContext (src/TodoItem.tsx) at id
   in query TodoListQuery via TodoItem_ViewerContext: data.viewer.id
+```
+
+Asked whether a field of `Todo` can go, `tactiql usage` lists what the app's operations fetch
+of it, with the reads that make each field fetched (`--unused`: the fields nothing fetches):
+
+<!-- $ tactiql usage Todo -->
+```text
+Fields fetched by this app's operations (1 type; other clients of the API are not seen):
+
+Todo
+  author    8 reads in 4 modules · 8 operations
+  comments  3 reads in 3 modules · 3 operations
+  id        14 reads in 5 modules · 12 operations
+  status    4 reads in 3 modules · 6 operations
+  text      9 reads in 6 modules · 9 operations
 ```
 
 Then [`LatestTodo`](src/LatestTodo.tsx) (a subscription, its latest event and a reducer over

@@ -38,6 +38,7 @@
  * `analyze-functions.ts` (pure helpers), `analyze-messages.ts` (what its diagnostics say),
  * `builtins.ts` (the language's built-ins as the analysis knows them).
  */
+import { isOwnPackagePath, ownPackageOf, tactiqlPackageOf } from './own-packages.ts';
 import { basename, dirname, relative } from 'node:path';
 import {
   getNamedType,
@@ -101,6 +102,7 @@ import {
   FILLER_CALLS,
   FILLERS,
   isExternalPath,
+  isPackagePath,
   ITEM_CALLBACKS,
   ITEM_RESULTS,
   MAP_READS,
@@ -133,11 +135,11 @@ import { framed, type Lazy } from './text-reads.ts';
 import {
   AGAIN_BINDING, ANY_MEMBER, BUILTIN_WRITES, CALLED, CALLS_DEEP, COMPUTED, COMPUTED_KEY, CYCLE,
   DEPENDENCY_HOOKS, ELEMENT, ELEMENT_PARAMETERS, EMPTY, FOLLOWING,
-  HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, IS_TEMPORARY_BINDING, KEYS_BINDING,
-  MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_MODULE, MOCK_PATH,
+  DEFAULT_KEY_NAMES, HELD_BINDING, HOOKS_THAT_DO_NOT_THROW, IS_TEMPORARY_BINDING, KEYS_BINDING,
+  MAP_KEYED, MAX_CALLBACK_HOPS, MOCK_FILE, MOCK_MODULE,
   NOTHING_PASSED, NO_KEYS, OPERATION_ENTRIES,
   PAGE_PARAM, PICKED_ELEMENT, PRESENCE, PROTOTYPE, QUIET_ANY_CALLEES,
-  RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, RUNTIME_PATH, SAME_ELEMENTS,
+  ASSERTION_PACKAGES, RECEIVER_BINDING, RENDER_HOOKS, REPORTED, RESERVED, SAME_ELEMENTS,
   SIGNAL_MODULE, SIGNAL_PATH, SIGNAL_TYPES, THIS_BINDING, UNKNOWN_PASSED, VERIFY_BINDING,
   WATCHED_IMPORTS, WHOLE_READERS, WIDE_KEY,
 } from './analyze-tables.ts';
@@ -170,6 +172,29 @@ export interface CalleeTarget {
   text: string;
   receiver?: Ast.Node | undefined;
   symbol?: Sync.Symbol | undefined;
+}
+
+/** A path a form takes, written out (`register('author.name')`): its steps, and where it is written. */
+interface FormKey {
+  path: string[];
+  at: Ast.Node;
+}
+
+/** How a form a package makes of schema data is used in this module (see `formUses`). */
+interface FormUses {
+  /**
+   * The data given to it: where it is made (`defaultValues: todo`) and to its methods (`reset(todo)`), each at the path of
+   * the form a method gives it beside (`setValue('author', todo.author)`).
+   */
+  data: { node: Ast.Node; prefix: string[] }[];
+  /** The paths written out where it takes one. */
+  keys: FormKey[];
+  /** Values given where it takes a path, known only when the program runs. */
+  runtime: Ast.Node[];
+  /** The first place it, or its values, go where the compiler does not follow them, as a message says it. */
+  leaves: { at: Ast.Node; where: string } | undefined;
+  /** Data a function of its options gives it (`defaultValues: async () => todo`). */
+  returned: Ast.Node[];
 }
 
 interface SinkContext {
@@ -325,6 +350,12 @@ export class ModuleAnalysis extends Operations {
   readonly callbackFeeds = new Set<string>();
   private summarizing = new Set<string>();
   private callbacks = new Map<string, Callback | null>();
+  /** Whether a call makes a form of schema data (see `formMade`), by call. */
+  private formsMade = new Map<string, boolean>();
+  /** How each form of this module is used (see `formUses`), by the call that makes it. */
+  private forms = new Map<string, FormUses>();
+  /** For `formCallbackSite`: the names this module hands to a call or element as written, by one walk of its text. */
+  private formHandedNames: Set<string> | undefined;
   private erasures = new Map<string, string | null>();
   /** Schema data put where `any` stands in the type of the place: reported after the other checks (see `reportAnyInside`). */
   private anyPending: Ast.Node[] = [];
@@ -1110,7 +1141,7 @@ export class ModuleAnalysis extends Operations {
     // declared in the library and has the project's properties: those are looked at.
     const symbol = base.getSymbol();
     const mapped = base.flags & TypeFlags.Object && (base as Sync.ObjectType).objectFlags & this.host.backend.sync.ObjectFlags.Mapped;
-    if (!mapped && symbol && symbol.declarations.some((declaration) => declaration.path.includes('/node_modules/'))) return [];
+    if (!mapped && symbol && symbol.declarations.some((declaration) => isPackagePath(declaration.path))) return [];
     // typeHolds checks index signatures next if no named property carries data.
     const properties = prefetchIndexes ? this.facts.recordMembers(base)[0] : this.checker.getPropertiesOfType(base);
     if (!properties.length || properties.length > 64) return [];
@@ -4455,7 +4486,8 @@ export class ModuleAnalysis extends Operations {
   protected isMock(call: Ast.CallExpression, name = 'mock'): boolean {
     const target = this.calleeTarget(call.expression);
     if (!target?.symbol || target.symbol.name !== name) return false;
-    return target.symbol.declarations.some((declaration) => MOCK_PATH.test(declaration.path) || this.declaredInModule(declaration, MOCK_MODULE));
+    return target.symbol.declarations.some((declaration) => (tactiqlPackageOf(declaration.path) === '@tactiql/runtime' && MOCK_FILE.test(declaration.path)) ||
+      this.declaredInModule(declaration, MOCK_MODULE));
   }
 
   /** Whether a declaration is inside `declare module '<name>'` with a name `pattern` matches. */
@@ -4684,7 +4716,8 @@ export class ModuleAnalysis extends Operations {
         const data = (element: Ast.Node) => element.kind === k.SpreadElement || !this.primitiveType(this.constraintOf(this.typeAt(element)));
         const items = this.union(elements.filter(data));
         // A list of objects the code makes (`[{ open, closed }]`): each item has their members, as for `todos.map((todo) => ({ todo }))`.
-        const made = elements.length > 0 && elements.every((element) => this.skipOuter(element).kind === k.ObjectLiteralExpression);
+        // (An element may be a `const` of this module that holds one and is only placed, `[open, closed]`: see `placedObject`.)
+        const made = elements.length > 0 && elements.every((element) => this.skipOuter(element).kind === k.ObjectLiteralExpression || this.placedObject(element));
         if (made && (items.members || items.lazy) && !items.targets.length) return { ...items, page: true };
         // A tuple of what a function is given (`[item, b[index]!]` in `zip<A, B>(a, b)`): one value holds one parameter, so
         // each position is kept as a member of its own, which callers read by position (`([todo, author]) => ...`).
@@ -5970,6 +6003,37 @@ export class ModuleAnalysis extends Operations {
     return depth > 0 && !(value.kind === k.Identifier && (value as Ast.Identifier).text === 'undefined');
   }
 
+  /**
+   * Whether a name is a `const` of this module holding an object literal that is only placed: each use of it besides its
+   * declaration is an element of a list written there (`[open, closed]`) or a prop's value (`rowProps={rowProps}`). Then
+   * what is written in the literal is what it holds wherever it is read. Not where anything may write it or what it holds:
+   * a member assigned (`own.items = closed`, also through an alias, `const alias = own`), `Object.assign(own, ...)`, handed
+   * to a function or to code out of sight (`keep(own)`), a member read, a spread: each of those is a use that is not a
+   * placement, so the object counts as one from elsewhere and its members' reads are said (TACTIQL1001).
+   */
+  private placedObject(expression: Ast.Node): boolean {
+    const k = this.kind;
+    const name = this.skipOuter(expression);
+    if (name.kind !== k.Identifier) return false;
+    const declaration = this.declarationOf(name);
+    if (declaration?.kind !== k.VariableDeclaration || declaration.getSourceFile().fileName !== this.file) return false;
+    const variable = declaration as Ast.VariableDeclaration;
+    if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer ||
+      this.skipOuter(variable.initializer).kind !== k.ObjectLiteralExpression) return false;
+    const symbol = this.symbolAt(variable.name);
+    if (!symbol) return false;
+    const uses = this.referencesTo(symbol)
+      .map((handle) => handle.resolve())
+      .filter((reference) => !reference || !same(reference, variable.name));
+    return uses.every((reference) => {
+      if (!reference) return false;
+      let use: Ast.Node = reference;
+      while (use.parent && (use.parent.kind === k.ParenthesizedExpression || use.parent.kind === k.AsExpression || use.parent.kind === k.SatisfiesExpression)) use = use.parent;
+      const parent = use.parent;
+      return parent?.kind === k.ArrayLiteralExpression || (parent?.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute);
+    });
+  }
+
   /** What an expression is written as: itself, or the value a `const` of this module is declared with. */
   private writtenValue(expression: Ast.Node): Ast.Node {
     const value = this.skipOuter(expression);
@@ -6293,6 +6357,9 @@ export class ModuleAnalysis extends Operations {
 
   private resolveCall(call: Ast.CallExpression): Value {
     const k = this.kind;
+    // What a form gives back (`getValues()`, `useWatch({ control, name })`), and the form itself: see `formValue`.
+    const form = this.formSite(call);
+    if (form) return this.formValue(this.typeAt(call), form.made, form.keys, call, 0);
     // React's `use(promise)` waits for the promise as `await` does: its value is the promise's.
     const waited = this.promiseUse(call);
     if (waited) {
@@ -6939,7 +7006,7 @@ export class ModuleAnalysis extends Operations {
     const { TypeFlags } = this.host.backend.sync;
     if (!(type.flags & TypeFlags.Object) || this.facts.isList(type)) return false;
     const symbol = type.getSymbol();
-    const library = symbol?.declarations.filter((declaration) => declaration.path.includes('/node_modules/')) ?? [];
+    const library = symbol?.declarations.filter((declaration) => isPackagePath(declaration.path)) ?? [];
     if (library.length && (this.checker.getPropertiesOfType(type).length || library.some((declaration) => declaration.kind !== this.kind.TypeLiteral))) return false;
     return this.checker.getIndexInfosOfType(type).some((info) => this.facts.carried(info.valueType).length > 0);
   }
@@ -9591,6 +9658,11 @@ export class ModuleAnalysis extends Operations {
   private resolveParameter(parameter: Ast.ParameterDeclaration): Value {
     const fn = parameter.parent as FnNode;
     if (!this.isFnNode(fn)) return EMPTY;
+    // A function written where a form, or a method or hook of one, is given it (`handleSubmit((values) => ...)`): what the
+    // form gives it (see `formValue`).
+    const formSite = this.isFunctionLiteral(fn) || fn.kind === this.kind.FunctionDeclaration ? this.formCallbackSite(fn) : undefined;
+    const form = formSite && this.formSite(formSite);
+    if (form) return this.formValue(this.typeAt(parameter), form.made, form.keys, parameter, 0);
     // A function of `startPages()` whose shape is wrong (TACTIQL1063): that error is why its reads have no query.
     if (this.rejectedPages.has(keyOf(fn))) return { targets: EMPTY.targets, why: REPORTED };
 
@@ -9715,8 +9787,17 @@ export class ModuleAnalysis extends Operations {
       // An object of data (`renderItem={({ item }) => ...}`): each property reads from
       // the data passed alongside that it can hold.
       const lazy = new Map<string, Lazy<Value>>();
+      // Given objects the code made with no data of their own (`rowProps={{ todos }}` beside a package's callback): each member
+      // is what is written at that name in them, every one of them; by type only where nothing is written there.
+      // (Each an object written there, or a `const` of one that is only placed, see `placedObject`: not a list of them, whose
+      // items count as made only where the list's resolution says so, `page`, returned above.)
+      const made = !sources.length && (source.members || source.lazy) && !!callback.sources?.length && callback.sources.every((node) =>
+        this.skipOuter(node).kind === this.kind.ObjectLiteralExpression || this.placedObject(node));
       for (const slot of this.recordSlots(this.typeAt(parameter))) {
         lazy.set(slot.name, framed(() => {
+          const written = made && (source.members?.has(slot.name) || source.lazy?.has(slot.name) || source.computed || source.open)
+            ? this.memberOf(source, slot.name, parameter, undefined) : undefined;
+          if (written) return written;
           const targets = this.compatible(sources, slot.carried);
           return targets.length ? { targets } : source.why ? { targets, why: source.why } : EMPTY;
         }));
@@ -10019,7 +10100,7 @@ export class ModuleAnalysis extends Operations {
     let symbol = this.symbolAt(callee);
     if (!symbol) return false;
     if (symbol.flags & this.host.backend.sync.SymbolFlags.Alias) symbol = this.facts.aliased(symbol);
-    return symbol.name === USE_ACTION && symbol.declarations.some((declaration) => RUNTIME_PATH.test(declaration.path));
+    return symbol.name === USE_ACTION && symbol.declarations.some((declaration) => tactiqlPackageOf(declaration.path) === '@tactiql/runtime');
   }
 
   /**
@@ -10143,7 +10224,7 @@ export class ModuleAnalysis extends Operations {
     const declaration = this.signatureOf(node).declaration;
     if (
       declaration &&
-      !declaration.path.includes('/node_modules/') &&
+      !isPackagePath(declaration.path) &&
       (declaration.kind === k.FunctionDeclaration ||
         declaration.kind === k.FunctionExpression ||
         declaration.kind === k.ArrowFunction ||
@@ -11565,7 +11646,8 @@ export class ModuleAnalysis extends Operations {
     const k = this.kind;
     const tag = element.tagName;
     const fn = this.calleeFunction(element);
-    if (fn) return { fn, packaged: !fn.body && isExternalPath(fn.getSourceFile().fileName) };
+    // A component TactiQL's own package publishes, compiled from source, is a package's as its declaration is (`isExternalPath`).
+    if (fn) return { fn, packaged: (!fn.body || isOwnPackagePath(fn.getSourceFile().fileName)) && isExternalPath(fn.getSourceFile().fileName) };
     const declared = tag.kind === k.Identifier || tag.kind === k.PropertyAccessExpression ? this.declarationOf(tag) : undefined;
     // A const declared without a value and typed by its call signatures (`declare const DataGrid: DataGridComponent`, as MUI X
     // declares its grids) is the one component its type names, as a declared function is.
@@ -11587,7 +11669,7 @@ export class ModuleAnalysis extends Operations {
     if (!this.isCallLike(node)) return this.tagComponent(node).packaged;
     const declaration = this.signatureOf(node).declaration;
     return !!declaration && isExternalPath(declaration.path) && declaration.path !== this.host.generatedPath &&
-      !/[\\/]lib\.[\w.]+\.d\.ts$|[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(declaration.path) &&
+      !(/[\\/]lib\.[\w.]+\.d\.ts$/.test(declaration.path) || !!tactiqlPackageOf(declaration.path)) &&
       !this.isActionRun(declaration.resolve());
   }
 
@@ -12137,6 +12219,7 @@ export class ModuleAnalysis extends Operations {
     this.passCallbacks(node, inputs, receiver);
     this.bindCallbacks(node, inputs);
     this.returnedToAnything(node, inputs);
+    if (node.kind === this.kind.CallExpression) this.formReturned(node as Ast.CallExpression, inputs);
     if (node.kind === this.kind.CallExpression && receiver) this.genericItemCallbacks(node as Ast.CallExpression, receiver);
     if (node.kind === this.kind.CallExpression) this.unreadArguments(node as Ast.CallExpression);
     if (!relevant.length) return;
@@ -12585,7 +12668,7 @@ export class ModuleAnalysis extends Operations {
       if (external) {
         // Library callees: what they call it with is what they were given. A prop or a member by name too (see `spreadHandedByName`).
         if (!this.isCallLike(node) || input.name !== undefined || input.nested) {
-          this.spreadHandedByName(node, input, fn, entry, expression, [receiver, ...others]);
+          this.spreadHandedByName(node, input, fn, entry, expression, [receiver, ...others], inputs.filter((other) => other !== input));
           continue;
         }
         const targets = this.rowTargets(this.union([receiver, ...others.filter((other) => !this.isFunctionLiteral(other))]));
@@ -12649,33 +12732,26 @@ export class ModuleAnalysis extends Operations {
    * that parameter (or to its member, for a slot one member down). Was: passed over, and what it reads not fetched. When
    * nothing beside it carries the data, TACTIQL1018 at the name.
    */
-  private spreadHandedByName(node: CallLike, input: Input, fn: FnNode | undefined, entry: Entry, expression: Ast.Node, others: readonly (Ast.Node | undefined)[]): void {
+  private spreadHandedByName(node: CallLike, input: Input, fn: FnNode | undefined, entry: Entry, expression: Ast.Node, others: readonly (Ast.Node | undefined)[],
+    named: readonly Input[]): void {
     // Followed already by `libraryKeys`' walk: a `const` of a function literal, through its value, and a function inside an
     // object below a prop or member (`components={{ Option: TodoOption }}`, said there of another module's).
     if (!fn || this.isFunctionLiteral(fn) || input.nested || input.name === undefined) return;
-    // Only where the package's declared type hands that parameter its own type parameter (`getOptionLabel: (option: Option)
-    // => string` of `Select<Option>`), which it fills with what it is given here: not a type the code named (a context's
-    // `value: (todo: Todo) => unknown`), nor a value it only copies (`Object.assign(r, { render })`).
-    const signature = this.signatureOf(node);
-    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
-    if (!declaration) return;
-    const declared = this.facts.declaredSignature(declaration);
-    const own = declared.typeParameters ?? [];
-    if (!own.length) return;
-    const callables = this.unionMembers(this.genericMember([this.facts.parameterType(declared, input.index)], input.name)
-      .map((type) => this.withoutNullish(type))).flatMap((type) => this.facts.callSignaturesOf(type));
-    const handed = (index: number, path: readonly string[]) => callables.some((callable) => {
-      if (index >= callable.parameters.length) return false;
-      let type: Sync.Type | undefined = this.facts.parameterType(callable, index);
-      if (path.length) type = this.facts.propertyType(this.withoutNullish(type), path[0]!);
-      return !!type && own.some((parameter) => this.typeMentions(type!, parameter, 0));
+    const byName = this.handedByName(node, input.index, input.name);
+    if (!byName) return;
+    const slots = entry.slots.flatMap((slot) => {
+      const through = slot.path.length <= 1 ? byName.handed(slot.index, slot.path) : undefined;
+      return through ? [{ slot, through }] : [];
     });
-    const slots = entry.slots.filter((slot) => slot.path.length <= 1 && handed(slot.index, slot.path));
     if (!slots.length) return;
     const sources = others.filter((other): other is Ast.Node => !!other && (this.carriedAt(other).length > 0 || this.heldTypenames(this.typeAt(other)).length > 0));
     const targets = sources.length ? this.rowTargets(this.union(sources)) : [];
-    for (const slot of slots) {
-      const rows = this.compatible(targets, this.schema.possibleTypes(slot.on));
+    for (const { slot, through } of slots) {
+      // A member the package's type does not name, that reaches the function through its own type parameter (react-window
+      // 2's `rowComponent: (props: { index, style } & RowProps) => ...`): the data the code gives at that member of the prop
+      // typed by the parameter (`rowProps={{ todos }}`, typed by a mapped type over it), not anything beside it.
+      const rows = this.compatible(through === true ? targets : this.handedThrough(node, through, slot.path[0]!, named, byName.declared),
+        this.schema.possibleTypes(slot.on));
       if (!rows.length) {
         const callee = this.calleeText(node);
         const label = this.text(expression);
@@ -12687,6 +12763,89 @@ export class ModuleAnalysis extends Operations {
       }
       this.addSpread(rows, slot, entry, node, undefined);
     }
+  }
+
+  /**
+   * For `spreadHandedByName` and `libraryKeys`: how code out of sight hands the data to a function given by name at a
+   * prop or member (`name`, of the argument at `index`). `handed(index, path)` says it for the function's parameter at
+   * `index` (or its member `path[0]`): `true` where the package's declared type for it names one of the package's own type
+   * parameters, which it fills with what it is given beside it (`getOptionLabel: (option: Option) => string` of
+   * `Select<Option>`); the type parameter itself where the member is not named but the parameter takes the type parameter
+   * whole beside what it names (`(props: { index, style } & RowProps) => ...`); undefined where neither: a type the code
+   * named (a context's `value: (todo: Todo) => unknown`), or a value the package only copies.
+   */
+  private handedByName(node: CallLike, index: number, name: string): {
+    declared: Sync.Signature; handed: (index: number, path: readonly string[]) => true | Sync.Type | undefined;
+  } | undefined {
+    const signature = this.signatureOf(node);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
+    if (!declaration) return undefined;
+    const declared = this.facts.declaredSignature(declaration);
+    const own = declared.typeParameters ?? [];
+    if (!own.length) return undefined;
+    const { TypeFlags } = this.host.backend.sync;
+    const callables = this.unionMembers(this.genericMember([this.facts.parameterType(declared, index)], name)
+      .map((type) => this.withoutNullish(type))).flatMap((type) => this.facts.callSignaturesOf(type));
+    const handed = (at: number, path: readonly string[]): true | Sync.Type | undefined => {
+      for (const callable of callables) {
+        if (at >= callable.parameters.length) continue;
+        const parameter = this.withoutNullish(this.facts.parameterType(callable, at));
+        const type = path.length ? this.facts.propertyType(parameter, path[0]!) : parameter;
+        if (type && own.some((each) => this.typeMentions(type, each, 0))) return true;
+        if (type || !path.length) continue;
+        const parts = parameter.flags & TypeFlags.Intersection ? (parameter as Sync.UnionOrIntersectionType).getTypes() : [parameter];
+        const through = parts.find((part) => own.includes(part.id));
+        if (through) return through;
+      }
+      return undefined;
+    };
+    return { declared, handed };
+  }
+
+  /**
+   * For `libraryKeys`: whether a function declaration of the project with a body, given by name at a prop or a member of an
+   * object argument (`rowComponent={TextRow}`), is followed where it is given (`spreadHandedByName`): the package's type
+   * hands each of its reads of the data (its fragment's slots) the data given beside it, or, with no read of the data, its
+   * first parameter takes what the package is given. Then what it reads is selected there, and nothing else is needed.
+   */
+  private followedByName(node: CallLike, value: Ast.Node, fn: FnNode): boolean {
+    const k = this.kind;
+    if (!fn.body || isExternalPath(fn.getSourceFile().fileName)) return false;
+    const holder = value.parent?.kind === k.JsxExpression ? value.parent.parent : value.parent;
+    let place: { index: number; name: string } | undefined;
+    if (holder?.kind === k.JsxAttribute && !this.isCallLike(node)) {
+      const name = this.nameOfProperty((holder as Ast.JsxAttribute).name);
+      if (name !== undefined) place = { index: 0, name };
+    } else if ((holder?.kind === k.PropertyAssignment || holder?.kind === k.ShorthandPropertyAssignment) && holder.parent?.kind === k.ObjectLiteralExpression &&
+      this.isCallLike(node)) {
+      const name = this.nameOfProperty((holder as Ast.PropertyAssignment).name);
+      const index = (node.arguments ?? []).findIndex((argument) => same(this.skipOuter(argument), holder.parent!));
+      if (name !== undefined && index >= 0) place = { index, name };
+    }
+    if (!place) return false;
+    const byName = this.handedByName(node, place.index, place.name);
+    if (!byName) return false;
+    const slots = this.host.entryFor(fn)?.slots ?? [];
+    if (!slots.length) return byName.handed(0, []) !== undefined;
+    return slots.every((slot) => slot.path.length <= 1 && byName.handed(slot.index, slot.path) !== undefined);
+  }
+
+  /**
+   * For `spreadHandedByName`: the data given at member `member` of the prop or member beside it that the package types by
+   * its type parameter `through` (`rowProps={{ todos }}` of `rowProps: ExcludeForbiddenKeys<RowProps>`, a mapped type over
+   * it): where the value is an object the compiler reads, that member's; else what the whole value holds.
+   */
+  private handedThrough(node: CallLike, through: Sync.Type, member: string, named: readonly Input[], declared: Sync.Signature): readonly Target[] {
+    const out: Target[] = [];
+    for (const other of named) {
+      if (other.name === undefined || other.spread || other.nested || this.isFunctionLiteral(this.skipOuter(other.expression))) continue;
+      const typed = this.genericMember([this.facts.parameterType(declared, other.index)], other.name).map((type) => this.withoutNullish(type));
+      if (!typed.some((type) => type.id === through.id || (type.isMappedType() && this.typeMentions(type, through.id, 0)))) continue;
+      const value = this.resolve(other.expression);
+      const written = value.members?.get(member);
+      out.push(...this.rowTargets(written ? this.union(written) : value));
+    }
+    return out;
   }
 
   /**
@@ -14987,10 +15146,12 @@ export class ModuleAnalysis extends Operations {
       if (passed.fns.length || passed.params.length) this.feedCallbacks(target);
       const callee = this.calleeText(node);
       const label = input.name === undefined ? `argument ${input.index + 1}` : `"${input.name}"`;
-      if (passed.unknown) {
-        const local = passed.unknown.getSourceFile().fileName === this.file;
-        const what = local ? `"${this.codeLine(passed.unknown)}"` : `"${this.foreignText(passed.unknown)}" (${this.host.position(passed.unknown)})`;
-        this.report('error', codes.callbackUnbound, local ? passed.unknown : input.expression,
+      // Each part it cannot see into, at that part (`flag ? made() : madeOther()`: both): an error on one branch says
+      // nothing of the other.
+      for (const unknown of passed.unknowns ?? (passed.unknown ? [passed.unknown] : [])) {
+        const local = unknown.getSourceFile().fileName === this.file;
+        const what = local ? `"${this.codeLine(unknown)}"` : `"${this.foreignText(unknown)}" (${this.host.position(unknown)})`;
+        this.report('error', codes.callbackUnbound, local ? unknown : input.expression,
           `Cannot see which function ${what} is: "${callee}" calls what is passed as ${label} with schema data, and what ` +
           'that function reads has to be added to the query. Pass a function written here or declared in this project, or a prop of this component.', { recipe: 'pass-function-written' });
       }
@@ -15197,9 +15358,16 @@ export class ModuleAnalysis extends Operations {
     return this.functionsCalled(callee);
   }
 
+  /** For `callbacksIn`: a part the compiler cannot see into, the first as `unknown` and each one in `unknowns`. */
+  private unseenPart(out: Passed & { unknown?: Ast.Node }, node: Ast.Node): void {
+    out.unknown ??= node;
+    if (!(out.unknowns ??= []).includes(node)) out.unknowns.push(node);
+  }
+
   /**
    * The functions an expression handed over as a callback may be, the parameters of the
-   * function around it that it passes on, and the first part the compiler cannot tell.
+   * function around it that it passes on, the first part the compiler cannot tell (`unknown`), and each such part
+   * (`unknowns`: `flag ? made() : madeOther()` has two).
    */
   protected callbacksIn(expression: Ast.Node, out: Passed & { unknown?: Ast.Node } = { fns: [], params: [] }, depth = 0): Passed & { unknown?: Ast.Node } {
     const k = this.kind;
@@ -15237,7 +15405,7 @@ export class ModuleAnalysis extends Operations {
       if (found.values.length || found.params.length || (found.unknown && this.keptLost.has(keyOf(found.unknown)))) {
         for (const value of found.values) this.callbacksIn(value, out, depth + 1);
         out.params.push(...found.params);
-        if (found.unknown) out.unknown ??= found.unknown;
+        if (found.unknown) this.unseenPart(out, found.unknown);
         return out;
       }
     }
@@ -15249,7 +15417,7 @@ export class ModuleAnalysis extends Operations {
       if (implemented) {
         out.fns.push(...implemented.fns);
         out.params.push(...implemented.params);
-        if (implemented.unknown) out.unknown ??= implemented.unknown;
+        if (implemented.unknown) this.unseenPart(out, implemented.unknown);
         return out;
       }
     }
@@ -15260,7 +15428,7 @@ export class ModuleAnalysis extends Operations {
       if (bound) {
         for (const value of bound.values) this.callbacksIn(value, out, depth + 1);
         out.params.push(...bound.params);
-        if (bound.unknown) out.unknown ??= bound.unknown;
+        if (bound.unknown) this.unseenPart(out, bound.unknown);
         return out;
       }
     }
@@ -15271,7 +15439,7 @@ export class ModuleAnalysis extends Operations {
           (variable as Ast.VariableDeclaration).name.kind === k.Identifier && this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(node))).length) {
         const assigned = this.reassigned(variable);
         if (assigned === 'unknown' || assigned === undefined) {
-          out.unknown ??= node;
+          this.unseenPart(out, node);
           return out;
         }
         const initializer = (variable as Ast.VariableDeclaration).initializer;
@@ -15280,13 +15448,15 @@ export class ModuleAnalysis extends Operations {
       }
     }
     if (depth < 8 && node.kind === k.Identifier) {
-      // `const onSelect = compact ? selectId : selectAll`: whichever it holds.
+      // `const onSelect = compact ? selectId : selectAll`: whichever it holds. (`const fa = A`: what `A` is, a `memo()` or
+      // `forwardRef()` of a function as well as the function. `const none: typeof A | null = null`: no function.)
       const declaration = this.declarationOf(node);
       const initializer = declaration?.kind === k.VariableDeclaration ? (declaration as Ast.VariableDeclaration).initializer : undefined;
       if (initializer && this.isConstName((declaration as Ast.VariableDeclaration).name)) {
         const inner = this.skipOuter(initializer);
         if (inner.kind === k.ConditionalExpression || inner.kind === k.BinaryExpression || inner.kind === k.ElementAccessExpression ||
-            inner.kind === k.PropertyAccessExpression || inner.kind === k.CallExpression) {
+            inner.kind === k.PropertyAccessExpression || inner.kind === k.CallExpression || inner.kind === k.Identifier ||
+            inner.kind === k.NullKeyword) {
           return this.callbacksIn(inner, out, depth + 1);
         }
       }
@@ -15307,7 +15477,7 @@ export class ModuleAnalysis extends Operations {
       if (returned) {
         out.fns.push(...returned.fns);
         out.params.push(...returned.params);
-        if (returned.unknown) out.unknown ??= returned.unknown;
+        if (returned.unknown) this.unseenPart(out, returned.unknown);
         return out;
       }
     }
@@ -15317,7 +15487,7 @@ export class ModuleAnalysis extends Operations {
       return out;
     }
     // `null`, `undefined`, a flag: no function. (`const cell = pick(kind)`: the call it comes from.)
-    if (this.facts.callSignaturesOf(this.typeAt(node)).length) out.unknown ??= this.madeBy(node) ?? node;
+    if (this.facts.callSignaturesOf(this.typeAt(node)).length) this.unseenPart(out, this.madeBy(node) ?? node);
     return out;
   }
 
@@ -16065,6 +16235,14 @@ export class ModuleAnalysis extends Operations {
     for (const property of ordered) {
       const name = property.name;
       if (overridden.has(name)) continue;
+      // Spread into a place of a function of the project the checker types any (`<Row {...{ todo }} />` of `Row(props: any)`,
+      // a member `todo: any`): TACTIQL1160, as for the prop written out (see `anyParameter`).
+      const placed = expected && (expected.flags & this.host.backend.sync.TypeFlags.Any ? expected : wanted && this.facts.propertyType(wanted, name));
+      if (placed && placed.flags & this.host.backend.sync.TypeFlags.Any) {
+        const type = this.facts.propertyType(given, name);
+        const held = this.objectProperties(writtenAs())?.get(name);
+        if (type && this.facts.carried(type).length && this.anyParameter(context, input.index, held ?? input.expression, { prop: name, carried: true })) continue;
+      }
       const slot = entry?.slots.find((candidate) => candidate.index === input.index && candidate.path.length === 1 && candidate.path[0] === name);
       const want = !slot && wanted ? this.facts.propertyType(wanted, name) : undefined;
       // Nothing asked of a property neither a slot nor the parameter takes, unless a package's code is handed it.
@@ -16183,8 +16361,20 @@ export class ModuleAnalysis extends Operations {
   /** The package a declaration is in: its directory under node_modules (`@types/x` is `x`'s), or the module a `declare module 'x'` names. */
   private packageOf(declared: Ast.Node): string | undefined {
     const path = declared.getSourceFile().fileName.replace(/\\/g, '/');
+    const own = ownPackageOf(path);
+    if (own) return own;
     const found = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(path)?.[1];
     if (found) return found.startsWith('@types/') ? found.slice(7).replace(/^(.+)__/, '@$1/') : found;
+    return this.ambientModuleOf(declared);
+  }
+
+  /** Whether a declaration is of a test's assertion package (`ASSERTION_PACKAGES`), by its package or `declare module`. */
+  private assertionPackage(declared: Ast.Node): boolean {
+    return [this.packageOf(declared), this.ambientModuleOf(declared)].some((name) => !!name && ASSERTION_PACKAGES.has(name));
+  }
+
+  /** The `declare module 'name'` a declaration is in (`assert` of @types/node, a stub of a package). */
+  private ambientModuleOf(declared: Ast.Node): string | undefined {
     for (let at: Ast.Node | undefined = declared.parent; at; at = at.parent) {
       if (at.kind === this.kind.ModuleDeclaration && (at as Ast.ModuleDeclaration).name.kind === this.kind.StringLiteral) {
         return ((at as Ast.ModuleDeclaration).name as Ast.StringLiteral).text;
@@ -17070,11 +17260,13 @@ export class ModuleAnalysis extends Operations {
     }
     // Handed to a library at a position of a type parameter (`sortBy<T>(collection: List<T>, ...)`): what it reads of the
     // data is what the call's other positions of that parameter name (see `libraryKeys`).
+    // Handed to a form a package makes of it (react-hook-form's `useForm`, `reset`): see `formInput`.
+    if (!context.fn && this.formInput(input, context)) return;
     if (!context.fn) this.filledKeys(input, context);
     if (!context.fn && this.libraryKeys(input, context)) return;
     // Handed to a library where its type lets it read anything (`data: any[]`, `value: unknown`): see `libraryReadsAnything`.
     if (!context.fn && this.libraryReadsAnything(input, context, expected)) return;
-    if (expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyParameter(context, input.index, input.expression)) return;
+    if (expected.flags & this.host.backend.sync.TypeFlags.Any && !input.nested?.length && this.anyParameter(context, input.index, input.expression, { prop: input.name })) return;
     // Handed to a function or component of the project at a place typed loosely (`unknown`, `object`, `{}`): followed into
     // its body, which decides (see `followLoose`).
     if ((carried.length || this.looseData(input.expression).length) && this.followLoose(input, context)) return;
@@ -17382,6 +17574,10 @@ export class ModuleAnalysis extends Operations {
     const certainKeys = new Set<string>();
     /** Strings at a name position known to take a key whose first name is no field: TACTIQL1019 where a field is near. */
     const unfielded = new Map<string, Ast.Node>();
+    // The names written in a map of names to keys beside the rows (see `recordKeys`), and where the first one is.
+    const recordNamed: string[] = [];
+    let recordAt: Ast.Node | undefined;
+    let insideRecords = false;
     /** Strings at key positions not known here: the value, and the members of it they are (`accessorKey` of `columns`). */
     const unknown: { value: Ast.Node; where: readonly string[] }[] = [];
     // Functions the library calls with the data, in a value the walk cannot open (see `typed`): what they read is not seen.
@@ -17482,11 +17678,50 @@ export class ModuleAnalysis extends Operations {
         .flatMap((signature) => this.unionMembers([this.checker.getReturnTypeOfSignature(signature)]).map((each) => each.id))));
       return members.every((member) => functions.includes(member) || returned.has(member.id));
     };
+    /**
+     * A map of names to keys written beside the rows, typed by the package as strings under any name (chart.js's dataset
+     * `parsing: { xAxisKey: 'text', yAxisKey: 'done' }`, `{ [key: string]: string }`): the package reads each item by its
+     * values. It is a place for keys only where each value written out names a field or is near one: a record of other
+     * strings (class names, labels) is not, and its values select nothing and say nothing. Where it is, each value is a key
+     * there, as any other: a field path selected, a near miss TACTIQL1019, one known only when the program runs TACTIQL1013.
+     */
+    const recordKeys = (initializer: Ast.Node, declaredType: readonly Sync.Type[], path: readonly string[], depth: number): boolean => {
+      const record = this.skipOuter(initializer);
+      if (record.kind !== k.ObjectLiteralExpression || !declaredType.length || !this.keyRecord(declaredType)) return false;
+      const values = (record as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
+        property.kind === k.PropertyAssignment ? [this.skipOuter((property as Ast.PropertyAssignment).initializer)] : []);
+      const texts = values.flatMap((value) => value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral ? [(value as Ast.StringLiteral).text] : []);
+      const fieldOrNear = (text: string) => typenames.some((typename) => !!this.schema.field(typename, text.split('.')[0]!)) ||
+        !!this.misspeltNear(typenames, [text.split('.')[0]!], 0, item);
+      if (!texts.length || !texts.every(fieldOrNear)) return false;
+      recordNamed.push(...texts.map((text) => text.split('.')[0]!));
+      recordAt ??= record;
+      keyPlace = true;
+      for (const value of values) walk(value, [], true, false, path, depth + 1);
+      return true;
+    };
     const walk = (expression: Ast.Node, type: readonly Sync.Type[], keyed: boolean, mapped: boolean, path: readonly string[], depth: number): void => {
       if (depth > 8) return;
       const value = this.skipOuter(expression);
       const named = !path.length && (depth === 0 ? namePosition(type, argumentIndex) : namedElements.has(keyOf(value)) && namePosition(type));
-      if (same(value, this.skipOuter(input.expression))) return;
+      if (same(value, this.skipOuter(input.expression))) {
+        // Rows inside objects the code made around them (`data={{ datasets: [{ data: todos, parsing: {...} }] }}`): the
+        // maps of names to keys in the object that holds them, beside them.
+        const holder = rowsInside?.parent;
+        if (holder && !insideRecords && (holder.kind === k.PropertyAssignment || holder.kind === k.ShorthandPropertyAssignment) &&
+          holder.parent?.kind === k.ObjectLiteralExpression) {
+          insideRecords = true;
+          for (const property of (holder.parent as Ast.ObjectLiteralExpression).properties) {
+            if (property === holder || property.kind !== k.PropertyAssignment) continue;
+            const initializer = (property as Ast.PropertyAssignment).initializer;
+            const contextual = this.checker.getContextualType(initializer as Ast.Expression);
+            if (contextual) recordKeys(initializer, [contextual], [], depth);
+          }
+        }
+        return;
+      }
+      // A map of names to keys given beside the rows as a prop or an argument of its own.
+      if (depth === 0 && recordKeys(value, type, path, depth)) return;
       // A string or an element written there, in place or in a const, is what it shows: no key, no function it calls. (A
       // value that may hold a function is walked as any other.)
       if ((value.kind === k.StringLiteral || value.kind === k.NoSubstitutionTemplateLiteral || value.kind === k.TemplateExpression ||
@@ -17576,6 +17811,10 @@ export class ModuleAnalysis extends Operations {
             : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
           if (name === undefined || !initializer) continue;
           const declaredType = mapped ? [] : this.genericMember(type, name);
+          // (Beside the rows in the object that holds them, `plot({ data: todos, parsing: {...} })`: see `recordKeys`.)
+          if ((value as Ast.ObjectLiteralExpression).properties.some((other) => other.kind === k.PropertyAssignment &&
+            same(this.skipOuter((other as Ast.PropertyAssignment).initializer), this.skipOuter(input.expression))) &&
+            recordKeys(initializer, declaredType, path, depth)) continue;
           // A key of an object whose type maps over `T` (lodash's `PartialShallow<T>`, `{ done: true }`): a field, and
           // the keys of an object written as its value are fields under it.
           if (mapped || (!declaredType.length && type.some((each) => this.keyPosition(each, tied, 0)))) {
@@ -17659,8 +17898,11 @@ export class ModuleAnalysis extends Operations {
           : variable?.initializer && this.isFunctionLiteral(this.skipOuter(variable.initializer)) ? this.skipOuter(variable.initializer) as FnNode : undefined;
         const takesItem = !!given?.body && !isExternalPath(given.getSourceFile().fileName) &&
           given.parameters.some((parameter) => this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length > 0);
-        // (One that takes an item itself is followed where it is handed, `spreadsByReference`: a function beside the data.)
-        if (takesItem && !this.handlerType(type)) followedFunction = true;
+        // (One that takes an item itself is followed where it is handed, `spreadsByReference`: a function beside the data. So is
+        // one given at a prop or member whose every read of the data the package's type hands it, `spreadHandedByName`.)
+        if ((takesItem || (depth === 0 && given?.kind === k.FunctionDeclaration && this.followedByName(node, value, given))) && !this.handlerType(type)) {
+          followedFunction = true;
+        }
         if (depth > 0 && given?.body && !takesItem && !isExternalPath(given.getSourceFile().fileName)) {
           // Of this module: followed as one written in place, and said where it is given.
           if (given.getSourceFile().fileName === this.file) {
@@ -18236,6 +18478,24 @@ export class ModuleAnalysis extends Operations {
     // (`<Grid rows={rows} columns={[{ field: name }]} />`, a grid given rows alone, which may show every field), nor in this
     // call (a renderer of another module, TACTIQL1055): which fields it reads is not seen. Quiet only where what is beside the data is written empty (`columns={[]}`).
     for (const [name, at] of unfielded) this.unfieldedKey(typenames, name.split('.'), 0, at, callee, input.expression, item);
+    // A package that reads its items by the keys a map beside them names reads by a default name the keys it leaves out (or
+    // all of them, with no map: chart.js's `x`, `y` and `r`). Where the item type has a field by such a name that the map
+    // does not name, the package may read it there, out of sight: said at the map. With no field by those names, nothing of
+    // the schema's is read by default, and the names written are the whole story. (Without a map nothing changes: the data
+    // given whole is said below.)
+    const defaulted = recordAt ? DEFAULT_KEY_NAMES.filter((name) => !recordNamed.includes(name) &&
+      typenames.some((typename) => !!this.schema.field(typename, name))) : [];
+    if (recordAt && defaulted.length && !this.reportedKeys.has(keyOf(recordAt))) {
+      this.reportedKeys.add(keyOf(recordAt));
+      const fields = this.fieldsToShow(typenames);
+      const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+      this.report('error', codes.libraryAny, recordAt,
+        `Cannot tell whether "${callee}" reads ${defaulted.map((name) => `"${name}"`).join(' and ')} on "${rowsText}": the keys written beside it ` +
+          `leave ${defaulted.length > 1 ? 'those fields' : 'that field'} of ${typenames.join(' | ')} out, and a package may read a key left out by its default ` +
+          `name, where the compiler cannot see it. Name ${defaulted.length > 1 ? 'them' : 'it'} there too, or hand it plain rows of the fields it shows: ` +
+          `${rowsText}.map((${item}) => ({ ${fields.map((field) => `${field}: ${item}.${field}`).join(', ')} })).`,
+        { recipe: 'plain-rows-for-the-library' });
+    }
     const whole = !call && !names.size && !followedFunction && !unknown.length && !opaque.length && this.diagnostics.length === saidBefore &&
       (!beside.length || beside.some((each) => !each.empty));
     if (whole) {
@@ -18286,6 +18546,784 @@ export class ModuleAnalysis extends Operations {
     return true;
   }
 
+  // ---------------------------------------------------------------------------
+  // Forms a package makes of schema data (react-hook-form's `useForm`)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Whether a call of a package makes a form of the data it is given or later takes (react-hook-form's `useForm`): a
+   * generic function of code out of sight whose result is an object type written out (not a class nor an interface), that
+   * holds no data as a plain member (`{ data: T }` gives it back where it is read, see `consumedWhole`), and has a method
+   * that gives data back with no argument (`getValues(): T`). Its methods take the paths of the fields the code shows
+   * (`register('text')`) and give back the values, at a path or whole: what the form reads of the data is what those
+   * name (see `formUses`), and what it gives back is followed where it is read (see `formValue`).
+   */
+  private formMade(node: Ast.Node): boolean {
+    if (node.kind !== this.kind.CallExpression) return false;
+    const key = keyOf(node);
+    const known = this.formsMade.get(key);
+    if (known !== undefined) return known;
+    const made = this.formMadeUncached(node as Ast.CallExpression);
+    this.formsMade.set(key, made);
+    return made;
+  }
+
+  private formMadeUncached(call: Ast.CallExpression): boolean {
+    const k = this.kind;
+    const signature = this.signatureOf(call);
+    if (this.checker.isUnknownSignature(signature) || !signature.declaration) return false;
+    const path = signature.declaration.path;
+    if (!isExternalPath(path) || path === this.host.generatedPath || /[\\/]lib\.[\w.]+\.d\.ts$/.test(path) || !!tactiqlPackageOf(path)) return false;
+    const declaration = signature.declaration.resolve();
+    if (!declaration || !(this.facts.declaredSignature(declaration).typeParameters ?? []).length) return false;
+    const callee = this.skipOuter(call.expression);
+    if (this.libraryHook(call) || (callee.kind === k.Identifier && HOOKS_THAT_DO_NOT_THROW.has((callee as Ast.Identifier).text))) return false;
+    const { TypeFlags, ObjectFlags } = this.host.backend.sync;
+    const type = this.withoutNullish(this.typeAt(call));
+    if (!(type.flags & TypeFlags.Object) || !((type as Sync.ObjectType).objectFlags & ObjectFlags.Anonymous) || this.facts.isList(type) ||
+      this.facts.callSignaturesOf(type).length || this.facts.direct(type).length) return false;
+    // What it gives back with no argument (`getValues(): T`), whose members the paths name.
+    const properties = this.checker.getPropertiesOfType(type);
+    let names: Set<string> | undefined;
+    for (const property of properties) {
+      const member = this.withoutNullish(this.checker.getTypeOfSymbol(property));
+      const signatures = this.facts.callSignaturesOf(member);
+      if (!signatures.length) {
+        if (this.dataTypenames(member).length || (this.facts.isList(member) && this.listItemTypes(member).some((item) => this.dataTypenames(this.withoutNullish(item)).length))) return false;
+        continue;
+      }
+      for (const each of signatures) {
+        if (each.parameters.length) continue;
+        const given = this.withoutNullish(this.checker.getReturnTypeOfSignature(each));
+        if (!(given.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.callSignaturesOf(given).length || this.facts.isList(given)) continue;
+        const members = this.checker.getPropertiesOfType(given).map((each) => each.name);
+        if (members.length && this.formHolds(given, 0, new Set())) names = new Set(members);
+      }
+    }
+    if (!names) return false;
+    // A method that takes a path of them (`register<TFieldName extends FieldPath<T>>(name: TFieldName)`): the form reads its
+    // data by the paths the code gives it.
+    const known = names;
+    return properties.some((property) => this.facts.callSignaturesOf(this.withoutNullish(this.checker.getTypeOfSymbol(property))).some((each) =>
+      each.parameters.some((_, at) => this.formPathType(this.facts.parameterType(each, at), known))));
+  }
+
+  /** A type of paths (`FieldPath<Todo>`, or a type parameter constrained to it): string literals and templates, one of whose first steps is a member of `names`. */
+  private formPathType(type: Sync.Type, names: ReadonlySet<string>): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = this.unionMembers([this.constraintOf(this.withoutNullish(type))]);
+    return members.length > 1 && members.every((member) => !!(member.flags & (TypeFlags.StringLiteral | TypeFlags.TemplateLiteral))) &&
+      members.some((member) => !!(member.flags & TypeFlags.StringLiteral) && String((member as Sync.LiteralType).value).includes('.') &&
+        names.has(String((member as Sync.LiteralType).value).split('.')[0]!));
+  }
+
+  /**
+   * Whether a value of a type a form gives may hold schema data: it is the data (or a copy of it), a list of it, `any` or
+   * `unknown` (which may be anything), or an object with a member that may, 5 levels deep. Not a function.
+   */
+  private formHolds(type: Sync.Type, depth: number, seen: Set<number>): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const own = this.withoutNullish(type);
+    if (seen.has(own.id) || depth > 5) return false;
+    seen.add(own.id);
+    if (own.flags & (TypeFlags.Any | TypeFlags.Unknown)) return true;
+    if (own.flags & TypeFlags.Union) return (own as Sync.UnionOrIntersectionType).getTypes().some((member) => this.formHolds(member, depth, seen));
+    if (this.dataTypenames(own).length) return true;
+    if (!(own.flags & (TypeFlags.Object | TypeFlags.Intersection)) || this.facts.callSignaturesOf(own).length) return false;
+    if (this.facts.isList(own) || this.checker.isTupleType(own)) return this.listItemTypes(own).some((item) => this.formHolds(item, depth + 1, seen));
+    if (this.checker.getIndexInfosOfType(own).some((info) => this.formHolds(info.valueType, depth + 1, seen))) return true;
+    return this.checker.getPropertiesOfType(own).some((property) => this.formHolds(this.checker.getTypeOfSymbol(property), depth + 1, seen));
+  }
+
+  /** Whether a type holds no object: strings, numbers, booleans, null and undefined, and unions of them. */
+  private plainType(type: Sync.Type): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const loose = TypeFlags.Object | TypeFlags.Intersection | TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.NonPrimitive |
+      TypeFlags.IndexedAccess | TypeFlags.Conditional | TypeFlags.Substitution;
+    return this.unionMembers([type]).every((member) => !(member.flags & loose));
+  }
+
+  /**
+   * The schema types a type is, as data: itself (`Todo`), or a copy of it that keeps its fields (`DeepPartial<Todo>`), or a
+   * copy of such a copy (`Readonly<DeepPartial<Todo>>`): an object type whose alias is given one, every member of which is
+   * a field of it.
+   */
+  private dataTypenames(type: Sync.Type, depth = 0): readonly string[] {
+    const direct = this.facts.direct(type);
+    if (direct.length) return direct;
+    const part = this.partOfSchemaType(type);
+    const { TypeFlags } = this.host.backend.sync;
+    if (part.length || depth > 3 || !(type.flags & TypeFlags.Object)) return part;
+    const source = type.getAliasTypeArguments()[0];
+    let typenames = source ? this.dataTypenames(this.withoutNullish(source), depth + 1) : [];
+    // (A copy with no alias left, as a conditional type resolves it: by the `__typename` it keeps, `"Todo" | undefined`.)
+    if (!typenames.length) {
+      const typename = this.checker.getPropertyOfType(type, '__typename');
+      const named = typename ? this.unionMembers([this.withoutNullish(this.checker.getTypeOfSymbol(typename))]) : [];
+      typenames = named.length && named.every((member) => member.flags & TypeFlags.StringLiteral && this.schema.isComposite(String((member as Sync.LiteralType).value)))
+        ? named.map((member) => String((member as Sync.LiteralType).value)) : [];
+    }
+    if (!typenames.length) return [];
+    const fields = this.checker.getPropertiesOfType(type).filter((property) => property.name !== '__typename');
+    return fields.length && fields.every((property) => typenames.every((typename) => this.schema.field(typename, property.name))) ? typenames : [];
+  }
+
+  /**
+   * The form an expression is, or a part of (`form`, `form.control`, `register` of `const { register } = useForm(...)`,
+   * a `const` of one): the call that made it, and the names from it to the part.
+   */
+  private formPart(expression: Ast.Node, depth = 0): { made: Ast.CallExpression; path: string[] } | undefined {
+    const k = this.kind;
+    const node = this.skipOuter(expression);
+    if (depth > 6) return undefined;
+    if (this.formMade(node)) return { made: node as Ast.CallExpression, path: [] };
+    if (node.kind === k.PropertyAccessExpression) {
+      const access = node as Ast.PropertyAccessExpression;
+      if (access.name.kind !== k.Identifier) return undefined;
+      const base = this.formPart(access.expression, depth + 1);
+      return base && { made: base.made, path: [...base.path, access.name.text] };
+    }
+    if (node.kind !== k.Identifier) return undefined;
+    const declaration = this.declarationOf(node);
+    if (!declaration || declaration.getSourceFile().fileName !== this.file) return undefined;
+    if (declaration.kind === k.VariableDeclaration) {
+      const variable = declaration as Ast.VariableDeclaration;
+      if (variable.name.kind !== k.Identifier || !this.isConstName(variable.name) || !variable.initializer) return undefined;
+      return this.formPart(variable.initializer, depth + 1);
+    }
+    if (declaration.kind !== k.BindingElement || !this.isConstName((declaration as Ast.BindingElement).name!)) return undefined;
+    const path: string[] = [];
+    let element: Ast.Node = declaration;
+    while (element.kind === k.BindingElement) {
+      const binding = element as Ast.BindingElement;
+      if (binding.dotDotDotToken || element.parent?.kind !== k.ObjectBindingPattern) return undefined;
+      const name = this.nameOfProperty(binding.propertyName ?? binding.name);
+      if (name === undefined) return undefined;
+      path.unshift(name);
+      element = element.parent.parent!;
+    }
+    if (element.kind !== k.VariableDeclaration || !(element as Ast.VariableDeclaration).initializer) return undefined;
+    const base = this.formPart((element as Ast.VariableDeclaration).initializer!, depth + 1);
+    return base && { made: base.made, path: [...base.path, ...path] };
+  }
+
+  /**
+   * A call or element of a package given a part of a form beside the path it takes (`useWatch({ control, name: 'tags' })`,
+   * `<Controller control={control} name="done" render={...} />`): the form, and the part it is given.
+   */
+  private formHook(node: Ast.Node): { made: Ast.CallExpression; part: Ast.Node } | undefined {
+    const k = this.kind;
+    if (node.kind === k.CallExpression) {
+      const call = node as Ast.CallExpression;
+      if (this.formMade(call) || this.formPart(call.expression) || this.mayBeProjectFunction(call.expression) || !this.isExternalCall(call)) return undefined;
+      for (const argument of call.arguments) {
+        const inner = this.skipOuter(argument);
+        if (inner.kind !== k.ObjectLiteralExpression) continue;
+        for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
+          const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+            : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name : undefined;
+          const part = value && this.formPart(value);
+          if (part) return { made: part.made, part: value! };
+        }
+      }
+      return undefined;
+    }
+    if (node.kind !== k.JsxOpeningElement && node.kind !== k.JsxSelfClosingElement) return undefined;
+    const element = node as Ast.JsxOpeningLikeElement;
+    if (this.mayBeProjectFunction(element.tagName)) return undefined;
+    for (const attribute of element.attributes.properties) {
+      if (attribute.kind !== k.JsxAttribute) continue;
+      const initializer = (attribute as Ast.JsxAttribute).initializer;
+      const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : undefined;
+      const part = value && this.formPart(value);
+      if (part) return { made: part.made, part: value };
+    }
+    return undefined;
+  }
+
+  /** The values handed to a call or element, but `except`: its arguments, or its attributes' values. */
+  private formSiteValues(site: Ast.Node, except: Ast.Node | undefined): Ast.Node[] {
+    const k = this.kind;
+    if (site.kind === k.CallExpression) return (site as Ast.CallExpression).arguments.filter((argument) => !except || !same(argument, except));
+    const out: Ast.Node[] = [];
+    for (const attribute of (site as Ast.JsxOpeningLikeElement).attributes.properties) {
+      if (attribute.kind !== k.JsxAttribute) continue;
+      const initializer = (attribute as Ast.JsxAttribute).initializer;
+      const value = initializer?.kind === k.JsxExpression ? (initializer as Ast.JsxExpression).expression : initializer;
+      if (value && (!except || !same(value, except))) out.push(value);
+    }
+    return out;
+  }
+
+  /**
+   * The paths written in a value handed where a form takes one (`'text'`, `` `tags.${at}` ``, `['author.name']`, the
+   * members of an options object), each as its steps with where it is written: a step the program fills in between two
+   * others (`comments.${i}.body`) is an item of a list there, and dropped. A value known only when the program runs
+   * goes to `runtime`, said where its type takes a path (see `formInput`). Functions are not looked into: what they are
+   * given is followed where they read it (see `formValue`).
+   */
+  private formKeys(node: Ast.Node, keys: FormKey[], runtime: Ast.Node[], depth: number): void {
+    const k = this.kind;
+    if (depth > 4) return;
+    const inner = this.skipOuter(node);
+    if (inner.kind === k.StringLiteral || inner.kind === k.NoSubstitutionTemplateLiteral) {
+      keys.push({ path: (inner as Ast.StringLiteral).text.split('.'), at: inner });
+      return;
+    }
+    if (inner.kind === k.TemplateExpression) {
+      const template = inner as Ast.TemplateExpression;
+      const text = [template.head.text, ...template.templateSpans.map((span) => span.literal.text)].join('\u0000');
+      const steps = text.split('.');
+      if (steps[0]!.includes('\u0000') || steps.some((step) => step !== '\u0000' && step.includes('\u0000'))) runtime.push(inner);
+      else keys.push({ path: steps.filter((step) => step !== '\u0000'), at: inner });
+      return;
+    }
+    if (inner.kind === k.ConditionalExpression) {
+      this.formKeys((inner as Ast.ConditionalExpression).whenTrue, keys, runtime, depth + 1);
+      this.formKeys((inner as Ast.ConditionalExpression).whenFalse, keys, runtime, depth + 1);
+      return;
+    }
+    if (inner.kind === k.ArrayLiteralExpression) {
+      for (const element of (inner as Ast.ArrayLiteralExpression).elements) this.formKeys(element, keys, runtime, depth + 1);
+      return;
+    }
+    if (inner.kind === k.ObjectLiteralExpression) {
+      for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind === k.PropertyAssignment) this.formKeys((property as Ast.PropertyAssignment).initializer, keys, runtime, depth + 1);
+        else if (property.kind === k.ShorthandPropertyAssignment) this.formKeys((property as Ast.ShorthandPropertyAssignment).name, keys, runtime, depth + 1);
+        else if (property.kind === k.SpreadAssignment) runtime.push((property as Ast.SpreadAssignment).expression);
+      }
+      return;
+    }
+    if (this.isFnNode(inner) || this.primitiveOnly(inner) && inner.kind !== k.Identifier && inner.kind !== k.PropertyAccessExpression &&
+      inner.kind !== k.ElementAccessExpression && inner.kind !== k.CallExpression) return;
+    // A `const` of this module written as a path: what it is written as.
+    if (inner.kind === k.Identifier) {
+      const declaration = this.declarationOf(inner);
+      if (declaration?.kind === k.VariableDeclaration && declaration.getSourceFile().fileName === this.file &&
+        this.isConstName((declaration as Ast.VariableDeclaration).name) && (declaration as Ast.VariableDeclaration).initializer) {
+        this.formKeys((declaration as Ast.VariableDeclaration).initializer!, keys, runtime, depth + 1);
+        return;
+      }
+    }
+    if (this.formPart(inner)) return;
+    runtime.push(inner);
+  }
+
+  /**
+   * How a form is used in this module (see `formMade`): the data it is given, where it is made (`defaultValues`,
+   * `values`) and to its methods (`reset(todo)`); the paths its methods and the hooks given a part of it take; and the
+   * first place it, or its values, go where the compiler does not follow them: a package's element given it whole
+   * (`<FormProvider {...form}>`), a function of the app given it, a hook's result or a ref it is kept in, a function of
+   * the options that is given the values and is not written there (a `resolver`), a function that gives the data
+   * (`defaultValues: async () => todo`).
+   */
+  private formUses(made: Ast.CallExpression): FormUses {
+    const key = keyOf(made);
+    const known = this.forms.get(key);
+    if (known) return known;
+    const uses: FormUses = { data: [], keys: [], runtime: [], leaves: undefined, returned: [] };
+    this.forms.set(key, uses);
+    const k = this.kind;
+    const leave = (at: Ast.Node, where: string) => {
+      uses.leaves ??= { at, where };
+    };
+    // What the call that makes it is given: the data, and functions of its options.
+    for (const argument of made.arguments) {
+      const inner = this.skipOuter(argument);
+      if (inner.kind !== k.ObjectLiteralExpression) {
+        if (this.heldTypenames(this.typeAt(argument)).length) leave(argument, `it is made with "${this.shortText(argument)}", whose members the compiler does not follow there`);
+        continue;
+      }
+      for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind === k.SpreadAssignment) {
+          if (this.heldTypenames(this.typeAt((property as Ast.SpreadAssignment).expression)).length) {
+            leave(property, `it is made with the members of "${this.shortText((property as Ast.SpreadAssignment).expression)}", which the compiler does not follow there`);
+          }
+          continue;
+        }
+        const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+        const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer
+          : property.kind === k.ShorthandPropertyAssignment ? (property as Ast.ShorthandPropertyAssignment).name
+          : property.kind === k.MethodDeclaration ? property : undefined;
+        if (!value || name === undefined) continue;
+        const written = this.skipOuter(value);
+        if (this.isFnNode(written)) {
+          // A function that gives the data (`defaultValues: async () => todo`): what it returns is not followed there.
+          const returned = (written as FnNode).body ? this.returnsOf(written as FnNode).filter((node) => this.heldTypenames(this.typeAt(node)).length > 0) : [];
+          if (returned.length) {
+            uses.returned.push(...returned);
+            leave(written, `"${this.shortText(returned[0]!)}" is given to the form by the function at "${name}", whose result the compiler does not follow there`);
+          }
+          continue;
+        }
+        const type = this.withoutNullish(this.typeAt(value));
+        const signatures = this.facts.callSignaturesOf(type);
+        if (signatures.length) {
+          // A function of the options given the values, not written there (`resolver`, `zodResolver(schema)`).
+          if (signatures.some((each) => each.parameters.some((_, at) => this.heldTypenames(this.withoutNullish(this.facts.parameterType(each, at))).length > 0))) {
+            leave(value, `the form gives its values to its ${name} "${this.shortText(value)}", which may read any field of them where the compiler does not follow it`);
+          }
+          continue;
+        }
+        if (this.heldTypenames(type).length) uses.data.push({ node: value, prefix: [] });
+      }
+    }
+    let use: Ast.Node = made;
+    while (use.parent && this.isWrapper(use.parent)) use = use.parent;
+    this.formUse(use, [], uses, leave, 0);
+    return uses;
+  }
+
+  /** For `formUses`: a use of a form or of a part of it, at `path` below the form. */
+  private formUse(node: Ast.Node, path: readonly string[], uses: FormUses, leave: (at: Ast.Node, where: string) => void, depth: number): void {
+    const k = this.kind;
+    if (depth > 6) return leave(node, `it is handed on further than the compiler follows`);
+    let at = node;
+    const steps = [...path];
+    for (;;) {
+      while (at.parent && this.isWrapper(at.parent)) at = at.parent;
+      // A value the form gives back (`formState.defaultValues`), or one that holds no data (`formState.isDirty`): read as
+      // the ordinary rules say (see `formValue`).
+      if (steps.length && !this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(at))).length &&
+        (this.plainType(this.typeAt(at)) || this.dataTypenames(this.withoutNullish(this.typeAt(at))).length)) return;
+      const parent = at.parent;
+      if (parent?.kind === k.PropertyAccessExpression && same((parent as Ast.PropertyAccessExpression).expression, at) &&
+        (parent as Ast.PropertyAccessExpression).name.kind === k.Identifier &&
+        !(parent.parent && this.isAssignment(parent.parent) && same((parent.parent as Ast.BinaryExpression).left, parent))) {
+        steps.push((parent as Ast.PropertyAccessExpression).name.text);
+        at = parent;
+        continue;
+      }
+      break;
+    }
+    const parent = at.parent;
+    if (!parent) return;
+    // A method of the form called: the paths it is given, and the data (`reset(todo)`).
+    if (parent.kind === k.CallExpression && same((parent as Ast.CallExpression).expression, at) && steps.length) {
+      const call = parent as Ast.CallExpression;
+      const data = call.arguments.filter((argument) => !this.isFnNode(this.skipOuter(argument)) && this.heldTypenames(this.typeAt(argument)).length > 0);
+      const keys: FormKey[] = [];
+      for (const argument of call.arguments) if (!data.includes(argument)) this.formKeys(argument, keys, uses.runtime, 0);
+      uses.keys.push(...keys);
+      const prefix = this.formPrefix(keys);
+      for (const node of data) uses.data.push({ node, prefix });
+      this.formHandlers(call, undefined, leave);
+      return;
+    }
+    // A hook's list of dependencies, which React compares and never calls.
+    if (this.isDependencyList(parent)) return;
+    if (parent.kind === k.VariableDeclaration && same((parent as Ast.VariableDeclaration).initializer, at)) {
+      return this.formBinding((parent as Ast.VariableDeclaration).name, steps, uses, leave, depth + 1);
+    }
+    // Given to a package's call or element beside the path it takes (`useWatch({ control, name: 'tags' })`).
+    let site: Ast.Node | undefined;
+    let part: Ast.Node | undefined;
+    if (parent.kind === k.ShorthandPropertyAssignment || (parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, at))) {
+      let holder: Ast.Node = parent.parent!;
+      while (holder.parent && this.isWrapper(holder.parent)) holder = holder.parent;
+      if (holder.parent?.kind === k.CallExpression && (holder.parent as Ast.CallExpression).arguments.some((argument) => same(argument, holder))) {
+        site = holder.parent;
+        part = holder;
+      }
+    } else if (parent.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute) {
+      site = parent.parent.parent?.parent;
+      part = at;
+    }
+    if (site && this.formHook(site)) {
+      const found = uses.keys.length + uses.runtime.length;
+      for (const value of this.formSiteValues(site, site.kind === k.CallExpression ? undefined : part)) this.formKeys(value, uses.keys, uses.runtime, 0);
+      if (uses.keys.length + uses.runtime.length > found) {
+        this.formHandlers(site, part, leave);
+        return;
+      }
+    }
+    leave(at, this.formWhere(at, parent));
+  }
+
+  /** For `formUses`: the names a form, or a part of it, is kept in (`const form = ...`, `const { register } = ...`). */
+  private formBinding(name: Ast.Node, path: readonly string[], uses: FormUses, leave: (at: Ast.Node, where: string) => void, depth: number): void {
+    const k = this.kind;
+    if (name.kind === k.Identifier) {
+      if (!this.isConstName(name)) return leave(name, `the form it makes is kept in "${this.text(name)}", which the code may change`);
+      for (const use of this.usesOf(name as Ast.Identifier)) this.formUse(use, path, uses, leave, depth);
+      return;
+    }
+    if (name.kind !== k.ObjectBindingPattern) return leave(name, `the form it makes is taken apart as "${this.shortText(name)}"`);
+    for (const element of (name as Ast.ObjectBindingPattern).elements) {
+      const member = this.nameOfProperty(element.propertyName ?? element.name);
+      if (element.dotDotDotToken || member === undefined) return leave(element, `the form it makes is taken apart as "${this.shortText(element)}"`);
+      this.formBinding(element.name!, [...path, member], uses, leave, depth + 1);
+    }
+  }
+
+  /** For `formUses`: where a form, or a part of it, goes at `parent`, as a message says it. */
+  private formWhere(at: Ast.Node, parent: Ast.Node): string {
+    const k = this.kind;
+    const what = 'the form it makes';
+    if (parent.kind === k.ReturnStatement || (this.isFunctionLiteral(parent) && same((parent as FnNode).body, at))) {
+      let fn: Ast.Node | undefined = parent;
+      while (fn && !this.isFnNode(fn)) fn = fn.parent;
+      const name = fn ? this.functionName(fn as FnNode) : undefined;
+      return `${what} is returned from ${name ? `"${name}"` : 'a function'}, where the compiler does not follow it`;
+    }
+    if (parent.kind === k.JsxSpreadAttribute) {
+      return `${what} goes to "${this.text((parent.parent!.parent as Ast.JsxOpeningLikeElement).tagName)}", where the compiler does not follow it`;
+    }
+    for (let outer: Ast.Node | undefined = parent; outer; outer = outer.parent) {
+      if (outer.kind === k.CallExpression || outer.kind === k.NewExpression) return `${what} goes to "${this.shortText((outer as Ast.CallExpression).expression)}", where the compiler does not follow it`;
+      if (outer.kind === k.JsxOpeningElement || outer.kind === k.JsxSelfClosingElement) return `${what} goes to "${this.text((outer as Ast.JsxOpeningLikeElement).tagName)}", where the compiler does not follow it`;
+      if (outer.kind === k.BinaryExpression) return `${what} is kept in "${this.shortText((outer as Ast.BinaryExpression).left)}", where the compiler does not follow it`;
+      if (this.isFnNode(outer) || outer.kind === k.Block || outer.kind === k.SourceFile) break;
+    }
+    return `${what} is used as "${this.shortText(parent)}", where the compiler does not follow it`;
+  }
+
+  /** The path a method of a form names, where it names one (`setValue('author', ...)`): what it is given beside it is there. */
+  private formPrefix(keys: readonly FormKey[]): string[] {
+    const paths = [...new Set(keys.map((key) => key.path.filter((step) => !/^\d+$/.test(step)).join('.')))];
+    return paths.length === 1 && paths[0] ? paths[0].split('.') : [];
+  }
+
+  /**
+   * For `formUses`: functions handed to a form's method or hook that are not written there (`handleSubmit(save)`): one of
+   * this module that only forms are handed is followed as one written there (see `formCallbackSite`); any other, given
+   * what may be the values, is where they go out of sight.
+   */
+  private formHandlers(site: Ast.Node, except: Ast.Node | undefined, leave: (at: Ast.Node, where: string) => void): void {
+    for (const value of this.formSiteValues(site, except)) {
+      const values: Ast.Node[] = [];
+      const collect = (node: Ast.Node, depth: number) => {
+        const inner = this.skipOuter(node);
+        if (depth > 3 || this.isFnNode(inner)) return;
+        if (inner.kind === this.kind.ObjectLiteralExpression) {
+          for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
+            if (property.kind === this.kind.PropertyAssignment) collect((property as Ast.PropertyAssignment).initializer, depth + 1);
+            else if (property.kind === this.kind.ShorthandPropertyAssignment) collect((property as Ast.ShorthandPropertyAssignment).name, depth + 1);
+          }
+          return;
+        }
+        if (inner.kind === this.kind.ArrayLiteralExpression) {
+          for (const element of (inner as Ast.ArrayLiteralExpression).elements) collect(element, depth + 1);
+          return;
+        }
+        values.push(inner);
+      };
+      collect(value, 0);
+      for (const node of values) {
+        if (this.primitiveOnly(node) || this.formPart(node)) continue;
+        const signatures = this.facts.callSignaturesOf(this.withoutNullish(this.typeAt(node)));
+        if (!signatures.some((each) => each.parameters.some((_, at) => this.formHolds(this.facts.parameterType(each, at), 0, new Set())))) continue;
+        const found = node.kind === this.kind.Identifier ? this.declarationOf(node) : undefined;
+        const declared = found && found.getSourceFile().fileName === this.file ? found : undefined;
+        const fn = declared?.kind === this.kind.FunctionDeclaration ? declared
+          : declared?.kind === this.kind.VariableDeclaration && (declared as Ast.VariableDeclaration).initializer && this.isFunctionLiteral(this.skipOuter((declared as Ast.VariableDeclaration).initializer!))
+            ? this.skipOuter((declared as Ast.VariableDeclaration).initializer!) : undefined;
+        if (fn && this.formCallbackSite(fn)) continue;
+        leave(node, `the form gives its values to "${this.shortText(node)}", where the compiler does not follow them`);
+      }
+    }
+  }
+
+  /**
+   * The call or element a function is handed to where a form gives it values: a function literal written there (through
+   * object and array literals and a JSX attribute), or a function of this module (declared, or a `const` of a function
+   * literal) every use of which is so handed to the same form. Undefined otherwise.
+   */
+  private formCallbackSite(fn: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let name: Ast.Node | undefined;
+    if (fn.kind === k.FunctionDeclaration) name = (fn as Ast.FunctionDeclaration).name;
+    else {
+      let outer = fn;
+      while (outer.parent && this.isWrapper(outer.parent)) outer = outer.parent;
+      if (outer.parent?.kind === k.VariableDeclaration && same((outer.parent as Ast.VariableDeclaration).initializer, outer) &&
+        this.isConstName((outer.parent as Ast.VariableDeclaration).name)) name = (outer.parent as Ast.VariableDeclaration).name;
+    }
+    if (name) {
+      if (name.kind !== k.Identifier || fn.getSourceFile().fileName !== this.file) return undefined;
+      // Only a name handed somewhere as written can be given only to forms: the rest are not asked for their uses.
+      if (!this.formHandedNames) {
+        const names = new Set<string>();
+        const walk = (node: Ast.Node): void => {
+          if (node.kind === k.Identifier && this.formHandedSite(node)) names.add((node as Ast.Identifier).text);
+          node.forEachChild(walk);
+        };
+        walk(fn.getSourceFile());
+        this.formHandedNames = names;
+      }
+      if (!this.formHandedNames.has((name as Ast.Identifier).text)) return undefined;
+      const uses = this.usesOf(name as Ast.Identifier);
+      let first: Ast.Node | undefined;
+      let made: Ast.CallExpression | undefined;
+      for (const use of uses) {
+        const site = this.formHandedSite(use);
+        const form = site && this.formSite(site);
+        if (!form || (made && !same(made, form.made))) return undefined;
+        first ??= site;
+        made = form.made;
+      }
+      return first;
+    }
+    return this.formHandedSite(fn);
+  }
+
+  /** The call or element a value is handed to as written (through object and array literals and a JSX attribute). */
+  private formHandedSite(fn: Ast.Node): Ast.Node | undefined {
+    const k = this.kind;
+    let at = fn;
+    for (let depth = 0; depth < 6; depth++) {
+      while (at.parent && this.isWrapper(at.parent)) at = at.parent;
+      const parent = at.parent;
+      if (!parent) return undefined;
+      if ((parent.kind === k.PropertyAssignment && same((parent as Ast.PropertyAssignment).initializer, at)) || parent.kind === k.ArrayLiteralExpression) {
+        at = parent.kind === k.PropertyAssignment ? parent.parent! : parent;
+        continue;
+      }
+      if (parent.kind === k.CallExpression) return (parent as Ast.CallExpression).arguments.some((argument) => same(argument, at)) ? parent : undefined;
+      if (parent.kind === k.JsxExpression && parent.parent?.kind === k.JsxAttribute) return parent.parent.parent?.parent;
+      return undefined;
+    }
+    return undefined;
+  }
+
+  /** The form a call or element is a method or hook of, and the paths it is given; undefined when it is none. */
+  private formSite(site: Ast.Node): { made: Ast.CallExpression; keys: FormKey[]; runtime: Ast.Node[] } | undefined {
+    const k = this.kind;
+    let made: Ast.CallExpression | undefined;
+    let except: Ast.Node | undefined;
+    if (site.kind === k.CallExpression) {
+      if (this.formMade(site)) return { made: site as Ast.CallExpression, keys: [], runtime: [] };
+      const part = this.formPart((site as Ast.CallExpression).expression);
+      if (part?.path.length) made = part.made;
+    }
+    if (!made) {
+      const hook = this.formHook(site);
+      made = hook?.made;
+      except = hook?.part;
+    }
+    if (!made) return undefined;
+    const keys: FormKey[] = [];
+    const runtime: Ast.Node[] = [];
+    for (const value of this.formSiteValues(site, site.kind === k.CallExpression ? undefined : except)) this.formKeys(value, keys, runtime, 0);
+    return { made, keys, runtime };
+  }
+
+  /**
+   * What a form gives back, typed `type` (a method's result, a parameter of a function it is given, a member of either):
+   * the data at the one path the call names (`getValues('author')`, `useFieldArray({ control, name: 'author.todos' })`),
+   * where it is typed as what is there; the data it was given, where typed as that; the members of an object around them
+   * (`{ field: { value } }`), each the same way. Where it holds schema data that is none of these (a list of values of
+   * several paths, a loose type), reading it is said (TACTIQL1001).
+   */
+  private formValue(type: Sync.Type, made: Ast.CallExpression, keys: readonly FormKey[], at: Ast.Node, depth: number): Value {
+    const { TypeFlags } = this.host.backend.sync;
+    const uses = this.formUses(made);
+    // (Gone out of sight, the data it was given is said where it is given: see `formInput`.)
+    if (uses.leaves) return { targets: EMPTY.targets, why: REPORTED };
+    const whole = uses.data.filter((each) => !each.prefix.length).map((each) => each.node);
+    const roots = [...new Set(whole.flatMap((node) => this.formDataTypenames(node)))];
+    const named = keys.filter((key) => roots.some((typename) => this.schema.field(typename, key.path[0]!)));
+    const key = named.length === 1 || (named.length && named.every((each) => each.path.join('.') === named[0]!.path.join('.'))) ? named[0] : undefined;
+    const why = `"${this.shortText(at)}" is a value the form made by "${this.shortText(made.expression)}" gives back, and the compiler cannot tell which of the data it was given it holds`;
+    const value = (type: Sync.Type, depth: number): Value => {
+      const own = this.withoutNullish(type);
+      if (own.flags & (TypeFlags.Any | TypeFlags.Unknown)) return { targets: EMPTY.targets, why };
+      const items = this.facts.isList(own) ? this.listItemTypes(own).map((item) => this.withoutNullish(item)) : [own];
+      const kinds = items.flatMap((item) => this.dataTypenames(item));
+      if (kinds.length) {
+        const out: Value[] = [];
+        // (A list at the path, `useFieldArray`'s fields of `author.todos`, is that list, also where the data is of its type.)
+        const there = key ? uses.data.flatMap((each) => each.prefix.every((step, index) => key.path[index] === step)
+          ? this.typenamesAtPath(this.formDataTypenames(each.node), key.path.slice(each.prefix.length)) : []) : [];
+        const atPath = !!key && kinds.some((kind) => there.includes(kind));
+        if (atPath) out.push(this.formPathValue(uses.data, key!));
+        if (kinds.some((kind) => roots.includes(kind)) && !(atPath && this.facts.isList(own) && this.listAtPath(roots, key!.path))) out.push(this.union(whole));
+        return out.length ? this.mergeValues(out) : { targets: EMPTY.targets, why };
+      }
+      if (!this.formHolds(own, 0, new Set())) return EMPTY;
+      if (depth > 3 || this.facts.isList(own) || this.checker.isTupleType(own) || this.facts.callSignaturesOf(own).length ||
+        !(own.flags & (TypeFlags.Object | TypeFlags.Intersection))) return { targets: EMPTY.targets, why };
+      const lazy = new Map<string, Lazy<Value>>();
+      for (const property of this.checker.getPropertiesOfType(own)) {
+        const member = this.checker.getTypeOfSymbol(property);
+        lazy.set(property.name, lazyValue(() => value(member, depth + 1)));
+      }
+      return { targets: EMPTY.targets, lazy };
+    };
+    return value(type, depth);
+  }
+
+  /** The schema types of data given to a form: its own, or for an object made of spreads (`{ ...todo, ...viewer }`), theirs. */
+  private formDataTypenames(node: Ast.Node): readonly string[] {
+    const own = this.dataTypenames(this.withoutNullish(this.typeAt(node)));
+    if (own.length) return own;
+    const inner = this.skipOuter(node);
+    if (inner.kind !== this.kind.ObjectLiteralExpression) return [];
+    return (inner as Ast.ObjectLiteralExpression).properties.flatMap((property) =>
+      property.kind === this.kind.SpreadAssignment ? this.dataTypenames(this.withoutNullish(this.typeAt((property as Ast.SpreadAssignment).expression))) : []);
+  }
+
+  /** The schema types at a path below some (`author.todos` of Todo: Todo), lists stepped through. */
+  private typenamesAtPath(typenames: readonly string[], path: readonly string[]): string[] {
+    let types = [...typenames];
+    for (const step of path) {
+      if (/^\d+$/.test(step)) continue;
+      const next = new Set<string>();
+      for (const typename of types) {
+        const field = this.schema.field(typename, step);
+        const named = field && this.schema.compositeFieldType(field);
+        if (named) for (const possible of this.schema.possibleTypes(named)) next.add(possible);
+      }
+      types = [...next];
+    }
+    return types;
+  }
+
+  /** Whether the field at the end of a path below some schema types is a list (`author.todos`). */
+  private listAtPath(typenames: readonly string[], path: readonly string[]): boolean {
+    const steps = path.filter((step) => !/^\d+$/.test(step));
+    if (!steps.length) return false;
+    const owners = this.typenamesAtPath(typenames, steps.slice(0, -1));
+    return owners.some((typename) => {
+      const field = this.schema.field(typename, steps[steps.length - 1]!);
+      return !!field && isListType(getNullableType(field.type));
+    });
+  }
+
+  /**
+   * The data given to a form at a path written out: each one's member at each step below where it is given (an item of a
+   * list where a step is a number).
+   */
+  private formPathValue(data: readonly { node: Ast.Node; prefix: readonly string[] }[], key: FormKey): Value {
+    const values = data.filter((each) => each.prefix.every((step, index) => key.path[index] === step)).map((each) => {
+      let value = this.resolve(each.node);
+      for (const step of key.path.slice(each.prefix.length)) {
+        if (/^\d+$/.test(step)) continue;
+        value = this.memberOf(value, step, key.at, undefined);
+      }
+      return value;
+    });
+    return this.mergeValues(values);
+  }
+
+  /**
+   * For the call that hands schema data to a form, where it is made or to a method of it (see `formMade`): each path the
+   * code writes where the form takes one selects that field of the data (`register('text')`), a path known only when the
+   * program runs is TACTIQL1013, and where the form goes out of sight (see `formUses`) the data is said there
+   * (TACTIQL1352). True when the data is accounted for here.
+   */
+  private formInput(input: Input, context: SinkContext): boolean {
+    const k = this.kind;
+    const node = context.node;
+    if (node.kind !== k.CallExpression || input.held) return false;
+    const call = node as Ast.CallExpression;
+    const part = this.formMade(call) ? undefined : this.formPart(call.expression);
+    const made = this.formMade(call) ? call : part?.path.length ? part.made : undefined;
+    if (!made) return false;
+    // The data, and below which path of the form it is: an object made of it (`{ ...todo, ...viewer }`, `{ author: todo.author }`)
+    // gives each its own.
+    const sources: { expression: Ast.Node; prefix: string[] }[] = [];
+    const inner = this.skipOuter(input.expression);
+    if (inner.kind === k.ObjectLiteralExpression && !this.formDataTypenames(inner).length) return false;
+    if (inner.kind === k.ObjectLiteralExpression && !this.dataTypenames(this.withoutNullish(this.typeAt(inner))).length) {
+      for (const property of (inner as Ast.ObjectLiteralExpression).properties) {
+        if (property.kind === k.SpreadAssignment) sources.push({ expression: (property as Ast.SpreadAssignment).expression, prefix: [] });
+        else if (property.kind === k.PropertyAssignment || property.kind === k.ShorthandPropertyAssignment) {
+          const value = property.kind === k.PropertyAssignment ? (property as Ast.PropertyAssignment).initializer : (property as Ast.ShorthandPropertyAssignment).name;
+          const name = this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          if (name !== undefined && this.carriedAt(value).length) sources.push({ expression: value, prefix: [name] });
+        }
+      }
+    } else sources.push({ expression: input.expression, prefix: [] });
+    // Given to a method beside a path (`setValue('author', todo.author)`): the data is there.
+    if (part?.path.length) {
+      const keys: FormKey[] = [];
+      call.arguments.forEach((argument, index) => {
+        if (index !== input.index && !this.heldTypenames(this.typeAt(argument)).length) this.formKeys(argument, keys, [], 0);
+      });
+      const prefix = this.formPrefix(keys);
+      for (const source of sources) source.prefix = [...prefix, ...source.prefix];
+    }
+    const uses = this.formUses(made);
+    const callee = this.shortText(made.expression);
+    let handled = false;
+    for (const source of sources) {
+      const targets = this.resolve(source.expression).targets;
+      const typenames = [...new Set(targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
+      if (!typenames.length) continue;
+      handled = true;
+      // (What the place's type reads of it, `DeepPartial<T>` of every field, is what the form reads: see `sinkFlows`.)
+      this.indexedInputs.add(keyOf(source.expression));
+      if (uses.leaves) {
+        if (this.reportedKeys.has(keyOf(source.expression))) continue;
+        this.reportedKeys.add(keyOf(source.expression));
+        this.formLeaves(source.expression, typenames, callee, uses.leaves.where);
+        continue;
+      }
+      const text = this.shortText(source.expression);
+      for (const key of uses.keys) {
+        if (key.path.length <= source.prefix.length || source.prefix.some((step, at) => key.path[at] !== step)) continue;
+        const path = key.path.slice(source.prefix.length);
+        if (!typenames.some((typename) => this.schema.field(typename, path[0]!))) continue;
+        this.selectPath(targets, typenames, path, source.expression, callee, key.at);
+      }
+      for (const at of uses.runtime) this.formRuntimeKey(at, typenames, text);
+    }
+    if (handled) this.indexedInputs.add(keyOf(input.expression));
+    return handled;
+  }
+
+  /**
+   * Data a function of a form's options gives it (`defaultValues: async () => todo`), said where it is returned: what the
+   * form reads of it there is not followed (TACTIQL1352).
+   */
+  private formReturned(call: Ast.CallExpression, inputs: readonly Input[]): void {
+    if (!inputs.some((input) => this.isFnNode(this.skipOuter(input.expression))) || !this.formMade(call)) return;
+    const uses = this.formUses(call);
+    if (!uses.leaves) return;
+    const callee = this.shortText(call.expression);
+    for (const node of uses.returned) {
+      const typenames = [...new Set(this.resolve(node).targets.flatMap((target) => this.schema.possibleTypes(target.set.type)))];
+      if (!typenames.length || this.reportedKeys.has(keyOf(node))) continue;
+      this.reportedKeys.add(keyOf(node));
+      this.indexedInputs.add(keyOf(node));
+      this.formLeaves(node, typenames, callee, uses.leaves.where);
+    }
+  }
+
+  /** TACTIQL1352 at data given to a form that goes out of sight, at `where`. */
+  private formLeaves(at: Ast.Node, typenames: readonly string[], callee: string, where: string): void {
+    const text = this.shortText(at);
+    const fields = this.fieldsToShow(typenames);
+    const object = this.isPlainOperand(this.skipOuter(at)) ? text : `(${text})`;
+    this.report('error', codes.libraryAny, at,
+      `Cannot tell which fields "${callee}" reads on "${text}": ${where}, so a field read there would be missing at run time. ` +
+        'Read the form only where it is made, by the paths written out to its methods and what they give back, or hand it the fields it needs ' +
+        `as a plain object: { ${fields.map((field) => `${field}: ${object}.${field}`).join(', ')} }.`,
+      { recipe: 'hand-the-fields' });
+  }
+
+  /** TACTIQL1013 where a form takes a path of the data and is given one known only when the program runs. */
+  private formRuntimeKey(at: Ast.Node, typenames: readonly string[], text: string): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const expected = this.checker.getContextualType(at as Ast.Expression) ?? this.typeAt(at);
+    const members = this.unionMembers([expected]);
+    const paths = members.some((member) => {
+      if (member.flags & TypeFlags.StringLiteral) {
+        const first = String((member as Sync.LiteralType).value).split('.')[0]!;
+        return typenames.some((typename) => !!this.schema.field(typename, first));
+      }
+      return !!(member.flags & TypeFlags.TemplateLiteral);
+    });
+    if (!paths || this.reportedKeys.has(`form:${keyOf(at)}`)) return;
+    this.reportedKeys.add(`form:${keyOf(at)}`);
+    this.report('error', codes.computedKey, at,
+      `"${this.shortText(at)}" is a path of the form's data known only when the program runs, so the compiler cannot tell which field of "${text}" it ` +
+        `reads. Write the path out where the form takes it (${this.keyExample(typenames)}), or pick it from paths written out ('a' or 'b' by a condition).`,
+      { recipe: 'type-key' });
+  }
+
   /**
    * For `libraryKeys`: whether a call of code out of sight that is given schema data at a place of its own type parameter
    * consumes it there, so whatever it reads of it is not seen: its result does not give the data back (`string`,
@@ -18300,13 +19338,27 @@ export class ModuleAnalysis extends Operations {
     typenames: readonly string[]): boolean {
     const k = this.kind;
     const signature = this.signatureOf(call);
-    const path = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.path;
-    if (!path || path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]|[\\/]lib\.[\w.]+\.d\.ts$/.test(path)) return false;
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+    const path = declaration?.path;
+    if (!path || path === this.host.generatedPath || /[\\/]lib\.[\w.]+\.d\.ts$/.test(path) || !!tactiqlPackageOf(path)) return false;
+    // A test's assertion (`expect(todo)`, `assert.deepStrictEqual(value, todo)`): it compares what it is given, and a
+    // field missing there fails the test (see `ASSERTION_PACKAGES`).
+    const declaredAt = declaration?.resolve();
+    if (declaredAt && this.assertionPackage(declaredAt)) return false;
     const callee = this.skipOuter(call.expression);
     if (this.libraryHook(call) || (callee.kind === k.Identifier && HOOKS_THAT_DO_NOT_THROW.has((callee as Ast.Identifier).text))) return false;
     // (A function that lists every key of it, `keys(todo)`, is TACTIQL1351's: see `checkWholeReads`.)
     if (input.name === undefined && this.enumeratesArgument(call, input.index)) return false;
     const { TypeFlags } = this.host.backend.sync;
+    const mentions = (type: Sync.Type) => [...tied].some((parameter) => this.typeMentions(type, parameter, 0));
+    // A function, or an object of functions (rxjs's `Partial<Observer<T>>`), that is called with the data.
+    const calledWith = (type: Sync.Type, depth: number): boolean => depth <= 2 && this.unionMembers([this.withoutNullish(type)]).some((member) => {
+      const signatures = this.facts.callSignaturesOf(member);
+      if (signatures.length) return signatures.some((each) => each.parameters.some((_, at) => mentions(this.facts.parameterType(each, at))));
+      return !!(member.flags & TypeFlags.Object) && !this.facts.isList(member) &&
+        this.checker.getPropertiesOfType(member).some((property) => calledWith(this.checker.getTypeOfSymbol(property), depth + 1));
+    });
+    const opening = new Set<number>();
     const carries = (type: Sync.Type | undefined, opened: boolean, depth: number): boolean => {
       if (!type || depth > 5) return false;
       if (tied.has(type.id)) return true;
@@ -18316,7 +19368,23 @@ export class ModuleAnalysis extends Operations {
       if (type.isIndexedAccessType()) return next(type.getObjectType());
       if (type.isConditionalType()) return [type.getCheckType(), type.getTrueType(), type.getFalseType()].some(next);
       if (type.isMappedType()) return next(type.getConstraintType()) || next(type.getTemplateType());
-      if (type.isTypeReference()) return this.checker.getTypeArguments(type).some(next);
+      if (type.isTypeReference()) {
+        if (!this.checker.getTypeArguments(type).some(next)) return false;
+        // The language's own containers (`Promise<T>`, `Map<K, V>`, a list, a tuple) hold what they are made of. A class
+        // or interface of a package (`Fuse<T>`, `Exporter<T>`) gives the data back only through its members: one that
+        // holds it, a method that returns it or calls back with it, an index signature of it. One that only takes it and
+        // gives back strings (`new Exporter(todos).toCsv()`) consumed it where it may read any field.
+        const declarations = type.getSymbol()?.declarations ?? [];
+        if (this.facts.isList(type) || this.checker.isTupleType(type) || !declarations.length ||
+          declarations.every((declaration) => /[\\/]lib\.[\w.]+\.d\.ts$/.test(declaration.path))) return true;
+        if (opening.has(type.id)) return false;
+        opening.add(type.id);
+        // What it holds is what a generic of the project is taken to hold (`TypeFacts.heldTypes`): its members' types, its
+        // methods' results, its index signatures. Beside that, a method that calls back with the data gives it back there.
+        if (this.facts.heldTypes(type).some((held) => carries(held, false, depth + 1))) return true;
+        return this.facts.typesOfSymbols(this.facts.recordMembers(type)[0]).some((member) => !!member &&
+          this.facts.callSignaturesOf(this.withoutNullish(member)).some((each) => each.parameters.some((_, at) => calledWith(this.facts.parameterType(each, at), 0))));
+      }
       // An object written out (`{ data: T; refetch(): void }`): a member that holds the data, not a function, nor what the
       // objects in it hold (react-hook-form's `control._options.values`).
       if (opened || !(type.flags & TypeFlags.Object)) return false;
@@ -18395,6 +19463,21 @@ export class ModuleAnalysis extends Operations {
     const members = type.flags & TypeFlags.Union ? (type as Sync.UnionOrIntersectionType).getTypes() : [type];
     return members.some((member) => member.flags & TypeFlags.String) && members.every((member) =>
       member.flags & (TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.ESSymbolLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void));
+  }
+
+  /**
+   * For `libraryKeys`' `recordKeys`: a map of names to strings, under any name (`{ [key: string]: string }`, chart.js's
+   * `parsing`), beside `false` or nothing: no named member, and each index signature's value a plain string.
+   */
+  private keyRecord(types: readonly Sync.Type[]): boolean {
+    const { TypeFlags } = this.host.backend.sync;
+    const members = this.unionMembers(types.map((type) => this.withoutNullish(type))).filter((member) =>
+      !(member.flags & (TypeFlags.BooleanLiteral | TypeFlags.Boolean | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void)));
+    return members.length > 0 && members.every((member) => {
+      if (!(member.flags & TypeFlags.Object) || this.facts.callSignaturesOf(member).length) return false;
+      const [properties, indexes] = this.facts.recordMembers(member);
+      return !properties.length && indexes.length > 0 && indexes.every((info) => this.plainKeyType(info.valueType));
+    });
   }
 
   /** For `libraryKeys`: a list of such strings (minisearch's `fields: string[]`, `readonly string[]`). */
@@ -19059,9 +20142,12 @@ export class ModuleAnalysis extends Operations {
     const signature = this.signatureOf(node);
     if (this.checker.isUnknownSignature(signature) || !signature.declaration) return false;
     const path = signature.declaration.path;
-    if (path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(path)) return false;
+    if (path === this.host.generatedPath || !!tactiqlPackageOf(path)) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration || (declaration as { body?: Ast.Node }).body) return false;
+    // A test's assertion typed any or unknown (chai's `expect(val: any)`, node's `deepEqual(actual: unknown)`): it compares
+    // the whole value, and a field the expected value has and the fetched one lacks fails it out loud (`ASSERTION_PACKAGES`).
+    if (this.assertionPackage(declaration)) return false;
     // A type guard or assertion (`isComment(value: unknown): value is Comment`) tells what the value is, as TACTIQL1096
     // takes it (`checkSerialized`); a read it guards is selected on the type it narrows to.
     if ((declaration as { type?: Ast.Node }).type?.kind === k.TypePredicate) return false;
@@ -19155,7 +20241,7 @@ export class ModuleAnalysis extends Operations {
       return bodiless(tag.kind === k.Identifier ? this.declarationOf(tag) : undefined);
     }
     const declaration = this.signatureOf(node).declaration;
-    if (!declaration || declaration.path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]/.test(declaration.path)) return false;
+    if (!declaration || declaration.path === this.host.generatedPath || !!tactiqlPackageOf(declaration.path)) return false;
     return bodiless(declaration.resolve());
   }
 
@@ -22017,6 +23103,78 @@ export class ModuleAnalysis extends Operations {
     }
   }
 
+  /**
+   * A JSX element is a call of its component: `<Row todo={todo} />` hands `todo` to `Row({ todo })`. A tag typed any (an
+   * import that does not resolve, a name its module does not export, a package declared without types, a value typed
+   * any) that is no component of the project the compiler follows, given schema data in an attribute, a spread or a
+   * child, is TACTIQL1160 as the call is: what the component reads of the data cannot be followed back to the query.
+   */
+  private checkUntypedTags(calls: readonly CallLike[]): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const elements = calls.filter((node) => !this.isCallLike(node) && !this.isIntrinsicTag(node.tagName)) as (Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[];
+    this.prefetchTypes(elements.map((element) => element.tagName));
+    for (const element of elements) {
+      if (!(this.typeAt(element.tagName).flags & TypeFlags.Any)) continue;
+      const given = this.callInputs(element).inputs.find((input) => this.carriedAt(input.expression).length > 0 ||
+        this.typeHolds(this.withoutNullish(this.typeAt(input.expression))));
+      // (A tag the compiler already said it cannot see into, TACTIQL1055 with why, `choose(flag ? A : B)` of a `choose` typed any: that.)
+      if (!given || this.calleeFunction(element) || this.unknownTags.has(element.getStart(this.sourceFile))) continue;
+      const name = this.shortText(element.tagName);
+      const what = this.shortText(this.skipOuter(given.expression));
+      this.report('error', codes.typedAny, element.tagName,
+        `"${name}" is typed any here (${this.whyAny(element.tagName)}) and is given schema data, "${what}"` +
+          `${given.spread ? ' spread into its props' : given.name === 'children' ? ' as a child' : ''}: what it reads of the data cannot be followed back ` +
+          `to the query, so those fields are not fetched. Give "${name}" a type (fix the import, declare the module's types, or render a ` +
+          'component of this project), or read the fields here and hand those.',
+        { recipe: 'type-component' });
+    }
+  }
+
+  /** `<div>`, `<my-element>`: an element of the DOM, not a component. */
+  private isIntrinsicTag(tag: Ast.Node): boolean {
+    return tag.kind === this.kind.Identifier && /^[a-z]|-/.test((tag as Ast.Identifier).text);
+  }
+
+  /**
+   * Schema data handed as a prop the component's props do not have (`<Row todo={todo} />` to `Row(props: { label:
+   * string })`), or as a property of an object written in a call that its parameter does not have: inside the callee the
+   * data is not schema data to the type checker (which says so too), so what the callee reads of it is not fetched.
+   * TACTIQL1160 at the prop. Only where the place is typed with properties: not any, unknown, a type parameter or an index
+   * signature, which other checks judge.
+   */
+  private checkUndeclaredProps(calls: readonly CallLike[]): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const loose = TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.Never;
+    for (const node of calls) {
+      if (!this.isCallLike(node) && this.isIntrinsicTag(node.tagName)) continue;
+      // (A named input is a JSX attribute or child, or a property of an object literal argument.)
+      const holding = this.callInputs(node).inputs.filter((input) => !input.spread && input.name !== undefined && !input.nested &&
+        this.carriedAt(input.expression).length > 0);
+      if (!holding.length) continue;
+      const callee = this.isCallLike(node) ? this.skipOuter(node.expression) : node.tagName;
+      if (this.typeAt(callee).flags & TypeFlags.Any) continue;
+      const signature = this.signatureOf(node);
+      if (this.checker.isUnknownSignature(signature)) continue;
+      for (const input of holding) {
+        const place = this.withoutNullish(this.constraintOf(this.facts.parameterType(signature, input.index)));
+        if (place.flags & loose) continue;
+        const members = place.flags & TypeFlags.Union ? (place as Sync.UnionOrIntersectionType).getTypes() : [place];
+        if (members.some((member) => member.flags & loose || !(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) ||
+          this.checker.getIndexInfosOfType(member).length > 0 || this.facts.propertyType(member, input.name!) !== undefined)) continue;
+        const at = input.expression.parent?.kind === this.kind.JsxExpression ? input.expression.parent.parent!.kind === this.kind.JsxAttribute
+          ? (input.expression.parent.parent as Ast.JsxAttribute).name : input.expression : input.expression.parent?.kind === this.kind.PropertyAssignment
+          ? (input.expression.parent as Ast.PropertyAssignment).name : input.expression;
+        const name = this.shortText(callee);
+        const where = this.isCallLike(node) ? `${name}(), whose parameter has no "${input.name}"` : `<${name}>, whose props have no "${input.name}"`;
+        this.report('error', codes.typedAny, at,
+          `"${input.name}" is handed to ${where}: inside ${name} it is not schema data to the type checker, so what ${name} reads of it ` +
+            `cannot be followed back to the query and is not fetched. Add "${input.name}" to ${this.isCallLike(node) ? 'its parameter' : 'its props'}, ` +
+            'typed with the generated type, or leave it out.',
+          { recipe: 'declare-prop' });
+      }
+    }
+  }
+
   /** For `checkUntypedCalls`: why a callee is typed any, as far as its import says. */
   private whyAny(callee: Ast.Node, depth = 0): string {
     const k = this.kind;
@@ -22033,57 +23191,110 @@ export class ModuleAnalysis extends Operations {
     const from = specifier.getText();
     const module = this.symbolAt(specifier);
     if (!module) return `the module ${from} it is imported from does not resolve`;
-    const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration);
+    // (`declare module 'x';` alone: every import of it is any. One declared with a body exports what it says.)
+    const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration && !(handle.resolve() as Ast.ModuleDeclaration | undefined)?.body);
     if (ambient) return `the module ${from} is declared without types`;
     const named = declaration.kind === k.ImportSpecifier ? (declaration as Ast.ImportSpecifier).propertyName ?? (declaration as Ast.ImportSpecifier).name : undefined;
-    return named ? `the module ${from} has no export "${named.getText()}"` : `what the module ${from} exports is typed any`;
+    if (!named) return `what the module ${from} exports is typed any`;
+    // An export that is there whose value the checker types any (`export const Session = createContext(...)` where
+    // `createContext` does not resolve) is not a missing one: that would send the reader to the wrong file.
+    const exported = this.checker.getExportsOfModule(module).some((symbol) => symbol.name === named.getText());
+    return exported ? `what the module ${from} exports as "${named.getText()}" is typed any` : `the module ${from} has no export "${named.getText()}"`;
   }
 
   /**
-   * A parameter of a function of the project, with a body, typed `any` where schema data
-   * is passed to it (TACTIQL1160): reported at the annotation in this module, else at what is passed.
+   * Schema data handed to a function or component of the project, with a body, at a place the checker types any
+   * (TACTIQL1160): a parameter written `any`, one with no type (implicit any), one whose type does not resolve (the error
+   * type), or the member of its type a prop or property lands in (`props: { todo: any }`). A JSX element is a call of
+   * its component: an attribute, a child or a property of a spread lands in its props (`prop`). Reported at the annotation
+   * in this module (the parameter's name where it has none), else at what is passed with the annotation as related.
+   * `carried`: the caller knows the expression holds schema data (a property of a spread, whose object is handed).
    */
-  private anyParameter(context: SinkContext, index: number, expression: Ast.Node): boolean {
+  private anyParameter(context: SinkContext, index: number, expression: Ast.Node, options: { prop?: string; carried?: boolean } = {}): boolean {
     const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
     const tagged = (context.node as Ast.Node).kind === k.TaggedTemplateExpression ? context.node as unknown as Ast.TaggedTemplateExpression : undefined;
-    if (!this.isCallLike(context.node) && !(tagged && context.fn)) return false;
+    if (tagged && !context.fn) return false;
     let declaration = context.fn;
-    let here = !!declaration && this.functions.includes(declaration);
     if (!declaration) {
       const signature = this.signatureOf(context.node);
       if (this.checker.isUnknownSignature(signature) || !signature.declaration || isExternalPath(signature.declaration.path)) return false;
       if (signature.declaration.path === this.host.generatedPath) return false;
       declaration = signature.declaration.resolve() as FnNode | undefined;
-      here = signature.declaration.path === this.file;
     }
     if (!declaration || !declaration.body || !declaration.parameters) return false;
     const parameter = declaration.parameters[index];
-    if (!parameter || parameter.dotDotDotToken || !parameter.type) return false;
+    if (!parameter || parameter.dotDotDotToken) return false;
+    const { prop } = options;
+    const own = this.typeAt(parameter);
+    const whole = !!(own.flags & TypeFlags.Any);
+    // (The member of the parameter's type a prop lands in: `todo` of `props: { todo: any }`.)
+    const memberType = !whole && prop !== undefined ? this.facts.propertyType(this.withoutNullish(own), prop) : undefined;
+    const member = !!memberType && !!(memberType.flags & TypeFlags.Any);
     // (Or any below where an object or tuple handed holds the data: `pair: readonly [any, number]` given `[todo, at]`.)
     const held = this.withoutNullish(this.typeAt(expression));
-    const below = parameter.type.kind !== k.AnyKeyword && this.holdsInMembers(held) && this.anyStands(this.typeAt(parameter), held);
-    if (parameter.type.kind !== k.AnyKeyword && !below) return false;
-    if (!this.carriedAt(expression).length && !below) return false;
+    const below = !whole && !member && prop === undefined && !!parameter.type && this.holdsInMembers(held) && this.anyStands(own, held);
+    if (!whole && !member && !below) return false;
+    if (!below && !options.carried && !this.carriedAt(expression).length) return false;
     const type = this.checker.typeToString(this.typeAt(expression));
-    const callee = this.shortText(tagged ? tagged.tag : context.node.kind === k.CallExpression ? (context.node as Ast.CallExpression).expression : context.node);
+    const callee = tagged ? this.shortText(tagged.tag) : this.isCallLike(context.node) ? this.shortText(context.node.expression)
+      : `<${this.shortText(context.node.tagName)}>`;
     // The parameter may be another module's: its own text.
     const name = this.foreignText(parameter.name);
-    if (below) this.anyHandedAt.add(keyOf(expression));
-    const typed = below ? `which is typed ${this.checker.typeToString(this.typeAt(parameter))}, where any stands for it or for data inside it` : 'which is typed any';
-    const message = `"${this.shortText(expression)}" is ${below ? 'or holds ' : ''}schema data (${type}) passed to "${name}" of ${callee}, ${typed}, so the fields ` +
-      `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}${this.importNote(type, parameter.getSourceFile().fileName)}.`;
-    if (here) {
-      this.report('error', codes.typedAny, parameter.type, message, { recipe: 'type-parameter' });
+    const note = this.importNote(type, parameter.getSourceFile().fileName);
+    const written = parameter.type;
+    const among = prop === undefined ? `as ${type}${note}` : `with "${prop}: ${type}" among its properties${note}`;
+    let annotation: Ast.Node = written ?? parameter.name;
+    let typed = 'which is typed any';
+    let fix = `Type "${name}" ${among}.`;
+    let recipe: 'type-parameter' | 'annotate-parameter' | 'fix-type' = 'type-parameter';
+    if (below) {
+      this.anyHandedAt.add(keyOf(expression));
+      typed = `which is typed ${this.checker.typeToString(own)}, where any stands for it or for data inside it`;
+    } else if (member) {
+      // Where the member is declared with its type (`todo: any` of a type literal or an interface), else the parameter's.
+      const declared = this.checker.getPropertyOfType(this.withoutNullish(own), prop!)?.declarations[0]?.resolve();
+      if (declared?.kind === k.PropertySignature && (declared as Ast.PropertySignatureDeclaration).type) annotation = (declared as Ast.PropertySignatureDeclaration).type!;
+      typed = `whose "${prop}" is typed any`;
+      fix = `Type "${prop}" there as ${type}${note}.`;
+    } else if (!written) {
+      typed = 'which has no type (implicit any)';
+      fix = `Give "${name}" the type of what it is handed: ${prop === undefined ? `${type}${note}` : `a type with "${prop}: ${type}" among its properties${note}`}.`;
+      recipe = 'annotate-parameter';
+    } else if (written.kind !== k.AnyKeyword) {
+      // A type that does not resolve: an import its module does not export, a name declared nowhere.
+      const text = this.foreignText(written);
+      typed = `which the checker types any (${text}: ${this.whyAnyType(written)})`;
+      fix = `Fix "${text}" (the import or the name), or type "${name}" ${among}.`;
+      recipe = 'fix-type';
+    }
+    const message = `"${this.shortText(expression)}" is ${below ? 'or holds ' : ''}schema data (${type}) passed ${prop === undefined ? '' : `as "${prop}" `}to "${name}" of ${callee}, ` +
+      `${typed}, so the fields ${callee} reads from it cannot be followed back to the query and are not fetched. ${fix}`;
+    const source = annotation.getSourceFile();
+    if (source.fileName === this.file) {
+      this.report('error', codes.typedAny, annotation, message, { recipe });
     } else {
       // Reported where the data is passed, with the annotation to change as the related location.
-      const annotation = parameter.type;
-      const source = annotation.getSourceFile();
       this.report('error', codes.typedAny, expression, message, {
-        recipe: 'type-parameter',
-        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${name}" typed any, which to type as ${type}`)],
+        recipe,
+        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${this.foreignText(annotation)}", which to type as ${type}`)],
       });
     }
     return true;
+  }
+
+  /** For `anyParameter`: why the checker types an annotation that is not `any` itself any (a message only). */
+  private whyAnyType(node: Ast.Node): string {
+    const k = this.kind;
+    if (node.kind !== k.TypeReference) return `"${this.foreignText(node)}" is any`;
+    let root = (node as Ast.TypeReferenceNode).typeName as Ast.Node;
+    while (root.kind === k.QualifiedName) root = (root as Ast.QualifiedName).left;
+    const text = this.foreignText((node as Ast.TypeReferenceNode).typeName);
+    const declaration = this.symbolAt(root)?.declarations[0]?.resolve();
+    if (!declaration) return `"${text}" names no type`;
+    if (declaration.kind === k.ImportSpecifier || declaration.kind === k.ImportClause || declaration.kind === k.NamespaceImport) return this.whyAny(root);
+    if (declaration.kind === k.TypeAliasDeclaration) return `"${text}" is declared as ${this.foreignText((declaration as Ast.TypeAliasDeclaration).type)}`;
+    return `"${text}" is typed any`;
   }
 
   /** Casts out of an erased type into a structural one: nothing reads them as schema data, so report them here. */
@@ -22260,6 +23471,58 @@ export class ModuleAnalysis extends Operations {
     return this;
   }
 
+  /**
+   * TACTIQL1372: each read written in this module of a field the schema deprecates, by the schema type of what it reads
+   * from, and each deprecated argument it sends. A field the compiler adds without a read here (a key field, one kept
+   * for the cache) is not one; the snapshot shows those. Asks the checker nothing the reads have not asked.
+   */
+  private checkDeprecatedReads(accesses: readonly Ast.Node[], bindings: readonly Ast.BindingElement[]): void {
+    const k = this.kind;
+    const sentence = (reason: string) => (/[.!?]$/.test(reason.trim()) ? reason.trim() : `${reason.trim()}.`);
+    // An interface's own deprecation, else those of the types that implement it.
+    const typesOf = (typenames: readonly string[], deprecated: (type: string) => boolean) => [...new Set(typenames.flatMap((typename) =>
+      this.schema.isAbstract(typename) && !deprecated(typename) ? this.schema.possibleTypes(typename) : [typename]))];
+    const said = (reasons: Map<string, string[]>) => [...reasons].map(([reason, coordinates]) =>
+      `${coordinates.join(' and ')} ${coordinates.length > 1 ? 'are' : 'is'} deprecated: ${sentence(reason)}`).join(' ');
+    const check = (node: Ast.Node, typenames: readonly string[], names: readonly string[]) => {
+      for (const name of names) {
+        const reasons = new Map<string, string[]>();
+        for (const type of typesOf(typenames, (type) => this.schema.field(type, name)?.deprecationReason != null)) {
+          const reason = this.schema.field(type, name)?.deprecationReason;
+          if (reason != null) reasons.set(reason, [...(reasons.get(reason) ?? []), `${type}.${name}`]);
+        }
+        if (reasons.size) {
+          const first = [...reasons.values()][0]![0]!;
+          this.report('warning', codes.deprecatedRead, node, `${said(reasons)} Every read of it: tactiql why ${first}.`, { recipe: 'read-replacement' });
+        }
+        const call = this.callOf(node);
+        const literal = call?.arguments[0] && this.skipOuter(call.arguments[0]);
+        if (literal?.kind !== k.ObjectLiteralExpression) continue;
+        for (const property of (literal as Ast.ObjectLiteralExpression).properties) {
+          const argument = property.kind === k.SpreadAssignment ? undefined : this.nameOfProperty((property as Ast.PropertyAssignment).name);
+          if (argument === undefined) continue;
+          const sent = new Map<string, string[]>();
+          for (const type of typesOf(typenames, () => false)) {
+            const reason = this.schema.field(type, name)?.args.find((each) => each.name === argument)?.deprecationReason;
+            if (reason != null) sent.set(reason, [...(sent.get(reason) ?? []), `${type}.${name}`]);
+          }
+          if (!sent.size) continue;
+          const fields = [...new Set([...sent.values()].flat())];
+          const reason = [...sent.keys()].map(sentence).join(' ');
+          this.report('warning', codes.deprecatedRead, property, `The argument "${argument}" of ${fields.join(' and ')} is deprecated: ${reason}`, { recipe: 'send-replacement' });
+        }
+      }
+    };
+    for (const access of accesses) {
+      if (this.notReads.has(keyOf(access))) continue;
+      check(access, this.facts.direct(this.typeAt((access as Ast.PropertyAccessExpression).expression)), this.accessNames(access));
+    }
+    for (const binding of bindings) {
+      const name = this.nameOfProperty(binding.propertyName ?? binding.name);
+      if (name !== undefined) check(binding, this.facts.direct(this.typeAt(binding.parent)), [name]);
+    }
+  }
+
   run(): this {
     if (this.ran) return this;
     this.ran = true;
@@ -22297,6 +23560,7 @@ export class ModuleAnalysis extends Operations {
         this.resolveBindingElement(binding);
       }
     }
+    this.checkDeprecatedReads(followed, bindings);
     // Callbacks are found by what a callee and the values handed to it are declared as
     // (see `callbackSlot`, `passCallbacks`, `bindCallbacks`): look those names up together.
     this.prefetchSymbols(calls.flatMap((call) => {
@@ -22316,6 +23580,8 @@ export class ModuleAnalysis extends Operations {
     this.reportAnyInside();
     this.checkAnyCalls(calls);
     this.checkUntypedCalls(calls, tags);
+    this.checkUntypedTags(calls);
+    this.checkUndeclaredProps(calls);
     this.checkIndirectCalls(calls);
     this.checkWholeReads(calls);
     for (const fn of this.functions) this.spreadDefaults(fn);
@@ -23730,6 +24996,39 @@ export class ModuleAnalysis extends Operations {
       if (!best || size(entry) < size(best)) best = entry;
     }
     return best;
+  }
+
+  /**
+   * For a read the compiler cannot follow (`ReadProvenance.untraced`), which lands nowhere: the schema types of what it
+   * reads from, whose field it would select (reads.ts, `readAt`). The type of the receiver (`x` in `x.text`), or of the
+   * pattern a destructured name is taken from. Asked once per such read, on demand.
+   */
+  /**
+   * The schema types the value at a range of this module carries (itself, or what a list or other container of it
+   * holds): what a place the compiler does not follow, such as data handed to a library typed any (TACTIQL1352), may
+   * read the fields of (`tactiql usage`). Asked once per such place, on demand.
+   */
+  carriedTypesAt(start: number, end: number): readonly string[] {
+    const node = this.nodeAt(start, end);
+    return node ? this.facts.carried(this.withoutNullish(this.typeAt(node))) : [];
+  }
+
+  untracedTypes(start: number, end: number): readonly string[] {
+    const k = this.kind;
+    let found: Ast.Node | undefined;
+    const visit = (node: Ast.Node): void => {
+      if (found || node.end < start || node.pos > end) return;
+      if ((node.kind === k.PropertyAccessExpression || node.kind === k.ElementAccessExpression || node.kind === k.BindingElement) &&
+          node.end === end && node.getStart(this.sourceFile) === start) {
+        found = node;
+        return;
+      }
+      node.forEachChild(visit);
+    };
+    this.sourceFile.forEachChild(visit);
+    if (!found) return [];
+    const from = found.kind === k.BindingElement ? found.parent : (found as Ast.PropertyAccessExpression | Ast.ElementAccessExpression).expression;
+    return this.facts.direct(this.withoutNullish(this.typeAt(from)));
   }
 
   /**

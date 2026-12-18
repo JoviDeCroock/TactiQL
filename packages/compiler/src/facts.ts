@@ -1,6 +1,8 @@
 import type { Ast, Backend, Sync } from './backend.ts';
+import { isExternalPath } from './builtins.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
+import { readText } from './text-reads.ts';
 
 export type ExecutorKind = 'mutation' | 'subscription';
 
@@ -182,6 +184,9 @@ export class TypeFacts {
    * is (passed on, kept, called) is read from its parent, not from this list.
    */
   referencesInFile(file: string, symbol: Sync.Symbol): readonly Sync.NodeHandle[] {
+    // The answer is of the file's text, whether the asker resolves a handle or only counts them: a
+    // read of it by every frame that asks, the first or one that finds it here (see text-reads.ts).
+    readText(file, (this.api as { client?: object }).client);
     let bySymbol = this.referencesByFile.get(file);
     if (!bySymbol) this.referencesByFile.set(file, bySymbol = new Map());
     let uses = bySymbol.get(symbol.id);
@@ -306,7 +311,7 @@ export class TypeFacts {
   isContext(type: Sync.Type): boolean {
     const symbol = type.getSymbol();
     if (symbol?.name !== 'Context' || !symbol.declarations.length) return false;
-    if (!symbol.declarations.every((declaration) => declaration.path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(declaration.path))) return false;
+    if (!symbol.declarations.every((declaration) => isExternalPath(declaration.path))) return false;
     return this.checker.getPropertiesOfType(type).some((property) => property.name === 'Provider');
   }
 
@@ -475,7 +480,7 @@ export class TypeFacts {
     if (!this.typeArguments(type).length) return false;
     const declarations = type.getSymbol()?.declarations ?? [];
     return declarations.length > 0 && declarations.every((declaration) =>
-      !declaration.path.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(declaration.path) && declaration.path !== this.generatedPath);
+      !isExternalPath(declaration.path) && declaration.path !== this.generatedPath);
   }
 
   /**
@@ -539,9 +544,10 @@ export class TypeFacts {
    * argument that only appears where a function takes it (`cell: (row: Row) => string`
    * of `Column<Row>`) is consumed, not held. One round trip for the property types, one
    * for every member's signatures, one for every signature's return type: in order, a
-   * member with no signature standing for itself.
+   * member with no signature standing for itself. An optional method is a method. Also what a package's class given data whole is taken to hold (see
+   * `consumedWhole`).
    */
-  private heldTypes(type: Sync.Type): readonly Sync.Type[] {
+  heldTypes(type: Sync.Type): readonly Sync.Type[] {
     const known = this.held.get(type.id);
     if (known) return known;
     const out: Sync.Type[] = [];
@@ -550,8 +556,13 @@ export class TypeFacts {
     for (const info of indexes) types.push(info.valueType);
     const members = types.filter((member): member is Sync.Type => !!member);
     if (members.length) {
-      const { SignatureKind } = this.backend.sync;
-      const groups = this.api.batch(...members.map((member) => this.checker.getSignaturesOfType.gen(member, SignatureKind.Call)));
+      const { SignatureKind, TypeFlags } = this.backend.sync;
+      // An optional method (`first?(): T`) is typed with undefined beside it, which has no signatures: its signatures are
+      // those of what it is when it is there, asked in one more round trip where a member is a union.
+      const unions = members.filter((member) => member.flags & TypeFlags.Union);
+      const present = unions.length ? this.api.batch(...unions.map((member) => this.checker.getNonNullableType.gen(member))) : [];
+      const callable = members.map((member) => (member.flags & TypeFlags.Union ? present[unions.indexOf(member)]! : member));
+      const groups = this.api.batch(...callable.map((member) => this.checker.getSignaturesOfType.gen(member, SignatureKind.Call)));
       const signatures = groups.flat();
       const returns = signatures.length ? this.api.batch(...signatures.map((signature) => this.checker.getReturnTypeOfSignature.gen(signature))) : [];
       let next = 0;

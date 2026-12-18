@@ -23,6 +23,8 @@ import {
   manifestText,
   printFragment,
   findTopic,
+  TOPIC_NAMES,
+  TOPICS,
   recipeOf,
   registry,
   topicOf,
@@ -36,6 +38,15 @@ import {
   untypedReadsOnLine,
   why,
   whyLine,
+  boundLine,
+  didYouMean,
+  fieldReads,
+  schemaCoordinate,
+  schemaUsage,
+  type SchemaUsage,
+  UnknownType,
+  UnknownCoordinate,
+  type FieldRead,
   guardedFields,
   ambientText,
   type WhyCall,
@@ -72,6 +83,10 @@ import {
   renamedNote,
   snapshotFile,
   snapshotState,
+  nearestCodes,
+  nearestNames,
+  nearestTypeNames,
+  swapDistance,
   writeSnapshot,
   CHANGE_KINDS,
   type WhyGuarded,
@@ -137,10 +152,11 @@ const COMMANDS: Record<string, Command> = {
       'request, a field fetched per item of a list (with the page size, and why every item when one item was picked out\n' +
       'of the list), a field fetched always that was under @include, a query a mutation now has asked again, a field,\n' +
       'arguments changed, a field a read elsewhere puts in a mutation\'s response (mutationResults: \'shared\'), then a\n' +
-      'field put under @include, a query a mutation now patches, removed fields and operations; a changed persisted id\n' +
-      'once per operation. --markdown: a summary line per operation with the details folded, for a pull request\n' +
-      'comment. --json: { base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before, after },\n' +
-      'changes: [{ kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query? }] }],\n' +
+      'field put under @include, a query a mutation now patches, a field the schema now deprecates, removed fields and\n' +
+      'operations; a changed persisted id once per operation. A field or request that comes says the deprecated fields\n' +
+      'in it. --markdown: a summary line per operation with the details folded, for a pull request comment. --json:\n' +
+      '{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before, after }, changes: [{\n' +
+      'kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query?, deprecated? }] }],\n' +
       `counts }. Exit code 0, or 1 with --fail-on <kinds> (comma-separated: ${CHANGE_KINDS.join(', ')}) when a change of\n` +
       'one of them is there. A base without a snapshot: says how to get one, exit code 0.',
     example: 'tactiql diff --base origin/main --markdown',
@@ -180,7 +196,7 @@ const COMMANDS: Record<string, Command> = {
       'adds fields to each operation: a row per field, { path, on, field, when?, because: [{ kind, ... }] } (kinds:\n' +
       `${BECAUSE_KINDS.join(', ')}); path by response keys, as \`why --brief\` rows have it. With --fields the exit\n` +
       'code is about the operations asked for: 0 when they compiled, whatever other modules have (errors: their\n' +
-      'count), 1 when none matches or a module they are built from has an error.\n' +
+      'count), 1 when a module given or one they are built from has an error; nothing to print is 0.\n' +
       '--opportunities compares the selected queries. It shows matching root fields and lists needed by only some readers of a shared definition.\n' +
       'Check runtime values, cache policy and error boundaries before combining requests.\n' +
       '--fixture <Component>: the smallest object each parameter of the component that receives schema data reads\n' +
@@ -211,8 +227,23 @@ const COMMANDS: Record<string, Command> = {
       'like { name: string }: selected where callers pass schema data in, listed with their positions), or none\n' +
       '(no read there: the nearest read on the line is named). A line without reads lists its calls (array methods,\n' +
       'functions) and what each does with schema data. --brief: one row per read and operation that includes it:\n' +
-      'line, column, text, kind, operation, path, when (its conditions), and lost (the expression the compiler could not follow).',
+      'line, column, text, kind, operation, path, when (its conditions), and lost (the expression the compiler could not follow).\n' +
+      'why Type.field: every read of the field in the project, with the operations that fetch it because of it.',
     example: 'tactiql why src/TodoItem.tsx:5 --brief --json',
+  },
+  usage: {
+    usage: 'tactiql usage [Type...] [--unused | --deprecated]',
+    summary: 'What the app fetches of the schema, for the API\'s owner: each field, the unused ones, the deprecated ones in use',
+    details:
+      'Every field of the schema the app\'s operations fetch (not those of tests), by type: the reads in the code that\n' +
+      'make it fetched (and the modules they are in), the operations that fetch it, a key field fetched with no read.\n' +
+      '--unused: the fields of the types the app fetches that no operation fetches. --deprecated: the deprecated\n' +
+      'fields it fetches, with every read of each. Types given narrow it to them. Only this app is seen, not other\n' +
+      'clients of the API. Where schema data goes that the compiler cannot follow (a library typed any, TACTIQL1352;\n' +
+      'JSON.stringify of it whole, TACTIQL1351; a read it lost), any field of those types may be read: those places\n' +
+      'are listed under "Not known", and --unused exits 1 while there are any (its list is then incomplete).\n' +
+      '--json gives fetched, unused, deprecated, notKnown and incomplete. One check of the project.',
+    example: 'tactiql usage Todo --unused',
   },
   transform: {
     usage: 'tactiql transform [files...] (--out-dir <dir> | --stdout) [--verify]',
@@ -303,26 +334,17 @@ export function askFewer(rows: readonly { readonly outcome: string }[]): string[
 
 /**
  * The operation name a mistyped part of one most likely meant: the one with a stretch of its name
- * fewest edits away (`IssueLst` → `IssueListQuery`, one edit from `IssueList`), case aside; none
- * further than a third of what was typed.
+ * fewest edits away (`IssueLst` → `IssueListQuery`, one edit from `IssueList`; a swap of two neighbouring
+ * letters is one edit, `swapDistance`), case aside; none further than a third of what was typed.
  */
 export function nearestName(typed: string, names: readonly string[]): string | undefined {
   const want = typed.toLowerCase();
-  const distance = (a: string, b: string) => {
-    let row = Array.from({ length: b.length + 1 }, (_, index) => index);
-    for (let i = 1; i <= a.length; i++) {
-      const next = [i];
-      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
-      row = next;
-    }
-    return row[b.length]!;
-  };
   let best: { name: string; edits: number } | undefined;
   for (const name of names) {
     const lower = name.toLowerCase();
     for (let length = Math.max(1, want.length - 2); length <= want.length + 2; length++) {
       for (let start = 0; start + length <= lower.length; start++) {
-        const edits = distance(want, lower.slice(start, start + length));
+        const edits = swapDistance(want, lower.slice(start, start + length));
         if (!best || edits < best.edits) best = { name, edits };
       }
     }
@@ -635,6 +657,8 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         schema: { type: 'string' },
         header: { type: 'string', multiple: true },
         brief: { type: 'boolean' },
+        unused: { type: 'boolean' },
+        deprecated: { type: 'boolean' },
         fields: { type: 'boolean' },
         opportunities: { type: 'boolean' },
         'out-dir': { type: 'string' },
@@ -661,7 +685,7 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
       console.log(help(command));
       return;
     }
-    if (!COMMANDS[command]) throw new UsageError(`Unknown command "${command}".\n\n${help()}`);
+    if (!COMMANDS[command]) throw unknownCommand(command, `\n\n${help()}`);
     context = new Context(resolve(values.cwd ?? process.cwd()), values.json ?? false);
     context.command = command;
     process.exitCode = await run(context, command, rest, { ...values, outDir: values['out-dir'], failOn: values['fail-on'], dryRun: values['dry-run'] });
@@ -689,7 +713,8 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         related: [],
       };
       const durationMs = Math.round(performance.now() - (context?.started ?? started));
-      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
+      const nearest = error instanceof UsageError ? error.nearest : undefined;
+      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, ...(nearest ? { nearest } : {}), diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
     }
     // Where it was thrown only when asked: what it was doing is what a report needs.
     console.error(process.env.TACTIQL_DEBUG && process.env.TACTIQL_DEBUG !== '0' ? `${said}\n${(error as Error)?.stack ?? ''}` : said);
@@ -975,6 +1000,8 @@ async function run(
     markdown?: boolean | undefined;
     failOn?: string | undefined;
     poll?: string | undefined;
+    unused?: boolean | undefined;
+    deprecated?: boolean | undefined;
   },
 ): Promise<number> {
   if (options.opportunities && (command !== 'print' || options.fixture !== undefined)) {
@@ -1160,6 +1187,8 @@ async function run(
         transform(context, compiler, args, { outDir: options.outDir, stdout: options.stdout ?? false, verify: options.verify ?? false }));
     case 'why':
       return withCompiler(context, options.config, (compiler) => explainRead(context, compiler, args[0], options.brief ?? false));
+    case 'usage':
+      return withCompiler(context, options.config, (compiler) => usageCommand(context, compiler, args, { unused: options.unused ?? false, deprecated: options.deprecated ?? false }));
     case 'persist':
       return withCompiler(context, options.config, (compiler) => {
         const result = compiler.check();
@@ -1188,7 +1217,13 @@ async function run(
         return ok ? 0 : 1;
       });
   }
-  throw new UsageError(`Unknown command "${command}".`);
+  throw unknownCommand(command, '');
+}
+
+/** `Unknown command "chek". Did you mean "check"?`, then what follows. */
+function unknownCommand(command: string, after: string): UsageError {
+  const nearest = nearestNames(command, Object.keys(COMMANDS));
+  return new UsageError(`Unknown command "${command}".${didYouMean(nearest)}${after}`, 'usage', undefined, nearest);
 }
 
 /** `, 3 operations only tests use, not in the manifest`, or nothing. */
@@ -1214,7 +1249,10 @@ function agents(args: string[], options: { topics?: boolean | undefined; all?: b
   const topic = findTopic(args.join(' '));
   if (!topic) {
     // A usage problem, as an unknown code or operation name.
-    console.error(`No topic "${args.join(' ')}". The topics:`);
+    const typed = args.join(' ').trim().toLowerCase().replace(/[\s_]+/g, '-');
+    const nearest = [...new Set(nearestNames(typed, TOPIC_NAMES.flatMap((name) => [name, ...TOPICS[name].aliases]))
+      .map((name) => findTopic(name)!))].sort();
+    console.error(`No topic "${args.join(' ')}".${didYouMean(nearest)} The topics:`);
     process.stdout.write(topicList());
     return 2;
   }
@@ -1233,13 +1271,37 @@ function explain(context: Context, code: string | undefined): number {
     }
     return 0;
   }
-  // `TACTIQL1349`, any case, or the number alone.
-  const key = /^\d+$/.test(code) ? `TACTIQL${code}` : code.toUpperCase();
+  // `TACTIQL1349`, any case, or the number alone; an O typed for a 0 in the number.
+  // A code by the name it had before the rename (NOGQL1342): explained by the name it has now, and said so.
+  const upper = code.trim().toUpperCase();
+  const renamed = /^NOGQL\d{4}$/.test(upper);
+  const key = renamed ? `TACTIQL${upper.slice(-4)}`
+    : /^(TACTIQL)?[\dO]{4}$/.test(upper) ? `TACTIQL${upper.slice(-4).replace(/O/g, '0')}` : /^\d+$/.test(upper) ? `TACTIQL${upper}` : upper;
   const info = registry[key];
-  if (!info) throw new UsageError(`Unknown code "${code}". Run "tactiql explain" for the list.`);
+  if (!info) {
+    const nearest = nearestCodes(key, Object.keys(registry));
+    throw new UsageError(`Unknown code "${code}".${didYouMean(nearest)} Run "tactiql explain" for the list.`, 'usage', undefined, nearest);
+  }
+  if (renamed) console.error(`${code} is ${key} now: tactiql's codes are named TACTIQL.`);
   if (context.json) context.emit({ ok: true, diagnostics: [], codes: [{ code: key, ...info }] });
   else console.log(formatExplanation(key));
   return 0;
+}
+
+/**
+ * The functions `print --fixture` prints, for the nearest to a name none has: those whose parameters receive schema data
+ * or that read a live query (the owners of the fragments of the modules looked in).
+ */
+function fixtureNames(compiler: Compiler, paths: ReadonlySet<string> | undefined): string[] {
+  const names = new Set<string>();
+  for (const file of paths ?? compiler.sourceFiles()) {
+    const analysis = compiler.analyze(file);
+    for (const fragment of analysis?.fragments.values() ?? []) {
+      const owner = analysis!.ownerOf(fragment);
+      if (owner.function && !owner.calledBy) names.add(owner.function);
+    }
+  }
+  return [...names];
 }
 
 /**
@@ -1255,17 +1317,22 @@ function printFixture(context: Context, compiler: Compiler, component: string, t
   // A component that receives data is printed as it is in its module: its screen is that module's.
   const screen = screenFixtureOf(compiler, component, { type, files: paths ? [...paths] : fixtures.length ? [...new Set(fixtures.map((fixture) => fixture.file))] : undefined });
   if (!fixtures.length && !screen) {
+    const nearest = nearestNames(component, fixtureNames(compiler, paths));
+    const what = 'a component whose parameter has a schema type, that reads a live query, or that starts a query (there or in a component it renders).';
     throw new UsageError(
-      `No function named "${component}"${paths ? ` in ${files.join(', ')}` : ''} receives schema data or starts a query: name a component whose parameter has a schema type, ` +
-        'that reads a live query, or that starts a query (there or in a component it renders).',
+      `No function named "${component}"${paths ? ` in ${files.join(', ')}` : ''} receives schema data or starts a query` +
+        (nearest.length ? `.${didYouMean(nearest)} Name ${what}` : `: name ${what}`),
+      'usage', undefined, nearest,
     );
   }
   const types = [...new Set([...fixtures.flatMap((fixture) => fixture.types ?? []), ...(screen?.types ?? [])])];
   if (type !== undefined && !types.includes(type)) {
+    const nearest = nearestTypeNames(type, types);
     throw new UsageError(
       types.length
-        ? `--type ${type}: no interface or union value ${component} reads can be a ${type}. It can be: ${types.join(', ')}.`
+        ? `--type ${type}: no interface or union value ${component} reads can be a ${type}.${didYouMean(nearest)} It can be: ${types.join(', ')}.`
         : `--type ${type}: ${component} reads no value of an interface or union, so there is no type to choose.`,
+      'usage', undefined, nearest,
     );
   }
   if (context.json) {
@@ -1433,11 +1500,12 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   if (unmatched.length) {
     const all = compiler.check();
     const known = [...all.operations, ...all.unsent].map((operation) => operation.name);
-    const nearest = unmatched.flatMap((name) => nearestName(name, known) ?? []);
+    const nearest = [...new Set(unmatched.flatMap((name) => nearestName(name, known) ?? []))];
     const listed = known.length <= 20 ? ` The operations: ${known.join(', ')}.` : ` The project has ${known.length} operations: tactiql print --json lists them.`;
     throw new UsageError(
-      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}${nearest.length ? ` (did you mean ${nearest.join(', ')}?)` : ''}.${listed} ` +
+      `No operation's name contains ${unmatched.map((name) => `"${name}"`).join(' or ')}.${didYouMean(nearest)}${listed} ` +
         '"tactiql print" takes modules of the project, or operation names (a part of one is enough), and with none prints every operation.',
+      'usage', undefined, nearest,
     );
   }
   if (looked && !context.json) context.log(looked);
@@ -1523,10 +1591,11 @@ function print(context: Context, compiler: Compiler, args: readonly string[], wi
   // A mutation: what makes a cached result from before it older, per type and per field of `patch`.
   const laterOf = (operation: LinkedOperation) => (operation.kind === 'mutation' ? laterMount(operation.entities, operation, patchOf(operation) ?? []) : undefined);
   // With --fields, the answer is about the operations asked for: it holds when they compiled,
-  // whatever errors other modules have (counted in `errors`). It fails when none matched, or
-  // when a module they are built from (theirs, their fragments') has an error.
+  // whatever errors other modules have (counted in `errors`). It fails when a module given or
+  // one they are built from (theirs, their fragments') has an error. Nothing to print is no error:
+  // an app or module without operations answers with empty lists, as without --fields.
   const errors = result.diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
-  const answered = withFields ? selected.length > 0 && !errors.some((diagnostic) => built.includes(diagnostic.file)) : ok;
+  const answered = withFields ? !errors.some((diagnostic) => built.includes(diagnostic.file) || canonical.has(diagnostic.file)) : ok;
   const opportunities = withOpportunities && answered ? queryOpportunities(compiler, selected, reads!) : undefined;
   if (context.json) {
     context.emit({
@@ -1709,8 +1778,10 @@ function sentDefinitions(document: string, name: string): string[] {
 }
 
 function explainRead(context: Context, compiler: Compiler, spec: string | undefined, brief: boolean): number {
+  // `Todo.text`: a position always has a line (`:5`), and a module a file extension.
+  if (spec && /^[_A-Za-z]\w*\.[_A-Za-z]\w*$/.test(spec) && !/\.[cm]?[jt]sx?$/.test(spec)) return explainField(context, compiler, spec);
   const match = spec && /^(.*?):(\d+)(?::(\d+))?$/.exec(spec);
-  if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20.\n\n${help('why')}`);
+  if (!match) throw new UsageError(`Expected <file>:<line> or <file>:<line>:<column>, like src/TodoItem.tsx:5:20, or a field, like Todo.text.\n\n${help('why')}`);
   const [, file, line, column] = match;
   const [path] = modules(context, compiler, [file!]);
   // A line past the end is a usage problem, as a file that is not there.
@@ -1779,6 +1850,124 @@ function explainRead(context: Context, compiler: Compiler, spec: string | undefi
     context.report(diagnostics);
   }
   return ok ? 0 : 1;
+}
+
+/**
+ * `why Type.field`: every read of the field in the project and the operations that fetch it because of each, from the
+ * compiler's `fieldReads`. Exit 0, also when nothing reads it; 2 when the schema has no such type or field.
+ */
+function explainField(context: Context, compiler: Compiler, coordinate: string): number {
+  let reads: FieldRead[];
+  try {
+    reads = fieldReads(compiler, coordinate);
+  } catch (error) {
+    if (error instanceof UnknownCoordinate) throw new UsageError(error.message, 'usage', undefined, error.nearest);
+    throw error;
+  }
+  if (context.json) {
+    context.emit({
+      ok: true,
+      diagnostics: [],
+      coordinate,
+      reads: reads.map((read) => ({ ...read, file: context.display(read.file), operations: read.operations.map((operation) => ({ ...operation, file: context.display(operation.file), ...(operation.bound ? { limits: boundLine(operation.bound) } : {}) })) })),
+    });
+    return 0;
+  }
+  const asked = schemaCoordinate(compiler, coordinate);
+  const deprecated = compiler.schema.field(asked.type, asked.field)?.deprecationReason;
+  if (deprecated != null) console.log(`${asked.type}.${asked.field} is deprecated: ${deprecated}`);
+  if (!reads.length) console.log(`Nothing in the project reads ${coordinate}.`);
+  for (const read of reads) {
+    const on = `${read.on}.${read.field}` === coordinate ? '' : ` (on ${read.on})`;
+    const fetched = read.operations.length
+      ? read.operations.map((operation) => `${operation.name} data.${operation.path.join('.')}${operation.when ? ` when ${operation.when}` : ''}`).join(', ')
+      : read.kind === 'untraced' ? 'not fetched: the compiler lost the data before this read (TACTIQL1001, tactiql check shows it)' : 'no operation';
+    console.log(`${context.display(read.file)}:${read.line}:${read.column}  ${read.text}${on}  -> ${fetched}`);
+  }
+  return 0;
+}
+
+/** How many of a thing: `1 read`, `3 reads`. */
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+/** The most places `usage` lists in text under "Not known"; `--json` has them all. */
+const USAGE_SITES = 20;
+
+/**
+ * `tactiql usage [Type...]`: what the app fetches of the schema (`schemaUsage`), for the API's owner. Exit 0; with
+ * `--unused`, 1 while places the compiler cannot follow may read fields it would list (the list is incomplete); 2 for
+ * a type the schema does not have.
+ */
+function usageCommand(context: Context, compiler: Compiler, types: readonly string[], options: { unused: boolean; deprecated: boolean }): number {
+  if (options.unused && options.deprecated) throw new UsageError('Give --unused or --deprecated, not both: each is a list of its own.');
+  let usage: SchemaUsage;
+  try {
+    usage = schemaUsage(compiler, types.length ? types : undefined);
+  } catch (error) {
+    if (error instanceof UnknownType) throw new UsageError(error.message, 'usage', undefined, error.nearest);
+    throw error;
+  }
+  const incomplete = usage.notKnown.length > 0;
+  const status = options.unused && incomplete ? 1 : 0;
+  const place = (site: { file: string; line: number; column: number }) => `${context.display(site.file)}:${site.line}:${site.column}`;
+  if (context.json) {
+    context.emit({
+      ok: status === 0,
+      diagnostics: [],
+      scope: "fetched by this app's operations",
+      types: usage.types,
+      fetched: usage.fetched,
+      unused: usage.unused,
+      deprecated: usage.deprecated.map((entry) => ({ ...entry, reads: entry.reads.map((read) => ({ ...read, file: context.display(read.file) })) })),
+      notKnown: usage.notKnown.map((site) => ({ ...site, file: context.display(site.file) })),
+      incomplete,
+    });
+    return status;
+  }
+  const lines: string[] = [];
+  const byType = <T extends { type: string; field: string }>(entries: readonly T[], line: (entry: T, width: number) => string) => {
+    let type: string | undefined;
+    const width = Math.max(0, ...entries.map((entry) => entry.field.length));
+    for (const entry of entries) {
+      if (entry.type !== type) lines.push(entry.type);
+      type = entry.type;
+      lines.push(`  ${line(entry, width)}`.trimEnd());
+    }
+  };
+  const scope = `${count(usage.types.length, 'type')}; other clients of the API are not seen`;
+  if (options.unused) {
+    if (incomplete) lines.push(`Incomplete: ${count(usage.notKnown.length, 'place')} the compiler cannot follow may read fields of these types (Not known, below).`);
+    lines.push(`Fields no operation of this app fetches, of the types it fetches (${scope}):`, '');
+    if (!usage.unused.length) lines.push('None: every field of these types is fetched.');
+    byType(usage.unused, (entry, width) => {
+      const notes = [
+        ...(entry.deprecated !== undefined ? ['deprecated'] : []),
+        ...(entry.mayBeReadAt ? [`may be read at ${place(usage.notKnown[entry.mayBeReadAt[0]!]!)}${entry.mayBeReadAt.length > 1 ? ` and ${entry.mayBeReadAt.length - 1} more` : ''}`] : []),
+      ];
+      return `${entry.field.padEnd(width)}  ${notes.join(' · ')}`;
+    });
+  } else if (options.deprecated) {
+    lines.push(`Deprecated fields fetched by this app's operations (${scope}):`, '');
+    if (!usage.deprecated.length) lines.push('None.');
+    for (const entry of usage.deprecated) {
+      lines.push(`${entry.type}.${entry.field}: ${entry.reason} (${count(entry.operations.length, 'operation')})`);
+      if (!entry.reads.length) lines.push(entry.key ? '  fetched as a key field; nothing in the code reads it' : '  nothing in the code reads it (tactiql print --json --fields says why it is fetched)');
+      for (const read of entry.reads) lines.push(`  ${place(read)}  ${read.text}`);
+    }
+  } else {
+    lines.push(`Fields fetched by this app's operations (${scope}):`, '');
+    byType(usage.fetched, (entry, width) => {
+      const why = entry.reads ? `${count(entry.reads, 'read')} in ${count(entry.modules, 'module')}` : entry.key ? 'key, no read' : 'no read (tactiql print --json --fields says why)';
+      return `${entry.field.padEnd(width)}  ${[why, count(entry.operations.length, 'operation'), ...(entry.deprecated !== undefined ? ['deprecated'] : [])].join(' · ')}`;
+    });
+  }
+  if (incomplete) {
+    lines.push('', `Not known: ${count(usage.notKnown.length, 'place')} where schema data goes that the compiler cannot follow; any field of these types may be read there:`);
+    for (const site of usage.notKnown.slice(0, USAGE_SITES)) lines.push(`  ${place(site)}  ${site.types.join(', ') || '?'}  ${site.code ? `${site.code} ` : ''}${site.message}`);
+    if (usage.notKnown.length > USAGE_SITES) lines.push(`  and ${usage.notKnown.length - USAGE_SITES} more (--json lists them; tactiql check shows each)`);
+  }
+  console.log(lines.join('\n'));
+  return status;
 }
 
 /** The reads on a line the compiler does not follow, and the diagnostic on the type of what they read from. */
@@ -1907,6 +2096,7 @@ function whyJson(context: Context, result: WhyResult) {
     operations: result.operations.map((inclusion) => ({
       ...inclusion,
       operation: { ...inclusion.operation, file: context.display(inclusion.operation.file) },
+      ...(inclusion.bound ? { limits: boundLine(inclusion.bound) } : {}),
       ...(inclusion.dropped ? { dropped: inclusion.dropped.map((guard) => displayGuard(context, guard)) } : {}),
       conditions: inclusion.conditions.map((conditions) =>
         conditions.map((condition) => ({
@@ -1993,6 +2183,8 @@ function formatWhyRead(context: Context, result: WhyResult, where: string): stri
       };
       const via = inclusion.via.length ? ` via ${inclusion.via.map(hop).join(' → ')}` : '';
       lines.push(`  in ${inclusion.operation.kind} ${inclusion.operation.name}${via}: data.${inclusion.path.join('.')}`);
+      // Under lists: how many objects it is fetched for, as an editor's hover says it.
+      if (inclusion.bound) lines.push(`    ${boundLine(inclusion.bound)}`);
       if (inclusion.test) {
         lines.push(`    a test's read: it adds nothing to the app's ${inclusion.operation.kind} (the config's "tests"), which ${inclusion.test.fetched ? 'fetches it' : 'does not fetch it: TACTIQL1320'}`);
       }

@@ -11,7 +11,7 @@ import { frameMethods } from './text-reads.ts';
 
 const ENTRIES = [
   'againDeclarations', 'ambientImports', 'ambientOf', 'ambientVariables', 'argumentsIn', 'artifactBinding', 'askedAt', 'binding',
-  'callbacksPassed', 'calledFunctions', 'callersOf', 'callsIn', 'computedOf', 'computedReadersOf', 'consumerBase', 'contextFeeds',
+  'callbacksPassed', 'calledFunctions', 'callersOf', 'carriedTypesAt', 'callsIn', 'computedOf', 'computedReadersOf', 'consumerBase', 'contextFeeds',
   'contextFunctions', 'contextReadersOf', 'dataContext', 'dataContextOf', 'definitionOf', 'definitionUse', 'diagnostic',
   'dynamicLoadOf', 'enclosingFunctions', 'entryOf', 'failurePlace', 'feedOriginOf', 'feedsPassed', 'fieldWrites', 'firstReads',
   'fixtureSlotOf', 'fragmentFunction', 'functionMemberNames', 'genericEffects', 'guardSourcesOf', 'handedAt', 'heldValues',
@@ -20,7 +20,7 @@ const ENTRIES = [
   'looseEffects', 'mapUseIn', 'markFailed', 'memberFunctions', 'membersNamed', 'moduleLives', 'movableGuardFix', 'ownerOf',
   'parameterDefault', 'passedReason', 'plainReadsIn', 'propsOf', 'providedFunctionContexts', 'providesContext', 'readAt',
   'readContext', 'readsIn', 'readsLandingAt', 'readsOf', 'renderWrites', 'resultUse', 'returnedValues', 'rewrites', 'run',
-  'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untypedReadsIn',
+  'runsOpaque', 'screenOf', 'signalRead', 'siteContext', 'stableUnderOf', 'stateOf', 'summaryOf', 'takesSignal', 'untracedTypes', 'untypedReadsIn',
   'variableOrigin', 'verifyDeclarations', 'writesList',
   // Getters.
   'insertion', 'sourceText', 'verifies',
@@ -34,7 +34,9 @@ const DATA = [
 
 type Unlisted = Exclude<keyof ModuleAnalysis, (typeof ENTRIES)[number] | (typeof DATA)[number]>;
 // A public member of ModuleAnalysis in neither list: a method or getter goes in ENTRIES, plain data in DATA.
-const complete: [Unlisted] extends [never] ? true : Unlisted = true;
+// A new public member of ModuleAnalysis fails to compile here until it is listed: a method or a
+// getter in ENTRIES, a field the analysis computed in DATA.
+const complete: [Unlisted] extends [never] ? true : `add ${Unlisted & string} to ENTRIES (a method or getter) or DATA (a field) in analysis-frames.ts` = true;
 void complete;
 
 frameMethods(ModuleAnalysis, ENTRIES, (analysis) => (analysis as unknown as { host?: AnalysisHost }).host?.frame);

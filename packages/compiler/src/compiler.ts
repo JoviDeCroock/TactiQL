@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { isExternalPath, isPackagePath } from './builtins.ts';
+import { MANIFESTS } from './own-packages.ts';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -80,7 +82,7 @@ import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
 import './analysis-frames.ts';
-import { entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
+import { assertWatched, currentFrame, entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 export interface LinkedOperation {
@@ -700,6 +702,14 @@ export class Compiler implements AnalysisHost {
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
   private filesInSnapshot: readonly string[] | undefined;
+  /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
+  private snapshotData = new Map<string, unknown>();
+  /**
+   * What a question asked from outside any frame reads (an editor's, the CLI's: `why`, `print --fields`), until the
+   * program changes. Nothing it computes outlives the snapshot, so it owes no other frame; one asked under a frame (a
+   * module's output) records in that frame instead.
+   */
+  private readonly questions: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
   private sourcesInSnapshot: readonly string[] | undefined;
   /** Module names by base name (see `moduleNameFor`), of the program. */
   private moduleNames: Map<string, Map<string, string>> | undefined;
@@ -718,8 +728,10 @@ export class Compiler implements AnalysisHost {
   private readonly strangerNames = new Map<string, string>();
   /** Directories asked whether they hold a package.json (see `isPackage`), of the program. */
   private readonly packageDirs = new Map<string, boolean>();
-  /** Directories asked whether they are in one of TactiQL's own packages (see `inTactiqlPackage`). */
-  private readonly tactiqlDirs = new Map<string, boolean>();
+  /** The package.json files asked which files TactiQL's own packages publish (see `PackageManifests`), of the program. */
+  private readonly manifests = MANIFESTS;
+  /** The package.json files nearest the program's files outside node_modules (see `manifestFiles`), of the program. */
+  private manifestsInSnapshot: readonly string[] | undefined;
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   /** How many `analyze` calls are running, one inside another (see `analyze`). */
@@ -795,8 +807,8 @@ export class Compiler implements AnalysisHost {
   private analysisUses = new Map<string, Uses>();
   /** Per snapshot: what linking each module's operations used of other modules, by its file. */
   private linkUses = new Map<string, Uses>();
-  /** Per snapshot: what each module's own diagnostics (`ownDiagnostics`) read of other files, which every check computes again. */
-  private diagnosticUses = new Map<string, Uses>();
+  /** Per snapshot: what each module's output read of other files (`outputFrame`): its compiled code and its own diagnostics, which every check and transform computes again. */
+  private outputUses = new Map<string, Uses>();
   /** The files each module's imports have named in other case (see `miscasedImports`); kept across snapshots. */
   private miscased = new Map<string, string[]>();
   /** The module whose operation is being linked: what the linker uses is recorded for it. */
@@ -821,6 +833,7 @@ export class Compiler implements AnalysisHost {
     const limits = limitsOf(process.env.TACTIQL_CHECKER_TIMEOUT);
     if (this.writes) this.writeSchemaModule();
     else this.generateInMemory();
+    assertWatched(backend.sync);
     this.api = new backend.sync.API({ cwd: config.root });
     this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
     const transport = transportOf(this.api);
@@ -974,13 +987,17 @@ export class Compiler implements AnalysisHost {
     // What a walk up from a fragment found (scope.ts) is of the program before.
     forgetWalks(this);
     this.filesInSnapshot = undefined;
+    this.snapshotData.clear();
+    this.questions.texts.clear();
+    this.questions.entered.clear();
     this.sourcesInSnapshot = undefined;
     this.moduleNames = undefined;
     this.naming = undefined;
     this.baseNameKeys.clear();
     this.strangerNames.clear();
     this.packageDirs.clear();
-    this.tactiqlDirs.clear();
+    this.manifests.clear();
+    this.manifestsInSnapshot = undefined;
     this.checker = project.checker;
     this.languageService = project.languageService;
     const generated = within(SCHEMA_READS, () => this.program.getSourceFile(config.output));
@@ -988,6 +1005,7 @@ export class Compiler implements AnalysisHost {
       throw new Error(`tactiql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
     }
     this.generatedPath = generated.path;
+    this.refuseOwnPackages();
     this.facts = new TypeFacts(this.backend, this.api, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
@@ -1015,7 +1033,7 @@ export class Compiler implements AnalysisHost {
     this.reverseImports = undefined;
     this.analysisUses.clear();
     this.linkUses.clear();
-    this.diagnosticUses.clear();
+    this.outputUses.clear();
     this.unattributed.clear();
     this.indexFresh = false;
     this.keyFields.clear();
@@ -1068,7 +1086,7 @@ export class Compiler implements AnalysisHost {
         sharedFields: (type: string) => this.sharedFields(type),
       } : {}),
       readsOn: (type: string) => this.readsOn(type),
-      argumentsRead: (type: string, entry: string) => this.queryFields.argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)),
+      argumentsRead: (type: string, entry: string) => (entered(WHOLE_PROJECT), this.queryFields).argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)),
     };
     this.linker = new Linker(host);
     this.appLinker = new Linker({
@@ -1101,6 +1119,8 @@ export class Compiler implements AnalysisHost {
 
   /** The argumentless fields that queries and fragments read, used to fill mutation and subscription results. */
   sharedFields(type: string): readonly string[] {
+    // What every query and fragment of the project reads (see `projectQueries`).
+    entered(WHOLE_PROJECT);
     if (this.carrying) return this.carrying.get(type) ?? [];
     return this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
   }
@@ -1110,6 +1130,7 @@ export class Compiler implements AnalysisHost {
    * an optimistic value written whole selects below it (see `Linker`'s `optimisticValues`).
    */
   readsOn(type: string): readonly string[] {
+    entered(WHOLE_PROJECT);
     return this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
   }
 
@@ -1218,6 +1239,10 @@ export class Compiler implements AnalysisHost {
 
   /** Every query of the project, linked: what the rule after a mutation looks at. */
   private projectQueries(): LinkedOperation[] {
+    // Every query of the project, kept from earlier checks or linked now: whoever takes them owes every
+    // file (a module that starts or stops reading a field changes them), until the readers of what a
+    // mutation inserts are an answer of their own.
+    entered(WHOLE_PROJECT);
     // The index's bookkeeping is what keeps these: without it (never built, or let go), every module is linked again.
     if (!this.queryFields.initialized) this.queriesByFile = undefined;
     this.queryFields.fieldsOf('', () => this.sourceFiles(), (file) => this.analyze(file));
@@ -2386,7 +2411,7 @@ export class Compiler implements AnalysisHost {
   }
 
   private isProjectSource(file: string): boolean {
-    return /\.[cm]?[jt]sx?$/.test(file) && !/\.d\.[cm]?ts$/.test(file) && !file.includes('/node_modules/') && file !== this.config.output;
+    return /\.[cm]?[jt]sx?$/.test(file) && !isExternalPath(file) && file !== this.config.output;
   }
 
   /**
@@ -2448,34 +2473,50 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * The modules whose paths name each other (`moduleNameFor`): the program's sources but,
-   * outside the project's root, TactiQL's own packages', which a project may compile from source
-   * (`paths` to the runtime's `src`) and which are never the app's modules.
+   * The modules whose paths name each other (`moduleNameFor`): the program's sources, which leave out
+   * TactiQL's own packages' files a project compiles from source (`isOwnPackagePath`): never the app's modules.
    */
   private namingFiles(): string[] {
-    const root = this.config.root;
-    return this.sourceFiles().filter((file) => !relative(root, file).startsWith('..') || !this.inTactiqlPackage(dirname(file)));
+    return this.sourceFiles();
   }
 
-  /** Whether a directory is inside a package named `@tactiql/...`, by its nearest package.json, asked once per directory. */
-  private inTactiqlPackage(dir: string): boolean {
-    let found = this.tactiqlDirs.get(dir);
-    if (found !== undefined) return found;
-    let manifest: string | undefined;
-    try {
-      manifest = readFileSync(join(dir, 'package.json'), 'utf8');
-    } catch {
-      manifest = undefined;
+  /**
+   * A file the project includes that one of TactiQL's own packages publishes (a config run from inside the runtime's
+   * `src`, an app whose package.json is named `@tactiql/runtime`): it is that package's code, which a project never
+   * compiles as its own (`isOwnPackagePath`). Said as an error of the config, not checked as an empty project.
+   */
+  private refuseOwnPackages(): void {
+    for (const file of this.program.getRootFileNames()) {
+      if (!/\.[cm]?[jt]sx?$/.test(file) || /\.d\.[cm]?ts$/.test(file)) continue;
+      const published = this.manifests.publisherOf(file);
+      if (!published) continue;
+      const { manifest, entry } = published;
+      const why = entry === undefined
+        ? `${manifest.file} names it "${manifest.name}" and has no "files": every file of it is published`
+        : `${manifest.file} names it "${manifest.name}" and publishes "${entry}" ("files")`;
+      throw new Error(
+        `tactiql: ${file} is a file of ${manifest.name}, a package TactiQL publishes (${why}), so it is that package's code ` +
+        `and is not compiled as the project's, yet ${this.config.tsconfig} includes it. Compile the app from a directory ` +
+        `outside the package, or, if it is your app, give its package.json a name of its own.`,
+      );
     }
-    if (manifest !== undefined) {
-      try {
-        found = /^@tactiql\//.test(String((JSON.parse(manifest) as { name?: unknown }).name ?? ''));
-      } catch {
-        found = false;
+  }
+
+  /**
+   * The package.json nearest each file of the program outside node_modules: what decides which of them TactiQL's own
+   * packages publish (`isOwnPackagePath`). A change of one (a name, `files`) is a change of the project's options.
+   */
+  manifestFiles(): string[] {
+    if (!this.manifestsInSnapshot) {
+      const found = new Set<string>();
+      for (const file of this.programFiles()) {
+        if (file.includes('/node_modules/')) continue;
+        const manifest = this.manifests.nearest(dirname(file));
+        if (manifest) found.add(manifest.file);
       }
-    } else found = dirname(dir) === dir ? false : this.inTactiqlPackage(dirname(dir));
-    this.tactiqlDirs.set(dir, found);
-    return found;
+      this.manifestsInSnapshot = [...found].sort();
+    }
+    return [...this.manifestsInSnapshot];
   }
 
   /** What groups modules that may need their directories in their names: the base name, in any case (see `moduleParts`). */
@@ -2497,12 +2538,32 @@ export class Compiler implements AnalysisHost {
     return this.program.getSourceFile(file)?.text;
   }
 
-  /** Source files of the project that may contain selections. */
+  /**
+   * What `build` makes of this snapshot (`fieldReads`' index of every read in the project), made once and kept until the
+   * program changes. Plain data only, no nodes: it is built from analyses and links, each of which records what it read
+   * in its own frame, and asked from outside any (an editor, the CLI).
+   */
+  /** @internal The frame of a question asked from outside any frame, undefined under one (see `questions`). */
+  questionFrame(): ReadFrame | undefined {
+    return currentFrame() ? undefined : this.questions;
+  }
+
+  perSnapshot<T>(name: string, build: () => T): T {
+    if (this.snapshotData.has(name)) return this.snapshotData.get(name) as T;
+    const value = currentFrame() ? build() : within(this.questions, build);
+    this.snapshotData.set(name, value);
+    return value;
+  }
+
+  /**
+   * Source files of the project that may contain selections: not a package's (`isExternalPath`), which a
+   * file TactiQL's own packages publish is, reached as source (`paths` to the runtime's `src`).
+   */
   sourceFiles(): string[] {
     // By path, not in the program's order, which an edit can change: what comes out of a check (the
     // order of its operations and diagnostics, which of two of one name is reported) is a cold check's.
     return [...(this.sourcesInSnapshot ??= this.programFiles()
-      .filter((file) => !file.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(file) && file !== this.config.output).sort())];
+      .filter((file) => !isExternalPath(file) && file !== this.config.output).sort())];
   }
 
   private analysisOf(file: string): ModuleAnalysis | undefined {
@@ -2529,6 +2590,13 @@ export class Compiler implements AnalysisHost {
     let uses = this.analysisUses.get(file);
     if (!uses) this.analysisUses.set(file, (uses = newUses()));
     return frameOf(uses, file, file);
+  }
+
+  /** The frame of a module's output, besides its analysis and links: its compiled code (`transform`) and its own diagnostics (`ownDiagnostics`). */
+  private outputFrame(file: string): ReadFrame {
+    let uses = this.outputUses.get(file);
+    if (!uses) this.outputUses.set(file, (uses = newUses()));
+    return frameOf(uses, `output:${file}`, file);
   }
 
   private hostFor(file: string): AnalysisHost {
@@ -3073,7 +3141,7 @@ export class Compiler implements AnalysisHost {
   private modulesNaming(origin: Ast.Node, name: string | undefined, anyName: boolean, denotes: (declaration: Ast.Node) => boolean): string[] {
     const index = this.callerIndex();
     const source = origin.getSourceFile();
-    if (anyName || source.isDeclarationFile || !source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length || source.fileName === this.config.output || source.fileName.includes('/node_modules/')) {
+    if (anyName || source.isDeclarationFile || !source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length || source.fileName === this.config.output || isPackagePath(source.fileName)) {
       this.projectWideLookup = true;
     }
     const names = new Set<string>();
@@ -3667,7 +3735,7 @@ export class Compiler implements AnalysisHost {
    * generated module, the tsconfig and the files it extends, and the config file.
    */
   configFiles(): string[] {
-    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles(), ...this.config.configFiles])];
+    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles(), ...this.config.configFiles, ...this.manifestFiles()])];
   }
 
   /**
@@ -4608,7 +4676,16 @@ export class Compiler implements AnalysisHost {
       analysis = this.analyze(file);
       if (!analysis) return undefined;
     }
+    const analysed = analysis;
+    return within(this.outputFrame(analysed.file), () => {
+      // What the analysis computed, read here as its plain fields: owed as its frame owes it.
+      entered(analysed.file);
+      return this.compileModule(file, analysed, options);
+    });
+  }
 
+  /** A module's compiled output, under its output frame (`outputFrame`). */
+  private compileModule(file: string, analysis: ModuleAnalysis, options: TransformOptions): TransformResult | undefined {
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = this.shown(unique([...this.ownDiagnostics(analysis, undefined, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
     // Computed when the module is done: rewriting it can still ask about other modules.
@@ -4734,9 +4811,9 @@ export class Compiler implements AnalysisHost {
    * What each analysis and each module's links read of other files' text in this snapshot, which
    * analyses and links they entered, and the files read with none running (see text-reads.ts).
    */
-  textReads(): { analyses: ReadonlyMap<string, TextReads>; links: ReadonlyMap<string, TextReads>; diagnostics: ReadonlyMap<string, TextReads>; unattributed: ReadonlyMap<string, number> } {
+  textReads(): { analyses: ReadonlyMap<string, TextReads>; links: ReadonlyMap<string, TextReads>; outputs: ReadonlyMap<string, TextReads>; unattributed: ReadonlyMap<string, number> } {
     const of = (uses: ReadonlyMap<string, Uses>) => new Map([...uses].map(([file, { texts, entered }]) => [file, { texts, entered }]));
-    return { analyses: of(this.analysisUses), links: of(this.linkUses), diagnostics: of(this.diagnosticUses), unattributed: this.unattributed };
+    return { analyses: of(this.analysisUses), links: of(this.linkUses), outputs: of(this.outputUses), unattributed: this.unattributed };
   }
 
   /** The source file of a module of the project. */
@@ -4793,10 +4870,19 @@ export class Compiler implements AnalysisHost {
    * or of next.config), else the `default` profile's; a value it cannot read says nothing.
    */
   cacheLifeNotes(file: string): Diagnostic[] {
-    const next = this.config.next;
     const analysis = this.analyze(file);
-    const sourceFile = analysis && this.sourceFileOf(analysis.file);
-    if (!this.config.serverComponents || !next || !analysis || !sourceFile || !sourceFile.text.includes('use cache: private')) return [];
+    if (!analysis) return [];
+    // Part of the module's output: what it reads, the module's output frame owes.
+    return within(this.outputFrame(analysis.file), () => {
+      entered(analysis.file);
+      return this.cacheLifeNotesOf(analysis);
+    });
+  }
+
+  private cacheLifeNotesOf(analysis: ModuleAnalysis): Diagnostic[] {
+    const next = this.config.next;
+    const sourceFile = this.sourceFileOf(analysis.file);
+    if (!this.config.serverComponents || !next || !sourceFile || !sourceFile.text.includes('use cache: private')) return [];
     const k = this.backend.ast.SyntaxKind;
     // The local names of next/cache's cacheLife.
     const cacheLifeNames = new Set<string>();
@@ -4991,15 +5077,17 @@ export class Compiler implements AnalysisHost {
   /**
    * A module's own diagnostics, besides those of its operations: its analysis's, and the checks
    * of its text the compiler makes itself. What they read of other files is recorded for the
-   * module in `diagnosticUses`.
+   * module's output frame.
    */
   private ownDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]> | undefined, stripDocuments: boolean | 'production'): Diagnostic[] {
-    let uses = this.diagnosticUses.get(analysis.file);
-    if (!uses) this.diagnosticUses.set(analysis.file, (uses = newUses()));
-    return within(frameOf(uses, `diagnostics:${analysis.file}`, analysis.file), () => [
-      ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
-      ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
-    ]);
+    return within(this.outputFrame(analysis.file), () => {
+      // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
+      entered(analysis.file);
+      return [
+        ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
+        ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
+      ];
+    });
   }
 
   private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {
@@ -5116,11 +5204,12 @@ export class Compiler implements AnalysisHost {
   moduleDiagnostics(file: string): Diagnostic[] | undefined {
     const analysis = this.analyze(file);
     if (!analysis) return undefined;
-    // In the frame `ownDiagnostics` records in: what these read of other files is the module's.
-    let uses = this.diagnosticUses.get(analysis.file);
-    if (!uses) this.diagnosticUses.set(analysis.file, (uses = newUses()));
-    return this.shown(unique(within(frameOf(uses, `diagnostics:${analysis.file}`, analysis.file), () =>
-      [...this.parseDiagnostics(analysis), ...analysis.diagnostics])));
+    // In the frame `ownDiagnostics` reads in (the module's output frame): what these read of other files is the module's.
+    return this.shown(unique(within(this.outputFrame(analysis.file), () => {
+      // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
+      entered(analysis.file);
+      return [...this.parseDiagnostics(analysis), ...analysis.diagnostics];
+    })));
   }
 
   check(files?: readonly string[]): CheckResult {
@@ -5227,11 +5316,14 @@ export class Compiler implements AnalysisHost {
   /**
    * The diagnostics the project shows: without the notes and warnings its config turns off
    * (`diagnostics: { TACTIQL1342: 'off' }`), and those under a `tactiql-ignore <code>` comment on
-   * the line before (or at the end of their line). Errors are always shown.
+   * the line before (or at the end of their line); those it makes errors (`{ TACTIQL1372: 'error' }`)
+   * as errors. Errors are always shown. The one place a severity is decided: the editor, a dev
+   * server, the plugins and `tactiql check` all report what this returns.
    */
   shown(diagnostics: readonly Diagnostic[]): Diagnostic[] {
     const off = this.config.off ?? new Set<string>();
-    return diagnostics.filter((diagnostic) => {
+    const raised = this.config.raised;
+    const kept = diagnostics.filter((diagnostic) => {
       if (diagnostic.severity === 'error') return true;
       if (off.has(diagnostic.code)) return false;
       const text = this.analysisOf(diagnostic.file)?.sourceText;
@@ -5240,6 +5332,8 @@ export class Compiler implements AnalysisHost {
       const ignores = (line: string | undefined) => !!line && new RegExp(`tactiql-ignore\\b[^\\n]*\\b${diagnostic.code}\\b`).test(line);
       return !ignores(lines[diagnostic.line - 2]) && !ignores(lines[diagnostic.line - 1]);
     });
+    if (!raised?.size) return kept;
+    return kept.map((diagnostic) => (diagnostic.severity !== 'error' && raised.has(diagnostic.code) ? { ...diagnostic, severity: 'error' as const } : diagnostic));
   }
 
   /**

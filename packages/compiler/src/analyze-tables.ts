@@ -123,7 +123,8 @@ export const SIGNAL_PATH = /\/@preact\/signals(?:-core|-react)?\//;
 export const MOCK_MODULE = /^@tactiql\/runtime\/testing$/;
 /** The entries of the generated module that start or define operations: a module that imports one is compiled by them. */
 export const OPERATION_ENTRIES: ReadonlySet<string> = new Set([START_QUERY, START_PAGES, START_MUTATION, START_SUBSCRIPTION, DEFINE_QUERY, DEFINE_PAGES, CONNECT]);
-export const MOCK_PATH = /\/(?:@tactiql\/runtime|packages\/runtime)\/(?:dist|src)\/testing\.(?:d\.)?ts$/;
+/** The module of `mock()` within the runtime's files (installed, or its published `dist` or `src`: see `tactiqlPackageOf`). */
+export const MOCK_FILE = /[\\/](?:dist|src)[\\/]testing\.(?:d\.)?ts$/;
 
 /** `why` of a value whose error was reported where it comes from; reads stay quiet. */
 export const REPORTED = 'reported';
@@ -145,8 +146,25 @@ export const NOTHING_PASSED: PassedValues = Object.freeze({
 /** Nothing is known about what is passed: a function handed over by reference. */
 export const UNKNOWN_PASSED: PassedValues = Object.freeze({ ...NOTHING_PASSED, restFrom: 0 });
 
-/** Where the runtime's declarations are: its package, or its sources in this repository. */
-export const RUNTIME_PATH = /[\\/](@tactiql[\\/]runtime|packages[\\/]runtime)[\\/]/;
+/**
+ * The names a package reads its items by where a map of names to keys beside them leaves a key out, or is not given
+ * (chart.js's `x`, `y` and `r`; see `recordKeys` in `libraryKeys`): an item type with a field by one of these names that
+ * the map does not name may be read there, out of sight, so that is said. Not a table per package: one list, because a
+ * field with one of these names is what makes a default read matter, whichever package reads by it.
+ */
+export const DEFAULT_KEY_NAMES: readonly string[] = ['x', 'y', 'r'];
+/**
+ * A test's assertion packages, by the package or `declare module` their declarations are in (see `consumedWhole` and
+ * `libraryReadsAnything`, where a parameter is typed any or unknown): an assertion compares what is there and asks for
+ * nothing more. One that compares the whole value cannot hide a missing field: a field the expected value has and the
+ * fetched one lacks fails the assertion out loud, in the test, not the app. Every entry point a test file commonly
+ * asserts with, so the rules do not depend on an app's runner. Nothing else goes here: a package that renders,
+ * serialises, stores or sends the data is what the rules are for.
+ */
+export const ASSERTION_PACKAGES: ReadonlySet<string> = new Set([
+  'vitest', '@vitest/expect', 'expect', '@jest/expect', '@jest/globals', 'jest', 'chai', 'assert', 'assert/strict', 'node:assert',
+  'node:assert/strict',
+]);
 /** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */
 export const PRESENCE = '\u0001';
 export const COMPUTED_KEY = '\u0000';

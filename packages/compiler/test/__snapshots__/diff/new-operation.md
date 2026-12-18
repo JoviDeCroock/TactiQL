@@ -6,5 +6,6 @@
 ```text
 CommentsQuery   src/Comments.tsx:4
   new request: todo(id: $id) { comments(first: 10) { body id } id }
+      list comments(first: 10): up to 10
 ```
 </details>

@@ -1,0 +1,27 @@
+type Query {
+  todos: [Todo!]!
+  items: [Item!]!
+  viewer: User!
+}
+interface Item {
+  id: ID!
+  label: String!
+}
+type Todo implements Item {
+  id: ID!
+  text: String!
+  title: String! @deprecated(reason: "Use `text`.")
+  label: String! @deprecated(reason: "Use `text`")
+  avatar(size: Int, px: Int @deprecated(reason: "Use `size`.")): String!
+  done: Boolean! @deprecated
+  author: User!
+}
+type Note implements Item {
+  id: ID!
+  label: String!
+}
+type User {
+  id: ID!
+  name: String!
+  login: String! @deprecated
+}
