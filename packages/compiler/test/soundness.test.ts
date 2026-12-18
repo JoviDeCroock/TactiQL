@@ -2256,6 +2256,50 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('anyInsideErrors.ts').diagnostics.filter((d) => d.line > start && d.line <= end).map((d) => d.code)).toEqual(['TACTIQL1013']);
   });
 
+  it('says of schema data handed to a JSX element what a call of its component says: a tag typed any it cannot see into, a prop its props do not have', () => {
+    // Each was silent (the query selects only \`id\`), the call with the prop its parameter does not have a warning.
+    expect(compile('untypedTags.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '14:11 TACTIQL1160[type-component]', '19:11 TACTIQL1160[type-component]', '24:11 TACTIQL1160[type-component]',
+      '29:11 TACTIQL1160[type-component]', '34:11 TACTIQL1160[type-component]',
+      '48:28 TACTIQL1160[declare-prop]', '53:31 TACTIQL1160[declare-prop]', '58:20 TACTIQL1160[declare-prop]',
+    ]);
+    const why = compile('untypedTags.tsx').diagnostics.map((d) => d.message);
+    expect(why[0]).toMatch(/^"Nowhere" is typed any here \(the module '\.\/untypedTagsNowhere' it is imported from does not resolve\) and is given schema data, "todo"/);
+    expect(why[3]).toMatch(/\(the module 'qa-untyped-tags' is declared without types\)/);
+    expect(why[4]).toMatch(/\(the module '\.\/untypedTagsRow' has no export "NoExport"\)/);
+    expect(why[5]).toMatch(/^"todo" is handed to <Narrow>, whose props have no "todo"/);
+    expect(why[6]).toMatch(/^"todo" is handed to narrow\(\), whose parameter has no "todo"/);
+    // A component followed though it is typed any, and one typed as it is used: their reads, and nothing said.
+    const docs = reportedDocuments('untypedTags.tsx');
+    expect(docs.untypedTags_FollowedAnyConstQuery).toMatch(/\btext\b/);
+    expect(docs.untypedTags_TypedTagQuery).toMatch(/\bdone\b/);
+  });
+
+  it('says of schema data handed to a place of a project function the checker types any what it says of a parameter written any: a prop, a child, a spread, a member, implicit any, the error type', () => {
+    // Each was a warning that nothing is read, or nothing at all for the spread. Now TACTIQL1160 at the annotation, as for
+    // `show(todo: any)`: one for the component a JSX element and a call both hand the data to (`MemberAny`).
+    const reported = compile('anyPlaces.tsx').diagnostics;
+    expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '8:29 TACTIQL1160[type-parameter]', '17:26 TACTIQL1160[type-parameter]', '26:27 TACTIQL1160[type-parameter]',
+      '35:33 TACTIQL1160[type-parameter]', '44:35 TACTIQL1160[type-parameter]', '59:24 TACTIQL1160[fix-type]',
+      '68:25 TACTIQL1160[fix-type]', '78:19 TACTIQL1160[annotate-parameter]',
+    ]);
+    const why = reported.map((d) => d.message);
+    expect(why[0]).toMatch(/^"todo" is schema data \(Todo\) passed as "todo" to "\{ todo \}" of <AnyProps>, which is typed any,/);
+    expect(why[3]).toMatch(/passed as "children" to "\{ children \}" of <ChildAny>/);
+    expect(why[4]).toMatch(/of <MemberAny>, whose "todo" is typed any, .* Type "todo" there as Todo/);
+    expect(why[5]).toMatch(/which the checker types any \(Missing: "Missing" names no type\)/);
+    expect(why[6]).toMatch(/which the checker types any \(ComponentPropz<typeof AnyProps>: the module 'react' has no export "ComponentPropz"\)/);
+    expect(why[7]).toMatch(/which has no type \(implicit any\), .* Give "todo" the type of what it is handed: Todo/);
+    const docs = reportedDocuments('anyPlaces.tsx');
+    for (const name of ['JsxDestructured', 'JsxWhole', 'JsxSpread', 'JsxChild', 'JsxMember', 'CallMember', 'CallErrorType', 'JsxErrorType', 'CallImplicit']) {
+      expect(docs[`anyPlaces_${name}Query`], name).not.toMatch(/\b(text|done)\b/);
+    }
+    // A component typed with its props, handed the data in a spread: followed.
+    expect(docs.anyPlaces_JsxSpreadTypedQuery).toMatch(/\btext\b/);
+    expect(docs.anyPlaces_JsxSpreadTypedHeldQuery).toMatch(/\btext\b/);
+  });
+
   it('reports schema data copied by Object.assign into an object typed any, where it is copied', () => {
     expect(compile('anyInsideAssigned.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['6:30 TACTIQL1160[remove-any]']);
   });
