@@ -3,13 +3,14 @@
  * settled: the cases of the second QA round of the language server, each driven over stdio on a
  * copy of the todos example, on both backends.
  */
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { runner } from '../src/runner.ts';
-import { applyEdits, copyTodos, LspClient, textAt, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
+import { applyEdits, bin, copyTodos, LspClient, textAt, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-agree-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -371,6 +372,50 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       expect(applyEdits(above, edit!.changes![uriOf(item)]!)).toBe(above.replace(' as any', ''));
     } finally {
       expect(await client.stop()).toBe(0);
+    }
+  });
+  it('shows a stale operations snapshot that is open in the editor on its document, and clears it once tactiql check --fix writes the file, whether the editor reloads it or not', { timeout: compileLimit(20) }, async () => {
+    for (const reloads of [true, false]) {
+      const root = project(`snapshot-open-${reloads}`);
+      const item = join(root, 'src', 'TodoItem.tsx');
+      const snapshot = join(root, 'tactiql.operations.graphql');
+      const written = readFileSync(snapshot, 'utf8');
+      // A read taken away: the snapshot is stale once this is saved (an added one would also need every optimistic insert to give it).
+      const reads = ITEM.replace('alt={user.name}', 'alt="avatar"');
+      const client = new LspClient(root);
+      try {
+        await client.initialize();
+        let mark = client.mark;
+        client.open(item);
+        client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(snapshot), languageId: 'graphql', version: 1, text: written } });
+        await client.covered('file', uriOf(item), mark);
+        mark = client.mark;
+        client.change(item, 2, reads);
+        writeFileSync(item, reads);
+        client.notifyAll([saving(item)]);
+        await client.checked('full', mark);
+        // On the snapshot's own URI, without a version: no project holds a .graphql document, and the problem is of the file on disk.
+        const stale = client.last(uriOf(snapshot), mark);
+        expect(stale.version).toBeUndefined();
+        expect(codes(stale.diagnostics)).toEqual(['TACTIQL1340']);
+        // Its fix is an edit of the open document, at the version the editor has.
+        const [action] = await client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(snapshot) }, range: stale.diagnostics[0]!.range, context: { diagnostics: stale.diagnostics } });
+        expect(action!.edit.documentChanges.map((change) => change.textDocument)).toEqual([{ uri: uriOf(snapshot), version: 1 }]);
+        // Where the file stops being what codegen writes, in the document's text (as check --json places it).
+        const cli = JSON.parse(spawnSync(process.execPath, [bin, 'check', '--json'], { cwd: root, encoding: 'utf8' }).stdout) as { diagnostics: { code: string; range: { start: { line: number; column: number } } }[] };
+        const [reported] = cli.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1340');
+        expect(stale.diagnostics[0]!.range.start).toEqual({ line: reported!.range.start.line - 1, character: reported!.range.start.column - 1 });
+        // tactiql check --fix writes it while it is open; the editor says the file changed, and reloads the unchanged buffer or not.
+        expect(spawnSync(process.execPath, [bin, 'check', '--fix'], { cwd: root, encoding: 'utf8' }).status).toBe(0);
+        const fixed = readFileSync(snapshot, 'utf8');
+        expect(fixed).not.toBe(written);
+        mark = client.mark;
+        client.notifyAll([watched([snapshot, 2]), ...(reloads ? [changing(snapshot, 2, fixed)] : [])]);
+        await client.checked('full', mark);
+        expect(client.last(uriOf(snapshot), mark)).toEqual({ uri: uriOf(snapshot), diagnostics: [] });
+      } finally {
+        expect(await client.stop()).toBe(0);
+      }
     }
   });
 });
