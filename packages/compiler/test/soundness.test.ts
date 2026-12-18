@@ -2260,15 +2260,17 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Each was silent (the query selects only \`id\`), the call with the prop its parameter does not have a warning.
     expect(compile('untypedTags.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
       '14:11 TACTIQL1160[type-component]', '19:11 TACTIQL1160[type-component]', '24:11 TACTIQL1160[type-component]',
-      '29:11 TACTIQL1160[type-component]', '34:11 TACTIQL1160[type-component]',
+      '29:11 TACTIQL1160[type-component]', '34:11 TACTIQL1160[type-component]', '77:11 TACTIQL1160[type-component]',
       '48:28 TACTIQL1160[declare-prop]', '53:31 TACTIQL1160[declare-prop]', '58:20 TACTIQL1160[declare-prop]',
     ]);
     const why = compile('untypedTags.tsx').diagnostics.map((d) => d.message);
     expect(why[0]).toMatch(/^"Nowhere" is typed any here \(the module '\.\/untypedTagsNowhere' it is imported from does not resolve\) and is given schema data, "todo"/);
     expect(why[3]).toMatch(/\(the module 'qa-untyped-tags' is declared without types\)/);
     expect(why[4]).toMatch(/\(the module '\.\/untypedTagsRow' has no export "NoExport"\)/);
-    expect(why[5]).toMatch(/^"todo" is handed to <Narrow>, whose props have no "todo"/);
-    expect(why[6]).toMatch(/^"todo" is handed to narrow\(\), whose parameter has no "todo"/);
+    expect(why[6]).toMatch(/^"todo" is handed to <Narrow>, whose props have no "todo"/);
+    expect(why[7]).toMatch(/^"todo" is handed to narrow\(\), whose parameter has no "todo"/);
+    // An export that is there, whose value the checker types any: not "has no export", which sends the reader elsewhere.
+    expect(why[5]).toMatch(/\(what the module '\.\/untypedTagsRow' exports as "AnyRow" is typed any\)/);
     // A component followed though it is typed any, and one typed as it is used: their reads, and nothing said.
     const docs = reportedDocuments('untypedTags.tsx');
     expect(docs.untypedTags_FollowedAnyConstQuery).toMatch(/\btext\b/);
