@@ -320,6 +320,45 @@ export interface ModuleDependencies {
 }
 
 /** What a module's analysis, or the linking of its operations, used of other modules (see `Compiler.dependencyOf`). */
+/**
+ * What the last `update` makes fall of what the check before it computed (`Compiler.lastEdit`): every frame whose module
+ * or whose recorded reads an edited file is, every frame of a module importing, at any depth, a file whose declarations
+ * changed, and every frame entering one that fell. Nothing is kept across an edit yet: this is the record a later step
+ * keeps the rest by, and what tests hold it to.
+ */
+export interface EditEffect {
+  /** The files the update named as changed or overlaid. */
+  readonly changed: readonly string[];
+  /**
+   * Those whose declarations changed (`getDeclarationEmit`, compared before and after), that now have a syntax error
+   * (whose emit says nothing), or whose text is all they declare (a declaration file, JSON).
+   */
+  readonly declarations: readonly string[];
+  /** Why every frame falls, when one does (a file created or deleted, a file that is no file of the program). */
+  readonly everything?: string;
+  /** The frames that fall: analyses by their file, links as `link:file`, a module's output as `output:file`. */
+  readonly falls: ReadonlySet<string>;
+  /** Wall time of the digests, the importer lookups and the frames, in ms. */
+  readonly ms: number;
+}
+
+/** What `update` notes before the program changes, for `EditEffect`. */
+interface PendingEdit {
+  readonly changed: readonly string[];
+  readonly frames: ReadonlyMap<string, { readonly file: string; readonly texts: ReadonlySet<string>; readonly entered: ReadonlySet<string> }>;
+  readonly everything?: string;
+  /** Each changed file's importers at any depth, itself included, in the program before. */
+  readonly importers: ReadonlyMap<string, readonly string[]>;
+  readonly digests: ReadonlyMap<string, string>;
+  readonly ms: number;
+}
+
+/** What the edit record reads (the declarations of the changed files, before and after): its own, owed by no frame. */
+const EDIT_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
+
+/** A file whose declarations are its text: a declaration file, or one the checker emits none for (JSON). */
+const declaresItsText = (file: string) => /\.d\.[cm]?ts$/.test(file) || !/\.[cm]?[jt]sx?$/.test(file);
+
 interface Uses {
   /** Modules whose analysis it used: what their output depends on, its output depends on. */
   readonly analyses: Set<string>;
@@ -2253,6 +2292,7 @@ export class Compiler implements AnalysisHost {
       else this.overlay.delete(file);
     }
     const edited = [...(options.changed ?? []), ...Object.keys(options.overlay ?? {})];
+    const pending = within(EDIT_READS, () => this.editBefore(edited, options));
     const local = edited.length > 0 && !options.created?.length && !options.deleted?.length && edited.every((file) => this.isProjectSource(file));
     const changes = local ? edited : [];
     // Both sides of an import edit count: a caller may stop reading one module and start reading another.
@@ -2278,12 +2318,89 @@ export class Compiler implements AnalysisHost {
       }
       else this.invalidateFieldContributions(changes);
     }
+    this.edit = pending && within(EDIT_READS, () => this.editAfter(pending));
     if (!this.queryFields.initialized) {
       this.projectWideLookup = false;
       this.searchedMembers.clear();
       this.callerNames.clear();
       this.watchesImporters.clear();
     }
+  }
+
+  private edit: EditEffect | undefined;
+
+  /** What the last `update` makes fall of what the check before it computed; undefined when nothing had been computed. */
+  lastEdit(): EditEffect | undefined {
+    return this.edit;
+  }
+
+  private editBefore(edited: readonly string[], options: UpdateOptions): PendingEdit | undefined {
+    if (!this.analysisUses.size && !this.linkUses.size && !this.outputUses.size) return undefined;
+    const start = performance.now();
+    const changed = [...new Set(edited)].sort();
+    const frames = new Map<string, { file: string; texts: ReadonlySet<string>; entered: ReadonlySet<string> }>();
+    for (const [file, uses] of this.analysisUses) frames.set(file, { file, texts: uses.texts, entered: uses.entered });
+    for (const [file, uses] of this.linkUses) frames.set(`link:${file}`, { file, texts: uses.texts, entered: uses.entered });
+    for (const [file, uses] of this.outputUses) frames.set(`output:${file}`, { file, texts: uses.texts, entered: uses.entered });
+    const none = { importers: new Map(), digests: new Map() };
+    if (options.created?.length || options.deleted?.length) return { changed, frames, everything: "a file created or deleted: the program's files change", ...none, ms: performance.now() - start };
+    // A package's file changes with an install, which can change what any module sees; the import index holds no package files.
+    const installed = changed.find((file) => file.includes('/node_modules/'));
+    if (installed) return { changed, frames, everything: `${installed} is a package's file`, ...none, ms: performance.now() - start };
+    const inProgram = new Set(this.programFiles());
+    // A config file, a schema, a package.json: what it changes reaches every module.
+    const outside = changed.find((file) => !inProgram.has(file));
+    if (outside) return { changed, frames, everything: `${outside} is no file of the program`, ...none, ms: performance.now() - start };
+    const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
+    return { changed, frames, importers, digests: this.declarationDigests(changed).digests, ms: performance.now() - start };
+  }
+
+  private editAfter(pending: PendingEdit): EditEffect {
+    const start = performance.now();
+    const { changed, frames, everything } = pending;
+    let declarations: string[] = [];
+    if (!everything && changed.length) {
+      const after = this.declarationDigests(changed);
+      declarations = changed.filter((file) => declaresItsText(file) || after.broken.has(file) || after.digests.get(file) !== pending.digests.get(file));
+    }
+    const edited = new Set(changed);
+    const reached = new Set(declarations.flatMap((file) => pending.importers.get(file) ?? [file]));
+    const falls = new Set<string>();
+    for (const [id, frame] of frames) {
+      if (everything || edited.has(frame.file) || reached.has(frame.file) || (edited.size && frame.entered.has(WHOLE_PROJECT)) || [...frame.texts].some((file) => edited.has(file))) falls.add(id);
+    }
+    // A frame that entered one that fell owes what it owes.
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [id, frame] of frames) {
+        if (falls.has(id) || ![...frame.entered].some((entered) => falls.has(entered))) continue;
+        falls.add(id);
+        grew = true;
+      }
+    }
+    return { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
+  }
+
+  /**
+   * The digest of each file's declaration output (one batch: the emit of each script and, after an edit, the syntax
+   * errors, which an emit does not report), and the scripts with a syntax error. A declaration file or JSON: its text.
+   */
+  private declarationDigests(files: readonly string[]): { digests: Map<string, string>; broken: Set<string> } {
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    const scripts = files.filter((file) => !declaresItsText(file));
+    const digests = new Map<string, string>();
+    const broken = new Set<string>();
+    for (const file of files) if (declaresItsText(file)) digests.set(file, digest(this.program.getSourceFile(file)?.text ?? ''));
+    if (!scripts.length) return { digests, broken };
+    const answers = this.api.batch(...scripts.map((file) => this.program.getDeclarationEmit.gen([file])), this.program.getSyntacticDiagnostics.gen(scripts)) as unknown[];
+    scripts.forEach((file, index) => {
+      // A Map by file name on one backend, a list on the other.
+      const outputs = (answers[index] as { outputFiles?: unknown }).outputFiles;
+      const list = (outputs instanceof Map ? [...outputs.values()] : Array.isArray(outputs) ? outputs : Object.values(outputs ?? {})) as { text: string }[];
+      digests.set(file, digest(list.map((each) => each.text).join('\0')));
+    });
+    for (const each of answers[scripts.length] as readonly Sync.Diagnostic[]) if (each.category === 1 && each.fileName) broken.add(each.fileName);
+    return { digests, broken };
   }
 
   /** Re-reads the schema and regenerates the schema module. */
