@@ -35,7 +35,7 @@ import { companionPath, dependsOnGraphcache, finiteKeysNotes, generateGraphcache
 import { codegenWork, generatedInputs, generatedUpToDate, recordGenerated } from './generated-record.ts';
 import { TypeLists, writeArtifact } from './compact.ts';
 import { CheckerEnded, checkerFailureMessage, checkerFailureOf, guardTransport, type RequestWatch } from './checker-failure.ts';
-import { limitsOf, Watchdog } from './checker-watchdog.ts';
+import { limitsOf, startWatchdog, type Watchdog } from './checker-watchdog.ts';
 import { during } from './doing.ts';
 import { configFileOf, isTestModule, runtimeHelp, signalsFix, type ResolvedConfig } from './config.ts';
 import { guardNotes, keyedNotes } from './guard-notes.ts';
@@ -825,7 +825,9 @@ export class Compiler implements AnalysisHost {
     const transport = transportOf(this.api);
     this.checkerChild = checkerProcessOf(transport);
     const pid = this.checkerChild?.pid;
-    this.watchdog = limits && pid ? new Watchdog(pid, { limits }) : undefined;
+    // (A compile does not fail for want of its watchdog: without a worker thread it goes on unwatched.)
+    const watchdog = limits && pid ? startWatchdog(pid, { limits }, () => { if (this.watchdog === watchdog) this.watchdog = undefined; }) : undefined;
+    this.watchdog = watchdog;
     guardTransport(transport, () => this.watching());
     this.snapshot = this.api.createSnapshot({
       openProjects: [config.tsconfig],

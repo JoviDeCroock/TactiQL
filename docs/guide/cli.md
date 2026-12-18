@@ -99,11 +99,14 @@ message; `TACTIQL_DEBUG=1` adds where it was thrown on stderr.
 The compiler asks the TypeScript checker about your code while it compiles. When one
 question takes 30 seconds, one line on stderr says the module and the place it was about
 and whether the checker is working on it. A checker that gives no answer for 60 seconds while
-it uses no CPU has hung: tactiql ends it, and the command stops with an error that says so
-(`checker` with `--json`). One that is still working is ended after 600 seconds.
-`TACTIQL_CHECKER_TIMEOUT=<seconds>` sets that limit, and the wait for a hang is a fifth of
-it, at least 30 seconds; `0` never ends the checker. Time the machine sleeps does not count.
-Where the checker's CPU time cannot be read (Windows), only the limit ends it.
+it uses no CPU and is never ready to run has hung: tactiql ends it, and the command stops with
+an error that says so (`checker` with `--json`). A checker that is ready to run but gets no
+core on a busy machine has not hung, and is not ended for it. One that keeps working on one
+question is ended once it has used 600 seconds of CPU on it, a loop: the slowest question of
+a real project takes under a second. `TACTIQL_CHECKER_TIMEOUT=<seconds>` sets that limit, and
+the wait for a hang is a fifth of it, at least 30 seconds; `0` never ends the checker. Time the
+machine sleeps does not count. Where the checker's CPU time and state cannot be read
+(Windows), neither rule applies: a question is ended after 600 seconds.
 
 ```json
 { "version": 1, "ok": false,
