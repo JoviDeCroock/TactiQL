@@ -629,9 +629,8 @@ export interface WhyOptions {
  */
 const MODULE_PATHS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
-/** Per compiler: the field names of the schema, and which module a declaration's path is. */
+/** Per compiler: the field names of the schema. */
 const schemaFieldNames = new WeakMap<Compiler, ReadonlySet<string>>();
-const modulesByPath = new WeakMap<Compiler, { exact: Map<string, string>; folded: Map<string, string> }>();
 
 class Why {
   private readonly compiler: Compiler;
@@ -730,17 +729,17 @@ class Why {
   /** The project modules (not declaration files, not the generated module) declaring a property; undefined when one is elsewhere or declares globals. */
   private declaringModules(declarations: readonly string[]): string[] | undefined {
     const compiler = this.compiler;
-    let paths = modulesByPath.get(compiler);
-    if (!paths) {
-      paths = { exact: new Map(), folded: new Map() };
+    // Which module a declaration's path is: once per snapshot, as its modules are.
+    const paths = compiler.perSnapshot('modulesByPath', () => {
+      const built = { exact: new Map<string, string>(), folded: new Map<string, string>() };
       for (const file of compiler.sourceFiles()) {
-        paths.exact.set(file, file);
-        paths.folded.set(file.toLowerCase(), file);
+        built.exact.set(file, file);
+        built.folded.set(file.toLowerCase(), file);
         const path = within(MODULE_PATHS, () => compiler.sourceFileOf(file)?.path);
-        if (path) paths.exact.set(path, file);
+        if (path) built.exact.set(path, file);
       }
-      modulesByPath.set(compiler, paths);
-    }
+      return built;
+    });
     const globals = new Set(compiler.callerIndexOfProgram().globalFiles());
     const out = new Set<string>();
     for (const key of declarations) {
