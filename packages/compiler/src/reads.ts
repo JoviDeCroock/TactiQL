@@ -538,6 +538,11 @@ function fieldReadIndex(compiler: Compiler): ReadonlyMap<string, readonly FieldR
   });
 }
 
+/** Every read of the project by the `Type.field` it selects (the type it is selected on): `fieldReads`' index, for `schemaUsage`. */
+export function allFieldReads(compiler: Compiler): ReadonlyMap<string, readonly FieldRead[]> {
+  return fieldReadIndex(compiler);
+}
+
 /**
  * Every read of a field in the project (`Todo.author`), with the operations each is fetched in: read on the type asked
  * about, on an interface it implements, or, asked about an interface, on a type implementing it; each says the type it

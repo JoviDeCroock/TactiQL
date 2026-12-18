@@ -287,6 +287,47 @@ describe('tactiql CLI', () => {
     expect(codes.map((diagnostic) => diagnostic.severity)).toEqual(Array(6).fill('error'));
   });
 
+  it('usage: each field the app fetches, the unused ones, the deprecated ones, and where it cannot tell', async () => {
+    const copy = (name: string) => {
+      const root = join(scratch, name);
+      cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'deprecated'), root, { recursive: true });
+      writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', snapshot: false, keys: { User: ['login'] } }));
+      return root;
+    };
+    const root = copy('usage');
+    const user = await runHere(root, ['usage', 'User']);
+    expect(user.status).toBe(0);
+    expect(user.stdout).toBe([
+      "Fields fetched by this app's operations (1 type; other clients of the API are not seen):",
+      '',
+      'User',
+      '  login  key, no read · 1 operation · deprecated',
+      '  name   1 read in 1 module · 1 operation',
+      '',
+    ].join('\n'));
+    const deprecated = await runHere(root, ['usage', 'Todo', '--deprecated']);
+    expect(deprecated.stdout).toContain('Todo.title: Use `text`. (1 operation)\n  src/reads.tsx:4:11  title\n  src/reads.tsx:7:13  todo.title\n');
+    expect((await runHere(root, ['usage', 'Usr'])).status).toBe(2);
+    expect((await runHere(root, ['usage', '--unused', '--deprecated'])).status).toBe(2);
+    // With data handed to JSON.stringify whole: the list of unused fields is incomplete, and says so.
+    const dumped = copy('usage-dump');
+    writeFileSync(join(dumped, 'src', 'dump.tsx'), "import { startQuery } from './graphql';\n\nexport function Dump() {\n  const query = startQuery();\n  return <pre>{JSON.stringify(query.viewer)}</pre>;\n}\n");
+    const unused = await runHere(dumped, ['usage', '--unused']);
+    expect(unused.status).toBe(1);
+    expect(unused.stdout).toMatch(/^Incomplete: 1 place the compiler cannot follow may read fields of these types \(Not known, below\)\.\n/);
+    expect(unused.stdout).toContain('User\n  id      may be read at src/dump.tsx:5:');
+    expect(unused.stdout).toContain('\nNot known: 1 place where schema data goes that the compiler cannot follow; any field of these types may be read there:\n  src/dump.tsx:5:');
+    const json = await runHere(dumped, ['usage', '--unused', '--json']);
+    expect(json.status).toBe(1);
+    const answer = JSON.parse(json.stdout);
+    expect(answer).toMatchObject({ ok: false, scope: "fetched by this app's operations", incomplete: true, unused: [{ type: 'Todo', field: 'author' }, { type: 'User', field: 'id', mayBeReadAt: [0] }] });
+    expect(answer.notKnown).toEqual([expect.objectContaining({ file: 'src/dump.tsx', line: 5, code: 'TACTIQL1351', types: ['User'] })]);
+    expect(answer.fetched.find((entry: { type: string; field: string }) => entry.type === 'User' && entry.field === 'login')).toEqual({
+      // Dump's own query fetches the key too.
+      type: 'User', field: 'login', reads: 0, modules: 0, operations: ['dump_DumpQuery', 'reads_PageQuery'], key: true, deprecated: 'No longer supported',
+    });
+  });
+
   it('why: a guard inside a fragment is named where the fragment tests it', async () => {
     const { json } = await tactiql('why', 'src/ArgItem.tsx:19:37', '--json');
     const query = json.operations.find((inclusion: { operation: { name: string } }) => inclusion.operation.name === 'ArgListQuery');
