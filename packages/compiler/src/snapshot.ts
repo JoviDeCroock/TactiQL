@@ -179,6 +179,20 @@ export function snapshotOf(compiler: Compiler, linked: readonly LinkedOperation[
     during({ task: 'writing the snapshot of', operation: operation.name, file: operation.file }, () => partOf(compiler, operation, reads, places))));
 }
 
+/**
+ * The sections of these operations alone, their reads found for them only (`readIndex` told the operations): what their
+ * own modules decide. What other operations add is not right in it: a mutation's `after this mutation` lines and `for
+ * other queries` notes, a `startQuery(todo)`'s `asked once per` lines (see `editCost`). No check: the modules the
+ * operations are made of.
+ */
+export function sectionsOf(compiler: Compiler, linked: readonly LinkedOperation[]): Snapshot {
+  const operations = appOperations(linked);
+  const reads = readIndex(compiler, fieldModules(operations), { operations });
+  const places = placesOf(compiler);
+  return assemble(compiler, operations.map((operation) =>
+    during({ task: 'writing the snapshot of', operation: operation.name, file: operation.file }, () => partOf(compiler, operation, reads, places))));
+}
+
 /** The operations a snapshot lists: none only tests start, each name and document once, in order. */
 function appOperations(linked: readonly LinkedOperation[]): LinkedOperation[] {
   const unique = new Map<string, LinkedOperation>();
