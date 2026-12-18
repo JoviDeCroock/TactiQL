@@ -615,7 +615,7 @@ function readsAtIn(compiler: Compiler, file: string, offset: number): ReadsAt | 
 }
 
 /**
- * Where the generated module declares a field (`Todo.title`): its member's name in the interface of the type, where
+ * Where the generated module declares a field (`Todo.title`): its member's name in the declaration of the type, where
  * `readsAt` answers for it; an editor's "find references" lists it as the declaration. Read as text, as `readsAt` reads
  * it; undefined for a field the module has no member of (an input type's, a type the schema does not have).
  */
@@ -628,11 +628,11 @@ function generatedMemberIn(compiler: Compiler, field: string): { file: string; s
   const [type, name] = field.split('.');
   const file = compiler.config.output;
   const text = compiler.sourceTextOf(file);
-  if (text === undefined || !type || !name) return undefined;
-  const head = `export interface ${type} {\n`;
-  let at = text.startsWith(head) ? 0 : text.indexOf(`\n${head}`) + 1;
-  if (at === 0 && !text.startsWith(head)) return undefined;
-  at += head.length;
+  if (text === undefined || !type || !name || !/^[_A-Za-z][_0-9A-Za-z]*$/.test(type)) return undefined;
+  // `export interface Todo {` or `export type Todo = {`, at the start of a line.
+  const head = new RegExp(`^export (?:interface ${type}|type ${type} =) \\{\\n`, 'm').exec(text);
+  if (!head) return undefined;
+  let at = head.index + head[0].length;
   // Its lines, up to the one at the margin that closes it.
   while (at < text.length && text[at] !== '}') {
     const end = text.indexOf('\n', at);

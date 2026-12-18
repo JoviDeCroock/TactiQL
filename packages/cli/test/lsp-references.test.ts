@@ -27,7 +27,9 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
   /** Where the generated module declares `type.field`: the member's name, in the interface of the type. */
   const member = (types: string, type: string, field: string) => {
-    const start = types.indexOf(`  readonly ${field}`, types.indexOf(`export interface ${type} {`)) + '  readonly '.length;
+    // `export interface User {` or `export type User = {`.
+    const declared = Math.max(types.indexOf(`export interface ${type} {`), types.indexOf(`export type ${type} = {`));
+    const start = types.indexOf(`  readonly ${field}`, declared) + '  readonly '.length;
     return { start, end: start + field.length };
   };
   /**
