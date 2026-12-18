@@ -2259,9 +2259,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('says of schema data handed to a JSX element what a call of its component says: a tag typed any it cannot see into, a prop its props do not have', () => {
     // Each was silent (the query selects only \`id\`), the call with the prop its parameter does not have a warning.
     expect(compile('untypedTags.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
-      '14:11 TACTIQL1160[type-component]', '19:11 TACTIQL1160[type-component]', '24:11 TACTIQL1160[type-component]',
-      '29:11 TACTIQL1160[type-component]', '34:11 TACTIQL1160[type-component]', '77:11 TACTIQL1160[type-component]',
-      '48:28 TACTIQL1160[declare-prop]', '53:31 TACTIQL1160[declare-prop]', '58:20 TACTIQL1160[declare-prop]',
+      '16:11 TACTIQL1160[type-component]', '21:11 TACTIQL1160[type-component]', '26:11 TACTIQL1160[type-component]',
+      '31:11 TACTIQL1160[type-component]', '36:11 TACTIQL1160[type-component]', '83:11 TACTIQL1160[type-component]',
+      '52:28 TACTIQL1160[declare-prop]', '58:31 TACTIQL1160[declare-prop]', '64:20 TACTIQL1160[declare-prop]',
     ]);
     const why = compile('untypedTags.tsx').diagnostics.map((d) => d.message);
     expect(why[0]).toMatch(/^"Nowhere" is typed any here \(the module '\.\/untypedTagsNowhere' it is imported from does not resolve\) and is given schema data, "todo"/);
@@ -2282,9 +2282,9 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // `show(todo: any)`: one for the component a JSX element and a call both hand the data to (`MemberAny`).
     const reported = compile('anyPlaces.tsx').diagnostics;
     expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
-      '8:29 TACTIQL1160[type-parameter]', '17:26 TACTIQL1160[type-parameter]', '26:27 TACTIQL1160[type-parameter]',
-      '35:33 TACTIQL1160[type-parameter]', '44:35 TACTIQL1160[type-parameter]', '59:24 TACTIQL1160[fix-type]',
-      '68:25 TACTIQL1160[fix-type]', '78:19 TACTIQL1160[annotate-parameter]',
+      '9:29 TACTIQL1160[type-parameter]', '18:26 TACTIQL1160[type-parameter]', '27:27 TACTIQL1160[type-parameter]',
+      '36:33 TACTIQL1160[type-parameter]', '45:35 TACTIQL1160[type-parameter]', '60:24 TACTIQL1160[fix-type]',
+      '69:25 TACTIQL1160[fix-type]', '79:19 TACTIQL1160[annotate-parameter]',
     ]);
     const why = reported.map((d) => d.message);
     expect(why[0]).toMatch(/^"todo" is schema data \(Todo\) passed as "todo" to "\{ todo \}" of <AnyProps>, which is typed any,/);
@@ -2552,7 +2552,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // and said nothing, where `{ field: 'text' }` at a member typed `string` selects text.
     const result = compile('libraryKeyLists.ts');
     expect(failures(result.diagnostics).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.recipe}`).sort()).toEqual(
-      ['23:84', '27:84', '31:67', '36:76', '40:75', '45:65'].map((at) => `${at} TACTIQL1352 plain-rows-that-name-the-fields`).sort());
+      ['24:84', '28:84', '32:67', '37:76', '41:75', '46:65'].map((at) => `${at} TACTIQL1352 plain-rows-that-name-the-fields`).sort());
     expect(failures(result.diagnostics)[0]!.message).toContain('by the names in "fields", typed string[], which nothing ties to Todo');
     const all = Object.fromEntries(result.operations.map((operation) => [operation.name, operation.document]));
     for (const read of [/author \{[^}]*\bname\b/, /\bdone\b/, /\btext\b/]) expect(all.libraryKeyLists_ListedQuery!).toMatch(read);
@@ -2834,7 +2834,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects the field named by a keyed helper and rejects reading whole schema data through an unbounded record', () => {
     const { diagnostics } = compile('keyedReads.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['15:43 TACTIQL1013[read-by-name]']);
+      .toEqual(['17:43 TACTIQL1013[read-by-name]']);
   });
 
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {
@@ -3599,7 +3599,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
       const document = operations.find((operation) => operation.name === `functionValueForms_${name}Query`)!.document;
       expect([name, /\btext\b/.test(document), /\bdone\b/.test(document)]).toEqual([name, true, true]);
     }
-    expect(errors('functionValueForms.ts')).toEqual(['41:10 TACTIQL1055']);
+    expect(errors('functionValueForms.ts')).toEqual(['42:10 TACTIQL1055']);
     expect(compile('functionValueForms.ts').diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
       expect.stringContaining('readers[index]'),
     ]);
@@ -3717,7 +3717,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
 
   it('says that an entry imported from a module that does not resolve compiles nothing (TACTIQL1353)', () => {
     // Was nothing: the call is not the generated startQuery(), so the module had no query and no diagnostic.
-    expect(errors('unresolvedGenerated.ts')).toEqual(['3:28 TACTIQL1353']);
+    expect(errors('unresolvedGenerated.ts')).toEqual(['4:28 TACTIQL1353']);
     expect(compile('unresolvedGenerated.ts').diagnostics[0]!.message).toContain('Import it from the generated schema module, "../graphql" from here');
   });
 
@@ -4260,7 +4260,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects what a function another call makes says by its type it reads, where rows go (ramda and remeda prop, library sweep G)', () => {
     // Was: `sortBy(prop('text'), todos)` and `indexBy(prop('text'), todos)` selected no text and said nothing (then TACTIQL1055).
     const name = 'byReferenceMade.ts';
-    expect(errors(name)).toEqual(['20:17 TACTIQL1055']);
+    expect(errors(name)).toEqual(['21:17 TACTIQL1055']);
     const docs = reportedDocuments(name);
     expect(['SortByProp', 'IndexByProp', 'SortRowsByProp'].filter((fn) => !/\btext\b/.test(docs[`byReferenceMade_${fn}Query`] ?? ''))).toEqual([]);
   });
@@ -4944,7 +4944,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('also uses whole ("Object.keys(settings)")');
     expect(compile('adhocGuardErrors.ts').diagnostics[0]!.message).toContain('(const limit = settings.limit;)');
     // `this` that is not the object the call is made in, or used whole: the message names it and what to write, which compiles.
-    expect(errors('adhocThis.ts')).toEqual(['10:35 TACTIQL1004', '22:64 TACTIQL1004', '38:66 TACTIQL1004']);
+    expect(errors('adhocThis.ts')).toEqual(['11:35 TACTIQL1004', '23:64 TACTIQL1004', '39:66 TACTIQL1004']);
     const [rebound, loose, whole] = compile('adhocThis.ts').diagnostics.map((diagnostic) => diagnostic.message);
     expect(rebound).toContain('it reads the "this" of the function given to api.query(), which is what api.query() calls it with');
     expect(rebound).toContain('Write it as an arrow function, (query) => ...');
@@ -5394,13 +5394,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect((await run('narrowedTypes.ts', 'OwnProperty')).value).toBe('todo 1 own');
     expect(errors('narrowedTypeErrors.ts')).toEqual([
       // A predicate, an assertion, through unknown, a cast, a structural predicate, an intersection.
-      '16:25 TACTIQL1085',
-      '22:10 TACTIQL1085',
-      '27:28 TACTIQL1085',
-      '33:10 TACTIQL1001',
-      '38:26 TACTIQL1085',
-      '42:10 TACTIQL1085',
-      '51:10 TACTIQL1085',
+      '17:25 TACTIQL1085',
+      '24:10 TACTIQL1085',
+      '29:28 TACTIQL1085',
+      '35:10 TACTIQL1001',
+      '40:26 TACTIQL1085',
+      '44:10 TACTIQL1085',
+      '53:10 TACTIQL1085',
     ]);
     // Each names what gives the data the type it cannot be.
     const messages = compile('narrowedTypeErrors.ts').diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1085').map((diagnostic) => diagnostic.message);

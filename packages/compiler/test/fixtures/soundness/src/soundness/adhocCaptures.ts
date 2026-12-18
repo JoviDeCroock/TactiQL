@@ -1,4 +1,4 @@
-import { connect, type Client } from '../graphql';
+import { connect } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // Two calls in flight at once: each reads the values around it as of its own call. Each
 // function starts a call, changes what the callback captures, starts another, and returns

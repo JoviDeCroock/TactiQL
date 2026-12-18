@@ -20,6 +20,7 @@ export function Bind(second: boolean) {
 export function Apply(second: boolean) {
   const todo = startQuery().todo({ id: '1' })!;
   const read = second ? doneOf : textOf;
+  // @ts-expect-error: apply() on a union of functions, on purpose
   return read.apply(undefined, [todo]);
 }
 

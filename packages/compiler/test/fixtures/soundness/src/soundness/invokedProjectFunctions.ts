@@ -27,6 +27,7 @@ export function Applied() {
 export function AppliedConst() {
   const todo = startQuery().todo({ id: '1' })!;
   const args = [todo] as const;
+  // @ts-expect-error: apply() given a readonly tuple, on purpose
   return [todo.id, readText.apply(null, args)];
 }
 
@@ -79,5 +80,5 @@ const named = (todo: Todo) => ({ name: todo.text });
 export function BoundResultOfSeveral(second: boolean) {
   const todo = startQuery().todo({ id: '1' })!;
   const pick = second ? authorOf : named;
-  return [todo.id, pick.bind(undefined)(todo).name];
+  return [todo.id, pick.bind(undefined)(todo)!.name];
 }

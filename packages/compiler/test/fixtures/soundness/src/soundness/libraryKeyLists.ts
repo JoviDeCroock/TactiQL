@@ -9,6 +9,7 @@ export function Listed(query: string) {
 }
 const OPTIONS = { fields: ['text', 'done'] as const };
 export function OptionsAsConst(query: string) {
+  // @ts-expect-error: `fields` is a mutable string[], as minisearch's is; options held `as const` are the form under test
   const index = new ListIndex(startQuery().todos({ limit: 2 }), { ...OPTIONS });
   return index.search(query).map((result) => result.id);
 }

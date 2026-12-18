@@ -1,4 +1,4 @@
-import { connect, type Client } from '../graphql';
+import { connect } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // `this` in an api.query() callback, where it is the instance or the object the call is made
 // in: what the callback reads of it is copied when the call is made. Each function starts a

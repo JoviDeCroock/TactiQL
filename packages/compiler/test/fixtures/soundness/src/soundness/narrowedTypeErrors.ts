@@ -13,12 +13,14 @@ function hasName(x: unknown): x is { name: string } {
 
 export function Predicate() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
+  // @ts-expect-error: a Todo narrowed to a User is never, on purpose
   return isUser(todo) ? todo.name : todo.text;
 }
 
 export function Assertion() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
   assertUser(todo);
+  // @ts-expect-error: a Todo asserted to be a User is never, on purpose
   return todo.name;
 }
 
