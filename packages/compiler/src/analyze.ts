@@ -12585,7 +12585,7 @@ export class ModuleAnalysis extends Operations {
       if (external) {
         // Library callees: what they call it with is what they were given. A prop or a member by name too (see `spreadHandedByName`).
         if (!this.isCallLike(node) || input.name !== undefined || input.nested) {
-          this.spreadHandedByName(node, input, fn, entry, expression, [receiver, ...others]);
+          this.spreadHandedByName(node, input, fn, entry, expression, [receiver, ...others], inputs.filter((other) => other !== input));
           continue;
         }
         const targets = this.rowTargets(this.union([receiver, ...others.filter((other) => !this.isFunctionLiteral(other))]));
@@ -12649,33 +12649,26 @@ export class ModuleAnalysis extends Operations {
    * that parameter (or to its member, for a slot one member down). Was: passed over, and what it reads not fetched. When
    * nothing beside it carries the data, TACTIQL1018 at the name.
    */
-  private spreadHandedByName(node: CallLike, input: Input, fn: FnNode | undefined, entry: Entry, expression: Ast.Node, others: readonly (Ast.Node | undefined)[]): void {
+  private spreadHandedByName(node: CallLike, input: Input, fn: FnNode | undefined, entry: Entry, expression: Ast.Node, others: readonly (Ast.Node | undefined)[],
+    named: readonly Input[]): void {
     // Followed already by `libraryKeys`' walk: a `const` of a function literal, through its value, and a function inside an
     // object below a prop or member (`components={{ Option: TodoOption }}`, said there of another module's).
     if (!fn || this.isFunctionLiteral(fn) || input.nested || input.name === undefined) return;
-    // Only where the package's declared type hands that parameter its own type parameter (`getOptionLabel: (option: Option)
-    // => string` of `Select<Option>`), which it fills with what it is given here: not a type the code named (a context's
-    // `value: (todo: Todo) => unknown`), nor a value it only copies (`Object.assign(r, { render })`).
-    const signature = this.signatureOf(node);
-    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
-    if (!declaration) return;
-    const declared = this.facts.declaredSignature(declaration);
-    const own = declared.typeParameters ?? [];
-    if (!own.length) return;
-    const callables = this.unionMembers(this.genericMember([this.facts.parameterType(declared, input.index)], input.name)
-      .map((type) => this.withoutNullish(type))).flatMap((type) => this.facts.callSignaturesOf(type));
-    const handed = (index: number, path: readonly string[]) => callables.some((callable) => {
-      if (index >= callable.parameters.length) return false;
-      let type: Sync.Type | undefined = this.facts.parameterType(callable, index);
-      if (path.length) type = this.facts.propertyType(this.withoutNullish(type), path[0]!);
-      return !!type && own.some((parameter) => this.typeMentions(type!, parameter, 0));
+    const byName = this.handedByName(node, input.index, input.name);
+    if (!byName) return;
+    const slots = entry.slots.flatMap((slot) => {
+      const through = slot.path.length <= 1 ? byName.handed(slot.index, slot.path) : undefined;
+      return through ? [{ slot, through }] : [];
     });
-    const slots = entry.slots.filter((slot) => slot.path.length <= 1 && handed(slot.index, slot.path));
     if (!slots.length) return;
     const sources = others.filter((other): other is Ast.Node => !!other && (this.carriedAt(other).length > 0 || this.heldTypenames(this.typeAt(other)).length > 0));
     const targets = sources.length ? this.rowTargets(this.union(sources)) : [];
-    for (const slot of slots) {
-      const rows = this.compatible(targets, this.schema.possibleTypes(slot.on));
+    for (const { slot, through } of slots) {
+      // A member the package's type does not name, that reaches the function through its own type parameter (react-window
+      // 2's `rowComponent: (props: { index, style } & RowProps) => ...`): the data the code gives at that member of the prop
+      // typed by the parameter (`rowProps={{ todos }}`, typed by a mapped type over it), not anything beside it.
+      const rows = this.compatible(through === true ? targets : this.handedThrough(node, through, slot.path[0]!, named, byName.declared),
+        this.schema.possibleTypes(slot.on));
       if (!rows.length) {
         const callee = this.calleeText(node);
         const label = this.text(expression);
@@ -12687,6 +12680,89 @@ export class ModuleAnalysis extends Operations {
       }
       this.addSpread(rows, slot, entry, node, undefined);
     }
+  }
+
+  /**
+   * For `spreadHandedByName` and `libraryKeys`: how code out of sight hands the data to a function given by name at a
+   * prop or member (`name`, of the argument at `index`). `handed(index, path)` says it for the function's parameter at
+   * `index` (or its member `path[0]`): `true` where the package's declared type for it names one of the package's own type
+   * parameters, which it fills with what it is given beside it (`getOptionLabel: (option: Option) => string` of
+   * `Select<Option>`); the type parameter itself where the member is not named but the parameter takes the type parameter
+   * whole beside what it names (`(props: { index, style } & RowProps) => ...`); undefined where neither: a type the code
+   * named (a context's `value: (todo: Todo) => unknown`), or a value the package only copies.
+   */
+  private handedByName(node: CallLike, index: number, name: string): {
+    declared: Sync.Signature; handed: (index: number, path: readonly string[]) => true | Sync.Type | undefined;
+  } | undefined {
+    const signature = this.signatureOf(node);
+    const declaration = this.checker.isUnknownSignature(signature) ? undefined : signature.declaration?.resolve();
+    if (!declaration) return undefined;
+    const declared = this.facts.declaredSignature(declaration);
+    const own = declared.typeParameters ?? [];
+    if (!own.length) return undefined;
+    const { TypeFlags } = this.host.backend.sync;
+    const callables = this.unionMembers(this.genericMember([this.facts.parameterType(declared, index)], name)
+      .map((type) => this.withoutNullish(type))).flatMap((type) => this.facts.callSignaturesOf(type));
+    const handed = (at: number, path: readonly string[]): true | Sync.Type | undefined => {
+      for (const callable of callables) {
+        if (at >= callable.parameters.length) continue;
+        const parameter = this.withoutNullish(this.facts.parameterType(callable, at));
+        const type = path.length ? this.facts.propertyType(parameter, path[0]!) : parameter;
+        if (type && own.some((each) => this.typeMentions(type, each, 0))) return true;
+        if (type || !path.length) continue;
+        const parts = parameter.flags & TypeFlags.Intersection ? (parameter as Sync.UnionOrIntersectionType).getTypes() : [parameter];
+        const through = parts.find((part) => own.includes(part.id));
+        if (through) return through;
+      }
+      return undefined;
+    };
+    return { declared, handed };
+  }
+
+  /**
+   * For `libraryKeys`: whether a function declaration of the project with a body, given by name at a prop or a member of an
+   * object argument (`rowComponent={TextRow}`), is followed where it is given (`spreadHandedByName`): the package's type
+   * hands each of its reads of the data (its fragment's slots) the data given beside it, or, with no read of the data, its
+   * first parameter takes what the package is given. Then what it reads is selected there, and nothing else is needed.
+   */
+  private followedByName(node: CallLike, value: Ast.Node, fn: FnNode): boolean {
+    const k = this.kind;
+    if (!fn.body || isExternalPath(fn.getSourceFile().fileName)) return false;
+    const holder = value.parent?.kind === k.JsxExpression ? value.parent.parent : value.parent;
+    let place: { index: number; name: string } | undefined;
+    if (holder?.kind === k.JsxAttribute && !this.isCallLike(node)) {
+      const name = this.nameOfProperty((holder as Ast.JsxAttribute).name);
+      if (name !== undefined) place = { index: 0, name };
+    } else if ((holder?.kind === k.PropertyAssignment || holder?.kind === k.ShorthandPropertyAssignment) && holder.parent?.kind === k.ObjectLiteralExpression &&
+      this.isCallLike(node)) {
+      const name = this.nameOfProperty((holder as Ast.PropertyAssignment).name);
+      const index = (node.arguments ?? []).findIndex((argument) => same(this.skipOuter(argument), holder.parent!));
+      if (name !== undefined && index >= 0) place = { index, name };
+    }
+    if (!place) return false;
+    const byName = this.handedByName(node, place.index, place.name);
+    if (!byName) return false;
+    const slots = this.host.entryFor(fn)?.slots ?? [];
+    if (!slots.length) return byName.handed(0, []) !== undefined;
+    return slots.every((slot) => slot.path.length <= 1 && byName.handed(slot.index, slot.path) !== undefined);
+  }
+
+  /**
+   * For `spreadHandedByName`: the data given at member `member` of the prop or member beside it that the package types by
+   * its type parameter `through` (`rowProps={{ todos }}` of `rowProps: ExcludeForbiddenKeys<RowProps>`, a mapped type over
+   * it): where the value is an object the compiler reads, that member's; else what the whole value holds.
+   */
+  private handedThrough(node: CallLike, through: Sync.Type, member: string, named: readonly Input[], declared: Sync.Signature): readonly Target[] {
+    const out: Target[] = [];
+    for (const other of named) {
+      if (other.name === undefined || other.spread || other.nested || this.isFunctionLiteral(this.skipOuter(other.expression))) continue;
+      const typed = this.genericMember([this.facts.parameterType(declared, other.index)], other.name).map((type) => this.withoutNullish(type));
+      if (!typed.some((type) => type.id === through.id || (type.isMappedType() && this.typeMentions(type, through.id, 0)))) continue;
+      const value = this.resolve(other.expression);
+      const written = value.members?.get(member);
+      out.push(...this.rowTargets(written ? this.union(written) : value));
+    }
+    return out;
   }
 
   /**
@@ -17669,8 +17745,11 @@ export class ModuleAnalysis extends Operations {
           : variable?.initializer && this.isFunctionLiteral(this.skipOuter(variable.initializer)) ? this.skipOuter(variable.initializer) as FnNode : undefined;
         const takesItem = !!given?.body && !isExternalPath(given.getSourceFile().fileName) &&
           given.parameters.some((parameter) => this.facts.direct(this.withoutNullish(this.typeAt(parameter.name))).length > 0);
-        // (One that takes an item itself is followed where it is handed, `spreadsByReference`: a function beside the data.)
-        if (takesItem && !this.handlerType(type)) followedFunction = true;
+        // (One that takes an item itself is followed where it is handed, `spreadsByReference`: a function beside the data. So is
+        // one given at a prop or member whose every read of the data the package's type hands it, `spreadHandedByName`.)
+        if ((takesItem || (depth === 0 && given?.kind === k.FunctionDeclaration && this.followedByName(node, value, given))) && !this.handlerType(type)) {
+          followedFunction = true;
+        }
         if (depth > 0 && given?.body && !takesItem && !isExternalPath(given.getSourceFile().fileName)) {
           // Of this module: followed as one written in place, and said where it is given.
           if (given.getSourceFile().fileName === this.file) {
