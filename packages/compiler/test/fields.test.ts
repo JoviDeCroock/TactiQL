@@ -20,31 +20,12 @@ import {
   type LinkedOperation,
 } from '../src/index.ts';
 import type { BackendName } from '../src/backend.ts';
-import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
-import { countRequests } from '../bench/app.ts';
-import { withinMeasure } from './measures.ts';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { checkReasons } from './reasons.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
 const examples = join(here, '..', '..', '..', 'examples');
-
-function checkReasons(compiler: Compiler, operations: readonly LinkedOperation[]) {
-  const index = readIndex(compiler);
-  const empty: string[] = [];
-  const kinds = new Set<string>();
-  for (const operation of operations) {
-    for (const row of operationFields(compiler, operation, index).rows) {
-      if (!row.because.length) empty.push(`${operation.name} ${row.path}`);
-      for (const entry of row.because) {
-        kinds.add(entry.kind);
-        // A null check or type narrowing on the object itself never guards a field.
-        if ('ignoredGuard' in entry && entry.ignoredGuard) expect(entry.ignoredGuard.text).not.toMatch(/__typename/);
-      }
-    }
-  }
-  expect(empty).toEqual([]);
-  return kinds;
-}
 
 describe('every kind of because is one the sources add', () => {
   // Every note linking and analysis put on a field they add (`note: ...` of a field node, and
@@ -103,17 +84,6 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
     const kinds = checkReasons(compiler, operations);
     expect([...kinds].sort()).toEqual([...BECAUSE_KINDS].sort());
   }, compileLimit(30));
-
-  it('gives every field of every operation of the soundness fixtures a reason, and names no null test as a guard', async () => {
-    const own = await Compiler.create(resolveConfig({ root: join(app, '..', 'soundness'), schema: 'schema.graphql', backend }));
-    const counted = countRequests(own);
-    try {
-      checkReasons(own, own.check().operations);
-      withinMeasure('fieldsSoundness', counted);
-    } finally {
-      own.close();
-    }
-  }, compileLimit(MEASURES.fieldsSoundness.cpu));
 
   it('joins why --brief rows on operation, path and when', () => {
     for (const name of ['conditions.tsx', 'TodoItem.tsx', 'variables.ts', 'policy.tsx', 'ArgEdge.tsx']) {
