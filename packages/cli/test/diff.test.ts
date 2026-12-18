@@ -3,8 +3,7 @@
  * time), `check` of the whole project fails on a stale one (TACTIQL1340) and on one the config
  * asks for that is missing (TACTIQL1341), and notes once that a project without one can have
  * it; `diff` reads the base's with git show and says what the working tree's change costs;
- * `init` turns it on for a new project and says so. Each runs the CLI in a process of its
- * own, in a git repository of its own.
+ * `init` turns it on for a new project and says so. Each runs in a git repository of its own.
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,10 +11,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
+import { runCli } from './in-process.ts';
 import { LIST_ITEM_COST } from '@tactiql/compiler';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const bin = join(here, '..', 'bin', 'tactiql.js');
 const fixture = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'app');
 /** Inside the repository, so that the generated module resolves `@tactiql/runtime`. */
 const scratchRoot = join(here, '.scratch');
@@ -23,9 +22,10 @@ mkdirSync(scratchRoot, { recursive: true });
 const scratch = realpathSync(mkdtempSync(join(scratchRoot, 'diff-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function tactiql(cwd: string, ...args: string[]) {
-  const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
+/** Each command in this process, on a compiler of its own, as a process of its own would run it. */
+async function tactiql(cwd: string, ...args: string[]) {
+  const result = await runCli(cwd, args);
+  return { ...result, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
 }
 
 function git(cwd: string, ...args: string[]) {
@@ -71,7 +71,7 @@ export function Add() {
 };
 
 /** A project in a git repository of its own, on branch main, with the config given and the schema module (no snapshot). */
-function project(name: string, config: object = { schema: 'schema.graphql' }): string {
+async function project(name: string, config: object = { schema: 'schema.graphql' }): Promise<string> {
   const root = join(scratch, name);
   mkdirSync(join(root, 'src'), { recursive: true });
   copyFileSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
@@ -80,7 +80,7 @@ function project(name: string, config: object = { schema: 'schema.graphql' }): s
   for (const [file, text] of Object.entries(FILES)) writeFileSync(join(root, file), text);
   // The schema module first, then the config the test is about.
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', snapshot: false }));
-  expect(tactiql(root, 'codegen').status).toBe(0);
+  expect((await tactiql(root, 'codegen')).status).toBe(0);
   writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify(config));
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'add', '-A');
@@ -91,19 +91,19 @@ function project(name: string, config: object = { schema: 'schema.graphql' }): s
 const SNAPSHOT = 'tactiql.operations.graphql';
 
 describe('the snapshot in codegen and check', () => {
-  it('an upgrading project: check passes and says the one command; codegen --snapshot writes it, codegen keeps it, check fails when it is stale', () => {
-    const root = project('upgrade');
-    const before = tactiql(root, 'check');
+  it('an upgrading project: check passes and says the one command; codegen --snapshot writes it, codegen keeps it, check fails when it is stale', async () => {
+    const root = await project('upgrade');
+    const before = await tactiql(root, 'check');
     expect(before.status).toBe(0);
     const note = `Note: no operations snapshot: "pnpm exec tactiql codegen --snapshot" writes ${SNAPSHOT}`;
     expect(before.stderr).toContain(note);
-    expect(tactiql(root, 'check', '--json').json.notes).toEqual([expect.stringContaining('"pnpm exec tactiql codegen --snapshot" writes')]);
+    expect((await tactiql(root, 'check', '--json')).json.notes).toEqual([expect.stringContaining('"pnpm exec tactiql codegen --snapshot" writes')]);
     // Only a check of the whole project: a module checked alone says nothing about it.
-    expect(tactiql(root, 'check', 'src/List.tsx').stderr).not.toContain('Note:');
+    expect((await tactiql(root, 'check', 'src/List.tsx')).stderr).not.toContain('Note:');
     // codegen without --snapshot writes none.
-    expect(tactiql(root, 'codegen').stdout).not.toContain(SNAPSHOT);
+    expect((await tactiql(root, 'codegen')).stdout).not.toContain(SNAPSHOT);
 
-    const first = tactiql(root, 'codegen', '--snapshot');
+    const first = await tactiql(root, 'codegen', '--snapshot');
     expect(first.stdout).toContain(`Wrote ${SNAPSHOT}\n`);
     const text = readFileSync(join(root, SNAPSHOT), 'utf8');
     // Places, not lines: the module and the function around the code.
@@ -111,23 +111,23 @@ describe('the snapshot in codegen and check', () => {
     // Read in a row and in the panel given one todo: from the row, which is why every todo has it.
     expect(text).toContain('    #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`\n    text  # per item of todos(limit: 50)\n');
     // Kept from now on: the file is there.
-    expect(tactiql(root, 'codegen').stdout).toContain(`Up to date: ${SNAPSHOT}\n`);
-    expect(tactiql(root, 'check').stderr).not.toContain('Note:');
-    expect(tactiql(root, 'codegen', '--check').status).toBe(0);
+    expect((await tactiql(root, 'codegen')).stdout).toContain(`Up to date: ${SNAPSHOT}\n`);
+    expect((await tactiql(root, 'check')).stderr).not.toContain('Note:');
+    expect((await tactiql(root, 'codegen', '--check')).status).toBe(0);
 
     // A read added without codegen: check fails, naming the command; codegen --check too, writing nothing.
     writeFileSync(join(root, 'src', 'Details.tsx'), DETAILS.replace('{todo.text}', '{todo.text}{todo.done}'));
-    const stale = tactiql(root, 'check', '--json');
+    const stale = await tactiql(root, 'check', '--json');
     expect(stale.status).toBe(1);
     expect(stale.json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1340', file: SNAPSHOT, topic: 'costs', recipe: expect.objectContaining({ id: 'run-codegen' }) })]);
     expect(stale.json.diagnostics[0].message).toContain('Run "pnpm exec tactiql codegen" and commit it');
-    expect(tactiql(root, 'check', 'src/Details.tsx').status).toBe(0);
-    const ci = tactiql(root, 'codegen', '--check', '--json');
+    expect((await tactiql(root, 'check', 'src/Details.tsx')).status).toBe(0);
+    const ci = await tactiql(root, 'codegen', '--check', '--json');
     expect(ci.status).toBe(1);
     expect(ci.json.stale).toEqual([SNAPSHOT]);
     expect(readFileSync(join(root, SNAPSHOT), 'utf8')).toBe(text);
     // codegen: one line added for the read, and the one above it that says where.
-    expect(tactiql(root, 'codegen').stdout).toContain(`Wrote ${SNAPSHOT}\n`);
+    expect((await tactiql(root, 'codegen')).stdout).toContain(`Wrote ${SNAPSHOT}\n`);
     const added = readFileSync(join(root, SNAPSHOT), 'utf8').split('\n').filter((line) => !text.split('\n').includes(line));
     // addTodo's response carries nothing for it: the list it inserts into holds the new todo, and
     // a list is asked again for an insert, not given the fields of other queries.
@@ -136,60 +136,60 @@ describe('the snapshot in codegen and check', () => {
       '    #@ read at src/Details.tsx › Details · from src/List.tsx › List `todos.find((todo) => todo.id === selected)`',
       '    done  # per item of todos(limit: 50)',
     ]);
-    expect(tactiql(root, 'check').status).toBe(0);
+    expect((await tactiql(root, 'check')).status).toBe(0);
 
     // A merge conflict in it: codegen writes it again without reading it.
     writeFileSync(join(root, SNAPSHOT), `<<<<<<< HEAD\n${text}=======\n${text}>>>>>>> other\n`);
-    expect(tactiql(root, 'check').status).toBe(1);
-    expect(tactiql(root, 'codegen').status).toBe(0);
-    expect(tactiql(root, 'check').status).toBe(0);
+    expect((await tactiql(root, 'check')).status).toBe(1);
+    expect((await tactiql(root, 'codegen')).status).toBe(0);
+    expect((await tactiql(root, 'check')).status).toBe(0);
   }, compileLimit(6));
 
-  it('a config that asks for it: missing is TACTIQL1341 at the config; snapshot: false is neither kept nor noted', () => {
-    const root = project('asked', { schema: 'schema.graphql', snapshot: true });
-    const missing = tactiql(root, 'check', '--json');
+  it('a config that asks for it: missing is TACTIQL1341 at the config; snapshot: false is neither kept nor noted', async () => {
+    const root = await project('asked', { schema: 'schema.graphql', snapshot: true });
+    const missing = await tactiql(root, 'check', '--json');
     expect(missing.status).toBe(1);
     expect(missing.json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1341', file: 'tactiql.config.json', topic: 'costs' })]);
-    expect(tactiql(root, 'codegen').stdout).toContain(`Wrote ${SNAPSHOT}\n`);
-    expect(tactiql(root, 'check').status).toBe(0);
+    expect((await tactiql(root, 'codegen')).stdout).toContain(`Wrote ${SNAPSHOT}\n`);
+    expect((await tactiql(root, 'check')).status).toBe(0);
 
-    const off = project('off', { schema: 'schema.graphql', snapshot: false });
-    const checked = tactiql(off, 'check');
+    const off = await project('off', { schema: 'schema.graphql', snapshot: false });
+    const checked = await tactiql(off, 'check');
     expect(checked.status).toBe(0);
     expect(checked.stderr).not.toContain('Note:');
-    expect(tactiql(off, 'codegen', '--snapshot').status).toBe(2);
+    expect((await tactiql(off, 'codegen', '--snapshot')).status).toBe(2);
   }, compileLimit(2));
 
-  it('a project with errors: codegen leaves the snapshot as it is and says why; check reports the errors, not the snapshot', () => {
-    const root = project('errors', { schema: 'schema.graphql', snapshot: 'ops/operations.graphql' });
-    expect(tactiql(root, 'codegen').stdout).toContain('Wrote ops/operations.graphql\n');
+  it('a project with errors: codegen leaves the snapshot as it is and says why; check reports the errors, not the snapshot', async () => {
+    const root = await project('errors', { schema: 'schema.graphql', snapshot: 'ops/operations.graphql' });
+    expect((await tactiql(root, 'codegen')).stdout).toContain('Wrote ops/operations.graphql\n');
     // Schema data handed to code out of sight that takes a todo: TACTIQL1007.
     writeFileSync(join(root, 'src', 'Details.tsx'), `declare function show(todo: Todo): string;\n${DETAILS.replace('{todo.text}', '{show(todo)}')}`);
-    const codegen = tactiql(root, 'codegen');
+    const codegen = await tactiql(root, 'codegen');
     expect(codegen.status).toBe(0);
     expect(codegen.stderr).toContain('Not written: ops/operations.graphql: the project has errors');
-    const check = tactiql(root, 'check', '--json');
+    const check = await tactiql(root, 'check', '--json');
     expect(check.json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).not.toContain('TACTIQL1340');
   }, compileLimit(2));
 
-  it('check --fix applies TACTIQL1340\'s fix: it writes the snapshot as codegen does, says so and exits 0; a missing one (TACTIQL1341) has no fix and names the command', () => {
-    const root = project('fix', { schema: 'schema.graphql', snapshot: true });
-    expect(tactiql(root, 'codegen').status).toBe(0);
+  it('check --fix applies TACTIQL1340\'s fix: it writes the snapshot as codegen does, says so and exits 0; a missing one (TACTIQL1341) has no fix and names the command', async () => {
+    const root = await project('fix', { schema: 'schema.graphql', snapshot: true });
+    expect((await tactiql(root, 'codegen')).status).toBe(0);
     const text = readFileSync(join(root, SNAPSHOT), 'utf8');
     writeFileSync(join(root, SNAPSHOT), `# stale snapshot\n${text}`);
-    const fixed = tactiql(root, 'check', '--fix', '--json');
+    const fixed = await tactiql(root, 'check', '--fix', '--json');
     expect([fixed.status, fixed.json.ok, fixed.json.diagnostics]).toEqual([0, true, []]);
     expect(fixed.json.fixed).toEqual([{ code: 'TACTIQL1340', file: SNAPSHOT, line: 1, column: 1, description: `Write ${SNAPSHOT} again`, changed: [SNAPSHOT] }]);
     expect(readFileSync(join(root, SNAPSHOT), 'utf8')).toBe(text);
 
     writeFileSync(join(root, SNAPSHOT), `# stale snapshot\n${text}`);
-    const printed = tactiql(root, 'check', '--fix');
+    const printed = await tactiql(root, 'check', '--fix');
     expect(printed.status).toBe(0);
     expect(printed.stderr).toContain(`Fixed TACTIQL1340 at ${SNAPSHOT}:1:1: Write ${SNAPSHOT} again (changed ${SNAPSHOT})\nApplied 1 fix(es)\n`);
     expect(readFileSync(join(root, SNAPSHOT), 'utf8')).toBe(text);
 
     rmSync(join(root, SNAPSHOT));
-    const missing = tactiql(root, 'check', '--fix', '--json');
+    const missing = await tactiql(root, 'check', '--fix', '--json');
     expect([missing.status, missing.json.fixed]).toEqual([1, []]);
     expect(missing.json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1341', message: expect.stringContaining('Run "pnpm exec tactiql codegen" and commit it.') })]);
     expect(missing.json.diagnostics[0].fix).toBeUndefined();
@@ -197,8 +197,8 @@ describe('the snapshot in codegen and check', () => {
 });
 
 describe('a rename the snapshot does not have yet', () => {
-  it('codegen --check, check and diff name the operations, <Later> parts and persisted ids that changed with a module that took a directory, and the file that caused it', () => {
-    const root = project('renames', { schema: 'schema.graphql', snapshot: true });
+  it('codegen --check, check and diff name the operations, <Later> parts and persisted ids that changed with a module that took a directory, and the file that caused it', async () => {
+    const root = await project('renames', { schema: 'schema.graphql', snapshot: true });
     // Story's query renders Live (src/later/Live.tsx), whose <Later> holds Comments; Feed spreads Item's fragment (src/parts/Item.tsx).
     const files: Record<string, string> = {
       'src/Story.tsx': `import { startQuery } from './graphql';
@@ -237,7 +237,7 @@ export function Feed() {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       writeFileSync(join(root, file), text);
     }
-    expect(tactiql(root, 'codegen').status).toBe(0);
+    expect((await tactiql(root, 'codegen')).status).toBe(0);
     git(root, 'add', '-A');
     git(root, 'commit', '-q', '-m', 'snapshot');
     // A module of each file name comes, as deep: src/later/Live.tsx and src/parts/Item.tsx take their directories.
@@ -245,9 +245,9 @@ export function Feed() {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       writeFileSync(join(root, file), 'export function Other() {\n  return null;\n}\n');
     }
-    const ci = tactiql(root, 'codegen', '--check');
-    const check = tactiql(root, 'check', '--json');
-    const diff = tactiql(root, 'diff');
+    const ci = await tactiql(root, 'codegen', '--check');
+    const check = await tactiql(root, 'check', '--json');
+    const diff = await tactiql(root, 'diff');
     const ids = /FeedQuery keeps its name, its persisted id (\w{12}) is now (\w{12})\. .*StoryQuery keeps its name, its persisted id (\w{12}) is now (\w{12})\./.exec(ci.stdout)!;
     const note = "Renamed, because a module's name takes the directories that tell it apart from another module of its file name, and gives them back when that one goes. " +
       `src/parts/Item.tsx, since src/admin/Item.tsx has the same file name: FeedQuery keeps its name, its persisted id ${ids[1]} is now ${ids[2]}. ` +
@@ -274,23 +274,23 @@ export function Feed() {
 });
 
 describe('tactiql diff', () => {
-  it("says what the working tree's change costs against the base's snapshot, in three formats", () => {
-    const root = project('diff', { schema: 'schema.graphql', snapshot: true });
+  it("says what the working tree's change costs against the base's snapshot, in three formats", async () => {
+    const root = await project('diff', { schema: 'schema.graphql', snapshot: true });
     // The base has no snapshot yet: says so, and how to get one.
-    const none = tactiql(root, 'diff');
+    const none = await tactiql(root, 'diff');
     expect(none.status).toBe(0);
     expect(none.stdout).toMatch(/^The base, main \(merge base \w{9}\), has no tactiql\.operations\.graphql: there is nothing to compare with\. Run "pnpm exec tactiql codegen --snapshot", commit tactiql\.operations\.graphql/);
-    expect(tactiql(root, 'diff', '--json').json).toMatchObject({ ok: true, base: { ref: 'main', snapshot: null }, operations: [] });
+    expect((await tactiql(root, 'diff', '--json')).json).toMatchObject({ ok: true, base: { ref: 'main', snapshot: null }, operations: [] });
 
-    tactiql(root, 'codegen');
+    await tactiql(root, 'codegen');
     git(root, 'add', '-A');
     git(root, 'commit', '-q', '-m', 'snapshot');
     git(root, 'checkout', '-q', '-b', 'feature');
-    expect(tactiql(root, 'diff').stdout).toMatch(/^tactiql diff against main \(merge base \w{9}\): no operation changes\.\n$/);
+    expect((await tactiql(root, 'diff')).stdout).toMatch(/^tactiql diff against main \(merge base \w{9}\): no operation changes\.\n$/);
 
     // The details panel reads the todo's comments: fetched for every todo of the list.
     writeFileSync(join(root, 'src', 'Details.tsx'), DETAILS.replace('{todo.text}', '{todo.text}{todo.comments({ first: 5 }).map((comment) => <i key={comment.id}>{comment.body}</i>)}'));
-    const text = tactiql(root, 'diff');
+    const text = await tactiql(root, 'diff');
     expect(text.status).toBe(0);
     const head = text.stdout.split('\n')[0]!;
     expect(head).toMatch(/^tactiql diff against main \(merge base \w{9}\): 1 operation changed\.$/);
@@ -301,21 +301,21 @@ describe('tactiql diff', () => {
       `      why every item: ${LIST_ITEM_COST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n` +
       '  persisted id  \\w{12} → \\w{12}\n$',
     ));
-    const markdown = tactiql(root, 'diff', '--markdown').stdout;
+    const markdown = (await tactiql(root, 'diff', '--markdown')).stdout;
     expect(markdown).toContain('<summary><code>ListQuery</code>: + comments(first: 5) { body id }   up to 5 · per item of todos(limit: 50) · at most 250</summary>');
-    const json = tactiql(root, 'diff', '--json').json;
+    const json = (await tactiql(root, 'diff', '--json')).json;
     expect(json).toMatchObject({ version: 1, ok: true, base: { ref: 'main', mergeBase: true }, counts: { 'list-field': 1, 'new-operation': 0 } });
     expect(json.operations[0].changes[0]).toMatchObject({ kind: 'list-field', limit: 'up to 5', perItemOf: ['todos(limit: 50)'], atMost: 250, everyItem: LIST_ITEM_COST });
 
     // --fail-on: exit code 1 when a change of those kinds is there; an unknown kind is a usage error.
-    expect(tactiql(root, 'diff', '--fail-on', 'new-operation').status).toBe(0);
-    const failing = tactiql(root, 'diff', '--fail-on', 'new-operation,list-field');
+    expect((await tactiql(root, 'diff', '--fail-on', 'new-operation')).status).toBe(0);
+    const failing = await tactiql(root, 'diff', '--fail-on', 'new-operation,list-field');
     expect(failing.status).toBe(1);
     expect(failing.stderr).toContain('1 change(s) of a kind --fail-on names (new-operation, list-field).');
-    expect(tactiql(root, 'diff', '--fail-on', 'expensive').status).toBe(2);
+    expect((await tactiql(root, 'diff', '--fail-on', 'expensive')).status).toBe(2);
     // --base: another ref; one git does not know is a usage error.
-    expect(tactiql(root, 'diff', '--base', 'HEAD').stdout).toMatch(/^tactiql diff against HEAD \(merge base \w{9}\): 1 operation changed\./);
-    expect(tactiql(root, 'diff', '--base', 'nope').status).toBe(2);
+    expect((await tactiql(root, 'diff', '--base', 'HEAD')).stdout).toMatch(/^tactiql diff against HEAD \(merge base \w{9}\): 1 operation changed\./);
+    expect((await tactiql(root, 'diff', '--base', 'nope')).status).toBe(2);
   }, compileLimit(6));
 
   it('with files: only what an edit of them costs, the operations they start or their fragments are part of', () => {
@@ -354,10 +354,10 @@ describe('a snapshot committed before arguments were kept on one line', () => {
   const FILTER = '{ done: false, authorIds: ["an-author-with-a-rather-long-id", "another-author"] }';
   const WRAPPED = '{\n  done: false\n  authorIds: ["an-author-with-a-rather-long-id", "another-author"]\n}';
 
-  it('diff says no change, check says once that it is stale, and codegen writes it on one line', () => {
-    const root = project('wrapped', { schema: 'schema.graphql', snapshot: true });
+  it('diff says no change, check says once that it is stale, and codegen writes it on one line', async () => {
+    const root = await project('wrapped', { schema: 'schema.graphql', snapshot: true });
     writeFileSync(join(root, 'src', 'List.tsx'), FILES['src/List.tsx']!.replace('todos({ limit: 50 })', "todos({ limit: 50, filter: { done: false, authorIds: ['an-author-with-a-rather-long-id', 'another-author'] } })"));
-    expect(tactiql(root, 'codegen').status).toBe(0);
+    expect((await tactiql(root, 'codegen')).status).toBe(0);
     const text = readFileSync(join(root, SNAPSHOT), 'utf8');
     expect(text).toContain(`  todos(filter: ${FILTER}, limit: 50) {  # list · up to 50\n`);
     expect(text).toContain(`    text  # per item of todos(filter: ${FILTER}, limit: 50)\n`);
@@ -366,35 +366,35 @@ describe('a snapshot committed before arguments were kept on one line', () => {
     git(root, 'commit', '-q', '-m', 'wrapped');
     git(root, 'checkout', '-q', '-b', 'feature');
 
-    const diff = tactiql(root, 'diff');
+    const diff = await tactiql(root, 'diff');
     expect(diff.status).toBe(0);
     expect(diff.stdout).toMatch(/^tactiql diff against main \(merge base \w{9}\): no operation changes\.\n$/);
-    const check = tactiql(root, 'check', '--json');
+    const check = await tactiql(root, 'check', '--json');
     expect(check.status).toBe(1);
     expect(check.json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1340', file: SNAPSHOT })]);
     expect(check.json.diagnostics[0].message).toContain('Run "pnpm exec tactiql codegen" and commit it');
-    expect(tactiql(root, 'codegen').stdout).toContain(`Wrote ${SNAPSHOT}\n`);
+    expect((await tactiql(root, 'codegen')).stdout).toContain(`Wrote ${SNAPSHOT}\n`);
     expect(readFileSync(join(root, SNAPSHOT), 'utf8')).toBe(text);
-    expect(tactiql(root, 'check').status).toBe(0);
+    expect((await tactiql(root, 'check')).status).toBe(0);
   }, compileLimit(5));
 });
 
 describe('tactiql init', () => {
-  it('says how to start the snapshot, and the check after it passes until then', () => {
+  it('says how to start the snapshot, and the check after it passes until then', async () => {
     const root = join(scratch, 'init');
     mkdirSync(root);
     writeFileSync(join(root, 'schema.graphql'), 'type Query { hello: String }');
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx' }, include: ['src'] }));
-    const init = tactiql(root, 'init');
+    const init = await tactiql(root, 'init');
     expect(init.status).toBe(0);
     // Not asked for in the config: a check passes before the first "tactiql codegen --snapshot".
     expect(readFileSync(join(root, 'tactiql.config.ts'), 'utf8')).not.toContain('snapshot');
     expect(init.stdout).toContain(`- Snapshot: none yet; "pnpm exec tactiql codegen --snapshot" writes ${SNAPSHOT} (every request the app sends, field by field)`);
     // The next steps name the command in the package manager's form that never downloads (this scratch project sits under the repository's pnpm lockfile).
     expect(init.stdout).toContain(`  - Once a screen reads data: "pnpm exec tactiql codegen --snapshot", and commit ${SNAPSHOT} with each change`);
-    expect(tactiql(root, 'check').stderr).toContain('Note: no operations snapshot: "pnpm exec tactiql codegen --snapshot" writes');
+    expect((await tactiql(root, 'check')).stderr).toContain('Note: no operations snapshot: "pnpm exec tactiql codegen --snapshot" writes');
     // Once it is there, init says it is kept.
-    expect(tactiql(root, 'codegen', '--snapshot').status).toBe(0);
-    expect(tactiql(root, 'init').stdout).toContain(`- Snapshot: ${SNAPSHOT}, every request the app sends, field by field, with where each field is read`);
+    expect((await tactiql(root, 'codegen', '--snapshot')).status).toBe(0);
+    expect((await tactiql(root, 'init')).stdout).toContain(`- Snapshot: ${SNAPSHOT}, every request the app sends, field by field, with where each field is read`);
   });
 });
