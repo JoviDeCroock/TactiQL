@@ -33,6 +33,8 @@ const CONFIG_FILES = ['tactiql.config.ts', 'tactiql.config.mts', 'tactiql.config
 
 /** A module the compiler can read: TypeScript or JavaScript, not a declaration file, not a package's. */
 const SOURCE = /\.[cm]?[jt]sx?$/;
+/** A file that may be a project's operations snapshot (its config names it): opened, it starts its project to say. */
+const GRAPHQL = /\.(graphql|gql)$/;
 
 /** The config of the project a file is in: the nearest tactiql.config.* above it. */
 export function configAbove(file: string): string | undefined {
@@ -75,7 +77,8 @@ class Server {
   /** Projects stopped, as `tactiql/status` reports them. */
   private readonly stopped: ReturnType<Project['status']>[] = [];
   /** By URI: two URIs of one file (a symbolic link) are two documents of one path. */
-  private readonly documents = new Map<string, Document & { project: Project | undefined }>();
+  /** Each open document, by URI; `aside`: not a module (an operations snapshot), its project only watches it. */
+  private readonly documents = new Map<string, Document & { project: Project | undefined; aside: boolean }>();
   private initialized = false;
   private shuttingDown = false;
   private finished = false;
@@ -199,19 +202,22 @@ class Server {
         const { text, edits } = applyChanges(before, contentChanges);
         document.text = text;
         document.version = textDocument.version;
-        document.project?.change(document, edits, before);
+        // An operations snapshot is checked as the file on disk: at its save, or a change of the file.
+        if (!document.aside) document.project?.change(document, edits, before);
         return;
       }
       case 'textDocument/didSave': {
         const document = this.document((params as { textDocument: { uri: string } }).textDocument.uri);
-        document?.project?.save(document);
+        if (document?.aside) document.project?.saveAside(document);
+        else document?.project?.save(document);
         return;
       }
       case 'textDocument/didClose': {
         const document = this.document((params as { textDocument: { uri: string } }).textDocument.uri);
         if (!document) return;
         this.documents.delete(document.uri);
-        document.project?.close(document);
+        if (document.aside) document.project?.closeAside(document);
+        else document.project?.close(document);
         return;
       }
       case 'workspace/didChangeWatchedFiles':
@@ -237,19 +243,24 @@ class Server {
   private opened(item: TextDocumentItem): void {
     const path = pathOf(item.uri);
     if (!path) return;
-    const document = { uri: item.uri, path, version: item.version, text: item.text, overlaid: false, project: undefined as Project | undefined };
+    const aside = GRAPHQL.test(path);
+    const document = { uri: item.uri, path, version: item.version, text: item.text, overlaid: false, project: undefined as Project | undefined, aside };
     const before = this.documents.get(item.uri);
     this.documents.set(item.uri, document);
     const project = this.projectOf(path);
     // Opened again: its project replaces the document (below); another one, or none (a config added or removed since), closes it.
-    if (before?.project && before.project !== project) before.project.close(before);
+    if (before?.project && (before.project !== project || before.aside !== aside)) {
+      if (before.aside) before.project.closeAside(before);
+      else before.project.close(before);
+    }
     if (!project) return;
     document.project = project;
-    project.open(document);
+    if (aside) project.openAside(document);
+    else project.open(document);
   }
 
   private projectOf(path: string): Project | undefined {
-    if (!SOURCE.test(path) || /\.d\.[cm]?ts$/.test(path) || path.includes('/node_modules/')) return undefined;
+    if (!(SOURCE.test(path) || GRAPHQL.test(path)) || /\.d\.[cm]?ts$/.test(path) || path.includes('/node_modules/')) return undefined;
     const configFile = configAbove(path);
     if (!configFile) return undefined;
     let project = this.projects.get(configFile);
@@ -341,7 +352,7 @@ class Server {
   /** What the read at a position of an open document fetches (`Project.hover`); null elsewhere, and for a text that is no longer the document's. */
   private async hover(params: HoverParams): Promise<Hover | null> {
     const document = this.document(params.textDocument.uri);
-    if (!document?.project) return null;
+    if (!document?.project || document.aside) return null;
     const found = await document.project.hover(document, params.position);
     return found && { contents: { kind: 'markdown', value: found.markdown }, range: found.range };
   }
@@ -349,7 +360,7 @@ class Server {
   /** Every read of the field read, or declared in the generated module, at a position of an open document (`Project.references`); null elsewhere, as for a hover. */
   private async references(params: ReferenceParams): Promise<Location[] | null> {
     const document = this.document(params.textDocument.uri);
-    if (!document?.project) return null;
+    if (!document?.project || document.aside) return null;
     return document.project.references(document, params.position, params.context?.includeDeclaration === true);
   }
 

@@ -418,4 +418,56 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       }
     }
   });
+
+  it('starts the project of a stale operations snapshot opened with none of its modules, and shows TACTIQL1340 on it as tactiql check --json does; a .graphql file that is not the snapshot stops it again', { timeout: compileLimit(20) }, async () => {
+    const root = project('snapshot-alone');
+    const snapshot = join(root, 'tactiql.operations.graphql');
+    const stale = `# stale snapshot from editor smoke\n${readFileSync(snapshot, 'utf8')}`;
+    writeFileSync(snapshot, stale);
+    const cli = JSON.parse(spawnSync(process.execPath, [bin, 'check', '--json'], { cwd: root, encoding: 'utf8' }).stdout) as { diagnostics: { code: string; range: { start: { line: number; column: number } } }[] };
+    const reported = cli.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1340');
+    expect(reported).toHaveLength(1);
+    const client = new LspClient(root);
+    try {
+      await client.initialize({ closeDelay: 0 });
+      let mark = client.mark;
+      client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(snapshot), languageId: 'graphql', version: 1, text: stale } });
+      await client.checked('full', mark);
+      const shown = client.last(uriOf(snapshot), mark);
+      expect(codes(shown.diagnostics)).toEqual(['TACTIQL1340']);
+      expect(shown.diagnostics[0]!.range.start).toEqual({ line: reported[0]!.range.start.line - 1, character: reported[0]!.range.start.column - 1 });
+      const [action] = await client.request<Action[]>('textDocument/codeAction', { textDocument: { uri: uriOf(snapshot) }, range: shown.diagnostics[0]!.range, context: { diagnostics: shown.diagnostics } });
+      expect(action!.edit.documentChanges.map((change) => change.textDocument)).toEqual([{ uri: uriOf(snapshot), version: 1 }]);
+
+      // Fixed on disk and saved: the whole check clears it.
+      expect(spawnSync(process.execPath, [bin, 'check', '--fix'], { cwd: root, encoding: 'utf8' }).status).toBe(0);
+      const fixed = readFileSync(snapshot, 'utf8');
+      mark = client.mark;
+      client.notifyAll([changing(snapshot, 2, fixed), saving(snapshot), watched([snapshot, 2])]);
+      await client.checked('full', mark);
+      expect(client.last(uriOf(snapshot), mark)).toEqual({ uri: uriOf(snapshot), diagnostics: [] });
+
+      // Closed: nothing of the project is open, it stops.
+      client.notify('textDocument/didClose', { textDocument: { uri: uriOf(snapshot) } });
+      for (;;) {
+        const status = await client.request<{ projects: unknown[] }>('tactiql/status', null);
+        if (!status.projects.length) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+
+      // The schema, opened alone: its project starts, finds it is not the snapshot, and stops with nothing published for it.
+      mark = client.mark;
+      const schema = join(root, 'schema.graphql');
+      client.notify('textDocument/didOpen', { textDocument: { uri: uriOf(schema), languageId: 'graphql', version: 1, text: readFileSync(schema, 'utf8') } });
+      for (;;) {
+        const status = await client.request<{ projects: unknown[]; stopped: unknown[] }>('tactiql/status', null);
+        if (!status.projects.length && status.stopped.length === 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(client.published(uriOf(schema), mark)).toEqual([]);
+      expect(client.checks(mark)).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
+  });
 });

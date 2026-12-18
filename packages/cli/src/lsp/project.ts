@@ -71,6 +71,8 @@ export class Project {
   readonly documents = new Map<string, Document>();
   /** Every open document of each path, by URI. */
   private readonly opened = new Map<string, Map<string, Document>>();
+  /** Open documents that are no module, by URI: the project runs for one only if it is its operations snapshot. */
+  private readonly aside = new Map<string, Document>();
 
   private readonly host: ProjectHost;
   /** Text with the commands it names as this project runs them (`npx --no -- tactiql codegen`), as the CLI prints them. */
@@ -139,7 +141,54 @@ export class Project {
         `reads other types there than tactiql checks with. Run \`tactiql codegen\` to write ${message.stale.length > 1 ? 'them' : 'it'}.`));
     }
     for (const path of this.documents.keys()) this.schedule.queue(path);
+    // The operations snapshot is open: the whole check says whether it is stale.
+    if (this.snapshotOpen()) this.schedule.wantFull();
     this.schedule.now();
+    this.closeIfIdle();
+  }
+
+  /** Whether the operations snapshot is open (as a document aside). */
+  private snapshotOpen(): boolean {
+    return this.snapshot !== undefined && [...this.aside.values()].some((document) => document.path === this.snapshot);
+  }
+
+  /** Nothing of the project is open (no module, not its snapshot): it stops after `closeDelay`. */
+  private closeIfIdle(): void {
+    if (this.documents.size || this.snapshotOpen() || (this.state !== 'ready' && this.aside.size)) return;
+    clearTimeout(this.closeTimer);
+    this.closeTimer = setTimeout(() => void this.shutdown(), this.host.closeDelay);
+  }
+
+  /**
+   * A document opened that is no module (a .graphql file): if it is the operations snapshot, the
+   * whole check runs, which says whether it is stale, on its URI; else, with no module open, the
+   * project stops again (known once it has started, from its config).
+   */
+  openAside(document: Document): void {
+    this.revive();
+    clearTimeout(this.closeTimer);
+    this.closeTimer = undefined;
+    this.aside.set(document.uri, document);
+    if (this.state !== 'ready') return;
+    if (document.path === this.snapshot) {
+      this.schedule.wantFull();
+      this.schedule.now();
+    }
+    this.closeIfIdle();
+  }
+
+  /** A document aside saved: the operations snapshot is checked again, as the file on disk. */
+  saveAside(document: Document): void {
+    if (this.aside.get(document.uri) !== document || document.path !== this.snapshot) return;
+    this.revive();
+    this.schedule.wantFull();
+    this.schedule.now();
+  }
+
+  closeAside(document: Document): void {
+    if (this.aside.get(document.uri) !== document) return;
+    this.aside.delete(document.uri);
+    this.closeIfIdle();
   }
 
   /** A worker that ended on its own (not closed) starts again at the next document event. */
@@ -224,10 +273,7 @@ export class Project {
       for (const open of this.documents.keys()) this.schedule.queue(open);
       this.schedule.now();
     }
-    if (!this.documents.size) {
-      clearTimeout(this.closeTimer);
-      this.closeTimer = setTimeout(() => void this.shutdown(), this.host.closeDelay);
-    }
+    this.closeIfIdle();
   }
 
   /** Makes a document the one its path is checked as; what is published of the path moves from `base`, the text it is in. */

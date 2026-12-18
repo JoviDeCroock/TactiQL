@@ -292,7 +292,9 @@ calling it, data cast to `any`); when you stop typing, what the queries of every
 with the queries of other modules their reads are part of, so that an edit in one file shows and
 clears problems in another, open or not; on save, the whole project, as `tactiql check` reports it
 (an operations snapshot that is not what codegen would write is a problem of its file, whose quick
-fix, also from the problems list, writes it again). The whole project is also checked again after a
+fix, also from the problems list, writes it again; opening the snapshot alone, with none of the
+project's modules open, checks the whole project for it, and on each save of it, which takes as long
+as `tactiql check`). The whole project is also checked again after a
 change on disk that can move problems into files you have not opened: a module of the project
 created, changed or deleted, the snapshot written, or the config, the schema or a tsconfig changed.
 A step shows only what it can know: a problem only a later step sees stays until that step runs,
