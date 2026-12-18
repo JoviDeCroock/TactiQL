@@ -8,7 +8,9 @@
  *   modules, every open document, and every file with a diagnostic of kind `file` (with the modules
  *   of the stage that found it). It knows their operations and those of other modules their reads
  *   are part of; what it finds in a file it did not check is added there, never clearing anything.
- * - `full`, on save: `check()` with its notes. It knows everything, for every file.
+ * - `full`, on save: `check()` with its notes. It knows everything, for every file. What it finds
+ *   that a check of the open documents finds too is of kind `file`, with those modules: the next
+ *   `file` stage checks them, and clears it once it is no longer true.
  *
  * Each diagnostic published for a file has the kind of the stage that first knows it. A stage
  * replaces, in the files it covered, the kinds it knows, and keeps the others as they were: a

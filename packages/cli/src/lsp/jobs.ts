@@ -22,6 +22,7 @@ export function runJob(c: Compiler, job: Job): JobResult {
   const wire = wireOf((file) => c.sourceTextOf(file));
   const covered: string[] = [];
   const outside: string[] = [];
+  const scope: string[] = [];
   const diagnostics: WireDiagnostic[] = [];
   // The file a module is known by in the project (its analysis's).
   const modules = (files: readonly string[]) => files.flatMap((file) => {
@@ -64,6 +65,17 @@ export function runJob(c: Compiler, job: Job): JobResult {
   } else {
     // What tactiql check reports: the operations snapshot's diagnostic too.
     const checked = checkedProject(c);
+    // What a file stage would find of it, checking the open documents: the kind it may clear.
+    const open = job.files.filter((file) => c.analyze(file));
+    let linked: Set<string> | undefined;
+    const linkedKeys = () => {
+      if (!linked) {
+        const found = open.length ? c.check(open) : undefined;
+        linked = new Set(found ? [...found.diagnostics, ...c.checkedNotes(found, open)].map(keyOf) : []);
+      }
+      return linked;
+    };
+    scope.push(...open.map((file) => c.analyze(file)!.file));
     const keysOf = new Map<string, Set<string>>();
     const scopedKeys = (file: string) => {
       let keys = keysOf.get(file);
@@ -72,11 +84,12 @@ export function runJob(c: Compiler, job: Job): JobResult {
       return keys;
     };
     for (const diagnostic of checked.diagnostics) {
-      diagnostics.push(wire(diagnostic, kindOf(diagnostic, ownOf(diagnostic.file), scopedKeys(diagnostic.file))));
+      const kind = kindOf(diagnostic, ownOf(diagnostic.file), scopedKeys(diagnostic.file));
+      diagnostics.push(wire(diagnostic, kind === 'project' && linkedKeys().has(keyOf(diagnostic)) ? 'file' : kind));
     }
     covered.push(...c.sourceFiles());
   }
-  return { type: 'result', stage: job.stage, generation: job.generation, covered, outside, diagnostics, ms: performance.now() - started };
+  return { type: 'result', stage: job.stage, generation: job.generation, covered, outside, scope, diagnostics, ms: performance.now() - started };
 }
 
 /** A text as the checker holds it: without a leading byte order mark. */

@@ -137,6 +137,8 @@ export class Schedule {
       this.fileQueue.clear();
     } else if (this.idleDue && this.fullWanted) {
       stage = 'full';
+      // What a file stage checks now: what the whole check finds that it would find again is its to clear.
+      files = [...documents.keys()];
       this.fullWanted = false;
     } else {
       return undefined;

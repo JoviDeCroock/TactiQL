@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { copyTodos, LspClient, todos, uriOf, type Diagnostic } from './lspClient.ts';
+import { copyTodos, LspClient, todos, uriOf, writeProjectFile, type Diagnostic } from './lspClient.ts';
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-lsp-agree-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -18,6 +18,10 @@ const ITEM = readFileSync(join(todos, 'src', 'TodoItem.tsx'), 'utf8');
 const UNCALLED = ITEM.replace('user.avatar({ size: 24 })', 'user.avatar');
 /** TodoItem casting the user to `any` before the call: TACTIQL1160. */
 const CAST = ITEM.replace('user.avatar({ size: 24 })', '(user as any).avatar({ size: 24 })');
+/** A component whose field argument is a value of its module that a query elsewhere cannot import: TACTIQL1135 where that query renders it. */
+const reader = (name: string) => `import type { User } from './graphql';\nconst size = Number('16');\nexport function ${name}({ user }: { user: User }) { return <img src={user.avatar({ size })} />; }\n`;
+const ENTRY = "import { startQuery } from './graphql';\nimport { QAOne } from './QAOne';\nimport { QATwo } from './QATwo';\nexport function QAEntry() { const user = startQuery().viewer; return <p>{user.name}</p>; }\n";
+const RENDERS = ENTRY.replace('<p>{user.name}</p>', '<><QAOne user={user} /><QATwo user={user} /></>');
 const codes = (diagnostics: readonly Diagnostic[]) => diagnostics.map((diagnostic) => diagnostic.code);
 const saving = (path: string) => ({ method: 'textDocument/didSave', params: { textDocument: { uri: uriOf(path) } } });
 const changing = (path: string, version: number, text: string) =>
@@ -95,5 +99,37 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
         expect(await client.stop()).toBe(0);
       }
     });
+  });
+
+  it('clears at typing idle what a whole check found that the idle check finds again, after an undo (QA finding 3)', { timeout: compileLimit(10) }, async () => {
+    const root = project('undo-after-save');
+    const one = writeProjectFile(root, 'src/QAOne.tsx', reader('QAOne'));
+    const two = writeProjectFile(root, 'src/QATwo.tsx', reader('QATwo'));
+    const entry = writeProjectFile(root, 'src/QAEntry.tsx', ENTRY);
+    const client = new LspClient(root);
+    try {
+      await client.initialize();
+      let mark = client.mark;
+      client.open(one);
+      client.open(entry);
+      await client.covered('file', uriOf(entry), mark);
+      // QAEntry's query renders both: QAOne (open) and QATwo (closed) get TACTIQL1135, again in the whole check.
+      mark = client.mark;
+      client.change(entry, 2, RENDERS);
+      await client.covered('file', uriOf(entry), mark);
+      mark = client.mark;
+      client.notifyAll([saving(entry)]);
+      await client.checked('full', mark);
+      expect(codes(client.last(uriOf(one), mark).diagnostics)).toEqual(['TACTIQL1135']);
+      expect(codes(client.last(uriOf(two), mark).diagnostics)).toEqual(['TACTIQL1135']);
+      // Undone, not saved: the idle check clears both, as tactiql check would for these texts.
+      mark = client.mark;
+      client.change(entry, 3, ENTRY);
+      await client.covered('file', uriOf(entry), mark);
+      expect(client.last(uriOf(one)).diagnostics).toEqual([]);
+      expect(client.last(uriOf(two)).diagnostics).toEqual([]);
+    } finally {
+      expect(await client.stop()).toBe(0);
+    }
   });
 });

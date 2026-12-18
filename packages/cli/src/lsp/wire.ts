@@ -11,7 +11,7 @@ import { LineIndex, textHash, type Range } from './text.ts';
 export interface Job {
   type: 'job';
   stage: Stage;
-  /** For `module` and `file`: the modules to check. */
+  /** For `module` and `file`: the modules to check; for `full`, the open documents (what a `file` stage checks). */
   files: string[];
   /** Which state of the open documents the job checks: a result for an older one is dropped. */
   generation: number;
@@ -52,6 +52,8 @@ export interface JobResult {
   /** The modules checked, as the project names them; a file that is no module of the project is in `outside`. */
   covered: string[];
   outside: string[];
+  /** Of a `full` stage: the open modules a diagnostic of kind `file` was found again by checking (its entries' scope). */
+  scope: string[];
   diagnostics: WireDiagnostic[];
   ms: number;
 }
