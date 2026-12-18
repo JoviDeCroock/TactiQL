@@ -148,7 +148,11 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
   const text = () => view.text();
   /** The requests that went to the network, as log lines. */
   const sent = (log: RequestLog) => log.filter((entry) => entry.outcome === 'network').map(lineOf);
-  /** Settles what a mutation's result causes: the cache's refetches go out a microtask after it, their answers a few ms later. */
+  /**
+   * A pause that shows nothing more follows what a mutation's result caused. It is no wait for a
+   * request: on a busy machine one goes out later than it waits, so a request the test expects is
+   * waited for first (`until` on the log), and this pause only shows that no other follows.
+   */
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
   /**
    * The screen shows this, and the hooks' effects ran: Preact runs a mount's effects (urql's
@@ -307,6 +311,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     log.clear();
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;list: t1 Printer CLOSED, t2 Login OPEN;'), 150);
+    await until(() => expect(sent(log)).toHaveLength(2));
     await settle();
     expect(sent(log)).toEqual(['mutation setStatus (call)', `query TicketsQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
     expect(mutationOf(log).skipped?.map((skip) => skip.operation)).toEqual(['TicketQuery']);
@@ -318,6 +323,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await shown('ticket: t1 Printer OPEN Ada;old: t1 Printer OPEN Ada;');
     log.clear();
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
+    await until(() => expect(sent(log)).toHaveLength(2));
     await settle();
     expect(sent(log)).toEqual(['mutation setStatus (call)', `query UnlistedQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
     // No rule of tactiql's decided: the cache asked it by the types it can hold.
@@ -487,6 +493,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     // urql's document cache let go of both results at the first mutation: it does not ask them now.
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('timeline: t1 opened/status PENDING/status CLOSED;unlisted: t1 Printer CLOSED Ada;'));
+    await until(() => expect(sent(log)).toHaveLength(3));
     await settle();
     const id = mutationOf(log).id;
     expect(sent(log).sort()).toEqual(['mutation setStatus (call)', `query TimelineQuery (mutation: setStatus) after ${id}`, `query UnlistedQuery (mutation: setStatus) after ${id}`].sort());
@@ -522,6 +529,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     log.clear();
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('timeline: t1 opened/status PENDING/status CLOSED;contact: Lin;'));
+    // The contact's request changes nothing on the screen: it is waited for in the log.
+    await until(() => expect(sent(log)).toHaveLength(3));
     await settle();
     expect(server.after('TimelineQuery')).toHaveLength(1);
     // Each query shows a field of the ticket the result does not carry: the timeline, the contact.
@@ -552,6 +561,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     log.clear();
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('open: not found;'));
+    await until(() => expect(sent(log)).toHaveLength(2));
     await settle();
     expect(sent(log)).toEqual(['mutation setStatus (call)', `query OpenTicketQuery (mutation: setStatus) after ${mutationOf(log).id}`]);
     expect(log.find((entry) => entry.operation === 'OpenTicketQuery' && entry.outcome === 'network')!.cause?.rule).toBe('openTicket(run:status:) may stop matching');
@@ -629,6 +639,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(setStatus, 'setStatus', { id: 't1', status: 'CLOSED' });
     await until(() => expect(text()).toBe('ticket: t1 Printer CLOSED Ada;note: t1 CLOSED note call back;'));
     await until(() => expect(signals.map((signal) => signal.text())).toEqual(['t1 Printer CLOSED Ada', 't1 CLOSED note call back']));
+    await until(() => expect(server.after('NoteQuery')).toHaveLength(1));
     await settle();
     // The ticket: patched for the component and the signal, not asked. The note: one request for both.
     expect(server.after('TicketQuery')).toEqual([]);
@@ -653,6 +664,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await seen.mutate(addCommentLinked, 'addComment', { ticket: 't1', text: 'second' }, intoComments('t1', 'second'));
     await until(() => expect(server.after('CommentsQuery')).toHaveLength(1));
     await until(() => expect(text()).toBe('comments: t1 OPEN first/second;note: t1 OPEN note vip;other: t2 Login OPEN Grace;'));
+    // The note's request changes nothing on the screen: it is waited for in the log.
+    await until(() => expect(log.filter((entry) => entry.kind === 'query')).toHaveLength(2));
     await settle();
     const rules = Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [entry.operation, entry.cause?.rule]));
     expect(rules).toEqual({ CommentsQuery: 'inserts into Ticket.comments', NoteQuery: 'inserts into Ticket.comments' });
@@ -697,6 +710,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     log.clear();
     await seen.mutate(deleteTicket, 'deleteTicket', { id: 't1' }, { remove: (seen.queries.get('gone') as { ticket: unknown }).ticket });
     await until(() => expect(text()).toBe('gone: -;other: t2 Login OPEN Grace;list: t2 Login OPEN;'));
+    // The removal shows before the server is asked: both requests are waited for in the log.
+    await until(() => expect(log.filter((entry) => entry.kind === 'query')).toHaveLength(2));
     await settle();
     const rules = Object.fromEntries(log.filter((entry) => entry.kind === 'query').map((entry) => [`${entry.operation} ${(entry.variables as { id?: string }).id ?? ''}`, entry.cause?.rule]));
     expect(rules).toEqual({ 'TicketQuery t1': 'Ticket removed', 'TicketsQuery ': 'Ticket removed' });
@@ -732,6 +747,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     options?: object;
     /** Changes the server once the mutation is sent. */
     change?: (server: ReturnType<typeof helpdeskServer>) => void;
+    /** The requests the mutation causes, waited for in the log before the pause that shows no other follows. */
+    asks?: number;
   }
   /**
    * A screen (ticket t1, under a boundary of its own) whose query commits while a mutation's
@@ -778,6 +795,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await done;
     await until(() => expect(order).toContain('effects'));
     await painted();
+    await until(() => expect(sent(log)).toHaveLength(1 + (how.asks ?? 0)));
     await settle();
     const outcome = {
       order,
@@ -827,7 +845,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
 
   it('decides a query that commits while the result is on its way as a mounted one: one it asks is asked once, for the mutation, before urql subscribes or after', async () => {
     for (const from of ['cache', 'network'] as const) {
-      expect(await bothWays(documentCache, noteQuery, 'NoteQuery', { from, change: closedBy }), from).toEqual({
+      expect(await bothWays(documentCache, noteQuery, 'NoteQuery', { from, change: closedBy, asks: 1 }), from).toEqual({
         text: 'other: t2 Login OPEN Grace;ticket: t1 CLOSED note closed by Ada;',
         asked: 1,
         sent: ['mutation setStatus (call)', 'query NoteQuery (mutation: setStatus)'],
@@ -848,7 +866,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
         });
       }
       // The note is a field the result does not carry, of a ticket it returns: asked once, for the mutation.
-      expect(await bothWays(withGraphcache, noteQuery, 'NoteQuery', { from, change: closedBy }), from).toEqual({
+      expect(await bothWays(withGraphcache, noteQuery, 'NoteQuery', { from, change: closedBy, asks: 1 }), from).toEqual({
         text: 'other: t2 Login OPEN Grace;ticket: t1 CLOSED note closed by Ada;',
         asked: 1,
         sent: ['mutation setStatus (call)', 'query NoteQuery (mutation: setStatus)'],
@@ -864,9 +882,10 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
   /**
    * The comments of t1 shown, an insert into them with `refetch: false` on its way, and a second
    * reader of the same query mounting: the result lands as it commits (`window`) or once urql's
-   * hook subscribed. What goes to the server must not depend on which.
+   * hook subscribed. What goes to the server must not depend on which. `asks`: the requests
+   * the insert causes, waited for in the log before the pause that shows no other follows.
    */
-  const insertWhileMounting = async (exchanges: readonly Exchange[], window: boolean) => {
+  const insertWhileMounting = async (exchanges: readonly Exchange[], window: boolean, asks: number) => {
     const server = helpdeskServer();
     const client = server.client(exchanges);
     const order: string[] = [];
@@ -887,6 +906,7 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
     await done;
     await until(() => expect(order).toContain('effects'));
     await painted();
+    await until(() => expect(sent(log)).toHaveLength(1 + asks));
     await settle();
     const outcome = {
       order,
@@ -906,8 +926,8 @@ export function refetchRuleScenarios(view: Omit<View, 'reset'>, bindings: Bindin
       ['document cache', documentCache, []],
       ['Graphcache', () => [graphcache(), afterCacheExchange()], ['CommentsQuery']],
     ] as const) {
-      const early = await insertWhileMounting(exchanges(), true);
-      const late = await insertWhileMounting(exchanges(), false);
+      const early = await insertWhileMounting(exchanges(), true, asked.length);
+      const late = await insertWhileMounting(exchanges(), false, asked.length);
       expect(early.order, name).toEqual(['commit', 'answered', 'effects']);
       expect(late.order, name).toEqual(['commit', 'effects', 'answered']);
       for (const outcome of [early, late]) {
