@@ -1,7 +1,7 @@
 import { forwardRef } from 'react';
 import { Nowhere } from './untypedTagsNowhere';
 import { Untyped } from 'qa-untyped-tags';
-import { NoExport } from './untypedTagsRow';
+import { AnyRow, NoExport } from './untypedTagsRow';
 import { startQuery, type Todo } from '../graphql';
 
 // Schema data handed to a JSX element is handed to a call of its component: `<Row todo={todo} />` says what
@@ -70,4 +70,9 @@ export function FollowedAnyConst() {
 export function TypedTag() {
   const todo = startQuery().todos({ limit: 1 })[0]!;
   return <Typed todo={todo} />;
+}
+
+export function AnyExportTag() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  return <AnyRow todo={todo} />;
 }

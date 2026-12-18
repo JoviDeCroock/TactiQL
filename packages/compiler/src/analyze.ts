@@ -23195,7 +23195,11 @@ export class ModuleAnalysis extends Operations {
     const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration && !(handle.resolve() as Ast.ModuleDeclaration | undefined)?.body);
     if (ambient) return `the module ${from} is declared without types`;
     const named = declaration.kind === k.ImportSpecifier ? (declaration as Ast.ImportSpecifier).propertyName ?? (declaration as Ast.ImportSpecifier).name : undefined;
-    return named ? `the module ${from} has no export "${named.getText()}"` : `what the module ${from} exports is typed any`;
+    if (!named) return `what the module ${from} exports is typed any`;
+    // An export that is there whose value the checker types any (`export const Session = createContext(...)` where
+    // `createContext` does not resolve) is not a missing one: that would send the reader to the wrong file.
+    const exported = this.checker.getExportsOfModule(module).some((symbol) => symbol.name === named.getText());
+    return exported ? `what the module ${from} exports as "${named.getText()}" is typed any` : `the module ${from} has no export "${named.getText()}"`;
   }
 
   /**

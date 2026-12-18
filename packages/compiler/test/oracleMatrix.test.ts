@@ -58,7 +58,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
   let followed = 0;
   let schema: GraphQLSchema;
   // The second oracle's counts, printed after the matrix: what it could not judge is said, not passed.
-  const ran = { programs: 0, loose: [] as string[], handed: 0, refusedAllSelected: 0, threw: 0 };
+  // Refused, with every read the run made selected: a false positive candidate, unless the run cannot reach what the
+  // refusal is about. A list's `next()` or iterator handed a function (`reads_*_next`, `reads_*_iteratorNext`) is called by
+  // the run only for the first item, so whether the others would be read is not explored; the rest are listed by name.
+  const refused = (names: readonly string[]) => {
+    const unexplored = names.filter((name) => /_(next|iteratorNext)$/.test(name));
+    const candidates = names.filter((name) => !unexplored.includes(name));
+    return `${names.length} refused with every read selected (${unexplored.length} next()/iterator cells, not explored; ` +
+      `${candidates.length} false positive candidates${candidates.length ? `: ${candidates.join(', ')}` : ''})`;
+  };
+  const ran = { programs: 0, loose: [] as string[], handed: 0, refusedAllSelected: [] as string[], threw: 0 };
 
   beforeAll(async () => {
     expect(all.length).toBe(2157);
@@ -80,7 +89,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
     if (checked === all.length) expect(followed).toBeGreaterThanOrEqual(738);
     // A report, not a check (Vitest shows no console.log of a test that passed).
     process.stdout.write(`oracle matrix on ${backend}: ${followed} of ${checked} followed; the second oracle: ${ran.programs} programs run; unjudged: ${ran.loose.length} with a read only near an error` +
-      `${ran.loose.length ? ` (${ran.loose.join(', ')})` : ''}, ${ran.handed} with reads of the data handed in; ${ran.refusedAllSelected} refused with every read selected; ` +
+      `${ran.loose.length ? ` (${ran.loose.join(', ')})` : ''}, ${ran.handed} with reads of the data handed in; ${refused(ran.refusedAllSelected)}; ` +
       `${ran.threw} refused that threw as written\n`);
   });
 
@@ -143,7 +152,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
       }
       if (verdicts.has('element')) ran.loose.push(cell.name);
       if (verdicts.has('unjudged-root')) ran.handed++;
-      if (errors.length && verdicts.size && [...verdicts].every((verdict) => verdict === 'selected')) ran.refusedAllSelected++;
+      if (errors.length && verdicts.size && [...verdicts].every((verdict) => verdict === 'selected')) ran.refusedAllSelected.push(cell.name);
       if (threw && errors.length) ran.threw++;
       if (errors.length) continue;
       const document = result.operations.map((operation) => operation.document).join('\n');
