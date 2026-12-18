@@ -27,6 +27,7 @@ tactiql print [files|names...]     the documents: variables, their source expres
 tactiql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
                                  with the conditions each operation fetches it under; --brief: one row per read and
                                  operation (line, column, text, kind, operation, path, when)
+tactiql why <Type.field>           every read of a field in the project, and the operations that fetch it for each
 tactiql persist [file]             write the persisted operations manifest
 tactiql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 tactiql explain [code]             explain a diagnostic and how to fix it
@@ -236,6 +237,14 @@ src/TodoItem.tsx:5:57: user.name
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo → TodoItem_Avatar_user: data.todoAdded.author.name
   in query TodoListQuery via TodoItem_todo → TodoItem_Avatar_user: data.todos_10fafee0.author.name
 ```
+
+`tactiql why Todo.text` lists every read of a field in the project, one line each: where it is, its text, and the
+operations that fetch the field because of it (`-> TodoListQuery data.todos_10fafee0.text`), with `when` for a
+conditional one. Ask it before renaming, removing or deprecating a field. A read on an interface the type implements
+counts, and so does, asked about an interface, a read on any type implementing it (the line says `on`). `--json` gives
+each read's `file`, `line`, `column`, `text`, `kind`, `on`, `field`, `arguments`, `deprecated` and `operations` (`name`,
+`path`, `via`, `when`, `sent`); a read the compiler lost (`untraced`) has none. When nothing reads the field the list is
+empty and the exit code 0; a type or field the schema does not have exits 2 and names the nearest one.
 
 `console.log(todo)` prints what the query fetched: the fields the code reads by name, not every field of the type. To see
 where a read lands, ask `tactiql why`; handing the data whole to `JSON.stringify()` or `Object.keys()` is an error (TACTIQL1351).

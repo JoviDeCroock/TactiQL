@@ -20,7 +20,10 @@ import {
   type CheckResult,
   type LinkedOperation,
 } from '../src/index.ts';
+import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
+import { countRequests } from '../bench/app.ts';
 import { computesNames } from '../src/scope.ts';
+import { withinMeasure } from './measures.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, 'fixtures', 'app');
@@ -101,9 +104,11 @@ describe.each<BackendName>(['typescript', 'tsrs'])('questions about one part of 
     const fresh = async () => (scoped = await Compiler.create(config));
     beforeAll(async () => {
       whole = await Compiler.create(config);
+      const counted = countRequests(whole);
       answerFromProject(whole);
       project = whole.check();
-    });
+      if (root === soundness) withinMeasure('scopeSoundness', counted);
+    }, compileLimit(MEASURES.scopeSoundness.cpu)); // the app's is smaller
     afterEach(() => {
       scoped?.close();
       scoped = undefined;
