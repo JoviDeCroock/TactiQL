@@ -1,7 +1,8 @@
 /**
  * The notes screen on the fixture client: addNote's payload wrapper (a text the server
  * cannot take adds no note, and the message of its `userErrors` shows next to the field;
- * one it takes is added, and the message goes), and the query's `pollInterval`.
+ * one it takes is added, and the message goes), the query's `pollInterval`, and "Updating…"
+ * while a note added asks the notes again (`isRefreshing`), which a poll does not show.
  */
 import '@preact/signals';
 import { Provider } from '@tactiql/runtime/preact';
@@ -13,8 +14,17 @@ import { defineFixture, mockClient } from '../src/graphql.testing';
 import { Notes } from '../src/Notes';
 
 const notes = [{ id: 'n1', text: 'Buy milk' }];
+/** Set by a test: the viewer's answer waits for `answer()`, a request in flight until then. */
+let slow = false;
+const waiting: (() => void)[] = [];
+const answer = () => waiting.splice(0).forEach((resolve) => resolve());
 const fixture = defineFixture({
-  query: { viewer: () => ({ id: 'u1', name: 'Alice', notes }) },
+  query: {
+    viewer: () => {
+      const viewer = () => ({ id: 'u1', name: 'Alice', notes: [...notes] });
+      return slow ? new Promise<ReturnType<typeof viewer>>((resolve) => waiting.push(() => resolve(viewer()))) : viewer();
+    },
+  },
   mutation: {
     addNote: ({ text }) => {
       if (!text.trim()) return { note: null, userErrors: [{ field: 'text', message: 'Write something first' }] };
@@ -77,6 +87,39 @@ it('asks the notes again every 30 seconds: a note added elsewhere shows', async 
     await vi.advanceTimersByTimeAsync(1_100);
     expect(text()).toContain('From the phone');
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('shows "Updating…" while a note added asks the notes again, and not while the poll does', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] });
+  try {
+    render(null, container);
+    render(<Provider value={mockClient(fixture)}><Suspense fallback={<p>Loading…</p>}><Notes /></Suspense></Provider>, container);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(text()).toContain('Buy milk');
+
+    // A poll's request, held: nothing says so.
+    slow = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(waiting).toHaveLength(1);
+    expect(text()).not.toContain('Updating…');
+    answer();
+    await vi.advanceTimersByTimeAsync(50);
+
+    // A note added asks the notes again: "Updating…" until they are in.
+    submit('Water the plants');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(waiting).toHaveLength(1);
+    expect(text()).toContain('Updating…');
+    expect(text()).not.toContain('Water the plants');
+    answer();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(text()).not.toContain('Updating…');
+    expect(text()).toContain('Water the plants');
+  } finally {
+    slow = false;
+    answer();
     vi.useRealTimers();
   }
 });
