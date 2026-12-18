@@ -2301,18 +2301,19 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('follows a component made by memo() or forwardRef() renamed by a const and picked by a condition, as a plain function, and says TACTIQL1055 at each branch it cannot see into', () => {
-    // Today: every pick is refused, and handed to a component only the first branch is marked (`fa`, not `fb`; `made()`,
-    // not `madeOther()`).
+    // Each one it may be is followed: both reads (`&&`: only the one it may render). A branch it cannot see into is
+    // TACTIQL1055, at the tag where it is rendered, and at each branch where it is handed to a component that renders it.
     expect(compile('wrappedAliases.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
-      '23:11 TACTIQL1055[render-each-by-name]', '29:11 TACTIQL1055[render-each-by-name]', '35:11 TACTIQL1055[render-each-by-name]',
-      '41:11 TACTIQL1055[render-each-by-name]', '47:11 TACTIQL1055[render-each-by-name]', '53:18 TACTIQL1055[render-each-by-name]',
-      '59:11 TACTIQL1055[render-each-by-name]', '68:29 TACTIQL1055[pass-function-written]', '74:11 TACTIQL1055[render-each-by-name]',
-      '80:11 TACTIQL1055[render-each-by-name]', '85:29 TACTIQL1055[pass-function-written]',
+      '74:11 TACTIQL1055[render-each-by-name]', '80:11 TACTIQL1055[render-each-by-name]',
+      '85:29 TACTIQL1055[pass-function-written]', '85:38 TACTIQL1055[pass-function-written]',
     ]);
     const docs = reportedDocuments('wrappedAliases.tsx');
-    for (const name of ['Conditional', 'Swapped', 'ThreeWay', 'Or', 'Nullish', 'And', 'Generic', 'Handed']) {
-      expect(docs[`wrappedAliases_${name}Query`], name).not.toMatch(/\btext\b/);
+    for (const name of ['Conditional', 'Swapped', 'Or', 'Nullish', 'Generic']) {
+      expect(flat(docs[`wrappedAliases_${name}Query`]!), name).toMatch(/\bdone\b.*\btext\b/);
     }
+    expect(flat(docs.wrappedAliases_ThreeWayQuery!)).toMatch(/\bdone\b.*\btags\b.*\btext\b/);
+    expect(docs.wrappedAliases_AndQuery).toMatch(/\btext\b/);
+    expect(flat(docs.wrappedAliases_HandedQuery!)).toMatch(/fragment wrappedAliases_Show_todo on Todo \{[^}]*\bdone\b[^}]*\btext\b/);
   });
 
   it('reports schema data copied by Object.assign into an object typed any, where it is copied', () => {
