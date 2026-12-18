@@ -31,7 +31,7 @@ export function App() {
   );
 }
 
-function Viewer() {
+export function Viewer() {
   const me = startQuery(viewer);
   if (!me) {
     return (
@@ -47,7 +47,7 @@ function Viewer() {
   );
 }
 
-function Latest() {
+export function Latest() {
   const todos = startQuery(latest);
   return (
     <ul id="latest">
@@ -58,7 +58,7 @@ function Latest() {
   );
 }
 
-function Row({ todo }: { todo: Todo }) {
+export function Row({ todo }: { todo: Todo }) {
   const mutation = startMutation();
   const [toggle, toggling] = useAction(async () => (await mutation.toggleTodo({ id: todo.id })).status);
   return (
@@ -75,11 +75,11 @@ function Row({ todo }: { todo: Todo }) {
   );
 }
 
-function Comments({ todo }: { todo: Todo }) {
+export function Comments({ todo }: { todo: Todo }) {
   return <span className="comments">{todo.comments({ first: 2 }).map((comment) => comment.body).join(', ')}</span>;
 }
 
-function Feed() {
+export function Feed() {
   const feed = startPages(
     (query, after: string | null = null) => query.todoPages({ first: 2, after }),
     (page) => (page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null),

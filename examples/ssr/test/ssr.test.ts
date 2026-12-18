@@ -133,10 +133,11 @@ describe('a page rendered on the server, hydrated in the browser', () => {
       expect(state.requests.filter((each) => each.from === 'server').every((each) => each.user === 'ada')).toBe(true);
       expect(asked('browser')).toEqual([]);
       expect(consoleOf(page)).not.toMatch(/error|hydrat|tactiql/i);
-      // A toggle: the mutation, and the list asked again.
+      // A toggle: the mutation, then what it changes asked again (the list and the feed).
       click(page, '.toggle');
-      await until(() => text(page, '.toggle') === 'Done', () => consoleOf(page));
-      expect(asked('browser')).toContain('App_Row_toggleTodoMutation');
+      await until(() => text(page, '.toggle') === 'Done' && asked('browser').length === 3, () => `${JSON.stringify(asked('browser'))} ${consoleOf(page)}`);
+      expect(asked('browser')[0]).toBe('App_Row_toggleTodoMutation');
+      expect(asked('browser').slice(1).sort()).toEqual(['App_Feed_feedPagesQuery', 'queries_latestQuery']);
       const before = asked('browser').length;
       // More: one page of the feed.
       click(page, '#more');
