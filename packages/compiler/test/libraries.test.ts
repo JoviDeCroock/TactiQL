@@ -88,6 +88,37 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     expect(errors('helperColumnsV9.tsx')).toEqual(['48:49 TACTIQL1019']);
   });
 
+  it("ties no type parameter of a helper's method to the rows, even one named as the helper's own", async () => {
+    // A package's helper whose method takes columns of the caller's rows under its own `TRow`, shadowing the helper's:
+    // a key there names a field of those rows, not of the data the helper was made for (was: `text` selected on Todo,
+    // nothing said).
+    const at = mkdtempSync(join(tmpdir(), 'tactiql-shadow-'));
+    try {
+      mkdirSync(join(at, 'src'));
+      mkdirSync(join(at, 'node_modules', 'shadow-helper'), { recursive: true });
+      copyFileSync(runtimeStub, join(at, 'src', 'runtime.d.ts'));
+      for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(at, name));
+      writeFileSync(join(at, 'node_modules', 'shadow-helper', 'package.json'), JSON.stringify({ name: 'shadow-helper', types: 'index.d.ts' }));
+      writeFileSync(join(at, 'node_modules', 'shadow-helper', 'index.d.ts'), 'type Column<TRow> = { key: keyof TRow & string };\n' +
+        'export interface Helper<TRow> {\n  columns<TRow>(columns: ReadonlyArray<Column<TRow>>): ReadonlyArray<Column<TRow>>;\n}\n' +
+        'export declare function createHelper<TRow>(): Helper<TRow>;\n' +
+        'export declare function useGrid<TRow>(options: { rows: readonly TRow[]; columns: ReadonlyArray<unknown> }): number;\n');
+      writeFileSync(join(at, 'src', 'Page.ts'), "import { createHelper, useGrid } from 'shadow-helper';\nimport { startQuery, type Todo } from './graphql';\n" +
+        "const helper = createHelper<Todo>();\nconst columns = helper.columns<{ text: string }>([{ key: 'text' }]);\n" +
+        'export function page() {\n  return useGrid({ rows: startQuery().todos({ limit: 2 }), columns });\n}\n');
+      const shadowed = await Compiler.create(resolveConfig({ root: at, schema: 'schema.graphql', backend, keyFields: false }));
+      try {
+        const result = shadowed.transform(join(at, 'src', 'Page.ts'))!;
+        expect(result.operations[0]!.document).not.toMatch(/\btext\b/);
+        expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`)).toEqual(['6:26 TACTIQL1352']);
+      } finally {
+        shadowed.close();
+      }
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  }, compileLimit(2));
+
   it('follows the data handed to a Table 8 table in each form its `TData[]` makes an app write', () => {
     // Was: only the first table of a module's columns selected what they read (`[...todos]` here); the others nothing.
     expect(fields('dataV8.tsx')).toEqual({

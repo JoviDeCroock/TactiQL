@@ -20841,9 +20841,10 @@ export class ModuleAnalysis extends Operations {
    * For `libraryColumn`: the type parameters of the type a helper's method is declared in that the declared types name
    * (`TFeatures` and `TData` of `ColumnHelper<TFeatures, TData>`, in `ReadonlyArray<ColumnDef<TFeatures, TData>>`), each with
    * what the receiver's type gives it (`createColumnHelper<typeof features, Todo>()`: `TData` is `Todo`), matched by name
-   * to the type alias or interface the receiver's type is. None where the receiver's type says no such thing.
+   * to the type alias or interface the receiver's type is, whatever they are called; each given the rows' type ties (see
+   * `libraryKeys`). None where the receiver's type says no such thing.
    */
-  private helperTies(call: Ast.CallExpression, declared: readonly Sync.Type[]): { id: number; type: Sync.Type }[] {
+  private helperTies(call: Ast.CallExpression, declared: readonly Sync.Type[], own: ReadonlySet<number>): { id: number; type: Sync.Type }[] {
     const k = this.kind;
     const callee = this.skipOuter(call.expression);
     if (callee.kind !== k.PropertyAccessExpression) return [];
@@ -20858,7 +20859,8 @@ export class ModuleAnalysis extends Operations {
     const gather = (type: Sync.Type | undefined, depth: number): void => {
       if (!type || depth > 6) return;
       if (type.isTypeParameter()) {
-        const at = names.indexOf(type.getSymbol()?.name ?? '');
+        // (The method's own, `<TColumns>`, is none of them, even under the same name.)
+        const at = own.has(type.id) ? -1 : names.indexOf(type.getSymbol()?.name ?? '');
         if (at >= 0) found.set(type.id, args[at]!);
         return;
       }
@@ -20927,7 +20929,7 @@ export class ModuleAnalysis extends Operations {
         const items = this.facts.isList(declared) ? this.listItemTypes(declared) : [];
         const types = (items.length > 0 && items.every((each) => each.isTypeParameter()) ? items.map(bare) : [bare(declared)])
           .filter((each): each is Sync.Type => !!each);
-        other(argument, types, this.helperTies(call, types));
+        other(argument, types, this.helperTies(call, types, own));
         const inner = this.skipOuter(argument);
         if (inner.kind === k.ObjectLiteralExpression || inner.kind === k.ArrayLiteralExpression) said = true;
       }
