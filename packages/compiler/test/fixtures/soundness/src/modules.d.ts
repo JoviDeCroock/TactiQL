@@ -1,4 +1,7 @@
-// React's and Preact's modules, for fixtures that import their hooks (under other names too).
+// React's and Preact's modules, for fixtures that import their hooks (under other names too). These are stubs, not
+// the packages' types: this ambient `react` wins over @types/react, so a type it lacks (`FC`, `ComponentType`) is an
+// error type here, not React's. What React's own types give a component (`FC<P>`, `forwardRef<T, P>`, ...) is tested
+// against the real declarations in fixtures/libraries (libraries.test.ts).
 declare module 'react' {
   export type ReactNode = unknown;
   // A component's props, as React's types infer them (looseHandoff*.tsx: `ComponentProps<typeof BarChart>` types the rows unknown).
@@ -36,7 +39,9 @@ declare module 'react' {
   }
   export function lazy<P>(load: () => Promise<{ default: (props: P) => JSX.Element | null }>): ExoticComponent<P>;
   export function memo<P>(component: (props: P) => JSX.Element | null): ExoticComponent<P>;
-  export function forwardRef<P, R>(render: (props: P, ref: R) => JSX.Element | null): ExoticComponent<P>;
+  // React's order of type arguments: the instance first, then the props.
+  export type Ref<T> = ((instance: T | null) => void) | { current: T | null } | null;
+  export function forwardRef<T, P>(render: (props: P, ref: Ref<T>) => JSX.Element | null): ExoticComponent<P>;
   export function Suspense(props: { fallback?: unknown; children?: unknown }): JSX.Element;
   // The DOM's attributes, as React declares them (children-columns fixtures: a prop the DOM takes is no key).
   export interface HTMLAttributes<T> { className?: string | undefined; id?: string | undefined; title?: string | undefined; onClick?: (event: { target: T }) => void }
