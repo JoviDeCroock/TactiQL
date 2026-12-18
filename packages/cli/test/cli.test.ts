@@ -1024,7 +1024,7 @@ describe('tactiql CLI', () => {
     expect((await tactiql('frobnicate', '--json')).json).not.toHaveProperty('nearest');
   });
 
-  it('print and why say whether they needed the whole project: scope, and a note on stderr', async () => {
+  it('print and why say whether they needed the whole project: scope, and a note on stderr', { timeout: compileLimit(9) }, async () => {
     // Answered by the modules that can reach what is asked about.
     expect((await tactiql('print', 'conditions_ConditionalQuery', '--json')).json.scope).toBe('callers');
     expect((await tactiql('why', 'src/conditions.tsx:10', '--brief', '--json')).json.scope).toBe('callers');
@@ -1041,8 +1041,10 @@ describe('tactiql CLI', () => {
     expect(missing.stdout).toBe('');
     expect(missing.status).toBe(2);
     expect((await tactiql('print', 'NoSuchOperationAnywhere', '--json')).json).toMatchObject({ ok: false, operations: [], diagnostics: [{ code: 'usage' }] });
-    // A module that declares globals is seen without an import: the walk up from it cannot be complete.
-    expect((await tactiql('print', 'src/soundness/declaredGlobalImpl.ts', '--json')).json.scope).toBe('project');
+    // A module that declares globals is seen without an import: the walk up from it cannot be complete. (In a process of
+    // its own: the compiler these tests share holds a whole check, which answers which operations include a fragment
+    // without a walk, and costs the question nothing.)
+    expect(tactiqlProcess('print', 'src/soundness/declaredGlobalImpl.ts', '--json').json.scope).toBe('project');
   });
 
   it('has help with an example for each command', async () => {

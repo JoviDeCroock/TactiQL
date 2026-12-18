@@ -408,6 +408,9 @@ export interface TextReads {
  * Reads of the generated schema module, which changes only with the schema or the config: a
  * change of either binds a new snapshot and drops everything kept.
  */
+/** The key of `checkedWhole` in the snapshot's data, which `bind` clears. */
+const WHOLE_CHECK = 'wholeCheck';
+
 const SCHEMA_READS: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
 /** The frame of an analysis (`id` its module) or a link (`link:` and its module), recording into its uses. */
@@ -5542,7 +5545,15 @@ export class Compiler implements AnalysisHost {
       name: stub.name, kind: 'query', file: stub.file, variables: stub.variables, feed: stub.feed!,
       sentBy: [...new Set(operations.flatMap((operation) => (operation.routes ?? []).filter((route) => route.feed === stub.name).map((route) => route.pages.name)))].sort(),
     }));
-    return { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
+    const result: CheckResult = { diagnostics: this.shown(unique(diagnostics)), operations, fed, manifest: manifestOf(operations), unsent };
+    // Kept for the snapshot: which operations include a fragment is then a filter of these (`operationsIncluding`).
+    if (!files) this.snapshotData.set(WHOLE_CHECK, result);
+    return result;
+  }
+
+  /** @internal The whole check made of this snapshot, if one was: every operation of the project, linked. */
+  checkedWhole(): CheckResult | undefined {
+    return this.snapshotData.get(WHOLE_CHECK) as CheckResult | undefined;
   }
 
   /** The operation each linked query was linked from, for its notes. */

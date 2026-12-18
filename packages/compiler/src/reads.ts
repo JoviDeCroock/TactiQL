@@ -163,8 +163,25 @@ export interface ReadHover {
   operations: { name: string; kind: string; when?: string; limits?: string }[];
   /** A read the compiler does not follow: the error's code and first sentence, in place of operations. */
   error?: { code: string; message: string };
+  /**
+   * Asked with `operations: 'known'` where the snapshot does not hold them yet: `operations` is empty and the Markdown says
+   * they are not computed yet; `hoverAt` without it computes them.
+   */
+  pending?: true;
   /** The hover's Markdown, made from the fields above. */
   markdown: string;
+}
+
+export interface HoverOptions {
+  /**
+   * `all` (the default): with the operations, whatever they cost; in a snapshot with no whole check, the first hover of a
+   * read in a fragment links every operation that includes it, which analyses every module those operations spread (on a
+   * large project, most of a check). `known`: what the read's module gives (its analysis: the field, the fragment, a
+   * deprecation, an untraced read's error), with the operations only where the snapshot holds them: a hover of this read
+   * made before, or a whole check (then they cost a lookup). Otherwise `pending`, for the editor to show at once and ask
+   * again without `known` when it has time.
+   */
+  operations?: 'all' | 'known';
 }
 
 /** The most operations a hover lists; the rest are counted. */
@@ -174,11 +191,31 @@ const HOVER_OPERATIONS = 6;
  * What an editor's hover says of the read at an offset: its field, the fragment it lands in, the operations that fetch it
  * because of it with their conditions and bounds (`up to 50 todos · up to 5 comments each · at most 250`); for a read
  * the compiler does not follow, the error instead. Undefined where nothing is read (the editor's own hover then).
- * The same `why` as `readAt` with `operations`: what the last check kept is reused, no other check is made.
+ * The same `why` as `readAt` with `operations`: what the last check kept is reused, no other check is made. With
+ * `operations: 'known'`, only what the module and the snapshot already hold (see `HoverOptions`).
  */
-export function hoverAt(compiler: Compiler, file: string, offset: number): ReadHover | undefined {
+export function hoverAt(compiler: Compiler, file: string, offset: number, options: HoverOptions = {}): ReadHover | undefined {
+  const held = compiler.perSnapshot('hovers', () => new Map<string, ReadHover>());
+  if (options.operations === 'known') {
+    const read = readAt(compiler, file, offset);
+    // (A read only `why` finds, of a value typed structurally that callers hand schema data to, needs the callers.)
+    if (!read) return compiler.checkedWhole() ? hoverAt(compiler, file, offset) : undefined;
+    const known = held.get(hoverKey(read));
+    if (known) return known;
+    if (read.kind === 'untraced') return hoverOf(read, read.diagnostics);
+    if (!compiler.checkedWhole()) return hoverOf(read, undefined);
+  }
   const read = readAt(compiler, file, offset, { operations: true });
   if (!read) return undefined;
+  const hover = hoverOf(read, read.diagnostics);
+  held.set(hoverKey(read), hover);
+  return hover;
+}
+
+const hoverKey = (read: ReadAt) => `${read.file}\u0000${read.start}\u0000${read.end}\u0000${read.kind}`;
+
+/** A hover of a read: with `diagnostics` and its operations, or without (`pending`, see `HoverOptions`). */
+function hoverOf(read: ReadAt, diagnostics: readonly ReadDiagnostic[] | undefined): ReadHover {
   const selected = ownCoordinates(read);
   const fields = selected.map((coordinate) => `${coordinate.type}.${coordinate.field}`);
   const root = read.roots[0];
@@ -191,10 +228,12 @@ export function hoverAt(compiler: Compiler, file: string, offset: number): ReadH
       : deprecated.map((coordinate) => `${coordinate.type}.${coordinate.field}: ${coordinate.deprecated}`).join('; ');
   }
   if (read.kind === 'untraced') {
-    const diagnostic = read.diagnostics.find((each) => each.severity === 'error') ?? read.diagnostics[0];
+    const diagnostic = diagnostics?.find((each) => each.severity === 'error') ?? diagnostics?.[0];
     hover.error = diagnostic
       ? { code: diagnostic.code, message: firstSentence(diagnostic.message) }
       : { code: '', message: `The compiler cannot follow "${read.untraced?.text ?? read.text}" back to a query or a parameter.` };
+  } else if (!diagnostics) {
+    hover.pending = true;
   } else {
     const seen = new Set<string>();
     for (const operation of read.operations ?? []) {
@@ -223,6 +262,7 @@ function hoverMarkdown(hover: Omit<ReadHover, 'markdown'>): string {
   const head = `**${hover.fields.join(' | ') || 'schema data'}**${hover.landsIn ? ` · in ${hover.landsIn.kind} \`${hover.landsIn.name}\`` : ''}` +
     (hover.deprecated !== undefined ? `\n\nDeprecated: ${hover.deprecated}` : '');
   if (hover.error) return `${head}\n\nNot fetched: ${hover.error.code ? `${hover.error.code} ` : ''}${hover.error.message}`;
+  if (hover.pending) return `${head}\n\nOperations: not computed yet.`;
   if (!hover.operations.length) return `${head}\n\nNo operation fetches it yet: nothing renders this with query data.`;
   const lines = hover.operations.slice(0, HOVER_OPERATIONS).map((operation) =>
     `- \`${operation.name}\`${operation.kind === 'query' ? '' : ` (${operation.kind})`}${operation.when ? ` · when \`${operation.when}\`` : ''}${operation.limits ? ` · ${operation.limits}` : ''}`);

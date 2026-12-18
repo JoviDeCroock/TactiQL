@@ -93,7 +93,7 @@ const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     notesOf: 'keyed by a linked operation, which its taker had from `link`',
   },
   'facts.ts': Object.fromEntries(['declaredSignatures', 'propertyTypes', 'propertySymbols', 'callSignatures', 'argumentsByType', 'childrenByType', 'objectNames',
-    'carriedNames', 'held', 'executorKinds', 'arrays', 'symbolTypes', 'parameterTypes', 'aliases', 'ownNames', 'deepNamesOf', 'definitions', 'apis']
+    'carriedNames', 'held', 'executorKinds', 'arrays', 'symbolTypes', 'parameterTypes', 'aliases', 'ownNames', 'deepNamesOf', 'definitions', 'apis', 'nonNullables']
     .map((name) => [name, 'types, symbols and names of the checker: no node (a declaration is a handle, recorded where it resolves)']).concat(
     [['referencesByFile', 'handles: `referencesInFile` records the file for every frame that asks, the first and each later one'],
       ['directNames', "types, symbols and names of the checker; a copy's object literal is resolved for its spread (`copyOf`), a node of the file the type comes from, which is in the import closure of every module the type reaches (`depends.files`)"]])),
