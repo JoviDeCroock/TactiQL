@@ -53,6 +53,7 @@ import { retryLine } from './later.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
 import { during } from './doing.ts';
+import { listLabel } from './list-bounds.ts';
 import { printInline } from './print.ts';
 
 /** The label of a snapshot's `# <Later> X: a retry asks ...` line. */
@@ -825,7 +826,7 @@ function fieldsOf(
         ...(parts.length ? { provenance: parts.map((part) => part.place).join(' · '), lines: parts.map((part) => part.line).join(' · ') } : {}),
       });
       // A list without arguments in an object with them (a connection's `edges`): the page size is the object's.
-      const label = !node.args && parent && !parent.list && parent.args ? `${parent.name}${parent.args}.${node.name}` : `${node.name}${node.args}`;
+      const { label } = listLabel(node, parent);
       if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path }] : lists, node, own);
     }
   };
