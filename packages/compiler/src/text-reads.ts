@@ -213,6 +213,15 @@ export class ReadingCache<K, V> {
 const watched = new WeakSet<object>();
 
 /**
+ * Fails unless the checker API module is watched (`watchTextReads`) before a compiler makes its API:
+ * a program or node handed out before, or a method taken from one, would read with no record.
+ */
+export function assertWatched(sync: typeof Sync): void {
+  const api = sync as unknown as { Program?: { prototype: object } };
+  if (!api.Program || !watched.has(api.Program.prototype)) throw new Error('tactiql: the checker API is not watched for text reads: load it with loadBackend, which calls watchTextReads before any program exists');
+}
+
+/**
  * Wraps the checker API's ways to a node once per API module: every node and source file it hands
  * out is a read of its file's text by the frames running.
  */

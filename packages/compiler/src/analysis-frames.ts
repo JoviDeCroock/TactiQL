@@ -34,7 +34,9 @@ const DATA = [
 
 type Unlisted = Exclude<keyof ModuleAnalysis, (typeof ENTRIES)[number] | (typeof DATA)[number]>;
 // A public member of ModuleAnalysis in neither list: a method or getter goes in ENTRIES, plain data in DATA.
-const complete: [Unlisted] extends [never] ? true : Unlisted = true;
+// A new public member of ModuleAnalysis fails to compile here until it is listed: a method or a
+// getter in ENTRIES, a field the analysis computed in DATA.
+const complete: [Unlisted] extends [never] ? true : `add ${Unlisted & string} to ENTRIES (a method or getter) or DATA (a field) in analysis-frames.ts` = true;
 void complete;
 
 frameMethods(ModuleAnalysis, ENTRIES, (analysis) => (analysis as unknown as { host?: AnalysisHost }).host?.frame);

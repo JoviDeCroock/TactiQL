@@ -80,7 +80,7 @@ import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
 import './analysis-frames.ts';
-import { entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
+import { assertWatched, entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 export interface LinkedOperation {
@@ -791,6 +791,7 @@ export class Compiler implements AnalysisHost {
     // (Before the checker starts: a value that is wrong is said, not taken for the default.)
     const limits = limitsOf(process.env.TACTIQL_CHECKER_TIMEOUT);
     this.writeSchemaModule();
+    assertWatched(backend.sync);
     this.api = new backend.sync.API({ cwd: config.root });
     this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
     const transport = (this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport;
