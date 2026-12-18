@@ -106,9 +106,10 @@ export class CallerIndex {
    * snapshot, so only changed files are tokenized again.
    */
   /**
-   * What finding the importers reads (every file's imports, and the package files between them), when first asked: read
-   * under a frame of its own, which nobody enters, as `Compiler.callerIndex` refreshes it. A frame asking the index owes
-   * its answer through the `importers` and `names` dependencies, and the text of a file it takes (`textOf`).
+   * What building the index and finding the importers read (every file's imports, and the package files
+   * between them): read under a frame of its own, which nobody enters, whether the index is refreshed or
+   * first asked. A frame asking the index owes its answer through the `importers` and `names`
+   * dependencies, and the text of a file it takes (`textOf`, `filesContaining`).
    */
   readonly frame: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
   private files = new Map<string, Indexed>();
@@ -205,7 +206,11 @@ export class CallerIndex {
     for (const indexed of [this.files, this.bridges]) {
       for (const [file, entry] of indexed) {
         const source = entry.source.text;
-        if (source.includes(text) || (source.includes('\\') && (entry.decoded ??= decode(source)).includes(text))) files.push(file);
+        if (source.includes(text) || (source.includes('\\') && (entry.decoded ??= decode(source)).includes(text))) {
+          // A file found by its text: the frame asking read it (a file that starts containing the text is the `names` dependency).
+          readText(file);
+          files.push(file);
+        }
       }
     }
     return files;
@@ -469,4 +474,4 @@ export class CallerIndex {
   }
 }
 
-frameMethods(CallerIndex, ['resolveImporters', 'hasPackageBoundary'], (index) => (index as CallerIndex).frame);
+frameMethods(CallerIndex, ['refresh', 'resolveImporters', 'hasPackageBoundary', 'referencesProject'], (index) => (index as CallerIndex).frame);

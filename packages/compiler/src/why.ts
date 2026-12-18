@@ -16,7 +16,7 @@ import type { Compiler, LinkedOperation } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { ambientKey, passedValueKey, type FragmentIR, type OperationIR, type RootIR, type SelectionSet, type SpreadNode } from './ir.ts';
 import { answersFromProject, noteProjectScope, operationsIncluding } from './scope.ts';
-import { within, type ReadFrame } from './text-reads.ts';
+import { frameMethods, within, type ReadFrame } from './text-reads.ts';
 import { getNamedType, getNullableType, isLeafType, isListType, Kind, parse, type DirectiveNode, type DocumentNode, type FieldNode, type FragmentDefinitionNode, type SelectionSetNode } from 'graphql';
 
 /**
@@ -1549,3 +1549,10 @@ export function whyLine(compiler: Compiler, file: string, line: number, options:
   // A line of a call written over several: the argument expressions on it.
   return context.argumentsOnLine(line).map((offset) => context.at(line, offset));
 }
+
+// A question asked from outside any frame (the CLI, an editor) reads under the compiler's question frame; one asked
+// under a frame (`droppedIn` while a module compiles) records in that frame.
+frameMethods(Why, Object.getOwnPropertyNames(Why.prototype).filter((name) => {
+  const descriptor = Object.getOwnPropertyDescriptor(Why.prototype, name)!;
+  return name !== 'constructor' && (typeof descriptor.value === 'function' || !!descriptor.get);
+}), (why) => (why as unknown as { compiler: Compiler }).compiler.questionFrame());

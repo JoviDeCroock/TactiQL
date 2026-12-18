@@ -29,6 +29,8 @@ export interface ReadFrame {
   readonly entered: Set<string>;
   /** A frame the frames below do not enter: what it computes is recorded otherwise (see `CallerIndex`). */
   readonly barrier?: boolean | undefined;
+  /** The API client of the reads it recorded: where its reads go when what it computed is used with no frame running. */
+  client?: object | undefined;
 }
 
 const frames: ReadFrame[] = [];
@@ -57,6 +59,7 @@ export function readText(file: string, client?: object): void {
     }
     return;
   }
+  if (client) top.client ??= client;
   if (top.file !== file) top.texts.add(file);
 }
 
@@ -146,14 +149,18 @@ function inFrame(method: (...args: unknown[]) => unknown, frameOf: (self: object
 }
 
 /** Records that the running frames owe what a frame owes now: its reads, and what it entered. */
-export function replay(frame: { readonly id: string; readonly texts: Iterable<string>; readonly entered: Iterable<string> }): void {
-  if (!top) return;
+export function replay(frame: { readonly id: string; readonly texts: Iterable<string>; readonly entered: Iterable<string>; readonly client?: object | undefined }): void {
+  // With no frame running, the reads are unattributed (of the client that made them).
+  if (!top) {
+    if (frame.client) for (const file of frame.texts) readText(file, frame.client);
+    return;
+  }
   if (frame.id) entered(frame.id);
-  for (const file of frame.texts) readText(file);
+  for (const file of frame.texts) readText(file, frame.client);
   for (const id of frame.entered) entered(id);
 }
 
-type Entry<V> = { readonly value: V; readonly texts: ReadonlySet<string>; readonly entered: ReadonlySet<string> };
+type Entry<V> = { readonly value: V; readonly texts: ReadonlySet<string>; readonly entered: ReadonlySet<string>; readonly client?: object | undefined };
 
 /** A per-snapshot cache whose hits replay what the computation of the entry read and entered. */
 export class ReadingCache<K, V> {
@@ -166,13 +173,23 @@ export class ReadingCache<K, V> {
   get(key: K, compute: () => V, pending?: { readonly value: V }): V {
     let entry = this.entries.get(key);
     if (!entry) {
-      const capture = { id: '', file: '', texts: new Set<string>(), entered: new Set<string>() };
-      if (pending) this.entries.set(key, { value: pending.value, texts: capture.texts, entered: capture.entered });
-      const value = within(capture, compute);
-      entry = { value, texts: capture.texts, entered: capture.entered };
-      this.entries.set(key, entry);
+      const capture: ReadFrame = { id: '', file: '', texts: new Set<string>(), entered: new Set<string>() };
+      const provisional = pending && { value: pending.value, texts: capture.texts, entered: capture.entered };
+      if (provisional) this.entries.set(key, provisional);
+      try {
+        const value = within(capture, compute);
+        entry = { value, texts: capture.texts, entered: capture.entered, client: capture.client };
+        this.entries.set(key, entry);
+      } catch (error) {
+        // Nothing is kept of a computation that threw; the frame asking owes what it read before it did.
+        if (provisional && this.entries.get(key) === provisional) this.entries.delete(key);
+        throw error;
+      } finally {
+        // The frame asking owes what computing the entry read, as each frame that finds it later does.
+        replay(capture);
+      }
     } else {
-      replay({ id: '', texts: entry.texts, entered: entry.entered });
+      replay({ id: '', texts: entry.texts, entered: entry.entered, client: entry.client });
     }
     return entry.value;
   }
@@ -180,7 +197,7 @@ export class ReadingCache<K, V> {
   /** The entry when there is one, replayed; undefined without computing. */
   peek(key: K): V | undefined {
     const entry = this.entries.get(key);
-    if (entry) replay({ id: '', texts: entry.texts, entered: entry.entered });
+    if (entry) replay({ id: '', texts: entry.texts, entered: entry.entered, client: entry.client });
     return entry?.value;
   }
 
@@ -194,6 +211,15 @@ export class ReadingCache<K, V> {
 }
 
 const watched = new WeakSet<object>();
+
+/**
+ * Fails unless the checker API module is watched (`watchTextReads`) before a compiler makes its API:
+ * a program or node handed out before, or a method taken from one, would read with no record.
+ */
+export function assertWatched(sync: typeof Sync): void {
+  const api = sync as unknown as { Program?: { prototype: object } };
+  if (!api.Program || !watched.has(api.Program.prototype)) throw new Error('tactiql: the checker API is not watched for text reads: load it with loadBackend, which calls watchTextReads before any program exists');
+}
 
 /**
  * Wraps the checker API's ways to a node once per API module: every node and source file it hands

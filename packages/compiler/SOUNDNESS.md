@@ -920,6 +920,14 @@ must close first: `heldValues`, and the positions `locate` and `position` give. 
 import closures cover them. Whatever they read of another file's text is also recorded in the
 analysis's frame, where the checker hands out the file's nodes (text-reads.ts).
 
+Three rules keep that record whole. A new public method or getter of `ModuleAnalysis` goes in
+the lists of `analysis-frames.ts` (a compile error says so). A function an analysis hands out
+to be run later is made with `framed` or `lazyValue`, which the `Lazy` type demands. A new
+per-snapshot cache that hands out nodes is a `ReadingCache`, or gets a row with its reason in
+the table of `test/textReads.test.ts`. A node, or a function the checker API hands out, is kept
+only in a frame's own results or in a `ReadingCache`: one kept anywhere else is read later by a
+frame that never asked for it, which records nothing.
+
 A dev server asks the session what a change affects (`BuildSession.changed`), and the session
 holds every use. Webpack, Rspack and Next's loader hold only the files a module's output
 depends on (`SessionResult.dependencies`) and compile it again when one of them changes. An

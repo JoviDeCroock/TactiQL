@@ -41,6 +41,7 @@ import { literalToValue, truthy } from './literal.ts';
 import { printArguments, type KeyFragment } from './print.ts';
 import { argumentKey, asComputed, bySite, collectVariables, composed, constant, evaluate, hash, leafArgument, leafText, lookup, MAX_PASSED_THROUGH, sameArgument, substitute, substituteArguments, variable, type Env } from './link-functions.ts';
 import { OperationLink } from './operation-link.ts';
+import { ReadingCache } from './text-reads.ts';
 
 export type FragmentArgumentsMode = 'inline' | 'native';
 
@@ -249,7 +250,7 @@ export interface LinkResult {
 
 export class Linker {
   readonly host: LinkHost;
-  private complete = new Map<FragmentIR, readonly FragmentArgument[]>();
+  private complete = new ReadingCache<FragmentIR, readonly FragmentArgument[]>();
   private computing = new Set<FragmentIR>();
   /** Fragments that would pass more than `MAX_PASSED_THROUGH` arguments on. */
   readonly overflowing = new Set<FragmentIR>();
@@ -268,88 +269,87 @@ export class Linker {
    * argument of the caller too, bound by whoever calls it).
    */
   argumentsOf(fragment: FragmentIR): readonly FragmentArgument[] {
-    const known = this.complete.get(fragment);
-    if (known) return known;
-    if (this.computing.has(fragment)) return fragment.arguments; // a cycle, reported when linking
-    this.computing.add(fragment);
+    if (this.computing.has(fragment) && !this.complete.has(fragment)) return fragment.arguments; // a cycle, reported when linking
+    return this.complete.get(fragment, () => {
+      this.computing.add(fragment);
 
-    const own = fragment.arguments;
-    const args = [...own];
-    const keys = new Set(args.map(argumentKey));
-    const names = new Set(args.map((arg) => arg.name));
-    const valueSlots = new Set(args.flatMap((arg) => (arg.use === 'value' ? [slotKey(arg.slot)] : [])));
-    const spreads: SpreadNode[] = [];
-    walkSelectionSets(fragment.set, (set) => spreads.push(...bySite(set)));
-    for (const spread of spreads) {
-      const child = this.host.fragmentOf(spread);
-      if (!child) continue;
-      for (const original of this.argumentsOf(child)) {
-        // A plain value the spread computes from this fragment's slots is computed like one.
-        const plain = original.computed ? undefined : lookup(spread, original);
-        const arg = original.use === 'value' && plain?.kind === 'computed' ? asComputed(original) : original;
-        if (arg.computed) {
-          // Computed from slots this fragment passes on: computed from its own slots.
-          const passedOn = composed(spread, arg);
-          if (!passedOn?.computed) {
-            if (!passedOn) continue;
+      const own = fragment.arguments;
+      const args = [...own];
+      const keys = new Set(args.map(argumentKey));
+      const names = new Set(args.map((arg) => arg.name));
+      const valueSlots = new Set(args.flatMap((arg) => (arg.use === 'value' ? [slotKey(arg.slot)] : [])));
+      const spreads: SpreadNode[] = [];
+      walkSelectionSets(fragment.set, (set) => spreads.push(...bySite(set)));
+      for (const spread of spreads) {
+        const child = this.host.fragmentOf(spread);
+        if (!child) continue;
+        for (const original of this.argumentsOf(child)) {
+          // A plain value the spread computes from this fragment's slots is computed like one.
+          const plain = original.computed ? undefined : lookup(spread, original);
+          const arg = original.use === 'value' && plain?.kind === 'computed' ? asComputed(original) : original;
+          if (arg.computed) {
+            // Computed from slots this fragment passes on: computed from its own slots.
+            const passedOn = composed(spread, arg);
+            if (!passedOn?.computed) {
+              if (!passedOn) continue;
+            } else {
+              const key = argumentKey({ use: 'value', type: arg.type, slot: passedOn.computed.leaves[0]!.slot, defaults: passedOn.computed.leaves[0]!.defaults, computed: passedOn.computed });
+              if (keys.has(key)) continue;
+              keys.add(key);
+              let name = arg.name;
+              for (let suffix = 2; names.has(name); suffix++) name = `${arg.name}_${suffix}`;
+              names.add(name);
+              const [first] = passedOn.computed.leaves;
+              args.push({ name, slot: first!.slot, use: 'value', type: arg.type, default: undefined, defaults: first!.defaults, computed: passedOn.computed });
+              continue;
+            }
+          }
+          const passed = arg.computed ? { kind: 'slot' as const, timely: true, ...composed(spread, arg)!.passed! } : plain;
+          // Anything else is bound to a constant, or is an error at the spread site.
+          if (passed?.kind !== 'slot') continue;
+          const leaf = passed.defaults.at(-1)!;
+          if (leaf.kind === 'dynamic') continue;
+          if (arg.use !== 'value' && !passed.timely) continue;
+          // One argument per slot, use, type and defaults: a slot this fragment reads
+          // without a default and passes on to a child that has one is two arguments.
+          const key = argumentKey({ use: arg.use, type: arg.type, slot: passed.slot, defaults: passed.defaults });
+          if (keys.has(key)) continue;
+          keys.add(key);
+
+          let fallback: ArgValue | undefined;
+          if (arg.use === 'value') {
+            if (leaf.kind === 'literal') {
+              fallback = literalToValue(leaf.value, this.inputType(arg.type));
+              if (!fallback) continue;
+            }
           } else {
-            const key = argumentKey({ use: 'value', type: arg.type, slot: passedOn.computed.leaves[0]!.slot, defaults: passedOn.computed.leaves[0]!.defaults, computed: passedOn.computed });
-            if (keys.has(key)) continue;
-            keys.add(key);
-            let name = arg.name;
-            for (let suffix = 2; names.has(name); suffix++) name = `${arg.name}_${suffix}`;
-            names.add(name);
-            const [first] = passedOn.computed.leaves;
-            args.push({ name, slot: first!.slot, use: 'value', type: arg.type, default: undefined, defaults: first!.defaults, computed: passedOn.computed });
-            continue;
+            const value = leaf.kind === 'literal' && truthy(leaf.value);
+            fallback = constant(String(arg.use === 'guard' ? value : !value));
           }
+          const hasValue = valueSlots.has(slotKey(passed.slot));
+          const base =
+            arg.use === 'value' ? passed.label : arg.use === 'not' ? `not_${passed.label}` : hasValue ? `has_${passed.label}` : passed.label;
+          let name = base;
+          for (let suffix = 2; names.has(name); suffix++) name = `${base}_${suffix}`;
+          names.add(name);
+          if (arg.use === 'value') valueSlots.add(slotKey(passed.slot));
+          args.push({ name, slot: passed.slot, use: arg.use, type: arg.type, default: fallback, defaults: passed.defaults });
         }
-        const passed = arg.computed ? { kind: 'slot' as const, timely: true, ...composed(spread, arg)!.passed! } : plain;
-        // Anything else is bound to a constant, or is an error at the spread site.
-        if (passed?.kind !== 'slot') continue;
-        const leaf = passed.defaults.at(-1)!;
-        if (leaf.kind === 'dynamic') continue;
-        if (arg.use !== 'value' && !passed.timely) continue;
-        // One argument per slot, use, type and defaults: a slot this fragment reads
-        // without a default and passes on to a child that has one is two arguments.
-        const key = argumentKey({ use: arg.use, type: arg.type, slot: passed.slot, defaults: passed.defaults });
-        if (keys.has(key)) continue;
-        keys.add(key);
-
-        let fallback: ArgValue | undefined;
-        if (arg.use === 'value') {
-          if (leaf.kind === 'literal') {
-            fallback = literalToValue(leaf.value, this.inputType(arg.type));
-            if (!fallback) continue;
-          }
-        } else {
-          const value = leaf.kind === 'literal' && truthy(leaf.value);
-          fallback = constant(String(arg.use === 'guard' ? value : !value));
-        }
-        const hasValue = valueSlots.has(slotKey(passed.slot));
-        const base =
-          arg.use === 'value' ? passed.label : arg.use === 'not' ? `not_${passed.label}` : hasValue ? `has_${passed.label}` : passed.label;
-        let name = base;
-        for (let suffix = 2; names.has(name); suffix++) name = `${base}_${suffix}`;
-        names.add(name);
-        if (arg.use === 'value') valueSlots.add(slotKey(passed.slot));
-        args.push({ name, slot: passed.slot, use: arg.use, type: arg.type, default: fallback, defaults: passed.defaults });
       }
-    }
-    // Each prop path a component passes on is an argument, and paths multiply with
-    // every level that passes parts of an object to several children. Past a limit
-    // nothing is passed through: the guards bound here widen, values are errors.
-    if (args.length - own.length > MAX_PASSED_THROUGH) {
-      this.overflowing.add(fragment);
-      args.length = own.length;
-    }
+      // Each prop path a component passes on is an argument, and paths multiply with
+      // every level that passes parts of an object to several children. Past a limit
+      // nothing is passed through: the guards bound here widen, values are errors.
+      if (args.length - own.length > MAX_PASSED_THROUGH) {
+        this.overflowing.add(fragment);
+        args.length = own.length;
+      }
 
-    // Sorted, so the order the component happens to read its props in changes neither
-    // the specialization hashes nor the printed argument lists, nor the persisted id.
-    args.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    this.computing.delete(fragment);
-    this.complete.set(fragment, args);
-    return args;
+      // Sorted, so the order the component happens to read its props in changes neither
+      // the specialization hashes nor the printed argument lists, nor the persisted id.
+      args.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      this.computing.delete(fragment);
+      return args;
+    });
   }
 
   /**
@@ -360,14 +360,13 @@ export class Linker {
     return new OperationLink(this, operation, mode, skip).run();
   }
 
-  private plans = new Map<string, KeyPlan>();
+  private plans = new ReadingCache<string, KeyPlan>();
   private planning = new Set<string>();
-  private valueNamesOf = new Map<FragmentIR, ReadonlySet<string>>();
+  private valueNamesOf = new ReadingCache<FragmentIR, ReadonlySet<string>>();
 
   /** The names of a fragment's value arguments: a field whose arguments use one has a key that depends on who spreads it. */
   valueNames(fragment: FragmentIR): ReadonlySet<string> {
-    let names = this.valueNamesOf.get(fragment);
-    if (!names) this.valueNamesOf.set(fragment, (names = new Set(this.argumentsOf(fragment).flatMap((arg) => (arg.use === 'value' ? [arg.name] : [])))));
+    const names = this.valueNamesOf.get(fragment, () => new Set(this.argumentsOf(fragment).flatMap((arg) => (arg.use === 'value' ? [arg.name] : []))));
     return names;
   }
 
@@ -494,18 +493,16 @@ export class Linker {
 
   /** The keys of a module's JSX sites (see `KeyPlan`); none without the host's help. */
   plan(file: string): KeyPlan {
-    const known = this.plans.get(file);
-    if (known) return known;
     const empty: KeyPlan = { keyed: new Map(), elements: new Map(), refused: new Map(), against: new Map() };
-    if (!this.host.rootsOf || !this.host.keyParameter || this.planning.has(file)) return empty;
-    this.planning.add(file);
-    try {
-      const plan = this.makePlan(file);
-      this.plans.set(file, plan);
-      return plan;
-    } finally {
-      this.planning.delete(file);
-    }
+    if (!this.plans.has(file) && (!this.host.rootsOf || !this.host.keyParameter || this.planning.has(file))) return empty;
+    return this.plans.get(file, () => {
+      this.planning.add(file);
+      try {
+        return this.makePlan(file);
+      } finally {
+        this.planning.delete(file);
+      }
+    });
   }
 
   private makePlan(file: string): KeyPlan {

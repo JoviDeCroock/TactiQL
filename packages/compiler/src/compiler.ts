@@ -82,7 +82,7 @@ import { ServerGraph, type ServerOrigin } from './server.ts';
 import { topicsIn, type Topic } from './topics.ts';
 import { verifyInfo } from './verify.ts';
 import './analysis-frames.ts';
-import { entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
+import { assertWatched, currentFrame, entered, ReadingCache, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
 export interface LinkedOperation {
@@ -689,6 +689,12 @@ export class Compiler implements AnalysisHost {
   private filesInSnapshot: readonly string[] | undefined;
   /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
   private snapshotData = new Map<string, unknown>();
+  /**
+   * What a question asked from outside any frame reads (an editor's, the CLI's: `why`, `print --fields`), until the
+   * program changes. Nothing it computes outlives the snapshot, so it owes no other frame; one asked under a frame (a
+   * module's output) records in that frame instead.
+   */
+  private readonly questions: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
   private sourcesInSnapshot: readonly string[] | undefined;
   /** Module names by base name (see `moduleNameFor`), of the program. */
   private moduleNames: Map<string, Map<string, string>> | undefined;
@@ -774,8 +780,8 @@ export class Compiler implements AnalysisHost {
   private analysisUses = new Map<string, Uses>();
   /** Per snapshot: what linking each module's operations used of other modules, by its file. */
   private linkUses = new Map<string, Uses>();
-  /** Per snapshot: what each module's own diagnostics (`ownDiagnostics`) read of other files, which every check computes again. */
-  private diagnosticUses = new Map<string, Uses>();
+  /** Per snapshot: what each module's output read of other files (`outputFrame`): its compiled code and its own diagnostics, which every check and transform computes again. */
+  private outputUses = new Map<string, Uses>();
   /** The files each module's imports have named in other case (see `miscasedImports`); kept across snapshots. */
   private miscased = new Map<string, string[]>();
   /** The module whose operation is being linked: what the linker uses is recorded for it. */
@@ -798,6 +804,7 @@ export class Compiler implements AnalysisHost {
     // (Before the checker starts: a value that is wrong is said, not taken for the default.)
     const limits = limitsOf(process.env.TACTIQL_CHECKER_TIMEOUT);
     this.writeSchemaModule();
+    assertWatched(backend.sync);
     this.api = new backend.sync.API({ cwd: config.root });
     this.unattributed = unattributedReads((this.api as unknown as { client: object }).client);
     const transport = (this.api as unknown as { client?: { transport?: Parameters<typeof guardTransport>[0] } }).client?.transport;
@@ -932,6 +939,8 @@ export class Compiler implements AnalysisHost {
     forgetWalks(this);
     this.filesInSnapshot = undefined;
     this.snapshotData.clear();
+    this.questions.texts.clear();
+    this.questions.entered.clear();
     this.sourcesInSnapshot = undefined;
     this.moduleNames = undefined;
     this.naming = undefined;
@@ -975,7 +984,7 @@ export class Compiler implements AnalysisHost {
     this.reverseImports = undefined;
     this.analysisUses.clear();
     this.linkUses.clear();
-    this.diagnosticUses.clear();
+    this.outputUses.clear();
     this.unattributed.clear();
     this.indexFresh = false;
     this.keyFields.clear();
@@ -1028,7 +1037,7 @@ export class Compiler implements AnalysisHost {
         sharedFields: (type: string) => this.sharedFields(type),
       } : {}),
       readsOn: (type: string) => this.readsOn(type),
-      argumentsRead: (type: string, entry: string) => this.queryFields.argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)),
+      argumentsRead: (type: string, entry: string) => (entered(WHOLE_PROJECT), this.queryFields).argumentsOf(type, entry, () => this.sourceFiles(), (file) => this.analyze(file)),
     };
     this.linker = new Linker(host);
     this.appLinker = new Linker({
@@ -1061,6 +1070,8 @@ export class Compiler implements AnalysisHost {
 
   /** The argumentless fields that queries and fragments read, used to fill mutation and subscription results. */
   sharedFields(type: string): readonly string[] {
+    // What every query and fragment of the project reads (see `projectQueries`).
+    entered(WHOLE_PROJECT);
     if (this.carrying) return this.carrying.get(type) ?? [];
     return this.queryFields.fieldsOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
   }
@@ -1070,6 +1081,7 @@ export class Compiler implements AnalysisHost {
    * an optimistic value written whole selects below it (see `Linker`'s `optimisticValues`).
    */
   readsOn(type: string): readonly string[] {
+    entered(WHOLE_PROJECT);
     return this.queryFields.entriesOf(type, () => this.sourceFiles(), (file) => this.analyze(file));
   }
 
@@ -1178,6 +1190,10 @@ export class Compiler implements AnalysisHost {
 
   /** Every query of the project, linked: what the rule after a mutation looks at. */
   private projectQueries(): LinkedOperation[] {
+    // Every query of the project, kept from earlier checks or linked now: whoever takes them owes every
+    // file (a module that starts or stops reading a field changes them), until the readers of what a
+    // mutation inserts are an answer of their own.
+    entered(WHOLE_PROJECT);
     // The index's bookkeeping is what keeps these: without it (never built, or let go), every module is linked again.
     if (!this.queryFields.initialized) this.queriesByFile = undefined;
     this.queryFields.fieldsOf('', () => this.sourceFiles(), (file) => this.analyze(file));
@@ -2433,9 +2449,14 @@ export class Compiler implements AnalysisHost {
    * program changes. Plain data only, no nodes: it is built from analyses and links, each of which records what it read
    * in its own frame, and asked from outside any (an editor, the CLI).
    */
+  /** @internal The frame of a question asked from outside any frame, undefined under one (see `questions`). */
+  questionFrame(): ReadFrame | undefined {
+    return currentFrame() ? undefined : this.questions;
+  }
+
   perSnapshot<T>(name: string, build: () => T): T {
     if (this.snapshotData.has(name)) return this.snapshotData.get(name) as T;
-    const value = build();
+    const value = currentFrame() ? build() : within(this.questions, build);
     this.snapshotData.set(name, value);
     return value;
   }
@@ -2475,6 +2496,13 @@ export class Compiler implements AnalysisHost {
     let uses = this.analysisUses.get(file);
     if (!uses) this.analysisUses.set(file, (uses = newUses()));
     return frameOf(uses, file, file);
+  }
+
+  /** The frame of a module's output, besides its analysis and links: its compiled code (`transform`) and its own diagnostics (`ownDiagnostics`). */
+  private outputFrame(file: string): ReadFrame {
+    let uses = this.outputUses.get(file);
+    if (!uses) this.outputUses.set(file, (uses = newUses()));
+    return frameOf(uses, `output:${file}`, file);
   }
 
   private hostFor(file: string): AnalysisHost {
@@ -4554,7 +4582,16 @@ export class Compiler implements AnalysisHost {
       analysis = this.analyze(file);
       if (!analysis) return undefined;
     }
+    const analysed = analysis;
+    return within(this.outputFrame(analysed.file), () => {
+      // What the analysis computed, read here as its plain fields: owed as its frame owes it.
+      entered(analysed.file);
+      return this.compileModule(file, analysed, options);
+    });
+  }
 
+  /** A module's compiled output, under its output frame (`outputFrame`). */
+  private compileModule(file: string, analysis: ModuleAnalysis, options: TransformOptions): TransformResult | undefined {
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = this.shown(unique([...this.ownDiagnostics(analysis, undefined, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
     // Computed when the module is done: rewriting it can still ask about other modules.
@@ -4680,9 +4717,9 @@ export class Compiler implements AnalysisHost {
    * What each analysis and each module's links read of other files' text in this snapshot, which
    * analyses and links they entered, and the files read with none running (see text-reads.ts).
    */
-  textReads(): { analyses: ReadonlyMap<string, TextReads>; links: ReadonlyMap<string, TextReads>; diagnostics: ReadonlyMap<string, TextReads>; unattributed: ReadonlyMap<string, number> } {
+  textReads(): { analyses: ReadonlyMap<string, TextReads>; links: ReadonlyMap<string, TextReads>; outputs: ReadonlyMap<string, TextReads>; unattributed: ReadonlyMap<string, number> } {
     const of = (uses: ReadonlyMap<string, Uses>) => new Map([...uses].map(([file, { texts, entered }]) => [file, { texts, entered }]));
-    return { analyses: of(this.analysisUses), links: of(this.linkUses), diagnostics: of(this.diagnosticUses), unattributed: this.unattributed };
+    return { analyses: of(this.analysisUses), links: of(this.linkUses), outputs: of(this.outputUses), unattributed: this.unattributed };
   }
 
   /** The source file of a module of the project. */
@@ -4739,10 +4776,19 @@ export class Compiler implements AnalysisHost {
    * or of next.config), else the `default` profile's; a value it cannot read says nothing.
    */
   cacheLifeNotes(file: string): Diagnostic[] {
-    const next = this.config.next;
     const analysis = this.analyze(file);
-    const sourceFile = analysis && this.sourceFileOf(analysis.file);
-    if (!this.config.serverComponents || !next || !analysis || !sourceFile || !sourceFile.text.includes('use cache: private')) return [];
+    if (!analysis) return [];
+    // Part of the module's output: what it reads, the module's output frame owes.
+    return within(this.outputFrame(analysis.file), () => {
+      entered(analysis.file);
+      return this.cacheLifeNotesOf(analysis);
+    });
+  }
+
+  private cacheLifeNotesOf(analysis: ModuleAnalysis): Diagnostic[] {
+    const next = this.config.next;
+    const sourceFile = this.sourceFileOf(analysis.file);
+    if (!this.config.serverComponents || !next || !sourceFile || !sourceFile.text.includes('use cache: private')) return [];
     const k = this.backend.ast.SyntaxKind;
     // The local names of next/cache's cacheLife.
     const cacheLifeNames = new Set<string>();
@@ -4937,15 +4983,17 @@ export class Compiler implements AnalysisHost {
   /**
    * A module's own diagnostics, besides those of its operations: its analysis's, and the checks
    * of its text the compiler makes itself. What they read of other files is recorded for the
-   * module in `diagnosticUses`.
+   * module's output frame.
    */
   private ownDiagnostics(analysis: ModuleAnalysis, parsed: ReadonlyMap<string, readonly Sync.Diagnostic[]> | undefined, stripDocuments: boolean | 'production'): Diagnostic[] {
-    let uses = this.diagnosticUses.get(analysis.file);
-    if (!uses) this.diagnosticUses.set(analysis.file, (uses = newUses()));
-    return within(frameOf(uses, `diagnostics:${analysis.file}`, analysis.file), () => [
-      ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
-      ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
-    ]);
+    return within(this.outputFrame(analysis.file), () => {
+      // `analysis.diagnostics` is what the analysis computed: owed as its frame owes it.
+      entered(analysis.file);
+      return [
+        ...this.parseDiagnostics(analysis, parsed), ...analysis.diagnostics, ...this.fixtureDiagnostics(analysis), ...this.serverDiagnostics(analysis),
+        ...this.casingDiagnostics(analysis), ...this.graphcacheDiagnostics(analysis, stripDocuments),
+      ];
+    });
   }
 
   private casingDiagnostics(analysis: ModuleAnalysis): Diagnostic[] {

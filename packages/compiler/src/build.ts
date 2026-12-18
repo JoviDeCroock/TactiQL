@@ -20,6 +20,7 @@ import {
   writeSnapshot as writeSnapshotFile,
 } from './snapshot.ts';
 import { renamedNote } from './snapshot-diff.ts';
+import { within, type ReadFrame } from './text-reads.ts';
 
 /**
  * What bundler plugins share: `@tactiql/vite-plugin` and `@tactiql/unplugin` (esbuild,
@@ -106,6 +107,9 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
  * every change, as it does a module with operations.
  */
 type SessionResult = TransformResult & { errors: Diagnostic[]; warnings: Diagnostic[]; notes: Diagnostic[]; watchesEveryFile?: true };
+
+/** What `BuildSession.account` reads: every file of the project, which it digests to tell later which ones changed. */
+const ACCOUNTING: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
 
 /** What a module was last compiled to, as the build tool got it. */
 interface Handed {
@@ -762,6 +766,12 @@ export class BuildSession {
 
   /** Takes the project's files as the compiler read them, and the files it reads besides, into account (see `accounted`). */
   private account(compiler: Compiler): void {
+    // Under a frame of its own, which owes every file of the project: a digest of each, kept only to
+    // tell later which files changed (`accounted`), which nothing the compiler keeps is made of.
+    within(ACCOUNTING, () => this.accountAll(compiler));
+  }
+
+  private accountAll(compiler: Compiler): void {
     this.accounted.clear();
     for (const file of compiler.projectFiles()) {
       const text = compiler.sourceTextOf(file);
