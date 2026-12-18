@@ -48,6 +48,9 @@ export function matrixScenarios(view: View, bindings: any) {
   const { h, StrictMode, transition } = view;
   afterEach(() => (view.unmount(), holdFailures(1000)));
 
+  // A test of `connect(client)` alone renders nothing: it runs once, with the Preact scenarios.
+  const apiOnly = view.react ? () => {} : it;
+
   describe.each(['document', 'graphcache', 'none'])('%s cache', cache => {
     function server(cachePolicy?: any, ssr?: any) {
       const requests: string[] = [];
@@ -158,7 +161,7 @@ export function matrixScenarios(view: View, bindings: any) {
       await until(() => expect(view.text()).toBe('undefined:undefined:user.pets.0.label:false'));
     });
 
-    it('api.fetch rejects partial data and api.watch reports errors', async () => {
+    apiOnly('api.fetch rejects partial data and api.watch reports errors', async () => {
       const { client, responses } = server();
       responses.A = partial;
       const api = connect(client);
@@ -804,7 +807,7 @@ export function matrixScenarios(view: View, bindings: any) {
       });
     });
 
-    it('skipped definition preload, fetch and watch send nothing', async () => {
+    apiOnly('skipped definition preload, fetch and watch send nothing', async () => {
       const { client, requests } = server();
       const api = connect(client);
       const def = { __tactiql: true, artifact: skipQuery, arity: 1, variables: (show: boolean) => [{ id: 'A', show }, show], read: (root: any, show: boolean) => show ? root.user_12345678 : null };
