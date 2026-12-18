@@ -3794,6 +3794,34 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.consumedWhole_KeptQuery).toMatch(/\bdone\b[^}]*\btext\b/);
     expect(flat(docs.consumedWhole_ComparedQuery!)).toMatch(/author \{ __typename name \}/);
   });
+  it('says rows a package class takes when nothing it gives back holds them, and stays quiet where a member, a method or a callback gives them back', () => {
+    // Was: silent for Exported, Renamed, Returned and Printed, with nothing selected: the class's type names the rows'
+    // type, which was taken for holding them. Picked (a method returns a row), Held (a public member holds the rows) and
+    // Fed (an interface calls back with them) stay as they were.
+    expect(errors('classCarries.tsx').sort()).toEqual(['13:30 TACTIQL1352', '17:30 TACTIQL1352', '22:26 TACTIQL1352', '7:32 TACTIQL1352']);
+    const said = compile('classCarries.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.map((diagnostic) => diagnostic.recipe)).toEqual(['map-to-fields', 'map-to-fields', 'map-to-fields', 'hand-the-fields']);
+    expect(said[1]!.message).toContain('Cannot tell which fields "Export" reads on "todos"');
+    const docs = reportedDocuments('classCarries.tsx');
+    expect(flat(docs.classCarries_PickedQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.classCarries_HeldQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.classCarries_FedQuery!)).toMatch(/todos \{ __typename text \}/);
+    // An optional method, an optional member and a getter give the rows back as a required one does (OptionalPicked was
+    // said: TypeFacts.heldTypes asked an optional method, typed with undefined beside it, for no signatures).
+    expect(flat(docs.classCarries_OptionalPickedQuery!)).toMatch(/todos \{ __typename text \}/);
+    expect(flat(docs.classCarries_OptionalHeldQuery!)).toMatch(/todos \{ __typename done \}/);
+    expect(flat(docs.classCarries_GetterPickedQuery!)).toMatch(/todos \{ __typename text \}/);
+  });
+  it('stays quiet where a test asserts on rows (vitest, Jest, chai, node\'s assert), and says the same shapes from another package', () => {
+    // An assertion compares what is there and asks for nothing more: one that compares the whole value cannot hide a
+    // missing field, as a field the expected value has and the fetched one lacks fails it out loud, in the test. That holds
+    // at a type parameter (`expect<T>(actual: T)`) and at a parameter typed any or unknown (chai's `expect(val: any)`,
+    // node's `deepEqual(actual: unknown)`). Another package's `record(todo)` and `keepAny(todo)` are said.
+    expect(errors('assertionsQuiet.tsx').sort()).toEqual(['43:10 TACTIQL1352', '49:11 TACTIQL1352']);
+    const said = compile('assertionsQuiet.tsx').diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+    expect(said.find((diagnostic) => diagnostic.line === 43)!.message).toContain('Cannot tell which fields "record" reads on "todo"');
+    expect(said.find((diagnostic) => diagnostic.line === 49)!.message).toContain('handed to "keepAny" as its parameter "value", typed any');
+  });
   it('selects the fields a list of names beside the rows names, a key object names, and a path written as a list (papaparse fields, Fuse keys)', () => {
     // Was: Columns TACTIQL1352 (nothing beside the rows named a field) and Weighted silent, nothing selected for either.
     // NamedLater and PathLater (a key object's name known only when the program runs): was silent; said once each, by the

@@ -145,6 +145,18 @@ export const NOTHING_PASSED: PassedValues = Object.freeze({
 /** Nothing is known about what is passed: a function handed over by reference. */
 export const UNKNOWN_PASSED: PassedValues = Object.freeze({ ...NOTHING_PASSED, restFrom: 0 });
 
+/**
+ * A test's assertion packages, by the package or `declare module` their declarations are in (see `consumedWhole` and
+ * `libraryReadsAnything`, where a parameter is typed any or unknown): an assertion compares what is there and asks for
+ * nothing more. One that compares the whole value cannot hide a missing field: a field the expected value has and the
+ * fetched one lacks fails the assertion out loud, in the test, not the app. Every entry point a test file commonly
+ * asserts with, so the rules do not depend on an app's runner. Nothing else goes here: a package that renders,
+ * serialises, stores or sends the data is what the rules are for.
+ */
+export const ASSERTION_PACKAGES: ReadonlySet<string> = new Set([
+  'vitest', '@vitest/expect', 'expect', '@jest/expect', '@jest/globals', 'jest', 'chai', 'assert', 'assert/strict', 'node:assert',
+  'node:assert/strict',
+]);
 /** Where the runtime's declarations are: its package, or its sources in this repository. */
 export const RUNTIME_PATH = /[\\/](@tactiql[\\/]runtime|packages[\\/]runtime)[\\/]/;
 /** Path segments of `capturedCopy`: a key tested with `in`, and a computed key (an expression). */
