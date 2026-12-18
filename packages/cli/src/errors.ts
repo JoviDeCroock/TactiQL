@@ -5,10 +5,13 @@
 export class UsageError extends Error {
   readonly kind: 'usage' | 'config';
   readonly file: string | undefined;
+  /** For a name tactiql does not know: the names it most likely meant (`--json`: `nearest`). */
+  readonly nearest: readonly string[] | undefined;
 
-  constructor(message: string, kind: 'usage' | 'config' = 'usage', file?: string) {
+  constructor(message: string, kind: 'usage' | 'config' = 'usage', file?: string, nearest?: readonly string[]) {
     super(message);
     this.kind = kind;
     this.file = file;
+    this.nearest = nearest;
   }
 }

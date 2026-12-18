@@ -17,6 +17,7 @@ import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
+import { nearestNames, nearestTypeNames } from './nearest-names.ts';
 import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
@@ -369,14 +370,21 @@ export interface FieldRead {
   operations: ReadOperation[];
 }
 
-/** A coordinate the schema does not have, with the nearest one it has. */
+/** A coordinate the schema does not have, with the nearest ones it has (`nearestNames`; empty when none is near). */
 export class UnknownCoordinate extends Error {
-  readonly nearest: string | undefined;
-  constructor(message: string, nearest: string | undefined) {
+  readonly nearest: readonly string[];
+  constructor(message: string, nearest: readonly string[]) {
     super(message);
     this.name = 'UnknownCoordinate';
     this.nearest = nearest;
   }
+}
+
+/** ` Did you mean "Todo.text"?`, or ` Did you mean "Todo.done" or "Todo.todos"?`; empty for none. */
+function didYouMean(nearest: readonly string[]): string {
+  if (!nearest.length) return '';
+  const quoted = nearest.map((each) => `"${each}"`);
+  return ` Did you mean ${quoted.length > 1 ? `${quoted.slice(0, -1).join(', ')} or ${quoted.at(-1)}` : quoted[0]}?`;
 }
 
 /**
@@ -385,7 +393,7 @@ export class UnknownCoordinate extends Error {
  */
 export function schemaCoordinate(compiler: Compiler, coordinate: string): { type: string; field: string } {
   const match = /^([_A-Za-z][_0-9A-Za-z]*)\.([_A-Za-z][_0-9A-Za-z]*)$/.exec(coordinate);
-  if (!match) throw new UnknownCoordinate(`"${coordinate}" is no field: write it as Type.field, like Todo.text.`, undefined);
+  if (!match) throw new UnknownCoordinate(`"${coordinate}" is no field: write it as Type.field, like Todo.text.`, []);
   const typeName = match[1]!;
   const fieldName = match[2]!;
   const typename = fieldName === '__typename';
@@ -394,38 +402,15 @@ export function schemaCoordinate(compiler: Compiler, coordinate: string): { type
   const type = types.find((candidate) => candidate.name === typeName);
   if (type && typename) return { type: typeName, field: fieldName };
   if (!type || !(isObjectType(type) || isInterfaceType(type))) {
-    const nearest = closest(typeName, types.map((candidate) => candidate.name));
-    throw new UnknownCoordinate(`The schema has no object or interface type "${typeName}"${nearest ? `: did you mean ${nearest}.${fieldName}?` : '.'}`, nearest && `${nearest}.${fieldName}`);
+    const nearest = nearestTypeNames(typeName, types.map((candidate) => candidate.name)).map((name) => `${name}.${fieldName}`);
+    throw new UnknownCoordinate(`The schema has no object or interface type "${typeName}".${didYouMean(nearest)}`, nearest);
   }
   const fields = Object.keys(type.getFields());
   if (!fields.includes(fieldName)) {
-    const nearest = closest(fieldName, fields);
-    throw new UnknownCoordinate(`${typeName} has no field "${fieldName}"${nearest ? `: did you mean ${typeName}.${nearest}?` : '.'}`, nearest && `${typeName}.${nearest}`);
+    const nearest = nearestNames(fieldName, fields).map((name) => `${typeName}.${name}`);
+    throw new UnknownCoordinate(`${typeName} has no field "${fieldName}".${didYouMean(nearest)}`, nearest);
   }
   return { type: typeName, field: fieldName };
-}
-
-/** The candidate nearest a name: the same but for case, else the fewest edits (at most a third of its length, or two). */
-function closest(name: string, candidates: readonly string[]): string | undefined {
-  const lower = name.toLowerCase();
-  const same = candidates.find((candidate) => candidate.toLowerCase() === lower);
-  if (same) return same;
-  let best: { name: string; distance: number } | undefined;
-  for (const candidate of candidates) {
-    const distance = editDistance(lower, candidate.toLowerCase());
-    if (!best || distance < best.distance || (distance === best.distance && candidate < best.name)) best = { name: candidate, distance };
-  }
-  return best && best.distance <= Math.max(2, Math.ceil(name.length / 3)) ? best.name : undefined;
-}
-
-function editDistance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
-    previous = current;
-  }
-  return previous[b.length]!;
 }
 
 /** 1-based line and column (UTF-16) of an offset. */

@@ -191,8 +191,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('every read of a field, on %s
       expect(avatars.length).toBeGreaterThan(0);
       expect(avatars.every((read) => read.arguments.join() === 'size' && read.operations.every((operation) => operation.sent?.[0]?.startsWith('size: ')))).toBe(true);
       expect(() => fieldReads(compiler, 'Todo.texts')).toThrow(UnknownCoordinate);
-      expect(() => fieldReads(compiler, 'Todo.texts')).toThrow('Todo has no field "texts": did you mean Todo.text?');
-      expect(() => fieldReads(compiler, 'Todoo.text')).toThrow('The schema has no object or interface type "Todoo": did you mean Todo.text?');
+      expect(() => fieldReads(compiler, 'Todo.texts')).toThrow('Todo has no field "texts". Did you mean "Todo.text"?');
+      expect(() => fieldReads(compiler, 'Todoo.text')).toThrow('The schema has no object or interface type "Todoo". Did you mean "Todo.text"?');
+      // One rule decides what is near (nearest-names.ts): `feild` is near no field of Todo.
+      expect(() => fieldReads(compiler, 'Todo.feild')).toThrow(/^Todo has no field "feild"\.$/);
       expect([...compiler.textReads().unattributed.keys()], 'read with no frame').toEqual([]);
 
       // Built once per snapshot: an edit is in the next answer.

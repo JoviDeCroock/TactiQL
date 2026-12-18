@@ -657,7 +657,8 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         related: [],
       };
       const durationMs = Math.round(performance.now() - (context?.started ?? started));
-      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
+      const nearest = error instanceof UsageError && error.nearest ? { nearest: error.nearest } : {};
+      console.log(JSON.stringify({ version: JSON_VERSION, ok: false, error: said, ...nearest, diagnostics: [diagnostic], operations: [], durationMs }, null, 2));
     }
     // Where it was thrown only when asked: what it was doing is what a report needs.
     console.error(process.env.TACTIQL_DEBUG && process.env.TACTIQL_DEBUG !== '0' ? `${said}\n${(error as Error)?.stack ?? ''}` : said);
@@ -1761,7 +1762,7 @@ function explainField(context: Context, compiler: Compiler, coordinate: string):
   try {
     reads = fieldReads(compiler, coordinate);
   } catch (error) {
-    if (error instanceof UnknownCoordinate) throw new UsageError(error.message);
+    if (error instanceof UnknownCoordinate) throw new UsageError(error.message, 'usage', undefined, error.nearest);
     throw error;
   }
   if (context.json) {

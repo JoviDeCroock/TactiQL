@@ -834,7 +834,8 @@ describe('tactiql CLI', () => {
     expect((await tactiql('why', 'User.name')).stdout).toMatch(/^src\/TodoItem\.tsx:4:22 {2}user\.name {2}-> (.+, )?TodoListQuery data\.todos_\w+\.author\.name/m);
     const unknown = await tactiql('why', 'User.nmae', '--json');
     expect(unknown.status).toBe(2);
-    expect(unknown.json.diagnostics[0].message).toContain('User has no field "nmae": did you mean User.name?');
+    expect(unknown.json.diagnostics[0].message).toBe('User has no field "nmae". Did you mean "User.name"?');
+    expect(unknown.json.nearest).toEqual(['User.name']);
   });
 
   it('every command what it prints names is written as the project runs it, never bare and never plain npx', { timeout: compileLimit(10) }, async () => {
