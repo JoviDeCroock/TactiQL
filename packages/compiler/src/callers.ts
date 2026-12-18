@@ -35,7 +35,7 @@
  */
 import { dirname, resolve } from 'node:path';
 import type { Ast, Sync } from './backend.ts';
-import { readText } from './text-reads.ts';
+import { frameMethods, readText, type ReadFrame } from './text-reads.ts';
 
 /** A pseudo-token for files that read a property named `default`. */
 export const DEFAULT_READ = '.default';
@@ -105,6 +105,12 @@ export class CallerIndex {
    * Kept across snapshots: an unchanged file is the same `SourceFile` object in the next
    * snapshot, so only changed files are tokenized again.
    */
+  /**
+   * What finding the importers reads (every file's imports, and the package files between them), when first asked: read
+   * under a frame of its own, which nobody enters, as `Compiler.callerIndex` refreshes it. A frame asking the index owes
+   * its answer through the `importers` and `names` dependencies, and the text of a file it takes (`textOf`).
+   */
+  readonly frame: ReadFrame = { id: '', file: '', texts: new Set(), entered: new Set(), barrier: true };
   private files = new Map<string, Indexed>();
   private byToken = new Map<string, Set<string>>();
   /**
@@ -462,3 +468,5 @@ export class CallerIndex {
     });
   }
 }
+
+frameMethods(CallerIndex, ['resolveImporters', 'hasPackageBoundary'], (index) => (index as CallerIndex).frame);

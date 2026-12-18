@@ -178,6 +178,7 @@ export const codes = {
   unresolvedRuntime: 'TACTIQL1353',
   optimisticValue: 'TACTIQL1370',
   optimisticValueKept: 'TACTIQL1371',
+  deprecatedRead: 'TACTIQL1372',
   duplicateName: 'TACTIQL2001',
   fragmentCycle: 'TACTIQL2002',
   invalidDocument: 'TACTIQL2003',
@@ -3719,7 +3720,7 @@ const entries = {
         when: 'The code changed (or a merge conflicts in the file) and the snapshot was not written again',
         title: 'Write it again and commit it',
         before: '    text  # per item of todos(limit: 50)',
-        after: '    comments(first: 5) {  # list · per item of todos(limit: 50)\n    ...\n    text  # per item of todos(limit: 50)',
+        after: '    comments(first: 5) {  # list · up to 5 · per item of todos(limit: 50) · at most 250\n    ...\n    text  # per item of todos(limit: 50)',
       },
       {
         id: 'turn-off',
@@ -4301,6 +4302,35 @@ const entries = {
         title: 'Leave refetch: false out: the query is asked once, after the mutation',
         before: "void todo.size({ unit: text })\nmutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, size: () => text.length }, refetch: false })",
         after: "void todo.size({ unit: text })\nmutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, size: () => text.length } })",
+      },
+    ],
+  },
+  TACTIQL1372: {
+    title: 'The code reads a field, or sends an argument, that the schema marks @deprecated (warning)',
+    rule: 'Read what the deprecation reason names instead, or keep it with tactiql-ignore while the field is served',
+    explanation:
+      'The server still answers a deprecated field, so the read works today, but the schema\'s owner has said the field ' +
+      'is going away: each read of it is a place to change before it does. The warning is at each read written in the ' +
+      'code (`todo.title`, a destructured `{ title }`, an argument `avatar({ px: 24 })`), with the schema\'s reason, on ' +
+      'each type that deprecates the field (an interface\'s field can be deprecated on some of the types that implement ' +
+      'it). A field the compiler selects without a read in the code (a key field, a field kept for the cache or written ' +
+      'by an optimistic value) is not warned of: the operations snapshot shows it. `tactiql why Type.field` lists every ' +
+      'read of the field in the project. `diagnostics: { TACTIQL1372: \'error\' }` in the config makes it an error, in ' +
+      'the editor, the dev server, the build and `tactiql check`; `\'off\'` leaves it out.',
+    recipes: [
+      {
+        id: 'read-replacement',
+        when: 'A read of a deprecated field',
+        title: 'Read the field the deprecation reason names',
+        before: 'return <span>{todo.title}</span>;',
+        after: 'return <span>{todo.text}</span>;',
+      },
+      {
+        id: 'send-replacement',
+        when: 'A deprecated argument sent with a field',
+        title: 'Send the argument the deprecation reason names',
+        before: 'return <img src={todo.avatar({ px: 24 })} />;',
+        after: 'return <img src={todo.avatar({ size: 24 })} />;',
       },
     ],
   },

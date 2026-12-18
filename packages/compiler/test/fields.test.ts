@@ -13,7 +13,9 @@ import {
   operationFields,
   readIndex,
   resolveConfig,
+  why,
   whyFile,
+  whyLine,
   type FieldRow,
   type LinkedOperation,
 } from '../src/index.ts';
@@ -139,6 +141,28 @@ describe.each<BackendName>(['typescript', 'tsrs'])('why each field is fetched, o
     expect(at('todos_63f06fd0.author.name').when).toBe('($showAuthor) or ($details)');
     expect(at('todos_63f06fd0.done').when).toBe('($not_details) or ($details)');
     expect(at('todos_63f06fd0.text').when).toBeUndefined();
+  });
+
+  it('gives a read handed whole to a structural type once, at its name', () => {
+    // `summary(q.todos({ limit: 2 }))` in sinks.tsx: the value handed to `summary` starts where the read does.
+    const row = fields('sinks_NestedQuery').rows.find((each) => /^todos_\w+$/.test(each.path))!;
+    expect(row.because.filter((entry) => entry.kind === 'read').map((entry) => 'line' in entry && `${entry.line}:${entry.column} ${entry.text}`)).toEqual(['27:21 q.todos']);
+    expect(whyLine(compiler, join(app, 'src', 'sinks.tsx'), 27)!.map((result) => `${result.column} ${result.kind} ${result.read?.text}`)).toEqual([
+      '21 read q.todos',
+      '72 read todo.author',
+    ]);
+  });
+
+  it('names no operation whose document leaves the field out, as a constant fragment argument folds it away', () => {
+    // `{compact ? null : todo.done}` in ArgItem.tsx: ArgList renders `<ArgItem ... compact />`, so ArgListQuery spreads
+    // the fragment without `done`; ArgRows passes no `compact` and fetches it.
+    const operations = (name: string, line: number, column: number) =>
+      [...new Set(why(compiler, join(app, 'src', name), line, column)!.operations.map((inclusion) => `${inclusion.operation.name} ${inclusion.path.join('.')}`))];
+    const done = operations('ArgItem.tsx', 20, 30);
+    expect(done).toContainEqual(expect.stringMatching(/^ArgList_ArgRowsQuery todos\.done$/));
+    expect(done.filter((entry) => entry.startsWith('ArgListQuery '))).toEqual([]);
+    // Two roots of different types in one tuple: `todo?.text` is fetched under the list, not under `viewer`.
+    expect(operations('definitions/returned.ts', 14, 17)).toEqual([expect.stringMatching(/^definitions_returned_pairQuery todos_\w+\.text$/)]);
   });
 
   it('names a guard the query could not keep, with why, unless another read needs the field anyway', () => {

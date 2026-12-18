@@ -183,7 +183,8 @@ describe('webpack and Rspack', () => {
       plugin[framework]({ context: root, options: { mode: 'development' }, hooks: { afterEmit: hook('afterEmit'), done: hook('done'), watchClose: hook('watchClose') } });
       await plugin.buildStart.call({ addWatchFile() {} });
       // What outside the root an output depends on: the linked runtime's declarations (its real path is outside
-      // node_modules), so a watcher compiles again when a new build of the runtime changes them.
+      // node_modules), so a watcher compiles again when a new build of the runtime changes them, and its package.json,
+      // which says what of it the runtime publishes (`manifestFiles`).
       const outside: string[] = [];
       const transform = (file: string) => {
         const id = join(root, 'src', file);
@@ -217,7 +218,8 @@ describe('webpack and Rspack', () => {
         expect(transform('badge.ts')).toEqual({ dependencies: always, cacheable: [] });
         const runtime = realpathSync(join(root, 'node_modules', '@tactiql', 'runtime'));
         expect(outside.length).toBeGreaterThan(0);
-        expect(outside.filter((file) => !(file.startsWith(`${runtime}/`) && /\.d\.[cm]?ts$/.test(file)))).toEqual([]);
+        expect(outside).toContain(join(runtime, 'package.json'));
+        expect(outside.filter((file) => !(file.startsWith(`${runtime}/`) && (/\.d\.[cm]?ts$/.test(file) || file === join(runtime, 'package.json'))))).toEqual([]);
       } finally {
         taps.get('done')!();
       }

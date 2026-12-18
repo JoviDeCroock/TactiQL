@@ -92,6 +92,35 @@ describe.each(frameworks)('patch, later mounts: %s', (framework) => {
       expect(lines()).toContain('query CommentCountQuery (stale: patch)');
     });
 
+    it("a patch of a field the result's own object leaves out (setStatus returns the ticket, not its commentCount) that the server does not agree with: the query mounted later asks and shows the server's value, and the next mount asks nothing", async () => {
+      const { view, h, server, seen, show, lines, CommentCount, Ticket } = setup();
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 1;'));
+      show(h(Ticket, { key: 't' }));
+      await until(() => expect(view.text()).toBe('status: OPEN;'));
+      // Comments came on the server meanwhile (3), and the patch's count is a guess that is wrong (5).
+      server.tickets[0]!.comments = ['c1', 'c2', 'c3'];
+      await seen.mutate(patched(setStatus), 'setStatus', { id: 't1', status: 'CLOSED' }, { patch: { __typename: 'Ticket', id: 't1', commentCount: 5 } });
+      await until(() => expect(view.text()).toBe('status: CLOSED;'));
+      await sleep(40);
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 3;'));
+      await sleep(80);
+      expect(view.text()).toBe('count: 3;');
+      expect(server.requests.filter((request) => request.operation === 'CommentCountQuery')).toHaveLength(2);
+      // Graphcache kept the count from before (1): the patch of the field makes it older. urql's
+      // document cache let go of every result of the mutation's types: the mount misses it.
+      if (cache) expect(lines()).toContain('query CommentCountQuery (stale: patch)');
+      else expect(lines()).not.toContain('query CommentCountQuery (stale: patch)');
+      // The server's answer is newer than the patch: the next mount is answered by the cache.
+      show(h(Ticket, { key: 't' }));
+      await until(() => expect(view.text()).toBe('status: CLOSED;'));
+      show(h(CommentCount, { key: 'c' }));
+      await until(() => expect(view.text()).toBe('count: 3;'));
+      await sleep(80);
+      expect(server.requests.filter((request) => request.operation === 'CommentCountQuery')).toHaveLength(2);
+    });
+
     it('a query of the patched type that does not read the written field mounts from the cache and asks nothing', async () => {
       const { view, h, server, seen, show, CommentCount, Ticket } = setup();
       show(h(Ticket, { key: 't' }));

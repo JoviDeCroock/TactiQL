@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { isExternalPath, isPackagePath } from './builtins.ts';
+import { MANIFESTS } from './own-packages.ts';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -685,6 +687,8 @@ export class Compiler implements AnalysisHost {
   private snapshot: Sync.Snapshot;
   private program!: Sync.Program;
   private filesInSnapshot: readonly string[] | undefined;
+  /** Plain data a question across the project builds once per snapshot from analyses and links, by name (`perSnapshot`). */
+  private snapshotData = new Map<string, unknown>();
   private sourcesInSnapshot: readonly string[] | undefined;
   /** Module names by base name (see `moduleNameFor`), of the program. */
   private moduleNames: Map<string, Map<string, string>> | undefined;
@@ -703,8 +707,10 @@ export class Compiler implements AnalysisHost {
   private readonly strangerNames = new Map<string, string>();
   /** Directories asked whether they hold a package.json (see `isPackage`), of the program. */
   private readonly packageDirs = new Map<string, boolean>();
-  /** Directories asked whether they are in one of TactiQL's own packages (see `inTactiqlPackage`). */
-  private readonly tactiqlDirs = new Map<string, boolean>();
+  /** The package.json files asked which files TactiQL's own packages publish (see `PackageManifests`), of the program. */
+  private readonly manifests = MANIFESTS;
+  /** The package.json files nearest the program's files outside node_modules (see `manifestFiles`), of the program. */
+  private manifestsInSnapshot: readonly string[] | undefined;
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   /** How many `analyze` calls are running, one inside another (see `analyze`). */
@@ -925,13 +931,15 @@ export class Compiler implements AnalysisHost {
     // What a walk up from a fragment found (scope.ts) is of the program before.
     forgetWalks(this);
     this.filesInSnapshot = undefined;
+    this.snapshotData.clear();
     this.sourcesInSnapshot = undefined;
     this.moduleNames = undefined;
     this.naming = undefined;
     this.baseNameKeys.clear();
     this.strangerNames.clear();
     this.packageDirs.clear();
-    this.tactiqlDirs.clear();
+    this.manifests.clear();
+    this.manifestsInSnapshot = undefined;
     this.checker = project.checker;
     this.languageService = project.languageService;
     const generated = within(SCHEMA_READS, () => this.program.getSourceFile(config.output));
@@ -939,6 +947,7 @@ export class Compiler implements AnalysisHost {
       throw new Error(`tactiql: the generated schema module ${config.output} is not part of ${config.tsconfig}. Add it to "include".`);
     }
     this.generatedPath = generated.path;
+    this.refuseOwnPackages();
     this.facts = new TypeFacts(this.backend, this.api, this.checker, this.schema, this.generatedPath);
     this.analyses.clear();
     this.links.clear();
@@ -2292,7 +2301,7 @@ export class Compiler implements AnalysisHost {
   }
 
   private isProjectSource(file: string): boolean {
-    return /\.[cm]?[jt]sx?$/.test(file) && !/\.d\.[cm]?ts$/.test(file) && !file.includes('/node_modules/') && file !== this.config.output;
+    return /\.[cm]?[jt]sx?$/.test(file) && !isExternalPath(file) && file !== this.config.output;
   }
 
   /**
@@ -2354,34 +2363,50 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * The modules whose paths name each other (`moduleNameFor`): the program's sources but,
-   * outside the project's root, TactiQL's own packages', which a project may compile from source
-   * (`paths` to the runtime's `src`) and which are never the app's modules.
+   * The modules whose paths name each other (`moduleNameFor`): the program's sources, which leave out
+   * TactiQL's own packages' files a project compiles from source (`isOwnPackagePath`): never the app's modules.
    */
   private namingFiles(): string[] {
-    const root = this.config.root;
-    return this.sourceFiles().filter((file) => !relative(root, file).startsWith('..') || !this.inTactiqlPackage(dirname(file)));
+    return this.sourceFiles();
   }
 
-  /** Whether a directory is inside a package named `@tactiql/...`, by its nearest package.json, asked once per directory. */
-  private inTactiqlPackage(dir: string): boolean {
-    let found = this.tactiqlDirs.get(dir);
-    if (found !== undefined) return found;
-    let manifest: string | undefined;
-    try {
-      manifest = readFileSync(join(dir, 'package.json'), 'utf8');
-    } catch {
-      manifest = undefined;
+  /**
+   * A file the project includes that one of TactiQL's own packages publishes (a config run from inside the runtime's
+   * `src`, an app whose package.json is named `@tactiql/runtime`): it is that package's code, which a project never
+   * compiles as its own (`isOwnPackagePath`). Said as an error of the config, not checked as an empty project.
+   */
+  private refuseOwnPackages(): void {
+    for (const file of this.program.getRootFileNames()) {
+      if (!/\.[cm]?[jt]sx?$/.test(file) || /\.d\.[cm]?ts$/.test(file)) continue;
+      const published = this.manifests.publisherOf(file);
+      if (!published) continue;
+      const { manifest, entry } = published;
+      const why = entry === undefined
+        ? `${manifest.file} names it "${manifest.name}" and has no "files": every file of it is published`
+        : `${manifest.file} names it "${manifest.name}" and publishes "${entry}" ("files")`;
+      throw new Error(
+        `tactiql: ${file} is a file of ${manifest.name}, a package TactiQL publishes (${why}), so it is that package's code ` +
+        `and is not compiled as the project's, yet ${this.config.tsconfig} includes it. Compile the app from a directory ` +
+        `outside the package, or, if it is your app, give its package.json a name of its own.`,
+      );
     }
-    if (manifest !== undefined) {
-      try {
-        found = /^@tactiql\//.test(String((JSON.parse(manifest) as { name?: unknown }).name ?? ''));
-      } catch {
-        found = false;
+  }
+
+  /**
+   * The package.json nearest each file of the program outside node_modules: what decides which of them TactiQL's own
+   * packages publish (`isOwnPackagePath`). A change of one (a name, `files`) is a change of the project's options.
+   */
+  manifestFiles(): string[] {
+    if (!this.manifestsInSnapshot) {
+      const found = new Set<string>();
+      for (const file of this.programFiles()) {
+        if (file.includes('/node_modules/')) continue;
+        const manifest = this.manifests.nearest(dirname(file));
+        if (manifest) found.add(manifest.file);
       }
-    } else found = dirname(dir) === dir ? false : this.inTactiqlPackage(dirname(dir));
-    this.tactiqlDirs.set(dir, found);
-    return found;
+      this.manifestsInSnapshot = [...found].sort();
+    }
+    return [...this.manifestsInSnapshot];
   }
 
   /** What groups modules that may need their directories in their names: the base name, in any case (see `moduleParts`). */
@@ -2403,12 +2428,27 @@ export class Compiler implements AnalysisHost {
     return this.program.getSourceFile(file)?.text;
   }
 
-  /** Source files of the project that may contain selections. */
+  /**
+   * What `build` makes of this snapshot (`fieldReads`' index of every read in the project), made once and kept until the
+   * program changes. Plain data only, no nodes: it is built from analyses and links, each of which records what it read
+   * in its own frame, and asked from outside any (an editor, the CLI).
+   */
+  perSnapshot<T>(name: string, build: () => T): T {
+    if (this.snapshotData.has(name)) return this.snapshotData.get(name) as T;
+    const value = build();
+    this.snapshotData.set(name, value);
+    return value;
+  }
+
+  /**
+   * Source files of the project that may contain selections: not a package's (`isExternalPath`), which a
+   * file TactiQL's own packages publish is, reached as source (`paths` to the runtime's `src`).
+   */
   sourceFiles(): string[] {
     // By path, not in the program's order, which an edit can change: what comes out of a check (the
     // order of its operations and diagnostics, which of two of one name is reported) is a cold check's.
     return [...(this.sourcesInSnapshot ??= this.programFiles()
-      .filter((file) => !file.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(file) && file !== this.config.output).sort())];
+      .filter((file) => !isExternalPath(file) && file !== this.config.output).sort())];
   }
 
   private analysisOf(file: string): ModuleAnalysis | undefined {
@@ -2979,7 +3019,7 @@ export class Compiler implements AnalysisHost {
   private modulesNaming(origin: Ast.Node, name: string | undefined, anyName: boolean, denotes: (declaration: Ast.Node) => boolean): string[] {
     const index = this.callerIndex();
     const source = origin.getSourceFile();
-    if (anyName || source.isDeclarationFile || !source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length || source.fileName === this.config.output || source.fileName.includes('/node_modules/')) {
+    if (anyName || source.isDeclarationFile || !source.externalModuleIndicator || source.moduleAugmentations.length || source.ambientModuleNames.length || source.fileName === this.config.output || isPackagePath(source.fileName)) {
       this.projectWideLookup = true;
     }
     const names = new Set<string>();
@@ -3573,7 +3613,7 @@ export class Compiler implements AnalysisHost {
    * generated module, the tsconfig and the files it extends, and the config file.
    */
   configFiles(): string[] {
-    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles(), ...this.config.configFiles])];
+    return [...new Set<string>([...this.config.schema, this.config.output, ...this.tsconfigFiles(), ...this.config.configFiles, ...this.manifestFiles()])];
   }
 
   /**
@@ -5117,11 +5157,14 @@ export class Compiler implements AnalysisHost {
   /**
    * The diagnostics the project shows: without the notes and warnings its config turns off
    * (`diagnostics: { TACTIQL1342: 'off' }`), and those under a `tactiql-ignore <code>` comment on
-   * the line before (or at the end of their line). Errors are always shown.
+   * the line before (or at the end of their line); those it makes errors (`{ TACTIQL1372: 'error' }`)
+   * as errors. Errors are always shown. The one place a severity is decided: the editor, a dev
+   * server, the plugins and `tactiql check` all report what this returns.
    */
   shown(diagnostics: readonly Diagnostic[]): Diagnostic[] {
     const off = this.config.off ?? new Set<string>();
-    return diagnostics.filter((diagnostic) => {
+    const raised = this.config.raised;
+    const kept = diagnostics.filter((diagnostic) => {
       if (diagnostic.severity === 'error') return true;
       if (off.has(diagnostic.code)) return false;
       const text = this.analysisOf(diagnostic.file)?.sourceText;
@@ -5130,6 +5173,8 @@ export class Compiler implements AnalysisHost {
       const ignores = (line: string | undefined) => !!line && new RegExp(`tactiql-ignore\\b[^\\n]*\\b${diagnostic.code}\\b`).test(line);
       return !ignores(lines[diagnostic.line - 2]) && !ignores(lines[diagnostic.line - 1]);
     });
+    if (!raised?.size) return kept;
+    return kept.map((diagnostic) => (diagnostic.severity !== 'error' && raised.has(diagnostic.code) ? { ...diagnostic, severity: 'error' as const } : diagnostic));
   }
 
   /**

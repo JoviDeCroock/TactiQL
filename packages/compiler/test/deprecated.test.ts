@@ -1,0 +1,94 @@
+/**
+ * Reads of what the schema deprecates (fixtures/deprecated): the warning at each read written in the code (TACTIQL1372),
+ * none for a field the compiler selects without a read (a key field), `diagnostics: { CODE: 'error' }` making it an
+ * error wherever diagnostics are reported, and the hover's line.
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { compileLimit } from '../../../vitest.shared.ts';
+import { Compiler, hoverAt, resolveConfig, type BackendName, type Diagnostic } from '../src/index.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'deprecated');
+const file = join(root, 'src', 'reads.tsx');
+const text = readFileSync(file, 'utf8');
+const offsetOf = (needle: string, delta = 0) => {
+  const index = text.indexOf(needle);
+  if (index < 0) throw new Error(`no ${needle}`);
+  return index + delta;
+};
+/** A diagnostic as `line:column severity message`, in source order. */
+const said = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1372')
+  .sort((a, b) => a.start - b.start).map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.severity} ${diagnostic.message}`);
+
+const WARNINGS = [
+  '4:11 Todo.title is deprecated: Use `text`. Every read of it: tactiql why Todo.title.',
+  '7:8 Todo.title is deprecated: Use `text`. Every read of it: tactiql why Todo.title.',
+  // The schema's reason has no full stop: the message adds one.
+  '7:29 Todo.label is deprecated: Use `text`. Every read of it: tactiql why Todo.label.',
+  // @deprecated without a reason: GraphQL's own.
+  '7:54 Todo.done is deprecated: No longer supported. Every read of it: tactiql why Todo.done.',
+  '8:31 The argument "px" of Todo.avatar is deprecated: Use `size`.',
+  // A read on the interface Item: deprecated on Todo, not on Note or Item.
+  '20:17 Todo.label is deprecated: Use `text`. Every read of it: tactiql why Todo.label.',
+];
+
+describe.each<BackendName>(['typescript', 'tsrs'])('reads of what the schema deprecates, on %s', (backend) => {
+  let compiler: Compiler;
+  let raised: Compiler;
+  beforeAll(async () => {
+    compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', keys: { User: ['login'] }, backend }));
+    raised = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql', keys: { User: ['login'] }, backend, diagnostics: { TACTIQL1372: 'error' } }));
+  }, compileLimit(2));
+  afterAll(() => {
+    compiler?.close();
+    raised?.close();
+  });
+
+  it('warns at each read written in the code, with the schema reason, and not of a key field nothing reads or a read under tactiql-ignore', () => {
+    const checked = compiler.check();
+    expect(said(checked.diagnostics)).toEqual(WARNINGS.map((line) => line.replace(' ', ' warning ')));
+    // The ones the code reads are fetched as before: a warning changes nothing of what is sent.
+    const document = checked.operations.find((operation) => operation.name === 'reads_PageQuery')!.document.replace(/\s+/g, ' ');
+    expect(document).toContain('fragment reads_Row_todo on Todo { __typename avatar_5b4b5950: avatar(px: 24) avatar_70424ad1: avatar(size: 24) done id label text title }');
+    // User.login is every User's key: fetched, and nothing in the code reads it, so nothing says so.
+    expect(document).toContain('fragment reads_Name_user on User { __typename login name }');
+    // `todo.text` (the after of the recipe) is no warning; the read under `// tactiql-ignore TACTIQL1372` is none either.
+    expect(checked.diagnostics.filter((diagnostic) => diagnostic.line === 16 || diagnostic.start === offsetOf('todo.text'))).toEqual([]);
+    expect(checked.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([]);
+    // Each cause names its recipe: the field's read, or the argument sent.
+    const recipes = checked.diagnostics.filter((diagnostic) => diagnostic.code === 'TACTIQL1372').sort((a, b) => a.start - b.start).map((diagnostic) => diagnostic.recipe);
+    expect(recipes).toEqual(['read-replacement', 'read-replacement', 'read-replacement', 'read-replacement', 'send-replacement', 'read-replacement']);
+  });
+
+  it("is an error with diagnostics: { TACTIQL1372: 'error' } in check and in transform, which then leaves the module as it is", () => {
+    const checked = raised.check();
+    expect(said(checked.diagnostics)).toEqual(WARNINGS.map((line) => line.replace(' ', ' error ')));
+    const transformed = raised.transform(file)!;
+    expect(said(transformed.diagnostics)).toEqual(WARNINGS.map((line) => line.replace(' ', ' error ')));
+    expect(transformed.code).toBeUndefined();
+    // Without it the module compiles, with the warnings.
+    const plain = compiler.transform(file)!;
+    expect(said(plain.diagnostics)).toEqual(WARNINGS.map((line) => line.replace(' ', ' warning ')));
+    expect(plain.code).toBeDefined();
+  });
+
+  it('says in a hover that the field is deprecated, with the reason', () => {
+    const hover = hoverAt(compiler, file, offsetOf('todo.title', 5))!;
+    expect(hover.fields).toEqual(['Todo.title']);
+    expect(hover.deprecated).toBe('Use `text`.');
+    expect(hover.markdown).toBe('**Todo.title** · in fragment `reads_Row_todo`\n\nDeprecated: Use `text`.\n\n- `reads_PageQuery` · unbounded todos');
+    expect(hoverAt(compiler, file, offsetOf('todo.text', 5))!.deprecated).toBeUndefined();
+  });
+});
+
+describe("the config's diagnostics: 'error'", () => {
+  it('takes any code, and on one that is already an error changes nothing, as off does', () => {
+    expect(resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1372: 'error', TACTIQL1342: 'off' } }).raised).toEqual(new Set(['TACTIQL1372']));
+    // TACTIQL1001 is an error: 'error' and 'off' on it are accepted and change nothing.
+    expect(resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1001: 'error' } }).raised).toEqual(new Set(['TACTIQL1001']));
+    expect(() => resolveConfig({ root, schema: 'schema.graphql', diagnostics: { TACTIQL1372: 'warn' as 'off' } })).toThrow(
+      `tactiql: "diagnostics" sets TACTIQL1372 to "warn". The settings are 'off' and 'error': { TACTIQL1372: 'off' } leaves it out, { TACTIQL1372: 'error' } reports it as an error.`);
+  });
+});

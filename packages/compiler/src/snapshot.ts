@@ -53,6 +53,7 @@ import { retryLine } from './later.ts';
 import { fieldModules, operationFields, readIndex, type FieldBecause, type FieldRow, type ReadBecause, type ReadIndex } from './fields.ts';
 import type { SelectionSet, SpreadNode } from './ir.ts';
 import { during } from './doing.ts';
+import { listLabel, listLimit, type ListStep } from './list-bounds.ts';
 import { printInline } from './print.ts';
 
 /** The label of a snapshot's `# <Later> X: a retry asks ...` line. */
@@ -87,10 +88,12 @@ export const SNAPSHOT_HEADER = [
   '# tactiql operations: every request this app sends, field by field. Generated: do not edit.',
   '# `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.',
   '# A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.',
-  '# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,',
-  '# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a',
-  '# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above',
-  '# a read changes nothing here. `__typename` is left out.',
+  '# After a field: `list`, and `up to` how many items its first, last, limit or take asks',
+  '# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when',
+  '# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:',
+  '# where it is read, as module › function, and a guard it is fetched whatever it says',
+  '# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.',
+  '# `__typename` is left out.',
 ];
 
 export interface SnapshotField {
@@ -667,6 +670,8 @@ interface Node {
   /** The response key path, for the field rows. */
   path: string;
   list: boolean;
+  /** What its limit arguments say (list-bounds.ts): of the list it is, or of the list without arguments it holds (`edges`). */
+  limit: Pick<ListStep, 'limit' | 'variable' | 'by'>;
   inline?: string;
   children: Node[];
 }
@@ -683,6 +688,10 @@ const REASONS: Partial<Record<FieldBecause['kind'], (entry: FieldBecause) => str
 /** A field's note where a part of the response (`<Later>`, `@defer`) starts, and where the first part comes back inside one. */
 export const LATER_NOTE = 'later, in part ';
 export const FIRST_PART_NOTE = 'with the first part';
+
+/** What a list of objects' limit argument says: `up to 50`, `up to $limit`, or `unbounded` (list-bounds.ts). */
+export const boundNote = (limit: Pick<ListStep, 'limit' | 'variable' | 'by'>): string =>
+  limit.by === 'argument' ? `up to ${limit.limit}` : limit.by === 'variable' ? `up to $${limit.variable}` : 'unbounded';
 
 /** The fields of an operation's document, fragments flattened, in a stable order, with their notes. */
 function fieldsOf(
@@ -730,7 +739,7 @@ function fieldsOf(
       if (!node) {
         node = {
           key, name: field.name.value, args, directives: new Set(), on, path: at,
-          list: !!type && isListType(getNullableType(type)), children: [],
+          list: !!type && isListType(getNullableType(type)), limit: listLimit(schema, on, field), children: [],
           ...(field.alias ? { alias: field.alias.value } : {}),
         };
         into.push(node);
@@ -742,7 +751,7 @@ function fieldsOf(
   const inlineOf = (into: Node[], type: string, on: string, path: string): Node => {
     let node = into.find((each) => each.inline === type);
     if (!node) {
-      node = { key: `... on ${type}`, name: '', args: '', directives: new Set(['']), on, path, list: false, inline: type, children: [] };
+      node = { key: `... on ${type}`, name: '', args: '', directives: new Set(['']), on, path, list: false, limit: { by: 'unbounded' }, inline: type, children: [] };
       into.push(node);
     }
     return node;
@@ -752,7 +761,7 @@ function fieldsOf(
 
   const out: SnapshotField[] = [];
   /** `part`: the part of the response the parent arrives with (`<Later>`), said once where a part starts. */
-  const emit = (nodes: Node[], depth: number, lists: readonly { label: string; path: string }[], parent?: Node, part?: string) => {
+  const emit = (nodes: Node[], depth: number, lists: readonly { label: string; path: string; limit?: number | undefined }[], parent?: Node, part?: string) => {
     const sorted = [...nodes].sort((a, b) => (a.inline ? 1 : 0) - (b.inline ? 1 : 0) || compare(a.key, b.key));
     const names = new Map<string, number>();
     for (const node of sorted) if (!node.inline) names.set(node.name, (names.get(node.name) ?? 0) + 1);
@@ -767,9 +776,20 @@ function fieldsOf(
       const directive = node.directives.size === 1 ? [...node.directives][0]! : '';
       const alias = node.alias && (names.get(node.name) ?? 0) > 1 ? `${node.alias}: ` : '';
       const text = `${alias}${node.name}${node.args}${directive ? ` ${directive}` : ''}`;
+      // A list without arguments in an object with them (a connection's `edges`): the page size is the object's.
+      const { label, limitedBy } = listLabel(node, parent);
       const notes: string[] = [];
       if (node.list) notes.push('list');
-      if (lists.length) notes.push(`per item of ${lists.map((list) => list.label).join(' › ')}`);
+      // A list of objects: up to how many items its limit argument asks (by name, see list-bounds.ts), the variable
+      // that sets it, or that it has none. A list of scalars is left bare: nothing is fetched per item of it.
+      if (node.list && node.children.length) notes.push(boundNote(limitedBy.limit));
+      if (lists.length) {
+        notes.push(`per item of ${lists.map((list) => list.label).join(' › ')}`);
+        // For how many objects at most, when every list above it, and its own, has a number and there are two or more
+        // (one is in its label already).
+        const factors = [...lists.map((list) => list.limit), ...(node.list && node.children.length ? [limitedBy.limit.limit] : [])];
+        if (factors.length > 1 && factors.every((factor) => factor !== undefined)) notes.push(`at most ${factors.reduce((product, factor) => product! * factor!, 1)}`);
+      }
       if (row?.when && !directive) notes.push(`when ${row.when}`);
       // Selected in two parts: it arrives with whichever comes first.
       const own = row ? row.parts?.join(' or ') : part;
@@ -824,9 +844,7 @@ function fieldsOf(
         text, depth, open: node.children.length > 0, notes,
         ...(parts.length ? { provenance: parts.map((part) => part.place).join(' · '), lines: parts.map((part) => part.line).join(' · ') } : {}),
       });
-      // A list without arguments in an object with them (a connection's `edges`): the page size is the object's.
-      const label = !node.args && parent && !parent.list && parent.args ? `${parent.name}${parent.args}.${node.name}` : `${node.name}${node.args}`;
-      if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path }] : lists, node, own);
+      if (node.children.length) emit(node.children, depth + 1, node.list ? [...lists, { label, path: node.path, limit: limitedBy.limit.limit }] : lists, node, own);
     }
   };
   emit(top, 1, []);

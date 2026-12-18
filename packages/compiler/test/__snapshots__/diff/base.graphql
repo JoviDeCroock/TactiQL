@@ -1,10 +1,12 @@
 # tactiql operations: every request this app sends, field by field. Generated: do not edit.
 # `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
 # A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
-# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
-# a read changes nothing here. `__typename` is left out.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
 
 # Add_addTodoMutation · mutation · src/Add.tsx › Add · id 54dfb0e75906
 mutation Add_addTodoMutation {
@@ -21,7 +23,7 @@ mutation Add_addTodoMutation {
 # ListQuery · query · src/List.tsx › List · id 7a918b8689e8
 query ListQuery {
   #@ read at src/List.tsx › List
-  todos(limit: 50) {  # list
+  todos(limit: 50) {  # list · up to 50
     #@ read at src/List.tsx › List
     id  # per item of todos(limit: 50) · key
     #@ read at src/Details.tsx › Details, src/List.tsx › Row · from src/List.tsx › List `todo`

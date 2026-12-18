@@ -1,10 +1,12 @@
 # tactiql operations: every request this app sends, field by field. Generated: do not edit.
 # `tactiql codegen` and the dev plugins keep it current, `tactiql check` fails when it is not.
 # A merge conflict here: run `tactiql codegen`. What a change costs, in words: `tactiql diff`.
-# After a field: `list`, `per item of` the lists it is under, why no read selects it (key,
-# for other queries, ...). Above it, `#@`: where it is read, as module › function, and a
-# guard it is fetched whatever it says (TACTIQL1342). No line numbers: a line added above
-# a read changes nothing here. `__typename` is left out.
+# After a field: `list`, and `up to` how many items its first, last, limit or take asks
+# (`unbounded`: none); `per item of` the lists it is under, `at most` how many objects when
+# two or more multiply; why no read selects it (key, for other queries, ...). Above it, `#@`:
+# where it is read, as module › function, and a guard it is fetched whatever it says
+# (TACTIQL1342). No line numbers: a line added above a read changes nothing here.
+# `__typename` is left out.
 
 # BookDetailsQuery · query · src/BookDetails.tsx › BookDetails · id 09860c32a01b
 query BookDetailsQuery($id: ID!) {
@@ -13,7 +15,7 @@ query BookDetailsQuery($id: ID!) {
     #@ read at src/BookDetails.tsx › BookDetails
     author {
       #@ read at src/BookDetails.tsx › BookDetails
-      books {  # list
+      books {  # list · unbounded
         id  # per item of books · key
       }
       id  # key
