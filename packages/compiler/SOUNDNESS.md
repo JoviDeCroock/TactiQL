@@ -188,8 +188,17 @@ kind of type, and what the types cannot answer is a diagnostic:
 | The parameter's type | What is selected | Fixture |
 | --- | --- | --- |
 | Names the fields (an interface, an object type) | Those fields (`sink`), as before | `app/src/soundness/declared.ts` |
-| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is TACTIQL1013; a field with arguments TACTIQL1007. A first name that is no field of the data is left to the library; a later segment of a path that is none is TACTIQL1013 at the string. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts` |
+| Built from a type parameter `T` of the call (`List<T>`, `TData[]`) | What the same call hands the library in terms of `T`: a callback taking `T` is followed; a string literal (or a union of them, or a module constant) at a key position names a field, a dotted one a path; an array of literal strings is a path; an object literal under a type mapped over `T` names its keys. A key position is `T`, `keyof T`, a type parameter tied to `T` through an alias's arguments (`GetFieldType<TObject, TPath>`, conditional branches included), an alias applied to `T` (`ListIteratee<T>`), a union with `string` holding one (`(string & {}) \| keyof TData`), a template literal, a list of those. A string there not known until run time is TACTIQL1013; a field with arguments TACTIQL1007. A first name that is no field of the data is left to the library; a later segment of a path that is none is TACTIQL1013 at the string. | `soundness/src/soundness/libraryKeys.ts`, `libraryKeysErrors.ts`, `passThrough.ts` |
 | Lets it read anything: `any`, `unknown`, `object`, `{}`, an index signature with such values, a list of those; given the data, or an object holding it in a property | Nothing: TACTIQL1352, with the data mapped to the fields the call names beside it (`dataKey="text"`) | `soundness/src/soundness/libraryAnyErrors.tsx`, `libraryKeysErrors.ts` |
+
+A package's function that gives back its argument's type (`T → T`: valtio's `proxy<T extends
+object>(value: T): T`, `<T extends Record<string, any>>(value: T): T`) is taken as parametric: what
+the code reads of the result is followed, and what the package reads of the data inside is not seen
+and is not a diagnostic, as for `Object.freeze`. A field the package enumerates that the code never
+reads is not fetched: a limit, stated in the guide's assumptions. A function given the data at such
+a type parameter that gives back anything else (`void`, `string`) is TACTIQL1352, as above. With the
+generated types interfaces, `T extends Record<string, unknown>` does not infer from them, so `T → T`
+there is TACTIQL1352 too; it is the one row of `passThrough.ts` that changes when they are aliases.
 
 The rule ties key and data through the type parameter, so they may meet in different statements
 (`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const
