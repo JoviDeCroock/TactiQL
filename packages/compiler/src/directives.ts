@@ -1,6 +1,7 @@
 import { DirectiveLocation, type GraphQLDirective } from 'graphql';
 import type { OperationType } from './ir.ts';
 import type { SchemaModel } from './schema.ts';
+import { nearestNote } from './nearest-names.ts';
 import { isRequiredInput } from './schema-defaults.ts';
 
 /**
@@ -57,7 +58,7 @@ export function operationDirectivesOf(schema: SchemaModel, configured: Readonly<
     const own = new Map(directive.args.map((arg) => [arg.name, arg]));
     for (const argument of names) {
       if (!own.has(argument)) {
-        throw new Error(`tactiql: the config's operationDirectives.${name} names "${argument}", which @${name} does not take. ` +
+        throw new Error(`tactiql: the config's operationDirectives.${name} names "${argument}", which @${name} does not take${nearestNote(argument, own.keys())}. ` +
           `Its arguments: ${directive.args.map((arg) => `${arg.name}: ${String(arg.type)}`).join(', ') || 'none'}.`);
       }
     }

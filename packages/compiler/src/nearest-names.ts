@@ -43,7 +43,36 @@ export function nearestNames(name: string, candidates: Iterable<string>): string
 
 /** ` (the nearest is "text")`, or ` (the nearest are "done" and "todos")`, for a message that says `name` is no field; empty when none is near. */
 export function nearestNote(name: string, candidates: Iterable<string>): string {
-  const nearest = nearestNames(name, candidates);
+  return nearestPhrase(nearestNames(name, candidates));
+}
+
+/** ` (the nearest is "text")`, or ` (the nearest are "done" and "todos")`, for names already found; empty for none. */
+export function nearestPhrase(nearest: readonly string[]): string {
   if (!nearest.length) return '';
   return nearest.length === 1 ? ` (the nearest is "${nearest[0]}")` : ` (the nearest are ${nearest.slice(0, -1).map((each) => `"${each}"`).join(', ')} and "${nearest.at(-1)}")`;
+}
+
+/**
+ * The type names a name that is no type most likely meant: the nearest (`nearestNames`), else those that start with it
+ * or that it starts with, case aside and three letters at least (`Repo` → `Repository`), the shortest of them.
+ */
+export function nearestTypeNames(name: string, candidates: Iterable<string>): string[] {
+  const all = [...new Set(candidates)];
+  const nearest = nearestNames(name, all);
+  if (nearest.length || name.length < 3) return nearest;
+  const lower = name.toLowerCase();
+  const started = all.filter((candidate) => candidate.length >= 3 && (candidate.toLowerCase().startsWith(lower) || lower.startsWith(candidate.toLowerCase())));
+  const shortest = Math.min(...started.map((candidate) => candidate.length));
+  return started.filter((candidate) => candidate.length === shortest).sort();
+}
+
+/**
+ * The diagnostic codes a code tactiql does not have most likely meant: the nearest (`nearestNames`), and among several,
+ * those with the same digits in another order where there are any (`TACTIQL1324` → `TACTIQL1342`).
+ */
+export function nearestCodes(code: string, codes: Iterable<string>): string[] {
+  const nearest = nearestNames(code, codes);
+  const digits = (each: string) => [...each].sort().join('');
+  const swapped = nearest.filter((each) => digits(each) === digits(code));
+  return swapped.length ? swapped : nearest;
 }
