@@ -625,3 +625,11 @@ declare module 'snapshot-kit' {
   export function record<T>(actual: T): Recorder<T>;
   export function keepAny(value: any): void;
 }
+// A package's functions given the data at a type parameter: some give back the argument's type (`T → T`), some do not.
+declare module 'pass-through-package' {
+  export function keepObject<T extends object>(value: T): T;
+  export function keepRecordAny<T extends Record<string, any>>(value: T): T;
+  export function keepRecordUnknown<T extends Record<string, unknown>>(value: T): T;
+  export function saveObject<T extends object>(value: T): void;
+  export function hashObject<T extends object>(value: T): string;
+}
