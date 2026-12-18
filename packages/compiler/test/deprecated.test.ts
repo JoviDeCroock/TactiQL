@@ -74,6 +74,25 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads of what the schema dep
     expect(plain.code).toBeDefined();
   });
 
+  it('generates types an editor strikes through where the code reads a deprecated field or writes a deprecated argument', () => {
+    // A member of the arguments' type takes its JSDoc from the lines before it only: a deprecated argument's type is one member a line.
+    const generated = readFileSync(join(root, 'src', 'graphql.ts'), 'utf8');
+    expect(generated).toContain('  readonly avatar: $Field<string, {\n    size?: number | null;\n    /** @deprecated Use `size`. */\n    px?: number | null;\n  }>;\n');
+    expect(generated).toContain('  /** @deprecated Use `text`. */\n  readonly title: string;\n');
+    // What the editor strikes through: TypeScript's suggestions marked deprecated (6385), the field reads and the argument.
+    const internal = compiler as unknown as { program: { getSuggestionDiagnostics(file: string): readonly { code: number; reportsDeprecated?: boolean; pos: number; end: number }[] } };
+    const struck = internal.program.getSuggestionDiagnostics(file).filter((each) => each.reportsDeprecated).map((each) => `${each.code} ${text.slice(each.pos, each.end)}@${each.pos}`);
+    expect(struck).toEqual([
+      `6385 title@${offsetOf('{ title }', 2)}`,
+      `6385 title@${offsetOf('todo.title', 5)}`,
+      `6385 label@${offsetOf('todo.label', 5)}`,
+      `6385 done@${offsetOf('todo.done', 5)}`,
+      `6385 px@${offsetOf('px: 24')}`,
+      // Under tactiql-ignore too: the editor knows nothing of it.
+      `6385 title@${text.indexOf('todo.title', offsetOf('tactiql-ignore')) + 5}`,
+    ]);
+  });
+
   it('says in a hover that the field is deprecated, with the reason', () => {
     const hover = hoverAt(compiler, file, offsetOf('todo.title', 5))!;
     expect(hover.fields).toEqual(['Todo.title']);

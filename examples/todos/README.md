@@ -122,6 +122,21 @@ src/TodoItem.tsx:28:35: viewer?.id
   in query TodoListQuery via TodoItem_ViewerContext: data.viewer.id
 ```
 
+Asked whether a field of `Todo` can go, `tactiql usage` lists what the app's operations fetch
+of it, with the reads that make each field fetched (`--unused`: the fields nothing fetches):
+
+<!-- $ tactiql usage Todo -->
+```text
+Fields fetched by this app's operations (1 type; other clients of the API are not seen):
+
+Todo
+  author    8 reads in 4 modules · 8 operations
+  comments  3 reads in 3 modules · 3 operations
+  id        14 reads in 5 modules · 12 operations
+  status    4 reads in 3 modules · 6 operations
+  text      9 reads in 6 modules · 9 operations
+```
+
 Then [`LatestTodo`](src/LatestTodo.tsx) (a subscription, its latest event and a reducer over
 them), [`Search`](src/Search.tsx) (a union narrowed on `__typename`, `keepPrevious`),
 [`TodoDetails`](src/TodoDetails.tsx) (a definition from [`details.ts`](src/details.ts) and a

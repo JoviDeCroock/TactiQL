@@ -4314,7 +4314,9 @@ const entries = {
       'code (`todo.title`, a destructured `{ title }`, an argument `avatar({ px: 24 })`), with the schema\'s reason, on ' +
       'each type that deprecates the field (an interface\'s field can be deprecated on some of the types that implement ' +
       'it). A field the compiler selects without a read in the code (a key field, a field kept for the cache or written ' +
-      'by an optimistic value) is not warned of: the operations snapshot shows it. `tactiql why Type.field` lists every ' +
+      'by an optimistic value) is not warned of: the operations snapshot shows it. The generated types carry each ' +
+      'deprecation as JSDoc `@deprecated`, a field\'s and an argument\'s, so the editor strikes the read or the argument ' +
+      'through as it is written. `tactiql why Type.field` lists every ' +
       'read of the field in the project. `diagnostics: { TACTIQL1372: \'error\' }` in the config makes it an error, in ' +
       'the editor, the dev server, the build and `tactiql check`; `\'off\'` leaves it out.',
     recipes: [
