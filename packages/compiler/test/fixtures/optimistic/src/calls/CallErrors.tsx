@@ -10,5 +10,6 @@ export function CallErrors({ todo, todos }: { todo: Todo; todos: Todo[] }) {
     () => mutation.updateTodo({ input: { id: todo.id }, optimistic: { id: todo.id, text: 'b' } }),
     () => mutation.addTodo({ text: 'a' }, { refetchQueries: ['Todo'] }),
     () => mutation.deleteTodo({ id: todo.id }, { optimistc: { __typename: 'Todo', id: todo.id, done: true } }),
+    () => mutation.deleteTodo({ id: todo.id }, { optimsitc: { __typename: 'Todo', id: todo.id, done: true } }),
   ];
 }

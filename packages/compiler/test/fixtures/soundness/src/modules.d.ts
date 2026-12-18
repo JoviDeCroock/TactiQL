@@ -401,6 +401,45 @@ declare module 'rows-out' {
     search(pattern: string): { item: T; score: number }[];
   }
 }
+// Classes and interfaces a package hands back around the rows it is given: what their members and methods give back.
+declare module 'row-classes' {
+  export class Exporter<T> {
+    constructor(rows: readonly T[]);
+    toCsv(): string;
+    download(name: string): void;
+  }
+  export class Picker<T> {
+    constructor(rows: readonly T[]);
+    first(): T | undefined;
+  }
+  export class Holder<T> {
+    constructor(rows: readonly T[]);
+    readonly rows: readonly T[];
+    count(): number;
+  }
+  export class Printer<T> {
+    constructor(row: T);
+    line(): string;
+  }
+  export class Optional<T> {
+    constructor(rows: readonly T[]);
+    first?(): T;
+  }
+  export class Maybe<T> {
+    constructor(rows: readonly T[]);
+    readonly rows?: readonly T[];
+  }
+  export class Gotten<T> {
+    constructor(rows: readonly T[]);
+    get first(): T | undefined;
+  }
+  export interface Feed<T> {
+    each(callback: (row: T) => void): void;
+    readonly size: number;
+  }
+  export function feedOf<T>(rows: readonly T[]): Feed<T>;
+  export function exportRows<T>(rows: readonly T[]): Exporter<T>;
+}
 // A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
 declare module 'form-shell' {
   export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => JSX.Element; children?: unknown }): JSX.Element;
@@ -506,4 +545,49 @@ declare module 'box-package' {
   export class Indexed<T> { constructor(items: readonly T[]); addNamed<U extends T & { text: string }>(item: U): void; first(): T }
   // As Fuse.js's: what a search finds, with the row it found.
   export class Finder<T> { constructor(items: readonly T[]); search(query: string): { item: T; score: number }[]; add(item: T): void }
+}
+// A test's assertion entry points, each as its package declares it (see `ASSERTION_PACKAGES`), and a package of the same
+// shape that is not one.
+declare module 'vitest' {
+  export interface Assertion<T> { toEqual(expected: unknown): void; toMatchObject(expected: object): void }
+  export function expect<T>(actual: T, message?: string): Assertion<T>;
+}
+declare module '@vitest/expect' {
+  export function expect<T>(actual: T, message?: string): { toEqual(expected: unknown): void };
+}
+declare module 'expect' {
+  export interface Matchers<T> { toEqual(expected: unknown): void }
+  export function expect<T = unknown>(actual: T): Matchers<T>;
+}
+declare module '@jest/expect' {
+  export function jestExpect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module '@jest/globals' {
+  export function expect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module 'jest' {
+  export function expect<T = unknown>(actual: T): { toEqual(expected: unknown): void };
+}
+declare module 'chai' {
+  export interface Assertion { equal(value: unknown): Assertion }
+  export function expect(val: any, message?: string): Assertion;
+  export const assert: { deepEqual<T>(actual: T, expected: T, message?: string): void };
+}
+declare module 'assert' {
+  export function deepEqual(actual: unknown, expected: unknown, message?: string | Error): void;
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'assert/strict' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'node:assert' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'node:assert/strict' {
+  export function deepStrictEqual<T>(actual: unknown, expected: T, message?: string | Error): asserts actual is T;
+}
+declare module 'snapshot-kit' {
+  export interface Recorder<T> { save(): void }
+  export function record<T>(actual: T): Recorder<T>;
+  export function keepAny(value: any): void;
 }

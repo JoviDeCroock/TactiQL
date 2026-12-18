@@ -110,7 +110,7 @@ export function keysProblems(schema: SchemaModel, keys: Readonly<Record<string, 
   for (const [type, fields] of Object.entries(keys)) {
     const named = schema.type(type);
     if (!named) {
-      problems.push(`keys: { ${type}: ... }: there is no type ${type} in the schema.`);
+      problems.push(`keys: { ${type}: ... }: there is no type ${type} in the schema${schema.nearestType(type)}.`);
       continue;
     }
     if (!isObjectType(named)) {
