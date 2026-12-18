@@ -69,6 +69,7 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
  * the compiler outside `bind()`), and module-level maps.
  */
 const SHARED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'own-packages.ts': Object.fromEntries(['byDir', 'byFile'].map((name) => [name, "package.json files read from the file system, emptied with each snapshot (the compiler's `manifests`); a change of one is a change of the options"])),
   'compiler.ts': {
     baseNamesOfChanged: 'file names',
     linkBindings: 'keyed by a linked operation, which its taker had from `link`, which enters the link',
