@@ -1,3 +1,6 @@
+// The calls for an editor (hover, find reads, lenses, go to the schema, what an edit costs, list hints): `EDITOR_API`
+// in editor-api.ts names each, the positions it takes, and which stage of it can cost a whole check.
+export { EDITOR_API, type EditorCall } from './editor-api.ts';
 export { Compiler, generatedFiles, manifestOf, manifestText, rootFieldsOf, sentOperations, staleGeneratedFiles, writeSchemaModule } from './compiler.ts';
 export { doingOf, during } from './doing.ts';
 export { liveWatchdogs } from './checker-watchdog.ts';
