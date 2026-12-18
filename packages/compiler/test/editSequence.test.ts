@@ -128,6 +128,8 @@ interface Step {
   readonly editorFirst?: boolean;
   /** Why everything falls, when it must (`EditEffect.everything`), and whether the compiler starts again after. */
   readonly everything?: RegExp;
+  /** A file it deletes is reported as changed, as a watcher may. */
+  readonly deletedAsChanged?: boolean;
   readonly restart?: boolean;
 }
 
@@ -165,6 +167,8 @@ const PROJECT: Readonly<Record<string, string>> = {
   // A helper in another workspace package, imported through a path alias.
   'packages/shared/src/fields.ts': "import type { Todo } from '../../../src/graphql';\n\nexport function summary(todo: Todo) {\n  return todo.done;\n}\n",
   'src/Shared.ts': "import { startQuery } from './graphql';\nimport { summary } from '@shared/fields';\n\nexport function Shared() {\n  return startQuery().todos({ limit: 4 }).map((todo) => summary(todo));\n}\n",
+  // Outside the tsconfig's `include`: in the program only while a module imports it.
+  'extra/helper.ts': 'export function shout(text: string) {\n  return text.toUpperCase();\n}\n',
 };
 
 const labels = PROJECT['src/labels.ts']!;
@@ -188,6 +192,19 @@ const STEPS: readonly Step[] = [
   },
   { name: 'a module created', writes: { 'src/Extra.ts': "import { startQuery } from './graphql';\n\nexport function Extra() {\n  return startQuery().todo({ id: '9' })?.tags;\n}\n" } },
   { name: 'the module deleted', writes: { 'src/Extra.ts': null } },
+  { name: 'the module created again', writes: { 'src/Extra.ts': "export const extra = 1;\n" } },
+  { name: 'the module deleted, reported as changed', writes: { 'src/Extra.ts': null }, deletedAsChanged: true, everything: /src\/Extra\.ts left the program/ },
+  { name: 'a file outside the program', writes: { 'extra/helper.ts': 'export function shout(text: string) {\n  return text.toLowerCase();\n}\n' }, everything: /extra\/helper\.ts is no file of the program/ },
+  {
+    name: 'a module imports a file outside the include',
+    writes: { 'src/Shared.ts': PROJECT['src/Shared.ts']!.replace("import { summary }", "import { shout } from '../extra/helper';\nimport { summary }").replace('summary(todo))', 'shout(String(summary(todo))))') },
+    everything: /extra\/helper\.ts joined the program/,
+  },
+  {
+    name: 'the import dropped and the file emptied in one update',
+    writes: { 'src/Shared.ts': PROJECT['src/Shared.ts']!, 'extra/helper.ts': 'export {};\n' },
+    everything: /extra\/helper\.ts left the program/,
+  },
   {
     name: 'a module others import renamed, with its importer',
     writes: { 'src/labels.ts': null, 'src/names.ts': labels, 'src/List.ts': PROJECT['src/List.ts']!.replace("'./labels'", "'./names'") },
@@ -256,7 +273,8 @@ describe.each<BackendName>(['typescript', 'tsrs'])('an edit sequence, on %s', (b
         // The frames of the check before, which the edit makes fall or keeps.
         const frames = compiler.textReads();
         const recorded = frames.analyses.size + frames.links.size + frames.outputs.size;
-        compiler.update(write(root, step.writes));
+        const files = write(root, step.writes);
+        compiler.update(step.deletedAsChanged ? { changed: [...files.changed, ...files.deleted], created: files.created } : files);
         const effect = compiler.lastEdit();
         expect(effect, step.name).toBeDefined();
         if (step.everything) {

@@ -334,7 +334,10 @@ export interface EditEffect {
    * (whose emit says nothing), or whose text is all they declare (a declaration file, JSON).
    */
   readonly declarations: readonly string[];
-  /** Why every frame falls, when one does (a file created or deleted, a file that is no file of the program). */
+  /**
+   * Why every frame falls, when one does: a file created or deleted, a file that is no file of the program, a file
+   * that joins or leaves the program with the edit, or the record itself failing (`editRecordFailures`).
+   */
   readonly everything?: string;
   /** The frames that fall: analyses by their file, links as `link:file`, a module's output as `output:file`. */
   readonly falls: ReadonlySet<string>;
@@ -345,6 +348,8 @@ export interface EditEffect {
 /** What `update` notes before the program changes, for `EditEffect`. */
 interface PendingEdit {
   readonly changed: readonly string[];
+  /** The program's files before the change: a file that joins or leaves it makes every frame fall. */
+  readonly program: ReadonlySet<string>;
   readonly frames: ReadonlyMap<string, { readonly file: string; readonly texts: ReadonlySet<string>; readonly entered: ReadonlySet<string> }>;
   readonly everything?: string;
   /** Each changed file's importers at any depth, itself included, in the program before. */
@@ -2348,7 +2353,7 @@ export class Compiler implements AnalysisHost {
     for (const [file, uses] of this.analysisUses) frames.set(file, { file, texts: uses.texts, entered: uses.entered });
     for (const [file, uses] of this.linkUses) frames.set(`link:${file}`, { file, texts: uses.texts, entered: uses.entered });
     for (const [file, uses] of this.outputUses) frames.set(`output:${file}`, { file, texts: uses.texts, entered: uses.entered });
-    const none = { importers: new Map(), digests: new Map() };
+    const none = { importers: new Map(), digests: new Map(), program: new Set<string>() };
     if (options.created?.length || options.deleted?.length) return { changed, frames, everything: "a file created or deleted: the program's files change", ...none, ms: performance.now() - start };
     // A package's file changes with an install, which can change what any module sees; the import index holds no package files.
     const installed = changed.find((file) => file.includes('/node_modules/'));
@@ -2357,17 +2362,36 @@ export class Compiler implements AnalysisHost {
     // A config file, a schema, a package.json: what it changes reaches every module.
     const outside = changed.find((file) => !inProgram.has(file));
     if (outside) return { changed, frames, everything: `${outside} is no file of the program`, ...none, ms: performance.now() - start };
-    const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
-    return { changed, frames, importers, digests: this.declarationDigests(changed).digests, ms: performance.now() - start };
+    try {
+      const importers = new Map(changed.map((file) => [file, this.importersOf([file])] as const));
+      return { changed, frames, program: inProgram, importers, digests: this.declarationDigests(changed).digests, ms: performance.now() - start };
+    } catch (error) {
+      // The record never stops an update: what it could not take makes every frame fall.
+      return { changed, frames, everything: this.recordFailed('before', error), ...none, ms: performance.now() - start };
+    }
   }
 
   private editAfter(pending: PendingEdit): EditEffect {
     const start = performance.now();
-    const { changed, frames, everything } = pending;
+    const { changed, frames } = pending;
+    let everything = pending.everything;
+    // A file that joins or leaves the program (an import added or dropped, a test module emptied): what any import
+    // resolves to may change, and a file that left has no declarations to take.
+    if (!everything) {
+      const now = new Set(this.programFiles());
+      const left = [...pending.program].find((file) => !now.has(file));
+      const joined = left ? undefined : [...now].find((file) => !pending.program.has(file));
+      if (left) everything = `${left} left the program`;
+      else if (joined) everything = `${joined} joined the program`;
+    }
     let declarations: string[] = [];
     if (!everything && changed.length) {
-      const after = this.declarationDigests(changed);
-      declarations = changed.filter((file) => declaresItsText(file) || after.broken.has(file) || after.digests.get(file) !== pending.digests.get(file));
+      try {
+        const after = this.declarationDigests(changed);
+        declarations = changed.filter((file) => declaresItsText(file) || after.broken.has(file) || after.digests.get(file) !== pending.digests.get(file));
+      } catch (error) {
+        everything = this.recordFailed('after', error);
+      }
     }
     const edited = new Set(changed);
     const reached = new Set(declarations.flatMap((file) => pending.importers.get(file) ?? [file]));
@@ -2385,6 +2409,16 @@ export class Compiler implements AnalysisHost {
       }
     }
     return { changed, declarations, ...(everything ? { everything } : {}), falls, ms: pending.ms + performance.now() - start };
+  }
+
+  /** How many times the edit record failed (a checker request it made threw): each made every frame fall. @internal */
+  editRecordFailures = 0;
+
+  private recordFailed(when: 'before' | 'after', error: unknown): string {
+    // A checker that ended is no failure of the record: the update that goes on says it.
+    if (error instanceof CheckerEnded) throw error;
+    this.editRecordFailures++;
+    return `the edit record failed ${when} the change: ${(error as Error).message}`;
   }
 
   /**
