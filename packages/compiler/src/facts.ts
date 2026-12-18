@@ -243,13 +243,20 @@ export class TypeFacts {
     return target;
   }
 
-  /** The schema object type a TS type is the generated interface of, if any. */
+  /**
+   * The schema object type a TS type is the generated type of, if any: an alias of an object type (`type Todo = { ... }`),
+   * named by the alias (its object type's own symbol is `__type`), or an interface (`interface Todo { ... }`, a module
+   * generated before codegen wrote aliases).
+   */
   objectName(type: Sync.Type): string | undefined {
     let name = this.objectNames.get(type.id);
     if (name === undefined) {
       name = null;
       if (type.flags & this.backend.sync.TypeFlags.Object) {
-        const symbol = type.getSymbol();
+        // The alias only of an object literal's type written in the generated module: no request for any other type.
+        const own = type.getSymbol();
+        const literal = own?.name === '__type' && own.declarations.some((declaration) => declaration.path === this.generatedPath);
+        const symbol = literal ? type.getAliasSymbol() ?? own : own;
         if (
           symbol &&
           this.schema.possibleTypes(symbol.name).length === 1 &&

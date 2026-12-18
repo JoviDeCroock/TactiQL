@@ -196,9 +196,10 @@ object>(value: T): T`, `<T extends Record<string, any>>(value: T): T`) is taken 
 the code reads of the result is followed, and what the package reads of the data inside is not seen
 and is not a diagnostic, as for `Object.freeze`. A field the package enumerates that the code never
 reads is not fetched: a limit, stated in the guide's assumptions. A function given the data at such
-a type parameter that gives back anything else (`void`, `string`) is TACTIQL1352, as above. With the
-generated types interfaces, `T extends Record<string, unknown>` does not infer from them, so `T → T`
-there is TACTIQL1352 too; it is the one row of `passThrough.ts` that changes when they are aliases.
+a type parameter that gives back anything else (`void`, `string`) is TACTIQL1352, as above. The
+generated types are aliases of object types, so `T extends Record<string, unknown>` infers them and
+`T → T` there is followed as well (a module generated as interfaces does not infer there: TACTIQL1352,
+the one row of `passThrough.ts` that the aliases changed).
 
 The rule ties key and data through the type parameter, so they may meet in different statements
 (`const columns: ColumnDef<Todo>[]` at module level, handed with `data` to `useReactTable`). A const

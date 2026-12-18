@@ -12,8 +12,11 @@ import { runtimeStub } from './projectRuntime.ts';
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
 const HOOK = `import { startQuery } from './graphql';\nexport function useData() { return startQuery().todo({ id: 'x' })!; }\n`;
 
-/** Round trips per module of plain code reading schema data through the project's own non-generic helpers. */
-const PLAIN_REQUESTS: Record<BackendName, number> = { typescript: 49, tsrs: 49 };
+/**
+ * Round trips per module of plain code reading schema data through the project's own non-generic helpers: 49.05, one more
+ * per program (20 modules) than 49 with interfaces, which is the alias symbol that names the generated `Todo`.
+ */
+const PLAIN_REQUESTS: Record<BackendName, number> = { typescript: 49.05, tsrs: 49.05 };
 /**
  * The same modules, each importing a package that makes no form (lodash), in a program that has react-hook-form: 48.9 on
  * either backend, as before the form rule (51.9 at 3c4b884a, where every module paid for it; 52.95 at b405c959, where every

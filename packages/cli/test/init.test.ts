@@ -360,7 +360,7 @@ describe('tactiql init --schema <url>', () => {
     const sdl = readFileSync(join(dir, 'schema.graphql'), 'utf8');
     expect(sdl).toContain('type Book {\n  id: ID!\n  title: String!\n  year: Int\n}');
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("schema: 'schema.graphql'");
-    expect(readFileSync(join(dir, 'src/graphql.ts'), 'utf8')).toContain('export interface Book');
+    expect(readFileSync(join(dir, 'src/graphql.ts'), 'utf8')).toContain('export type Book = {');
     for (const [file, text] of Object.entries(snapshot(dir))) expect(text, file).not.toContain(TOKEN);
 
     // Again: the SDL is the same, nothing is written.

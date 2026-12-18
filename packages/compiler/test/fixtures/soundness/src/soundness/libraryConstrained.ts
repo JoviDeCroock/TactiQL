@@ -16,7 +16,6 @@ export function TreeGeneric() {
   return treeGeneric(startQuery().todos({ limit: 3 }));
 }
 export function NamedAndIndexed() {
-  // @ts-expect-error: generated types are interfaces: no implicit index signature (the constraint has one); the constraint is the form under test
   return namedAndIndexed(startQuery().todos({ limit: 4 })).length;
 }
 

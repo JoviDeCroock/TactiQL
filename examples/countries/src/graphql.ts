@@ -20,18 +20,18 @@ export const Later: typeof $QueryBoundary = $QueryBoundary;
  */
 export const useAction: typeof $useAction = $useAction;
 
-export interface Continent {
+export type Continent = {
   readonly __typename: 'Continent';
   readonly code: string;
   readonly countries: readonly Country[];
   readonly name: string;
-}
+};
 
-export interface ContinentFilterInput {
+export type ContinentFilterInput = {
   readonly code?: StringQueryOperatorInput | null;
-}
+};
 
-export interface Country {
+export type Country = {
   readonly __typename: 'Country';
   readonly awsRegion: string;
   readonly capital: string | null;
@@ -48,29 +48,29 @@ export interface Country {
   readonly phones: readonly string[];
   readonly states: readonly State[];
   readonly subdivisions: readonly Subdivision[];
-}
+};
 
-export interface CountryFilterInput {
+export type CountryFilterInput = {
   readonly code?: StringQueryOperatorInput | null;
   readonly continent?: StringQueryOperatorInput | null;
   readonly currency?: StringQueryOperatorInput | null;
   readonly name?: StringQueryOperatorInput | null;
-}
+};
 
-export interface Language {
+export type Language = {
   readonly __typename: 'Language';
   readonly code: string;
   readonly countries: readonly Country[];
   readonly name: string;
   readonly native: string;
   readonly rtl: boolean;
-}
+};
 
-export interface LanguageFilterInput {
+export type LanguageFilterInput = {
   readonly code?: StringQueryOperatorInput | null;
-}
+};
 
-export interface Query {
+export type Query = {
   readonly __typename: 'Query';
   continent(args: { code: string }): Continent | null;
   readonly continents: $Field<readonly Continent[], { filter?: ContinentFilterInput | null }>;
@@ -78,29 +78,29 @@ export interface Query {
   country(args: { code: string }): Country | null;
   language(args: { code: string }): Language | null;
   readonly languages: $Field<readonly Language[], { filter?: LanguageFilterInput | null }>;
-}
+};
 
-export interface State {
+export type State = {
   readonly __typename: 'State';
   readonly code: string | null;
   readonly country: Country;
   readonly name: string;
-}
+};
 
-export interface StringQueryOperatorInput {
+export type StringQueryOperatorInput = {
   readonly eq?: string | null;
   readonly in?: readonly string[] | null;
   readonly ne?: string | null;
   readonly nin?: readonly string[] | null;
   readonly regex?: string | null;
-}
+};
 
-export interface Subdivision {
+export type Subdivision = {
   readonly __typename: 'Subdivision';
   readonly code: string;
   readonly emoji: string | null;
   readonly name: string;
-}
+};
 
 /** A field whose arguments are all optional: read it as is (no arguments), or call it with them. */
 type $Field<T, Args> = T & ((args?: Args) => T);

@@ -2895,7 +2895,7 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   it('selects the field named by a keyed helper and rejects reading whole schema data through an unbounded record', () => {
     const { diagnostics } = compile('keyedReads.ts');
     expect(diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}[${diagnostic.recipe}]`))
-      .toEqual(['17:43 TACTIQL1013[read-by-name]']);
+      .toEqual(['16:43 TACTIQL1013[read-by-name]']);
   });
 
   it('reports a function handed inside a list or object written in the call to code out of sight', () => {
@@ -4077,8 +4077,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(rows).toEqual({
       KeptObject: '__typename text',
       KeptRecordAny: '__typename text',
-      // The row that changes when the generated types are aliases: then '__typename text', as the two above.
-      KeptRecordUnknown: 'TACTIQL1352',
+      // The row the generated types' aliases changed: TACTIQL1352 when they were interfaces.
+      KeptRecordUnknown: '__typename text',
       SavedObject: 'TACTIQL1352',
       HashedObject: 'TACTIQL1352',
     });
@@ -5379,10 +5379,13 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('rejects schema data cast back from a type that says nothing about its fields', () => {
-    expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '7:11 TACTIQL1001', '12:11 TACTIQL1001']);
-    expect(compile('erased.ts').diagnostics[1]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
+    expect(errors('erased.ts')).toEqual(['17:10 TACTIQL1001', '12:11 TACTIQL1001', '7:11 TACTIQL1001']);
+    expect(compile('erased.ts').diagnostics[2]!.message).toContain('"todo" passes through any here and comes back typed as { text: string; }');
     // (Through any or an index signature of any, as through unknown: was the fallback, "Receive the data as a parameter".)
-    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(['drop-the-cast', 'drop-the-cast', 'drop-the-cast']);
+    // Object.entries of an alias takes its index-signature overload, so its result holds the schema types and is the value
+    // that cannot be traced (with interfaces it was [string, any][], and this was "todo" passing through it).
+    expect(compile('erased.ts').diagnostics[1]!.message).toContain('"Object.entries(todo)" may be the value here, and it cannot be traced');
+    expect(compile('erased.ts').diagnostics.map((diagnostic) => diagnostic.recipe)).toEqual(['drop-the-cast', 'pass-as-parameter', 'drop-the-cast']);
     expect(compile('erased.ts').operations.find((operation) => operation.name === 'erased_FieldOnlyQuery')!.document).toContain('text');
   });
 

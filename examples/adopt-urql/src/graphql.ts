@@ -23,33 +23,33 @@ export { temporaryId } from "@tactiql/runtime/react";
  */
 export const useAction: typeof $useAction = $useAction;
 
-export interface Author {
+export type Author = {
   readonly __typename: 'Author';
   readonly id: string;
   readonly name: string;
   readonly books: readonly Book[];
-}
+};
 
-export interface Book {
+export type Book = {
   readonly __typename: 'Book';
   readonly id: string;
   readonly title: string;
   readonly year: number | null;
   readonly author: Author;
-}
+};
 
-export interface Mutation {
+export type Mutation = {
   readonly __typename: 'Mutation';
   addBook(args: { title: string; authorId: string }): Book;
   renameBook(args: { id: string; title: string }): Book;
-}
+};
 
-export interface Query {
+export type Query = {
   readonly __typename: 'Query';
   readonly books: readonly Book[];
   book(args: { id: string }): Book | null;
   readonly authors: readonly Author[];
-}
+};
 
 /** The argument list of a definition after the query root: none, one, or one with a default. */
 type $Params = [] | [arg: unknown] | [arg?: unknown];
