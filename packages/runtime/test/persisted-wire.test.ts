@@ -1,4 +1,5 @@
-// Send each distinct artifact through urql. Both checkers usually produce identical wire inputs.
+// Send each distinct artifact through urql. The compiler's link step prints the documents and the manifest the same way
+// on either checker (the compiler's own tests run both), so each project is compiled on one.
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,25 +74,23 @@ async function send(operation: WireOperation, preferGetMethod: boolean, cache: C
 
 describe.each(Object.entries(PROJECTS))('persisted operations on the wire for %s', (project, { root, keyFields }) => {
   const operations = new Map<string, WireOperation>();
-  for (const backend of ['typescript', 'tsrs'] as const) {
-    beforeAll(async () => {
-      const compiler = await Compiler.create(resolveConfig({ root, optimizeQueries: project === 'examples/todos optimized', schema: 'schema.graphql', backend, ...(keyFields === undefined ? {} : { keyFields }) }));
-      try {
-        const checked = compiler.check();
-        const artifacts = sentOperations(checked.operations);
-        expect(artifacts.length, backend).toBeGreaterThan(project.startsWith('examples/todos') ? 5 : 50);
-        if (project === 'examples/todos optimized') expect(artifacts.some(op => op.optimized)).toBe(true);
-        for (const { kind, name, id, sent, persistedDocument, test } of artifacts) {
-          // Test modules send requests too, but their operations stay out of the production manifest.
-          if (!test) expect(checked.manifest[id], name).toBe(persistedDocument);
-          const operation = { kind, name, id, sent, persistedDocument };
-          operations.set(JSON.stringify(operation), operation);
-        }
-      } finally {
-        compiler.close();
+  beforeAll(async () => {
+    const compiler = await Compiler.create(resolveConfig({ root, optimizeQueries: project === 'examples/todos optimized', schema: 'schema.graphql', backend: 'typescript', ...(keyFields === undefined ? {} : { keyFields }) }));
+    try {
+      const checked = compiler.check();
+      const artifacts = sentOperations(checked.operations);
+      expect(artifacts.length).toBeGreaterThan(project.startsWith('examples/todos') ? 5 : 50);
+      if (project === 'examples/todos optimized') expect(artifacts.some(op => op.optimized)).toBe(true);
+      for (const { kind, name, id, sent, persistedDocument, test } of artifacts) {
+        // Test modules send requests too, but their operations stay out of the production manifest.
+        if (!test) expect(checked.manifest[id], name).toBe(persistedDocument);
+        const operation = { kind, name, id, sent, persistedDocument };
+        operations.set(JSON.stringify(operation), operation);
       }
-    }, compileLimit(10));
-  }
+    } finally {
+      compiler.close();
+    }
+  }, compileLimit(10));
 
   it.each(SETUPS)('sends the manifest text of every operation, which hashes to its id (%s, GET: %s)', async (cache, preferGetMethod) => {
     const wrong: string[] = [];
