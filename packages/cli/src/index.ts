@@ -91,6 +91,7 @@ import {
   CHANGE_KINDS,
   type WhyGuarded,
 } from '@tactiql/compiler';
+import { atCommand, fieldReadJson, fieldReadLine } from './at.ts';
 import { diffCommand } from './diff.ts';
 import { UsageError } from './errors.ts';
 import { agentGuide, fullGuide, staleGuide, topicAlone, topicList, VERSION as CLI_VERSION } from './guide.ts';
@@ -233,6 +234,25 @@ const COMMANDS: Record<string, Command> = {
       'line, column, text, kind, operation, path, when (its conditions), and lost (the expression the compiler could not follow).\n' +
       'why Type.field: every read of the field in the project, with the operations that fetch it because of it.',
     example: 'tactiql why src/TodoItem.tsx:5 --brief --json',
+  },
+  at: {
+    usage: 'tactiql at <file>[:<line>[:<column>]] [--reads | --resolve]',
+    summary: 'What the editor shows at a position: the read\'s operations, the schema\'s definition, the reads of the field',
+    details:
+      'Takes a position as tools print it: file:line:column, file(line,column) (tsc), file:line:column-line:column (its\n' +
+      'start), file:line; the file relative to here or to the project root. Lines and columns start at 1, as diagnostics\n' +
+      'and grep -n count them. At a read: its field and the fragment or operation it lands in, each operation that fetches\n' +
+      'it with when and how many objects (up to 50 todos · at most 250), where the schema defines the field (file:line:column,\n' +
+      'description, deprecation), and how many reads of the field the project has; --reads lists them as "why Type.field"\n' +
+      'does. A read the compiler does not follow says its error. Without a column: every read on the line. On a field of\n' +
+      'the generated module: the schema and the reads. Nothing read there: says so and names the nearest reads, exit 1.\n' +
+      'A file alone: each request it starts and each fragment it makes, with its fields and lists; --resolve adds the\n' +
+      'operations each fragment is part of and what the queries do after each mutation (a whole check).\n' +
+      '--json: { file, line, column?, reads: [{ line, column, text, fields, landsIn?, deprecated?, operations?, error?,\n' +
+      'schema, fieldReads }], nearest? }; a file alone: { file, lenses: [{ name, kind, line, column, title, ... }] }.\n' +
+      'Exit code 0; 1 when nothing is read there or the read is not followed; 2 for a usage problem. "tactiql why" at the\n' +
+      'same position traces the read through every fragment to each operation.',
+    example: 'tactiql at src/TodoItem.tsx:27:56 --reads',
   },
   usage: {
     usage: 'tactiql usage [Type...] [--unused | --deprecated]',
@@ -632,6 +652,8 @@ async function mainIn(argv: string[], runsIn: (directory: string) => void): Prom
         schema: { type: 'string' },
         header: { type: 'string', multiple: true },
         brief: { type: 'boolean' },
+        reads: { type: 'boolean' },
+        resolve: { type: 'boolean' },
         unused: { type: 'boolean' },
         deprecated: { type: 'boolean' },
         fields: { type: 'boolean' },
@@ -960,6 +982,8 @@ async function run(
     schema?: string | undefined;
     header?: string[] | undefined;
     brief?: boolean | undefined;
+    reads?: boolean | undefined;
+    resolve?: boolean | undefined;
     fields?: boolean | undefined;
     opportunities?: boolean | undefined;
     outDir?: string | undefined;
@@ -1164,6 +1188,9 @@ async function run(
         transform(context, compiler, args, { outDir: options.outDir, stdout: options.stdout ?? false, verify: options.verify ?? false }));
     case 'why':
       return withCompiler(context, options.config, (compiler) => explainRead(context, compiler, args[0], options.brief ?? false));
+    case 'at':
+      return withCompiler(context, options.config, (compiler) =>
+        atCommand(context, compiler, args[0], { reads: options.reads, resolve: options.resolve }, (files) => modules(context, compiler, files)));
     case 'usage':
       return withCompiler(context, options.config, (compiler) => usageCommand(context, compiler, args, { unused: options.unused ?? false, deprecated: options.deprecated ?? false }));
     case 'persist':
@@ -1846,7 +1873,7 @@ function explainField(context: Context, compiler: Compiler, coordinate: string):
       ok: true,
       diagnostics: [],
       coordinate,
-      reads: reads.map((read) => ({ ...read, file: context.display(read.file), ...(read.landsIn ? { landsIn: { ...read.landsIn, file: context.display(read.landsIn.file) } } : {}), operations: read.operations.map((operation) => ({ ...operation, file: context.display(operation.file), ...(operation.bound ? { limits: boundLine(operation.bound) } : {}) })) })),
+      reads: reads.map((read) => fieldReadJson(context, read)),
     });
     return 0;
   }
@@ -1854,13 +1881,7 @@ function explainField(context: Context, compiler: Compiler, coordinate: string):
   const deprecated = compiler.schema.field(asked.type, asked.field)?.deprecationReason;
   if (deprecated != null) console.log(`${asked.type}.${asked.field} is deprecated: ${deprecated}`);
   if (!reads.length) console.log(`Nothing in the project reads ${coordinate}.`);
-  for (const read of reads) {
-    const on = `${read.on}.${read.field}` === coordinate ? '' : ` (on ${read.on})`;
-    const fetched = read.operations.length
-      ? read.operations.map((operation) => `${operation.name} data.${operation.path.join('.')}${operation.when ? ` when ${operation.when}` : ''}`).join(', ')
-      : read.kind === 'untraced' ? 'not fetched: the compiler lost the data before this read (TACTIQL1001, tactiql check shows it)' : 'no operation';
-    console.log(`${context.display(read.file)}:${read.line}:${read.column}  ${read.text}${on}  -> ${fetched}`);
-  }
+  for (const read of reads) console.log(fieldReadLine(context, read, [coordinate]));
   return 0;
 }
 
