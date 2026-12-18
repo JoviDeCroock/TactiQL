@@ -2,14 +2,15 @@
  * Reads of what the schema deprecates (fixtures/deprecated): the warning at each read written in the code (TACTIQL1372),
  * none for a field the compiler selects without a read (a key field), `diagnostics: { CODE: 'error' }` making it an
  * error wherever diagnostics are reported, the hover's line, the generated types' JSDoc, and the operations
- * snapshot's `deprecated` note with what `tactiql diff` says of it.
+ * snapshot's `deprecated` note with what `tactiql diff` says of it, and an editor's "find reads" (`readsAt`) from a field of
+ * the generated module or a read, which lists what `tactiql why Type.field` lists.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
-import { Compiler, diffJson, diffSnapshots, formatDiff, hoverAt, parseSnapshot, renderSnapshot, resolveConfig, snapshotOf, type BackendName, type Diagnostic } from '../src/index.ts';
+import { Compiler, diffJson, diffSnapshots, fieldReads, formatDiff, hoverAt, parseSnapshot, readsAt, renderSnapshot, resolveConfig, snapshotOf, type BackendName, type Diagnostic } from '../src/index.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'deprecated');
 const file = join(root, 'src', 'reads.tsx');
@@ -146,6 +147,51 @@ describe.each<BackendName>(['typescript', 'tsrs'])('reads of what the schema dep
     const request = diffSnapshots({ ...before, operations: [] }, parseSnapshot(text));
     expect(formatDiff(request, base).split('\n')[3]).toBe('  new request: items { id label } todos { avatar(px: 24) avatar(size: 24) done id label text title } viewer { login name } ' +
       '(deprecated: label on Todo, done, label, title, login)');
+  });
+
+  it('finds the reads of a field from its member in the generated module or from a read, as why Type.field lists them', () => {
+    const generated = join(root, 'src', 'graphql.ts');
+    const types = readFileSync(generated, 'utf8');
+    const member = (needle: string, after = 0) => {
+      const index = types.indexOf(needle, after);
+      if (index < 0) throw new Error(`no ${needle}`);
+      return index + needle.length - 1;
+    };
+    /** A read as `line:column text (on Type) → where it lands`. */
+    const places = (found: ReturnType<typeof readsAt>) => found!.reads.map((read) =>
+      `${read.line}:${read.column} ${read.text} (on ${read.on}) → ${read.landsIn ? `${read.landsIn.kind} ${read.landsIn.name} in ${read.landsIn.file.slice(root.length + 1)}` : 'nothing'}`);
+    const title = readsAt(compiler, generated, member('  readonly title'))!;
+    expect(title.fields).toEqual(['Todo.title']);
+    expect(types.slice(title.start, title.end)).toBe('title');
+    expect(places(title)).toEqual([
+      '4:11 title (on Todo) → fragment reads_Row_todo in src/reads.tsx',
+      '7:13 todo.title (on Todo) → fragment reads_Row_todo in src/reads.tsx',
+      // Under tactiql-ignore TACTIQL1372: still a read.
+      '16:19 todo.title (on Todo) → fragment reads_Kept_todo in src/reads.tsx',
+    ]);
+    // The same list as why Todo.title, and from a read of it in the code.
+    expect(title.reads).toEqual(fieldReads(compiler, 'Todo.title'));
+    const read = readsAt(compiler, file, offsetOf('todo.title', 5))!;
+    expect(read.fields).toEqual(['Todo.title']);
+    expect(text.slice(read.start, read.end)).toBe('todo.title');
+    expect(read.reads).toEqual(title.reads);
+    // Todo's label, read on Todo and through the interface Item; Note's label, through the interface only.
+    const todoLabel = '7:34 todo.label (on Todo) → fragment reads_Row_todo in src/reads.tsx';
+    const itemLabel = '20:22 item.label (on Item) → fragment reads_Label_item in src/reads.tsx';
+    expect(places(readsAt(compiler, generated, member('  readonly label', types.indexOf('export interface Todo'))))).toEqual([todoLabel, itemLabel]);
+    expect(places(readsAt(compiler, generated, member('  readonly label', types.indexOf('export interface Note'))))).toEqual([itemLabel]);
+    // A read on the interface: its field on each type implementing it.
+    expect(places(readsAt(compiler, file, offsetOf('item.label', 5)))).toEqual([todoLabel, itemLabel]);
+    // A method member (a field with arguments), Query's.
+    expect(readsAt(compiler, generated, member('  readonly todos'))!.fields).toEqual(['Query.todos']);
+    // Nothing: an argument's member, the union alias of the interface, __typename, past the name, code that reads nothing.
+    expect(readsAt(compiler, generated, member('    px'))).toBeUndefined();
+    expect(readsAt(compiler, generated, member('export type Item'))).toBeUndefined();
+    expect(readsAt(compiler, generated, member('  readonly __typename'))).toBeUndefined();
+    expect(readsAt(compiler, generated, member('  readonly title: str'))).toBeUndefined();
+    expect(readsAt(compiler, file, offsetOf('function Row'))).toBeUndefined();
+    // What it read, it read in a frame.
+    expect([...compiler.textReads().unattributed.keys()]).toEqual([]);
   });
 
   it('says in a hover that the field is deprecated, with the reason', () => {

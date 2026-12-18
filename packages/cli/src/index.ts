@@ -1841,7 +1841,7 @@ function explainField(context: Context, compiler: Compiler, coordinate: string):
       ok: true,
       diagnostics: [],
       coordinate,
-      reads: reads.map((read) => ({ ...read, file: context.display(read.file), operations: read.operations.map((operation) => ({ ...operation, file: context.display(operation.file), ...(operation.bound ? { limits: boundLine(operation.bound) } : {}) })) })),
+      reads: reads.map((read) => ({ ...read, file: context.display(read.file), ...(read.landsIn ? { landsIn: { ...read.landsIn, file: context.display(read.landsIn.file) } } : {}), operations: read.operations.map((operation) => ({ ...operation, file: context.display(operation.file), ...(operation.bound ? { limits: boundLine(operation.bound) } : {}) })) })),
     });
     return 0;
   }
