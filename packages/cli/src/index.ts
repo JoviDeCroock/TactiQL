@@ -143,7 +143,7 @@ const COMMANDS: Record<string, Command> = {
     example: 'tactiql codegen --check',
   },
   diff: {
-    usage: 'tactiql diff [--base <ref>] [--json | --markdown] [--fail-on <kinds>]',
+    usage: 'tactiql diff [files...] [--base <ref>] [--json | --markdown] [--fail-on <kinds>]',
     summary: 'Say what a change costs on the network: the operations against the base branch\'s snapshot',
     details:
       'Compiles the working tree\'s operations and compares them with the snapshot committed at the base, read with git\n' +
@@ -158,7 +158,10 @@ const COMMANDS: Record<string, Command> = {
       '{ base: { ref, commit, mergeBase }, operations: [{ name, kind, at, status, id?: { before, after }, changes: [{\n' +
       'kind, field?, path?, perItemOf?, provenance?, everyItem?, because?, before?, after?, query?, deprecated? }] }],\n' +
       `counts }. Exit code 0, or 1 with --fail-on <kinds> (comma-separated: ${CHANGE_KINDS.join(', ')}) when a change of\n` +
-      'one of them is there. A base without a snapshot: says how to get one, exit code 0.',
+      'one of them is there. A base without a snapshot: says how to get one, exit code 0.\n' +
+      'Files given: what an edit of them costs. Only the operations they start, those their fragments are part of, one\n' +
+      'removed from them, and the mutations whose changes name those queries or their reads; the first line names the\n' +
+      'files, --json adds files, --fail-on counts only these. The same whole check: every change, nothing left out.',
     example: 'tactiql diff --base origin/main --markdown',
   },
   check: {
@@ -935,9 +938,11 @@ async function codegenSnapshot(context: Context, configFile: string | undefined,
 }
 
 /** Resolves module arguments, which must be part of the project. */
+/** The modules given, each relative to the directory tactiql runs in or else to the project's root (the config's directory). */
 function modules(context: Context, compiler: Compiler, files: readonly string[]): string[] {
   return files.map((file) => {
-    const path = resolve(context.cwd, file);
+    const here = resolve(context.cwd, file);
+    const path = existsSync(here) ? here : resolve(compiler.config.root, file);
     if (!existsSync(path)) throw new UsageError(`${file}: no such file.`);
     if (!compiler.analyze(path)) throw new UsageError(`${file} is not a module of the TypeScript project ${context.display(compiler.config.tsconfig)}.`);
     return path;
@@ -1150,7 +1155,7 @@ async function run(
       });
     }
     case 'diff':
-      return withCompiler(context, options.config, (compiler) => diffCommand(context, compiler, options));
+      return withCompiler(context, options.config, (compiler) => diffCommand(context, compiler, { ...options, files: modules(context, compiler, args) }));
     case 'print':
       if (options.fixture !== undefined) return withCompiler(context, options.config, (compiler) => printFixture(context, compiler, options.fixture!, options.type, args));
       return withCompiler(context, options.config, (compiler) => print(context, compiler, args, options.fields ?? false, options.opportunities ?? false));

@@ -95,7 +95,7 @@ export {
   writeSnapshot,
 } from './snapshot.ts';
 export type { Snapshot, SnapshotState, SnapshotField, SnapshotOperation } from './snapshot.ts';
-export { decidedElsewhere, editCost, NOT_COUNTED, type EditCost, type EditCostOptions } from './edit-cost.ts';
+export { concerning, decidedElsewhere, editCost, NOT_COUNTED, type EditCost, type EditCostOptions } from './edit-cost.ts';
 export { CHANGE_KINDS, changesOfKinds, diffJson, diffSnapshots, formatDiff, formatDiffMarkdown, operationLines, renamedNote, renameNote, snapshotDiagnostic } from './snapshot-diff.ts';
 export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, SnapshotDiff } from './snapshot-diff.ts';
 export type { RefetchOption } from './optimistic.ts';

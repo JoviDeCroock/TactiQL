@@ -2,13 +2,15 @@
  * `tactiql diff [--base <ref>]`: what a change costs on the network, against the base branch.
  * The base's operations are its committed snapshot, read with `git show` (no second
  * checkout, no install); the working tree's are compiled. Without a snapshot at the base it
- * says so and how to get one, and compares nothing.
+ * says so and how to get one, and compares nothing. With modules given (`tactiql diff src/TodoItem.tsx`), only the
+ * operations an edit of them concerns (`concerning`): what that edit costs, every change, from the same whole check.
  */
 import { spawnSync } from 'node:child_process';
 import { relative, resolve, sep } from 'node:path';
 import {
   CHANGE_KINDS,
   changesOfKinds,
+  concerning,
   diffJson,
   diffSnapshots,
   formatDiff,
@@ -25,6 +27,8 @@ export interface DiffOptions {
   base?: string | undefined;
   markdown?: boolean | undefined;
   failOn?: string | undefined;
+  /** The modules whose operations to compare (absolute paths); all of them when absent. */
+  files?: readonly string[] | undefined;
 }
 
 function git(cwd: string, ...args: string[]): string | undefined {
@@ -91,17 +95,23 @@ export function diffCommand(context: Context, compiler: Compiler, options: DiffO
     const added = others.filter((other) => !existed(other));
     return added.length ? added : others;
   };
-  const diff = diffSnapshots(parseSnapshot(text), snapshotOf(compiler, result.operations), namesakes);
+  const before = parseSnapshot(text);
+  const whole = diffSnapshots(before, snapshotOf(compiler, result.operations), namesakes);
+  const files = options.files?.length ? options.files : undefined;
+  const concerns = files && concerning(compiler, result.operations, before, files).concerns;
+  const diff = concerns ? { operations: whole.operations.filter(concerns) } : whole;
+  const shown = files?.map((file) => context.display(file));
   const failing = changesOfKinds(diff, kinds);
   if (context.json) {
     context.emit({
       ok: failing.length === 0,
       diagnostics: [],
+      ...(shown ? { files: shown } : {}),
       ...diffJson(diff, base),
       ...(kinds.length ? { failOn: kinds, failing: failing.length } : {}),
     });
   } else {
-    process.stdout.write(options.markdown ? formatDiffMarkdown(diff, base) : formatDiff(diff, base));
+    process.stdout.write(options.markdown ? formatDiffMarkdown(diff, base, shown) : formatDiff(diff, base, shown));
     if (failing.length) context.log(`${failing.length} change(s) of a kind --fail-on names (${kinds.join(', ')}).`);
   }
   return failing.length ? 1 : 0;
