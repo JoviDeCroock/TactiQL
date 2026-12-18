@@ -352,17 +352,18 @@ const FEED_TEST = /\b(?:Feed|PolicyFeed|List|PricedList|startPages)\b/;
 
 /**
  * The scenarios, with the feeds started as compiled code starts them: `calls` passes the
- * operation and the two functions to `startPages()`; `definitions` passes a feed definition
- * (what `definePages()` compiles to) and its argument, and runs only the tests of feeds;
- * `previous` runs those as `{ previous }` feeds over the mirrored list (see `mirror`), case
- * for case: what each shows, read through `forwardView`, is what the forward feed shows.
+ * operation and the two functions to `startPages()`; `previous` runs only the tests of feeds,
+ * as `{ previous }` feeds over the mirrored list (see `mirror`), case for case: what each
+ * shows, read through `forwardView`, is what the forward feed shows. A feed definition
+ * (`startPages(definition, arg)`) hands the same functions on to the same feed: the
+ * compiled definitions of feed-definitions.test.ts and later-mount.ts run that way.
  */
-export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'definitions' | 'previous' = 'calls'): void {
+export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'previous' = 'calls'): void {
   const { h, Suspense, Boundary } = view;
   const it = (through === 'calls'
     ? vitestIt
     : (name: string, fn: () => unknown, timeout?: number) => {
-        if (FEED_TEST.test(String(fn))) vitestIt(`${name} (${through === 'previous' ? 'a { previous } feed' : 'through a definition'})`, fn as () => Promise<void>, timeout);
+        if (FEED_TEST.test(String(fn))) vitestIt(`${name} (a { previous } feed)`, fn as () => Promise<void>, timeout);
       }) as typeof vitestIt;
   const describe = (through === 'calls'
     ? vitestDescribe
@@ -371,23 +372,10 @@ export function scenarios(view: View, bindings: Bindings, through: 'calls' | 'de
       }) as typeof vitestDescribe;
   const startQuery = bindings.startQuery as (artifact: OperationArtifact, variables?: object, options?: object) => { todos: Todo[] };
   const call = bindings.startPages as <T>(...args: unknown[]) => Pages<T>;
-  /**
-   * `startPages(artifact, variables, page, next, options)`, or the same feed through a definition:
-   * its argument is what the page function and the variables of this render capture.
-   */
+  /** `startPages(artifact, variables, page, next, options)`, or the same feed as a `{ previous }` one over the mirrored list. */
   const startPages = <T>(artifact: OperationArtifact, variables: PageVariables, page: PageCallback, next: NextCallback, options?: object): Pages<T> => {
     if (through === 'calls') return call<T>(artifact, variables, page, next, options);
-    if (through === 'previous') return forwardView(call(mirror(artifact), variables, page, { previous: next }, options) as unknown as PreviousPages<T>);
-    type Arg = { variables: PageVariables; page: PageCallback };
-    const definition = {
-      artifact,
-      arity: 1,
-      variables: (param: unknown, arg: Arg) => arg.variables(param),
-      read: (query: unknown, param: unknown, arg: Arg) => arg.page(query, param),
-      next,
-      pages: true,
-    };
-    return call<T>(definition, { variables, page } satisfies Arg, options);
+    return forwardView(call(mirror(artifact), variables, page, { previous: next }, options) as unknown as PreviousPages<T>);
   };
   const errorsOf = (target: unknown) => (bindings.errorsOf as (target: unknown) => readonly { message: string; path?: readonly (string | number)[] }[])(unmirrored(target));
   const isStale = (target: unknown) => (bindings.isStale as (target: unknown) => boolean)(unmirrored(target));
