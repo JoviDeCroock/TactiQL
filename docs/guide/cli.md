@@ -268,7 +268,7 @@ where a read lands, ask `tactiql why`; handing the data whole to `JSON.stringify
 
 When the API's owner asks whether a field can be removed or changed, `tactiql usage` answers for your app: every field
 its operations fetch, by type, with the reads in the code that make it fetched and the operations that fetch it. A key
-field is fetched without a read (`key, no read`). In the todos example:
+field is fetched without a read (`key, no read`). As in the todos example's README:
 
 ```
 $ tactiql usage Todo
