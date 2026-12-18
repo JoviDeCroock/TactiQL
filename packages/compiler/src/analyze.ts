@@ -23248,25 +23248,31 @@ export class ModuleAnalysis extends Operations {
     let typed = 'which is typed any';
     let fix = `Type "${name}" ${among}.`;
     let recipe: 'type-parameter' | 'annotate-parameter' | 'fix-type' = 'type-parameter';
+    // The related location's label, when the annotation is in another module: what it is, then what to type it as.
+    let label = `"${name}" typed any`;
     if (below) {
       this.anyHandedAt.add(keyOf(expression));
       typed = `which is typed ${this.checker.typeToString(own)}, where any stands for it or for data inside it`;
+      label = `"${name}" typed ${this.foreignText(written!)}`;
     } else if (member) {
       // Where the member is declared with its type (`todo: any` of a type literal or an interface), else the parameter's.
       const declared = this.checker.getPropertyOfType(this.withoutNullish(own), prop!)?.declarations[0]?.resolve();
       if (declared?.kind === k.PropertySignature && (declared as Ast.PropertySignatureDeclaration).type) annotation = (declared as Ast.PropertySignatureDeclaration).type!;
       typed = `whose "${prop}" is typed any`;
       fix = `Type "${prop}" there as ${type}${note}.`;
+      label = `"${prop}" typed any`;
     } else if (!written) {
       typed = 'which has no type (implicit any)';
       fix = `Give "${name}" the type of what it is handed: ${prop === undefined ? `${type}${note}` : `a type with "${prop}: ${type}" among its properties${note}`}.`;
       recipe = 'annotate-parameter';
+      label = `"${name}" with no type`;
     } else if (written.kind !== k.AnyKeyword) {
       // A type that does not resolve: an import its module does not export, a name declared nowhere.
       const text = this.foreignText(written);
       typed = `which the checker types any (${text}: ${this.whyAnyType(written)})`;
       fix = `Fix "${text}" (the import or the name), or type "${name}" ${among}.`;
       recipe = 'fix-type';
+      label = `"${name}" typed ${text}, which the checker types any`;
     }
     const message = `"${this.shortText(expression)}" is ${below ? 'or holds ' : ''}schema data (${type}) passed ${prop === undefined ? '' : `as "${prop}" `}to "${name}" of ${callee}, ` +
       `${typed}, so the fields ${callee} reads from it cannot be followed back to the query and are not fetched. ${fix}`;
@@ -23277,7 +23283,7 @@ export class ModuleAnalysis extends Operations {
       // Reported where the data is passed, with the annotation to change as the related location.
       this.report('error', codes.typedAny, expression, message, {
         recipe,
-        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${this.foreignText(annotation)}", which to type as ${type}`)],
+        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `${label}, which to type ${member || prop === undefined ? `as ${type}` : `with "${prop}: ${type}" among its properties`}`)],
       });
     }
     return true;
