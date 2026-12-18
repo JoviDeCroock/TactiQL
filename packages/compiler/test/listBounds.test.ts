@@ -23,7 +23,7 @@ const schema = SchemaModel.fromSDL(`
 const bound = (document: string, path: string[]) => listBounds(schema, { kind: 'query', document })(path);
 const short = (document: string, path: string[]) => {
   const found = bound(document, path);
-  return found && { steps: found.steps.map((step) => `${step.label} ${step.by}${step.limit === undefined ? '' : ` ${step.limit}`}`), atMost: found.atMost };
+  return found && { steps: found.steps.map((step) => `${step.label} ${step.by}${step.limit === undefined ? '' : ` ${step.limit}`}${step.variable === undefined ? '' : ` $${step.variable}`}`), atMost: found.atMost };
 };
 
 describe('the bound of a field of an operation', () => {
@@ -57,9 +57,9 @@ describe('the bound of a field of an operation', () => {
     expect(short('query Q { todoPages(last: 7) { edges { node { id } } } }', ['todoPages', 'edges', 'node', 'id'])?.atMost).toBe(7);
   });
 
-  it('says a list limited by a variable, or by nothing, has no number, and gives no product under it', () => {
+  it('says a list limited by a variable (which one), or by nothing, has no number, and gives no product under it', () => {
     expect(short('query Q($n: Int) { todos(limit: $n) { comments(first: 5) { body } } }', ['todos', 'comments', 'body']))
-      .toEqual({ steps: ['todos(limit: $n) variable', 'comments(first: 5) argument 5'], atMost: undefined });
+      .toEqual({ steps: ['todos(limit: $n) variable $n', 'comments(first: 5) argument 5'], atMost: undefined });
     expect(short('query Q { todos(offset: 10) { text } }', ['todos', 'text'])).toEqual({ steps: ['todos(offset: 10) unbounded'], atMost: undefined });
     expect(short('query Q { todos { text } }', ['todos', 'text'])).toEqual({ steps: ['todos unbounded'], atMost: undefined });
     // A list of scalars is a list too.

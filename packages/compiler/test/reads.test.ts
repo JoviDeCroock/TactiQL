@@ -91,7 +91,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('the reads of a module, from 
       path: [expect.stringMatching(/^todos_/), 'author', expect.stringMatching(/^avatar_/)],
       sent: ['size: 24'],
       // Under `todos(limit: $limit)`: limited by a variable, so no number.
-      bound: { steps: [{ path: [expect.stringMatching(/^todos_/)], field: 'todos', label: 'todos(limit: $limit)', by: 'variable' }] },
+      bound: { steps: [{ path: [expect.stringMatching(/^todos_/)], field: 'todos', label: 'todos(limit: $limit)', variable: 'limit', by: 'variable' }] },
     });
     // A feed's page: `todoPages(after: $after, first: 2)`, whose `edges` are up to 2.
     expect(read.operations).toContainEqual(expect.objectContaining({
