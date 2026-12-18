@@ -86,8 +86,8 @@ it is selected in both:
 ```text
 src/PokemonCard.tsx:23:51: pokemon.id
   selects pokemon.id in fragment PokemonCard_pokemon (src/PokemonCard.tsx) at id
-  in query usePokedexPagesQuery via PokemonGrid_usePokedex_pages → PokemonCard_pokemon: data.pokemon_81d0c572.id
   in query TeamQuery via PokemonCard_pokemon: data.pokemon_384ca531.id
+  in query usePokedexPagesQuery via PokemonGrid_usePokedex_pages → PokemonCard_pokemon: data.pokemon_81d0c572.id
 ```
 
 Then [`PokemonDetails`](src/PokemonDetails.tsx) (a query by id, started when a card is opened,
