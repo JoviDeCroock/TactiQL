@@ -922,6 +922,8 @@ describe('tactiql CLI', () => {
     const read = json.reads.find((each: { file: string; line: number }) => each.file === 'src/TodoItem.tsx' && each.line === 4);
     expect(read).toMatchObject({ column: 22, text: 'user.name', kind: 'read', on: 'User', field: 'name', arguments: [] });
     expect(read.operations).toContainEqual(expect.objectContaining({ name: 'TodoListQuery', file: 'src/TodoList.tsx', via: ['TodoItem_todo', 'TodoItem_Author_user'] }));
+    // Where it lands, its file as the CLI shows files.
+    expect(read.landsIn).toEqual({ kind: 'fragment', name: 'TodoItem_Author_user', file: 'src/TodoItem.tsx' });
     expect((await tactiql('why', 'User.name')).stdout).toMatch(/^src\/TodoItem\.tsx:4:22 {2}user\.name {2}-> (.+, )?TodoListQuery data\.todos_\w+\.author\.name/m);
     const unknown = await tactiql('why', 'User.nmae', '--json');
     expect(unknown.status).toBe(2);
