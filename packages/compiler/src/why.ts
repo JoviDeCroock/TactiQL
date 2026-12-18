@@ -1032,6 +1032,9 @@ class Why {
         const full = [...inclusion.path, ...path.map((key) => renames?.get(key) ?? key)];
         const key = renames?.has(path.at(-1)!) && inclusion.keys ? { key: { key: full.at(-1)!, site: inclusion.keys.site, why: inclusion.keys.why } } : {};
         const test = inclusion.test && !operation.test ? { test: { fetched: fieldsAlong(operation.document, full, this.documents).length > 0 } } : {};
+        // A fragment argument the operation passes as a constant can fold the field away (`compact` given as `true`
+        // around `compact ? null : todo.done`): the operation spreads the fragment, but its document does not select it.
+        if (!('test' in test) && !operation.test && !fieldsAlong(operation.document, full, this.documents).length) continue;
         const conditions = this.conditions(operation, full);
         const dropped = this.droppedAlong(operation, inclusion.chain, conditions, full, read);
         const label = inclusion.chain.findLast((link) => link.spread.defer !== undefined)?.spread.defer;
@@ -1513,11 +1516,6 @@ export function formatConditions(alternatives: readonly (readonly WhyCondition[]
   const all = (conditions: readonly WhyCondition[]) => conditions.map((condition) => `${condition.include ? '' : 'not '}$${condition.variable}`).join(' and ');
   if (alternatives.length === 1) return all(alternatives[0]!);
   return alternatives.map((conditions) => `(${all(conditions)})`).join(' or ');
-}
-
-/** Whether a printed document selects a field at a response path, through its fragments (a guard folded to false leaves it out). */
-export function documentSelects(document: string, path: readonly string[], cache = new Map<string, DocumentNode | null>()): boolean {
-  return fieldsAlong(document, path, cache).length > 0;
 }
 
 /** The conditions on each way to a field of a printed document, by its response path (see `WhyInclusion.conditions`), without their sources. */

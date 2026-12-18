@@ -11,13 +11,13 @@
  * editor shows the first and completes it with the second. A read of a value typed like `{ name: string }` is selected
  * where callers hand schema data in: it is found only with `operations`.
  */
-import { isInterfaceType, isObjectType, isUnionType, type DocumentNode } from 'graphql';
+import { isInterfaceType, isObjectType, isUnionType } from 'graphql';
 import type { ReadProvenance, StructuralSelection } from './analysis-results.ts';
 import type { ModuleAnalysis } from './analyze.ts';
 import type { Compiler } from './compiler.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { RootIR, SelectionSet } from './ir.ts';
-import { documentSelects, formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
+import { formatConditions, whyOfModule, type WhyInclusion, type WhyOfModule, type WhyResult } from './why.ts';
 
 /** A field as a read selects it: the type it is selected on, its name, the names of the arguments it is read with. */
 export interface FieldCoordinate {
@@ -96,10 +96,9 @@ export interface ReadOptions {
   operations?: boolean;
 }
 
-/** What the operations stage asks of one module: its `why`, made when first asked, and the documents it parsed. */
+/** What the operations stage asks of one module: its `why`, made when first asked. */
 class Asking {
   private module: WhyOfModule | undefined;
-  readonly documents = new Map<string, DocumentNode | null>();
   readonly compiler: Compiler;
   readonly analysis: ModuleAnalysis;
   constructor(compiler: Compiler, analysis: ModuleAnalysis) {
@@ -187,24 +186,15 @@ function withSiteOperations(asking: Asking, read: ReadAt, site: StructuralSelect
   return { ...read, operations: path ? operationsOf(asking, asking.why.includedIn(site.root, path)) : [] };
 }
 
-/** The document of each operation of the project, by file and name: a whole check, once per snapshot. */
-function documentsOf(compiler: Compiler): ReadonlyMap<string, string> {
-  return compiler.perSnapshot('documents', () => new Map(compiler.check().operations.map((operation) => [`${operation.file}\0${operation.name}`, operation.document])));
-}
-
 /** The operations `why` says include a read, each once, with where it starts. */
 function operationsOf(asking: Asking, inclusions: readonly WhyInclusion[]): ReadOperation[] {
-  const { compiler, documents } = asking;
+  const { compiler } = asking;
   const out: ReadOperation[] = [];
   const seen = new Set<string>();
   for (const inclusion of inclusions) {
     const key = JSON.stringify([inclusion.operation.file, inclusion.operation.name, inclusion.via, inclusion.path]);
     if (seen.has(key)) continue;
     seen.add(key);
-    // A fragment argument the operation passes as a constant can leave the field out (`compact` given as `true` around
-    // `compact ? null : todo.done`): the operation spreads the fragment but does not fetch the field.
-    const document = documentsOf(compiler).get(`${inclusion.operation.file}\0${inclusion.operation.name}`);
-    if (document !== undefined && !documentSelects(document, inclusion.path, documents)) continue;
     const ir = compiler.analyze(inclusion.operation.file)?.operations.find((operation) => operation.name === inclusion.operation.name);
     const when = formatConditions(inclusion.conditions);
     out.push({
