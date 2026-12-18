@@ -2275,6 +2275,22 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(docs.untypedTags_TypedTagQuery).toMatch(/\bdone\b/);
   });
 
+  it('says of schema data handed to a place of a project function the checker types any what it says of a parameter written any: a prop, a child, a spread, a member, implicit any, the error type', () => {
+    // Today: a warning that nothing is read, or nothing at all for the spread; each query selects only `id`.
+    expect(compile('anyPlaces.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '14:34 TACTIQL1096[send-fields]', '23:34 TACTIQL1096[send-fields]', '41:29 TACTIQL1096[send-fields]',
+      '50:35 TACTIQL1096[send-fields]', '55:30 TACTIQL1096[send-fields]', '65:26 TACTIQL1096[send-fields]',
+      '74:33 TACTIQL1096[send-fields]', '84:27 TACTIQL1096[send-fields]',
+    ]);
+    const docs = reportedDocuments('anyPlaces.tsx');
+    for (const name of ['JsxDestructured', 'JsxWhole', 'JsxSpread', 'JsxChild', 'JsxMember', 'CallMember', 'CallErrorType', 'JsxErrorType', 'CallImplicit']) {
+      expect(docs[`anyPlaces_${name}Query`], name).not.toMatch(/\b(text|done)\b/);
+    }
+    // A component typed with its props, handed the data in a spread: followed.
+    expect(docs.anyPlaces_JsxSpreadTypedQuery).toMatch(/\btext\b/);
+    expect(docs.anyPlaces_JsxSpreadTypedHeldQuery).toMatch(/\btext\b/);
+  });
+
   it('reports schema data copied by Object.assign into an object typed any, where it is copied', () => {
     expect(compile('anyInsideAssigned.ts').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual(['6:30 TACTIQL1160[remove-any]']);
   });
