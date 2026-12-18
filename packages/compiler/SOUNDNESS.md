@@ -59,6 +59,8 @@ The **Takes** column says which of three things a place uses:
 | `guardContext` | 2 | type | Only `tactiql why`: a type predicate around a read is the document's condition, so no dropped guard is listed. A value of a predicate and a plain function takes the checker's one. Open, tooling only. | `soundness/src/soundness/guardPredicate.ts` (tactiql why) |
 | `checkSerialized` | 1 | type | A type predicate or `asserts` looks at the data and does not copy it, so it is no serialization warning (a warning, not a selection). | `soundness/src/soundness/erased.ts` |
 | `checkAnyCalls` | 1 | type | The type predicate of the resolved signature (`x is any[]`, `asserts x is any[]`, `Array.isArray`), which is what the checker narrows with: for a value, the signature it resolves is the one whose predicate narrows the code's type, so a read after it is typed by that answer. A predicate with `any` in it where the argument holds schema data or is typed `unknown` is TACTIQL1160 (`narrowed-any`). | `soundness/src/soundness/anyInsideErrors.ts` |
+| `checkUntypedTags` | 1 | code | Only whether the compiler finds a function for a tag typed `any` given schema data: one of the project's (`const Row: any = (props: { todo: Todo }) => ...`) is followed as before, and a tag already refused as TACTIQL1055 (what a function typed `any` returns) is passed over. Any other is TACTIQL1160 (`type-component`), as the call of it is. | `soundness/src/soundness/untypedTags.tsx` |
+| `checkUndeclaredProps` | 1 | type | The parameter type the checker's one declares, for each prop or object property that holds schema data: a type with properties and no index signature that lacks it is TACTIQL1160 (`declare-prop`). For a value of several functions the checker's one is a union's common parameter; a function that does not declare the prop cannot read it typed, and a cast to read it is judged by the checks of casts. Not probed for a value. | `soundness/src/soundness/untypedTags.tsx` |
 | `nestedExpected` | 2 | type | The parameter type the checker's one declares for a value nested in an argument, before inference. Not probed for a value. | `soundness/src/soundness/nestedCallbacks.ts` |
 | `expectedAt` | 2 | type | The parameter type the checker's one declares for an input. For a value of several, `spreadEach` also selects by each function's own parameter types. | `app/src/soundness/declared.ts` |
 | `bindListedCallbacks` | 1 | type | The instantiated parameter type of a generic callee (`table<Row>(rows, columns)`). The function it binds to comes from `bindCallbacks`. | `app/src/soundness/columns.ts` |
@@ -799,6 +801,7 @@ analysis.
 | `selectIndexedParameter` | 1 | identity |  |
 | `sink` | 1 | nodes | an imported list's declaration (`importedRegistry`) |
 | `checkSerialized` | 1 | nodes | a callee's declared return type syntax (a type predicate) |
+| `checkUntypedTags` | 1 | nodes | whether a tag typed any is a function of the project the compiler finds (`calleeFunction`), in whichever file it is; nothing of its body |
 | `storeHookName` | 1 | nodes | (names only, `functionName`) whether the hook a selector is handed to is an imported store: a module-level `const use… = call(...)`; the fragment's name, not what it selects |
 | `storeInProperty` | 1 | own |  |
 | `mentions` | 1 | identity |  |

@@ -22060,6 +22060,78 @@ export class ModuleAnalysis extends Operations {
     }
   }
 
+  /**
+   * A JSX element is a call of its component: `<Row todo={todo} />` hands `todo` to `Row({ todo })`. A tag typed any (an
+   * import that does not resolve, a name its module does not export, a package declared without types, a value typed
+   * any) that is no component of the project the compiler follows, given schema data in an attribute, a spread or a
+   * child, is TACTIQL1160 as the call is: what the component reads of the data cannot be followed back to the query.
+   */
+  private checkUntypedTags(calls: readonly CallLike[]): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const elements = calls.filter((node) => !this.isCallLike(node) && !this.isIntrinsicTag(node.tagName)) as (Ast.JsxSelfClosingElement | Ast.JsxOpeningElement)[];
+    this.prefetchTypes(elements.map((element) => element.tagName));
+    for (const element of elements) {
+      if (!(this.typeAt(element.tagName).flags & TypeFlags.Any)) continue;
+      const given = this.callInputs(element).inputs.find((input) => this.carriedAt(input.expression).length > 0 ||
+        this.typeHolds(this.withoutNullish(this.typeAt(input.expression))));
+      // (A tag the compiler already said it cannot see into, TACTIQL1055 with why, `choose(flag ? A : B)` of a `choose` typed any: that.)
+      if (!given || this.calleeFunction(element) || this.unknownTags.has(element.getStart(this.sourceFile))) continue;
+      const name = this.shortText(element.tagName);
+      const what = this.shortText(this.skipOuter(given.expression));
+      this.report('error', codes.typedAny, element.tagName,
+        `"${name}" is typed any here (${this.whyAny(element.tagName)}) and is given schema data, "${what}"` +
+          `${given.spread ? ' spread into its props' : given.name === 'children' ? ' as a child' : ''}: what it reads of the data cannot be followed back ` +
+          `to the query, so those fields are not fetched. Give "${name}" a type (fix the import, declare the module's types, or render a ` +
+          'component of this project), or read the fields here and hand those.',
+        { recipe: 'type-component' });
+    }
+  }
+
+  /** `<div>`, `<my-element>`: an element of the DOM, not a component. */
+  private isIntrinsicTag(tag: Ast.Node): boolean {
+    return tag.kind === this.kind.Identifier && /^[a-z]|-/.test((tag as Ast.Identifier).text);
+  }
+
+  /**
+   * Schema data handed as a prop the component's props do not have (`<Row todo={todo} />` to `Row(props: { label:
+   * string })`), or as a property of an object written in a call that its parameter does not have: inside the callee the
+   * data is not schema data to the type checker (which says so too), so what the callee reads of it is not fetched.
+   * TACTIQL1160 at the prop. Only where the place is typed with properties: not any, unknown, a type parameter or an index
+   * signature, which other checks judge.
+   */
+  private checkUndeclaredProps(calls: readonly CallLike[]): void {
+    const { TypeFlags } = this.host.backend.sync;
+    const loose = TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter | TypeFlags.Never;
+    for (const node of calls) {
+      if (!this.isCallLike(node) && this.isIntrinsicTag(node.tagName)) continue;
+      // (A named input is a JSX attribute or child, or a property of an object literal argument.)
+      const holding = this.callInputs(node).inputs.filter((input) => !input.spread && input.name !== undefined && !input.nested &&
+        this.carriedAt(input.expression).length > 0);
+      if (!holding.length) continue;
+      const callee = this.isCallLike(node) ? this.skipOuter(node.expression) : node.tagName;
+      if (this.typeAt(callee).flags & TypeFlags.Any) continue;
+      const signature = this.signatureOf(node);
+      if (this.checker.isUnknownSignature(signature)) continue;
+      for (const input of holding) {
+        const place = this.withoutNullish(this.constraintOf(this.facts.parameterType(signature, input.index)));
+        if (place.flags & loose) continue;
+        const members = place.flags & TypeFlags.Union ? (place as Sync.UnionOrIntersectionType).getTypes() : [place];
+        if (members.some((member) => member.flags & loose || !(member.flags & (TypeFlags.Object | TypeFlags.Intersection)) ||
+          this.checker.getIndexInfosOfType(member).length > 0 || this.facts.propertyType(member, input.name!) !== undefined)) continue;
+        const at = input.expression.parent?.kind === this.kind.JsxExpression ? input.expression.parent.parent!.kind === this.kind.JsxAttribute
+          ? (input.expression.parent.parent as Ast.JsxAttribute).name : input.expression : input.expression.parent?.kind === this.kind.PropertyAssignment
+          ? (input.expression.parent as Ast.PropertyAssignment).name : input.expression;
+        const name = this.shortText(callee);
+        const where = this.isCallLike(node) ? `${name}(), whose parameter has no "${input.name}"` : `<${name}>, whose props have no "${input.name}"`;
+        this.report('error', codes.typedAny, at,
+          `"${input.name}" is handed to ${where}: inside ${name} it is not schema data to the type checker, so what ${name} reads of it ` +
+            `cannot be followed back to the query and is not fetched. Add "${input.name}" to ${this.isCallLike(node) ? 'its parameter' : 'its props'}, ` +
+            'typed with the generated type, or leave it out.',
+          { recipe: 'declare-prop' });
+      }
+    }
+  }
+
   /** For `checkUntypedCalls`: why a callee is typed any, as far as its import says. */
   private whyAny(callee: Ast.Node, depth = 0): string {
     const k = this.kind;
@@ -22359,6 +22431,8 @@ export class ModuleAnalysis extends Operations {
     this.reportAnyInside();
     this.checkAnyCalls(calls);
     this.checkUntypedCalls(calls, tags);
+    this.checkUntypedTags(calls);
+    this.checkUndeclaredProps(calls);
     this.checkIndirectCalls(calls);
     this.checkWholeReads(calls);
     for (const fn of this.functions) this.spreadDefaults(fn);
