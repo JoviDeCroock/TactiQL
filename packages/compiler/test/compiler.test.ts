@@ -4551,7 +4551,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('compiler on %s', (backend) =
         diagnostic.file !== file('definitions/nodeDefinitions.tsx') && diagnostic.file !== file('definitions/guardedObjects.tsx'));
       expect(duplicates.map((diagnostic) => `${diagnostic.file.split('/src/')[1]}:${diagnostic.line} ${diagnostic.message}`)).toMatchInlineSnapshot(`
         [
-          "definitions/definitionErrors.tsx:27 The definition "sameTodo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "todo": one query written twice, two requests and two cache entries. Keep "todo": run it where "sameTodo" runs (startQuery(todo, arg), api.preload(todo, arg)), compute what "sameTodo" returns from its result there, and delete "sameTodo".",
+          "definitions/queries.ts:6 The definition "todo" asks the server for the same root fields, with the same arguments computed the same way from its argument, as "sameTodo": one query written twice, two requests and two cache entries. Keep "sameTodo": run it where "todo" runs (startQuery(sameTodo, arg), api.preload(sameTodo, arg)), compute what "todo" returns from its result there, and delete "todo".",
         ]
       `);
     });

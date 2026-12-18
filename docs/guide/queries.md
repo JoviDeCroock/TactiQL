@@ -981,6 +981,82 @@ query TodoDataGridQuery { todos_eae30699: todos(limit: 20) { id text } }
 - Props spread from a parameter (`<AgGridReact {...props} />`) are TACTIQL1007: pass the rows
   explicitly after the spread.
 
+### Columns and series given as children
+
+A library that takes its columns or series as child elements (PrimeReact's `<DataTable>` with a
+`<Column field="text" />` for each column, a recharts chart with `<XAxis dataKey="text" />` and
+`<Bar dataKey="status" />`) selects the fields those children name: hand the element the query's
+data and write its children in the same place.
+
+```tsx
+// src/TodoColumns.tsx
+import { Column } from 'primereact/column';
+import { DataTable } from 'primereact/datatable';
+import { startQuery, type Todo } from './graphql';
+
+export function TodoColumns() {
+  const todos = startQuery().todos({ limit: 20 });
+  return (
+    <DataTable value={[...todos]}>
+      <Column field="text" header="Text" />
+      <Column header="Author" body={(todo: Todo) => todo.author.name} />
+    </DataTable>
+  );
+}
+
+// src/TodoChart.tsx
+import { Bar, BarChart, XAxis } from 'recharts';
+import { startQuery } from './graphql';
+
+export function TodoChart() {
+  const todos = startQuery().todos({ limit: 20 });
+  return (
+    <BarChart data={[...todos]}>
+      <XAxis dataKey="text" tickFormatter={(value) => value.toUpperCase()} />
+      <Bar dataKey="status" />
+    </BarChart>
+  );
+}
+```
+
+```graphql
+query TodoColumnsQuery { todos_eae30699: todos(limit: 20) { author { id name } id text } }
+query TodoChartQuery { todos_eae30699: todos(limit: 20) { id status text } }
+```
+
+- A function at a child's prop that the library calls with a row and types `any` (PrimeReact's
+  `body`, a chart's `dataKey` given a function) is followed when its parameter is typed as the
+  row: `(todo: Todo) => todo.author.name` fetches `author.name`. Left untyped, it is
+  TACTIQL1352: type the parameter.
+- A function the library calls with a value rather than a row (a chart's `tickFormatter`) may
+  format it: `value.toFixed(1)`, `new Date(value).toLocaleDateString()` or `String(value)` reads
+  no field. A field named on what it is given, as in `(issue) => new Date(issue.createdAt)`, is a
+  read like any other.
+- A string or an element at a prop that shows it (`header="Text"`, PrimeReact's `footer`) names
+  no field.
+- A key known only when the program runs is TACTIQL1013. A spread, or a component of your own
+  among the children, is TACTIQL1352: hand the element plain rows of the fields it shows
+  ([Tables](#tables)).
+
+```tsx error TACTIQL1352
+// src/AuthorColumn.tsx
+import { Column } from 'primereact/column';
+import { DataTable } from 'primereact/datatable';
+import { startQuery } from './graphql';
+
+export function AuthorColumn() {
+  const todos = startQuery().todos({ limit: 20 });
+  return (
+    <DataTable value={[...todos]}>
+      <Column header="Author" body={(todo) => todo.author.name} />
+    </DataTable>
+  );
+}
+```
+
+The fix types the parameter as the row, `body={(todo: Todo) => todo.author.name}` with `Todo`
+imported from `./graphql`, as in `TodoColumns` above.
+
 ## Libraries that read fields by name
 
 A library's declared types say what one call ties to the data it is handed: whatever else that

@@ -524,6 +524,11 @@ query whyFetched_openTodosQuery (mutation: deleteTodo) after 2
 | `stale` | Data older than an optimistic patch, `cache-and-network` asking the network after the cache answered, an answer Graphcache lost to a mutation asked again, a query Graphcache asked again and dropped, or urql's `ssrExchange` (`staleWhileRevalidate`) refreshing data the server rendered (`patch`, `cache-and-network`, `empty`, `dropped`, `restored`) | Use `cache-first` where data shown from the cache is fine; for `empty`, avoid sending the query while a mutation runs; for `dropped`, select in the other query what this one reads of the object; drop `staleWhileRevalidate` where the server's data is fresh enough |
 | `cache` | urql's cache asked again by itself, and tactiql cannot tell which answer made it ask | Look at the cache: Graphcache's `updates`, `keys` and schema, or the document cache's types |
 
+Under urql's document cache, a query that mounts where a screen left is answered with what that
+screen showed (see [The cache](mutations.md#the-cache)): its entry's outcome is `cache`, and its
+line ends in `[cache: kept]`, or in `[cache: kept, 2 patches]` when patches confirmed since the
+screen left lie over it.
+
 ---
 
 Next: [Costs and data flow](costs.md) · [All guides](README.md)

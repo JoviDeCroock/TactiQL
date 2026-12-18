@@ -1104,7 +1104,8 @@ export function Retitle({ id }: { id: string }) {
 - **Data cached before a patch is asked for again.** A query or feed that mounts with a
   cached result from before a patch of one of its types (a mutation with
   `refetch: false`, an event) sends one request for it, unless its request policy (the
-  call's or the client's) is `cache-only`. A type counts for the objects a result returns,
+  call's or the client's) is `cache-only`, or a component showed that result when the patch
+  came and has left the screen since (next item). A type counts for the objects a result returns,
   what `remove` and `insert` change and the types `refetch` names; what `patch` writes
   beside the result counts per field: a patch of `Ticket.commentCount` makes older a cached
   query that reads a ticket's `commentCount`, not a ticket page that does not, and one of
@@ -1115,6 +1116,24 @@ export function Retitle({ id }: { id: string }) {
   result (with the default `refetch`) makes older only what the refetch rule would ask again
   on screen: a query that holds none of its objects, or whose data shows the values it
   returns, mounts without a request, as it stays when it is on screen.
+- **A screen that left keeps what it showed (urql's document cache).** The document cache
+  lets go of a query's result after a mutation of its types, mounted or not, so a screen
+  shown again after a mutation would ask the server for what a screen that stayed shows
+  from the patch. What a component showed when it left the screen (its query's last answer,
+  a feed's loaded pages) is kept instead, and each mutation, event and patch after that is
+  decided for it as for a component on screen. Where the refetch rule would ask a component
+  on screen again, or the call names one of its types (`refetch: ['User']`), it is let go and
+  the next mount asks. Otherwise the next mount shows it with the patches over it and sends
+  nothing, as the screen would show it had it stayed: the request log lists that mount as the
+  cache's answer, `(mount) [cache: kept]`, or `(mount) [cache: kept, 2 patches]` with the
+  patches over it.
+  It is let go too when the network or a server's payload brings the query again, when the
+  app gives its Provider another client, and when more than eight patches lie over it. A
+  client keeps 50 of them (a feed counts once): the oldest goes first. A query let go asks
+  when it mounts, as without any of this. Nothing is kept on a server, where a client serves
+  one request and no mutation comes after a component left, nor with Graphcache, which keeps
+  the data itself. There is no option to turn it off, and none is needed: it never shows what
+  a screen that stayed would not show, and what it holds is bounded by those 50.
 - **A failure.** A mutation that fails, with no data, refetches nothing (urql would
   otherwise refetch every query of its types, every loaded page of a feed included). One
   that rejects with partial data (a field's resolver threw) still refetches the queries

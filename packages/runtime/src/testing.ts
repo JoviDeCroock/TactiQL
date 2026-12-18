@@ -23,7 +23,7 @@ import { forgetBoundaries } from './hydration.ts';
 import type { MockClientOptions, MockFixture, SchemaTable } from './mock-client.ts';
 import type { DirectiveValues } from './directives.ts';
 import { onSuperseded } from './ledger.ts';
-import { isSentByServer, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
+import { isSentByServer, keptPatches, listen, nameOf, seesForwards, tagOf, type RequestCause, type RequestReason } from './reasons.ts';
 export { REQUEST_REASONS, type RequestCause, type RequestReason, type RequestTag } from './reasons.ts';
 
 /**
@@ -336,8 +336,10 @@ export interface RequestLog extends Array<RequestEntry> {
   readonly sent: string[];
   /**
    * Every entry as a line (`lineOf`), for a test to compare as strings. An entry that was no
-   * request ends in its outcome: `[cache]`, `[cancelled]`. A new array at each read; a
-   * property, not a method: `log.lines()` throws.
+   * request ends in its outcome: `[cache]`, `[cancelled]`; under urql's document cache, a read
+   * answered with what a screen that left showed `[cache: kept]`, or `[cache: kept, 2 patches]`
+   * with the patches confirmed since over it. A new array at each read; a property, not a
+   * method: `log.lines()` throws.
    */
   readonly lines: string[];
   /**
@@ -412,6 +414,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
   const early = new Map<number, NonNullable<RequestEntry['outcome']>>();
   /** Of those, the ones a server's render sent (their entry's `detail` says so). */
   const earlyFromServer = new Set<number>();
+  /** By tag: reads answered with what a screen that left showed, and the patches over it (`keptPatches`). */
+  const kept = new Map<number, number>();
   let next = 0;
   /**
    * Printing: the entries not printed yet, in order. One is printed once its reason can no
@@ -495,6 +499,8 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       const cached = result.stale && result.operation.context.requestPolicy === 'cache-and-network';
       if (!tag || (result.stale && !cached) || cleared.has(tag.id)) return;
       const outcome = cached ? 'cache' : outcomeOf(result, server);
+      const patches = keptPatches(result.operation);
+      if (patches !== undefined) kept.set(tag.id, patches);
       const entry = byId.get(tag.id);
       const key = result.operation.kind === 'query' ? result.operation.key : undefined;
       const network = key !== undefined && fromNetwork(result, server);
@@ -709,6 +715,7 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
       byId.clear();
       early.clear();
       earlyFromServer.clear();
+      kept.clear();
       partLines.splice(0);
     } },
     stop: { value: () => {
@@ -724,7 +731,15 @@ export function requestLog(client: Client, print?: (line: string) => void): Requ
     sent: { get: () => log.filter((entry) => entry.kind === 'subscription' ? entry.outcome !== 'cache'
       : entry.outcome !== 'cache' && entry.outcome !== 'cancelled' && (entry.outcome !== undefined || wentOut.has(entry) || !seesForwards(client))).map(lineOf) },
     parts: { get: () => [...partLines] },
-    lines: { get: () => log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' || entry.outcome === 'superseded' ? `${lineOf(entry)} [${entry.outcome}]` : lineOf(entry)) },
+    lines: { get: () => {
+      const keptOf = new Map<RequestEntry, number>();
+      for (const [id, patches] of kept) if (byId.has(id)) keptOf.set(byId.get(id)!, patches);
+      const outcome = (entry: RequestEntry) => {
+        const patches = entry.outcome === 'cache' ? keptOf.get(entry) : undefined;
+        return patches === undefined ? entry.outcome : `cache: kept${patches ? `, ${patches} patch${patches === 1 ? '' : 'es'}` : ''}`;
+      };
+      return log.map((entry) => entry.outcome === 'cache' || entry.outcome === 'cancelled' || entry.outcome === 'superseded' ? `${lineOf(entry)} [${outcome(entry)}]` : lineOf(entry));
+    } },
   });
   return log;
 }
