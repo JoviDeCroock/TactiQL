@@ -10,11 +10,11 @@ function every(row: Record<string, unknown>) {
 // A key no call tells, or every key: an error, whatever else reads the data.
 export function KeyUnknown(column: string) {
   const todos = startQuery().todos({ limit: 2 });
-  // @ts-expect-error: the generated Todo is an interface, which TypeScript does not let stand for an index signature; the record-typed parameter is the form under test
+  // @ts-expect-error: generated types are interfaces: no implicit index signature; the record-typed parameter is the form under test
   return todos.map((todo) => `${todo.text}: ${cell(todo, column)}`);
 }
 export function EveryKey() {
   const todos = startQuery().todos({ limit: 2 });
-  // @ts-expect-error: the generated Todo is an interface, which TypeScript does not let stand for an index signature; the record-typed parameter is the form under test
+  // @ts-expect-error: generated types are interfaces: no implicit index signature; the record-typed parameter is the form under test
   return todos.map((todo) => `${todo.text}: ${every(todo)}`);
 }
