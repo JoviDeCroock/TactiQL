@@ -31,9 +31,7 @@ const files = readdirSync(probes).filter((name) => name.endsWith('.tsx')).sort()
 const compiledOnly = join(root, 'src', 'compiled');
 
 /** Rows the compiler is silent about that read fields no document selects: each with what it waits for. */
-const WAITING: Record<string, string> = {
-  'forms.tsx#UseFormik': "formik's getFieldProps('text') reads the field by name from initialValues",
-};
+const WAITING: Record<string, string> = {};
 
 /**
  * Rows that read fields no document selects, or render differently without them, and carry diagnostics (see `saidIn`):
@@ -43,6 +41,8 @@ const SAID: Record<string, { said: string[]; unselected: string[] }> = {
   'copies.tsx#JsonCopy': { said: ['15:42 TACTIQL1351', '16:14 TACTIQL1001'], unselected: [] },
   'copies.tsx#EntriesCopy': { said: ['24:50 TACTIQL1351', '25:14 TACTIQL1001'], unselected: [] },
   'copies.tsx#JsonCopyPassed': { said: ['29:52 TACTIQL1351'], unselected: [] },
+  // getFieldProps('text') asks the hook's result for the value of a name typed string.
+  'forms.tsx#UseFormik': { said: ['25:45 TACTIQL1352'], unselected: [] },
   'forms.tsx#FormikUseField': { said: ['36:33 TACTIQL1352'], unselected: ['todos.text'] },
   'getstate.tsx#GetStateOnly': { said: ['9:24 TACTIQL1001'], unselected: ['todos.done'] },
   'getstate.tsx#GetStateAction': { said: ['15:36 TACTIQL1001'], unselected: ['todos.text'] },

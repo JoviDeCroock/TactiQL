@@ -119,6 +119,47 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     }
   }, compileLimit(2));
 
+  it("says the data handed to a form hook whose result is asked for a value by a name typed string (formik's getFieldProps)", async () => {
+    // formik's `useFormik({ initialValues: todo })` gives back `getFieldProps(name: string)`, whose `value` is the value of
+    // that name (was: nothing said, `text` missing at run time). Asked as the call gives it, held, or destructured; not a
+    // member that takes a name and gives no value of it back (`setFieldValue`, `getFieldHelpers`), nor `values`, followed.
+    const at = mkdtempSync(join(tmpdir(), 'tactiql-form-kit-'));
+    try {
+      mkdirSync(join(at, 'src'));
+      mkdirSync(join(at, 'node_modules', 'form-kit'), { recursive: true });
+      copyFileSync(runtimeStub, join(at, 'src', 'runtime.d.ts'));
+      for (const name of ['schema.graphql', 'tsconfig.json']) copyFileSync(join(import.meta.dirname, 'fixtures', 'app', name), join(at, name));
+      writeFileSync(join(at, 'node_modules', 'form-kit', 'package.json'), JSON.stringify({ name: 'form-kit', types: 'index.d.ts' }));
+      writeFileSync(join(at, 'node_modules', 'form-kit', 'index.d.ts'), 'export interface FieldInputProps<Value> { value: Value; name: string }\n' +
+        'export interface FieldMetaProps<Value> { value: Value; touched: boolean }\n' +
+        'export interface FieldHelperProps<Value> { setValue(value: Value): void }\n' +
+        'export declare function useForm<Values>(config: { initialValues: Values; onSubmit(values: Values): void }): {\n' +
+        '  values: Values;\n  getFieldProps: (name: string) => FieldInputProps<any>;\n  getFieldMeta: <Value>(name: string) => FieldMetaProps<Value>;\n' +
+        '  getFieldHelpers: (name: string) => FieldHelperProps<any>;\n  setFieldValue: (field: string, value: any) => Promise<void>;\n};\n');
+      writeFileSync(join(at, 'src', 'Page.ts'), "import { useForm } from 'form-kit';\nimport { startQuery } from './graphql';\n" +
+        'export function held() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n' +
+        "  const form = useForm({ initialValues: todo, onSubmit() {} });\n  return form.getFieldProps('text').value;\n}\n" +
+        'export function chained() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n' +
+        "  return useForm({ initialValues: todo, onSubmit() {} }).getFieldMeta<boolean>('done').value;\n}\n" +
+        'export function destructured(name: string) {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n' +
+        '  const { getFieldProps } = useForm({ initialValues: todo, onSubmit() {} });\n  return getFieldProps(name).value;\n}\n' +
+        'export function quiet() {\n  const todo = startQuery().todos({ limit: 1 })[0]!;\n' +
+        "  const form = useForm({ initialValues: todo, onSubmit() {} });\n  void form.setFieldValue('done', true);\n" +
+        "  form.getFieldHelpers('done').setValue(false);\n  return form.values.text;\n}\n");
+      const forms = await Compiler.create(resolveConfig({ root: at, schema: 'schema.graphql', backend, keyFields: false }));
+      try {
+        const result = forms.transform(join(at, 'src', 'Page.ts'))!;
+        expect(result.diagnostics.map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code} ${diagnostic.related?.map((each) => `${each.line}:${each.column}`).join(' ')}`))
+          .toEqual(['5:41 TACTIQL1352 6:10', '10:35 TACTIQL1352 10:10', '14:54 TACTIQL1352 15:10']);
+        expect(result.operations.find((operation) => operation.name.includes('quiet'))!.document).toMatch(/\btext\b/);
+      } finally {
+        forms.close();
+      }
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  }, compileLimit(2));
+
   it('follows the data handed to a Table 8 table in each form its `TData[]` makes an app write', () => {
     // Was: only the first table of a module's columns selected what they read (`[...todos]` here); the others nothing.
     expect(fields('dataV8.tsx')).toEqual({
