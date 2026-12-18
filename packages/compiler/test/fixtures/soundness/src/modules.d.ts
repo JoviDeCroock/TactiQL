@@ -373,6 +373,7 @@ declare module 'option-select' {
     options: readonly (Option | GroupBase<Option>)[];
     getOptionLabel?: (option: Option) => string;
     Option?: (props: OptionProps<Option>) => JSX.Element;
+    formatGroupLabel?: (group: GroupBase<Option>) => string;
   }): JSX.Element;
   export const components: { Option: <Option>(props: OptionProps<Option>) => JSX.Element };
 }

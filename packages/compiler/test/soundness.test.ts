@@ -3826,8 +3826,8 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     // Was: TACTIQL1352 at the list for Declared, FromConst, Renamed, TwoLists, Mixed, Height, Remote and Blank, and
     // nothing selected: the members of `rowProps` reach the row component only through the list's type parameter, which
     // its declared props do not name. Packaged (the package's own row component) is still said. Inline and the height
-    // function read a list of an object given to a function literal, which is said where it is read (TACTIQL1001).
-    expect(errors('rowWindow.tsx').sort()).toEqual(['22:56 TACTIQL1001', '56:96 TACTIQL1001', '74:30 TACTIQL1352']);
+    // function read the members of `rowProps` too, as an object the code made (see madeLists.tsx).
+    expect(errors('rowWindow.tsx').sort()).toEqual(['74:30 TACTIQL1352']);
     const docs = reportedDocuments('rowWindow.tsx');
     const reads = (query: string, fragment: string, fields: string) =>
       expect(flat(docs[`rowWindow_${query}Query`]!)).toContain(`fragment ${fragment} on Todo { __typename ${fields} }`);
@@ -3839,11 +3839,55 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
     expect(flat(docs.rowWindow_TwoListsQuery2!)).toContain('fragment rowWindow_PairRow_closed on Todo { __typename done }');
     reads('Mixed', 'rowWindow_LabelRow_todos', 'note');
     reads('Height', 'rowWindow_TextRow_todos', 'text');
+    expect(flat(docs.rowWindow_HeightQuery!)).toMatch(/todos \{ __typename tags \.\.\.rowWindow_TextRow_todos \}/);
+    expect(flat(docs.rowWindow_InlineQuery!)).toMatch(/todos \{ __typename author \{ __typename name \} \}/);
     reads('Remote', 'rowWindowParts_RemoteRow_todos', 'author { __typename id }');
     // A const of a function literal was followed already, by its value.
     expect(flat(docs.rowWindow_ArrowQuery!)).toMatch(/todos \{ __typename done \}/);
     // A row component that reads nothing of the rows: nothing to fetch, nothing said.
     expect(flat(docs.rowWindow_BlankQuery!)).toMatch(/todos \{ __typename \}/);
+  });
+  it('follows a list in an object the code made into a function given it: a const only placed in a list, a package callback given the object beside it', () => {
+    // Was: TACTIQL1001 at each read in ConstObject, ConstRenamed, ConstMember, ConstLooped, TwoConsts, Mixed, the four Row
+    // forms and Groups, with nothing selected: an element of a list counted as an object the code made only where written
+    // there, and a package's callback given such an object beside it matched its members by type against data of its own,
+    // of which it has none. Written to, handed on or assigned through an alias (Assigned, Assign, Handed, Aliased,
+    // RowAssigned), the object counts as one from elsewhere and the reads stay said, never selected for the literal's
+    // value alone; so are a list from a parameter, a member from a spread, one under a computed key and a `let`.
+    expect(errors('madeLists.tsx').sort()).toEqual(['100:69 TACTIQL1001', '104:62 TACTIQL1001', '108:61 TACTIQL1001', '112:15 TACTIQL1001', '113:59 TACTIQL1001', '119:59 TACTIQL1001', '71:15 TACTIQL1007', '72:59 TACTIQL1001', '79:59 TACTIQL1001', '84:8 TACTIQL1352', '85:59 TACTIQL1001', '92:17 TACTIQL1007', '93:59 TACTIQL1001', '99:20 TACTIQL1007']);
+    const docs = reportedDocuments('madeLists.tsx');
+    const selects = (query: string, fields: string) => expect(flat(docs[`madeLists_${query}`]!)).toContain(fields);
+    selects('ConstObjectQuery', 'todos { __typename text }');
+    selects('ConstRenamedQuery', 'todos { __typename done }');
+    selects('ConstMemberQuery', 'todos { __typename author { __typename name } }');
+    selects('ConstLoopedQuery', 'todos { __typename text }');
+    // Two consts at one name: each value written there gets the reads.
+    selects('TwoConstsQuery', '__typename text }');
+    selects('TwoConstsQuery2', '__typename text }');
+    selects('MixedQuery', '__typename done }');
+    selects('MixedQuery2', '__typename done }');
+    selects('RowDestructuredQuery', 'todos { __typename done }');
+    selects('RowMappedQuery', 'todos { __typename text }');
+    selects('RowPropsQuery', 'todos { __typename author { __typename name } }');
+    selects('RowConstQuery', 'todos { __typename text }');
+    selects('GroupsQuery', 'todos { __typename text }');
+    // Written to: nothing selected for either value; the reads are said.
+    for (const query of ['AssignedQuery', 'AssignedQuery2', 'AssignQuery', 'AssignQuery2', 'HandedQuery', 'AliasedQuery', 'AliasedQuery2', 'RowAssignedQuery', 'RowAssignedQuery2']) {
+      expect(flat(docs[`madeLists_${query}`]!), query).toMatch(/\{ __typename \} \}/);
+    }
+  });
+  it('follows lists in objects written in place (sections mapped, looped, spread, Object.entries and Object.values, a tuple)', () => {
+    const docs = documents('sectionsInPlace.tsx');
+    expect(flat(docs.sectionsInPlace_MappedQuery!)).toMatch(/\{ __typename id text \}/);
+    expect(flat(docs.sectionsInPlace_MappedQuery2!)).toMatch(/\{ __typename id text \}/);
+    expect(flat(docs.sectionsInPlace_MemberQuery!)).toMatch(/\{ __typename done \}/);
+    expect(flat(docs.sectionsInPlace_SingleQuery!)).toMatch(/\{ __typename text \}/);
+    expect(flat(docs.sectionsInPlace_LoopedQuery!)).toMatch(/\{ __typename text \}/);
+    expect(flat(docs.sectionsInPlace_SpreadQuery!)).toContain('fragment sectionsInPlace_Listed_items on Todo { __typename author { __typename name } id }');
+    expect(flat(docs.sectionsInPlace_EntriesQuery2!)).toMatch(/\{ __typename text \}/);
+    expect(flat(docs.sectionsInPlace_ValuesQuery!)).toMatch(/\{ __typename done \}/);
+    expect(flat(docs.sectionsInPlace_TupleQuery!)).toMatch(/\{ __typename text \}/);
+    expect(flat(docs.sectionsInPlace_ConstedQuery!)).toMatch(/\{ __typename text \}/);
   });
   it('selects the fields a map of names to keys beside the rows names (chart.js parsing), and says a field a default key may read', () => {
     // Was: TACTIQL1352 at the chart for every one, and nothing selected: the rows sit in objects the code made, and the walk
