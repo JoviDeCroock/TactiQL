@@ -35,13 +35,16 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   const errors = (name: string) =>
     compile(name).diagnostics.filter((diagnostic: Diagnostic) => diagnostic.severity === 'error')
       .map((diagnostic) => `${diagnostic.line}:${diagnostic.column} ${diagnostic.code}`);
-  /** The fields each exported function's query selects, by function (`id` left out: a column's `id` may select it). */
+  /**
+   * The fields each exported function's query selects, its fragments' included, by function (`id` left out: a column's
+   * `id` may select it).
+   */
   const fields = (name: string) => {
     const prefix = name.replace(/\.tsx?$/, '');
     const documents = new Map(compile(name).operations.map((operation) => [operation.name, operation.document]));
     const exported = readFileSync(file(name), 'utf8').split('\n').flatMap((line) => /^export function (\w+)/.exec(line)?.[1] ?? []);
     return Object.fromEntries(exported.map((each) => [each, [...new Set(documents.get(`${prefix}_${each}Query`)!
-      .replace(/^query \w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id').sort()]));
+      .replace(/^query \w+|fragment \w+ on \w+|\.\.\.\w+|__typename|todos?\([^)]*\)|todos?_\w+/g, '').match(/\b[a-z]\w*\b/g))].filter((field) => field !== 'id').sort()]));
   };
 
   it('selects what a column reads of a row through the table\'s own types, on TanStack Table 8 and 9', () => {
@@ -79,5 +82,68 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
       Spread: ['done', 'text'], Cast: ['done', 'text'], MemoSpread: ['done', 'text'], Sliced: ['done', 'text'], Plain: ['done', 'text'],
     });
     expect(errors('dataV8.tsx')).toEqual([]);
+  });
+
+  it('follows a component whose props are typed by React\'s types, not by an annotation on its parameter', () => {
+    // The commonest ways to type a component: none was pinned, and the soundness project's React stub has no `FC`.
+    expect(fields('componentTypes.tsx')).toEqual({
+      FcDestructured: ['text'], FcWhole: ['text'], FunctionComponent: ['text'], ComponentTypeConst: ['text'], WithChildren: ['text'],
+      AsFc: ['text'], SatisfiesFc: ['text'], ForwardRef: ['text'], ForwardRefWhole: ['text'], ForwardRefRender: ['text'],
+      ForwardRefExotic: ['text'], MemoOfFc: ['text'], MemoOfForwardRef: ['text'], MemoTypeArgument: ['text'], DefaultExport: ['text'],
+      HocTypeArgument: [],
+    });
+    // The higher-order component given its props by a type argument is not followed, and says so: where the props come
+    // from (TACTIQL1018) and where the data is handed to it (TACTIQL1007).
+    expect(errors('componentTypes.tsx')).toEqual(['35:40 TACTIQL1018', '114:23 TACTIQL1007']);
+  });
+
+  it('follows a function whose parameter is typed by what holds it: an interface with a call signature, an alias, overloads', () => {
+    expect(fields('callTypes.ts')).toEqual({
+      InterfaceCall: ['text'], GenericAlias: ['text'], InterfaceWithProperty: ['text'], Overloads: ['text'], Intersection: ['text'],
+      ObjectTypeWithCall: ['text'], AsInterface: ['text'], SatisfiesInterface: ['text'], CallbackTypedByInterface: ['text'],
+    });
+    expect(errors('callTypes.ts')).toEqual([]);
+  });
+
+  it('selects the fields a react-hook-form form names by their paths, and what it gives back as it is read', () => {
+    // Was: TACTIQL1352 at the data given to useForm in each, with every field the type nests selected for defaultValues,
+    // none for values or reset, and TACTIQL1001 where getValues(name) and handleSubmit's values are read.
+    expect(fields('forms.tsx')).toEqual({
+      Defaults: ['author', 'name', 'text'], Values: ['done'], TwoQueries: ['text'], Reset: ['text'], SetValues: ['done'],
+      Keys: ['author', 'done', 'name', 'tags', 'text'], Deps: ['done', 'text'], TemplateKey: ['tags'], RuntimeKey: [],
+      GetValues: ['done', 'text'], GetValuesAt: ['author', 'name'], Submit: ['author', 'name'], WatchCallback: ['done'], Subscribe: ['text'],
+      Validate: ['done', 'text'], DefaultsBack: ['tags'], ErrorsOnly: ['done'], Hooks: ['done', 'tags', 'text'], ControllerRender: ['done'],
+      FieldArray: ['author', 'text', 'todos'], NamedSubmit: ['done', 'text'], ConstSubmit: ['author', 'done', 'name'],
+      SetValueAt: ['author', 'name'],
+    });
+    // A values object made of two queries' data: each path selects on the data that has that field (the viewer's is a
+    // query of its own).
+    const two = compile('forms.tsx').operations.filter((operation) => operation.name.startsWith('forms_TwoQueriesQuery')).map((operation) => operation.document);
+    expect(two.find((document) => document.includes('todos('))).toMatch(/\btext\b/);
+    expect(two.find((document) => document.includes('todos('))).not.toMatch(/\bname\b/);
+    expect(two.find((document) => document.includes('viewer'))).toMatch(/\bname\b/);
+    expect(two.find((document) => document.includes('viewer'))).not.toMatch(/\btext\b/);
+    // A path known only when the program runs.
+    expect(errors('forms.tsx')).toEqual(['80:30 TACTIQL1013']);
+  });
+
+  it('says where a react-hook-form form or its values go out of sight, at the data given to useForm', () => {
+    // (A function of the app given the form's methods, TACTIQL1055, and the resolver handing its values back, TACTIQL1013,
+    // are said where they are as before.)
+    expect(errors('formsOut.tsx')).toEqual([
+      '14:44 TACTIQL1352', '23:49 TACTIQL1352', '33:41 TACTIQL1352', '33:16 TACTIQL1055', '38:35 TACTIQL1352', '49:41 TACTIQL1352', '56:67 TACTIQL1352',
+      '67:63 TACTIQL1352', '74:63 TACTIQL1352', '19:19 TACTIQL1013',
+    ]);
+    const said = (line: number) => compile('formsOut.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(14)).toContain('Cannot tell which fields "useForm" reads on "todo": the form it makes goes to "FormProvider", where the compiler ' +
+      'does not follow it, so a field read there would be missing at run time.');
+    expect(said(23)).toContain('Cannot tell which fields "useForm" reads on "todo": the form gives its values to its resolver "resolver", ' +
+      'which may read any field of them where the compiler does not follow it, so a field read there would be missing at run time.');
+    expect(said(33)).toContain('the form it makes goes to "PassedFields"');
+    expect(said(38)).toContain('the form it makes is returned from "useTodoForm"');
+    expect(said(49)).toContain('the form it makes goes to "useRef"');
+    expect(said(67)).toContain('the form gives its values to "shared", where the compiler does not follow them');
+    expect(said(74)).toContain('the form gives its values to "onSave", where the compiler does not follow them');
+    expect(said(56)).toContain('"todo" is given to the form by the function at "defaultValues", whose result the compiler does not follow there');
   });
 });

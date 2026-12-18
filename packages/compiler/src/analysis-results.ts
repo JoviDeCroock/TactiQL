@@ -82,6 +82,8 @@ export interface Passed {
   fns: FnNode[];
   params: { fn: FnNode; index: number; path: readonly string[] }[];
   unknown?: Ast.Node | undefined;
+  /** Every such value, `unknown` first (`flag ? made() : madeOther()`: both branches). */
+  unknowns?: Ast.Node[] | undefined;
   /**
    * A value typed any passed there (`<Show Read={passAny(A)} />`), which `callbacksPassed` does not count as unknown: a
    * call of it is refused where it is passed (`bindCallbacks`), a component rendered by it is not (see `spreadTagged`).

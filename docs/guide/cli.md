@@ -27,6 +27,8 @@ tactiql print [files|names...]     the documents: variables, their source expres
 tactiql why <file>:<line>[:<col>]  where the reads on a line or at a position end up, or where the data was lost;
                                  with the conditions each operation fetches it under; --brief: one row per read and
                                  operation (line, column, text, kind, operation, path, when)
+tactiql why <Type.field>           every read of a field in the project, and the operations that fetch it for each
+tactiql usage [Type...]            what the app fetches of the schema, field by field; --unused, --deprecated
 tactiql persist [file]             write the persisted operations manifest
 tactiql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
 tactiql explain [code]             explain a diagnostic and how to fix it
@@ -170,7 +172,8 @@ a file, the project's own (no operations snapshot kept: `tactiql codegen --snaps
 `transform --json` adds `files: [{ file, compiled, dependencies, dependents, output?, map? }]`:
 `dependencies` are the files a module's output is computed from (what it and the modules
 whose reads or fragments its documents hold import, files declaring globals, the schema,
-the generated module, the tsconfig), `dependents` the modules whose output its reads, or the
+the generated module, the tsconfig, and the `package.json` nearest the project's files, which
+says which of them TactiQL's own packages publish), `dependents` the modules whose output its reads, or the
 reads of a module importing it, are part of, also those that do not list it yet (a
 definition it starts running).
 
@@ -224,21 +227,77 @@ src/TodoItem.tsx:18:38: todo.author
       $detailed = !!(detailed), from "showAuthor" (src/TodoItem.tsx:18:8)
 ```
 
+Under each operation, a line says how many objects it fetches the read for, in the words of the operations
+snapshot: `up to 50 todos · up to 5 comments each · at most 250` for lists inside lists, `up to $limit todos` where a
+variable sets the limit, `unbounded todos` where no argument does.
+
 ```
-$ tactiql why src/TodoItem.tsx:5
-src/TodoItem.tsx:5:25: user.avatar
+$ tactiql why src/TodoItem.tsx:6
+src/TodoItem.tsx:6:25: user.avatar
   selects User.avatar in fragment TodoItem_Avatar_user (src/TodoItem.tsx) at avatar_70424ad1
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo → TodoItem_Avatar_user: data.todoAdded.author.avatar_70424ad1
+    sent with size: 24
   in query TodoListQuery via TodoItem_todo → TodoItem_Avatar_user: data.todos_10fafee0.author.avatar_70424ad1
+    up to $limit todos
+    sent with size: 24
+  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo → TodoItem_Avatar_user: data.todoPages_adc87858.edges.node.author.avatar_70424ad1
+    up to 2 todoPages.edges
+    sent with size: 24
 
-src/TodoItem.tsx:5:57: user.name
+src/TodoItem.tsx:6:57: user.name
   selects User.name in fragment TodoItem_Avatar_user (src/TodoItem.tsx) at name
   in subscription LatestTodo_todoAddedSubscription via TodoItem_todo → TodoItem_Avatar_user: data.todoAdded.author.name
   in query TodoListQuery via TodoItem_todo → TodoItem_Avatar_user: data.todos_10fafee0.author.name
+    up to $limit todos
+  in query feeds_allTodosPagesQuery via AllTodos_allTodos → TodoItem_todo → TodoItem_Avatar_user: data.todoPages_adc87858.edges.node.author.name
+    up to 2 todoPages.edges
 ```
+
+`tactiql why Todo.text` lists every read of a field in the project, one line each: where it is, its text, and the
+operations that fetch the field because of it (`-> TodoListQuery data.todos_10fafee0.text`), with `when` for a
+conditional one; a field the schema deprecates is said first, with the schema's reason. Ask it before renaming, removing
+or deprecating a field. A read on an interface the type implements
+counts, and so does, asked about an interface, a read on any type implementing it (the line says `on`). `--json` gives
+each read's `file`, `line`, `column`, `text`, `kind`, `on`, `field`, `arguments`, `deprecated` and `operations` (`name`,
+`path`, `via`, `when`, `sent`, `bound`, `limits`); a read the compiler lost (`untraced`) has none. When nothing reads the field the list is
+empty and the exit code 0; a type or field the schema does not have exits 2 and names the nearest one.
 
 `console.log(todo)` prints what the query fetched: the fields the code reads by name, not every field of the type. To see
 where a read lands, ask `tactiql why`; handing the data whole to `JSON.stringify()` or `Object.keys()` is an error (TACTIQL1351).
+
+### Can this field go? `tactiql usage`
+
+When the API's owner asks whether a field can be removed or changed, `tactiql usage` answers for your app: every field
+its operations fetch, by type, with the reads in the code that make it fetched and the operations that fetch it. A key
+field is fetched without a read (`key, no read`). As in the todos example's README:
+
+```
+$ tactiql usage Todo
+Fields fetched by this app's operations (1 type; other clients of the API are not seen):
+
+Todo
+  author    8 reads in 4 modules · 8 operations
+  comments  3 reads in 3 modules · 3 operations
+  id        14 reads in 5 modules · 12 operations
+  status    4 reads in 3 modules · 6 operations
+  text      9 reads in 6 modules · 9 operations
+```
+
+`--unused` lists the fields of the types the app fetches that no operation fetches, and `--deprecated` the deprecated
+fields it fetches with every read of each (where the TACTIQL1372 warning is). Name types to narrow it, `tactiql usage
+Todo User`. Before you answer "nothing here reads it", mind what the report cannot see:
+
+- Only this app: other clients of the API are not seen, which is why the first line says "fetched by this app's
+  operations". Operations of tests are not counted.
+- Where schema data goes that the compiler cannot follow, any field of its type may be read: data handed to a library
+  typed `any` (TACTIQL1352) or to `JSON.stringify` whole (TACTIQL1351), and a read the compiler lost (TACTIQL1001 and
+  the like). Those places are listed under "Not known", a field one of them could read says `may be read at`, and
+  `--unused` exits 1 while there are any. Fix them (`tactiql check` shows each) and ask again.
+
+`--json` gives `fetched` (`type`, `field`, `reads`, `modules`, `operations`, `key`, `deprecated`), `unused` (with
+`mayBeReadAt`, indexes into `notKnown`), `deprecated` (`reason`, `reads`), `notKnown` (`file`, `line`, `column`, `text`,
+`code`, `message`, `types`) and `incomplete`. A type the schema does not have exits 2 and names the nearest one. It
+costs one check of the project.
 
 ## Working with coding agents
 

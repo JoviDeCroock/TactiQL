@@ -13,7 +13,10 @@
       "changes": [
         {
           "kind": "new-operation",
-          "field": "todo(id: $id) { comments(first: 10) { body id } id }"
+          "field": "todo(id: $id) { comments(first: 10) { body id } id }",
+          "lists": [
+            "comments(first: 10): up to 10"
+          ]
         }
       ]
     }
@@ -35,6 +38,7 @@
     "patched": 0,
     "left-alone": 0,
     "unpatch": 0,
+    "deprecated": 0,
     "removed-field": 0,
     "removed-operation": 0
   }

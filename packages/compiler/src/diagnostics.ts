@@ -178,6 +178,7 @@ export const codes = {
   unresolvedRuntime: 'TACTIQL1353',
   optimisticValue: 'TACTIQL1370',
   optimisticValueKept: 'TACTIQL1371',
+  deprecatedRead: 'TACTIQL1372',
   duplicateName: 'TACTIQL2001',
   fragmentCycle: 'TACTIQL2002',
   invalidDocument: 'TACTIQL2003',
@@ -866,7 +867,7 @@ const entries = {
       {
         id: 'split-parameter',
         title: 'Split the parameter into one per schema type, or use a union or interface the schema has',
-        before: "function Label({ item }: { item: Todo | PageInfo }) {\n  return <b>{'text' in item ? item.text : item.endCursor}</b>;\n}",
+        before: "function Label({ todo }: { todo: Todo | PageInfo }) {\n  return <b>{'text' in todo ? todo.text : todo.endCursor}</b>;\n}",
         after: 'function Label({ todo, page }: { todo?: Todo; page?: PageInfo }) {\n  return <b>{todo ? todo.text : page?.endCursor}</b>;\n}',
         setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Label todo={todo} />;\n}",
         reads: ['Todo.text'],
@@ -3254,7 +3255,10 @@ const entries = {
       'fetched. Keep the type the generated module gives it, or leave the annotation out and let it be inferred. The same ' +
       'holds for what a function typed any returns where it is handed schema data (directly, or as what a function it is ' +
       'given returns): an import that does not resolve, a name its module does not export, a package declared without ' +
-      'types, a value annotated any. Any inside the type counts as any: a list of any (any[], [any]), Promise<any>, a type ' +
+      'types, a value annotated any. A JSX element is a call of its component: a tag typed so that is given schema data ' +
+      'is the same, and so is data handed as a prop its component\'s props do not have (or a property of an object an ' +
+      'argument\'s type does not have), which inside the component is not schema data to the type checker. A parameter or prop is typed any when the checker types it so: written `any`, with no type (implicit ' +
+      'any), or typed by a name that does not resolve. Any inside the type counts as any: a list of any (any[], [any]), Promise<any>, a type ' +
       'argument (useState<any[]>), a narrowing to one (Array.isArray makes a readonly list of the generated module any[]). ' +
       'Data handed to code out of sight that takes any or unknown and whose result is not ' +
       'used (JSON.stringify, a library) is another matter: TACTIQL1096.',
@@ -3287,10 +3291,46 @@ const entries = {
         reads: ['Todo.text'],
       },
       {
+        id: 'type-component',
+        when: 'A component typed any (an import that does not resolve, a name its module does not export, a package declared without types) is given schema data',
+        title: 'Render a component with a type',
+        before: 'declare const Row: any;',
+        after: 'function Row({ todo }: { todo: Todo }) {\n  return <li>{todo.text}</li>;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row todo={todo} />;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'declare-prop',
+        when: 'Schema data is handed as a prop the component\'s props do not have, or as a property the parameter\'s type does not have',
+        title: 'Declare the prop with the generated type',
+        before: 'function Row({ label, todo }: { label: string }) {\n  return <li>{label}: {todo.text}</li>;\n}',
+        after: 'function Row({ label, todo }: { label: string; todo: Todo }) {\n  return <li>{label}: {todo.text}</li>;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <Row label=\"Todo\" todo={todo} />;\n}",
+        reads: ['Todo.text'],
+      },
+      {
         id: 'type-parameter',
         when: 'A parameter that gets schema data is typed any',
         title: 'Type the parameter with the generated type',
         before: 'function describe(todo: any) {\n  return todo.text;\n}',
+        after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'annotate-parameter',
+        when: 'A parameter with no type (implicit any) gets schema data',
+        title: 'Give the parameter the type of what it is handed',
+        before: 'function describe(todo) {\n  return todo.text;\n}',
+        after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'fix-type',
+        when: 'A parameter that gets schema data is typed with a name that does not resolve (a misspelt type, an import its module does not export), which the checker types any',
+        title: 'Fix the name of the type, or its import',
+        before: 'function describe(todo: Todos) {\n  return todo.text;\n}',
         after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
         setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
         reads: ['Todo.text'],
@@ -3680,7 +3720,7 @@ const entries = {
         when: 'The code changed (or a merge conflicts in the file) and the snapshot was not written again',
         title: 'Write it again and commit it',
         before: '    text  # per item of todos(limit: 50)',
-        after: '    comments(first: 5) {  # list · per item of todos(limit: 50)\n    ...\n    text  # per item of todos(limit: 50)',
+        after: '    comments(first: 5) {  # list · up to 5 · per item of todos(limit: 50) · at most 250\n    ...\n    text  # per item of todos(limit: 50)',
       },
       {
         id: 'turn-off',
@@ -4262,6 +4302,37 @@ const entries = {
         title: 'Leave refetch: false out: the query is asked once, after the mutation',
         before: "void todo.size({ unit: text })\nmutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, size: () => text.length }, refetch: false })",
         after: "void todo.size({ unit: text })\nmutation.renameTodo({ id: todo.id, text }, { optimistic: { id: todo.id, text, size: () => text.length } })",
+      },
+    ],
+  },
+  TACTIQL1372: {
+    title: 'The code reads a field, or sends an argument, that the schema marks @deprecated (warning)',
+    rule: 'Read what the deprecation reason names instead, or keep it with tactiql-ignore while the field is served',
+    explanation:
+      'The server still answers a deprecated field, so the read works today, but the schema\'s owner has said the field ' +
+      'is going away: each read of it is a place to change before it does. The warning is at each read written in the ' +
+      'code (`todo.title`, a destructured `{ title }`, an argument `avatar({ px: 24 })`), with the schema\'s reason, on ' +
+      'each type that deprecates the field (an interface\'s field can be deprecated on some of the types that implement ' +
+      'it). A field the compiler selects without a read in the code (a key field, a field kept for the cache or written ' +
+      'by an optimistic value) is not warned of: the operations snapshot shows it. The generated types carry each ' +
+      'deprecation as JSDoc `@deprecated`, a field\'s and an argument\'s, so the editor strikes the read or the argument ' +
+      'through as it is written. `tactiql why Type.field` lists every ' +
+      'read of the field in the project. `diagnostics: { TACTIQL1372: \'error\' }` in the config makes it an error, in ' +
+      'the editor, the dev server, the build and `tactiql check`; `\'off\'` leaves it out.',
+    recipes: [
+      {
+        id: 'read-replacement',
+        when: 'A read of a deprecated field',
+        title: 'Read the field the deprecation reason names',
+        before: 'return <span>{todo.title}</span>;',
+        after: 'return <span>{todo.text}</span>;',
+      },
+      {
+        id: 'send-replacement',
+        when: 'A deprecated argument sent with a field',
+        title: 'Send the argument the deprecation reason names',
+        before: 'return <img src={todo.avatar({ px: 24 })} />;',
+        after: 'return <img src={todo.avatar({ size: 24 })} />;',
       },
     ],
   },

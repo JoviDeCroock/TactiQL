@@ -12,7 +12,7 @@ $ tactiql diff
 tactiql diff against origin/main (merge base 012345678): 1 operation changed.
 
 ListQuery   src/List.tsx:9
-  + comments(first: 5) { body id }   per item of todos(limit: 50)
+  + comments(first: 5) { body id }   up to 5 · per item of todos(limit: 50) · at most 250
       read at src/Details.tsx:5 · from src/List.tsx:14 `todos.find((todo) => todo.id === selected)`
       why every item: the object comes out of the list, so each item may be the one. When the schema fetches one item by id, pass the id instead (`<TodoDetails id={id} />`) and start a query there.
   persisted id  7a918b8689e8 → cf6411874d27
@@ -28,9 +28,9 @@ ListQuery   src/List.tsx:9
 
 ## The snapshot: `tactiql.operations.graphql`
 
-- One line per field of every request, in a stable order; after it `list`, `per item of ...`, or why no read
-  selects it (`key`, `for other queries`); above it `#@ read at src/TodoItem.tsx › TodoItem` (module and named
-  functions; `tactiql diff` gives lines), where a list's item came from, a guard the query cannot keep (TACTIQL1342).
+- One line per field of every request, in a stable order; after it `list` with `up to 50`, `up to $limit` or `unbounded`
+  (by first, last, limit, take: upper bounds), `per item of ...` with `at most` how many objects, or why no read selects
+  it (`key`, `for other queries`); above it `#@ read at src/TodoItem.tsx › TodoItem` (module and named functions; `tactiql diff` gives lines), where a list's item came from, a guard the query cannot keep (TACTIQL1342).
   A mutation ends with what each query does after it (`asked again: list of Todo`, `patch writes Todo.done`).
 - `tactiql codegen` and the dev plugins (Vite, the unplugin in watch mode) write it; `tactiql check` fails when it is
   stale (TACTIQL1340), and `tactiql check --fix` writes it. Never edit it; after a merge conflict in it, run `tactiql codegen`. Commit it with the change.

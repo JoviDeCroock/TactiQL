@@ -18,7 +18,8 @@
         {
           "kind": "arguments",
           "before": "todos(limit: 50)",
-          "after": "todos(limit: 20)"
+          "after": "todos(limit: 20)",
+          "cost": "up to 50 → 20"
         }
       ]
     }
@@ -40,6 +41,7 @@
     "patched": 0,
     "left-alone": 0,
     "unpatch": 0,
+    "deprecated": 0,
     "removed-field": 0,
     "removed-operation": 0
   }

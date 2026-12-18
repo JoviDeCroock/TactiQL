@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { testWorkers } from '../../../vitest.shared.ts';
+import { MEASURES, testWorkers } from '../../../vitest.shared.ts';
 
 it('keeps workers within half the cores and limits their native tools', () => {
   expect(testWorkers('', 1)).toBe(1);
@@ -119,4 +119,79 @@ function numberLimits(file: string): string[] {
 it('uses compileLimit for test and hook timeouts', () => {
   const found = testFolders().flatMap((folder) => files(folder)).flatMap(numberLimits);
   expect(found, 'use compileLimit(seconds alone on a quiet machine) from vitest.shared.ts').toEqual([]);
+});
+
+/** The `compileLimit(...)` a limit argument is: given alone, or as `{ timeout: compileLimit(...) }`. */
+function limitCall(arg: Node): Node | undefined {
+  const isLimit = (node: Node | undefined) => node?.type === 'CallExpression' && rootName(node.callee as Node) === 'compileLimit';
+  if (isLimit(arg)) return arg;
+  if (arg.type !== 'ObjectExpression') return undefined;
+  const timeout = (arg.properties as Node[]).find((property) => property.type === 'Property' && (property.key as Node).name === 'timeout');
+  return isLimit(timeout?.value as Node | undefined) ? timeout!.value as Node : undefined;
+}
+
+/** `key` of `compileLimit(MEASURES.key.cpu)`. */
+function measureKey(call: Node): string | undefined {
+  const [argument] = call.arguments as Node[];
+  if (argument?.type !== 'MemberExpression' || (argument.property as Node).name !== 'cpu') return undefined;
+  const object = argument.object as Node;
+  return object.type === 'MemberExpression' && rootName(object) === 'MEASURES' ? (object.property as Node).name as string : undefined;
+}
+
+/** What is wrong with the limits of the tests and hooks of a file that compile the soundness project, as `file:line: why`; and the MEASURES keys it uses. */
+function measuredLimits(file: string): { problems: string[]; keys: string[] } {
+  const code = readFileSync(file, 'utf8');
+  const ast = parseAst(code, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' });
+  const problems: string[] = [];
+  const keys: string[] = [];
+  const line = (node: Node) => code.slice(0, node.start).split('\n').length;
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    const current = node as Node;
+    if (current.type === 'CallExpression' && REGISTERS.has(rootName(current.callee as Node) ?? '')) {
+      const args = current.arguments as Node[];
+      const fn = args.find(isFunction);
+      if (fn) {
+        const body = code.slice(fn.start, fn.end as number);
+        const within = /withinMeasure\('(\w+)'/.exec(body)?.[1];
+        for (const limit of args.flatMap((arg) => limitCall(arg) ?? [])) {
+          const key = measureKey(limit);
+          if (key) keys.push(key);
+          const at = `${relative(root, file)}:${line(limit)}`;
+          if (!key && /\bsoundness\b|\bSOUNDNESS\b/.test(body)) problems.push(`${at}: compiles the soundness project; its limit is compileLimit(MEASURES.<key>.cpu), with the key's measure recorded`);
+          if (key && !(key in MEASURES)) problems.push(`${at}: MEASURES has no ${key}`);
+          if (within && key !== within) problems.push(`${at}: withinMeasure('${within}') with the limit of ${key ?? 'no measure'}`);
+        }
+      }
+    }
+    for (const [key, value] of Object.entries(current)) if (key !== 'type' && key !== 'start' && key !== 'end') walk(value);
+  };
+  walk(ast);
+  return { problems, keys };
+}
+
+/** The modules of the soundness project: its TypeScript files but the generated ones. */
+function soundnessModules(directory = join(root, 'packages', 'compiler', 'test', 'fixtures', 'soundness', 'src'), found: string[] = []): string[] {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) soundnessModules(path, found);
+    else if (/\.tsx?$/.test(entry.name) && !/^graphql(\.testing)?\.ts$/.test(entry.name)) found.push(path);
+  }
+  return found;
+}
+
+it('holds the tests that compile the soundness project to the measures recorded for them', () => {
+  const measured = testFolders().flatMap((folder) => files(folder)).map(measuredLimits);
+  expect(measured.flatMap((each) => each.problems)).toEqual([]);
+  // Each measure is some test's limit: one nobody uses is a number nobody keeps.
+  const used = new Set(measured.flatMap((each) => each.keys));
+  expect(Object.keys(MEASURES).filter((key) => !used.has(key))).toEqual([]);
+  // A test that cannot count its checker requests is held to the size of the project instead.
+  const modules = soundnessModules().length;
+  for (const [key, measure] of Object.entries(MEASURES)) {
+    if (!('modules' in measure)) continue;
+    expect(modules, `the soundness project has ${modules} modules, ${key} recorded ${measure.modules}: measure ${key} alone and record both numbers in MEASURES (vitest.shared.ts)`)
+      .toBeLessThanOrEqual(measure.modules * 1.25);
+  }
 });

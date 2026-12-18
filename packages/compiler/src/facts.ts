@@ -1,6 +1,8 @@
 import type { Ast, Backend, Sync } from './backend.ts';
+import { isExternalPath } from './builtins.ts';
 import { API, MUTATION_EXECUTOR, PAGES_DEFINITION, PREVIOUS_PAGES_DEFINITION, SESSION_API, QUERY_DEFINITION, SUBSCRIPTION_EXECUTOR, SUBSCRIPTION_STREAM } from './codegen.ts';
 import type { SchemaModel } from './schema.ts';
+import { readText } from './text-reads.ts';
 
 export type ExecutorKind = 'mutation' | 'subscription';
 
@@ -182,6 +184,9 @@ export class TypeFacts {
    * is (passed on, kept, called) is read from its parent, not from this list.
    */
   referencesInFile(file: string, symbol: Sync.Symbol): readonly Sync.NodeHandle[] {
+    // The answer is of the file's text, whether the asker resolves a handle or only counts them: a
+    // read of it by every frame that asks, the first or one that finds it here (see text-reads.ts).
+    readText(file, (this.api as { client?: object }).client);
     let bySymbol = this.referencesByFile.get(file);
     if (!bySymbol) this.referencesByFile.set(file, bySymbol = new Map());
     let uses = bySymbol.get(symbol.id);
@@ -306,7 +311,7 @@ export class TypeFacts {
   isContext(type: Sync.Type): boolean {
     const symbol = type.getSymbol();
     if (symbol?.name !== 'Context' || !symbol.declarations.length) return false;
-    if (!symbol.declarations.every((declaration) => declaration.path.includes('/node_modules/') || /\.d\.[cm]?ts$/.test(declaration.path))) return false;
+    if (!symbol.declarations.every((declaration) => isExternalPath(declaration.path))) return false;
     return this.checker.getPropertiesOfType(type).some((property) => property.name === 'Provider');
   }
 
@@ -475,7 +480,7 @@ export class TypeFacts {
     if (!this.typeArguments(type).length) return false;
     const declarations = type.getSymbol()?.declarations ?? [];
     return declarations.length > 0 && declarations.every((declaration) =>
-      !declaration.path.includes('/node_modules/') && !/\.d\.[cm]?ts$/.test(declaration.path) && declaration.path !== this.generatedPath);
+      !isExternalPath(declaration.path) && declaration.path !== this.generatedPath);
   }
 
   /**

@@ -1,0 +1,149 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSchema, type GraphQLObjectType } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createElement, documentsOf, judge, pathKey, ProgramLoader, Recorder, render, selects, type Marked, type Said, type Verdict } from './oracleRecorder.ts';
+
+// The second oracle can fail: a read the documents do not select is `unselected`, an error elsewhere does not excuse it,
+// and only an error on the read or on the value's way does. The oracle matrix relies on each of these.
+const here = dirname(fileURLToPath(import.meta.url));
+const schema = buildSchema(readFileSync(join(here, 'fixtures', 'soundness', 'schema.graphql'), 'utf8'));
+const root = join(here, '.scratch', `oracle-recorder-${process.pid}`);
+
+/** A mark on the `nth` (from 0) occurrence of `expression` in `source`, as a diagnostic gives it. */
+function mark(file: string, source: string, expression: string, nth = 0): Marked & { file: string } {
+  let start = -1;
+  for (let at = 0; at <= nth; at++) start = source.indexOf(expression, start + 1);
+  if (start < 0) throw new Error(`no ${expression} in the program`);
+  return { file, start, end: start + expression.length };
+}
+
+function said(marked: Marked & { file: string }, source: string): Said {
+  const at = (offset: number) => {
+    const before = source.slice(0, offset).split('\n');
+    return { line: before.length, column: before.at(-1)!.length + 1 };
+  };
+  const start = at(marked.start);
+  const end = at(marked.end);
+  return { code: 'TACTIQL1001', file: marked.file, line: start.line, column: start.column, endLine: end.line, endColumn: end.column };
+}
+
+/** Runs `Cell` of the program for each flag, and judges every read against `documents` and the marks. */
+async function verdicts(name: string, source: string, documents: string[], marks: (file: string) => (Marked & { file: string })[] = () => []) {
+  const file = join(root, 'src', name);
+  writeFileSync(file, source);
+  const marked = marks(file);
+  const parsed = documentsOf(documents);
+  const out = new Map<string, Set<Verdict>>();
+  for (const flag of [true, false]) {
+    const recorder = new Recorder(schema, 0);
+    const loader = new ProgramLoader(() => recorder.api(), () => recorder.elements, (at) => marked.filter((one) => one.file === at));
+    const { Cell } = loader.load(file) as { Cell: (...args: unknown[]) => unknown };
+    if (name.endsWith('.tsx')) await render(createElement(Cell as never, { flag } as never));
+    else await Cell(flag);
+    for (const read of recorder.reads) {
+      const key = pathKey(read) + (read.whole ? ' (whole)' : '');
+      if (!out.has(key)) out.set(key, new Set());
+      out.get(key)!.add(judge(read, selects(schema, parsed, read), marked.map((one) => said(one, source)), recorder.elements));
+    }
+  }
+  return Object.fromEntries([...out].map(([key, set]) => [key, [...set].sort().join('|')]));
+}
+
+describe('the second oracle', () => {
+  beforeAll(() => {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(join(root, 'src'), { recursive: true });
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it('fails a read the documents do not select, on either branch', async () => {
+    const source = `import { startQuery } from './graphql';
+export function Cell(flag: boolean) {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  return flag ? todo.text : String(todo.done);
+}
+`;
+    expect(await verdicts('branch.ts', source, ['query Q { todos(limit: 1) { text } }'])).toEqual({
+      'query/Query.todos': 'selected',
+      'query/Query.todos/Todo.text': 'selected',
+      'query/Query.todos/Todo.done': 'unselected',
+    });
+  });
+
+  it('does not excuse a read for an error that is not on its way', async () => {
+    const source = `import { startQuery } from './graphql';
+export function Cell(flag: boolean) {
+  const viewer = startQuery().viewer;
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  return [viewer?.name, todo.done];
+}
+`;
+    const file = join(root, 'src', 'elsewhere.ts');
+    expect(await verdicts('elsewhere.ts', source, ['query Q { todos(limit: 1) { text } }'], () => [mark(file, source, 'startQuery().viewer')])).toEqual({
+      // Read inside the marked expression, then by way of it.
+      'query/Query.viewer': 'tight',
+      'query/Query.viewer/User.name': 'passed',
+      'query/Query.todos': 'selected',
+      'query/Query.todos/Todo.done': 'unselected',
+    });
+  });
+
+  it('excuses a read of a value that passed the error, also after the call that returned it', async () => {
+    const source = `import { startQuery, type Todo } from './graphql';
+const keep = (value: Todo) => value;
+function kept(todo: Todo) {
+  return keep(todo);
+}
+export function Cell() {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const v = kept(todo);
+  return [v.text, todo.done];
+}
+`;
+    const file = join(root, 'src', 'helper.ts');
+    expect(await verdicts('helper.ts', source, ['query Q { todos(limit: 1) { __typename } }'], () => [mark(file, source, 'keep(todo)')])).toEqual({
+      'query/Query.todos': 'selected',
+      'query/Query.todos/Todo.text': 'passed',
+      // The same todo, read without passing the error.
+      'query/Query.todos/Todo.done': 'unselected',
+    });
+  });
+
+  it('excuses what a component reads when its tag has the error, and records the key a part asks again by', async () => {
+    const source = `import { startQuery, type Todo } from './graphql';
+const A = ({ todo }: { todo: Todo }) => <span>{todo.text}</span>;
+const B = ({ todo }: { todo: Todo }) => <span>{startQuery(todo).done ? 'y' : 'n'}</span>;
+export function Cell({ flag }: { flag: boolean }) {
+  const todo = startQuery().todos({ limit: 1 })[0]!;
+  const Read = [A, B][flag ? 0 : 1]!;
+  return <Read todo={todo} />;
+}
+`;
+    const file = join(root, 'src', 'tag.tsx');
+    expect(await verdicts('tag.tsx', source, ['query Q { todos(limit: 1) { __typename } }', 'query R { node(id: "1") { ... on Todo { done } } }'], () => [mark(file, source, 'Read', 1)])).toEqual({
+      'query/Query.todos': 'selected',
+      'query/Query.todos/Todo.text': 'passed',
+      'query/Query.todos/Todo.id': 'passed',
+      'again:Todo/Todo.done': 'selected',
+    });
+  });
+
+  it('gives lists of two, a value of its own to each scalar, and a spread as a read of every field', async () => {
+    const source = `import { startQuery } from './graphql';
+export function Cell() {
+  const [first, second] = startQuery().todos({ limit: 2 });
+  return [first!.text !== second!.text, first!.id !== second!.id, { ...first!.author }];
+}
+`;
+    const file = join(root, 'src', 'data.ts');
+    writeFileSync(file, source);
+    const recorder = new Recorder(schema, 0);
+    const { Cell } = new ProgramLoader(() => recorder.api(), () => recorder.elements).load(file) as { Cell: () => unknown[] };
+    expect(Cell().slice(0, 2)).toEqual([true, true]);
+    const whole = recorder.reads.filter((read) => read.whole).map(pathKey);
+    const user = schema.getType('User') as GraphQLObjectType;
+    expect(whole).toEqual(Object.keys(user.getFields()).map((field) => `query/Query.todos/Todo.author/User.${field}`));
+  });
+});

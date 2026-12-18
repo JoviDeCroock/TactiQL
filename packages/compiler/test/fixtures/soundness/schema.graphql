@@ -10,6 +10,15 @@ type Query {
   todoPages(first: Int!, after: String, status: Status): TodoConnection!
   board(name: String!): Board
   boards: [Board!]!
+  samples: [Sample!]!
+}
+
+"""A point of a chart: its fields are named as a chart's default keys are."""
+type Sample {
+  id: ID!
+  x: Float!
+  y: Float!
+  label: String!
 }
 
 """A board has no id: later pages of its lists need the config's refetch or refetchFrom."""

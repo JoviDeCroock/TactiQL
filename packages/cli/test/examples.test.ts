@@ -82,3 +82,11 @@ it("the guide's examples table and feature index link to files that exist", () =
   expect(links(index).length).toBeGreaterThan(10);
   checkLinks(guide, index);
 });
+
+it("the CLI guide's tactiql usage output is the todos README's, which the README's test runs", () => {
+  const readme = pasted(readFileSync(join(examples, 'todos', 'README.md'), 'utf8')).find((block) => block.args.join(' ') === 'usage Todo');
+  expect(readme, 'the todos README pastes tactiql usage Todo').toBeDefined();
+  const guide = /```\n\$ tactiql usage Todo\n([\s\S]*?)```/.exec(readFileSync(join(repo, 'docs', 'guide', 'cli.md'), 'utf8'));
+  expect(guide, 'docs/guide/cli.md shows tactiql usage Todo').not.toBeNull();
+  expect(guide![1]).toBe(readme!.text);
+});

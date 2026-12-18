@@ -52,6 +52,9 @@ export type {
 export type { BackendName } from './backend.ts';
 export type { ArgumentSite, FixtureSite, ModuleAnalysis, ReadProvenance, StructuralSelection } from './analyze.ts';
 export { callsOnLine, droppedIn, formatConditions, guardedAt, untypedReadsOnLine, why, whyFile, whyLine } from './why.ts';
+export { boundLine, LIMIT_ARGUMENTS, listBounds, listLabel, listLimit, type ListBound, type ListField, type ListStep } from './list-bounds.ts';
+export { fieldReads, hoverAt, readAt, readsIn, schemaCoordinate, UnknownCoordinate, type FieldCoordinate, type FieldRead, type ReadAt, type ReadDiagnostic, type ReadHover, type ReadOperation, type ReadOptions, type ReadRoot } from './reads.ts';
+export { schemaUsage, UnknownType, type DeprecatedUsage, type FieldUsage, type NotKnownSite, type SchemaUsage, type UnusedField } from './usage.ts';
 export type { WhyOptions } from './why.ts';
 export {
   answerFromProject,
@@ -92,4 +95,4 @@ export { CHANGE_KINDS, changesOfKinds, diffJson, diffSnapshots, formatDiff, form
 export type { Change, ChangeKind, DiffBase, OperationDiff, PartRename, SnapshotDiff } from './snapshot-diff.ts';
 export type { RefetchOption } from './optimistic.ts';
 export { hasDefault, isRequiredInput, type Defaulted } from './schema-defaults.ts';
-export { nearestCodes, nearestNames, nearestNote, nearestPhrase, nearestTypeNames, swapDistance } from './nearest-names.ts';
+export { didYouMean, nearestCodes, nearestNames, nearestNote, nearestPhrase, nearestTypeNames, swapDistance } from './nearest-names.ts';
