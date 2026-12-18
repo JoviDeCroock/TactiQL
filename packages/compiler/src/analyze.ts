@@ -18562,7 +18562,7 @@ export class ModuleAnalysis extends Operations {
     const signature = this.signatureOf(call);
     if (this.checker.isUnknownSignature(signature) || !signature.declaration) return false;
     const path = signature.declaration.path;
-    if (!isExternalPath(path) || path === this.host.generatedPath || /[\\/]@tactiql[\\/]|[\\/]packages[\\/]runtime[\\/]|[\\/]lib\.[\w.]+\.d\.ts$/.test(path)) return false;
+    if (!isExternalPath(path) || path === this.host.generatedPath || /[\\/]lib\.[\w.]+\.d\.ts$/.test(path) || !!tactiqlPackageOf(path)) return false;
     const declaration = signature.declaration.resolve();
     if (!declaration || !(this.facts.declaredSignature(declaration).typeParameters ?? []).length) return false;
     const callee = this.skipOuter(call.expression);
