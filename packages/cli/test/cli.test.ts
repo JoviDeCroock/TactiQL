@@ -885,6 +885,12 @@ describe('tactiql CLI', () => {
     expect((await tactiql('explain', 'TACTIQL1910')).stderr).toContain('Did you mean "TACTIQL1010" or "TACTIQL1110"?');
     const unknownJson = await tactiql('explain', 'TACTIQL1324', '--json');
     expect([unknownJson.status, unknownJson.json.nearest]).toEqual([2, ['TACTIQL1342']]);
+    // A code by the name it had before the rename: explained by the name it has now, and said so.
+    const renamed = await tactiql('explain', 'nogql1342');
+    expect([renamed.status, renamed.stdout, renamed.stderr]).toEqual([0, (await tactiql('explain', 'TACTIQL1342')).stdout, "nogql1342 is TACTIQL1342 now: tactiql's codes are named TACTIQL.\n"]);
+    expect((await tactiql('explain', 'NOGQL1342', '--json')).json.codes[0].code).toBe('TACTIQL1342');
+    const renamedUnknown = await tactiql('explain', 'NOGQL1999');
+    expect([renamedUnknown.status, renamedUnknown.stderr]).toEqual([2, 'Unknown code "NOGQL1999". Did you mean "TACTIQL1099"? Run "pnpm exec tactiql explain" for the list.\n']);
     expect((await tactiql('explain', 'TACTIQL9999')).stderr).toBe('Unknown code "TACTIQL9999". Run "pnpm exec tactiql explain" for the list.\n');
 
     const usage = tactiqlProcess('why', 'src/errors.ts', '--json');
