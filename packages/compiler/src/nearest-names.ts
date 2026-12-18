@@ -1,6 +1,7 @@
 /**
- * The field a name that is no field is most likely a misspelling of: TACTIQL1019, and the messages that say a value
- * names no field (an optimistic value, a patch, an insert, the config's `keys`).
+ * The one measure of how near a misspelt name is to the name it meant: the field a string names in TACTIQL1019, the
+ * messages that say a value names no field (an optimistic value, a patch, an insert, the config's `keys`), a misspelt
+ * mutation option, and the CLI's operation names (`nearestName`, which compares stretches of a name).
  */
 
 /** The edit distance of two names where a swap of two neighbouring letters is one edit (`txet`, `text`). */
