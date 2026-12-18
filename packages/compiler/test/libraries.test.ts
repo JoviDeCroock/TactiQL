@@ -80,4 +80,40 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
     });
     expect(errors('dataV8.tsx')).toEqual([]);
   });
+
+  it('selects the fields a react-hook-form form names by their paths, and what it gives back as it is read', () => {
+    // Was: TACTIQL1352 at the data given to useForm in each, with every field the type nests selected for defaultValues,
+    // none for values or reset, and TACTIQL1001 where getValues(name) and handleSubmit's values are read.
+    expect(fields('forms.tsx')).toEqual({
+      Defaults: ['author', 'name', 'text'], Values: ['done'], TwoQueries: ['text'], Reset: ['text'], SetValues: ['done'],
+      Keys: ['author', 'done', 'name', 'tags', 'text'], Deps: ['done', 'text'], TemplateKey: ['tags'], RuntimeKey: [],
+      GetValues: ['done', 'text'], GetValuesAt: ['author', 'name'], Submit: ['author', 'name'], WatchCallback: ['done'], Subscribe: ['text'],
+      Validate: ['done', 'text'], DefaultsBack: ['tags'], ErrorsOnly: ['done'], Hooks: ['done', 'tags', 'text'], ControllerRender: ['done'],
+      FieldArray: ['author', 'text', 'todos'],
+    });
+    // A values object made of two queries' data: each path selects on the data that has that field (the viewer's is a
+    // query of its own).
+    const two = compile('forms.tsx').operations.filter((operation) => operation.name.startsWith('forms_TwoQueriesQuery')).map((operation) => operation.document);
+    expect(two.find((document) => document.includes('todos('))).toMatch(/\btext\b/);
+    expect(two.find((document) => document.includes('todos('))).not.toMatch(/\bname\b/);
+    expect(two.find((document) => document.includes('viewer'))).toMatch(/\bname\b/);
+    expect(two.find((document) => document.includes('viewer'))).not.toMatch(/\btext\b/);
+    // A path known only when the program runs.
+    expect(errors('forms.tsx')).toEqual(['80:30 TACTIQL1013']);
+  });
+
+  it('says where a react-hook-form form or its values go out of sight, at the data given to useForm', () => {
+    expect(errors('formsOut.tsx')).toEqual([
+      '14:44 TACTIQL1352', '23:49 TACTIQL1352', '33:41 TACTIQL1352', '38:35 TACTIQL1352', '49:41 TACTIQL1352', '56:67 TACTIQL1352',
+    ]);
+    const said = (line: number) => compile('formsOut.tsx').diagnostics.find((diagnostic) => diagnostic.line === line)!.message;
+    expect(said(14)).toContain('Cannot tell which fields "useForm" reads on "todo": the form it makes goes to FormProvider, where the compiler ' +
+      'does not follow it, so a field read through it there (useFormContext(), a component given the form) would be missing at run time.');
+    expect(said(23)).toContain('Cannot tell which fields "useForm" reads on "todo": the form gives its values to the resolver "resolver", ' +
+      'which may read any field of them where the compiler does not follow it, so a field it reads would be missing at run time.');
+    expect(said(33)).toContain('the form it makes goes to "PassedFields"');
+    expect(said(38)).toContain('the form it makes is returned from "useTodoForm"');
+    expect(said(49)).toContain('the form it makes goes to "useRef"');
+    expect(said(56)).toContain('the form is given its default values by a function');
+  });
 });
