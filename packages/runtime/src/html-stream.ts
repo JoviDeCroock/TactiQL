@@ -57,6 +57,7 @@ export interface HydrationStream {
  *     });
  */
 export function hydrationStream(options: HydrationStreamOptions = {}): HydrationStream {
+  streams.used = true;
   const renders: (() => ReactNode)[] = [];
   const insert: InsertHTML = (render) => void renders.push(render);
   const scope: HtmlStreamScope = { insert };
@@ -285,13 +286,22 @@ export function serverClient(client: Client, scope: HtmlStreamScope | undefined,
 }
 
 /**
+ * Whether this process ever made a `hydrationStream()`: until it does, `<Hydrate>` is
+ * `HydrateNow`, read no context, and so may be called as a function outside a render, as a
+ * server component is (a test that resolves a server tree itself).
+ */
+const streams: { used: boolean } = ((globalThis as Record<symbol, unknown>)[Symbol.for('tactiql.htmlStreamUsed')] ??= { used: false }) as { used: boolean };
+
+/**
  * `<Hydrate api={api}>` from `@tactiql/runtime/react`. Inside `hydrationStream()` on a server
  * the boundary renders client components from the request's api itself, and the stream sends
  * all it fetched (its preloads too); elsewhere as `HydrateNow`.
  */
 export function Hydrate<A extends { readonly client: Client }>(props: HydrateProps<A>): ReactNode {
+  // In a browser, and in a server process with no hydrationStream(), the same in every render: no context to read.
+  if (typeof window !== 'undefined' || !streams.used) return HydrateNow(props);
   const scope = useContext(HtmlStreamContext);
-  if (!scope || typeof window !== 'undefined') return HydrateNow(props);
+  if (!scope) return HydrateNow(props);
   const { api, url, directives, children } = props as HydrateProps & { directives?: DirectiveValues | false };
   // An api of every visitor's data (`shared: true`) serves every request; what one request fetched of it
   // cannot be told from another's, so nothing is sent: the browser asks for it.
