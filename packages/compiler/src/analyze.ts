@@ -114,6 +114,7 @@ import {
 } from './builtins.ts';
 import { graphqlName, moduleNameOf } from './module-names.ts';
 import { keyOf, same } from './node-keys.ts';
+import { nearestNames } from './nearest-names.ts';
 import { Operations } from './operations.ts';
 import type {
   AmbientRead, AmbientValueRead, AnalysisHost, ArgumentSide, BoundSite, CallLike,
@@ -123,7 +124,7 @@ import type {
   Target, Value, Write,
 } from './analysis-types.ts';
 import {
-  checkedPaths, constant, consumerName, consumerNameOn, dedupeTargets, dependsOnVariable, nearestNames,
+  checkedPaths, constant, consumerName, consumerNameOn, dedupeTargets, dependsOnVariable,
   isOptionalArgument, lateTargets, lookupText, lazyValue, memo, mergeFeedOrigins, outermost,
   passedKey, pathText, readableWithout, responsePath, shortHash, simplifyGuards,
   variablePaths, within,
