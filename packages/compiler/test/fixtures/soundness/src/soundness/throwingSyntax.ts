@@ -33,6 +33,7 @@ export function TemplateOr(p: X, flag: boolean) {
 
 export function TemplateComma(p: X, flag: boolean) {
   const q = startQuery();
+  // @ts-expect-error: a comma expression, on purpose
   return typeof p.x === 'string' && q.todos({ limit: `${(flag, p.x)}`.length }).length;
 }
 

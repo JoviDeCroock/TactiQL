@@ -1,4 +1,4 @@
-import { connect, type Client } from '../graphql';
+import { connect } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // `this` in an api.query() callback that is not the object the call is made in: the message says what to write.
 export class Report {
@@ -7,6 +7,7 @@ export class Report {
   // A `function` has its own `this`: what api.query() calls it with.
   run() {
     return this.api.query(function (query) {
+      // @ts-expect-error: a `function` has its own `this`, typed any here; the read through it is the point
       return query.todos({ limit: this.limit }).map((todo) => todo.text);
     });
   }

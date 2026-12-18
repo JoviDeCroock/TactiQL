@@ -1,4 +1,4 @@
-import { connect, type Client, type Todo, type User } from '../graphql';
+import { connect, type Todo, type User } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // api.query() captures with a feature of the rounds merged since: a registry's callbacks, a
 // value every query computes passed on as an argument, a hidden call between the guard and

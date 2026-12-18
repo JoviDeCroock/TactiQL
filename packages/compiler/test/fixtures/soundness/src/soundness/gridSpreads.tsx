@@ -56,11 +56,13 @@ export function LaterPropFn() {
 export function LaterSpread() {
   const todos = startQuery().todos({ limit: 3 });
   const other = startQuery().todos({ limit: 5 });
+  // @ts-expect-error: `rowData` twice, on purpose: the later one wins
   return <Grid<Todo> columnDefs={[{ field: 'done' }]} rowData={[...other]} {...{ rowData: [...todos] }} />;
 }
 export function LaterSpreadFn() {
   const todos = startQuery().todos({ limit: 3 });
   const other = startQuery().todos({ limit: 5 });
+  // @ts-expect-error: `rowData` twice, on purpose: the later one wins
   return <FunctionGrid<Todo> columnDefs={[{ field: 'done' }]} rowData={[...other]} {...{ rowData: [...todos] }} />;
 }
 

@@ -7,13 +7,13 @@ function Avatar({ user, size = 32 }: { user: User; size?: number }) {
   return <img src={user.avatar({ size })} />;
 }
 function NamespaceRow({ todo }: { todo: Todo }) {
-  return <Avatar user={todo.author} size={settings.AVATAR.size} />;
+  return <Avatar user={todo.author!} size={settings.AVATAR.size} />;
 }
 function StaticRow({ todo }: { todo: Todo }) {
-  return <Avatar user={todo.author} size={Config.size} />;
+  return <Avatar user={todo.author!} size={Config.size} />;
 }
 function DefaultRow({ todo }: { todo: Todo }) {
-  return <Avatar user={todo.author} size={defaults.size} />;
+  return <Avatar user={todo.author!} size={defaults.size} />;
 }
 export function Namespace() {
   return startQuery().todos({ limit: 1 }).map((todo) => <NamespaceRow key={todo.id} todo={todo} />);

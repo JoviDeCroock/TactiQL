@@ -16,6 +16,7 @@ export function TreeGeneric() {
   return treeGeneric(startQuery().todos({ limit: 3 }));
 }
 export function NamedAndIndexed() {
+  // @ts-expect-error: the generated Todo is an interface, which TypeScript does not let stand for the constraint's index signature; the constraint is the form under test
   return namedAndIndexed(startQuery().todos({ limit: 4 })).length;
 }
 

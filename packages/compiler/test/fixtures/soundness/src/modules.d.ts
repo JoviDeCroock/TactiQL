@@ -37,7 +37,8 @@ declare module 'react' {
     (props: P): JSX.Element | null;
     readonly $$typeof: symbol;
   }
-  export function lazy<P>(load: () => Promise<{ default: (props: P) => JSX.Element | null }>): ExoticComponent<P>;
+  // As React's: the component's type is inferred from what the loader gives, its props from the component.
+  export function lazy<T extends (props: any) => JSX.Element | null>(load: () => Promise<{ default: T }>): ExoticComponent<Parameters<T>[0]>;
   export function memo<P>(component: (props: P) => JSX.Element | null): ExoticComponent<P>;
   // React's order of type arguments: the instance first, then the props.
   export type Ref<T> = ((instance: T | null) => void) | { current: T | null } | null;
@@ -52,15 +53,15 @@ declare module 'json-package' {
   export const JSON: { stringify(value: unknown): string };
 }
 declare module 'preact/compat' {
-  export function lazy<P>(load: () => Promise<{ default: (props: P) => JSX.Element | null }>): (props: P) => JSX.Element | null;
+  export function lazy<T extends (props: any) => JSX.Element | null>(load: () => Promise<{ default: T }>): (props: Parameters<T>[0]) => JSX.Element | null;
 }
 declare module 'next/dynamic' {
-  type Loaded<P> = ((props: P) => JSX.Element | null) | { default: (props: P) => JSX.Element | null };
-  type Loader<P> = () => Promise<Loaded<P>>;
-  export default function dynamic<P>(
-    loader: Loader<P> | { loader: Loader<P> },
+  type Component = (props: any) => JSX.Element | null;
+  type Loader<T> = () => Promise<T | { default: T }>;
+  export default function dynamic<T extends Component>(
+    loader: Loader<T> | { loader: Loader<T> },
     options?: { ssr?: boolean; loading?: () => JSX.Element | null },
-  ): (props: P) => JSX.Element | null;
+  ): (props: Parameters<T>[0]) => JSX.Element | null;
 }
 // A package's component, which a loader may load: outside the project.
 declare module 'lazy-package' {
@@ -500,9 +501,9 @@ declare module 'form-defaults' {
 // A package's functions whose rows are typed by a type parameter with a constraint: what the constraint names is read.
 declare module 'constrained-package' {
   export function doneOnly<T extends { done: boolean }>(rows: readonly T[]): T[];
-  export interface TreeNode { text: string; author?: { name: string; todos?: TreeNode[] } }
+  export interface TreeNode { text: string; author?: { name: string; todos?: readonly TreeNode[] } | null }
   export function treeConcrete(rows: readonly TreeNode[]): number;
-  export function treeGeneric<T extends { text: string; author?: { name: string; todos?: T[] } }>(rows: readonly T[]): number;
+  export function treeGeneric<T extends { text: string; author?: { name: string; todos?: readonly T[] } | null }>(rows: readonly T[]): number;
   export function namedAndIndexed<T extends { done: boolean; [key: string]: unknown }>(rows: readonly T[]): T[];
   export function intersected<T extends { done: boolean } & { text: string }>(rows: readonly T[]): number;
   export function eitherOf<T extends { done: boolean } | { text: string }>(rows: readonly T[]): number;
