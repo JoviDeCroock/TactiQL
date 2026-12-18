@@ -16065,6 +16065,14 @@ export class ModuleAnalysis extends Operations {
     for (const property of ordered) {
       const name = property.name;
       if (overridden.has(name)) continue;
+      // Spread into a place of a function of the project the checker types any (`<Row {...{ todo }} />` of `Row(props: any)`,
+      // a member `todo: any`): TACTIQL1160, as for the prop written out (see `anyParameter`).
+      const placed = expected && (expected.flags & this.host.backend.sync.TypeFlags.Any ? expected : wanted && this.facts.propertyType(wanted, name));
+      if (placed && placed.flags & this.host.backend.sync.TypeFlags.Any) {
+        const type = this.facts.propertyType(given, name);
+        const held = this.objectProperties(writtenAs())?.get(name);
+        if (type && this.facts.carried(type).length && this.anyParameter(context, input.index, held ?? input.expression, { prop: name, carried: true })) continue;
+      }
       const slot = entry?.slots.find((candidate) => candidate.index === input.index && candidate.path.length === 1 && candidate.path[0] === name);
       const want = !slot && wanted ? this.facts.propertyType(wanted, name) : undefined;
       // Nothing asked of a property neither a slot nor the parameter takes, unless a package's code is handed it.
@@ -17084,7 +17092,7 @@ export class ModuleAnalysis extends Operations {
     if (!context.fn && this.libraryKeys(input, context)) return;
     // Handed to a library where its type lets it read anything (`data: any[]`, `value: unknown`): see `libraryReadsAnything`.
     if (!context.fn && this.libraryReadsAnything(input, context, expected)) return;
-    if (expected.flags & this.host.backend.sync.TypeFlags.Any && this.anyParameter(context, input.index, input.expression)) return;
+    if (expected.flags & this.host.backend.sync.TypeFlags.Any && !input.nested?.length && this.anyParameter(context, input.index, input.expression, { prop: input.name })) return;
     // Handed to a function or component of the project at a place typed loosely (`unknown`, `object`, `{}`): followed into
     // its body, which decides (see `followLoose`).
     if ((carried.length || this.looseData(input.expression).length) && this.followLoose(input, context)) return;
@@ -22148,57 +22156,106 @@ export class ModuleAnalysis extends Operations {
     const from = specifier.getText();
     const module = this.symbolAt(specifier);
     if (!module) return `the module ${from} it is imported from does not resolve`;
-    const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration);
+    // (`declare module 'x';` alone: every import of it is any. One declared with a body exports what it says.)
+    const ambient = module.declarations.every((handle) => handle.kind === k.ModuleDeclaration && !(handle.resolve() as Ast.ModuleDeclaration | undefined)?.body);
     if (ambient) return `the module ${from} is declared without types`;
     const named = declaration.kind === k.ImportSpecifier ? (declaration as Ast.ImportSpecifier).propertyName ?? (declaration as Ast.ImportSpecifier).name : undefined;
     return named ? `the module ${from} has no export "${named.getText()}"` : `what the module ${from} exports is typed any`;
   }
 
   /**
-   * A parameter of a function of the project, with a body, typed `any` where schema data
-   * is passed to it (TACTIQL1160): reported at the annotation in this module, else at what is passed.
+   * Schema data handed to a function or component of the project, with a body, at a place the checker types any
+   * (TACTIQL1160): a parameter written `any`, one with no type (implicit any), one whose type does not resolve (the error
+   * type), or the member of its type a prop or property lands in (`props: { todo: any }`). A JSX element is a call of
+   * its component: an attribute, a child or a property of a spread lands in its props (`prop`). Reported at the annotation
+   * in this module (the parameter's name where it has none), else at what is passed with the annotation as related.
+   * `carried`: the caller knows the expression holds schema data (a property of a spread, whose object is handed).
    */
-  private anyParameter(context: SinkContext, index: number, expression: Ast.Node): boolean {
+  private anyParameter(context: SinkContext, index: number, expression: Ast.Node, options: { prop?: string; carried?: boolean } = {}): boolean {
     const k = this.kind;
+    const { TypeFlags } = this.host.backend.sync;
     const tagged = (context.node as Ast.Node).kind === k.TaggedTemplateExpression ? context.node as unknown as Ast.TaggedTemplateExpression : undefined;
-    if (!this.isCallLike(context.node) && !(tagged && context.fn)) return false;
+    if (tagged && !context.fn) return false;
     let declaration = context.fn;
-    let here = !!declaration && this.functions.includes(declaration);
     if (!declaration) {
       const signature = this.signatureOf(context.node);
       if (this.checker.isUnknownSignature(signature) || !signature.declaration || isExternalPath(signature.declaration.path)) return false;
       if (signature.declaration.path === this.host.generatedPath) return false;
       declaration = signature.declaration.resolve() as FnNode | undefined;
-      here = signature.declaration.path === this.file;
     }
     if (!declaration || !declaration.body || !declaration.parameters) return false;
     const parameter = declaration.parameters[index];
-    if (!parameter || parameter.dotDotDotToken || !parameter.type) return false;
+    if (!parameter || parameter.dotDotDotToken) return false;
+    const { prop } = options;
+    const own = this.typeAt(parameter);
+    const whole = !!(own.flags & TypeFlags.Any);
+    // (The member of the parameter's type a prop lands in: `todo` of `props: { todo: any }`.)
+    const memberType = !whole && prop !== undefined ? this.facts.propertyType(this.withoutNullish(own), prop) : undefined;
+    const member = !!memberType && !!(memberType.flags & TypeFlags.Any);
     // (Or any below where an object or tuple handed holds the data: `pair: readonly [any, number]` given `[todo, at]`.)
     const held = this.withoutNullish(this.typeAt(expression));
-    const below = parameter.type.kind !== k.AnyKeyword && this.holdsInMembers(held) && this.anyStands(this.typeAt(parameter), held);
-    if (parameter.type.kind !== k.AnyKeyword && !below) return false;
-    if (!this.carriedAt(expression).length && !below) return false;
+    const below = !whole && !member && prop === undefined && !!parameter.type && this.holdsInMembers(held) && this.anyStands(own, held);
+    if (!whole && !member && !below) return false;
+    if (!below && !options.carried && !this.carriedAt(expression).length) return false;
     const type = this.checker.typeToString(this.typeAt(expression));
-    const callee = this.shortText(tagged ? tagged.tag : context.node.kind === k.CallExpression ? (context.node as Ast.CallExpression).expression : context.node);
+    const callee = tagged ? this.shortText(tagged.tag) : this.isCallLike(context.node) ? this.shortText(context.node.expression)
+      : `<${this.shortText(context.node.tagName)}>`;
     // The parameter may be another module's: its own text.
     const name = this.foreignText(parameter.name);
-    if (below) this.anyHandedAt.add(keyOf(expression));
-    const typed = below ? `which is typed ${this.checker.typeToString(this.typeAt(parameter))}, where any stands for it or for data inside it` : 'which is typed any';
-    const message = `"${this.shortText(expression)}" is ${below ? 'or holds ' : ''}schema data (${type}) passed to "${name}" of ${callee}, ${typed}, so the fields ` +
-      `${callee} reads from it cannot be followed back to the query and are not fetched. Type "${name}" as ${type}${this.importNote(type, parameter.getSourceFile().fileName)}.`;
-    if (here) {
-      this.report('error', codes.typedAny, parameter.type, message, { recipe: 'type-parameter' });
+    const note = this.importNote(type, parameter.getSourceFile().fileName);
+    const written = parameter.type;
+    const among = prop === undefined ? `as ${type}${note}` : `with "${prop}: ${type}" among its properties${note}`;
+    let annotation: Ast.Node = written ?? parameter.name;
+    let typed = 'which is typed any';
+    let fix = `Type "${name}" ${among}.`;
+    let recipe: 'type-parameter' | 'annotate-parameter' | 'fix-type' = 'type-parameter';
+    if (below) {
+      this.anyHandedAt.add(keyOf(expression));
+      typed = `which is typed ${this.checker.typeToString(own)}, where any stands for it or for data inside it`;
+    } else if (member) {
+      // Where the member is declared with its type (`todo: any` of a type literal or an interface), else the parameter's.
+      const declared = this.checker.getPropertyOfType(this.withoutNullish(own), prop!)?.declarations[0]?.resolve();
+      if (declared?.kind === k.PropertySignature && (declared as Ast.PropertySignatureDeclaration).type) annotation = (declared as Ast.PropertySignatureDeclaration).type!;
+      typed = `whose "${prop}" is typed any`;
+      fix = `Type "${prop}" there as ${type}${note}.`;
+    } else if (!written) {
+      typed = 'which has no type (implicit any)';
+      fix = `Give "${name}" the type of what it is handed: ${prop === undefined ? `${type}${note}` : `a type with "${prop}: ${type}" among its properties${note}`}.`;
+      recipe = 'annotate-parameter';
+    } else if (written.kind !== k.AnyKeyword) {
+      // A type that does not resolve: an import its module does not export, a name declared nowhere.
+      const text = this.foreignText(written);
+      typed = `which the checker types any (${text}: ${this.whyAnyType(written)})`;
+      fix = `Fix "${text}" (the import or the name), or type "${name}" ${among}.`;
+      recipe = 'fix-type';
+    }
+    const message = `"${this.shortText(expression)}" is ${below ? 'or holds ' : ''}schema data (${type}) passed ${prop === undefined ? '' : `as "${prop}" `}to "${name}" of ${callee}, ` +
+      `${typed}, so the fields ${callee} reads from it cannot be followed back to the query and are not fetched. ${fix}`;
+    const source = annotation.getSourceFile();
+    if (source.fileName === this.file) {
+      this.report('error', codes.typedAny, annotation, message, { recipe });
     } else {
       // Reported where the data is passed, with the annotation to change as the related location.
-      const annotation = parameter.type;
-      const source = annotation.getSourceFile();
       this.report('error', codes.typedAny, expression, message, {
-        recipe: 'type-parameter',
-        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${name}" typed any, which to type as ${type}`)],
+        recipe,
+        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${this.foreignText(annotation)}", which to type as ${type}`)],
       });
     }
     return true;
+  }
+
+  /** For `anyParameter`: why the checker types an annotation that is not `any` itself any (a message only). */
+  private whyAnyType(node: Ast.Node): string {
+    const k = this.kind;
+    if (node.kind !== k.TypeReference) return `"${this.foreignText(node)}" is any`;
+    let root = (node as Ast.TypeReferenceNode).typeName as Ast.Node;
+    while (root.kind === k.QualifiedName) root = (root as Ast.QualifiedName).left;
+    const text = this.foreignText((node as Ast.TypeReferenceNode).typeName);
+    const declaration = this.symbolAt(root)?.declarations[0]?.resolve();
+    if (!declaration) return `"${text}" names no type`;
+    if (declaration.kind === k.ImportSpecifier || declaration.kind === k.ImportClause || declaration.kind === k.NamespaceImport) return this.whyAny(root);
+    if (declaration.kind === k.TypeAliasDeclaration) return `"${text}" is declared as ${this.foreignText((declaration as Ast.TypeAliasDeclaration).type)}`;
+    return `"${text}" is typed any`;
   }
 
   /** Casts out of an erased type into a structural one: nothing reads them as schema data, so report them here. */

@@ -3256,7 +3256,8 @@ const entries = {
       'given returns): an import that does not resolve, a name its module does not export, a package declared without ' +
       'types, a value annotated any. A JSX element is a call of its component: a tag typed so that is given schema data ' +
       'is the same, and so is data handed as a prop its component\'s props do not have (or a property of an object an ' +
-      'argument\'s type does not have), which inside the component is not schema data to the type checker. Any inside the type counts as any: a list of any (any[], [any]), Promise<any>, a type ' +
+      'argument\'s type does not have), which inside the component is not schema data to the type checker. A parameter or prop is typed any when the checker types it so: written `any`, with no type (implicit ' +
+      'any), or typed by a name that does not resolve. Any inside the type counts as any: a list of any (any[], [any]), Promise<any>, a type ' +
       'argument (useState<any[]>), a narrowing to one (Array.isArray makes a readonly list of the generated module any[]). ' +
       'Data handed to code out of sight that takes any or unknown and whose result is not ' +
       'used (JSON.stringify, a library) is another matter: TACTIQL1096.',
@@ -3311,6 +3312,24 @@ const entries = {
         when: 'A parameter that gets schema data is typed any',
         title: 'Type the parameter with the generated type',
         before: 'function describe(todo: any) {\n  return todo.text;\n}',
+        after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'annotate-parameter',
+        when: 'A parameter with no type (implicit any) gets schema data',
+        title: 'Give the parameter the type of what it is handed',
+        before: 'function describe(todo) {\n  return todo.text;\n}',
+        after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
+        setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
+        reads: ['Todo.text'],
+      },
+      {
+        id: 'fix-type',
+        when: 'A parameter that gets schema data is typed with a name that does not resolve (a misspelt type, an import its module does not export), which the checker types any',
+        title: 'Fix the name of the type, or its import',
+        before: 'function describe(todo: Todos) {\n  return todo.text;\n}',
         after: 'function describe(todo: Todo) {\n  return todo.text;\n}',
         setup: "{{recipe}}\nexport function Page() {\n  const todo = startQuery().todo({ id: '1' });\n  return todo && <p>{describe(todo)}</p>;\n}",
         reads: ['Todo.text'],

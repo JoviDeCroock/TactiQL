@@ -2276,12 +2276,21 @@ const ${fn} = (...args) => $render($require('${module.replace(/\.tsx?$/, '')}').
   });
 
   it('says of schema data handed to a place of a project function the checker types any what it says of a parameter written any: a prop, a child, a spread, a member, implicit any, the error type', () => {
-    // Today: a warning that nothing is read, or nothing at all for the spread; each query selects only `id`.
-    expect(compile('anyPlaces.tsx').diagnostics.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
-      '14:34 TACTIQL1096[send-fields]', '23:34 TACTIQL1096[send-fields]', '41:29 TACTIQL1096[send-fields]',
-      '50:35 TACTIQL1096[send-fields]', '55:30 TACTIQL1096[send-fields]', '65:26 TACTIQL1096[send-fields]',
-      '74:33 TACTIQL1096[send-fields]', '84:27 TACTIQL1096[send-fields]',
+    // Each was a warning that nothing is read, or nothing at all for the spread. Now TACTIQL1160 at the annotation, as for
+    // `show(todo: any)`: one for the component a JSX element and a call both hand the data to (`MemberAny`).
+    const reported = compile('anyPlaces.tsx').diagnostics;
+    expect(reported.map((d) => `${d.line}:${d.column} ${d.code}[${d.recipe}]`)).toEqual([
+      '8:29 TACTIQL1160[type-parameter]', '17:26 TACTIQL1160[type-parameter]', '26:27 TACTIQL1160[type-parameter]',
+      '35:33 TACTIQL1160[type-parameter]', '44:35 TACTIQL1160[type-parameter]', '59:24 TACTIQL1160[fix-type]',
+      '68:25 TACTIQL1160[fix-type]', '78:19 TACTIQL1160[annotate-parameter]',
     ]);
+    const why = reported.map((d) => d.message);
+    expect(why[0]).toMatch(/^"todo" is schema data \(Todo\) passed as "todo" to "\{ todo \}" of <AnyProps>, which is typed any,/);
+    expect(why[3]).toMatch(/passed as "children" to "\{ children \}" of <ChildAny>/);
+    expect(why[4]).toMatch(/of <MemberAny>, whose "todo" is typed any, .* Type "todo" there as Todo/);
+    expect(why[5]).toMatch(/which the checker types any \(Missing: "Missing" names no type\)/);
+    expect(why[6]).toMatch(/which the checker types any \(ComponentPropz<typeof AnyProps>: the module 'react' has no export "ComponentPropz"\)/);
+    expect(why[7]).toMatch(/which has no type \(implicit any\), .* Give "todo" the type of what it is handed: Todo/);
     const docs = reportedDocuments('anyPlaces.tsx');
     for (const name of ['JsxDestructured', 'JsxWhole', 'JsxSpread', 'JsxChild', 'JsxMember', 'CallMember', 'CallErrorType', 'JsxErrorType', 'CallImplicit']) {
       expect(docs[`anyPlaces_${name}Query`], name).not.toMatch(/\b(text|done)\b/);
