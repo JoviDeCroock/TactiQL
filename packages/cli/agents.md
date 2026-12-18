@@ -159,11 +159,10 @@ export function Inbox() {
 ```
 
 `refetch()` takes what `startQuery()` or `startPages()` returned (a child gets an `onRefresh` prop), keeps the
-data on screen and resolves when fresh data is in, or rejects (the data stays); `isRefreshing(query)` is true until
-then, as after a mutation that asks the query again, but not for a poll. A first load with any error, partial data
-too, throws to the nearest `<QueryBoundary pending={…} fallback={(error, retry) => …}>` (generated module);
-`startQuery({ partial: true })` shows partial data, with `errorsOf(query)`. `pollInterval: ms` refetches while
-visible. With every root field under a false condition (`signedIn ? query.viewer : null`) nothing is sent.
+data on screen and resolves when fresh data is in, or rejects (the data stays); `isRefreshing(query)` is true until then (after a mutation that asks the query again too, not for a poll). A first load with any error,
+partial data too, throws to the nearest `<QueryBoundary pending={…} fallback={(error, retry) => …}>` (generated
+module); `startQuery({ partial: true })` shows partial data, with `errorsOf(query)`. `pollInterval: ms` refetches
+while visible. With every root field under a false condition (`signedIn ? query.viewer : null`) nothing is sent.
 
 **6. Page numbers**: the page is an argument; one page at a time (`startTransition` or `keepPrevious` keeps it on screen).
 
