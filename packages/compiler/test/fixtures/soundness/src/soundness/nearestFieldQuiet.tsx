@@ -14,7 +14,7 @@ export function InList() {
 }
 // A name of the rows' own type, which the code gave them (`texts`, near `text`): rows of schema data with more of their
 // own, and plain rows made from it (`bodys`, near `body`). One as near to such a name as to a field (`textz`) is no
-// misspelling of the field either. In a chart, <Bar dataKey="texts"> keeps its TACTIQL1352.
+// misspelling of the field either; nor is a chart's key that names one (<Bar dataKey="texts">), which reads no field.
 export function RowsOwnName() {
   const rows = startQuery().todos({ limit: 3 }).map((todo) => Object.assign(todo, { texts: todo.text.length }));
   return <p>{sortBy(rows, 'texts').length}{sortBy(rows, 'textz').length}</p>;
@@ -37,8 +37,8 @@ export function PlainRows() {
     </BarChart>
   );
 }
-// Too far for their length: two letters one edit off `id`, four letters two edits off `done`, six letters three edits off
-// `author`, thirteen letters four edits off `endCursor`.
+// Too far for their length, so TACTIQL1013 (no field): two letters one edit off `id`, four letters two edits off `done`,
+// six letters three edits off `author`, thirteen letters four edits off `endCursor`.
 export function TooFar() {
   const todos = startQuery().todos({ limit: 5 });
   const pages = [startQuery().todoPages({ first: 3 }).pageInfo];

@@ -7,8 +7,8 @@
  * 1. the rows prop itself (not here);
  * 2. a key: typed by a key of the child's own type parameter (recharts' `DataKey<T>`), or typed as a plain string where
  *    one child of the same component names a field there and another child has that prop too. A string, or strings in
- *    sight, select the fields they name (one that names no field is `unnamed`, or `misspelt` where it is written at a key
- *    of the child's type parameter and a field is near it: TACTIQL1019); a value known only when the program runs is
+ *    sight, select the fields they name (one that names no field is `unnamed`, or `unfielded` where it is written at a key
+ *    of the child's type parameter: TACTIQL1019 or TACTIQL1013 at it); a value known only when the program runs is
  *    TACTIQL1013 (`computed`);
  * 3.-5. any other string written there (in place, a list of them, the keys of an object for a prop typed with a string
  *    index signature, the members of a union of string literals): a field it names is selected (a coincidence costs one
@@ -62,10 +62,11 @@ export interface ChildColumns<N> {
   /** Strings at keys that name no field of the rows. */
   unnamed: ChildProp<N>[];
   /**
-   * A string at a key typed by the child's own type parameter that names no field and is near one (`misspelt` says):
-   * TACTIQL1019 at it, and the rest selected, as it reads nothing that is fetched.
+   * A string written at a key typed by the child's own type parameter that names no field: TACTIQL1019 at it where a
+   * field is near, TACTIQL1013 where none is (nothing where the rows' own type has it), and the rest selected, as it reads
+   * nothing that is fetched.
    */
-  misspelt: { path: string; prop: ChildProp<N> }[];
+  unfielded: { path: string; prop: ChildProp<N> }[];
   /** What leaves the rows' reads unseen. */
   opaque: ChildProp<N>[];
   /** Values that may name a field, known only when the program runs, at a prop that is no key. */
@@ -74,12 +75,8 @@ export interface ChildColumns<N> {
   blocking?: ChildProp<N> | undefined;
 }
 
-/**
- * The props sorted by the rules above; `namesField` says whether a name is a field of the rows, and `misspelt` whether
- * a string that names none is near one.
- */
-export function childColumns<N>(instances: readonly ChildInstance<N>[], namesField: (name: string) => boolean,
-  misspelt: (literal: string) => boolean = () => false): ChildColumns<N> {
+/** The props sorted by the rules above; `namesField` says whether a name is a field of the rows. */
+export function childColumns<N>(instances: readonly ChildInstance<N>[], namesField: (name: string) => boolean): ChildColumns<N> {
   const names = (literal: string | undefined) => literal !== undefined && namesField(literal.split('.')[0]!);
   // A plain string prop of a component is a key where one child's string there names a field and another child has it too.
   const plainKeys = new Set<string>();
@@ -92,7 +89,7 @@ export function childColumns<N>(instances: readonly ChildInstance<N>[], namesFie
       if (other) plainKeys.add(`${instance.component}\u0000${prop.name}`);
     }
   }
-  const out: ChildColumns<N> = { keys: [], computed: [], unnamed: [], misspelt: [], opaque: [], unaccounted: [] };
+  const out: ChildColumns<N> = { keys: [], computed: [], unnamed: [], unfielded: [], opaque: [], unaccounted: [] };
   for (const instance of instances) {
     for (const prop of instance.props) {
       if (prop.opaque) {
@@ -104,7 +101,7 @@ export function childColumns<N>(instances: readonly ChildInstance<N>[], namesFie
         if (!strings) out.computed.push(prop);
         for (const string of strings ?? []) {
           if (names(string)) out.keys.push({ path: string, prop });
-          else if (prop.typedKey && prop.literal !== undefined && misspelt(string)) out.misspelt.push({ path: string, prop });
+          else if (prop.typedKey && prop.literal !== undefined) out.unfielded.push({ path: string, prop });
           else if (!out.unnamed.includes(prop)) out.unnamed.push(prop);
         }
         continue;
