@@ -67,12 +67,16 @@ export function nearestTypeNames(name: string, candidates: Iterable<string>): st
 }
 
 /**
- * The diagnostic codes a code tactiql does not have most likely meant: the nearest (`nearestNames`), and among several,
- * those with the same digits in another order where there are any (`TACTIQL1324` → `TACTIQL1342`).
+ * The diagnostic codes a code tactiql does not have most likely meant. For one of the right shape, by its four digits
+ * (one edit, as for any four letters: `TACTIQL1910` → `TACTIQL1010`, `TACTIQL1110`), and among several those with the
+ * same digits in another order where there are any (`TACTIQL1324` → `TACTIQL1342`); for any other, by the whole name.
  */
 export function nearestCodes(code: string, codes: Iterable<string>): string[] {
-  const nearest = nearestNames(code, codes);
-  const digits = (each: string) => [...each].sort().join('');
-  const swapped = nearest.filter((each) => digits(each) === digits(code));
-  return swapped.length ? swapped : nearest;
+  const shaped = /^([A-Z]+)(\d{4})$/.exec(code);
+  if (!shaped) return nearestNames(code, codes);
+  const byDigits = new Map([...codes].filter((each) => each.startsWith(shaped[1]!)).map((each) => [each.slice(shaped[1]!.length), each]));
+  const nearest = nearestNames(shaped[2]!, byDigits.keys());
+  const sorted = (digits: string) => [...digits].sort().join('');
+  const swapped = nearest.filter((digits) => sorted(digits) === sorted(shaped[2]!));
+  return (swapped.length ? swapped : nearest).map((digits) => byDigits.get(digits)!);
 }
