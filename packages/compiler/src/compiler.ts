@@ -6,7 +6,8 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type GraphQLOutputType, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printArguments, printValue, type KeyFragment } from './print.ts';
-import MagicString, { type SourceMap } from 'magic-string';
+import MagicString, { SourceMap as SourceMapOf, type SourceMap } from 'magic-string';
+import { hasByteOrderMark, readSourceText, sourceText } from './source-text.ts';
 import {
   MAX_CALLBACK_HOPS,
   ModuleAnalysis,
@@ -2241,15 +2242,19 @@ export class Compiler implements AnalysisHost {
     return this.config.keyFields.length ? this.keyFieldsOf(type) : identityFields(this.schema, [], type, this.config.keys);
   }
 
-  /** Brings the compiler up to date with file changes. Invalidates all analyses. */
+  /**
+   * Brings the compiler up to date with file changes. Invalidates all analyses. A text given (an
+   * overlay, a file read again) is taken without its byte order mark, as the checker reads a file
+   * (see source-text.ts): offsets are in the text without it, whichever way it came.
+   */
   update(options: UpdateOptions = {}): void {
-    for (const [file, text] of Object.entries(options.overlay ?? {})) this.overlay.set(file, text);
+    for (const [file, text] of Object.entries(options.overlay ?? {})) this.overlay.set(file, sourceText(text));
     // Snapshots keep earlier overlays, so a file that changed on disk has to be
     // overlaid again with what is there now.
     for (const file of options.deleted ?? []) this.overlay.delete(file);
     for (const file of options.changed ?? []) {
       if (!this.overlay.has(file)) continue;
-      if (existsSync(file)) this.overlay.set(file, readFileSync(file, 'utf8'));
+      if (existsSync(file)) this.overlay.set(file, readSourceText(file));
       else this.overlay.delete(file);
     }
     const edited = [...(options.changed ?? []), ...Object.keys(options.overlay ?? {})];
@@ -2941,7 +2946,7 @@ export class Compiler implements AnalysisHost {
 
   signalsFix(): Fix | undefined {
     const file = configFileOf(this.config);
-    return file ? signalsFix(file, readFileSync(file, 'utf8')) : undefined;
+    return file ? signalsFix(file, readSourceText(file)) : undefined;
   }
 
   liveOf(declaration: Ast.VariableDeclaration): LiveQuery | undefined {
@@ -4569,7 +4574,10 @@ export class Compiler implements AnalysisHost {
     }
   }
 
-  private transformModule(file: string, code: string | undefined, options: TransformOptions): TransformResult | undefined {
+  private transformModule(file: string, given: string | undefined, options: TransformOptions): TransformResult | undefined {
+    // A bundler may give the module with its byte order mark (Vite does to a plugin that runs first): it is compiled
+    // without it, as the checker reads it, and its map points into the text given (see `compileModule`).
+    const code = given === undefined ? undefined : sourceText(given);
     let analysis = this.analyze(file);
     if (!analysis && code !== undefined && this.isProjectSource(file) && existsSync(file)) {
       // A file the checker has not heard of yet, typically one that was just created.
@@ -4586,12 +4594,15 @@ export class Compiler implements AnalysisHost {
     return within(this.outputFrame(analysed.file), () => {
       // What the analysis computed, read here as its plain fields: owed as its frame owes it.
       entered(analysed.file);
-      return this.compileModule(file, analysed, options);
+      return this.compileModule(file, analysed, options, given !== undefined && hasByteOrderMark(given) ? given : undefined);
     });
   }
 
-  /** A module's compiled output, under its output frame (`outputFrame`). */
-  private compileModule(file: string, analysis: ModuleAnalysis, options: TransformOptions): TransformResult | undefined {
+  /**
+   * A module's compiled output, under its output frame (`outputFrame`). `marked`: the text the module was given in,
+   * which starts with a byte order mark: the map's sources are that text, and its first line's columns count the mark.
+   */
+  private compileModule(file: string, analysis: ModuleAnalysis, options: TransformOptions, marked?: string): TransformResult | undefined {
     const operations = analysis.operations.map((operation) => this.link(operation));
     const diagnostics = this.shown(unique([...this.ownDiagnostics(analysis, undefined, options.stripDocuments ?? this.config.persisted?.stripDocuments === true), ...operations.flatMap((operation) => operation.diagnostics)]));
     // Computed when the module is done: rewriting it can still ask about other modules.
@@ -4700,7 +4711,7 @@ export class Compiler implements AnalysisHost {
     if (snapshots.length) written.add(analysis.file);
     return done({
       code: output.toString(),
-      map: output.generateMap({ hires: true, source: analysis.file, includeContent: true }),
+      map: marked === undefined ? output.generateMap({ hires: true, source: analysis.file, includeContent: true }) : markedMap(output, analysis.file, marked),
       operations: sentOperations(operations),
       diagnostics,
     }, written);
@@ -5438,4 +5449,11 @@ function laterDefersNothing(operation: string, fragment: string, part: EmptyPart
   const why = reasons.length ? reasons.join('; ') : 'it selects only __typename, which the compiler selects with every object';
   return `<Later> defers nothing in ${operation}: everything ${fragment} selects comes with the first part (${why}). ` +
     'Read the slow fields only inside <Later>, or render the component without <Later>.';
+}
+
+/** The map of a module given with a byte order mark (see `compileModule`): into that text, its first line one column on. */
+function markedMap(output: MagicString, file: string, given: string): SourceMap {
+  const decoded = output.generateDecodedMap({ hires: true, source: file, includeContent: true });
+  const mappings = decoded.mappings.map((line) => line.map((segment) => (segment.length >= 4 && segment[2] === 0 ? [segment[0], segment[1]!, 0, segment[3]! + 1, ...segment.slice(4)] : segment)));
+  return new SourceMapOf({ ...decoded, mappings: mappings as typeof decoded.mappings, sourcesContent: [given] });
 }
