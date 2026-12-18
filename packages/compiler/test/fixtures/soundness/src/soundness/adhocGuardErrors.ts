@@ -1,4 +1,4 @@
-import { connect, type Client } from '../graphql';
+import { connect } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // An argument that reads an object the callback also uses whole: its properties are not copied.
 export function wholeArgument(client: Client) {

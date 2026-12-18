@@ -1,4 +1,4 @@
-import { connect, defineQuery, startPages, startQuery, type Client } from '../graphql';
+import { connect, defineQuery, startPages, startQuery } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // Messages that can fire in several kinds of query name the one they are in: api.query(), startPages(), startQuery(), a definition.
 

@@ -1,4 +1,4 @@
-import { connect, type Client } from '../graphql';
+import { connect } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // A spread of `this` holds more than the arguments: the message says what to write (sweepAdhoc.ts's Board).
 export class Board {

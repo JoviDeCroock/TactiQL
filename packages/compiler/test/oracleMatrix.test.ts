@@ -63,8 +63,13 @@ describe.each<BackendName>(['typescript', 'tsrs'])('oracle matrix on %s', (backe
   // the run only for the first item, so whether the others would be read is not explored; the rest are listed by name.
   const refused = (names: readonly string[]) => {
     const unexplored = names.filter((name) => /_(next|iteratorNext)$/.test(name));
-    const candidates = names.filter((name) => !unexplored.includes(name));
+    // The `through` cells hand the data to a function typed any (`throughCells`): the compiler cannot see what it does,
+    // and the run's stub of it reads nothing, so every read selected says nothing about the refusal.
+    const unknown = names.filter((name) => name.startsWith('through_'));
+    // Cells where every piece of code involved was visible to the compiler.
+    const candidates = names.filter((name) => !unexplored.includes(name) && !unknown.includes(name));
     return `${names.length} refused with every read selected (${unexplored.length} next()/iterator cells, not explored; ` +
+      `${unknown.length} refused about code of unknown behaviour (the run's stub reads nothing): ${unknown.join(', ')}; ` +
       `${candidates.length} false positive candidates${candidates.length ? `: ${candidates.join(', ')}` : ''})`;
   };
   const ran = { programs: 0, loose: [] as string[], handed: 0, refusedAllSelected: [] as string[], threw: 0 };

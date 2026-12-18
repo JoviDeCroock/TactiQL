@@ -154,12 +154,13 @@ describe('on the server', () => {
       const third = await renderRequest(boundary(shared, 3));
       expect(second.html).toContain('<p>t1 t2</p>');
       expect(third.html).toContain('<p>t1 t2 t3</p>');
-      // Each request's script holds its own query's result, never another's.
+      // Each request's script holds its own query's result, never another's (a text as the script
+      // quotes it, inside the result's JSON: the request's id is base 36 and may hold "t3" itself).
       expect(second.scripts).toHaveLength(1);
       expect(third.scripts).toHaveLength(1);
-      expect(second.scripts[0]).toContain('t2');
-      expect(second.scripts[0]).not.toContain('t3');
-      expect(third.scripts[0]).toContain('t3');
+      expect(second.scripts[0]).toContain('\\"t2\\"');
+      expect(second.scripts[0]).not.toContain('\\"t3\\"');
+      expect(third.scripts[0]).toContain('\\"t3\\"');
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]![0])).toContain('serves more than one server request');
     } finally {

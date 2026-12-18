@@ -1,4 +1,4 @@
-import { connect, type Client } from '../graphql';
+import { connect } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // What an api.query() callback reads of private names of `this` is copied at the call, under a
 // key of its own. Each method changes what it read while the request is on its way.

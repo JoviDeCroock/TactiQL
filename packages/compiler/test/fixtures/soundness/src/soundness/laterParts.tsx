@@ -39,14 +39,14 @@ export function UnderCondition({ id, open }: { id: string; open: boolean }) {
 }
 
 function Avatar({ todo }: { todo: Todo }) {
-  return <img src={todo.author.avatar({ size: 2 })} />;
+  return <img src={todo.author!.avatar({ size: 2 })} />;
 }
 
 /** The first part has the author (its name); the part brings its avatar: the author alone does not say the part came. */
 export function Overlapping({ id }: { id: string }) {
   const todo = startQuery().todo({ id });
   if (!todo) return null;
-  return <article><h1>{todo.author.name}</h1><Later pending="…"><Avatar todo={todo} /></Later></article>;
+  return <article><h1>{todo.author!.name}</h1><Later pending="…"><Avatar todo={todo} /></Later></article>;
 }
 
 function Done({ todo, open }: { todo: Todo; open: boolean }) {

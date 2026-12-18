@@ -10,8 +10,9 @@ tactiql init [--agents]            config, codegen, the Vite plugin, the first c
 tactiql codegen [--check]          generate the schema module (and graphql.cache.ts with Graphcache), and the
                                  operations snapshot when the project keeps one (--snapshot: the first time);
                                  --check: exit 1 when a generated file is out of date, writing nothing
-tactiql diff [--base <ref>]        what a change costs: the operations against the base's snapshot, most expensive
-                                 first; --markdown, --json, --fail-on <kinds>
+tactiql diff [files...]            what a change costs: the operations against the base's snapshot, most expensive
+                                 first; files given: only what an edit of them costs (the operations they start or
+                                 are part of); --base <ref>, --markdown, --json, --fail-on <kinds>
 tactiql check [files...]           analyze the project, or the given modules, what their queries spread, and the
                                  operations elsewhere their reads are part of (a hook's query); --fix: apply
                                  every diagnostic's fix, say what changed, and exit as the check after it; a
@@ -28,6 +29,9 @@ tactiql why <file>:<line>[:<col>]  where the reads on a line or at a position en
                                  with the conditions each operation fetches it under; --brief: one row per read and
                                  operation (line, column, text, kind, operation, path, when)
 tactiql why <Type.field>           every read of a field in the project, and the operations that fetch it for each
+tactiql at <file>:<line>[:<col>]   what the editor shows there: the operations that fetch the read, with their
+                                 limits, the schema's definition, the reads of the field (--reads); file(line,col)
+                                 too; a file alone: the requests and fragments it makes (--resolve: what follows)
 tactiql usage [Type...]            what the app fetches of the schema, field by field; --unused, --deprecated
 tactiql persist [file]             write the persisted operations manifest
 tactiql transform [files...]       compile modules without a bundler plugin: --out-dir <dir>, or --stdout for one
@@ -386,7 +390,7 @@ tactiql is built to be driven by an agent that edits code, runs a command and fi
 - `tactiql agents <topic>` prints one, from the installed version so always current: `server-components`, `auth`, `pagination`, `mutations`, `client-state`, `testing`, `later-parts`, `costs`; a task's name finds its topic too (`sign-in`, `load-more`, `defer`).
 - `tactiql agents --topics` lists them, one line each with what goes wrong without it; `--all` prints the guide and every topic.
 - `tactiql check --json` names the topics of what the checked files use (`topics`, and each diagnostic's `topic`); the text form ends with the commands to print them.
-- The loop: edit; `tactiql check <changed files> --json`; apply `fix.edits` (`--fix` applies all but a `suggested` one, a guess such as the nearest field name of TACTIQL1019, which you or the agent choose) or follow `help` until exit code 0; verify with `tactiql print` and `tactiql why`; then `tactiql codegen` and `tactiql diff`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
+- The loop: edit; `tactiql check <changed files> --json`; apply `fix.edits` (`--fix` applies all but a `suggested` one, a guess such as the nearest field name of TACTIQL1019, which you or the agent choose) or follow `help` until exit code 0; verify with `tactiql print` and `tactiql why` (`tactiql at` a diagnostic's position: what an editor's hover says); then `tactiql codegen` and `tactiql diff <changed files>`, whose cost lines (a new request, `per item of`, a mutation's response) go in the summary of the work.
 
 ---
 

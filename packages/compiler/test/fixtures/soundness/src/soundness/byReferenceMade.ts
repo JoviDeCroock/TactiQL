@@ -17,5 +17,6 @@ export function SortRowsByProp() {
 
 // One that names a field the data lacks is not followed so: TACTIQL1055.
 export function SortByMissing() {
+  // @ts-expect-error: a field Todo does not have, on purpose
   return sortBy(prop('missing'), startQuery().todos({ limit: 2 })).map((todo) => todo.id);
 }

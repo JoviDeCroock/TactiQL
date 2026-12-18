@@ -55,6 +55,7 @@ function pickLater(props: { later: (t: Todo) => string }) {
 }
 export function OverriddenBySpread() {
   const later = { later: (t: Todo) => t.text };
+  // @ts-expect-error: the spread replaces `later`, on purpose
   return pickLater({ later: (t) => t.author!.name, ...later });
 }
 
@@ -87,6 +88,7 @@ export function SpreadAfter() {
 
 function pickList(cb: (t: Todo, u: Todo) => string) {
   const todos = startQuery().todos({ limit: 2 });
+  // @ts-expect-error: a list spread into a call, on purpose
   return cb(...todos);
 }
 export function SpreadList() {

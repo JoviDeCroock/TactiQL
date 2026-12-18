@@ -371,7 +371,10 @@ export function firstPart(
           answered = true;
           resolve(answerOf(result));
         } else if (answered && !result.stale) later?.(answerOf(result));
-        if (answered && !result.hasNext && !result.stale) stop();
+        // Complete: let go once urql's fetch read on from it. Let go of while urql hands the
+        // result out, the fetch aborts while urql still holds the body, and the body's
+        // AbortError reaches no one (an unhandled rejection in a browser).
+        if (answered && !result.hasNext && !result.stale) queueMicrotask(stop);
       }),
     );
     if (stopped) subscription.unsubscribe();

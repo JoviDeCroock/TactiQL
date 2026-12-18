@@ -110,5 +110,5 @@ export function Filled() {
   list.splice(1, 0, ...q.todos.slice(2));
   const done = new Set<Todo>();
   q.todos.forEach((item) => item.done && done.add(item));
-  return [list.map((item) => item.text), [...done].map((item) => item.author.name)];
+  return [list.map((item) => item.text), [...done].map((item) => item.author!.name)];
 }

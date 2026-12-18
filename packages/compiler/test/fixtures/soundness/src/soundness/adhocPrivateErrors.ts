@@ -1,4 +1,4 @@
-import { connect, type Client } from '../graphql';
+import { connect } from '../graphql'; import type { Client } from '@tactiql/runtime/react';
 
 // A private method called in the read makes `this` the live object there: an argument read of it is not copied.
 export class Report {

@@ -356,6 +356,8 @@ export class ModuleAnalysis extends Operations {
   private forms = new Map<string, FormUses>();
   /** For `formCallbackSite`: the names this module hands to a call or element as written, by one walk of its text. */
   private formHandedNames: Set<string> | undefined;
+  /** For `formsPossible`. */
+  private formsGate: boolean | undefined;
   private erasures = new Map<string, string | null>();
   /** Schema data put where `any` stands in the type of the place: reported after the other checks (see `reportAnyInside`). */
   private anyPending: Ast.Node[] = [];
@@ -18558,8 +18560,30 @@ export class ModuleAnalysis extends Operations {
    * (`register('text')`) and give back the values, at a path or whole: what the form reads of the data is what those
    * name (see `formUses`), and what it gives back is followed where it is read (see `formValue`).
    */
+  /**
+   * Whether this module may make a package's form: it imports from react-hook-form, or from a package that depends on it
+   * (a kit that hands on its `useForm`), by the import's text and `formPackages` (the program's files and package.json
+   * files), so a module that imports none, and every module of a program without react-hook-form, asks the checker nothing
+   * for the form rule. (react-hook-form's hook re-exported by a module of the app and called here is not followed as a
+   * form: what it is given stays TACTIQL1352, see `libraryAny`.)
+   */
+  private formsPossible(): boolean {
+    if (this.formsGate !== undefined) return this.formsGate;
+    const k = this.kind;
+    const makers = this.host.formPackages();
+    this.formsGate = makers.size > 0 && this.sourceFile.statements.some((statement) => {
+      if (statement.kind !== k.ImportDeclaration) return false;
+      const declaration = statement as Ast.ImportDeclaration;
+      // (One that imports only types opens it too: a form's method typed by it may be handed here.)
+      if (!declaration.importClause || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
+      const steps = (declaration.moduleSpecifier as Ast.StringLiteral).text.split('/');
+      return makers.has(steps[0]!.startsWith('@') ? steps.slice(0, 2).join('/') : steps[0]!);
+    });
+    return this.formsGate;
+  }
+
   private formMade(node: Ast.Node): boolean {
-    if (node.kind !== this.kind.CallExpression) return false;
+    if (node.kind !== this.kind.CallExpression || !this.formsPossible()) return false;
     const key = keyOf(node);
     const known = this.formsMade.get(key);
     if (known !== undefined) return known;
@@ -19031,6 +19055,7 @@ export class ModuleAnalysis extends Operations {
    * literal) every use of which is so handed to the same form. Undefined otherwise.
    */
   private formCallbackSite(fn: Ast.Node): Ast.Node | undefined {
+    if (!this.formsPossible()) return undefined;
     const k = this.kind;
     let name: Ast.Node | undefined;
     if (fn.kind === k.FunctionDeclaration) name = (fn as Ast.FunctionDeclaration).name;
@@ -19089,6 +19114,7 @@ export class ModuleAnalysis extends Operations {
 
   /** The form a call or element is a method or hook of, and the paths it is given; undefined when it is none. */
   private formSite(site: Ast.Node): { made: Ast.CallExpression; keys: FormKey[]; runtime: Ast.Node[] } | undefined {
+    if (!this.formsPossible()) return undefined;
     const k = this.kind;
     let made: Ast.CallExpression | undefined;
     let except: Ast.Node | undefined;
@@ -19214,6 +19240,7 @@ export class ModuleAnalysis extends Operations {
    * (TACTIQL1352). True when the data is accounted for here.
    */
   private formInput(input: Input, context: SinkContext): boolean {
+    if (!this.formsPossible()) return false;
     const k = this.kind;
     const node = context.node;
     if (node.kind !== k.CallExpression || input.held) return false;
@@ -23248,25 +23275,31 @@ export class ModuleAnalysis extends Operations {
     let typed = 'which is typed any';
     let fix = `Type "${name}" ${among}.`;
     let recipe: 'type-parameter' | 'annotate-parameter' | 'fix-type' = 'type-parameter';
+    // The related location's label, when the annotation is in another module: what it is, then what to type it as.
+    let label = `"${name}" typed any`;
     if (below) {
       this.anyHandedAt.add(keyOf(expression));
       typed = `which is typed ${this.checker.typeToString(own)}, where any stands for it or for data inside it`;
+      label = `"${name}" typed ${this.foreignText(written!)}`;
     } else if (member) {
       // Where the member is declared with its type (`todo: any` of a type literal or an interface), else the parameter's.
       const declared = this.checker.getPropertyOfType(this.withoutNullish(own), prop!)?.declarations[0]?.resolve();
       if (declared?.kind === k.PropertySignature && (declared as Ast.PropertySignatureDeclaration).type) annotation = (declared as Ast.PropertySignatureDeclaration).type!;
       typed = `whose "${prop}" is typed any`;
       fix = `Type "${prop}" there as ${type}${note}.`;
+      label = `"${prop}" typed any`;
     } else if (!written) {
       typed = 'which has no type (implicit any)';
       fix = `Give "${name}" the type of what it is handed: ${prop === undefined ? `${type}${note}` : `a type with "${prop}: ${type}" among its properties${note}`}.`;
       recipe = 'annotate-parameter';
+      label = `"${name}" with no type`;
     } else if (written.kind !== k.AnyKeyword) {
       // A type that does not resolve: an import its module does not export, a name declared nowhere.
       const text = this.foreignText(written);
       typed = `which the checker types any (${text}: ${this.whyAnyType(written)})`;
       fix = `Fix "${text}" (the import or the name), or type "${name}" ${among}.`;
       recipe = 'fix-type';
+      label = `"${name}" typed ${text}, which the checker types any`;
     }
     const message = `"${this.shortText(expression)}" is ${below ? 'or holds ' : ''}schema data (${type}) passed ${prop === undefined ? '' : `as "${prop}" `}to "${name}" of ${callee}, ` +
       `${typed}, so the fields ${callee} reads from it cannot be followed back to the query and are not fetched. ${fix}`;
@@ -23277,7 +23310,7 @@ export class ModuleAnalysis extends Operations {
       // Reported where the data is passed, with the annotation to change as the related location.
       this.report('error', codes.typedAny, expression, message, {
         recipe,
-        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `"${this.foreignText(annotation)}", which to type as ${type}`)],
+        related: [this.host.locate(source.fileName, annotation.getStart(source), annotation.end, `${label}, which to type ${member || prop === undefined ? `as ${type}` : `with "${prop}: ${type}" among its properties`}`)],
       });
     }
     return true;
