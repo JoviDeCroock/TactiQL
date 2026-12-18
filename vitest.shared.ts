@@ -32,6 +32,7 @@ export const MEASURES = {
   namesInCodeSoundness: { cpu: 40, modules: 495 },
   editMatrixCutSoundness: { cpu: 112, modules: 495 },
   readsSoundness: { cpu: 5, requests: 9 },
+  textReadsSoundness: { cpu: 27, requests: 79_969 },
 } as const satisfies Record<string, { cpu: number; requests: number } | { cpu: number; modules: number }>;
 
 const defaultLimit = compileLimit(24);

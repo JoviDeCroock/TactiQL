@@ -9,9 +9,12 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, s
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { compileLimit } from '../../../vitest.shared.ts';
+import { compileLimit, MEASURES } from '../../../vitest.shared.ts';
+import { countRequests } from '../bench/app.ts';
+import { ModuleAnalysis } from '../src/analyze.ts';
 import { BuildSession, Compiler, loadConfig, readIndex, resolveConfig, type BackendName, type BuildMode } from '../src/index.ts';
-import { ReadingCache, readText, within, type ReadFrame } from '../src/text-reads.ts';
+import { currentFrame, ReadingCache, readText, within, type ReadFrame } from '../src/text-reads.ts';
+import { withinMeasure } from './measures.ts';
 
 const src = join(import.meta.dirname, '../src');
 const read = (file: string) => readFileSync(join(src, file), 'utf8');
@@ -271,4 +274,38 @@ describe.each<BackendName>(['typescript', 'tsrs'])('text reads of print --fields
       compiler.close();
     }
   }, compileLimit(3));
+});
+
+describe('text reads of the watchdog', () => {
+  it("takes where the running analysis last asked the checker without entering it, under any frame", async () => {
+    // The watchdog asks the innermost analysis running under whatever frame is on top, often another module's. Framed,
+    // that made the frame enter the running analysis: 1452 such entries on the soundness fixture, through which an edit
+    // of one module fell nearly every frame. Each call here that adds to the entries of the frame on top is one.
+    const compiler = await Compiler.create(resolveConfig({ root: join(import.meta.dirname, 'fixtures', 'soundness'), schema: 'schema.graphql', backend: 'typescript' }));
+    const counted = countRequests(compiler);
+    const prototype = ModuleAnalysis.prototype;
+    const askedAt = prototype.askedAt;
+    let asked = 0;
+    let entering = 0;
+    prototype.askedAt = function (this: ModuleAnalysis) {
+      const top = currentFrame();
+      const before = top?.entered.size ?? 0;
+      try {
+        return askedAt.call(this);
+      } finally {
+        asked++;
+        if (top && top.entered.size > before) entering++;
+      }
+    };
+    try {
+      compiler.check();
+    } finally {
+      prototype.askedAt = askedAt;
+      compiler.close();
+    }
+    withinMeasure('textReadsSoundness', counted);
+    // None asked is a watchdog that no longer runs, not a clean record.
+    expect(asked).toBeGreaterThan(0);
+    expect(entering).toBe(0);
+  }, compileLimit(MEASURES.textReadsSoundness.cpu));
 });
