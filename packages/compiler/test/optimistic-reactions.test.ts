@@ -21,11 +21,10 @@ import type { BackendName } from '../src/backend.ts';
 import { Compiler, resolveConfig, type Diagnostic } from '../src/index.ts';
 
 /**
- * The runtime as built (its declarations, `pnpm build`), as an app has it from node_modules. Its
- * sources by `paths` are modules of the project to the compiler: each check analysed the 29 of
- * them again (about 27,600 checker requests, 20 s of each case), for nothing a case reads.
+ * The runtime's sources by `paths`, as a monorepo app compiles it: the runtime as edited, not as last built. They are
+ * its published files, the package's code and not the project's (`isOwnPackagePath`), so a check analyses none of them.
  */
-const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'dist');
+const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'src');
 
 const SDL = `
 interface Reactable { id: ID! reactionGroups: [ReactionGroup!] }
@@ -97,7 +96,7 @@ async function open(backend: BackendName) {
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
       target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      paths: { '@tactiql/runtime': [join(runtime, 'index.d.ts')], '@tactiql/runtime/*': [join(runtime, '*.d.ts')] },
+      paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
     },
     include: ['src'],
   }));
