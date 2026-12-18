@@ -886,7 +886,7 @@ analysis.
 | `identityOf` | nothing: the schema and the config |
 | `keyFieldsOf` | nothing: the schema and the config |
 | `keyless` | nothing: the config |
-| `formPackages` | the text of the project's declaration files it reads when react-hook-form is not installed (a `declare module` of it); the program's files and the package.json files of its packages are the program's, a change of which makes a new snapshot |
+| `formImports` | the text of the project's declaration files it reads when react-hook-form is not installed (a `declare module` of it); the program's files, the package.json files of its installed packages and those nearest its files outside node_modules (`manifestFiles`) are the program's, a change of which makes a new snapshot |
 | `refetchFieldOf` | nothing: the schema and the config |
 | `entryFor` | analyses: the function's file |
 | `summaryFor` | analyses: the function's file |

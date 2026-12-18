@@ -18562,23 +18562,24 @@ export class ModuleAnalysis extends Operations {
    */
   /**
    * Whether this module may make a package's form: it imports from react-hook-form, or from a package that depends on it
-   * (a kit that hands on its `useForm`), by the import's text and `formPackages` (the program's files and package.json
-   * files), so a module that imports none, and every module of a program without react-hook-form, asks the checker nothing
-   * for the form rule. (react-hook-form's hook re-exported by a module of the app and called here is not followed as a
-   * form: what it is given stays TACTIQL1352, see `libraryAny`.)
+   * (a kit that hands on its `useForm`), by name, by a relative path into it, or by an alias that may lead to one, by the
+   * imports' text and `formImports` (the program's files and package.json files, path arithmetic), so a module that
+   * imports none, and every module of a program without react-hook-form, asks the checker nothing for the form rule.
+   * (react-hook-form's hook re-exported by a module of the app's own package and called here is not followed as a form:
+   * what it is given stays TACTIQL1352, see `libraryAny`.)
    */
   private formsPossible(): boolean {
     if (this.formsGate !== undefined) return this.formsGate;
     const k = this.kind;
-    const makers = this.host.formPackages();
-    this.formsGate = makers.size > 0 && this.sourceFile.statements.some((statement) => {
-      if (statement.kind !== k.ImportDeclaration) return false;
+    const specifiers: string[] = [];
+    for (const statement of this.sourceFile.statements) {
+      if (statement.kind !== k.ImportDeclaration) continue;
       const declaration = statement as Ast.ImportDeclaration;
       // (One that imports only types opens it too: a form's method typed by it may be handed here.)
-      if (!declaration.importClause || declaration.moduleSpecifier.kind !== k.StringLiteral) return false;
-      const steps = (declaration.moduleSpecifier as Ast.StringLiteral).text.split('/');
-      return makers.has(steps[0]!.startsWith('@') ? steps.slice(0, 2).join('/') : steps[0]!);
-    });
+      if (!declaration.importClause || declaration.moduleSpecifier.kind !== k.StringLiteral) continue;
+      specifiers.push((declaration.moduleSpecifier as Ast.StringLiteral).text);
+    }
+    this.formsGate = specifiers.length > 0 && this.host.formImports(this.sourceFile.fileName, specifiers);
     return this.formsGate;
   }
 

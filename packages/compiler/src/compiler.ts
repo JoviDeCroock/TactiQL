@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isExternalPath, isPackagePath } from './builtins.ts';
 import { MANIFESTS } from './own-packages.ts';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { getNamedType, getNullableType, isCompositeType, isListType, isObjectType, Kind, parse, print, type DirectiveNode, type GraphQLOutputType, type SelectionNode, type SelectionSetNode } from 'graphql';
 import { printArguments, printValue, type KeyFragment } from './print.ts';
@@ -85,6 +85,16 @@ import './analysis-frames.ts';
 import { assertWatched, currentFrame, entered, ReadingCache, readText, unattributedReads, WHOLE_PROJECT, within, type ReadFrame } from './text-reads.ts';
 
 /** An operation with every fragment it spreads resolved into one document. */
+/** The packages a module may import a react-hook-form form from (see `Compiler.formPackages`). */
+export interface FormPackages {
+  /** react-hook-form and the packages that depend on it; none when react-hook-form is not in the program. */
+  names: ReadonlySet<string>;
+  /** The names of the packages installed in the program (under node_modules). */
+  installed: ReadonlySet<string>;
+  /** The directories of the packages of `names` outside node_modules. */
+  local: readonly string[];
+}
+
 export interface LinkedOperation {
   name: string;
   kind: OperationType;
@@ -760,7 +770,7 @@ export class Compiler implements AnalysisHost {
   /** The package.json files nearest the program's files outside node_modules (see `manifestFiles`), of the program. */
   private manifestsInSnapshot: readonly string[] | undefined;
   /** The packages a module may import a react-hook-form form from (see `formPackages`), of the program. */
-  private formMakers = new ReadingCache<'', ReadonlySet<string>>();
+  private formMakers = new ReadingCache<'', FormPackages>();
   private languageService!: Sync.LanguageService;
   private analyses = new Map<string, ModuleAnalysis | null>();
   /** How many `analyze` calls are running, one inside another (see `analyze`). */
@@ -2549,13 +2559,15 @@ export class Compiler implements AnalysisHost {
   }
 
   /**
-   * The packages a module may import a react-hook-form form from (`ModuleAnalysis.formsPossible`), from the program's file
-   * names and package.json files, with no checker request: none when no file of react-hook-form is in the program, installed
-   * or declared by a declaration file of the project (`declare module 'react-hook-form'`); otherwise react-hook-form and each
-   * package in the program whose package.json depends on one of them (a kit that hands on its `useForm`). An install that
-   * brings react-hook-form in changes the program's files, which makes a new snapshot.
+   * The packages a module may import a react-hook-form form from (`formImports`), from the program's file names and
+   * package.json files, with no checker request: none when no file of react-hook-form is in the program, installed or
+   * declared by a declaration file of the project (`declare module 'react-hook-form'`); otherwise react-hook-form and each
+   * package of the program whose package.json depends on one of them (a kit that hands on its `useForm`): installed, or
+   * outside node_modules (a monorepo's own package, reached by a workspace link, a relative path or `paths`), by the
+   * package.json nearest its files (`manifestFiles`). An install that brings react-hook-form in changes the program's
+   * files, which makes a new snapshot, and so does a change of a package.json nearest a file of the program.
    */
-  formPackages(): ReadonlySet<string> {
+  formPackages(): FormPackages {
     return this.formMakers.get('', () => {
       const dirs = new Map<string, string>();
       for (const file of this.programFiles()) {
@@ -2564,6 +2576,7 @@ export class Compiler implements AnalysisHost {
         const name = found[2]!.startsWith('@types/') ? found[2]!.slice(7).replace(/^(.+)__/, '@$1/') : found[2]!;
         if (!dirs.has(name)) dirs.set(name, found[1]!);
       }
+      const installed = new Set(dirs.keys());
       // A stand-in for the package written in the project (a test's declarations): its text is read, as a frame records.
       const declared = () => this.projectFiles().some((file) => {
         if (!/\.d\.[cm]?ts$/.test(file) || file === this.config.output) return false;
@@ -2571,7 +2584,16 @@ export class Compiler implements AnalysisHost {
         const text = this.overlay.get(file) ?? (existsSync(file) ? readFileSync(file, 'utf8') : '');
         return new RegExp(`declare\\s+module\\s+['"]${FORM_PACKAGE}['"]`).test(text);
       });
-      if (!dirs.has(FORM_PACKAGE) && !declared()) return new Set<string>();
+      if (!dirs.has(FORM_PACKAGE) && !declared()) return { names: new Set<string>(), installed, local: [] };
+      // The packages of the program outside node_modules, by the package.json nearest their files.
+      const localDirs = new Map<string, string>();
+      for (const file of this.manifestFiles()) {
+        const manifest = this.manifests.nearest(dirname(file));
+        if (manifest?.name && !dirs.has(manifest.name)) {
+          dirs.set(manifest.name, manifest.dir);
+          localDirs.set(manifest.name, manifest.dir);
+        }
+      }
       const makers = new Set([FORM_PACKAGE]);
       const dependencies = new Map<string, readonly string[]>();
       const dependsOn = (name: string): readonly string[] => {
@@ -2599,7 +2621,33 @@ export class Compiler implements AnalysisHost {
           grew = true;
         }
       }
-      return makers;
+      return { names: makers, installed, local: [...localDirs].filter(([name]) => makers.has(name)).map(([, dir]) => dir) };
+    });
+  }
+
+  /**
+   * Whether a module that imports these specifiers may make a react-hook-form form (`ModuleAnalysis.formsPossible`), by
+   * path arithmetic and package.json files, with no checker request. A package's name opens it when the package is one of
+   * `formPackages`. A relative (or absolute) specifier opens it when the package.json nearest the path it names is one of
+   * those and not the module's own: a monorepo app importing its form package by path. A specifier that names no package
+   * of the program (an alias of `paths`, a package not installed) opens it when a package of the set lies outside
+   * node_modules other than the module's own: where an alias leads is the tsconfig's to say, and reading it is a
+   * request, so the module is asked as if it led there. A Node builtin opens nothing.
+   */
+  formImports(file: string, specifiers: readonly string[]): boolean {
+    const makers = this.formPackages();
+    if (!makers.names.size) return false;
+    const own = this.manifests.nearest(dirname(file))?.dir;
+    return specifiers.some((specifier) => {
+      if (/^\.\.?(\/|$)|^\//.test(specifier)) {
+        const manifest = this.manifests.nearest(resolve(dirname(file), specifier));
+        return !!manifest && manifest.dir !== own && makers.names.has(manifest.name);
+      }
+      const steps = specifier.split('/');
+      const name = steps[0]!.startsWith('@') ? steps.slice(0, 2).join('/') : steps[0]!;
+      if (makers.names.has(name)) return true;
+      if (makers.installed.has(name) || isBuiltin(specifier)) return false;
+      return makers.local.some((dir) => dir !== own);
     });
   }
 
@@ -2712,7 +2760,7 @@ export class Compiler implements AnalysisHost {
       refetchFieldOf: (type) => compiler.refetchFieldOf(type),
       keyless: (type) => compiler.keyless(type),
       // From the program's file names and package.json files, per snapshot: a change of either makes a new snapshot.
-      formPackages: () => compiler.formPackages(),
+      formImports: (from, specifiers) => compiler.formImports(from, specifiers),
       // What another module's analysis says of its own functions and values.
       entryFor: (fn) => (analyses.add(fileOf(fn)), compiler.entryFor(fn)),
       summaryFor: (fn) => (analyses.add(fileOf(fn)), compiler.summaryFor(fn)),
