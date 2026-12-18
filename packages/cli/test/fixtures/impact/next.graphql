@@ -1,0 +1,56 @@
+type Query {
+  todos(limit: Int = 20): [Todo!]!
+  todo(id: ID!): Todo
+  search(text: String!, first: Int!): [SearchResult!]!
+  viewer: User!
+  openCount: Int! @deprecated(reason: "Count todos({ status: OPEN }) instead.")
+  books: [Book!]!
+  gadget: Gadget!
+}
+
+interface Node {
+  id: ID!
+}
+
+type Todo implements Node {
+  id: ID!
+  title: String!
+  status: Status!
+  author: User
+}
+
+type User implements Node {
+  id: ID!
+  name: ID!
+  email: String!
+  avatar: String
+}
+
+type Book {
+  title: String!
+}
+
+type Gadget {
+  id: ID!
+  label: String!
+}
+
+union SearchResult = Todo
+
+enum Status {
+  OPEN
+  ARCHIVED
+}
+
+input TodoInput {
+  text: String!
+  status: Status
+  priority: Int!
+}
+
+type Mutation {
+  addTodo(input: TodoInput!): Todo!
+  setStatus(id: ID!, status: Status!): Todo!
+  markDone(ids: [ID!]!): Boolean!
+  rename(id: ID!, text: String!): Todo!
+}

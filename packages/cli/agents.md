@@ -377,7 +377,7 @@ why <file>:<line>[:<col>]  kind, read, landings: [{ root, on, field, key, path }
                            untraced?, selectedAt, nearest?, arguments?; --brief: reads: [{ line, column, text, kind, operation, path, when? }]
 diff [files] [--base <r>]  base: { ref, commit, mergeBase }, files?, operations: [{ name, kind, at, status, id?, changes: [{ kind, field?, ... }] }], counts; --markdown, --fail-on <kinds>
 at <file>:<line>[:<col>]   reads: [{ line, column, text, fields, landsIn?, operations?, error?, schema: [{ file, line, column, description?, deprecated? }], fieldReads }], nearest?; a file: lenses: [{ name, kind, line, column, title }]
-explain [code] | agents [topic] (--topics, --all) | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init
+explain [code] | agents [topic] (--topics, --all) | transform [files...] (--out-dir <dir> | --stdout; files: [{ file, dependencies, dependents }]) | codegen | persist | init | impact <next schema> (what a schema change breaks: changes: [{ coordinate, change, severity, reads, requests }]; exit 1 at --fail-on)
 ```
 
 `why` kinds: `read`, `untraced` (an error; `untraced` is the lost hop), `structural` (`selectedAt`: the call sites
