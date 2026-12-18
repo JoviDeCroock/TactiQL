@@ -62,3 +62,4 @@ export const useAction = serverOnly('useAction');
 export const refetch = serverOnly('refetch');
 export const errorsOf = serverOnly('errorsOf');
 export const isStale = serverOnly('isStale');
+export const isRefreshing = serverOnly('isRefreshing');
