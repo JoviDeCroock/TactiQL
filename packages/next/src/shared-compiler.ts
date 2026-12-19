@@ -46,6 +46,7 @@ export interface ServerSpec {
   dir: string;
   removeDir: boolean;
   owner: number;
+  /** When the owner started, as `ps` says it; empty where it cannot say. */
   ownerStart: string;
   log: string;
 }
@@ -210,9 +211,8 @@ async function connectTo(spec: Omit<ServerSpec, 'ownerStart'>): Promise<Socket> 
     const socket = await tryConnect(spec.socket);
     if (socket) return socket;
     if (!started) {
-      const ownerStart = startOf(spec.owner);
-      if (!ownerStart) throw new Error(`its owner (process ${spec.owner}) cannot be seen`);
-      started = startServer({ ...spec, ownerStart });
+      // Empty where `ps` cannot be run: the compiler process then follows its owner by id alone.
+      started = startServer({ ...spec, ownerStart: startOf(spec.owner) ?? '' });
       void started.ended.then((reason) => (failure = reason ?? failure));
     }
     if (failure) throw new Error(`the compiler process did not start: ${failure}`);

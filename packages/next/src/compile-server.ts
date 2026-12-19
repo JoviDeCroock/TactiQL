@@ -26,11 +26,6 @@ if (problem) {
   process.stderr.write(`tactiql: ${spec.dir} ${problem}\n`);
   process.exit(2);
 }
-if (startOf(spec.owner) !== spec.ownerStart) {
-  process.stderr.write(`tactiql: the process ${spec.owner} that runs the build has ended\n`);
-  process.exit(3);
-}
-
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -39,6 +34,24 @@ const alive = (pid: number) => {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 };
+
+/**
+ * Whether the owner is still the process the worker saw. Its id alone can be given to a later
+ * process once it ended, so its start time (`ps`) is compared too. Where `ps` cannot be run, or
+ * could not when the worker started this process (`ownerStart` empty), the id alone decides:
+ * the process keeps serving, and ends when the id is gone.
+ */
+function ownerIsTheSame(): boolean {
+  if (!alive(spec!.owner)) return false;
+  if (!spec!.ownerStart) return true;
+  const now = startOf(spec!.owner);
+  return now === undefined || now === spec!.ownerStart;
+}
+
+if (!ownerIsTheSame()) {
+  process.stderr.write(`tactiql: the process ${spec.owner} that runs the build has ended\n`);
+  process.exit(3);
+}
 
 const sockets = new Set<Socket>();
 let lastRequest = Date.now();
@@ -122,8 +135,8 @@ let ticks = 0;
 const watch = setInterval(() => {
   ticks++;
   if (!alive(spec.owner)) return void end();
-  // Every ten seconds, the start too: an id the system gave a new process is not the owner.
-  if (ticks % 10 === 0 && startOf(spec.owner) !== spec.ownerStart) return void end();
+  // Every ten seconds, the start time too (see `ownerIsTheSame`): an id the system gave a new process is not the owner.
+  if (ticks % 10 === 0 && !ownerIsTheSame()) return void end();
   if (!sockets.size && Date.now() - lastRequest > IDLE_BACKSTOP) return void end();
 }, 1000);
 
