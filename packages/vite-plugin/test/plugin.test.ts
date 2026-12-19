@@ -1,12 +1,13 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { BuildSession, type BuildOptions } from '@tactiql/compiler';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { BuildSession, Compiler, resolveConfig, type BuildOptions } from '@tactiql/compiler';
+import { buildSchema, execute, parse } from 'graphql';
 import { build, type InlineConfig } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import tactiql, { type TactiqlPluginOptions } from '../src/index.ts';
-import { linkRuntime } from '../../compiler/test/projectRuntime.ts';
+import { linkRuntime, runtimeStub } from '../../compiler/test/projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tactiql-vite-')));
@@ -208,5 +209,108 @@ describe('a test module', () => {
     } finally {
       session.close();
     }
+  });
+});
+
+/**
+ * A component in a folder the project reaches through a symlink (`src/shared` -> `../vendor/shared`): the tsconfig's
+ * `include` walks into it, so the program knows the component by the symlink's path, while the bundler resolves the
+ * import to the real path and hands the module over by that. A component that renders a child twice with arguments of
+ * its own passes the child the response key of each (`$tactiql`): served as written, it passes none, and both children
+ * read the one key they fall back to.
+ */
+describe('a module the bundler hands over by its real path, the program knowing it through a symlinked folder', () => {
+  const SCHEMA = 'type Query {\n  viewer: User\n}\ntype User {\n  id: ID!\n  avatar(size: Int!): String\n}\n';
+  const files: Record<string, string> = {
+    'src/h.ts': [
+      '/** A JSX factory that renders to a string: a component is called with its props. */',
+      'export function h(type: unknown, props: Record<string, unknown> | null, ...children: string[]): string {',
+      '  if (typeof type === \'function\') return type({ ...props, children });',
+      '  const attributes = Object.entries(props ?? {}).map(([name, value]) => ` ${name}="${String(value)}"`).join(\'\');',
+      '  return `<${String(type)}${attributes}>${children.join(\'\')}</${String(type)}>`;',
+      '}',
+      '',
+    ].join('\n'),
+    'src/jsx.d.ts': 'declare namespace JSX {\n  type Element = string;\n  interface IntrinsicElements {\n    div: object;\n    img: { src: string };\n  }\n}\n',
+    'src/App.tsx': [
+      "import { h } from '~/h';",
+      "import { startQuery } from '~/graphql';",
+      "import { Parent } from '~/shared/Parent';",
+      'void h;',
+      'export function App() {',
+      '  const viewer = startQuery().viewer;',
+      '  return viewer ? <Parent user={viewer} /> : null;',
+      '}',
+      '',
+    ].join('\n'),
+    'vendor/shared/Parent.tsx': [
+      "import { h } from '~/h';",
+      "import type { User } from '~/graphql';",
+      "import { Avatar } from '~/Avatar';",
+      'void h;',
+      'export function Parent({ user }: { user: User }) {',
+      '  return (',
+      '    <div>',
+      '      <Avatar user={user} size={48} />',
+      '      <Avatar user={user} size={96} />',
+      '    </div>',
+      '  );',
+      '}',
+      '',
+    ].join('\n'),
+    'src/Avatar.tsx': [
+      "import { h } from '~/h';",
+      "import type { User } from '~/graphql';",
+      'void h;',
+      'export function Avatar({ user, size }: { user: User; size: number }) {',
+      "  return <img src={user.avatar({ size }) ?? 'none'} />;",
+      '}',
+      '',
+    ].join('\n'),
+  };
+
+  it('compiles it: each child reads the response key its site asked for', async () => {
+    const root = join(scratch, 'symlinked');
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, name)), { recursive: true });
+      writeFileSync(join(root, name), text);
+    }
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
+    writeFileSync(join(root, 'schema.graphql'), SCHEMA);
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, skipLibCheck: true, types: [], paths: { '~/*': ['./src/*'] } },
+      include: ['src'],
+    }));
+    symlinkSync(join('..', 'vendor', 'shared'), join(root, 'src', 'shared'), 'dir');
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      await build({
+        root,
+        configFile: false,
+        logLevel: 'silent',
+        mode: 'production',
+        plugins: [tactiql({ config: { schema: 'schema.graphql' } })],
+        resolve: { alias: { '~': join(root, 'src') } },
+        oxc: { jsx: { runtime: 'classic', pragma: 'h' } },
+        build: { outDir: 'dist', emptyOutDir: true, ssr: true, rollupOptions: { input: { parent: join(root, 'src', 'shared', 'Parent.tsx') }, external: [/^@tactiql\/runtime/] } },
+      });
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
+    // What the server answers the app's query with.
+    const compiler = await Compiler.create(resolveConfig({ root, schema: 'schema.graphql' }));
+    let document: string;
+    try {
+      document = compiler.check().operations.find((operation) => operation.name === 'AppQuery')!.sent;
+    } finally {
+      compiler.close();
+    }
+    const viewer = { id: 'u1', avatar: ({ size }: { size: number }) => `avatar-${size}.png` };
+    const response = await execute({ schema: buildSchema(SCHEMA), document: parse(document), rootValue: { viewer } });
+    expect(response.errors).toBeUndefined();
+    const [output] = readdirSync(join(root, 'dist')).filter((file) => /^parent\.m?js$/.test(file));
+    const { Parent } = await import(pathToFileURL(join(root, 'dist', output!)).href);
+    expect(Parent({ user: (response.data as { viewer: unknown }).viewer })).toBe('<div><img src="avatar-48.png"></img><img src="avatar-96.png"></img></div>');
   });
 });

@@ -6,7 +6,7 @@
  * file system that tells case apart, `src/list.ts` and `src/List.ts` stay two files. An update the checker refuses
  * leaves the compiler as it was: the next one goes through.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -127,6 +127,42 @@ describe.each<BackendName>(['typescript', 'tsrs'])('one file in two spellings, o
       compiler.close();
     }
   }, compileLimit(4));
+
+  it('compiles a module a bundler hands over by its real path, the program knowing it through a symlinked folder, and names it so when its output changes', async () => {
+    // The tsconfig's `include` walks into src/shared; a bundler resolves the import to vendor/shared, as Vite, Rolldown,
+    // esbuild, webpack and Rspack do by default.
+    const tsconfig = JSON.stringify({ compilerOptions: { strict: true, target: 'esnext', module: 'esnext', moduleResolution: 'bundler', jsx: 'preserve', noEmit: true, skipLibCheck: true, types: [], paths: { '~/*': ['./src/*'] } }, include: ['src'] });
+    const parent = `import type { User } from '~/graphql';\nimport { Avatar } from '~/Avatar';\nexport function Parent({ user }: { user: User }) {\n  return <div><Avatar user={user} size={48} /><Avatar user={user} size={96} /></div>;\n}\n`;
+    const avatar = (size: string) => `import type { User } from '~/graphql';\nexport function Avatar({ user, size }: { user: User; size: number }) {\n  return <img src={user.avatar({ size: ${size} }) ?? ''} />;\n}\n`;
+    const root = project({
+      'tsconfig.json': tsconfig,
+      'src/App.tsx': `import { startQuery } from '~/graphql';\nimport { Parent } from '~/shared/Parent';\nexport function App() {\n  const viewer = startQuery().viewer;\n  return viewer ? <Parent user={viewer} /> : null;\n}\n`,
+      'vendor/shared/Parent.tsx': parent,
+      'src/Avatar.tsx': avatar('size'),
+    });
+    symlinkSync(join('..', 'vendor', 'shared'), join(root, 'src', 'shared'), 'dir');
+    const real = join(root, 'vendor', 'shared', 'Parent.tsx');
+    const session = new BuildSession({ config: { schema: 'schema.graphql', output: 'src/graphql.ts', backend } });
+    await session.start(root, { serve: true, production: false });
+    try {
+      expect(session.compiler!.sourceFiles()).toContain(join(root, 'src', 'shared', 'Parent.tsx'));
+      // The second avatar asks for another size than the first: the parent passes it the key the app's query selects it under.
+      const passed = () => /\$tactiql=\{\{"avatar_\w+":"(avatar_\w+)"\}\}/.exec(session.transform(real, parent)?.code ?? '')?.[1];
+      const app = join(root, 'src', 'App.tsx');
+      const selected = () => session.transform(app, readFileSync(app, 'utf8'))!.operations[0]!.document.match(/avatar_\w+(?=: avatar)/g);
+      const before = passed();
+      expect(selected()).toContain(before);
+      session.transform(join(root, 'src', 'Avatar.tsx'), avatar('size'));
+      // The child asks for other sizes: the key the parent passes changes, and the session says so by the bundler's name.
+      writeFileSync(join(root, 'src', 'Avatar.tsx'), avatar('size + 1'));
+      expect(session.changed([{ file: join(root, 'src', 'Avatar.tsx'), event: 'update' }])).toContain(real);
+      const after = passed();
+      expect(after).not.toBe(before);
+      expect(selected()).toContain(after);
+    } finally {
+      session.close();
+    }
+  }, compileLimit(6));
 
   it('keeps two files whose names differ only in case apart, on a file system that tells case apart', async (context) => {
     const root = project({ 'src/List.ts': list('text') });

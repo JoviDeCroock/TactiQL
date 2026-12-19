@@ -4897,16 +4897,21 @@ export class Compiler implements AnalysisHost {
     // A bundler may give the module with its byte order mark (Vite does to a plugin that runs first): it is compiled
     // without it, as the checker reads it, and its map points into the text given (see `compileModule`).
     const code = given === undefined ? undefined : sourceText(given);
+    // A bundler may hand the module over by another name than the program's: its real path, where the program knows it
+    // through a symlinked folder the tsconfig's `include` walks into (see file-identity.ts). Served as written, it would
+    // pass its children no response keys, and they would read another site's.
+    let known = file;
     let analysis = this.analyze(file);
-    if (!analysis && code !== undefined && this.isProjectSource(file) && existsSync(file)) {
+    if (!analysis && (known = this.knownName(file)) !== file) analysis = this.analyze(known);
+    if (!analysis && code !== undefined && this.isProjectSource(known) && existsSync(known)) {
       // A file the checker has not heard of yet, typically one that was just created.
-      this.update({ created: [file] });
-      analysis = this.analyze(file);
+      this.update({ created: [known] });
+      analysis = this.analyze(known);
     }
     if (!analysis) return undefined;
     if (code !== undefined && code !== analysis.sourceText) {
       this.update({ overlay: { [analysis.file]: code } });
-      analysis = this.analyze(file);
+      analysis = this.analyze(analysis.file);
       if (!analysis) return undefined;
     }
     const analysed = analysis;
@@ -4927,7 +4932,8 @@ export class Compiler implements AnalysisHost {
     // Computed when the module is done: rewriting it can still ask about other modules.
     const watching = this.dependsOnImporters(analysis.file) ? { watchesProject: true as const } : {};
     const done = <T extends { code: string | undefined }>(result: T, written: ReadonlySet<string> = new Set()) => {
-      const depends = this.dependencyOf(file);
+      // By the program's name: the uses are recorded under it, whatever name the tool handed the module over by.
+      const depends = this.dependencyOf(analysis.file);
       // A tool that only knows files is given every file a dispatched call's next implementation may be written in.
       const dependencies = depends.dispatched ? [...new Set([...depends.files, ...this.callerIndex().projectFiles()])].filter((other) => other !== analysis.file).sort() : depends.files;
       const names = new Set([...written].map((other) => this.baseNameKey(other)));
