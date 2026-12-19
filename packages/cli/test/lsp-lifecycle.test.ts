@@ -3,11 +3,11 @@
  * of the todos example. Restarts that come together start one checker; a check that runs when the
  * project restarts or shuts down is cut short, its checker ended; a document opened while its
  * project shuts down gets a new one; a start says when the schema module on disk is out of date; a job
- * that fails without its checker ending gets a new worker, once until the next change; a project that
+ * that fails without its checker ending is given again on the same worker, once until the next change; a project that
  * restarts or shuts down while it starts leaves no checker. Each test counts the server's child
  * processes (its checkers).
  */
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -198,42 +198,52 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     }
   });
 
-  it.runIf(on('jobFails'))('starts a new worker when a job fails and its checker does not end, and publishes what a fresh compiler finds in the open texts', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('jobFails'))('gives a job that fails (its update refused) again on the same worker: after no change and after an edit under another spelling of the file, what is published is a fresh compiler\'s', { timeout: compileLimit(8) }, async () => {
     const root = project('fails');
     const item = join(root, 'src', 'TodoItem.tsx');
-    const uri = uriOf(item);
+    // The file under another spelling: in another case where the volume ignores case (one file, two URIs).
+    const spelled = join(root, 'src', 'todoitem.tsx');
+    const other = existsSync(spelled) ? spelled : item;
     const client = new LspClient(root);
     try {
       await client.initialize({ holdJobs: true });
       let mark = client.mark;
       client.open(item);
+      client.open(other);
       await releaseUntil(client, 'file', mark);
       const { pid: server, projects: [first] } = await client.request<Status>('tactiql/status', null);
 
-      // The edit's module check throws before the compiler has the new text, as an update that fails does.
+      // An edit under the other spelling; its module check's update is refused (the job throws before it changes anything).
       mark = client.mark;
-      client.change(item, 2, UNCALLED);
+      client.change(other, 2, UNCALLED);
       const failed = await nextHeld(client, mark);
       expect(failed.stage).toBe('module');
-      expect(await client.request('tactiql/release', { fail: 'an update that failed' })).toBe(1);
-      // That compiler is not trusted: a new worker checks the open documents, then the whole project.
-      const next = await nextHeld(client, failed.after);
-      expect(next).toEqual(expect.objectContaining({ stage: 'module' }));
-      expect(next.generation).toBeGreaterThan(failed.generation);
-      const { projects: [restarted] } = await client.request<Status>('tactiql/status', null);
-      expect(restarted!.checkerPid).not.toBe(first!.checkerPid);
-      expect(live(server)).toEqual([restarted!.checkerPid]);
+      expect(await client.request('tactiql/release', { fail: 'an update the checker refused' })).toBe(1);
+      // No change: the same job is given again, on the same worker, and its texts with it.
+      const again = await nextHeld(client, failed.after);
+      expect(again).toEqual(expect.objectContaining({ stage: 'module', generation: failed.generation }));
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(other) } });
       await releaseUntil(client, 'full', failed.after);
-      const published = client.last(uri, mark).diagnostics.map(({ code, range }) => ({ code, range }));
-      expect(published.map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
-      expect(published).toEqual(await freshDiagnostics(root, item, UNCALLED));
+      const { projects: [after] } = await client.request<Status>('tactiql/status', null);
+      expect(after).toEqual(expect.objectContaining({ state: 'ready', checkerPid: first!.checkerPid }));
+      expect(live(server)).toEqual([first!.checkerPid]);
+      const published = (uri: string, from: number) => client.last(uri, from).diagnostics.map(({ code, range }) => ({ code, range }));
+      expect(published(uriOf(other), mark).map((diagnostic) => diagnostic.code)).toEqual(['TACTIQL1002']);
+      expect(published(uriOf(other), mark)).toEqual(await freshDiagnostics(root, item, UNCALLED));
+
+      // An edit under the first spelling: that document is the one checked now.
+      mark = client.mark;
+      client.change(item, 2, ITEM);
+      client.notify('textDocument/didSave', { textDocument: { uri: uriOf(item) } });
+      await releaseUntil(client, 'full', mark);
+      expect(published(uriOf(item), mark)).toEqual(await freshDiagnostics(root, item, ITEM));
       expect(errors(client, 0)).toEqual([]);
     } finally {
       expect(await client.stop()).toBe(0);
     }
   });
 
-  it.runIf(on('failsAgain'))('says once when a job fails again on the new worker, answers a hover with nothing, and starts a worker again at the next change', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('failsAgain'))('says once when the job fails again, answers a hover with nothing, and gives the jobs again at the next change, on the same worker', { timeout: compileLimit(8) }, async () => {
     const root = project('fails-again');
     const item = join(root, 'src', 'TodoItem.tsx');
     const uri = uriOf(item);
@@ -248,30 +258,28 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
       mark = client.mark;
       client.change(item, 2, UNCALLED);
       const failed = await nextHeld(client, mark);
-      await client.request('tactiql/release', { fail: 'an update that failed' });
-      // The new worker's first job fails the same way: no third worker, and the user is told.
+      await client.request('tactiql/release', { fail: 'an update the checker refused' });
+      // Given again, it fails the same way: the user is told once, and nothing runs until the next change.
       const next = await nextHeld(client, failed.after);
-      await client.request('tactiql/release', { fail: 'an update that failed' });
-      const status = await until(client, (each) => each.projects[0]?.state === 'failed');
-      const second = status.projects[0]!.checkerPid;
       expect(next.stage).toBe('module');
-      expect(second).not.toBe(first!.checkerPid);
-      expect(live(server)).toEqual([second]);
+      await client.request('tactiql/release', { fail: 'an update the checker refused' });
+      const status = await until(client, (each) => each.projects[0]?.state === 'failed');
+      expect(status.projects[0]!.checkerPid).toBe(first!.checkerPid);
+      expect(live(server)).toEqual([first!.checkerPid]);
       const [error, ...more] = errors(client, mark);
       expect(more).toEqual([]);
       expect(error).toContain('the module check');
-      expect(error).toContain('an update that failed');
+      expect(error).toContain('an update the checker refused');
       // A question waits for no check of a compiler that is not trusted.
       expect(await client.request('textDocument/hover', { textDocument: { uri }, position: { line: 0, character: 0 } })).toBeNull();
 
-      // The next change starts a new worker, which checks the open documents and the whole project.
+      // The next change gives the jobs again, on the same worker.
       mark = client.mark;
       client.change(item, 3, `${UNCALLED}\n`);
+      client.notify('textDocument/didSave', { textDocument: { uri } });
       await releaseUntil(client, 'full', mark);
-      const { projects: [third] } = await client.request<Status>('tactiql/status', null);
-      expect(third).toEqual(expect.objectContaining({ state: 'ready' }));
-      expect(live(server)).toEqual([third!.checkerPid]);
-      expect(third!.checkerPid).not.toBe(second);
+      const { projects: [again] } = await client.request<Status>('tactiql/status', null);
+      expect(again).toEqual(expect.objectContaining({ state: 'ready', checkerPid: first!.checkerPid }));
       expect(codes(client.last(uri, mark).diagnostics)).toEqual(['TACTIQL1002']);
       expect(errors(client, mark)).toEqual([]);
     } finally {

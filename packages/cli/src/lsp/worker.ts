@@ -56,13 +56,18 @@ port.on('message', (message: ToWorker) => {
     // The server has newer text than the job's: its check stops (see `runJob`).
     post(runJob(compiler, message, () => Atomics.load(current, 0) !== message.generation));
   } catch (error) {
-    post({
-      type: 'error',
-      message: error instanceof Error ? error.message : String(error),
-      generation: message.generation,
-      stage: message.stage,
-      ended: (error as Error)?.name === 'CheckerEnded',
-    });
+    const ended = (error as Error)?.name === 'CheckerEnded';
+    if (!ended) {
+      // An update that throws leaves the compiler on the texts before it; what failed after it may have left an
+      // analysis or a link half done. An update of nothing drops everything derived from the checker, so the job can
+      // be given again (see `Schedule.again`).
+      try {
+        compiler.update({});
+      } catch {
+        // The next job fails the same way, and the server says so.
+      }
+    }
+    post({ type: 'error', message: error instanceof Error ? error.message : String(error), generation: message.generation, stage: message.stage, ended });
   }
 });
 

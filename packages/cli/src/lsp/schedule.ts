@@ -194,6 +194,22 @@ export class Schedule {
     return job;
   }
 
+  /**
+   * A job that failed and left the worker's compiler on the texts before it (see the worker): its
+   * changes go with the next job again (those a later change has not replaced), and its files wait
+   * to be checked again.
+   */
+  again(job: Job): void {
+    for (const [path, text] of Object.entries(job.overlay)) if (this.sent.get(path) === text) this.sent.delete(path);
+    for (const path of job.restored) if (!this.sent.has(path)) this.restore.add(path);
+    const told = (path: string) => Object.values(this.disk).some((files) => files.has(path));
+    for (const path of job.changed) if (!told(path)) this.disk.changed.add(path);
+    for (const path of job.created) if (!told(path)) this.disk.created.add(path);
+    for (const path of job.deleted) if (!told(path)) this.disk.deleted.add(path);
+    if (job.stage === 'full') this.fullWanted = true;
+    else for (const path of job.files) (job.stage === 'module' ? this.moduleQueue : this.fileQueue).add(path);
+  }
+
   /** The worker is free again. False for a result of an older text: its files wait to be checked again. */
   finished(result: JobResult): boolean {
     this.busy = undefined;

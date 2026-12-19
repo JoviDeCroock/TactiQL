@@ -105,10 +105,12 @@ export class Project {
   private asked = 0;
   /** The generation of the texts the last whole check that was published checked (none since a start). */
   private wholeGeneration: number | undefined;
-  /** The worker was started again because a job failed, and no job of it has finished yet. */
+  /** A job failed, and no job has finished since. */
   private retrying = false;
-  /** A job failed on a worker started again for a failed job: no job runs until the next document event. */
+  /** A job failed again before any finished: no job runs until the next document event. */
   private broken = false;
+  /** It was the checker's process that ended (`broken`): the next document event starts a new worker. */
+  private brokenEnded = false;
 
   constructor(configFile: string, root: string, host: ProjectHost) {
     this.configFile = configFile;
@@ -205,10 +207,15 @@ export class Project {
     this.closeIfIdle();
   }
 
-  /** A worker that ended on its own (not closed), or that a job failed on twice (`broken`), starts again at the next document event. */
+  /**
+   * At a document event: a worker that ended on its own (not closed) starts again, and so does one whose
+   * checker ended twice (`broken`); after a job that failed twice on a worker that runs, the jobs run again.
+   */
   private revive(): void {
     if (this.closed) return;
-    if (this.broken || (this.checker.state === 'failed' && !this.checker.running)) void this.restart();
+    const restart = (this.broken && this.brokenEnded) || (this.checker.state === 'failed' && !this.checker.running);
+    this.broken = false;
+    if (restart) void this.restart();
   }
 
   /** A document opened, or opened again: it replaces the one of its URI. */
@@ -519,25 +526,30 @@ export class Project {
   }
 
   /**
-   * A job failed. The worker's compiler is not trusted after that, whatever failed: an update that
-   * throws leaves the compiler as it was, so it may not have the overlays the schedule counts as sent,
-   * and the job took its files out of the queues and the files to read again with it. So, as when the
-   * checker ended, a new worker checks every open document and the whole project again. When a job of
-   * that worker fails too, before any finished, no worker is started again until the next document
-   * event (`revive`), and the user is told once.
+   * A job failed. When its checker's process ended, a new worker checks every open document and the
+   * whole project again. Otherwise the worker's compiler is on the texts before the job (an update
+   * that throws rolls back, and the worker drops what the job left half done), so the job is given
+   * again: its overlays leave what the schedule counts as sent, and its files, the files to read again
+   * and the changes on disk go back to wait (`Schedule.again`). When a job fails again before any
+   * finished (the same update refused again), no job runs until the next document event (`revive`),
+   * and the user is told once.
    */
   private failed(message: Extract<FromWorker, { type: 'error' }>): void {
+    const job = this.schedule.busy;
     this.schedule.busy = undefined;
+    if (!message.ended && job) this.schedule.again(job);
     if (this.retrying) {
       this.broken = true;
+      this.brokenEnded = message.ended;
       this.settleQuestions();
-      this.host.error(this.say(`tactiql: the ${message.stage} check of ${this.configFile} failed again on a new checker: ${message.message}. ` +
+      this.host.error(this.say(`tactiql: the ${message.stage} check of ${this.configFile} failed again: ${message.message}. ` +
         'Diagnostics are not updated until a document changes, which checks again.'));
       return;
     }
     this.host.log(this.say(`tactiql: the ${message.stage} check of ${this.configFile} failed: ${message.message}`));
     this.retrying = true;
-    void this.restart();
+    if (message.ended) void this.restart();
+    else this.pump();
   }
 
   /** Whether a change of the file starts it again (its config, schema, a tsconfig), wherever it is. */
