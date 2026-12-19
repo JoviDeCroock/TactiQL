@@ -166,7 +166,8 @@ export interface ReadHover {
   /**
    * Asked with `operations: 'known'` where the snapshot does not hold them yet: `operations` is empty and the Markdown says
    * they are not computed yet; `hoverAt` without it computes them. Also a plain read of a field the schema has, which
-   * `why` finds a read when a caller hands schema data to its value (then `fields` is empty): it may be none.
+   * `why` finds a read when a caller hands schema data to its value: it may be none. Then `fields` is empty, and the
+   * Markdown names the types that have the field and says that whether the value is schema data is not computed yet.
    */
   pending?: true;
   /** The hover's Markdown, made from the fields above. */
@@ -208,8 +209,9 @@ export function hoverAt(compiler: Compiler, file: string, offset: number, option
       if (!plain) return undefined;
       const known = held.get(hoverKey({ file, ...plain }));
       if (known) return known;
-      const hover: Omit<ReadHover, 'markdown'> = { start: plain.start, end: plain.end, fields: [], operations: [], pending: true };
-      return { ...hover, markdown: hoverMarkdown(hover) };
+      // Whether the value is schema data is what is not known: the hover says only which types have the field.
+      const markdown = plainMarkdown(compiler, plain.field);
+      return markdown ? { start: plain.start, end: plain.end, fields: [], operations: [], pending: true, markdown } : undefined;
     }
     const known = held.get(hoverKey(read));
     if (known) return known;
@@ -221,6 +223,21 @@ export function hoverAt(compiler: Compiler, file: string, offset: number, option
   const hover = hoverOf(read, read.diagnostics);
   held.set(hoverKey(read), hover);
   return hover;
+}
+
+/**
+ * The pending hover of a plain read of a name the schema has: the types that have it (three, then a count), and no more.
+ * Undefined when only input types have it: what a query returns is never of those.
+ */
+function plainMarkdown(compiler: Compiler, field: string): string | undefined {
+  const types = Object.values(compiler.schema.schema.getTypeMap())
+    .filter((type) => (isObjectType(type) || isInterfaceType(type)) && !type.name.startsWith('__') && field in type.getFields())
+    .map((type) => `\`${type.name}\``)
+    .sort();
+  if (!types.length) return undefined;
+  const named = types.length > 3 ? [...types.slice(0, 3), `${types.length - 3} more`] : types;
+  const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0];
+  return `\`${field}\` is a field of ${list}. Whether this value is schema data is not computed yet.`;
 }
 
 /** One read starts and ends at a range of a module, in a snapshot. */
