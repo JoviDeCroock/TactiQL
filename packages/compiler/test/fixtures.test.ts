@@ -139,6 +139,13 @@ function unanswered(compiler: Compiler, printed = printFixtures(compiler)) {
 const tsc = join(here, '..', '..', '..', 'node_modules', 'typescript', 'bin', 'tsc');
 
 /**
+ * A fixture is printed from the analysis (its fragments and their owners) and the schema, without asking the checker:
+ * on one backend. The analysis on the other is held to the same selections by the tests that compile on both
+ * (compiler.test.ts, soundness.test.ts).
+ */
+const backend: BackendName = 'typescript';
+
+/**
  * The type errors of every printed fixture of a project as it is pasted: each in a
  * module next to the project's sources, given for the parameter it is printed for of an
  * exported function (a prop of a component), checked by one `tsc`. `root` holds the
@@ -310,7 +317,7 @@ function printedChecks(root: string, backend: BackendName, minimum: number, curr
   });
 }
 
-describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (backend) => {
+describe('printed fixtures', () => {
   let compiler: Compiler;
   beforeAll(async () => {
     compiler = await Compiler.create(resolveConfig({ root: app, schema: 'schema.graphql', backend, keyFields: false }));
@@ -367,7 +374,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures on %s', (ba
   });
 });
 
-describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of the soundness fixtures on %s', (backend) => {
+describe('printed fixtures of the soundness fixtures', () => {
   const own = join(here, 'fixtures', 'soundness');
   let compiler: Compiler;
   beforeAll(async () => {
@@ -395,7 +402,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of the soun
  * A function that reads a live query itself gets `mockLive(current, mock<Todo>(...))`: the
  * fixture answers everything the function and the children it hands the data to select.
  */
-describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of readers of live queries on %s', (backend) => {
+describe('printed fixtures of readers of live queries', () => {
   let compiler: Compiler;
   const live = join(here, 'fixtures', 'live');
   beforeAll(async () => {
@@ -454,7 +461,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of readers 
   });
 });
 
-describe.each<BackendName>(['typescript', 'tsrs'])('printed fixtures of custom scalars on %s', (backend) => {
+describe('printed fixtures of custom scalars', () => {
   let root: string;
   let compiler: Compiler;
   const scalars = {

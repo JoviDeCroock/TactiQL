@@ -5,12 +5,12 @@
  */
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { SNAPSHOT_FILE, type BackendName } from '@tactiql/compiler';
+import { SNAPSHOT_FILE } from '@tactiql/compiler';
 import { createServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import tactiql from '../src/index.ts';
-import { errorText, makeProject, play, replace, scenarios, scratch, sources, type Live, type Served } from './served.ts';
+import { backendFor, errorText, makeProject, play, replace, scenarios, scratch, sources, type Live, type Served } from './served.ts';
 import { viteWatch, watched } from './watching.ts';
 
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -126,12 +126,14 @@ async function devServer(root: string): Promise<Live> {
   };
 }
 
-describe.each<BackendName>(['typescript', 'tsrs'])('what the Vite dev server serves, on %s', (backend) => {
-  it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes('vite')).map((scenario) => [scenario.name, scenario] as const))(
-    '%s',
+// Each scenario runs once, on the backend `backendFor` gives it: the other one runs it on the
+// unplugin tools (unplugin's served.test.ts).
+describe('what the Vite dev server serves', () => {
+  it.each(scenarios.filter((scenario) => !scenario.tools || scenario.tools.includes('vite')).map((scenario) => [scenario.name, backendFor(scenario, 'vite'), scenario] as const))(
+    '%s, on %s',
     // At most 9 s each, three runs of the file on a busy machine (load 6 to 22).
     { timeout: compileLimit(9) },
-    async (_, scenario) => {
+    async (_, backend, scenario) => {
       const root = makeProject(join(`vite-${backend}`, scenario.name.replace(/\W+/g, '-')), backend);
       // The dev server keeps the operations snapshot current: each step compares it too.
       replace(root, 'tactiql.config.ts', '  persisted:', '  snapshot: true,\n  persisted:');

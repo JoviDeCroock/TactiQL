@@ -78,10 +78,20 @@ function isNumber(node: Node, constants: Set<string>): boolean {
   return false;
 }
 
+/** A file's text and syntax tree, read once for both tests of this file. */
+const parsed = new Map<string, { code: string; ast: Node }>();
+function parse(file: string): { code: string; ast: Node } {
+  let found = parsed.get(file);
+  if (!found) {
+    const code = readFileSync(file, 'utf8');
+    parsed.set(file, (found = { code, ast: parseAst(code, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' }) }));
+  }
+  return found;
+}
+
 /** The limits given as numbers in a file, as `file:line`. */
 function numberLimits(file: string): string[] {
-  const code = readFileSync(file, 'utf8');
-  const ast = parseAst(code, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' });
+  const { code, ast } = parse(file);
   const constants = new Set<string>();
   const calls: Node[] = [];
   const walk = (node: unknown): void => {
@@ -140,8 +150,7 @@ function measureKey(call: Node): string | undefined {
 
 /** What is wrong with the limits of the tests and hooks of a file that compile the soundness project, as `file:line: why`; and the MEASURES keys it uses. */
 function measuredLimits(file: string): { problems: string[]; keys: string[] } {
-  const code = readFileSync(file, 'utf8');
-  const ast = parseAst(code, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' });
+  const { code, ast } = parse(file);
   const problems: string[] = [];
   const keys: string[] = [];
   const line = (node: Node) => code.slice(0, node.start).split('\n').length;
