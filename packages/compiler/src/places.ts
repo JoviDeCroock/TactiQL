@@ -68,7 +68,7 @@ export abstract class Places extends QueriesAsSignals {
   protected abstract heldAtStart(meta: OperationMeta): (node: Ast.Node) => boolean;
   /** Source text of an expression evaluated where a page's variables are computed (in `Hoisting`). */
   protected abstract hoistText(expression: Ast.Node): string;
-  /** The name a callee is declared with, through imports and re-exports under another name (`useState as state`), namespaces (`R.state`), keys (`R['state']`, `R[key]`) and `const` aliases (see `calleeTarget`). */
+  /** The name a callee is declared with, through imports and re-exports under another name (`useState as state`), namespaces (`R.state`), keys (`R['state']`, `R[key]`) and `const` aliases (see `calleeTarget`) (in `ReturnSummaries`). */
   protected abstract hookName(callee: Ast.Node): string | undefined;
   /** A function literal passed to an array method (`todos.map(...)`), which runs it right away (in `Hoisting`). */
   protected abstract isArrayCallback(fn: Ast.Node): boolean;

@@ -51,7 +51,7 @@ export abstract class FragmentOwners extends Provenance {
   protected abstract sealedHelper(node: Ast.Node): boolean;
   /** What a spread hands on where the compiler can read it, by property, the later one winning: an object written in place (`{...{ rows: todos }}`, spreads of such objects inside), or a `const` of this module holding one that no code writes (`const props = { rows: todos }`). Undefined for anything else (a parameter, a call's result). */
   protected abstract spreadObject(expression: Ast.Node, depth?: number): Map<string, Ast.Node> | undefined;
-  /** Whether values of an object type, an intersection with one (`Pick<Todo, 'text' | 'author'> & { extra?: number }`), or of one member of a union, may hold schema data in their properties. */
+  /** Whether values of an object type, an intersection with one (`Pick<Todo, 'text' | 'author'> & { extra?: number }`), or of one member of a union, may hold schema data in their properties (in `ReturnSummaries`). */
   protected abstract typeHolds(type: Sync.Type): boolean;
 
   // ---------------------------------------------------------------------------

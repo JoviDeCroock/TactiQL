@@ -42,7 +42,7 @@ export abstract class Resolution extends ContextData {
   private untracedOrigins = new Map<Diagnostic, string>();
 
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
-  /** Why a value that lives across renders is not traced, and what to do instead. */ /** `const [items, setItems] = useState(...)` where the setter appends to the list (`setItems((previous) => [...previous, ...more])`): pages kept in state. */
+  /** Why a value that lives across renders is not traced, and what to do instead. */ /** `const [items, setItems] = useState(...)` where the setter appends to the list (`setItems((previous) => [...previous, ...more])`): pages kept in state (in `ReturnSummaries`). */
   protected abstract accumulates(call: Ast.CallExpression): boolean;
   /** The functions given to `useAction(fn)` that `expression` may run (see `actionOf`): also one of several, as a conditional, `??` or `||` holds them, or a hook returns them (`return flag ? remove : archive`, an early `return` of another), with what a hook returns of its parameters taken from what its call passes (`own ?? fallback` with `own` not passed is `fallback`). Undefined when any of them cannot be followed; empty when none runs (`undefined`). */
   protected abstract actionsOf(expression: Ast.Node, path?: readonly (string | number)[], depth?: number, calls?: readonly Ast.CallExpression[]): FnNode[] | undefined;
@@ -50,11 +50,11 @@ export abstract class Resolution extends ContextData {
   protected abstract callbackResult(call: Ast.CallExpression, param: ParamPath): Value;
   /** A call of a callback parameter with schema data of fixed types: `onSelect(todo)`, `props.renderItem(item)`. */
   protected abstract callbackSlot(node: CallLike): { param: ParamPath; fixed: readonly number[] } | undefined;
-  /** The functions a callee runs, followed through bindings that cannot change: a `const` initialized with one (`const useData = useViewer`), a property of a `const` object literal the module does not write (`const hooks = { useViewer }`, `hooks.useViewer`), and both branches of a conditional. Undefined when any of them cannot be followed. Only syntax the hook's module follows back from the function is accepted, so both agree on which calls read its data. */
+  /** The functions a callee runs, followed through bindings that cannot change: a `const` initialized with one (`const useData = useViewer`), a property of a `const` object literal the module does not write (`const hooks = { useViewer }`, `hooks.useViewer`), and both branches of a conditional. Undefined when any of them cannot be followed. Only syntax the hook's module follows back from the function is accepted, so both agree on which calls read its data (in `ReturnSummaries`). */
   abstract calledFunctions(expression: Ast.Node, depth?: number): FnNode[] | undefined;
-  /** What a call of a project function gives back: a result its body confirms (held or beside the data), else from its return summary. */
+  /** What a call of a project function gives back: a result its body confirms (held or beside the data), else from its return summary (in `ReturnSummaries`). */
   protected abstract callResult(call: Ast.CallExpression | Ast.TaggedTemplateExpression, fn: FnNode, args?: readonly Ast.Node[]): Value | undefined;
-  /** The result of calling a project function: its summary replayed on what this call passes, so reads of the result select on the caller's own data. / /** What a method call returns when the method that runs may be one of several of the project (`functionsRun`): each one's result together. Undefined when it is the one declared, or not a method of the project. */
+  /** The result of calling a project function: its summary replayed on what this call passes, so reads of the result select on the caller's own data. / /** What a method call returns when the method that runs may be one of several of the project (`functionsRun`): each one's result together. Undefined when it is the one declared, or not a method of the project (in `ReturnSummaries`). */
   protected abstract dispatchedMethods(call: Ast.CallExpression): Value | undefined;
   /** What a field read selects; nothing, already reported, when its arguments were rejected (in `BindingWrites`). */
   protected abstract fieldValue(targets: readonly Target[], access: Ast.Node): Value;
@@ -68,9 +68,9 @@ export abstract class Resolution extends ContextData {
   protected abstract formValue(type: Sync.Type, made: Ast.CallExpression, keys: readonly FormKey[], at: Ast.Node, depth: number): Value;
   /** Whether a function declares its own `this: T`, which comes first in its parameters and gets no argument. */
   protected abstract hasOwnThis(fn: FnNode): boolean;
-  /** `{ [key: \`item-${number}\`]: Todo }` (an object literal with a computed key): schema data under an index signature. Of a library's types, only a type literal that is nothing but index signatures (`{ [k: string]: T }`, what `Object.fromEntries` returns): its members are the data. (Not `Record<K, T>`, a mapped type.) */
+  /** `{ [key: \`item-${number}\`]: Todo }` (an object literal with a computed key): schema data under an index signature. Of a library's types, only a type literal that is nothing but index signatures (`{ [k: string]: T }`, what `Object.fromEntries` returns): its members are the data. (Not `Record<K, T>`, a mapped type.) (in `ReturnSummaries`) */
   protected abstract indexHolds(type: Sync.Type): boolean;
-  /** Whether a callee may be a function another call returned: that call itself, a binding it initializes (`const add = useAddTodo()`, `const { add } = useActions()`), or a property of one. */
+  /** Whether a callee may be a function another call returned: that call itself, a binding it initializes (`const add = useAddTodo()`, `const { add } = useActions()`), or a property of one (in `ReturnSummaries`). */
   protected abstract isCallResult(callee: Ast.Node, depth?: number): boolean;
   /** `[]`, `[a, b]`, `new Map(...)`, `new Set(...)`, `new Array()`: a list or collection the code makes (in `BindingWrites`). */
   protected abstract isContainer(node: Ast.Node): boolean;
@@ -80,13 +80,13 @@ export abstract class Resolution extends ContextData {
   protected abstract libraryCopy(call: Ast.CallExpression): readonly string[] | 'unrelated' | undefined;
   /** Whether values of a type are strings, numbers, booleans, bigints, symbols, enums, null or undefined. */
   protected abstract primitiveType(type: Sync.Type): boolean;
-  /** Where the value of a variable, binding element or parameter comes from, with the writes to it after its declaration. */
+  /** Where the value of a variable, binding element or parameter comes from, with the writes to it after its declaration (in `ReturnSummaries`). */
   protected abstract resolveDeclaration(declaration: Ast.Node): Value;
-  /** What a tagged template evaluates to: what its tag returns, as a call's result (QA13 #7, #8: `tag\`${generic\`${todo}\`}\`` selected only `__typename`): each function the tag may be, given the strings and then each substitution. A tag the compiler cannot follow to its functions returns what it cannot trace. */
+  /** What a tagged template evaluates to: what its tag returns, as a call's result (QA13 #7, #8: `tag\`${generic\`${todo}\`}\`` selected only `__typename`): each function the tag may be, given the strings and then each substitution. A tag the compiler cannot follow to its functions returns what it cannot trace (in `ReturnSummaries`). */
   protected abstract resolveTagged(node: Ast.TaggedTemplateExpression): Value;
-  /** Whether a call returns schema data, or a list, promise or other container of it (`loadTodo()`, `getRows()`), and not a value that holds something else (`makeColumns()`'s columns). From what `carriedAt` asked of the call's type: its union's members, and each reference's type arguments. */
+  /** Whether a call returns schema data, or a list, promise or other container of it (`loadTodo()`, `getRows()`), and not a value that holds something else (`makeColumns()`'s columns). From what `carriedAt` asked of the call's type: its union's members, and each reference's type arguments (in `ReturnSummaries`). */
   protected abstract returnsSchemaData(call: Ast.CallExpression): boolean;
-  /** The name of a library hook that keeps a value across renders (`useState`, `useRef`, `useContext`, a store's hook). Hooks that recompute from the current render's values are not among them. */
+  /** The name of a library hook that keeps a value across renders (`useState`, `useRef`, `useContext`, a store's hook). Hooks that recompute from the current render's values are not among them (in `ReturnSummaries`). */
   protected abstract stateHook(callee: Ast.Node): string | undefined;
 
   // ---------------------------------------------------------------------------

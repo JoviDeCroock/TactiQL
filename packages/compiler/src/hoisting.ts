@@ -47,7 +47,7 @@ export abstract class Hoisting extends WriteRuleAnalysis {
 
 
   // What only this section calls in the rest of the analysis (the rest is in `AnalysisSurface`).
-  /** A call's arguments; a tagged template's are its strings, then each substitution. */
+  /** A call's arguments; a tagged template's are its strings, then each substitution (in `ReturnSummaries`). */
   protected abstract argumentsOf(call: Ast.CallExpression | Ast.TaggedTemplateExpression): readonly Ast.Node[];
   /** Whether the `this` an `api.query()` callback reads is the one where the call is made, and that is the instance of a class or an object literal. */
   protected abstract copiedThis(callback: FnNode): boolean;

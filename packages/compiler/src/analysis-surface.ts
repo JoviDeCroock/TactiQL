@@ -13,7 +13,7 @@ import { CheckerAccess } from './checker-access.ts';
 export abstract class AnalysisSurface extends CheckerAccess {
   /** The context an expression names, when it carries schema data (see `dataContextOf`) (in `ContextData`). */
   abstract dataContext(node: Ast.Node): DataContext | undefined;
-  /** A read of a signal's current value, `count.value` or `count.peek()`: the signal (`count`), or undefined. */
+  /** A read of a signal's current value, `count.value` or `count.peek()`: the signal (`count`), or undefined (in `ReturnSummaries`). */
   abstract signalRead(expression: Ast.Node): Ast.Node | undefined;
   /** A name declared by `const` (or `using`), possibly inside a destructuring pattern (in `BindingWrites`). */
   protected abstract isConstName(name: Ast.Node): boolean;
@@ -21,7 +21,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract isModuleLevel(declaration: Ast.VariableDeclaration): boolean;
   /** The property a name spells: an identifier, a string, a number (`{ 0x1: x }` names "1"), or a computed key the checker types as one literal; undefined otherwise (in `ModuleSyntax`). */
   protected abstract nameOfProperty(name: Ast.Node | undefined): string | undefined;
-  /** What a callee names, as every classification of calls sees it: the binding or property it reads, with its symbol; undefined for a callee that names nothing the compiler can tell. */
+  /** What a callee names, as every classification of calls sees it: the binding or property it reads, with its symbol; undefined for a callee that names nothing the compiler can tell (in `ReturnSummaries`). */
   protected abstract calleeTarget(callee: Ast.Node, keys?: 'literal' | 'typed', depth?: number): CalleeTarget | undefined;
   /** Whether a symbol's code is out of sight: declared in a package or a declaration file, and in the project only by types an interface adds (as `libraryDeclarations`) (in `WriteRuleAnalysis`). */
   protected abstract outOfSight(handles: Sync.Symbol['declarations']): boolean;
@@ -49,7 +49,7 @@ export abstract class AnalysisSurface extends CheckerAccess {
   protected abstract functionName(fn: FnNode): string | undefined;
   /** Which entry point of the generated module a call calls (`startQuery`, `refetch`, ...), if any (in `Operations`). */
   protected abstract generatedEntry(call: Ast.CallExpression): string | undefined;
-  /** Whether `name` (the `value` of `count.value`, the `peek` of `count.peek()`) is a member of a `@preact/signals` signal, recognised by the symbol it resolves to. */
+  /** Whether `name` (the `value` of `count.value`, the `peek` of `count.peek()`) is a member of a `@preact/signals` signal, recognised by the symbol it resolves to (in `ReturnSummaries`). */
   protected abstract isSignalMember(name: Ast.Node): boolean;
   /** The parameter of `fn` (and the names below it) an expression reads: as `paramPathOf`, and also for a constructor, whose parameters `paramPathOf` does not know (`constructor(callback) { callback(); }`). */
   protected abstract ownParamPath(expression: Ast.Node, fn: FnNode): { index: number; path: readonly string[] } | undefined;
