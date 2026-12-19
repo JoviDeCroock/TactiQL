@@ -60,7 +60,7 @@ export function LodashFirstByName() {
   return sortBy(startQuery().todos({ limit: 2 }), key).length;
 }
 export function JsxByName() {
-  const row = (t: any): JSX.Element => <li>{t.text}</li>;
+  const row = (t: any): React.JSX.Element => <li>{t.text}</li>;
   return <ul>{startQuery().todos({ limit: 2 }).map(row)}</ul>;
 }
 export function HeldByName() {

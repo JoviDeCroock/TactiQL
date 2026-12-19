@@ -1,4 +1,4 @@
-import { startQuery, type Todo, type User } from '../graphql';
+import { startQuery, type Todo, type User } from '../graphql'; import { createContext, useContext } from 'react';
 
 // A function that receives data passes a value every query can compute on as a child's
 // argument: the query computes it where it starts, and the child's read is checked against it.

@@ -1,8 +1,8 @@
 /**
  * Real libraries: the fixtures in `fixtures/libraries/src/libraries/` compile against the packages' own declarations
  * and React's (`@tanstack/react-table` is TanStack Table 9, `tanstack-table-v8` is 8, both pinned in this package's
- * devDependencies), not stand-ins. A stand-in's types can hide what the real ones carry: against the soundness
- * project's React stub, Table 8's `flexRender` takes `any`, and Table 9's rows are interfaces of each feature
+ * devDependencies), not stand-ins. A stand-in's types can hide what the real ones carry: against the React stub the
+ * soundness project had, Table 8's `flexRender` took `any`, and Table 9's rows are interfaces of each feature
  * intersected, which the stub had no way to show. Each exported function of a fixture starts its own query.
  */
 import { execFileSync } from 'node:child_process';
@@ -169,7 +169,7 @@ describe.each<BackendName>(['typescript', 'tsrs'])('real libraries on %s', (back
   });
 
   it('follows a component whose props are typed by React\'s types, not by an annotation on its parameter', () => {
-    // The commonest ways to type a component: none was pinned, and the soundness project's React stub has no `FC`.
+    // The commonest ways to type a component: none was pinned, and the soundness project's React stub had no `FC`.
     expect(fields('componentTypes.tsx')).toEqual({
       FcDestructured: ['text'], FcWhole: ['text'], FunctionComponent: ['text'], ComponentTypeConst: ['text'], WithChildren: ['text'],
       AsFc: ['text'], SatisfiesFc: ['text'], ForwardRef: ['text'], ForwardRefWhole: ['text'], ForwardRefRender: ['text'],

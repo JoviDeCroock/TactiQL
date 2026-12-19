@@ -39,7 +39,7 @@ export function UnderCondition({ id, open }: { id: string; open: boolean }) {
 }
 
 function Avatar({ todo }: { todo: Todo }) {
-  return <img src={todo.author!.avatar({ size: 2 })} />;
+  return <img src={todo.author!.avatar({ size: 2 }) ?? undefined} />;
 }
 
 /** The first part has the author (its name); the part brings its avatar: the author alone does not say the part came. */

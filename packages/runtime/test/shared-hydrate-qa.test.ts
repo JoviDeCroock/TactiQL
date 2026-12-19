@@ -16,6 +16,9 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const keyOf = (definition: CompiledDefinition, variables: Record<string, unknown>) =>
   String(createRequest(toDocument(definition.artifact), variables).key);
 
+// Next.js's HTML pass, which these pages are rendered as, has its way to insert HTML (`useServerInsertedHTML`): here one that keeps nothing.
+vi.mock('@tactiql/runtime/insert-html', () => ({ useInsertHTML: () => () => {} }));
+
 afterEach(() => {
   vi.unstubAllGlobals();
   resetHydration();
