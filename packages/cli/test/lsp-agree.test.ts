@@ -1,12 +1,13 @@
 /**
  * `tactiql lsp --stdio` publishes what `tactiql check` reports for the same texts once a stage has
  * settled: the cases of the second QA round of the language server, each driven over stdio on a
- * copy of the todos example, on both backends.
+ * copy of the todos example, on the backends `backendOf` names.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { runner } from '../src/runner.ts';
@@ -41,9 +42,19 @@ const changing = (path: string, version: number, text: string) =>
 
 describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once a stage settles', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  /**
+   * The backend each test runs on. Both where the outcome is the checker's answer after a sequence of
+   * edits: saves it did or did not read the file for, an undo at idle, a schema change, modules created
+   * and renamed on disk. The others test what the server does around the compiler (the snapshot's
+   * diagnostic and fix, a fix's guard, the commands it names, positions, publishing), whose answers the
+   * compiler's own tests compare on both backends: one, alternating.
+   */
+  const backendOf = { savedBeforeChecked: 'both', savedAfterRead: 'both', openedAgainSaved: 'typescript', idleUndo: 'both', schemaChange: 'both', createdRenamed: 'both', snapshotWritten: 'tsrs', closedFixGuard: 'typescript', packageManager: 'tsrs', byteOrderMark: 'typescript', relatedMoves: 'tsrs', editOnLine: 'typescript', unversionedFixGuard: 'tsrs', openSnapshot: 'typescript', snapshotOnly: 'tsrs' } as const satisfies Record<string, BackendName | 'both'>;
+  /** Whether the test runs on this backend (`backendOf`). */
+  const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
 
   describe('a file saved with no watched change (QA finding 8)', () => {
-    it('checks what was saved when the save comes before the change was checked', { timeout: compileLimit(8) }, async () => {
+    it.runIf(on('savedBeforeChecked'))('checks what was saved when the save comes before the change was checked', { timeout: compileLimit(8) }, async () => {
       const root = project('save-first');
       const item = join(root, 'src', 'TodoItem.tsx');
       const client = new LspClient(root);
@@ -63,7 +74,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       }
     });
 
-    it('checks what was saved after a save that the checker read the file for, not that earlier text', { timeout: compileLimit(10) }, async () => {
+    it.runIf(on('savedAfterRead'))('checks what was saved after a save that the checker read the file for, not that earlier text', { timeout: compileLimit(10) }, async () => {
       const root = project('save-again');
       const item = join(root, 'src', 'TodoItem.tsx');
       const client = new LspClient(root);
@@ -91,7 +102,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       }
     });
 
-    it('checks a document opened again and saved at once (QA finding 13)', { timeout: compileLimit(8) }, async () => {
+    it.runIf(on('openedAgainSaved'))('checks a document opened again and saved at once (QA finding 13)', { timeout: compileLimit(8) }, async () => {
       const root = project('reopen');
       const item = join(root, 'src', 'TodoItem.tsx');
       const client = new LspClient(root);
@@ -113,7 +124,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     });
   });
 
-  it('clears at typing idle what a whole check found that the idle check finds again, after an undo (QA finding 3)', { timeout: compileLimit(10) }, async () => {
+  it.runIf(on('idleUndo'))('clears at typing idle what a whole check found that the idle check finds again, after an undo (QA finding 3)', { timeout: compileLimit(10) }, async () => {
     const root = project('undo-after-save');
     const one = writeProjectFile(root, 'src/QAOne.tsx', reader('QAOne'));
     const two = writeProjectFile(root, 'src/QATwo.tsx', reader('QATwo'));
@@ -145,7 +156,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     }
   });
 
-  it('checks the whole project again when the schema changes: closed modules get what the new schema makes wrong (QA findings 14 and 15 of the schema)', { timeout: compileLimit(12) }, async () => {
+  it.runIf(on('schemaChange'))('checks the whole project again when the schema changes: closed modules get what the new schema makes wrong (QA findings 14 and 15 of the schema)', { timeout: compileLimit(12) }, async () => {
     const root = project('schema');
     const list = join(root, 'src', 'TodoList.tsx');
     const schema = join(root, 'schema.graphql');
@@ -168,7 +179,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     }
   });
 
-  it('checks a closed module created or renamed on disk at idle, and the whole project after (QA finding watch-closed-source-idle)', { timeout: compileLimit(12) }, async () => {
+  it.runIf(on('createdRenamed'))('checks a closed module created or renamed on disk at idle, and the whole project after (QA finding watch-closed-source-idle)', { timeout: compileLimit(12) }, async () => {
     const root = project('created');
     const item = join(root, 'src', 'TodoItem.tsx');
     const scratchFile = join(root, 'src', 'QA % Scratch.tsx');
@@ -219,7 +230,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       return { root, client, snapshot, written };
     }
 
-    it('clears its problem when the file is written as codegen writes it (QA finding snapshot-watch-clear)', { timeout: compileLimit(10) }, async () => {
+    it.runIf(on('snapshotWritten'))('clears its problem when the file is written as codegen writes it (QA finding snapshot-watch-clear)', { timeout: compileLimit(10) }, async () => {
       const { client, snapshot, written } = await stale('snapshot-written');
       try {
         writeFileSync(snapshot, written);
@@ -232,7 +243,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       }
     });
 
-    it('does not apply a fix handed out for a closed file once the file has changed (QA finding cached-closed-edit)', { timeout: compileLimit(10) }, async () => {
+    it.runIf(on('closedFixGuard'))('does not apply a fix handed out for a closed file once the file has changed (QA finding cached-closed-edit)', { timeout: compileLimit(10) }, async () => {
       const { client, snapshot, written } = await stale('snapshot-cached');
       try {
         const [diagnostic] = client.last(uriOf(snapshot)).diagnostics;
@@ -250,7 +261,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       }
     });
 
-    it('names the commands of the package manager the project has now, after its package.json changes (QA finding runner-after-package-change)', { timeout: compileLimit(10) }, async () => {
+    it.runIf(on('packageManager'))('names the commands of the package manager the project has now, after its package.json changes (QA finding runner-after-package-change)', { timeout: compileLimit(10) }, async () => {
       const { root, client, snapshot } = await stale('snapshot-runner');
       try {
         const before = runner(root);
@@ -271,7 +282,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     });
   });
 
-  it('places a diagnostic and its fix in a text that starts with a byte order mark, open as a buffer or as the file (QA finding of the BOM)', { timeout: compileLimit(10) }, async () => {
+  it.runIf(on('byteOrderMark'))('places a diagnostic and its fix in a text that starts with a byte order mark, open as a buffer or as the file (QA finding of the BOM)', { timeout: compileLimit(10) }, async () => {
     const root = project('bom');
     const item = join(root, 'src', 'TodoItem.tsx');
     const marked = `\uFEFF${CAST}`;
@@ -297,7 +308,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     }
   });
 
-  it('moves a related location in another open document with its edits, before the stage that finds it again (QA finding cross-related-offset)', { timeout: compileLimit(10) }, async () => {
+  it.runIf(on('relatedMoves'))('moves a related location in another open document with its edits, before the stage that finds it again (QA finding cross-related-offset)', { timeout: compileLimit(10) }, async () => {
     const root = project('related-elsewhere');
     const one = writeProjectFile(root, 'src/QAOne.tsx', reader('QAOne'));
     writeProjectFile(root, 'src/QATwo.tsx', reader('QATwo'));
@@ -324,7 +335,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     }
   });
 
-  it('drops a diagnostic the idle check finds when an edit is on its line, next to its range (QA finding old-1)', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('editOnLine'))('drops a diagnostic the idle check finds when an edit is on its line, next to its range (QA finding old-1)', { timeout: compileLimit(8) }, async () => {
     const root = project('same-line');
     const item = join(root, 'src', 'TodoItem.tsx');
     const client = new LspClient(root);
@@ -344,7 +355,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     }
   });
 
-  it('does not apply a fix handed out to an editor without versioned edits once the document has changed (QA finding legacy-cached-edit)', { timeout: compileLimit(10) }, async () => {
+  it.runIf(on('unversionedFixGuard'))('does not apply a fix handed out to an editor without versioned edits once the document has changed (QA finding legacy-cached-edit)', { timeout: compileLimit(10) }, async () => {
     const root = project('legacy');
     const item = join(root, 'src', 'TodoItem.tsx');
     const client = new LspClient(root);
@@ -374,7 +385,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
       expect(await client.stop()).toBe(0);
     }
   });
-  it('shows a stale operations snapshot that is open in the editor on its document, and clears it once tactiql check --fix writes the file, whether the editor reloads it or not', { timeout: compileLimit(20) }, async () => {
+  it.runIf(on('openSnapshot'))('shows a stale operations snapshot that is open in the editor on its document, and clears it once tactiql check --fix writes the file, whether the editor reloads it or not', { timeout: compileLimit(20) }, async () => {
     for (const reloads of [true, false]) {
       const root = project(`snapshot-open-${reloads}`);
       const item = join(root, 'src', 'TodoItem.tsx');
@@ -419,7 +430,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s, once 
     }
   });
 
-  it('starts the project of a stale operations snapshot opened with none of its modules, and shows TACTIQL1340 on it as tactiql check --json does; a .graphql file that is not the snapshot stops it again', { timeout: compileLimit(20) }, async () => {
+  it.runIf(on('snapshotOnly'))('starts the project of a stale operations snapshot opened with none of its modules, and shows TACTIQL1340 on it as tactiql check --json does; a .graphql file that is not the snapshot stops it again', { timeout: compileLimit(20) }, async () => {
     const root = project('snapshot-alone');
     const snapshot = join(root, 'tactiql.operations.graphql');
     const stale = `# stale snapshot from editor smoke\n${readFileSync(snapshot, 'utf8')}`;

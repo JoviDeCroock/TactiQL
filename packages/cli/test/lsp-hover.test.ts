@@ -1,11 +1,11 @@
 /**
  * Hover in `tactiql lsp --stdio`: what `hoverAt` answers on a fresh compiler given the same texts, at the read under
- * the position, in the text of the version asked about and no other; on both backends, on a copy of the todos example.
+ * the position, in the text of the version asked about and no other; on a copy of the todos example, on the backends `backendOf` names.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Compiler, hoverAt, loadConfig } from '@tactiql/compiler';
+import { Compiler, hoverAt, loadConfig, type BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { PENDING_NOTE } from '../src/lsp/jobs.ts';
@@ -23,6 +23,14 @@ type Hover = { contents: { kind: string; value: string }; range: Range } | null;
 
 describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  /**
+   * The backend each test runs on. Both for the hover after an edit, which is hoverAt's answer on the
+   * checker's text; one for byte order marks and a stale version, which test where the server moves
+   * positions and when it answers (hoverAt itself is compared on both backends by the compiler's tests).
+   */
+  const backendOf = { afterEdit: 'both', byteOrderMark: 'tsrs', staleVersion: 'typescript' } as const satisfies Record<string, BackendName | 'both'>;
+  /** Whether the test runs on this backend (`backendOf`). */
+  const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
   /**
    * What `hoverAt` answers on a fresh compiler given `text` for the file, at `delta` into the first `at` of it, in the
    * text without a mark: with `operations: 'known'` (what the server asks), or the whole hover (`all`, what the server
@@ -44,7 +52,7 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
   const hover = (client: LspClient, file: string, text: string, at: string, delta: number) =>
     client.request<Hover>('textDocument/hover', { textDocument: { uri: uriOf(file) }, position: positionAt(text, text.indexOf(at) + delta) });
 
-  it('answers what hoverAt answers on a fresh compiler with the same text, after an edit that moves the read before any stage ran', { timeout: compileLimit(12) }, async () => {
+  it.runIf(on('afterEdit'))('answers what hoverAt answers on a fresh compiler with the same text, after an edit that moves the read before any stage ran', { timeout: compileLimit(12) }, async () => {
     const root = project('moves');
     const item = join(root, 'src', 'TodoItem.tsx');
     const client = new LspClient(root);
@@ -87,7 +95,7 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
     }
   });
 
-  it('answers in a text that starts with a byte order mark, open as a buffer or as the file', { timeout: compileLimit(12) }, async () => {
+  it.runIf(on('byteOrderMark'))('answers in a text that starts with a byte order mark, open as a buffer or as the file', { timeout: compileLimit(12) }, async () => {
     const root = project('bom');
     const item = join(root, 'src', 'TodoItem.tsx');
     const marked = MARK + MOVED;
@@ -113,7 +121,7 @@ describe.each(['typescript', 'tsrs'])('hover in tactiql lsp on %s', (backend) =>
     }
   });
 
-  it('answers a hover asked at a version that changes before the worker has its text with nothing, never from another text', { timeout: compileLimit(10) }, async () => {
+  it.runIf(on('staleVersion'))('answers a hover asked at a version that changes before the worker has its text with nothing, never from another text', { timeout: compileLimit(10) }, async () => {
     const root = project('newer');
     const item = join(root, 'src', 'TodoItem.tsx');
     const client = new LspClient(root);

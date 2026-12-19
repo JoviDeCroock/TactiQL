@@ -2,12 +2,12 @@
  * Find references in `tactiql lsp --stdio`: every read of the field `readsAt` names, from its member in the generated
  * module or from a read in the code, at the places a fresh compiler given the same texts puts them, each in its file's
  * text as the editor has it (after a byte order mark, CR LF line ends); the member itself with `includeDeclaration`;
- * nothing for a version changed before the worker has its text. On both backends, on a copy of the todos example.
+ * nothing for a version changed before the worker has its text. On a copy of the todos example, on the backends `backendOf` names.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Compiler, loadConfig, readsAt } from '@tactiql/compiler';
+import { Compiler, loadConfig, readsAt, type BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { copyTodos, LspClient, positionAt, textAt, todos, uriOf, type Range } from './lspClient.ts';
@@ -25,6 +25,14 @@ type Location = { uri: string; range: Range };
 
 describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  /**
+   * The backend each test runs on. Both for the reads after an edit, which are readsAt's answer on the
+   * checker's texts; one for when the answer is asked again, byte order marks and a stale version, which
+   * test the server's ordering and positions (readsAt itself is compared on both by the compiler's tests).
+   */
+  const backendOf = { afterEdit: 'both', askedAgain: 'tsrs', byteOrderMark: 'typescript', staleVersion: 'tsrs' } as const satisfies Record<string, BackendName | 'both'>;
+  /** Whether the test runs on this backend (`backendOf`). */
+  const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
   /** Where the generated module declares `type.field`: the member's name, in the interface of the type. */
   const member = (types: string, type: string, field: string) => {
     // `export interface User {` or `export type User = {`.
@@ -70,7 +78,7 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
       context: { includeDeclaration },
     });
 
-  it('answers the reads readsAt lists on a fresh compiler with the same texts, from a read and from the generated member, after an edit that moves a read before any stage ran', { timeout: compileLimit(20) }, async () => {
+  it.runIf(on('afterEdit'))('answers the reads readsAt lists on a fresh compiler with the same texts, from a read and from the generated member, after an edit that moves a read before any stage ran', { timeout: compileLimit(20) }, async () => {
     const root = project('moves');
     const item = join(root, 'src', 'TodoItem.tsx');
     const generated = join(root, 'src', 'graphql.ts');
@@ -112,7 +120,7 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
     }
   });
 
-  it('answers in the texts the editor has when the answer comes, also after another document that holds a read changed while the worker answered', { timeout: compileLimit(20) }, async () => {
+  it.runIf(on('askedAgain'))('answers in the texts the editor has when the answer comes, also after another document that holds a read changed while the worker answered', { timeout: compileLimit(20) }, async () => {
     const root = project('other-moved');
     const item = join(root, 'src', 'TodoItem.tsx');
     const generated = join(root, 'src', 'graphql.ts');
@@ -139,7 +147,7 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
     }
   });
 
-  it('places reads in a file that starts with a byte order mark, open as a buffer or as the file, asked from it or from the member', { timeout: compileLimit(20) }, async () => {
+  it.runIf(on('byteOrderMark'))('places reads in a file that starts with a byte order mark, open as a buffer or as the file, asked from it or from the member', { timeout: compileLimit(20) }, async () => {
     const root = project('bom');
     const item = join(root, 'src', 'TodoItem.tsx');
     const generated = join(root, 'src', 'graphql.ts');
@@ -175,7 +183,7 @@ describe.each(['typescript', 'tsrs'])('find references in tactiql lsp on %s', (b
     }
   });
 
-  it('answers a request asked at a version that changes before the worker has its text with nothing, never from another text', { timeout: compileLimit(10) }, async () => {
+  it.runIf(on('staleVersion'))('answers a request asked at a version that changes before the worker has its text with nothing, never from another text', { timeout: compileLimit(10) }, async () => {
     const root = project('newer');
     const item = join(root, 'src', 'TodoItem.tsx');
     const client = new LspClient(root);

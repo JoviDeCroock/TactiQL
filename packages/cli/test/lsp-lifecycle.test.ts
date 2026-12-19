@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { generatedFiles, loadConfig } from '@tactiql/compiler';
+import { generatedFiles, loadConfig, type BackendName } from '@tactiql/compiler';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { runner } from '../src/runner.ts';
 import { childrenOf, copyTodos, LspClient, todos, uriOf, type Diagnostic } from './lspClient.ts';
@@ -39,6 +39,13 @@ const live = (pid: number) => childrenOf(pid).filter((child) => !child.stat.star
 
 describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  /**
+   * The backend each test runs on: one, alternating. Starting, restarting and stopping checkers is the
+   * server's, the same for either backend's checker process.
+   */
+  const backendOf = { restartsTogether: 'typescript', openedWhileShuttingDown: 'tsrs', endsCheck: 'typescript', schemaWarning: 'tsrs' } as const satisfies Record<string, BackendName>;
+  /** Whether the test runs on this backend (`backendOf`). */
+  const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
 
   const held = (client: LspClient, stage: string, from: number) =>
     client.next((message) => (message.method === 'tactiql/held' && (message.params as { stage: string }).stage === stage ? message.params as { generation: number } : undefined), from);
@@ -51,7 +58,7 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     }
   }
 
-  it('starts one checker for restarts that come together: two watched files in one notification, two documents opened in one read after a crash', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('restartsTogether'))('starts one checker for restarts that come together: two watched files in one notification, two documents opened in one read after a crash', { timeout: compileLimit(8) }, async () => {
     const root = project('single');
     // A config that ends the worker it is loaded in once a file named crash is there.
     rmSync(join(root, 'tactiql.config.json'));
@@ -100,7 +107,7 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     }
   });
 
-  it('gives a document opened while its project shuts down a new project, whose diagnostics the old one does not clear', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('openedWhileShuttingDown'))('gives a document opened while its project shuts down a new project, whose diagnostics the old one does not clear', { timeout: compileLimit(8) }, async () => {
     const root = project('reopen');
     const item = join(root, 'src', 'TodoItem.tsx');
     const uri = uriOf(item);
@@ -133,7 +140,7 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     }
   });
 
-  it('ends a check that runs when the project restarts or shuts down: nothing of it is published, no checker is left', { timeout: compileLimit(4) }, async () => {
+  it.runIf(on('endsCheck'))('ends a check that runs when the project restarts or shuts down: nothing of it is published, no checker is left', { timeout: compileLimit(4) }, async () => {
     const root = project('cut');
     const item = join(root, 'src', 'TodoItem.tsx');
     const uri = uriOf(item);
@@ -177,7 +184,7 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
     }
   });
 
-  it('warns once per start when the schema module on disk is not what codegen writes, and says nothing once it is', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('schemaWarning'))('warns once per start when the schema module on disk is not what codegen writes, and says nothing once it is', { timeout: compileLimit(8) }, async () => {
     const root = project('stale');
     const output = join(root, 'src', 'graphql.ts');
     const generated = generatedFiles(await loadConfig(root)).find((file) => file.path === output)!.code;

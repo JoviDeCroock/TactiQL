@@ -1,10 +1,11 @@
 /**
  * `tactiql lsp --stdio` against what `tactiql check` says for the same texts: the cases a QA round
- * found wrong, each driven over stdio on a copy of the todos example, on both backends.
+ * found wrong, each driven over stdio on a copy of the todos example, on the backends `backendOf` names.
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { runner } from '../src/runner.ts';
@@ -42,8 +43,17 @@ const covers = (text: string, diagnostic: Diagnostic, uri: string) =>
 
 describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  /**
+   * The backend each test runs on. Both where the outcome is the checker's answer after an edit of
+   * another module (an open document, a closed file). The others test publishing, positions, a fix's
+   * guard, restarts and commands around the compiler, whose answers the compiler's own tests compare on
+   * both backends: one, alternating.
+   */
+  const backendOf = { otherOpenDocument: 'both', closedFile: 'both', relatedEachEdit: 'typescript', changesInOrder: 'tsrs', dropOnEdit: 'typescript', diskUnderBuffer: 'tsrs', reopenedAsFile: 'typescript', twoUris: 'tsrs', closedFileFix: 'typescript', fullStage: 'tsrs', outsideTsconfig: 'typescript', commands: 'tsrs', duplicateFragment: 'typescript' } as const satisfies Record<string, BackendName | 'both'>;
+  /** Whether the test runs on this backend (`backendOf`). */
+  const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
 
-  it('checks every open document when one is edited: an edit in one adds and removes diagnostics of another, without a save', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('otherOpenDocument'))('checks every open document when one is edited: an edit in one adds and removes diagnostics of another, without a save', { timeout: compileLimit(8) }, async () => {
     const root = project('others');
     const item = join(root, 'src', 'TodoItem.tsx');
     const list = join(root, 'src', 'TodoList.tsx');
@@ -72,7 +82,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
   });
 
-  it('publishes what an edit makes true in a closed file, and clears it when the edit is undone, without a save', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('closedFile'))('publishes what an edit makes true in a closed file, and clears it when the edit is undone, without a save', { timeout: compileLimit(8) }, async () => {
     const root = project('dependents');
     const one = writeProjectFile(root, 'src/QAOne.tsx', reader('QAOne'));
     const two = writeProjectFile(root, 'src/QATwo.tsx', reader('QATwo'));
@@ -119,7 +129,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       return { client, item, uri: uriOf(item), was: covers(SIZED, diagnostic!, uriOf(item)) };
     }
 
-    it('moves its related location with each edit, not from where it was first (QA finding 15)', { timeout: compileLimit(8) }, async () => {
+    it.runIf(on('relatedEachEdit'))('moves its related location with each edit, not from where it was first (QA finding 15)', { timeout: compileLimit(8) }, async () => {
       const { client, item, uri, was } = await linked('related');
       try {
         const four = `// above\n${SIZED}`;
@@ -137,7 +147,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       }
     });
 
-    it('moves it through each change of one notification, in order (QA finding 14)', { timeout: compileLimit(8) }, async () => {
+    it.runIf(on('changesInOrder'))('moves it through each change of one notification, in order (QA finding 14)', { timeout: compileLimit(8) }, async () => {
       const { client, item, uri, was } = await linked('changes');
       try {
         const end = positionAt(SIZED, SIZED.length);
@@ -159,7 +169,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       }
     });
 
-    it('drops it at once when an edit changes the text it covers; the stage that knows it says it again if it is still true', { timeout: compileLimit(8) }, async () => {
+    it.runIf(on('dropOnEdit'))('drops it at once when an edit changes the text it covers; the stage that knows it says it again if it is still true', { timeout: compileLimit(8) }, async () => {
       const { client, item, uri } = await linked('touched');
       try {
         const touched = SIZED.replace('<Avatar user={todo.author} />', '<Avatar user={todo .author} />');
@@ -178,7 +188,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
   });
 
   describe('an open document', () => {
-    it('is what the checker reads when its file changes on disk and the editor keeps its text (QA finding 17)', { timeout: compileLimit(8) }, async () => {
+    it.runIf(on('diskUnderBuffer'))('is what the checker reads when its file changes on disk and the editor keeps its text (QA finding 17)', { timeout: compileLimit(8) }, async () => {
       const root = project('disk');
       const item = join(root, 'src', 'TodoItem.tsx');
       const client = new LspClient(root);
@@ -199,7 +209,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       }
     });
 
-    it('opened again with the text of its file is checked as the file, not as the text it had (QA finding 4)', { timeout: compileLimit(8) }, async () => {
+    it.runIf(on('reopenedAsFile'))('opened again with the text of its file is checked as the file, not as the text it had (QA finding 4)', { timeout: compileLimit(8) }, async () => {
       const root = project('reopen');
       const item = join(root, 'src', 'TodoItem.tsx');
       const client = new LspClient(root);
@@ -218,7 +228,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
       }
     });
 
-    it('under two URIs of one file: the one opened or changed last is checked; the other has its diagnostics while its text is the same (QA finding 12)', { timeout: compileLimit(8) }, async () => {
+    it.runIf(on('twoUris'))('under two URIs of one file: the one opened or changed last is checked; the other has its diagnostics while its text is the same (QA finding 12)', { timeout: compileLimit(8) }, async () => {
       const root = project('aliases');
       const mirror = `${root}-mirror`;
       symlinkSync(root, mirror);
@@ -251,7 +261,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     });
   });
 
-  it('offers a fix that edits a closed file only while the file is the text the fix was made for (QA finding 7)', { timeout: compileLimit(16) }, async () => {
+  it.runIf(on('closedFileFix'))('offers a fix that edits a closed file only while the file is the text the fix was made for (QA finding 7)', { timeout: compileLimit(16) }, async () => {
     const root = copyExample('next', join(scratch, `${backend}-closed-fix`));
     const config = join(root, 'tactiql.config.ts');
     writeFileSync(config, readFileSync(config, 'utf8').replace('serverComponents: true,', `serverComponents: true, snapshot: false, backend: '${backend}',`));
@@ -289,7 +299,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
   });
 
-  it('publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does, from the problems list too (QA finding 8)', { timeout: compileLimit(16) }, async () => {
+  it.runIf(on('fullStage'))('publishes in its full stage what tactiql check reports: a stale operations snapshot, with its fix, which writes it as codegen does, from the problems list too (QA finding 8)', { timeout: compileLimit(16) }, async () => {
     const root = project('snapshot');
     const item = join(root, 'src', 'TodoItem.tsx');
     const snapshot = join(root, 'tactiql.operations.graphql');
@@ -334,7 +344,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
   });
 
-  it('starts its project again when a tsconfig it extends from outside its root changes, and asks the editor to watch that file (QA finding 10)', { timeout: compileLimit(16) }, async () => {
+  it.runIf(on('outsideTsconfig'))('starts its project again when a tsconfig it extends from outside its root changes, and asks the editor to watch that file (QA finding 10)', { timeout: compileLimit(16) }, async () => {
     const root = copyTodos(join(scratch, `${backend}-outside`, 'app'), backend);
     const shared = join(root, '..', 'shared-tsconfig.json');
     writeFileSync(shared, JSON.stringify({ compilerOptions: { allowJs: true } }));
@@ -367,7 +377,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
   });
 
-  it('writes the commands its messages name as the project runs them, as the CLI prints them', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('commands'))('writes the commands its messages name as the project runs them, as the CLI prints them', { timeout: compileLimit(8) }, async () => {
     const root = project('commands');
     const nowhere = writeProjectFile(root, 'src/QANowhere.ts', "import { startQuery } from './nowhere';\nexport function QANowhere() { return startQuery().viewer.name; }\n");
     const client = new LspClient(root);
@@ -384,7 +394,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp as tactiql check on %s', (bac
     }
   });
 
-  it('publishes a duplicate fragment name that linking the edited module finds, before a save', { timeout: compileLimit(8) }, async () => {
+  it.runIf(on('duplicateFragment'))('publishes a duplicate fragment name that linking the edited module finds, before a save', { timeout: compileLimit(8) }, async () => {
     const root = project('duplicate');
     const list = writeProjectFile(root, 'src/qa/list.ts', "import type { Todo } from '../graphql';\nexport function Row(t: Todo) { return t.text; }\n");
     const qa = writeProjectFile(root, 'src/qa.ts', "import type { Todo } from './graphql';\nexport function list_Row(t: Todo) { return t.id; }\n");

@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { BackendName } from '@tactiql/compiler';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { applyEdits, bin, copyTodos, LspClient, positionAt, running, textAt, todos, uriOf, type Diagnostic } from './lspClient.ts';
@@ -46,8 +47,17 @@ function contents(root: string): Record<string, string> {
 
 describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
   const project = (name: string) => copyTodos(join(scratch, `${backend}-${name}`), backend);
+  /**
+   * The backend each test runs on. Both for the two stages of an edit and for changes on disk, where the
+   * outcome is the checker's answer after the edit. The others test positions, fixes, related
+   * locations, what each stage keeps, dropped results and the checkers' lifetime around the compiler,
+   * whose answers the compiler's own tests compare on both backends: one, alternating.
+   */
+  const backendOf = { twoStages: 'both', positions: 'tsrs', codeAction: 'typescript', relatedOtherFile: 'tsrs', stagesKeep: 'typescript', followsDisk: 'both', dropsOlder: 'tsrs', perProject: 'typescript', writesNothing: 'tsrs' } as const satisfies Record<string, BackendName | 'both'>;
+  /** Whether the test runs on this backend (`backendOf`). */
+  const on = (test: keyof typeof backendOf) => backendOf[test] === 'both' || backendOf[test] === backend;
 
-  it('publishes an unsaved buffer in two stages, an empty list once it is fixed, and leaves the file as it is', { timeout: compileLimit(12) }, async () => {
+  it.runIf(on('twoStages'))('publishes an unsaved buffer in two stages, an empty list once it is fixed, and leaves the file as it is', { timeout: compileLimit(12) }, async () => {
     const root = project('stages');
     const item = join(root, 'src', 'TodoItem.tsx');
     const uri = uriOf(item);
@@ -92,7 +102,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     }
   });
 
-  it('counts positions in UTF-16 against the text checked: CRLF, an emoji before the range, incremental changes, two open files', { timeout: compileLimit(12) }, async () => {
+  it.runIf(on('positions'))('counts positions in UTF-16 against the text checked: CRLF, an emoji before the range, incremental changes, two open files', { timeout: compileLimit(12) }, async () => {
     const root = project('positions');
     const item = join(root, 'src', 'TodoItem.tsx');
     const list = join(root, 'src', 'TodoList.tsx');
@@ -127,7 +137,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     }
   });
 
-  it('offers a fix as a code action that edits the buffer as tactiql check --fix edits the file', { timeout: compileLimit(16) }, async () => {
+  it.runIf(on('codeAction'))('offers a fix as a code action that edits the buffer as tactiql check --fix edits the file', { timeout: compileLimit(16) }, async () => {
     const root = project('fix');
     const item = join(root, 'src', 'TodoItem.tsx');
     const uri = uriOf(item);
@@ -177,7 +187,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     }
   });
 
-  it('relates a location in another file, of a buffer not on disk; closing that buffer leaves no file', { timeout: compileLimit(12) }, async () => {
+  it.runIf(on('relatedOtherFile'))('relates a location in another file, of a buffer not on disk; closing that buffer leaves no file', { timeout: compileLimit(12) }, async () => {
     const root = project('related');
     const item = join(root, 'src', 'TodoItem.tsx');
     const helper = join(root, 'src', 'describeTodo.ts');
@@ -210,7 +220,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     }
   });
 
-  it('keeps what a stage does not check: a link problem through the module stage, and other files until a stage covers them', { timeout: compileLimit(20) }, async () => {
+  it.runIf(on('stagesKeep'))('keeps what a stage does not check: a link problem through the module stage, and other files until a stage covers them', { timeout: compileLimit(20) }, async () => {
     const root = project('partial');
     const item = join(root, 'src', 'TodoItem.tsx');
     const list = join(root, 'src', 'TodoList.tsx');
@@ -277,7 +287,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     }
   });
 
-  it('follows the disk: a change under an edited buffer does not replace it, a closed buffer is the file again, files created, renamed, deleted', { timeout: compileLimit(20) }, async () => {
+  it.runIf(on('followsDisk'))('follows the disk: a change under an edited buffer does not replace it, a closed buffer is the file again, files created, renamed, deleted', { timeout: compileLimit(20) }, async () => {
     const root = project('disk');
     const item = join(root, 'src', 'TodoItem.tsx');
     const list = join(root, 'src', 'TodoList.tsx');
@@ -339,7 +349,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     }
   });
 
-  it('drops the result of a check of an older text, and publishes nothing of it',{ timeout: compileLimit(12) }, async () => {
+  it.runIf(on('dropsOlder'))('drops the result of a check of an older text, and publishes nothing of it',{ timeout: compileLimit(12) }, async () => {
     const root = project('stale');
     const item = join(root, 'src', 'TodoItem.tsx');
     const uri = uriOf(item);
@@ -379,7 +389,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     }
   });
 
-  it('runs a checker per project, stops one after its last document closes, and none is left after shutdown', { timeout: compileLimit(20) }, async () => {
+  it.runIf(on('perProject'))('runs a checker per project, stops one after its last document closes, and none is left after shutdown', { timeout: compileLimit(20) }, async () => {
     const one = project('one');
     const two = project('two');
     const first = join(one, 'src', 'TodoItem.tsx');
@@ -431,7 +441,7 @@ describe.each(['typescript', 'tsrs'])('tactiql lsp on %s', (backend) => {
     expect(running(client.child.pid!)).toBe(false);
   });
 
-  it('writes nothing into the project, with its schema module missing', { timeout: compileLimit(16) }, async () => {
+  it.runIf(on('writesNothing'))('writes nothing into the project, with its schema module missing', { timeout: compileLimit(16) }, async () => {
     const root = project('nowrite');
     rmSync(join(root, 'src', 'graphql.ts'));
     const before = contents(root);
