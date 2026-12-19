@@ -431,7 +431,8 @@ function spreadsOne(set: SelectionSet, targets: ReadonlySet<string>): boolean {
 export function operationsIncluding(compiler: Compiler, fragments: readonly { name: string; file: string }[]): readonly LinkedOperation[] {
   const state = stateOf(compiler);
   if (!fragments.length) return [];
-  if (state.project) return compiler.check().operations;
+  // The whole check held for this snapshot, when there is one: checking again re-reads every module's diagnostics.
+  if (state.project) return (compiler.checkedWhole() ?? compiler.check()).operations;
   // After a whole check of this snapshot every operation is linked, and says which modules' fragments it is made of:
   // no walk (which asks each module it reaches the names its functions are written under), a filter of those.
   const whole = compiler.checkedWhole();
