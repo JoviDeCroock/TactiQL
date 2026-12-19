@@ -34,12 +34,22 @@ const sources: readonly { name: string; setup: string; wrap: (element: string, b
 
 /** What the last component reads of the data, and what the document must have for it. */
 const reads = {
-  scalar: { fields: ['text', 'done'], first: (row: string) => `${row}.text`, second: (row: string) => `String(${row}.done)`, named: ['text', 'String(done)'], expect: [/\btext\b/, /\bdone\b/] },
-  nested: { fields: ['text', 'author'], first: (row: string) => `${row}.text`, second: (row: string) => `${row}.author?.name`, named: ['text', 'author?.name'], expect: [/\btext\b/, /\bauthor\b[^}]*\bname\b/] },
+  scalar: { fields: ['text', 'done'], paths: [['text'], ['done']], first: (row: string) => `${row}.text`, second: (row: string) => `String(${row}.done)`, named: ['text', 'String(done)'], expect: [/\btext\b/, /\bdone\b/] },
+  nested: { fields: ['text', 'author'], paths: [['text'], ['author', 'name']], first: (row: string) => `${row}.text`, second: (row: string) => `${row}.author?.name`, named: ['text', 'author?.name'], expect: [/\btext\b/, /\bauthor\b[^}]*\bname\b/] },
 } as const;
 
+type Read = (typeof reads)[keyof typeof reads];
+/** `'author.name'`, as a library takes a path. */
+const dotted = (path: readonly string[]) => `'${path.join('.')}'`;
+/** `['author', 'name']`. */
+const listed = (path: readonly string[]) => `[${path.map((key) => `'${key}'`).join(', ')}]`;
+const lodash = "import { get } from 'lodash';";
+const table = "import { createColumnHelper, getCoreRowModel, useReactTable, type ColumnDef } from 'tanstack-table-v8';";
+/** A table made of `columns` and the row: what it reads of the row is the library's. */
+const tabled = (row: string) => `<span>{String(useReactTable({ data: [${row}], columns, getCoreRowModel: getCoreRowModel() }))}</span>`;
+
 /** The forms of the last component's reads; `flag` reads one or the other. */
-const readForms: { name: string; flagged?: true; body: (read: (typeof reads)[keyof typeof reads], row: string) => { defs?: string; element: string } }[] = [
+const readForms: { name: string; flagged?: true; imports?: string; body: (read: Read, row: string) => { defs?: string; element: string } }[] = [
   { name: 'both', body: (read, row) => ({ element: `<span>{${read.first(row)}}{${read.second(row)}}</span>` }) },
   { name: 'flagged', flagged: true, body: (read, row) => ({ element: `<span>{flag ? ${read.first(row)} : ${read.second(row)}}</span>` }) },
   {
@@ -47,6 +57,40 @@ const readForms: { name: string; flagged?: true; body: (read: (typeof reads)[key
     body: (read, row) => ({ element: `(() => {\n    const { ${read.fields.join(', ')} } = ${row};\n    return <span>{${read.named[0]}}{${read.named[1]}}</span>;\n  })()` }),
   },
   { name: 'helper', body: (read, row) => ({ defs: `function label(row: Row) {\n  return [${read.first('row')}, ${read.second('row')}].join(' ');\n}`, element: `<span>{label(${row})}</span>` }) },
+  // Reads the compiler does not follow: a library given the row and a path, a table given columns (QA20a). The program
+  // must be refused, or the document must have both fields all the same. (In the run a package is a stub that gives back
+  // what it is given, nothing for `createColumnHelper()`: the values are not rendered, only their type.)
+  {
+    name: 'libraryPath',
+    imports: lodash,
+    body: (read, row) => ({ element: `<span>{typeof get(${row}, ${dotted(read.paths[0])})}{typeof get(${row}, ${dotted(read.paths[1])})}</span>` }),
+  },
+  {
+    name: 'libraryList',
+    imports: lodash,
+    body: (read, row) => ({ element: `<span>{typeof get(${row}, ${listed(read.paths[0])})}{typeof get(${row}, ${listed(read.paths[1])})}</span>` }),
+  },
+  {
+    name: 'columnKey',
+    imports: table,
+    body: (read, row) => ({ defs: `const columns: ColumnDef<Row>[] = [{ accessorKey: ${dotted(read.paths[0])} }, { accessorKey: ${dotted(read.paths[1])} }];`, element: tabled(row) }),
+  },
+  {
+    name: 'columnCell',
+    imports: `${lodash}\n${table}`,
+    body: (read, row) => ({
+      defs: `const columns: ColumnDef<Row>[] = [{ id: 'both', cell: ({ row }) => [get(row.original, ${listed(read.paths[0])}), get(row.original, ${listed(read.paths[1])})].join(' ') }];`,
+      element: tabled(row),
+    }),
+  },
+  {
+    name: 'columnAccessor',
+    imports: `${lodash}\n${table}`,
+    body: (read, row) => ({
+      defs: `const helper = createColumnHelper<Row>();\nconst columns = helper ? [helper.accessor((row) => [get(row, ${dotted(read.paths[0])}), get(row, ${dotted(read.paths[1])})].join(' '), { id: 'both' })] : [];`,
+      element: tabled(row),
+    }),
+  },
 ];
 
 /**
@@ -60,14 +104,32 @@ const receivers: { name: string; type: (read: keyof typeof reads, withoutId: boo
   { name: 'structural', type: (read) => (read === 'scalar' ? '{ text: string; done: boolean; extra?: number; id?: string }' : '{ text: string; author?: { name: string } | null; extra?: number; id?: string }') },
 ];
 
-/** How a component is written: `name`, its props `Props`, its body an element given `todo` and `flag` (or `props`). */
-const steps: { name: string; callable: boolean; define: (name: string, params: string, body: string) => string }[] = [
+/**
+ * How a component is written: `name`, its props `Props`, its body an element given `todo` and `flag` (or `props`).
+ * `compare` is what memo's comparator compares, for the step that has one.
+ */
+const steps: { name: string; callable: boolean; define: (name: string, params: string, body: string, compare: string) => string }[] = [
   { name: 'function', callable: true, define: (name, params, body) => `function ${name}(${params}: Props) {\n  return ${body};\n}` },
   { name: 'fc', callable: true, define: (name, params, body) => `const ${name}: FC<Props> = (${params}) => ${body};` },
   { name: 'forwardRef', callable: false, define: (name, params, body) => `const ${name} = forwardRef<HTMLSpanElement, Props>((${params}, ref) => <span ref={ref}>{${body}}</span>);` },
   { name: 'callSignature', callable: true, define: (name, params, body) => `interface ${name}Type {\n  (props: Props): ReactNode | Promise<ReactNode>;\n}\nconst ${name}: ${name}Type = (${params}) => ${body};` },
   { name: 'memo', callable: false, define: (name, params, body) => `const ${name} = memo(function ${name}Inner(${params}: Props) {\n  return ${body};\n});` },
   { name: 'aliased', callable: false, define: (name, params, body) => `const ${name}Wrapped = memo((${params}: Props) => ${body});\nconst ${name} = ${name}Wrapped;` },
+  // memo with a comparator: React calls it with the props, out of the compiler's sight (QA20a 126).
+  {
+    name: 'memoCompared',
+    callable: false,
+    define: (name, params, body, compare) => `const ${name} = memo(function ${name}Inner(${params}: Props) {\n  return ${body};\n}, (before, after) => ${compare});`,
+  },
+  // A class component whose field renders from `this.props` (QA20a 127).
+  {
+    name: 'classField',
+    callable: false,
+    define: (name, params, body) => {
+      const view = params === 'props' ? body.replace(/\{\.\.\.props\}/g, '{...this.props}') : `{\n    const ${params} = this.props;\n    return ${body};\n  }`;
+      return `class ${name} extends Component<Props> {\n  view = () => ${view};\n  render() {\n    return this.view();\n  }\n}`;
+    },
+  },
 ];
 
 /** How a component hands the data to the next: as a prop, its props spread, or calling it. */
@@ -101,7 +163,8 @@ export function generate(seed: number): Generated {
   // Each component but the last hands the data on; a call only to one that is a function. Inside an element (`forwardRef`)
   // the call's result is a child, which an FC's result (`ReactNode | Promise<ReactNode>`), or one that returns it, may
   // not be: a forwardRef component hands on as an element.
-  const callableIn = (index: number) => chain[index + 1]!.callable && chain[index]!.name !== 'forwardRef';
+  // A class's render may not return a call's result either.
+  const callableIn = (index: number) => chain[index + 1]!.callable && chain[index]!.name !== 'forwardRef' && chain[index]!.name !== 'classField';
   const handed = chain.slice(0, -1).map((_, index) => {
     const callable = callableIn(index);
     const options = handings.filter((handing) => handing.element('Next', callable) !== undefined);
@@ -113,12 +176,16 @@ export function generate(seed: number): Generated {
   const names = chain.map((_, index) => `Step${index + 1}`);
   const definitions: string[] = [];
   const last = form.body(reads[read], 'todo');
+  // A comparator compares a field of the author nothing else reads, where the row has one, so that the document must have
+  // it too; otherwise the text.
+  const comparesId = read === 'nested' && receiver.name !== 'structural' && chain.some((step) => step.name === 'memoCompared');
+  const compare = comparesId ? 'before.todo.author?.id === after.todo.author?.id' : 'before.todo.text === after.todo.text';
   // The last component reads; it is given `{ todo, flag }` whatever hands it the data.
-  definitions.push(chain.at(-1)!.define(names.at(-1)!, '{ todo, flag }', `${last.element}`));
+  definitions.push(chain.at(-1)!.define(names.at(-1)!, '{ todo, flag }', `${last.element}`, compare));
   for (let index = chain.length - 2; index >= 0; index--) {
     const handing = handed[index]!;
     const element = handing.element(names[index + 1]!, callableIn(index))!;
-    definitions.unshift(chain[index]!.define(names[index]!, handing.params, element));
+    definitions.unshift(chain[index]!.define(names[index]!, handing.params, element, compare));
   }
 
   const inMap = source.name === 'mapped';
@@ -128,7 +195,8 @@ export function generate(seed: number): Generated {
   const element = `<${names[0]} todo={${given}} flag={flag} />`;
   const body = inMap ? source.wrap(element, before) : `${before ? `${before}\n  ` : ''}${source.wrap(element, '')}`;
   const text = "import { startQuery, type Todo } from '../graphql';\n" +
-    "import { forwardRef, memo, type FC, type ReactNode } from 'react';\n\n" +
+    "import { Component, forwardRef, memo, type FC, type ReactNode } from 'react';\n" +
+    `${form.imports ? `${form.imports}\n` : ''}\n` +
     `type Row = ${receiver.type(read, transform.name === 'rest')};\ntype Props = { todo: Row; flag: boolean };\n` +
     `${last.defs ? `${last.defs}\n` : ''}\n${definitions.join('\n\n')}\n\n` +
     `export function Cell({ flag }: { flag: boolean }) {\n  ${source.setup}\n  ${body}\n}\n`;
@@ -137,7 +205,7 @@ export function generate(seed: number): Generated {
     seed,
     name: `generated_${seed}`,
     source: text,
-    expect: reads[read].expect,
+    expect: comparesId ? [...reads[read].expect, /\bauthor\b[^}]*\bid\b/] : reads[read].expect,
     axes: {
       source: source.name,
       read,
