@@ -175,13 +175,14 @@ describe('the publisher', () => {
     const shift = aliased.indexOf('user.avatar');
     expect(diagnostic!.relatedInformation).toEqual([{ location: { uri: alias.uri, range: new LineIndex(aliased).range(shift, shift + 'user.avatar'.length) }, message: 'Caller' }]);
 
-    // A third URI of the same text: nothing moves.
+    // A third URI of the same text: nothing moves (the location is named by the URI checked now).
     const same: Document = { uri: 'file:///qa/Same.tsx', path: caller, version: 1, text: aliased, overlaid: true };
     opened.get(caller)!.set(same.uri, same);
     documents.set(caller, same);
     files.activated(same, aliased);
     files.publish(job('module', [owner], []));
-    expect(sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics[0]!.relatedInformation).toEqual(diagnostic!.relatedInformation);
+    expect(sent.filter((each) => each.uri === pathToFileURL(owner).href).at(-1)!.diagnostics[0]!.relatedInformation)
+      .toEqual([{ ...diagnostic!.relatedInformation![0]!, location: { ...diagnostic!.relatedInformation![0]!.location, uri: same.uri } }]);
 
     // A fourth whose text differs inside the related expression: it has no place there, and is dropped, the diagnostic kept.
     const inside = aliased.replace('user.avatar', 'user.av_atar');
