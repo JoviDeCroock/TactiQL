@@ -1523,6 +1523,9 @@ export const insertKeysComputed = (): number => insertKeys;
 /** For tests: the items copied into the lists inserts made, a count that must not grow with each insert's list. */
 let insertCopies = 0;
 export const insertItemsCopied = (): number => insertCopies;
+/** For tests: the inserts looked at for the objects of query data, a count that must not grow with the inserts for each object. */
+let insertLooks = 0;
+export const insertsLookedAt = (): number => insertLooks;
 
 /**
  * The entity keys of a list's items (an edge's node's where `edges`), by the list: what an insert
@@ -1623,6 +1626,30 @@ function apply(
   };
   const lastOf = (list: Growing): unknown => (list.back.length ? list.back.at(-1) : list.base.length ? list.base.at(-1) : list.front[0]);
   const firstOf = (list: Growing): unknown => (list.front.length ? list.front.at(-1) : list.base.length ? list.base[0] : list.back[0]);
+  /**
+   * The inserts by the object whose list they go into (`null`: the root's), and those found
+   * another way (a feed's page, a place in the data), indexed once an application: an object
+   * looks at the inserts that can go into its lists, in their order, not at every insert.
+   */
+  let insertIndex: { readonly byParent: Map<string | null, Inserted[]>; readonly other: Inserted[]; readonly order: Map<Inserted, number> } | undefined;
+  const insertsAt = (own: string | undefined, path: string): readonly Inserted[] => {
+    if (!insertIndex) {
+      const index = (insertIndex = { byParent: new Map<string | null, Inserted[]>(), other: [] as Inserted[], order: new Map<Inserted, number>() });
+      merged.inserts.forEach((inserted, at) => {
+        index.order.set(inserted, at);
+        if (inserted.feed !== undefined || inserted.place) index.other.push(inserted);
+        else if (inserted.parent !== undefined) {
+          const those = index.byParent.get(inserted.parent);
+          if (those) those.push(inserted);
+          else index.byParent.set(inserted.parent, [inserted]);
+        }
+      });
+    }
+    const index = insertIndex;
+    const found = [index.other, (!path && index.byParent.get(null)) || [], (own !== undefined && index.byParent.get(own)) || []].filter((those) => those.length);
+    if (found.length < 2) return found[0] ?? [];
+    return found.flat().sort((a, b) => index.order.get(a)! - index.order.get(b)!);
+  };
   /** The list the inserts made: once, after the pass. */
   const made = (list: Growing): readonly unknown[] => {
     if (!list.front.length && !list.back.length) return list.base;
@@ -1932,7 +1959,8 @@ function apply(
   const insertInto = (object: Record<string, unknown>, own: string | undefined, path: string, trail: readonly (string | number)[] | undefined, typed = path): Record<string, unknown> => {
     // The lists the inserts add to, by field: a list, or a connection's edges and nodes.
     const lists = new Map<string, { plain?: Growing; edges?: Growing; nodes?: Growing }>();
-    for (const inserted of merged.inserts) {
+    for (const inserted of insertsAt(own, path)) {
+      insertLooks++;
       let name: string | undefined;
       if (inserted.feed !== undefined) {
         if (!targets.has(inserted)) targets.set(inserted, feedTargetOf(inserted, pageOf(inserted)));

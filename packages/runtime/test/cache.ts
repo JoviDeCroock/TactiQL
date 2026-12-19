@@ -11,7 +11,7 @@ import { fromPromise, mergeMap, pipe } from 'wonka';
 import { painted } from './preact-frames.ts';
 import { temporaryId, toDocument, type OperationArtifact, type Pages } from '../src/index.ts';
 import type { NextCallback, PageCallback, PageVariables } from '../src/pages.ts';
-import { insertItemsCopied, insertKeysComputed, overlayCount } from '../src/optimistic.ts';
+import { insertItemsCopied, insertKeysComputed, insertsLookedAt, overlayCount } from '../src/optimistic.ts';
 import { connect } from '../src/client.ts';
 import { mock, requestLog } from '../src/testing.ts';
 import { createServer, gate, query, show, sleep, watchdog } from './optimistic.ts';
@@ -690,6 +690,7 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
         const before = renders;
         const keyed = insertKeysComputed();
         const copied = insertItemsCopied();
+        const looked = insertsLookedAt();
         for (let index = 0; index < 250; index++) transport.push({ id: `e${index}`, done: false });
         await until(() => expect(text()).toBe(`${ALL} ${ids(0, 250)}`));
         for (let index = 250; index < 500; index++) {
@@ -704,6 +705,9 @@ export function cacheScenarios(view: Omit<View, 'reset'>, forward: Bindings & { 
         // Each application of the overlay makes the list once, after its inserts (it was a copy of the
         // list for each insert: 43 million items copied here).
         expect(insertItemsCopied() - copied).toBeLessThan(2 * 500 * 505);
+        // An object of the data looks at the inserts into its own lists, not at every insert (each row
+        // looked at each event's: 85 million looks here).
+        expect(insertsLookedAt() - looked).toBeLessThan(2 * 500 * 500);
         expect(overlayCount(client)).toBe(1);
         // A render per burst of events, not per event.
         expect(renders - before).toBeLessThanOrEqual(12);
