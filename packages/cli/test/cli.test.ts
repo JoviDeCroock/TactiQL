@@ -1574,7 +1574,8 @@ describe('tactiql agents', () => {
     const rows = stdout.split('\n').filter((line) => /^\| TACTIQL\d{4} \| /.test(line));
     expect(rows).toHaveLength(explained.length);
     // Then the costs topic's line in the index, the workflow's step after a change (tactiql diff) and diff's JSON: 3 lines.
-    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352.)
+    // (397, then 400: three lines for what a library reads by name, TACTIQL1013 and TACTIQL1352. Then 399: each command
+    // a line, its --json fields and why's kinds in `tactiql agents commands`, whose line the index gains.)
     expect(stdout.split('\n').length - rows.length).toBeLessThanOrEqual(400);
     // The index: a line per topic, the task and what goes wrong, and the command.
     for (const topic of TOPIC_NAMES) expect(stdout).toContain(`→ \`pnpm exec tactiql agents ${topic}\`\n`);
@@ -1597,6 +1598,8 @@ describe('tactiql agents', () => {
     again: 105,
     // tactiql diff's output for a list field and for a mutation's response, the fix of the first, the snapshot file.
     costs: 90,
+    // Each command's --json fields; a component, what why says of its line, and what each kind means; a diagnostic's shape.
+    commands: 60,
   };
 
   it('--topics lists the topics; a topic, or another name of it, prints it; each fits its budget', async () => {
