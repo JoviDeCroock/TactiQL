@@ -3,15 +3,15 @@
  * arg)` in components, `api.pages()` in loops and `api.preload()` for the first page, in
  * any module. One operation per definition, with what every reader reads.
  */
-import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { compileLimit } from '../../../vitest.shared.ts';
 import { BuildSession, Compiler, resolveConfig, why, type BackendName, type Diagnostic } from '../src/index.ts';
+import { runtimeStub } from './projectRuntime.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const runtime = join(here, '..', '..', 'runtime', 'src');
 const scratch = join(here, '.scratch', `feed-definitions-${process.pid}`);
 
 const SDL = `
@@ -150,10 +150,10 @@ function write(name: string, files: Record<string, string>): string {
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
       target: 'es2023', lib: ['es2023', 'dom'], module: 'esnext', jsx: 'react-jsx', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-      paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
     },
     include: ['src'],
   }));
+  copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
   for (const [file, text] of Object.entries(files)) writeFileSync(join(root, 'src', file), text);
   return root;
 }

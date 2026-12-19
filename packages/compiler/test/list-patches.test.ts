@@ -4,17 +4,13 @@
  * list of references to objects already on screen, which each query shows from its own
  * items; a list with an object that is not in it is an insert, and the help writes it out.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BackendName } from '../src/backend.ts';
 import { Compiler, resolveConfig, type Diagnostic } from '../src/index.ts';
-
-const runtime = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'runtime', 'src');
-
-
+import { runtimeStub } from './projectRuntime.ts';
 
 const SDL = `
 type Query { todos: [Todo!]! }
@@ -66,10 +62,10 @@ describe.each<BackendName>(['typescript', 'tsrs'])('a patch that writes a list o
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({
       compilerOptions: {
         target: 'es2023', module: 'esnext', jsx: 'preserve', moduleResolution: 'bundler', strict: true, noEmit: true, skipLibCheck: true, types: [],
-        paths: { '@tactiql/runtime': [join(runtime, 'index.ts')], '@tactiql/runtime/*': [join(runtime, '*.ts')] },
       },
       include: ['src'],
     }));
+    copyFileSync(runtimeStub, join(root, 'src', 'runtime.d.ts'));
     for (const [name, text] of Object.entries(FILES)) writeFileSync(join(root, 'src', name), text);
     const config = resolveConfig({ root, schema: 'schema.graphql', backend });
     compiler = await Compiler.create(config);

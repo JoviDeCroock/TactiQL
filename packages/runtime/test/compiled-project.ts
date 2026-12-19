@@ -25,26 +25,33 @@ export function fixtureTsconfig(jsxImportSource: Framework) {
   });
 }
 
+/** What one compile of a project wrote: each module's code before the runtime is pointed at, and its diagnostics. */
+interface Compiled {
+  framework: Framework;
+  modules: [file: string, code: string, transformed: boolean][];
+  notes: string[];
+}
+
 /**
- * Compiles `files` (under src/) against `sdl` and imports `entry` from the output; a diagnostic of a code in `allowed` is no error.
- * `inspect` is given the compiler before it closes, and the project's directory. `edit` changes a compiled module before it is
- * written (an artifact as an older compiler wrote it).
+ * The compiles of this file's projects, by everything but the framework. A project compiled for React and for Preact
+ * differs only in the runtime entry its modules import (`@tactiql/runtime/react` or `/preact`, codegen's `runtime`):
+ * the second framework's build takes the first one's modules with that entry swapped, and asks the checker nothing.
+ * `TACTIQL_TEST_COMPILE_BOTH=1` compiles both and fails where they differ otherwise.
  */
-export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}, allowed: readonly string[] = [], inspect?: (compiler: Compiler, root: string) => void, edit?: (file: string, code: string) => string) {
-  const root = join(scratch, `${name}-${framework}`);
+const compiles = new Map<string, Promise<Compiled>>();
+
+const swapRuntime = (code: string, from: Framework, to: Framework) => code.replace(new RegExp(`(["'])@tactiql/runtime/${from}\\1`, 'g'), `$1@tactiql/runtime/${to}$1`);
+
+async function compile(root: string, framework: Framework, sdl: string, files: Record<string, string>, config: Record<string, unknown>, allowed: readonly string[], inspect?: (compiler: Compiler, root: string) => void, edit?: (file: string, code: string) => string): Promise<Compiled> {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(join(root, 'src'), { recursive: true });
-  const tsconfig = fixtureTsconfig(framework);
   writeFileSync(join(root, 'schema.graphql'), sdl);
-  writeFileSync(join(root, 'tsconfig.json'), tsconfig);
+  writeFileSync(join(root, 'tsconfig.json'), fixtureTsconfig(framework));
   for (const [file, source] of Object.entries(files)) writeFileSync(join(root, 'src', file), source);
   const resolved = resolveConfig({ root, schema: 'schema.graphql', backend: 'typescript', runtime: `@tactiql/runtime/${framework}`, ...config });
   const compiler = await Compiler.create(resolved);
   try {
-    const out = join(root, 'out');
-    mkdirSync(join(out, 'src'), { recursive: true });
-    writeFileSync(join(out, 'tsconfig.json'), tsconfig);
-    const compiled: Record<string, string> = {};
+    const modules: Compiled['modules'] = [];
     const notes: string[] = [];
     // The generated companions too (`graphql.cache.ts` with `graphcache: true`), as the schema module.
     const companions = ['graphql.cache.ts'].filter((file) => existsSync(join(root, 'src', file)));
@@ -56,17 +63,49 @@ export async function build(name: string, framework: Framework, sdl: string, fil
       notes.push(...said);
       if (errors.length) throw new Error(errors.join('\n'));
       const code = result?.code === undefined ? readFileSync(path, 'utf8') : edit ? edit(file, result.code) : result.code;
-      if (result) compiled[file] = code;
-      const pointed = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
-      writeFileSync(join(out, 'src', file), pointed);
+      modules.push([file, code, !!result]);
     }
     inspect?.(compiler, root);
-    const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;
-    // `out`: the compiled modules, for a test that imports another one than `entry`.
-    return { exports, compiled, notes, out: join(out, 'src') };
+    return { framework, modules, notes };
   } finally {
     compiler.close();
   }
+}
+
+/**
+ * Compiles `files` (under src/) against `sdl` and imports `entry` from the output; a diagnostic of a code in `allowed` is no error.
+ * `inspect` is given the compiler before it closes, and the project's directory. `edit` changes a compiled module before it is
+ * written (an artifact as an older compiler wrote it).
+ */
+export async function build(name: string, framework: Framework, sdl: string, files: Record<string, string>, entry: string, config: Record<string, unknown> = {}, allowed: readonly string[] = [], inspect?: (compiler: Compiler, root: string) => void, edit?: (file: string, code: string) => string) {
+  const root = join(scratch, `${name}-${framework}`);
+  // A build that inspects the compiler or edits its output compiles on its own.
+  const key = inspect || edit ? undefined : JSON.stringify([name, sdl, files, entry, config, allowed]);
+  let made = key === undefined ? undefined : compiles.get(key);
+  if (made && process.env.TACTIQL_TEST_COMPILE_BOTH) {
+    const [other, own] = [await made, await compile(root, framework, sdl, files, config, allowed, inspect, edit)];
+    const swapped = other.modules.map(([file, code, transformed]) => [file, swapRuntime(code, other.framework, framework), transformed]);
+    if (JSON.stringify(swapped) !== JSON.stringify(own.modules) || JSON.stringify(other.notes) !== JSON.stringify(own.notes)) throw new Error(`${name}: the ${framework} compile differs from the ${other.framework} one by more than the runtime entry`);
+  }
+  if (!made) {
+    made = compile(root, framework, sdl, files, config, allowed, inspect, edit);
+    if (key !== undefined) compiles.set(key, made);
+  }
+  const compiledFor = await made;
+  const out = join(root, 'out');
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(join(out, 'src'), { recursive: true });
+  writeFileSync(join(out, 'tsconfig.json'), fixtureTsconfig(framework));
+  const compiled: Record<string, string> = {};
+  for (const [file, written, transformed] of compiledFor.modules) {
+    const code = swapRuntime(written, compiledFor.framework, framework);
+    if (transformed) compiled[file] = code;
+    const pointed = code.replace(/(["'])@tactiql\/runtime(?:\/(\w+))?\1/g, (_match, quote: string, runtimeEntry: string | undefined) => `${quote}${join(sources, `${runtimeEntry ?? 'index'}.ts`)}${quote}`);
+    writeFileSync(join(out, 'src', file), pointed);
+  }
+  const exports = (await import(pathToFileURL(join(out, 'src', entry)).href)) as Record<string, any>;
+  // `out`: the compiled modules, for a test that imports another one than `entry`.
+  return { exports, compiled, notes: [...compiledFor.notes], out: join(out, 'src') };
 }
 
 /** The cache's rule after a mutation, as the project's cache has it (`compiler.afterMutation`). */

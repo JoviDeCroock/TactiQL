@@ -19,24 +19,30 @@ const config = join(scratch, 'tactiql.config.json');
 writeFileSync(config, JSON.stringify({ root: fixture, schema: 'schema.graphql', backend: 'typescript' }));
 
 /**
- * Commands on the fixtures run in this process, on the built CLI's entry (`main`), with one
+ * Commands run in this process, on the built CLI's entry (`main`). On the fixtures, with one
  * compiler per config kept between them: the projects they run in do not change while
- * these tests run. A test that writes files runs the CLI in a process of its own on a copy
- * (`tactiqlIn`), and so do the tests of what crosses the process boundary (`tactiqlProcess`:
- * the exit code, stdout as one JSON document, stderr). TACTIQL_CLI_TEST_PROCESS=1 runs every
- * command in a process of its own, as before; TACTIQL_CLI_TEST_LOG=<file> appends what each
- * printed there, to compare the two.
+ * these tests run. A test that writes files runs each command on a copy with a compiler of its
+ * own, closed after it, as a process of its own would (`tactiqlIn`). The tests of what crosses
+ * the process boundary run the CLI in a process of its own (`tactiqlProcess`: the exit code,
+ * stdout as one JSON document, stderr). TACTIQL_CLI_TEST_PROCESS=1 runs every command in a
+ * process of its own, as before; TACTIQL_CLI_TEST_LOG=<file> appends what each printed there,
+ * to compare the two.
  */
 const inProcess = process.env.TACTIQL_CLI_TEST_PROCESS !== '1';
 const compilers = new Map<string, Compiler>();
+/** Whether the command running has a compiler of its own (`tactiqlIn`). */
+let ownCompiler = false;
 useCompilerPool({
   take: async (resolved) => {
+    if (ownCompiler) return Compiler.create(resolved);
     const key = JSON.stringify(resolved);
     let compiler = compilers.get(key);
     if (!compiler) compilers.set(key, (compiler = await Compiler.create(resolved)));
     return compiler;
   },
-  give: () => {},
+  give: (compiler) => {
+    if (ownCompiler) compiler.close();
+  },
 });
 
 afterAll(() => {
@@ -50,22 +56,28 @@ interface Run {
   stderr: string;
 }
 
-/** Runs the CLI's entry here, in a directory, as `node bin/tactiql.js ...args` would there, capturing what it prints and its exit code. */
-async function runHere(cwd: string, args: string[]): Promise<Run> {
+/**
+ * Runs the CLI's entry here, in a directory, as `node bin/tactiql.js ...args` would there, capturing what it prints and its exit code;
+ * on a compiler of its own with `own`.
+ */
+async function runHere(cwd: string, args: string[], own = false): Promise<Run> {
   const out: string[] = [];
   const err: string[] = [];
-  const saved = { log: console.log, error: console.error, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };
+  const saved = { log: console.log, error: console.error, warn: console.warn, write: process.stdout.write, exitCode: process.exitCode, color: process.env.NO_COLOR };
   console.log = (...values: unknown[]) => void out.push(`${format(...values)}\n`);
-  console.error = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
+  console.error = console.warn = (...values: unknown[]) => void err.push(`${format(...values)}\n`);
   process.stdout.write = ((chunk: string | Uint8Array) => (out.push(String(chunk)), true)) as typeof process.stdout.write;
   process.env.NO_COLOR = '1';
   process.exitCode = undefined;
+  ownCompiler = own;
   try {
     await main([...args, '--cwd', cwd]);
     return { status: typeof process.exitCode === 'number' ? process.exitCode : Number(process.exitCode ?? 0), stdout: out.join(''), stderr: err.join('') };
   } finally {
+    ownCompiler = false;
     console.log = saved.log;
     console.error = saved.error;
+    console.warn = saved.warn;
     process.stdout.write = saved.write;
     process.exitCode = saved.exitCode;
     if (saved.color === undefined) delete process.env.NO_COLOR;
@@ -1062,10 +1074,9 @@ describe('tactiql CLI', () => {
   });
 });
 
-/** Runs the built CLI in a directory, without the fixture's config. */
-function tactiqlIn(cwd: string, ...args: string[]) {
-  const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' }, maxBuffer: 64 * 1024 * 1024 });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr, json: args.includes('--json') ? JSON.parse(result.stdout) : undefined };
+/** Runs the CLI in a directory, without the fixture's config, on a compiler of its own: the test may change the project between commands. */
+async function tactiqlIn(cwd: string, ...args: string[]) {
+  return answer(args, inProcess ? await runHere(cwd, args, true) : runProcess(cwd, args));
 }
 
 /** A copy of the project the bundler plugins are tested with, with a config; without its module with an error unless asked. */
@@ -1095,7 +1106,7 @@ describe('tactiql print', () => {
     expect(text).not.toContain('no operation includes it');
   });
 
-  it('says a feed is read from its end ({ previous }); --json gives its direction', () => {
+  it('says a feed is read from its end ({ previous }); --json gives its direction', async () => {
     const dir = mkdtempSync(join(scratch, 'previous-'));
     mkdirSync(join(dir, 'src'));
     cpSync(join(fixture, 'tsconfig.json'), join(dir, 'tsconfig.json'));
@@ -1114,11 +1125,11 @@ export function Chat({ channel }: { channel: string }) {
   return <ul>{feed.pages.flatMap((page) => page.edges).map((edge) => <li key={edge.node.id}>{edge.node.text}</li>)}</ul>;
 }
 `);
-    const text = tactiqlIn(dir, 'print', 'src/Chat.tsx');
+    const text = await tactiqlIn(dir, 'print', 'src/Chat.tsx');
     expect(text.status).toBe(0);
     expect(text.stdout).toContain('# typenames: Message, MessageConnection, MessageEdge, PageInfo\n' +
       '# a feed read from its end ({ previous }): page one is the newest, loadPrevious() asks the page before the first loaded\n');
-    const { json } = tactiqlIn(dir, 'print', 'src/Chat.tsx', '--json');
+    const { json } = await tactiqlIn(dir, 'print', 'src/Chat.tsx', '--json');
     expect(json.operations).toMatchObject([{ name: 'Chat_feedPagesQuery', direction: 'previous' }]);
   });
 
@@ -1148,26 +1159,26 @@ export function Chat({ channel }: { channel: string }) {
 });
 
 describe("tactiql print: a <Later>'s retry", () => {
-  it('says for each part what its retry asks: the part alone by its object\'s key, persisted with the query, or the whole query and why', () => {
+  it('says for each part what its retry asks: the part alone by its object\'s key, persisted with the query, or the whole query and why', async () => {
     const root = join(scratch, 'later-retry');
     cpSync(join(here, '..', '..', 'compiler', 'test', 'fixtures', 'later'), root, { recursive: true });
     writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', refetch: { Todo: 'todo' } }));
-    const page = tactiqlIn(root, 'print', 'src/later/page.tsx');
+    const page = await tactiqlIn(root, 'print', 'src/later/page.tsx');
     expect(page.status).toBe(0);
     expect(page.stdout).toMatch(/\n# <Later> page_TodoPage_Comments: a retry asks the part alone, by todo\(id:\): page_TodoPage_Comments_retry · id [0-9a-f]{12}\n/);
-    const { json } = tactiqlIn(root, 'print', 'src/later/page.tsx', '--json');
+    const { json } = await tactiqlIn(root, 'print', 'src/later/page.tsx', '--json');
     expect(json.operations[0].retries).toEqual([{
       label: 'page_TodoPage_Comments',
       alone: { operation: 'page_TodoPage_Comments_retry', id: expect.stringMatching(/^[0-9a-f]{64}$/), by: 'todo', document: expect.stringContaining('todo(id: $key_id)') },
     }]);
-    expect(tactiqlIn(root, 'print', 'src/later/list.tsx').stdout).toContain('# <Later> list_Row_Comments: a retry asks the whole query: the part is in each item of todos\n');
+    expect((await tactiqlIn(root, 'print', 'src/later/list.tsx')).stdout).toContain('# <Later> list_Row_Comments: a retry asks the whole query: the part is in each item of todos\n');
   }, compileLimit(2));
 });
 
 describe('tactiql transform', () => {
   it('writes the compiled project with source maps, which tsc compiles', async () => {
     const root = project('transform');
-    const { status, json } = tactiqlIn(root, 'transform', '--out-dir', 'out', '--json');
+    const { status, json } = await tactiqlIn(root, 'transform', '--out-dir', 'out', '--json');
     expect(status).toBe(0);
     expect(json).toMatchObject({ version: 1, ok: true, diagnostics: [] });
     expect(json.operations.map((operation: { name: string }) => operation.name)).toEqual(['app_viewerNameQuery', 'app_todoLinesQuery']);
@@ -1208,7 +1219,7 @@ describe('tactiql transform', () => {
     const root = join(scratch, 'transform-dependencies');
     cpSync(join(here, '..', '..', 'vite-plugin', 'test', 'vitest-fixture'), root, { recursive: true });
     linkRuntime(root);
-    const { status, json } = tactiqlIn(root, 'transform', 'src/queries.ts', 'src/card.ts', 'src/contact.ts', 'src/badge.ts', '--out-dir', 'out', '--json');
+    const { status, json } = await tactiqlIn(root, 'transform', 'src/queries.ts', 'src/card.ts', 'src/contact.ts', 'src/badge.ts', '--out-dir', 'out', '--json');
     expect(status).toBe(0);
     // The linked runtime's declarations (its real path is outside the root and node_modules), and its package.json, are dependencies too: a
     // new build of it compiles the modules again. Below, the files under the root.
@@ -1237,13 +1248,13 @@ describe('tactiql transform', () => {
   it("compiles a monorepo's shared package outside the root, written by its path from the directory above both", async () => {
     const root = monorepo();
     const app = join(root, 'apps', 'web');
-    expect(tactiqlIn(app, 'codegen').status).toBe(0);
-    const one = tactiqlIn(app, 'transform', '../../packages/ui/src/TodoCard.tsx', '--stdout');
+    expect((await tactiqlIn(app, 'codegen')).status).toBe(0);
+    const one = await tactiqlIn(app, 'transform', '../../packages/ui/src/TodoCard.tsx', '--stdout');
     expect(one.stderr).toBe('');
     expect(one.status).toBe(0);
     // Its reads are the query's fragment; with no argument to key, the module is written as it is.
     expect(one.stdout).toContain('export function TodoCard({ todo }: { todo: Todo })');
-    const all = tactiqlIn(app, 'transform', '--out-dir', 'out', '--json');
+    const all = await tactiqlIn(app, 'transform', '--out-dir', 'out', '--json');
     expect(all.status).toBe(0);
     const files = all.json.files.map((file: { file: string; output: string; compiled: boolean }) => [file.file, file.output, file.compiled]);
     expect(files).toEqual(expect.arrayContaining([
@@ -1279,7 +1290,7 @@ describe('tactiql transform', () => {
     // The same app with the runtime's files copied in, as npm installs it.
     copyRuntime(copied);
 
-    const { status, json, stderr } = tactiqlIn(app, 'transform', '--out-dir', 'out', '--json');
+    const { status, json, stderr } = await tactiqlIn(app, 'transform', '--out-dir', 'out', '--json');
     expect(stderr).toBe('');
     expect(status).toBe(0);
     const files = json.files.map((file: { file: string; output: string }) => [file.file, file.output]);
@@ -1288,9 +1299,9 @@ describe('tactiql transform', () => {
     // Nothing of the linked runtime: every file is the app's, at its path under the root.
     expect(files.filter(([file, output]: string[]) => !file!.startsWith('src/') || !output!.startsWith('out/src/'))).toEqual([]);
     // A declaration file is named: the app's own is written, the linked runtime's is refused.
-    expect(tactiqlIn(app, 'transform', 'src/env.d.ts', '--out-dir', 'one').status).toBe(0);
+    expect((await tactiqlIn(app, 'transform', 'src/env.d.ts', '--out-dir', 'one')).status).toBe(0);
     expect(readFileSync(join(app, 'one', 'src', 'env.d.ts'), 'utf8')).toContain("declare module '*.css'");
-    const refused = tactiqlIn(app, 'transform', 'node_modules/@tactiql/runtime/dist/index.d.ts', '--out-dir', 'one');
+    const refused = await tactiqlIn(app, 'transform', 'node_modules/@tactiql/runtime/dist/index.d.ts', '--out-dir', 'one');
     expect(refused.status).toBe(2);
     expect(refused.stderr).toContain('is a declaration file of a package or outside the project root');
     // A plain tsc pipeline compiles the output, the runtime resolved through the app's link.
@@ -1308,34 +1319,34 @@ describe('tactiql transform', () => {
     expect(without.status).not.toBe(0);
 
     // check and print answer the same in both layouts.
-    const answers = (root: string) => {
-      const check = tactiqlIn(root, 'check', '--json');
-      const print = tactiqlIn(root, 'print', 'src/app.ts', '--json');
+    const answers = async (root: string) => {
+      const check = await tactiqlIn(root, 'check', '--json');
+      const print = await tactiqlIn(root, 'print', 'src/app.ts', '--json');
       return { check: [check.status, check.json.diagnostics, check.json.operations], print: [print.status, print.json.operations, print.json.fragments] };
     };
-    const linked = answers(app);
+    const linked = await answers(app);
     expect(linked.check[0]).toBe(0);
-    expect(linked).toEqual(answers(copied));
+    expect(linked).toEqual(await answers(copied));
   }, compileLimit(6));
 
   it('prints one module with --stdout; writes nothing when there are errors', async () => {
     const root = project('transform-stdout', { schema: 'schema.graphql', persisted: { stripDocuments: true } }, true);
-    const printed = tactiqlIn(root, 'transform', 'src/app.ts', '--stdout');
+    const printed = await tactiqlIn(root, 'transform', 'src/app.ts', '--stdout');
     expect(printed.status).toBe(0);
     expect(printed.stdout).toMatch(/^\/\/ @ts-nocheck/);
     expect(printed.stdout).toContain('"id":');
     expect(printed.stdout).not.toContain('"document":');
-    const broken = tactiqlIn(root, 'transform', 'src/broken.ts', '--out-dir', 'out', '--json');
+    const broken = await tactiqlIn(root, 'transform', 'src/broken.ts', '--out-dir', 'out', '--json');
     expect(broken.status).toBe(1);
     expect(broken.json.diagnostics.map((diagnostic: { code: string }) => diagnostic.code)).toEqual(['TACTIQL1003']);
     expect(existsSync(join(root, 'out'))).toBe(false);
-    expect(tactiqlIn(root, 'transform', 'src/app.ts').status).toBe(2);
-    expect(tactiqlIn(root, 'transform', '--stdout').status).toBe(2);
+    expect((await tactiqlIn(root, 'transform', 'src/app.ts')).status).toBe(2);
+    expect((await tactiqlIn(root, 'transform', '--stdout')).status).toBe(2);
   });
 });
 
 describe('why Type.field in an app with no operations', () => {
-  it('exits 0 with an empty list', () => {
+  it('exits 0 with an empty list', async () => {
     const root = mkdtempSync(join(scratch, 'no-operations-'));
     cpSync(join(fixture, 'schema.graphql'), join(root, 'schema.graphql'));
     mkdirSync(join(root, 'src'));
@@ -1343,16 +1354,16 @@ describe('why Type.field in an app with no operations', () => {
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, module: 'preserve', target: 'es2022' }, include: ['src'] }));
     writeFileSync(join(root, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql', backend: 'typescript' }));
     linkRuntime(root);
-    const { status, json } = tactiqlIn(root, 'why', 'Todo.text', '--json');
+    const { status, json } = await tactiqlIn(root, 'why', 'Todo.text', '--json');
     expect([status, json.ok, json.reads]).toEqual([0, true, []]);
-    expect(tactiqlIn(root, 'why', 'Todo.text').stdout).toBe('Nothing in the project reads Todo.text.\n');
+    expect((await tactiqlIn(root, 'why', 'Todo.text')).stdout).toBe('Nothing in the project reads Todo.text.\n');
   }, compileLimit(5));
 });
 
 describe('config problems', () => {
   it('say where tactiql looked for a config and how to point at one, in the JSON envelope too', async () => {
     const empty = mkdtempSync(join(scratch, 'empty-'));
-    const { status, json, stderr } = tactiqlIn(empty, 'check', '--json');
+    const { status, json, stderr } = await tactiqlIn(empty, 'check', '--json');
     expect(status).toBe(2);
     expect(json).toMatchObject({ version: 1, ok: false, operations: [], diagnostics: [{ code: 'config', severity: 'error', file: null }] });
     const message: string = json.diagnostics[0].message;
@@ -1371,7 +1382,7 @@ describe('config problems', () => {
     // Not in dependencies or build output.
     mkdirSync(join(workspace, 'node_modules', 'some-package'), { recursive: true });
     writeFileSync(join(workspace, 'node_modules', 'some-package', 'tactiql.config.ts'), '');
-    const { status, json } = tactiqlIn(workspace, 'check', '--json');
+    const { status, json } = await tactiqlIn(workspace, 'check', '--json');
     expect(status).toBe(2);
     expect(json.diagnostics[0].message).toContain(
       'The project below it is in apps/web: run tactiql in that package, which has the config and depends on @tactiql/cli ' +
@@ -1383,14 +1394,14 @@ describe('config problems', () => {
     const root = project('alternate');
     mkdirSync(join(root, '.tactiql'));
     writeFileSync(join(root, '.tactiql', 'probe.json'), JSON.stringify({ schema: '../schema.graphql', output: '../src/graphql.ts', tsconfig: '../tsconfig.json' }));
-    const { status, json } = tactiqlIn(root, 'check', '--config', '.tactiql/probe.json', '--json');
+    const { status, json } = await tactiqlIn(root, 'check', '--config', '.tactiql/probe.json', '--json');
     expect(status).toBe(0);
     expect(json.operations).toHaveLength(2);
   });
 
   it('a runtime entry that does not exist is a config error that lists the entries', async () => {
     const root = project('runtime', { schema: 'schema.graphql', runtime: '@tactiql/runtime/standalon' });
-    const { status, json } = tactiqlIn(root, 'codegen', '--json');
+    const { status, json } = await tactiqlIn(root, 'codegen', '--json');
     expect(status).toBe(2);
     expect(json.diagnostics[0]).toMatchObject({ code: 'config', file: 'tactiql.config.json' });
     expect(json.diagnostics[0].message).toContain('Set "runtime" to "@tactiql/runtime/react" (React; the default), "@tactiql/runtime/preact" (Preact)');
@@ -1405,18 +1416,19 @@ describe("the server's schema, as it is", () => {
     appendFileSync(join(root, 'schema.graphql'), '\ninterface Node {\n  id: ID!\n}\n\ntype Project implements Node {\n  id: ID! @deprecated\n}\n');
     const note = "the server's schema has 1 problem graphql-js reports; TactiQL compiles against it as it is: " +
       'Interface field Node.id is not deprecated, so implementation field Project.id must not be deprecated.';
-    const { status, json } = tactiqlIn(root, 'check', '--json');
+    const { status, json } = await tactiqlIn(root, 'check', '--json');
     expect(json.diagnostics).toEqual([]);
     expect(status).toBe(0);
     expect(json.notes).toContain(note);
-    const text = tactiqlIn(root, 'check');
+    const text = await tactiqlIn(root, 'check');
     expect(text.stdout + text.stderr).toContain(`Note: ${note}\n`);
   });
 
   it('a field of a type the schema does not define is TACTIQL2006, at the field in the schema file', async () => {
     const root = project('schema-untypeable');
     appendFileSync(join(root, 'schema.graphql'), '\nextend type Todo {\n  owner: Owner\n}\n');
-    const { status, json } = tactiqlIn(root, 'check', '--json');
+    // In a process of its own: the schema's path is shown relative to the process's working directory.
+    const { status, json } = answer(['check', '--json'], runProcess(root, ['check', '--json']));
     expect(status).toBe(2);
     expect(json.diagnostics[0].message).toContain('TACTIQL2006 the schema refers to a type it does not define:\n  schema.graphql:18:10 - Todo.owner has type Owner');
   });
@@ -1426,16 +1438,16 @@ describe('tactiql init', () => {
   it('writes a config for the schema it finds and generates the schema module', async () => {
     const dir = mkdtempSync(join(scratch, 'init-'));
     writeFileSync(join(dir, 'api.graphql'), 'type Query { hello: String }');
-    const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
+    const result = await tactiqlIn(dir, 'init', '--json');
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ version: 1, ok: true, created: ['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx'] });
+    expect(result.json).toMatchObject({ version: 1, ok: true, created: ['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx'] });
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain("schema: 'api.graphql'");
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('export type Query = {');
     // A root QueryBoundary, written once.
     expect(readFileSync(join(dir, 'src', 'QueryRoot.tsx'), 'utf8')).toContain("import { QueryBoundary } from './graphql';");
     writeFileSync(join(dir, 'src', 'QueryRoot.tsx'), '// mine\n');
-    const again = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
-    expect(JSON.parse(again.stdout).created).toEqual([]);
+    const again = await tactiqlIn(dir, 'init', '--json');
+    expect(again.json.created).toEqual([]);
     expect(readFileSync(join(dir, 'src', 'QueryRoot.tsx'), 'utf8')).toBe('// mine\n');
   });
 
@@ -1443,7 +1455,7 @@ describe('tactiql init', () => {
     const dir = mkdtempSync(join(scratch, 'init-preact-'));
     writeFileSync(join(dir, 'schema.graphql'), 'scalar DateTime\nscalar JSON\ntype Query { now: DateTime }');
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0' } }));
-    const result = spawnSync(process.execPath, [bin, 'init'], { cwd: dir, encoding: 'utf8' });
+    const result = await tactiqlIn(dir, 'init');
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('plugins: [tactiql(), preact()]');
     expect(result.stdout).toContain('<Suspense> (from preact/compat)');
@@ -1451,7 +1463,7 @@ describe('tactiql init', () => {
     const hint = 'Custom scalars typed unknown: DateTime, JSON. Give them TypeScript types with "scalars" in the tactiql config: ' +
       "scalars: { DateTime: 'string' }.";
     expect(result.stdout).toContain(hint);
-    const codegen = spawnSync(process.execPath, [bin, 'codegen'], { cwd: dir, encoding: 'utf8' });
+    const codegen = await tactiqlIn(dir, 'codegen');
     expect(codegen.stdout).toBe(`Up to date: src/graphql.ts\nUp to date: src/graphql.testing.ts\n${hint}\n`);
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).not.toContain('signals');
   });
@@ -1460,7 +1472,7 @@ describe('tactiql init', () => {
     const dir = mkdtempSync(join(scratch, 'init-signals-'));
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { preact: '^10.0.0', '@preact/signals': '^2.0.0' } }));
-    expect(spawnSync(process.execPath, [bin, 'init'], { cwd: dir, encoding: 'utf8' }).status).toBe(0);
+    expect((await tactiqlIn(dir, 'init')).status).toBe(0);
     expect(readFileSync(join(dir, 'tactiql.config.ts'), 'utf8')).toContain('  signals: true,\n');
     expect(readFileSync(join(dir, 'src', 'graphql.ts'), 'utf8')).toContain('import { connect as $connect } from "@tactiql/runtime/signals";');
   });
@@ -1478,9 +1490,9 @@ describe('graphql.cache.ts', () => {
 
   it('init writes it, and a client module with the generated options spread in', async () => {
     const dir = graphcacheProject('9.0.3');
-    const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
+    const result = await tactiqlIn(dir, 'init', '--json');
     expect(result.status).toBe(0);
-    const json = JSON.parse(result.stdout);
+    const json = result.json;
     expect(json.created).toEqual(['tactiql.config.ts', 'src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts', 'src/QueryRoot.tsx', 'src/client.ts']);
     // No urql client in the project: init writes one, with the generated options spread in.
     expect(json.decisions).toContain('urql: no client found; wrote src/client.ts with Graphcache and the generated keys.');
@@ -1506,9 +1518,9 @@ describe('graphql.cache.ts', () => {
     mkdirSync(join(dir, 'src'), { recursive: true });
     const own = "import { Client, fetchExchange } from '@urql/core';\nimport { cacheExchange } from '@urql/exchange-graphcache';\n\nexport const client = new Client({ url: '/graphql', exchanges: [cacheExchange({}), fetchExchange] });\n";
     writeFileSync(join(dir, 'src', 'client.ts'), own);
-    const result = spawnSync(process.execPath, [bin, 'init', '--json'], { cwd: dir, encoding: 'utf8' });
+    const result = await tactiqlIn(dir, 'init', '--json');
     expect(result.status).toBe(0);
-    const json = JSON.parse(result.stdout);
+    const json = result.json;
     expect(json.decisions).toContainEqual(expect.stringContaining("Graphcache: add afterCacheExchange() from '@tactiql/runtime' right after the cacheExchange in src/client.ts"));
     expect(readFileSync(join(dir, 'src', 'client.ts'), 'utf8')).toBe(own);
   });
@@ -1518,7 +1530,7 @@ describe('graphql.cache.ts', () => {
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'app', dependencies: { '@urql/exchange-graphcache': '^8.0.0' } }, null, 2));
     mkdirSync(join(root, 'node_modules', '@urql', 'exchange-graphcache'), { recursive: true });
     writeFileSync(join(root, 'node_modules', '@urql', 'exchange-graphcache', 'package.json'), JSON.stringify({ version: '8.0.0' }));
-    const { status, json } = tactiqlIn(root, 'check', '--json');
+    const { status, json } = await tactiqlIn(root, 'check', '--json');
     expect(status).toBe(0);
     expect(json.diagnostics).toEqual([expect.objectContaining({ code: 'TACTIQL1250', severity: 'warning', file: 'package.json', range: expect.objectContaining({ start: expect.objectContaining({ line: 4, column: 5 }) }) })]);
     expect(existsSync(join(root, 'src', 'graphql.cache.ts'))).toBe(true);
@@ -1527,18 +1539,18 @@ describe('graphql.cache.ts', () => {
   it('codegen --check fails on a stale file and writes nothing; codegen warns about an old Graphcache', async () => {
     const dir = graphcacheProject('7.1.0');
     writeFileSync(join(dir, 'tactiql.config.json'), JSON.stringify({ schema: 'schema.graphql' }));
-    const run = (...args: string[]) => spawnSync(process.execPath, [bin, 'codegen', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
-    const check = run('--check', '--json');
+    const run = (...args: string[]) => tactiqlIn(dir, 'codegen', ...args);
+    const check = await run('--check', '--json');
     expect(check.status).toBe(1);
-    expect(JSON.parse(check.stdout)).toMatchObject({ ok: false, stale: ['src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts'], changed: false });
+    expect(check.json).toMatchObject({ ok: false, stale: ['src/graphql.ts', 'src/graphql.cache.ts', 'src/graphql.testing.ts'], changed: false });
     expect(existsSync(join(dir, 'src', 'graphql.cache.ts'))).toBe(false);
-    const write = run();
+    const write = await run();
     expect(write.status).toBe(0);
     expect(write.stdout).toContain('Wrote src/graphql.cache.ts');
     expect(write.stderr).toContain('warning TACTIQL1250: @urql/exchange-graphcache 7.1.0 is installed, which ignores the generated possibleTypes');
-    expect(run('--check').status).toBe(0);
+    expect((await run('--check')).status).toBe(0);
     writeFileSync(join(dir, 'src', 'graphql.cache.ts'), '// edited\n');
-    const stale = run('--check');
+    const stale = await run('--check');
     expect(stale.status).toBe(1);
     expect(stale.stdout).toContain('Out of date: src/graphql.cache.ts');
     expect(readFileSync(join(dir, 'src', 'graphql.cache.ts'), 'utf8')).toBe('// edited\n');
@@ -1638,7 +1650,7 @@ describe('tactiql agents', () => {
     for (const topic of TOPIC_NAMES) expect(existsSync(join(here, '..', 'topics', `${topic}.md`)), topic).toBe(true);
   });
 
-  it('check --fix applies every fix, in rounds, says what it changed and exits as the check after it', () => {
+  it('check --fix applies every fix, in rounds, says what it changed and exits as the check after it', async () => {
     // Three problems with a fix: a method taken off the api (TACTIQL1120), api.live() without signals
     // (TACTIQL1147, a fix of the config file), a client made at the top of a server module (TACTIQL1186,
     // whose fix calls it in every module). The client in held.ts only has a fix once fetch is called on it.
@@ -1659,10 +1671,10 @@ describe('tactiql agents', () => {
       "export const current = connect({ url: 'http://localhost/graphql' }).live(todoById, '1');\n\nexport function Done() {\n  return current.data.value?.done;\n}\n");
     write('src/app/home/page.tsx', "import { connect } from '../../graphql';\nimport { todoById } from '../../queries';\n\nexport const api = connect({ url: 'http://localhost/graphql' });\n\n" +
       "export default async function Page() {\n  return <p>{(await api.fetch(todoById, '1'))?.tags.join(', ')}</p>;\n}\n");
-    const cli = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', join(dir, 'tactiql.config.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
-    expect(cli('codegen').status).toBe(0);
-    expect(cli('check').status).toBe(1);
-    const fixed = cli('check', '--fix');
+    const cli = (...args: string[]) => tactiqlIn(dir, ...args, '--config', join(dir, 'tactiql.config.json'));
+    expect((await cli('codegen')).status).toBe(0);
+    expect((await cli('check')).status).toBe(1);
+    const fixed = await cli('check', '--fix');
     expect(fixed.status).toBe(0);
     expect(fixed.stderr.split('\n').filter((line) => /^(Fixed|Applied)/.test(line))).toEqual([
       "Fixed TACTIQL1186 at src/app/home/page.tsx:4:20: Make a client per request with React's cache() (changed src/app/home/page.tsx)",
@@ -1679,15 +1691,15 @@ describe('tactiql agents', () => {
     // The schema module was generated again for signals: true.
     expect(read('src/graphql.ts')).toContain('@tactiql/runtime/signals');
     // What is left has no fix: the live query's client (a call on connect(), not a const of it).
-    const after = cli('check', '--json');
+    const after = await cli('check', '--json');
     expect(after.status).toBe(0);
-    const left = JSON.parse(after.stdout).diagnostics.map((diagnostic: { code: string; file: string; fix?: unknown }) => `${diagnostic.code} ${diagnostic.file} ${diagnostic.fix ? 'fix' : '-'}`);
+    const left = after.json.diagnostics.map((diagnostic: { code: string; file: string; fix?: unknown }) => `${diagnostic.code} ${diagnostic.file} ${diagnostic.fix ? 'fix' : '-'}`);
     expect(left).toEqual(['TACTIQL1186 src/live.ts -']);
     // Nothing more to do: --json says what was fixed (nothing).
-    expect(JSON.parse(cli('check', '--fix', '--json').stdout)).toMatchObject({ ok: true, fixed: [] });
+    expect((await cli('check', '--fix', '--json')).json).toMatchObject({ ok: true, fixed: [] });
   });
 
-  it('check --fix leaves a suggested fix (TACTIQL1019) unapplied, says what it would write, and exits as the check after it', () => {
+  it('check --fix leaves a suggested fix (TACTIQL1019) unapplied, says what it would write, and exits as the check after it', async () => {
     const dir = mkdtempSync(join(scratch, 'suggested-'));
     const write = (file: string, text: string) => {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
@@ -1701,9 +1713,9 @@ describe('tactiql agents', () => {
       'declare function sortBy<T>(rows: readonly T[], iteratee: Iteratee<T>): T[];\n\n' +
       "export function sorted() {\n  return sortBy(startQuery().todos({ limit: 10 }), 'txet').length;\n}\n";
     write('src/list.ts', list);
-    const cli = (...args: string[]) => spawnSync(process.execPath, [bin, ...args, '--config', join(dir, 'tactiql.config.json')], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
-    expect(cli('codegen').status).toBe(0);
-    const fixed = cli('check', '--fix');
+    const cli = (...args: string[]) => tactiqlIn(dir, ...args, '--config', join(dir, 'tactiql.config.json'));
+    expect((await cli('codegen')).status).toBe(0);
+    const fixed = await cli('check', '--fix');
     expect(fixed.status).toBe(1);
     expect(fixed.stderr.split('\n').filter((line) => /^(Fixed|Left|Applied|Nothing)/.test(line))).toEqual([
       "Left TACTIQL1019 at src/list.ts:7:52: Write 'text' (a suggestion: --fix does not apply it)",
@@ -1711,7 +1723,7 @@ describe('tactiql agents', () => {
     ]);
     expect(readFileSync(join(dir, 'src', 'list.ts'), 'utf8')).toBe(list);
     // --json: the fix is listed with its edits, and kept in the diagnostic, flagged, for whoever chooses it.
-    const json = JSON.parse(cli('check', '--fix', '--json').stdout);
+    const json = (await cli('check', '--fix', '--json')).json;
     expect(json).toMatchObject({ ok: false, fixed: [], suggested: [{ code: 'TACTIQL1019', file: 'src/list.ts', line: 7, column: 52, description: "Write 'text'",
       edits: [{ file: 'src/list.ts', range: { start: { line: 7, column: 53 }, end: { line: 7, column: 57 } }, text: 'text' }] }] });
     expect(json.diagnostics.find((diagnostic: { code: string }) => diagnostic.code === 'TACTIQL1019').fix).toMatchObject({ suggested: true, description: "Write 'text'" });
@@ -1722,22 +1734,22 @@ describe('tactiql agents', () => {
     const dir = mkdtempSync(join(scratch, 'agents-'));
     writeFileSync(join(dir, 'schema.graphql'), 'type Query { hello: String }');
     writeFileSync(join(dir, 'AGENTS.md'), '# Project rules\n\nUse tabs.\n');
-    const init = () => spawnSync(process.execPath, [bin, 'init', '--agents'], { cwd: dir, encoding: 'utf8' });
-    expect(init().status).toBe(0);
+    const init = () => tactiqlIn(dir, 'init', '--agents');
+    expect((await init()).status).toBe(0);
     const once = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
     // The start marker carries the version that wrote it: `tactiql check` notes another version's.
     const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
     expect(once).toMatch(new RegExp(`^# Project rules\\n\\nUse tabs.\\n\\n<!-- tactiql:start ${version.replaceAll('.', '\\.')} -->\\n# tactiql: guide`));
     expect(once).toContain('prints one, from the installed version (so always current)');
     expect(once.trimEnd().endsWith('<!-- tactiql:end -->')).toBe(true);
-    expect(init().status).toBe(0);
+    expect((await init()).status).toBe(0);
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(once);
   });
 });
 
 describe('tactiql check: the topics of the agents guide', () => {
   /** A project with one module per thing `check` points at, and modules that use none. */
-  function topicsProject(): string {
+  async function topicsProject(): Promise<string> {
     const dir = mkdtempSync(join(scratch, 'topics-'));
     const write = (file: string, text: string) => {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
@@ -1758,14 +1770,17 @@ describe('tactiql check: the topics of the agents guide', () => {
       "export function Later({ id }: { id: string }) {\n  return <Suspense fallback={<p>…</p>}><Text id={id} /></Suspense>;\n}\n\nfunction Text({ id }: { id: string }) {\n  return <p>{startQuery(todoById, id)?.text}</p>;\n}\n");
     // A <Suspense> around a component without a query of its own defers nothing.
     write('src/Plain.tsx', "import { Suspense } from 'react';\n\nfunction Text() {\n  return <p>plain</p>;\n}\n\nexport function Plain() {\n  return <Suspense fallback={null}><Text /></Suspense>;\n}\n");
-    expect(tactiqlIn(dir, 'codegen').status).toBe(0);
+    expect((await tactiqlIn(dir, 'codegen')).status).toBe(0);
     return dir;
   }
 
   const check = async (dir: string, ...args: string[]) => answer(['check', ...args], await runHere(dir, ['check', ...args]));
+  /** One project for the tests that change no module of it. */
+  let unchanged: Promise<string> | undefined;
+  const checkedProject = () => (unchanged ??= topicsProject());
 
   it('names the topics of what each checked module uses, and none for a module that uses none', async () => {
-    const dir = topicsProject();
+    const dir = await checkedProject();
     const expected: Record<string, string[]> = {
       'src/queries.ts': [],
       'src/Plain.tsx': [],
@@ -1801,7 +1816,7 @@ describe('tactiql check: the topics of the agents guide', () => {
     write('src/Row.tsx', "import { Later, type Todo } from './graphql';\n\nfunction Comments({ todo }: { todo: Todo }) {\n  return <p>{todo.comments({ first: 2 }).length}</p>;\n}\n\n" +
       "export function Row({ todo }: { todo: Todo }) {\n  return <li>{todo.text}<Later pending=\"…\"><Comments todo={todo} /></Later></li>;\n}\n");
     write('src/List.tsx', "import { startQuery } from './graphql';\nimport { Row } from './Row';\n\nexport function List() {\n  return <ul>{startQuery().todos.map((todo) => <Row key={todo.id} todo={todo} />)}</ul>;\n}\n");
-    expect(tactiqlIn(dir, 'codegen').status).toBe(0);
+    expect((await tactiqlIn(dir, 'codegen')).status).toBe(0);
     const expected: Record<string, string[]> = { 'src/Details.tsx': ['again'], 'src/Selected.tsx': [], 'src/Row.tsx': ['later-parts'], 'src/List.tsx': ['later-parts'] };
     for (const [file, topics] of Object.entries(expected)) {
       const { json } = await check(dir, file, '--json');
@@ -1810,7 +1825,7 @@ describe('tactiql check: the topics of the agents guide', () => {
   });
 
   it('the text form ends with the commands; nothing of it with --json; nothing for a module without topics', async () => {
-    const dir = topicsProject();
+    const dir = await checkedProject();
     const text = await check(dir, 'src/Feed.tsx', 'src/Add.tsx');
     expect(text.stdout.trimEnd().split('\n').at(-1)).toBe('More on what these files use: `npx --no -- tactiql agents pagination`, `npx --no -- tactiql agents mutations`');
     const json = await check(dir, 'src/Feed.tsx', '--json');
@@ -1820,7 +1835,8 @@ describe('tactiql check: the topics of the agents guide', () => {
   });
 
   it('a diagnostic names the topic of its cause', async () => {
-    const dir = topicsProject();
+    // A module added to the project: a project of its own.
+    const dir = await topicsProject();
     writeFileSync(join(dir, 'src', 'Insert.tsx'), "'use client';\nimport { startMutation, startQuery } from './graphql';\n\n" +
       "export function Insert() {\n  const mutation = startMutation();\n  const todos = startQuery().todos({ limit: 5 });\n" +
       "  return <button onClick={() => mutation.addTodo({ text: 'x' }, { insert: { into: todos.filter((todo) => todo.done), value: { id: 'new', text: 'x' } } })}>Add</button>;\n}\n");
@@ -1829,7 +1845,7 @@ describe('tactiql check: the topics of the agents guide', () => {
   });
 
   it('notes a guide in AGENTS.md that another version wrote, once, without changing the exit code', async () => {
-    const dir = topicsProject();
+    const dir = await checkedProject();
     const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
     const notes = async () => {
       const text = await check(dir, 'src/queries.ts');
@@ -1842,7 +1858,7 @@ describe('tactiql check: the topics of the agents guide', () => {
     writeFileSync(join(dir, 'AGENTS.md'), '# Rules\n\nUse tabs.\n');
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     // This version's guide: nothing either.
-    expect(tactiqlIn(dir, 'init', '--agents').status).toBe(0);
+    expect((await tactiqlIn(dir, 'init', '--agents')).status).toBe(0);
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain(`<!-- tactiql:start ${version} -->`);
     expect(await notes()).toEqual({ text: [], json: undefined, status: 0 });
     // Another version's, and one written before markers had a version: once, naming the command.
