@@ -1,9 +1,24 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { withTactiql } from '@tactiql/next';
+
+const distDir = process.env.NEXT_DIST_DIR ?? '.next';
+// A build directory of its own (the end-to-end tests', a measurement's) reads a tsconfig of its
+// own, ignored by git: Next.js adds the types of the build directory it runs to the tsconfig it
+// reads, unless that tsconfig extends another. This one extends the committed tsconfig.json
+// (which lists .next's types) and lists the directory's. Next.js runs in this directory.
+const tsconfigPath = distDir === '.next' ? undefined : `tsconfig.dist-${distDir.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+/, '')}.json`;
+if (tsconfigPath) {
+  const { include } = JSON.parse(readFileSync(join(process.cwd(), 'tsconfig.json'), 'utf8')) as { include: string[] };
+  const own = { extends: './tsconfig.json', include: [...include, `${distDir}/types/**/*.ts`, `${distDir}/dev/types/**/*.ts`] };
+  writeFileSync(join(process.cwd(), tsconfigPath), JSON.stringify(own, null, 2) + '\n');
+}
 
 export default withTactiql(
   {
     // A build of its own, so that a test can build with webpack and with Turbopack side by side.
-    distDir: process.env.NEXT_DIST_DIR ?? '.next',
+    distDir,
+    ...(tsconfigPath ? { typescript: { tsconfigPath } } : {}),
     // `next dev` would write an AGENTS.md here.
     agentRules: false,
     experimental: { agentUpgrade: false },

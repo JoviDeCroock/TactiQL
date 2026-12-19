@@ -13,6 +13,9 @@ import { BuildSession, Compiler, loadConfig, type Diagnostic } from '@tactiql/co
 import { withTactiql } from '../src/index.ts';
 import type { LoaderOptions } from '../src/loader.ts';
 
+// Sessions in this process, where the test sees them: the shared compiler process has its own test (shared-compiler.test.ts).
+process.env.TACTIQL_NEXT_SHARED_COMPILER = '0';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, '..', '..', 'compiler', 'test', 'fixtures', 'rsc');
 /** Beside the fixture, so the copy resolves what the fixture resolves. */
