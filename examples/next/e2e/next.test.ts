@@ -12,7 +12,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { gunzipSync } from 'node:zlib';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, type BrowserPage } from 'happy-dom';
 import HistoryItemList from 'happy-dom/lib/history/HistoryItemList.js';
@@ -3899,6 +3899,64 @@ describe('the shared compiler of a Turbopack build', () => {
       config?.restore();
       await server.stop();
       rmSync(temporary, { recursive: true, force: true });
+    }
+  });
+
+  it("next dev: the same edits (a route added, its reader edited, then removed) give the same modules, documents and snapshot with the shared compiler as with each worker's own", { timeout: compileLimit(30) }, async () => {
+    const file = 'tactiql.operations.graphql';
+    const committed = readFileSync(join(root, file), 'utf8');
+    const reader = join(root, ADDED, 'Reader.tsx');
+    const AVATAR_64 = 'avatar(size: 64)';
+    /** What a run served after each edit, once its compiles settled: each route's document, each module's last output, the snapshot. */
+    const run = async (shared: '0' | '1') => {
+      const distDir = `.next-e2e-shared-edits-${shared}`;
+      const trace = join(JOURNAL, `shared-edits-trace-${shared}.jsonl`);
+      rmSync(join(root, distDir), { recursive: true, force: true });
+      rmSync(trace, { force: true });
+      writeFileSync(join(root, file), committed);
+      const route = addRoute();
+      route.remove();
+      const server = await step(`next dev (shared ${shared}) ready`, () => serve('dev', 'turbopack', distDir, { env: { TACTIQL_NEXT_SHARED_COMPILER: shared, TACTIQL_NEXT_LOADER_TRACE: trace, TACTIQL_E2E_SNAPSHOT: '1' } }));
+      const states: { step: string; documents: Record<string, string | undefined>; outputs: Record<string, string | undefined>; snapshot: string }[] = [];
+      const settled = (name: string, paths: string[], served: (documents: Record<string, string | undefined>) => boolean) =>
+        step(`next dev (shared ${shared}) ${name}`, async () => {
+          let documents: Record<string, string | undefined> = {};
+          await untilProgress(async () => {
+            documents = {};
+            for (const path of paths) documents[path] = (await visit(server, path)).document;
+            return served(documents) && wroteAfterScheduling(traced(trace));
+          }, server.output, COMPILING);
+          const outputs: Record<string, string | undefined> = {};
+          for (const call of traced(trace).filter(isCall)) outputs[relative(root, call.file)] = call.output;
+          states.push({ step: name, documents, outputs, snapshot: readFileSync(join(root, file), 'utf8') });
+        });
+      try {
+        await settled('started', ['/todos/t1'], (documents) => documents['/todos/t1'] !== undefined);
+        addRoute();
+        await settled('a route added', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(AVATAR_48));
+        writeFileSync(reader, readFileSync(reader, 'utf8').replace('size: 48', 'size: 64'));
+        await settled('its reader edited', ['/todos/t1', '/added'], (documents) => !!documents['/added']?.includes(AVATAR_64));
+        route.remove();
+        await settled('its reader removed', ['/todos/t1'], (documents) => !documents['/todos/t1']?.includes(AVATAR_64));
+        expect(server.output()).not.toMatch(/TACTIQL\d+/);
+      } finally {
+        route.remove();
+        await server.stop();
+      }
+      return { states, checkers: new Set(traced(trace).filter(isCall).map((call) => call.checker)).size };
+    };
+    journal(file);
+    try {
+      const shared = await run('1');
+      const own = await run('0');
+      // Two modes indeed: one checker for every worker, and one for each.
+      expect(shared.checkers).toBe(1);
+      expect(own.checkers).toBeGreaterThan(1);
+      expect(shared.states.map((state) => state.step)).toEqual(['started', 'a route added', 'its reader edited', 'its reader removed']);
+      expect(shared.states).toEqual(own.states);
+    } finally {
+      unjournal(file);
+      for (const shared of ['0', '1']) rmSync(join(root, `.next-e2e-shared-edits-${shared}`), { recursive: true, force: true });
     }
   });
 
