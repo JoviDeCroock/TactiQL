@@ -435,8 +435,10 @@ export function operationsIncluding(compiler: Compiler, fragments: readonly { na
   if (state.project) return (compiler.checkedWhole() ?? compiler.check()).operations;
   // After a whole check of this snapshot every operation is linked, and says which modules' fragments it is made of:
   // no walk (which asks each module it reaches the names its functions are written under), a filter of those.
+  // Not for a test module's fragments: an app operation leaves those out of its fragments and dependencies, and
+  // only names the ones it spreads itself (`leftOut`), not what they spread in turn. The walk finds them.
   const whole = compiler.checkedWhole();
-  if (whole) {
+  if (whole && !fragments.some((fragment) => compiler.isTest(fragment.file))) {
     state.unwalked.set(fragments.map(keyOf).sort().join('\u0001'), fragments);
     const files = new Set(fragments.map((fragment) => fragment.file));
     return inProjectOrder(compiler, whole.operations.filter((operation) => !operation.derived &&
