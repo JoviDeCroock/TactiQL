@@ -18640,6 +18640,38 @@ export class ModuleAnalysis extends Operations {
     // Strings written in place that the library may read the rows by (`headerName: t('title')`, see `plainOther`), where
     // the element is not said whole above, and nothing that also holds functions said them.
     if (!whole) for (const each of listOther) if (each.seen && !opaque.some((other) => keyOf(other.value) === keyOf(each.value))) sayKeys(each);
+    // The call's result asked for a value of the data by a string nothing ties to it (`formik.getFieldProps('text')` of
+    // `useFormik({ initialValues: todo })`, see `keyedByString`): which field it gives back is not seen.
+    if (call && node.kind === k.CallExpression && !this.reportedKeys.has(keyOf(input.expression))) {
+      const asked = this.keyedByString(node as Ast.CallExpression);
+      if (asked.length) {
+        this.reportedKeys.add(keyOf(input.expression));
+        const list = this.facts.isList(this.withoutNullish(given));
+        const item = typenames[0]!.charAt(0).toLowerCase() + typenames[0]!.slice(1);
+        const named = asked.flatMap((each) => each.keys).filter((key): key is string => key !== undefined)
+          .map((key) => key.split('.')[0]!).filter((field) => typenames.some((typename) => !!this.schema.field(typename, field)));
+        const fields = [...new Set([...named, ...this.fieldsToShow(typenames)])];
+        const operand = list ? item : this.isPlainOperand(this.skipOuter(input.expression)) ? rowsText : `(${rowsText})`;
+        const object = `{ ${fields.map((field) => `${field}: ${operand}.${field}`).join(', ')} }`;
+        // (The member and its arguments where what it is called on is not a name: `useFormik(...).getFieldProps('text')`.)
+        const textOf = (member: Ast.CallExpression): string => {
+          const callee = this.skipOuter(member.expression);
+          if (callee.kind !== k.PropertyAccessExpression || this.skipOuter((callee as Ast.PropertyAccessExpression).expression).kind === k.Identifier) return this.shortText(member);
+          return this.shortText(member).length > 60 || this.shortText(member).endsWith('...')
+            ? `${(callee as Ast.PropertyAccessExpression).name.text}(${member.arguments.map((argument) => this.shortText(argument)).join(', ')})` : this.shortText(member);
+        };
+        const calls = asked.slice(0, 3).map((each) => `"${textOf(each.at)}"`).join(', ') + (asked.length > 3 ? ', ...' : '');
+        this.report('error', codes.libraryAny, input.expression,
+          `Cannot tell which fields "${callee}" reads on "${rowsText}": ${calls} ${asked.length > 1 ? 'ask' : 'asks'} its result for a value by a name ` +
+            `typed string, which nothing ties to ${typenames.join(' | ')}, and ${asked.length > 1 ? 'get' : 'gets'} back the value of that name, so the ` +
+            'compiler cannot see which field is read. Only the fields the code names are fetched, so a field it reads would be missing at run time. ' +
+            `Hand it the fields it needs as ${list ? `plain rows: ${rowsText}.map((${item}) => (${object}))` : `a plain object: ${object}`}.`,
+          {
+            recipe: list ? 'map-to-fields' : 'hand-the-fields',
+            related: asked.map((each) => this.host.locate(this.file, each.at.getStart(this.sourceFile), each.at.end, `asked by a name here: "${textOf(each.at)}"`)),
+          });
+      }
+    }
     // A call or `new` of code out of sight given the data whole at a place of its own type parameter, with nothing in the
     // call that names a field or reads one, and a result that does not give the data back (`Papa.unparse(todos)`,
     // `utils.json_to_sheet(todos)`, `useForm({ values: todo })`): the library consumed the data where it may read any field.
@@ -18664,6 +18696,72 @@ export class ModuleAnalysis extends Operations {
       this.selectPath(targets, typenames, name.split('.'), input.expression, callee, at, writtenAt.get(name), certainKeys.has(name) ? item : undefined);
     }
     return true;
+  }
+
+  /**
+   * Where the result of a call of code out of sight asks for a value by a string typed `string`, which nothing ties to what
+   * the call was given, and gives back what it finds there (formik's `useFormik(...)`, whose `getFieldProps('text')` and
+   * `getFieldMeta('text')` hand back the value at that name): a member of the result called with a string at a parameter
+   * typed `string`, that returns an object with a property typed any or by its own type parameter (`FieldInputProps<any>`'s
+   * `value`, `FieldMetaProps<Value>`'s): the value it found. A
+   * member that takes a name and gives back no value of it (`setFieldValue('done', true)`, `getFieldHelpers`) is not one.
+   * The result as the call gives it (`useFormik(...).getFieldProps('text')`), held in a const (`formik.getFieldProps`) or
+   * destructured (`const { getFieldProps } = useFormik(...)`), its uses found in this module. Each member call, with the
+   * strings it is given (undefined where one is not written out).
+   */
+  private keyedByString(call: Ast.CallExpression): { at: Ast.CallExpression; keys: (string | undefined)[] }[] {
+    const k = this.kind;
+    const TypeFlags = this.host.backend.sync.TypeFlags;
+    const out: { at: Ast.CallExpression; keys: (string | undefined)[] }[] = [];
+    const asks = (member: Ast.CallExpression, type: Sync.Type): void => {
+      const keys: (string | undefined)[] = [];
+      for (const signature of this.facts.callSignaturesOf(this.withoutNullish(type))) {
+        const own = signature.typeParameters ?? [];
+        const returned = this.withoutNullish(this.checker.getReturnTypeOfSignature(signature));
+        const gives = this.checker.getPropertiesOfType(returned).some((property) =>
+          this.unionMembers([this.checker.getTypeOfSymbol(property)]).some((each) => !!(each.flags & TypeFlags.Any) || own.includes(each.id)));
+        if (!gives) continue;
+        member.arguments.forEach((argument, index) => {
+          if (argument.kind === k.SpreadElement) return;
+          if (!this.unionMembers([this.facts.parameterType(signature, index)]).some((each) => !!(each.flags & TypeFlags.String))) return;
+          if (!(this.typeAt(argument).flags & TypeFlags.StringLike)) return;
+          keys.push(this.literalKey(this.skipOuter(argument)));
+        });
+      }
+      if (keys.length) out.push({ at: member, keys });
+    };
+    const calledOn = (access: Ast.Node | undefined, object: Ast.Node): void => {
+      if (access?.kind !== k.PropertyAccessExpression || !same((access as Ast.PropertyAccessExpression).expression, object)) return;
+      const member = access.parent;
+      if (member?.kind === k.CallExpression && same((member as Ast.CallExpression).expression, access)) asks(member as Ast.CallExpression, this.typeAt(access));
+    };
+    const usesOf = (binding: Ast.Node, use: (reference: Ast.Node) => void): void => {
+      const symbol = this.checker.getSymbolAtLocation(binding);
+      if (!symbol) return;
+      for (const handle of this.referencesTo(symbol)) {
+        const reference = handle.resolve();
+        if (reference && !same(reference, binding)) use(reference);
+      }
+    };
+    let outer: Ast.Node = call;
+    while (outer.parent && (outer.parent.kind === k.ParenthesizedExpression || outer.parent.kind === k.NonNullExpression)) outer = outer.parent;
+    const parent = outer.parent;
+    calledOn(parent, outer);
+    if (parent?.kind === k.VariableDeclaration && (parent as Ast.VariableDeclaration).initializer && same((parent as Ast.VariableDeclaration).initializer!, outer)) {
+      const name = (parent as Ast.VariableDeclaration).name;
+      if (name.kind === k.Identifier) usesOf(name, (reference) => calledOn(reference.parent, reference));
+      else if (name.kind === k.ObjectBindingPattern) {
+        for (const element of (name as Ast.ObjectBindingPattern).elements) {
+          const binding = element.name;
+          if (binding?.kind !== k.Identifier) continue;
+          usesOf(binding, (reference) => {
+            const member = reference.parent;
+            if (member?.kind === k.CallExpression && same((member as Ast.CallExpression).expression, reference)) asks(member as Ast.CallExpression, this.typeAt(reference));
+          });
+        }
+      }
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------
@@ -20843,9 +20941,10 @@ export class ModuleAnalysis extends Operations {
    * For `libraryColumn`: the type parameters of the type a helper's method is declared in that the declared types name
    * (`TFeatures` and `TData` of `ColumnHelper<TFeatures, TData>`, in `ReadonlyArray<ColumnDef<TFeatures, TData>>`), each with
    * what the receiver's type gives it (`createColumnHelper<typeof features, Todo>()`: `TData` is `Todo`), matched by name
-   * to the type alias or interface the receiver's type is. None where the receiver's type says no such thing.
+   * to the type alias or interface the receiver's type is, whatever they are called; each given the rows' type ties (see
+   * `libraryKeys`). None where the receiver's type says no such thing.
    */
-  private helperTies(call: Ast.CallExpression, declared: readonly Sync.Type[]): { id: number; type: Sync.Type }[] {
+  private helperTies(call: Ast.CallExpression, declared: readonly Sync.Type[], own: ReadonlySet<number>): { id: number; type: Sync.Type }[] {
     const k = this.kind;
     const callee = this.skipOuter(call.expression);
     if (callee.kind !== k.PropertyAccessExpression) return [];
@@ -20860,7 +20959,8 @@ export class ModuleAnalysis extends Operations {
     const gather = (type: Sync.Type | undefined, depth: number): void => {
       if (!type || depth > 6) return;
       if (type.isTypeParameter()) {
-        const at = names.indexOf(type.getSymbol()?.name ?? '');
+        // (The method's own, `<TColumns>`, is none of them, even under the same name.)
+        const at = own.has(type.id) ? -1 : names.indexOf(type.getSymbol()?.name ?? '');
         if (at >= 0) found.set(type.id, args[at]!);
         return;
       }
@@ -20929,7 +21029,7 @@ export class ModuleAnalysis extends Operations {
         const items = this.facts.isList(declared) ? this.listItemTypes(declared) : [];
         const types = (items.length > 0 && items.every((each) => each.isTypeParameter()) ? items.map(bare) : [bare(declared)])
           .filter((each): each is Sync.Type => !!each);
-        other(argument, types, this.helperTies(call, types));
+        other(argument, types, this.helperTies(call, types, own));
         const inner = this.skipOuter(argument);
         if (inner.kind === k.ObjectLiteralExpression || inner.kind === k.ArrayLiteralExpression) said = true;
       }
@@ -25817,3 +25917,4 @@ export class ModuleAnalysis extends Operations {
     }
   }
 }
+
