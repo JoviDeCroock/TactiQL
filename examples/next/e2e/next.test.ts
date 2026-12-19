@@ -103,6 +103,15 @@ function treeOf(pid: number): number[] {
   return all.reverse();
 }
 
+/** The parent of a process, as `ps` says it; undefined once it ended. */
+function parentOf(pid: number): number | undefined {
+  try {
+    return Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim()) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -3800,10 +3809,12 @@ describe('the shared compiler of a Turbopack build', () => {
       expect(child.exitCode, 'the build still runs').toBeNull();
       const [first] = traced(trace).filter(isCall);
       tree = treeOf(child.pid!);
+      // A worker that compiles on its own is the build's child; the compiler process is a worker's.
+      const workers = tree.filter((pid) => parentOf(pid) === child.pid);
+      expect(workers, "the build's workers").not.toContain(first!.pid);
       child.kill('SIGKILL');
       await exited;
       await until(() => !alive(first!.pid) && !(first!.checker !== undefined && alive(first!.checker)), 15_000, () => 'the compiler process or its checker outlived the killed build');
-      expect(first!.pid, 'a compiler process, not the build').not.toBe(child.pid);
       expect(leftoversIn(temporary)).toEqual([]);
     } finally {
       // The build's loader workers, which a killed build leaves to end on their own.
@@ -3827,6 +3838,7 @@ describe('the shared compiler of a Turbopack build', () => {
     let config: { restore(): void } | undefined;
     try {
       expect((await fetch(`${server.url}/`)).status).toBe(200);
+      expect(new Set(calls().map((call) => call.checker)), "the checkers of next dev's first server").toHaveLength(1);
       const before = calls().at(-1)!;
       config = edit('next.config.ts', 'agentRules: false,', "agentRules: false, // the shared compiler's test: next dev restarts");
       await untilProgress(async () => {
@@ -3834,7 +3846,10 @@ describe('the shared compiler of a Turbopack build', () => {
         return calls().some((call) => call.pid !== before.pid);
       }, server.output, COMPILING);
       await until(() => !alive(before.pid) && !(before.checker !== undefined && alive(before.checker)), 15_000, () => "the old server's compiler process or its checker outlived it");
-      const after = calls().at(-1)!;
+      // The old server's last lines may come after the new one's first.
+      const newer = calls().filter((call) => call.pid !== before.pid);
+      expect(new Set(newer.map((call) => call.checker)), "the checkers of next dev's new server").toHaveLength(1);
+      const after = newer.at(-1)!;
       expect(after.checker).not.toBe(before.checker);
       await server.stop();
       await until(() => !alive(after.pid) && !(after.checker !== undefined && alive(after.checker)), 15_000, () => 'the compiler process or its checker outlived next dev');
@@ -3851,11 +3866,15 @@ describe('the shared compiler of a Turbopack build', () => {
     const said: string[] = [];
     try {
       for (const shared of ['0', '1']) {
-        const output = await build('turbopack', `.next-e2e-shared-errors-${shared}`, { TACTIQL_NEXT_SHARED_COMPILER: shared }).then(
+        const trace = join(JOURNAL, `shared-errors-trace-${shared}.jsonl`);
+        rmSync(trace, { force: true });
+        const output = await build('turbopack', `.next-e2e-shared-errors-${shared}`, { TACTIQL_NEXT_SHARED_COMPILER: shared, TACTIQL_NEXT_LOADER_TRACE: trace }).then(
           (output) => { throw new Error(`the build succeeded:\n${output}`); },
           (error: Error) => error.message,
         );
         said.push(compileErrorsOf(output));
+        // What was said by the shared compiler: one checker answered the build.
+        if (shared === '1') expect(new Set(traced(trace).filter(isCall).map((call) => call.checker)), 'the checkers of the shared build').toHaveLength(1);
       }
       expect(said[0]).toContain('TACTIQL1352');
       expect(said[1]).toBe(said[0]);
