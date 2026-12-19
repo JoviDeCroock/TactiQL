@@ -3,8 +3,9 @@
  * of the todos example. Restarts that come together start one checker; a check that runs when the
  * project restarts or shuts down is cut short, its checker ended; a document opened while its
  * project shuts down gets a new one; a start says when the schema module on disk is out of date; a job
- * that fails without its checker ending gets a new worker, once until the next change. Each test
- * counts the server's child processes (its checkers).
+ * that fails without its checker ending gets a new worker, once until the next change; a project that
+ * restarts or shuts down while it starts leaves no checker. Each test counts the server's child
+ * processes (its checkers).
  */
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,7 +48,7 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
    * server's, the same for either backend's checker process.
    */
   const backendOf = {
-    restartsTogether: 'typescript', openedWhileShuttingDown: 'tsrs', endsCheck: 'typescript', schemaWarning: 'tsrs', jobFails: 'tsrs', failsAgain: 'typescript',
+    restartsTogether: 'typescript', openedWhileShuttingDown: 'tsrs', endsCheck: 'typescript', schemaWarning: 'tsrs', jobFails: 'tsrs', failsAgain: 'typescript', closedWhileStarting: 'tsrs',
   } as const satisfies Record<string, BackendName>;
   /** Whether the test runs on this backend (`backendOf`). */
   const on = (test: keyof typeof backendOf) => backendOf[test] === backend;
@@ -301,6 +302,36 @@ describe.each(['typescript', 'tsrs'])('the checkers of tactiql lsp on %s', (back
       expect(errors(client, mark)).toEqual([]);
     } finally {
       expect(await client.stop()).toBe(0);
+    }
+  });
+
+  it.runIf(on('closedWhileStarting'))('leaves no checker when its project restarts or shuts down while it starts', { timeout: compileLimit(6) }, async () => {
+    const root = project('starting');
+    const item = join(root, 'src', 'TodoItem.tsx');
+    const uri = uriOf(item);
+    const configChanged = { method: 'workspace/didChangeWatchedFiles', params: { changes: [{ uri: uriOf(join(root, 'tactiql.config.json')), type: 2 }] } };
+    const client = new LspClient(root);
+    let server: number | undefined;
+    try {
+      await client.initialize();
+      server = (await client.request<Status>('tactiql/status', null)).pid;
+      // The config changes as the project starts: the worker that starts is closed, a new one starts.
+      let mark = client.mark;
+      client.notifyAll([LspClient.opening(item), configChanged]);
+      await client.covered('file', uri, mark);
+      const { projects: [started] } = await client.request<Status>('tactiql/status', null);
+      expect(childrenOf(server).map((child) => child.pid)).toEqual([started!.checkerPid]);
+
+      // It changes again, and the server shuts down while that worker starts: no checker of the server is left.
+      mark = client.mark;
+      client.notifyAll([configChanged]);
+      await until(client, (status) => status.projects[0]?.state === 'starting');
+      await client.request('shutdown', null);
+      expect(childrenOf(server)).toEqual([]);
+      client.notify('exit', null);
+      expect(await client.exited).toBe(0);
+    } finally {
+      await client.stop();
     }
   });
 
