@@ -1,79 +1,29 @@
-// React's and Preact's modules, for fixtures that import their hooks (under other names too). These are stubs, not
-// the packages' types: this ambient `react` wins over @types/react, so a type it lacks (`FC`, `ComponentType`) is an
-// error type here, not React's. What React's own types give a component (`FC<P>`, `forwardRef<T, P>`, ...) is tested
-// against the real declarations in fixtures/libraries (libraries.test.ts).
-declare module 'react' {
-  export type ReactNode = unknown;
-  // A component's props, as React's types infer them (looseHandoff*.tsx: `ComponentProps<typeof BarChart>` types the rows unknown).
-  export type ComponentProps<T> = T extends (props: infer P) => unknown ? P : never;
-  export interface Context<T> {
-    (props: { value: T; children?: unknown }): JSX.Element;
-    readonly Provider: (props: { value: T; children?: unknown }) => JSX.Element;
-    readonly Consumer: (props: { children: (value: T) => unknown }) => JSX.Element;
-    displayName?: string;
-  }
-  export function createContext<T>(value: T): Context<T>;
-  export function useContext<T>(context: Context<T>): T;
-  export function use<T>(context: Context<T>): T;
-  export function useMemo<T>(compute: () => T, deps: readonly unknown[]): T;
-  export function useCallback<T>(fn: T, deps: readonly unknown[]): T;
-  export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
-  export function useState<S>(initial: S | (() => S)): [S, (value: S | ((previous: S) => S)) => void];
-  export function useReducer<S, A, I>(reducer: (state: S, action: A) => S, initial: I, init: (initial: I) => S): [S, (action: A) => void];
-  export function useRef<T>(initial: T): { current: T };
-  export function useId(): string;
-  export function useSyncExternalStore<T>(subscribe: (change: () => void) => () => void, snapshot: () => T): T;
-  // Class components (QA of Dec 11).
-  export class Component<P = {}, S = {}> {
-    constructor(props: P);
-    readonly props: Readonly<P>;
-    state: Readonly<S>;
-    setState(state: Partial<S>): void;
-    render(): unknown;
-  }
-  export class PureComponent<P = {}, S = {}> extends Component<P, S> {}
-  // Code splitting, and the wrappers a lazily loaded component may be made with.
-  export interface ExoticComponent<P> {
-    (props: P): JSX.Element | null;
-    readonly $$typeof: symbol;
-  }
-  // As React's: the component's type is inferred from what the loader gives, its props from the component.
-  export function lazy<T extends (props: any) => JSX.Element | null>(load: () => Promise<{ default: T }>): ExoticComponent<Parameters<T>[0]>;
-  export function memo<P>(component: (props: P) => JSX.Element | null): ExoticComponent<P>;
-  // React's order of type arguments: the instance first, then the props.
-  export type Ref<T> = ((instance: T | null) => void) | { current: T | null } | null;
-  export function forwardRef<T, P>(render: (props: P, ref: Ref<T>) => JSX.Element | null): ExoticComponent<P>;
-  export function Suspense(props: { fallback?: unknown; children?: unknown }): JSX.Element;
-  // An element given new props (copyProps.tsx).
-  export function cloneElement<P>(element: JSX.Element, props?: Partial<P>): JSX.Element;
-  // The DOM's attributes, as React declares them (children-columns fixtures: a prop the DOM takes is no key).
-  export interface HTMLAttributes<T> { className?: string | undefined; id?: string | undefined; title?: string | undefined; onClick?: (event: { target: T }) => void }
-  export interface SVGAttributes<T> { fill?: string | undefined; stroke?: string | undefined; name?: string | undefined; onClick?: (event: { target: T }) => void }
-}
+// Stubs of the packages fixtures import (Preact's hooks, under other names too), not their types. React is the real
+// @types/react: a fixture imports what it uses from 'react', and a stub's element is `React.JSX.Element`.
 // A package that exports a JSON of its own: not the global (QA13 #3).
 declare module 'json-package' {
   export const JSON: { stringify(value: unknown): string };
 }
 declare module 'preact/compat' {
-  export function lazy<T extends (props: any) => JSX.Element | null>(load: () => Promise<{ default: T }>): (props: Parameters<T>[0]) => JSX.Element | null;
+  export function lazy<T extends (props: any) => React.JSX.Element | null>(load: () => Promise<{ default: T }>): (props: Parameters<T>[0]) => React.JSX.Element | null;
 }
 declare module 'next/dynamic' {
-  type Component = (props: any) => JSX.Element | null;
+  type Component = (props: any) => React.JSX.Element | null;
   type Loader<T> = () => Promise<T | { default: T }>;
   export default function dynamic<T extends Component>(
     loader: Loader<T> | { loader: Loader<T> },
-    options?: { ssr?: boolean; loading?: () => JSX.Element | null },
-  ): (props: Parameters<T>[0]) => JSX.Element | null;
+    options?: { ssr?: boolean; loading?: () => React.JSX.Element | null },
+  ): (props: Parameters<T>[0]) => React.JSX.Element | null;
 }
 // A package's component, which a loader may load: outside the project.
 declare module 'lazy-package' {
-  export default function PackageDetails(props: { todo: { text: string } }): JSX.Element;
+  export default function PackageDetails(props: { todo: { text: string } }): React.JSX.Element;
 }
 declare module 'preact' {
   export type ComponentChildren = unknown;
   export interface Context<T> {
-    readonly Provider: (props: { value: T; children?: unknown }) => JSX.Element;
-    readonly Consumer: (props: { children: (value: T) => unknown }) => JSX.Element;
+    readonly Provider: (props: { value: T; children?: unknown }) => React.JSX.Element;
+    readonly Consumer: (props: { children: (value: T) => unknown }) => React.JSX.Element;
   }
   export function createContext<T>(value: T): Context<T>;
 }
@@ -137,7 +87,7 @@ declare module '@tanstack/react-table' {
 // recharts 3.11.3, the declarations the chart fixtures use (rechartsCharts.tsx), copied from its types/
 // (util/typedDataKey.d.ts, util/types.d.ts, state/chartDataSlice.d.ts, chart/BarChart.d.ts, cartesian/Bar.d.ts,
 // cartesian/XAxis.d.ts, polar/Pie.d.ts) without the props the fixtures do not set. Not a dependency (it brings 43
-// packages and real React types this project stubs): test/rechartsTypes.test.ts holds the copy to an install of it.
+// packages): test/rechartsTypes.test.ts holds the copy to an install of it.
 declare module 'recharts' {
   export type TypedDataKey<DataPointType = any, DataValueType = unknown> = unknown extends DataPointType ? string | number | ((obj: DataPointType) => DataValueType) : string extends keyof DataPointType ? string | number | ((obj: DataPointType) => DataValueType) : {
     [K in keyof DataPointType]: DataPointType[K] extends DataValueType ? K extends string | number ? K : never : never;
@@ -155,16 +105,16 @@ declare module 'recharts' {
     height?: number | string;
     children?: unknown;
   }
-  export const BarChart: <DataPointType = any>(props: CartesianChartProps<DataPointType>) => JSX.Element;
+  export const BarChart: <DataPointType = any>(props: CartesianChartProps<DataPointType>) => React.JSX.Element;
   export interface BarProps<DataPointType, ValueAxisType> extends DataProvider<DataPointType> {
     dataKey?: DataKey<DataPointType, ValueAxisType>;
     fill?: string;
   }
-  export const Bar: <DataPointType = any, ValueAxisType = any>(props: BarProps<DataPointType, ValueAxisType>) => JSX.Element;
+  export const Bar: <DataPointType = any, ValueAxisType = any>(props: BarProps<DataPointType, ValueAxisType>) => React.JSX.Element;
   export interface XAxisProps<DataPointType = any, DataValueType = any> extends DataConsumer<DataPointType, DataValueType> {
     tickFormatter?: (value: any, index: number) => string;
   }
-  export const XAxis: <DataPointType = any, DataValueType = any>(props: XAxisProps<DataPointType, DataValueType>) => JSX.Element;
+  export const XAxis: <DataPointType = any, DataValueType = any>(props: XAxisProps<DataPointType, DataValueType>) => React.JSX.Element;
   export interface PieProps<DataPointType = any, DataValueType = any> extends DataProvider<DataPointType>, DataConsumer<DataPointType, DataValueType> {
     nameKey?: DataKey<DataPointType, DataValueType>;
   }
@@ -175,23 +125,20 @@ declare module 'recharts' {
     active?: boolean;
     label?: any;
     payload?: ReadonlyArray<Payload<TValue, TName>>;
-    content?: JSX.Element | ((props: TooltipProps<TValue, TName>) => unknown);
+    content?: React.JSX.Element | ((props: TooltipProps<TValue, TName>) => unknown);
     contentStyle?: { color?: string; padding?: number };
   }
-  export const Tooltip: <TValue = any, TName = any>(props: TooltipProps<TValue, TName>) => JSX.Element;
+  export const Tooltip: <TValue = any, TName = any>(props: TooltipProps<TValue, TName>) => React.JSX.Element;
   export const Pie: {
-    <DataPointType = any, DataValueType = any>(outsideProps: PieProps<DataPointType, DataValueType>): JSX.Element;
-    (outsideProps: PieProps<any, any>): JSX.Element;
+    <DataPointType = any, DataValueType = any>(outsideProps: PieProps<DataPointType, DataValueType>): React.JSX.Element;
+    (outsideProps: PieProps<any, any>): React.JSX.Element;
   };
 }
 // PrimeReact 10.9.9's DataTable and Column, the parts the children-as-columns fixtures use (childColumns*.tsx), as
 // datatable/datatable.d.ts and column/column.d.ts declare them: a table generic in its rows, and a column that is not,
 // naming its field by a plain string and drawing a cell by a function given the row typed any.
 declare module 'column-table' {
-  import { Component, type HTMLAttributes } from 'react';
-  // (React's ReactNode is a union of what renders; this project's react stub types it unknown, which would swallow the
-  // function in `body`'s union.)
-  type ReactNode = string | number | boolean | null | undefined | JSX.Element;
+  import { Component, type HTMLAttributes, type ReactNode } from 'react';
   export interface ColumnBodyOptions { rowIndex: number; field: string }
   export interface ColumnSortEvent { data: any; field: string; order: 1 | 0 | -1 | null | undefined }
   export interface ColumnProps {
@@ -233,7 +180,7 @@ declare module 'column-table' {
 }
 // A chart whose data is typed any[], as recharts 2 types BarChart's (libraryAnyErrors.tsx).
 declare module 'any-chart' {
-  export function BarChart(props: { data: any[]; dataKey: string; width?: number }): JSX.Element;
+  export function BarChart(props: { data: any[]; dataKey: string; width?: number }): React.JSX.Element;
   export function track(event: unknown): void;
   export function store(key: string, value: object): void;
   export function plot(rows: readonly unknown[]): void;
@@ -327,13 +274,13 @@ declare module 'class-grid' {
     getRowId?: (params: { data: TData }) => string;
   }
   export class Grid<TData = any> extends Component<GridProps<TData>> {}
-  export function FunctionGrid<TData = any>(props: GridProps<TData>): JSX.Element;
+  export function FunctionGrid<TData = any>(props: GridProps<TData>): React.JSX.Element;
   // MUI X declares its grids as a const typed by call signatures (`declare const DataGrid: DataGridComponent`), with more
   // props than the compiler looks into for a component's slots (wideGrid*.tsx).
   type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   export type WideGridProps<TData> = GridProps<TData> & { rows?: readonly TData[] } & { [K in `option${Digit}${Digit}`]?: string };
   interface WideGridComponent {
-    <TData = any>(props: WideGridProps<TData>): JSX.Element;
+    <TData = any>(props: WideGridProps<TData>): React.JSX.Element;
     propTypes?: any;
   }
   export const WideGrid: WideGridComponent;
@@ -351,24 +298,24 @@ declare module 'data-grid' {
     columns: readonly Column<NoInfer<R>>[];
     rows: readonly R[];
   }
-  export function DataGrid<R>(props: DataGridProps<R>): JSX.Element;
+  export function DataGrid<R>(props: DataGridProps<R>): React.JSX.Element;
 }
 // The types a library can wrap its row in (libraryMarkers.tsx): each is the row's data, as `NoInfer<R>` is (data-grid).
 declare module 'marker-grids' {
   type Simplify<T> = { [K in keyof T]: T[K] } & {};
-  export function ReadonlyGrid<R>(props: { rows: readonly R[]; cell: (row: Readonly<R>) => unknown }): JSX.Element;
-  export function PartialGrid<R>(props: { rows: readonly R[]; cell: (row: Partial<R>) => unknown }): JSX.Element;
-  export function EmptyGrid<R>(props: { rows: readonly R[]; cell: (row: R & {}) => unknown }): JSX.Element;
-  export function SimplifyGrid<R>(props: { rows: readonly R[]; cell: (row: Simplify<R>) => unknown }): JSX.Element;
-  export function PickGrid<R>(props: { rows: readonly R[]; cell: (row: Pick<R, Extract<'text', keyof R>>) => unknown }): JSX.Element;
-  export function MaskGrid<R>(props: { rows: readonly R[]; cell: (row: R, shown: { [K in keyof R]?: boolean }) => unknown }): JSX.Element;
+  export function ReadonlyGrid<R>(props: { rows: readonly R[]; cell: (row: Readonly<R>) => unknown }): React.JSX.Element;
+  export function PartialGrid<R>(props: { rows: readonly R[]; cell: (row: Partial<R>) => unknown }): React.JSX.Element;
+  export function EmptyGrid<R>(props: { rows: readonly R[]; cell: (row: R & {}) => unknown }): React.JSX.Element;
+  export function SimplifyGrid<R>(props: { rows: readonly R[]; cell: (row: Simplify<R>) => unknown }): React.JSX.Element;
+  export function PickGrid<R>(props: { rows: readonly R[]; cell: (row: Pick<R, Extract<'text', keyof R>>) => unknown }): React.JSX.Element;
+  export function MaskGrid<R>(props: { rows: readonly R[]; cell: (row: R, shown: { [K in keyof R]?: boolean }) => unknown }): React.JSX.Element;
 }
 // A table that gets its rows back from a getter typed any and reads them by its columns' `dataKey`, or hands them to a
 // `cellRenderer` typed any (react-virtualized's Table and Column): the rows reach the table through a getter's return
 // value, not a rows prop.
 declare module 'getter-table' {
-  export function Table(props: { rowCount: number; rowGetter: (info: { index: number }) => any; children?: unknown }): JSX.Element;
-  export function Column(props: { dataKey: string; cellRenderer?: (cell: { rowData: any; cellData: any }) => unknown }): JSX.Element;
+  export function Table(props: { rowCount: number; rowGetter: (info: { index: number }) => any; children?: unknown }): React.JSX.Element;
+  export function Column(props: { dataKey: string; cellRenderer?: (cell: { rowData: any; cellData: any }) => unknown }): React.JSX.Element;
   export function pick(choose: () => unknown): void;
   export function subscribe(listener: (...args: any[]) => void): void;
 }
@@ -380,14 +327,14 @@ declare module 'option-select' {
   export function Select<Option>(props: {
     options: readonly (Option | GroupBase<Option>)[];
     getOptionLabel?: (option: Option) => string;
-    Option?: (props: OptionProps<Option>) => JSX.Element;
+    Option?: (props: OptionProps<Option>) => React.JSX.Element;
     formatGroupLabel?: (group: GroupBase<Option>) => string;
-  }): JSX.Element;
-  export const components: { Option: <Option>(props: OptionProps<Option>) => JSX.Element };
+  }): React.JSX.Element;
+  export const components: { Option: <Option>(props: OptionProps<Option>) => React.JSX.Element };
 }
 // Another package's element given what `option-select` hands an `Option` component.
 declare module 'option-other' {
-  export function Item(props: { data: unknown; label: string; children?: unknown }): JSX.Element;
+  export function Item(props: { data: unknown; label: string; children?: unknown }): React.JSX.Element;
 }
 // Generic functions of a package that take the rows at their own type parameter (papaparse's `unparse`, react-hook-form's
 // `useForm({ values })`), next to ones whose result holds them and ones that compare an item with them.
@@ -455,16 +402,16 @@ declare module 'window-rows' {
   type ForbiddenKeys = 'ariaAttributes' | 'index' | 'style';
   type ExcludeForbiddenKeys<Type> = { [Key in keyof Type]: Key extends ForbiddenKeys ? never : Type[Key] };
   export type ListProps<RowProps extends object> = {
-    rowComponent: (props: { ariaAttributes: { role: 'listitem' }; index: number; style: { [key: string]: unknown } } & RowProps) => JSX.Element | null;
+    rowComponent: (props: { ariaAttributes: { role: 'listitem' }; index: number; style: { [key: string]: unknown } } & RowProps) => React.JSX.Element | null;
     rowCount: number;
     rowHeight: number | ((index: number, cellProps: RowProps) => number);
     rowProps: ExcludeForbiddenKeys<RowProps>;
   };
-  declare function ListComponent<RowProps extends object>(props: ListProps<RowProps>): JSX.Element;
+  declare function ListComponent<RowProps extends object>(props: ListProps<RowProps>): React.JSX.Element;
   export const List: typeof ListComponent & { displayName: string };
   export type RowComponentProps<RowProps extends object = object> = Parameters<ListProps<RowProps>['rowComponent']>[0];
   // A row component of the package's own: its code is out of sight.
-  export function PlainRow(props: RowComponentProps<{ items: readonly unknown[] }>): JSX.Element;
+  export function PlainRow(props: RowComponentProps<{ items: readonly unknown[] }>): React.JSX.Element;
 }
 // A chart of a package that reads each item of a dataset's data by the keys its `parsing` names (chart.js through
 // react-chartjs-2's `Bar`), or by its default keys (`x`, `y`, `r`) where `parsing` leaves one out or is `false`.
@@ -473,13 +420,13 @@ declare module 'chart-rows' {
   export interface ParsingOptions { parsing: { [key: string]: string } | false; normalized: boolean }
   export type ChartDataset<TData> = DeepPartial<ParsingOptions & { label: string; classNames: { [key: string]: string } }> & { data: TData };
   export interface ChartData<TData = unknown> { labels?: unknown[]; datasets: ChartDataset<TData>[] }
-  export function Bar<TData = unknown>(props: { data: ChartData<TData>; options?: DeepPartial<ParsingOptions> }): JSX.Element;
+  export function Bar<TData = unknown>(props: { data: ChartData<TData>; options?: DeepPartial<ParsingOptions> }): React.JSX.Element;
   export function plot<TData>(config: { data: TData; parsing?: { [key: string]: string } | false; label?: string }): void;
 }
 // A form component of a package (Formik's): the values it is given, a handler it calls with them, and a render function.
 declare module 'form-shell' {
-  export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => JSX.Element; children?: unknown }): JSX.Element;
-  export function Field(props: { name: string }): JSX.Element;
+  export function Form<Values>(props: { initialValues: Values; onSubmit: (values: Values) => void | Promise<any>; render?: (values: Values) => React.JSX.Element; children?: unknown }): React.JSX.Element;
+  export function Field(props: { name: string }): React.JSX.Element;
 }
 // immer's `produce` and valtio's snapshots: the data handed back typed by a deep mapped type of it (`Draft<T>`, `Snapshot<T>`).
 declare module 'draft-kit' {
@@ -546,12 +493,12 @@ declare module 'label-grid' {
   export interface LabelColumn<T> {
     field: string;
     headerName?: string;
-    header?: JSX.Element | string | null;
-    renderHeader?: () => JSX.Element | string;
+    header?: React.JSX.Element | string | null;
+    renderHeader?: () => React.JSX.Element | string;
     renderCell?: (row: T) => unknown;
     width?: number;
   }
-  export function LabelGrid<T>(props: { rows: readonly T[]; columns: readonly LabelColumn<T>[] }): JSX.Element;
+  export function LabelGrid<T>(props: { rows: readonly T[]; columns: readonly LabelColumn<T>[] }): React.JSX.Element;
   export function sortRows<T>(rows: readonly T[], options: { field: string; label?: string; by?: (row: T) => unknown }): T[];
 }
 // A package's object that keeps nothing itself, whose methods put rows into a state they are handed and change in place

@@ -16,7 +16,7 @@ const cmp = (a: { text: string }, b: { text: string }): number => a.text.localeC
 const red = (acc: string, t: { text: string }): string => acc + t.text;
 const flat = (t: { text: string }): string[] => [t.text];
 const each = (t: { text: string }): void => { console.info(t.text); };
-const row = (t: { text: string }): JSX.Element => <li>{t.text}</li>;
+const row = (t: { text: string }): React.JSX.Element => <li>{t.text}</li>;
 const helpers = { key, cmp };
 
 export function MapByName() {

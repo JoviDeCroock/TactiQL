@@ -16,7 +16,7 @@ const cmp = (a: Pick<Todo, 'text'>, b: Pick<Todo, 'text'>): number => a.text.loc
 const red = (acc: string, t: Pick<Todo, 'text'>): string => acc + t.text;
 const flat = (t: Pick<Todo, 'text'>): string[] => [t.text];
 const each = (t: Pick<Todo, 'text'>): void => { console.info(t.text); };
-const row = (t: Pick<Todo, 'text'>): JSX.Element => <li>{t.text}</li>;
+const row = (t: Pick<Todo, 'text'>): React.JSX.Element => <li>{t.text}</li>;
 const helpers = { key, cmp };
 
 export function MapByName() {

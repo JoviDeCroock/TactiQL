@@ -1,4 +1,4 @@
-import { startPages, startQuery, type Todo } from '../graphql';
+import { startPages, startQuery, type Todo } from '../graphql'; import { createContext, useContext } from 'react';
 
 // Followed on main as well, kept as proof: a feed, a hook's own query and a context, each of either of two hooks.
 function useQaOpen() {
