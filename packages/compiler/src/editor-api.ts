@@ -81,10 +81,10 @@ export const EDITOR_API: readonly EditorCall[] = [
   {
     name: 'listHintsIn',
     shows: 'an inlay hint after a list read inside a list: `×250`, `×unbounded`, `×$limit×5`',
-    positions: '(file, start, end) the range of a module the editor shows',
-    wholeCheck: "reads in a fragment's module, as `hoverAt`",
+    positions: "(file, start, end) the range of a module the editor shows; `{ operations: 'known' }` for the first stage alone (asked on every scroll)",
+    wholeCheck: "reads in a fragment's module, as `hoverAt`. With `operations: 'known'`: none, never a link; hints of reads that land only in the module's own requests linked already, and hints made before in the snapshot, else `pending` (ask again without it)",
     requests: {
-      cold: "the module's reads and their operations: a walk up its importers (708 requests, 7 operations linked, on ArgItem.tsx), a whole check where it cannot be complete",
+      cold: "the module's reads and their operations: a walk up its importers (708 requests, 7 operations linked, on ArgItem.tsx), a whole check where it cannot be complete; with `operations: 'known'`, the module's own (55 on ArgItem.tsx), nothing linked",
       held: '5 requests, nothing linked',
     },
   },
