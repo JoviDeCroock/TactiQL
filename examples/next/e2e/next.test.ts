@@ -164,6 +164,7 @@ function heal(): void {
     rmSync(join(root, dir, 'types'), { recursive: true, force: true });
     rmSync(join(root, dir, 'dev', 'types'), { recursive: true, force: true });
   }
+  removeOwnTsconfigs();
 }
 heal();
 // A run that ends without its afterAll leaves nothing either where this process still runs code:
@@ -186,6 +187,14 @@ const statusBefore = status();
 // Next.js adds its build directory's types to the tsconfig it reads: each build directory of the
 // tests reads one of its own, which next.config.ts writes (git ignores it), and tsconfig.json stays
 // as committed (TOUCHED).
+
+/** The tsconfigs next.config.ts wrote for build directories of their own; made again by the next build that needs one. */
+function ownTsconfigs(): string[] {
+  return readdirSync(root).filter((name) => /^tsconfig\.dist-.*\.json$/.test(name));
+}
+function removeOwnTsconfigs(): void {
+  for (const name of ownTsconfigs()) rmSync(join(root, name), { force: true });
+}
 
 interface Logged {
   operation: string;
@@ -3663,6 +3672,9 @@ afterAll(async () => {
   console.log(timings.join('\n'));
   // Everything the run touched is as it found it: git says the same of those files.
   expect(status()).toBe(statusBefore);
+  // The tsconfigs of the run's build directories go with it.
+  removeOwnTsconfigs();
+  expect(ownTsconfigs(), "the build directories' tsconfigs").toEqual([]);
 });
 
 describe('the operations snapshot the example commits', () => {
