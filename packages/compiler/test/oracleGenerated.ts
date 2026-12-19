@@ -59,7 +59,7 @@ const readForms: { name: string; flagged?: true; imports?: string; body: (read: 
   { name: 'helper', body: (read, row) => ({ defs: `function label(row: Row) {\n  return [${read.first('row')}, ${read.second('row')}].join(' ');\n}`, element: `<span>{label(${row})}</span>` }) },
   // Reads the compiler does not follow: a library given the row and a path, a table given columns (QA20a). The program
   // must be refused, or the document must have both fields all the same. (In the run a package is a stub that gives back
-  // what it is given, nothing for `createColumnHelper()`: the values are not rendered, only their type.)
+  // what it is given: the values are not rendered, only their type.)
   {
     name: 'libraryPath',
     imports: lodash,
@@ -87,7 +87,7 @@ const readForms: { name: string; flagged?: true; imports?: string; body: (read: 
     name: 'columnAccessor',
     imports: `${lodash}\n${table}`,
     body: (read, row) => ({
-      defs: `const helper = createColumnHelper<Row>();\nconst columns = helper ? [helper.accessor((row) => [get(row, ${dotted(read.paths[0])}), get(row, ${dotted(read.paths[1])})].join(' '), { id: 'both' })] : [];`,
+      defs: `const helper = createColumnHelper<Row>();\nconst columns = [helper.accessor((row) => [get(row, ${dotted(read.paths[0])}), get(row, ${dotted(read.paths[1])})].join(' '), { id: 'both' })];`,
       element: tabled(row),
     }),
   },

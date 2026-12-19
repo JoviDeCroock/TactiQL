@@ -484,6 +484,9 @@ function withLazyProps(type: (...args: unknown[]) => unknown): (...args: unknown
   return wrapped;
 }
 
+/** A package's module, or what one of its functions makes from nothing: each member a function of unknown behaviour. */
+const packageStub: Record<string, unknown> = new Proxy({}, { get: (_target, key) => (key === 'then' ? undefined : unknown) });
+
 /**
  * A function of unknown behaviour (typed any, not resolved, not exported, a package without types): it gives back what
  * it is given (a single function of no parameters it calls, as a hook or `useMemo` would), and calls each callback it is
@@ -491,6 +494,8 @@ function withLazyProps(type: (...args: unknown[]) => unknown): (...args: unknown
  * gives back the value too.
  */
 function unknown(this: unknown, ...args: unknown[]): unknown {
+  // Given nothing (a factory, `createColumnHelper()`): something whose members are functions of unknown behaviour too.
+  if (!args.length) return packageStub;
   // Only arrows are called: a `function` (a component handed on, `memo(A)`) is a value, not a callback.
   const arrow = (arg: unknown): arg is (...args: unknown[]) => unknown => typeof arg === 'function' && !('prototype' in arg) && !proxies.has(arg);
   const value = args.find((arg) => typeof arg !== 'function');
@@ -613,7 +618,7 @@ export class ProgramLoader {
       }
     }
     // A module that does not resolve, or a package declared without types: functions of unknown behaviour.
-    return new Proxy({}, { get: (_target, key) => (key === 'then' ? undefined : unknown) });
+    return packageStub;
   }
 }
 
