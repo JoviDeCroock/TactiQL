@@ -583,7 +583,7 @@ export async function initProject(context: Context, options: InitOptions): Promi
 
   // The generated module and its companions, when they differ from what is there.
   // A dry run has not written the introspected SDL: read it from memory.
-  const model = introspected && dryRun ? SchemaModel.fromSDL(introspected) : SchemaModel.fromFiles(config.schema, config.later);
+  const model = introspected && dryRun ? SchemaModel.fromSDL(introspected) : SchemaModel.fromFiles(config.schema, config.later, config.root);
   let generatedChanged = 0;
   for (const { path, code } of generatedFiles(config, model)) {
     if (existsSync(path) && readFileSync(path, 'utf8') === code) continue;

@@ -402,13 +402,13 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
   let config: TactiqlConfig;
   try {
     if (path.endsWith('.json')) {
-      config = jsonConfig(path);
+      config = jsonConfig(path, cwd);
     } else {
       const module = await import(pathToFileURL(path).href);
       config = module.default ?? module;
     }
   } catch (error) {
-    throw unloadable(path, error);
+    throw unloadable(path, error, cwd);
   }
   const root = resolve(dirname(path), config.root ?? '.');
   if (config.serverComponents && !next && isNextProject(root)) {
@@ -431,7 +431,7 @@ export async function loadConfig(cwd: string = process.cwd(), file?: string, nex
 export function reloadConfig(file: string, options: { next?: NextOptions; previous?: ResolvedConfig } = {}): ResolvedConfig {
   let config: TactiqlConfig;
   if (file.endsWith('.json')) {
-    config = jsonConfig(file);
+    config = jsonConfig(file, dirname(file));
   } else {
     const script = `const m = await import(${JSON.stringify(pathToFileURL(file).href)}); process.stdout.write(JSON.stringify(m.default ?? m));`;
     try {
@@ -445,8 +445,8 @@ export function reloadConfig(file: string, options: { next?: NextOptions; previo
       // Node prints the source line and a caret first: the error is the first line that names one.
       const lines = output.split('\n');
       const message = lines.find((line) => /^\w*Error\b|^\w+: /.test(line)) ?? lines[0];
-      const at = moduleLine(lines[0]);
-      throw new Error(`tactiql: the config ${displayed(file)} could not be loaded${at ? ` (${at})` : ''}: ${message}`);
+      const at = moduleLine(lines[0], dirname(file));
+      throw new Error(`tactiql: the config ${displayed(file, dirname(file))} could not be loaded${at ? ` (${at})` : ''}: ${message}`);
     }
   }
   const resolved = resolveConfig(config, dirname(file), options.next);
@@ -456,15 +456,15 @@ export function reloadConfig(file: string, options: { next?: NextOptions; previo
   return { ...resolved, next, configFile: file, configFiles: configModules(file) };
 }
 
-/** A JSON config, or a `tactiql:` error naming the line where it is not JSON. */
-function jsonConfig(file: string): TactiqlConfig {
+/** A JSON config, or a `tactiql:` error naming the line where it is not JSON (the file named from `base`). */
+function jsonConfig(file: string, base: string): TactiqlConfig {
   // JSON.parse refuses a byte order mark, which an editor may write.
   const text = readSourceText(file);
   try {
     return JSON.parse(text);
   } catch {
     const { at, why } = notJson(text);
-    throw new Error(`tactiql: the config ${displayed(file)} could not be loaded (${displayed(file)}:${at}): it is not JSON, ${why}.`);
+    throw new Error(`tactiql: the config ${displayed(file, base)} could not be loaded (${displayed(file, base)}:${at}): it is not JSON, ${why}.`);
   }
 }
 
@@ -472,25 +472,25 @@ function jsonConfig(file: string): TactiqlConfig {
  * A config that did not load, as a `tactiql:` error naming it, and where a module does not parse:
  * Node says that on the first line of the stack for TypeScript, and to `node --check` for JavaScript.
  */
-function unloadable(path: string, error: unknown): Error {
+function unloadable(path: string, error: unknown, base: string): Error {
   const message = error instanceof Error ? error.message : String(error);
   if (message.startsWith('tactiql:')) return error as Error;
-  let at = error instanceof Error ? moduleLine(String(error.stack ?? '').split('\n')[0]) : undefined;
+  let at = error instanceof Error ? moduleLine(String(error.stack ?? '').split('\n')[0], base) : undefined;
   if (!at && error instanceof SyntaxError) {
     try {
       execFileSync(process.execPath, ['--check', path], { stdio: ['ignore', 'ignore', 'pipe'] });
     } catch (check) {
-      at = moduleLine(String((check as { stderr?: unknown }).stderr ?? '').split('\n')[0]);
+      at = moduleLine(String((check as { stderr?: unknown }).stderr ?? '').split('\n')[0], base);
     }
   }
-  return new Error(`tactiql: the config ${displayed(path)} could not be loaded${at ? ` (${at})` : ''}: ${message}`);
+  return new Error(`tactiql: the config ${displayed(path, base)} could not be loaded${at ? ` (${at})` : ''}: ${message}`);
 }
 
 /** `tactiql.config.ts:3` from the `file:///…/tactiql.config.ts:3` line Node prints above a syntax error. */
-function moduleLine(line: string | undefined): string | undefined {
+function moduleLine(line: string | undefined, base: string): string | undefined {
   const match = /^(file:\/\/\S+|\/\S+):(\d+)$/.exec(line?.trim() ?? '');
   if (!match) return undefined;
-  return `${displayed(match[1]!.startsWith('file:') ? fileURLToPath(match[1]!) : match[1]!)}:${match[2]}`;
+  return `${displayed(match[1]!.startsWith('file:') ? fileURLToPath(match[1]!) : match[1]!, base)}:${match[2]}`;
 }
 
 /** A config file and the project modules it imports, followed through theirs (by their relative specifiers). */

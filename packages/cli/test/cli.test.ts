@@ -1422,8 +1422,8 @@ describe("the server's schema, as it is", () => {
   it('a field of a type the schema does not define is TACTIQL2006, at the field in the schema file', async () => {
     const root = project('schema-untypeable');
     appendFileSync(join(root, 'schema.graphql'), '\nextend type Todo {\n  owner: Owner\n}\n');
-    // In a process of its own: the schema's path is shown relative to the process's working directory.
-    const { status, json } = answer(['check', '--json'], runProcess(root, ['check', '--json']));
+    // Relative to the project, which the command is run in (`--cwd`), not to this process's working directory.
+    const { status, json } = await tactiqlIn(root, 'check', '--json');
     expect(status).toBe(2);
     expect(json.diagnostics[0].message).toContain('TACTIQL2006 the schema refers to a type it does not define:\n  schema.graphql:18:10 - Todo.owner has type Owner');
   });
