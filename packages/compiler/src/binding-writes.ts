@@ -46,17 +46,17 @@ export abstract class BindingWrites extends Resolution {
   // What only this section calls in the rest of the analysis (the rest is declared in the layers below).
   /** What a name a pattern binds holds, where the pattern is one the compiler follows itself: the state of `useState` (`const [render, setRender] = useState(() => renderText)`: what its initializer returns, as React calls a function it is given, or the value; and what each call of the setter here sets, a function being an update React calls); a computed key (`const { [kind]: Widget } = widgets`: what `widgets[kind]` picks). Undefined for any other declaration. */
   protected abstract boundValues(declaration: Ast.Node | undefined, depth: number): PropertyValues | undefined;
-  /** The call or element a function is handed to where a form gives it values: a function literal written there (through object and array literals and a JSX attribute), or a function of this module (declared, or a `const` of a function literal) every use of which is so handed to the same form. Undefined otherwise. */
+  /** The call or element a function is handed to where a form gives it values: a function literal written there (through object and array literals and a JSX attribute), or a function of this module (declared, or a `const` of a function literal) every use of which is so handed to the same form. Undefined otherwise (in `PackageForms`). */
   protected abstract formCallbackSite(fn: Ast.Node): Ast.Node | undefined;
-  /** The accumulator of a `reduce` callback written inline, starting from a list, record or collection made there (`todos.reduce((acc, todo) => { acc[todo.id] = todo; return acc; }, {})`): nothing else holds it, so what the callback puts in is what the result holds. */
+  /** The accumulator of a `reduce` callback written inline, starting from a list, record or collection made there (`todos.reduce((acc, todo) => { acc[todo.id] = todo; return acc; }, {})`): nothing else holds it, so what the callback puts in is what the result holds (in `PackageForms`). */
   protected abstract isReduceAccumulator(parameter: Ast.ParameterDeclaration): boolean;
-  /** `useMemo(() => value, deps)`: the value its factory returns, when it returns one expression. */
+  /** `useMemo(() => value, deps)`: the value its factory returns, when it returns one expression (in `PackageForms`). */
   protected abstract memoValue(call: Ast.CallExpression): Ast.Node | undefined;
   /** Whether what a call or element runs is a package's code: a function declared in a package (not the language's, as `Object.keys` or `list.push`, nor the generated module's or the runtime's, as a `useAction()` run), or a package's component (`tagComponent`). */
   protected abstract packageCode(node: CallLike): boolean;
-  /** How to keep schema data across renders without storing it. */
+  /** How to keep schema data across renders without storing it (in `PackageForms`). */
   protected abstract storageHint(): string;
-  /** Whether a type is built from a type parameter: it, a type or alias applied to it, `keyof` it, a list of it. */
+  /** Whether a type is built from a type parameter: it, a type or alias applied to it, `keyof` it, a list of it (in `PackageForms`). */
   protected abstract typeMentions(type: Sync.Type, parameter: number, depth: number): boolean;
   /** Where a name is used, for `lostKept`: `"ref" is handed on at a.ts:3:5 (\`keep(ref)\`)`. */
   protected abstract usedAt(name: string, how: string, node: Ast.Node): string;

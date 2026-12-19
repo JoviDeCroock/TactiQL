@@ -62,9 +62,9 @@ export abstract class Resolution extends ContextData {
   protected abstract fillsOf(name: Ast.Identifier, label: string, member?: string, force?: boolean, typedBy?: readonly Sync.Type[]): Ast.Node[] | string | undefined;
   /** The functions of the project a value is, each with its code, when the compiler follows it to all of them. */
   protected abstract followedFunctions(value: Ast.Node): FnNode[] | undefined;
-  /** The form a call or element is a method or hook of, and the paths it is given; undefined when it is none. */
+  /** The form a call or element is a method or hook of, and the paths it is given; undefined when it is none (in `PackageForms`). */
   protected abstract formSite(site: Ast.Node): { made: Ast.CallExpression; keys: FormKey[]; runtime: Ast.Node[] } | undefined;
-  /** What a form gives back, typed `type` (a method's result, a parameter of a function it is given, a member of either): the data at the one path the call names (`getValues('author')`, `useFieldArray({ control, name: 'author.todos' })`), where it is typed as what is there; the data it was given, where typed as that; the members of an object around them (`{ field: { value } }`), each the same way. Where it holds schema data that is none of these (a list of values of several paths, a loose type), reading it is said (TACTIQL1001). */
+  /** What a form gives back, typed `type` (a method's result, a parameter of a function it is given, a member of either): the data at the one path the call names (`getValues('author')`, `useFieldArray({ control, name: 'author.todos' })`), where it is typed as what is there; the data it was given, where typed as that; the members of an object around them (`{ field: { value } }`), each the same way. Where it holds schema data that is none of these (a list of values of several paths, a loose type), reading it is said (TACTIQL1001) (in `PackageForms`). */
   protected abstract formValue(type: Sync.Type, made: Ast.CallExpression, keys: readonly FormKey[], at: Ast.Node, depth: number): Value;
   /** Whether a function declares its own `this: T`, which comes first in its parameters and gets no argument. */
   protected abstract hasOwnThis(fn: FnNode): boolean;

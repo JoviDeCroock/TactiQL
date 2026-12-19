@@ -65,6 +65,7 @@ const OWN_FRAME: Readonly<Record<string, string>> = {
   'hoisting.ts': 'a section of ModuleAnalysis',
   'module-syntax.ts': 'a section of ModuleAnalysis',
   'operations.ts': 'a section of ModuleAnalysis',
+  'package-forms.ts': 'a section of ModuleAnalysis',
   'places.ts': 'a section of ModuleAnalysis',
   'provenance.ts': 'a section of ModuleAnalysis',
   'queries-as-signals.ts': 'a section of ModuleAnalysis',

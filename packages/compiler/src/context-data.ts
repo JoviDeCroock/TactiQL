@@ -39,7 +39,7 @@ export abstract class ContextData extends TypedPositions {
   protected abstract isEmptyCollection(node: Ast.Node): boolean;
   /** `[]` or `{}`, cast or not (`[] as Todo[]`, the seed of a `reduce`): typed to hold schema data, it holds none (in `Resolution`). */
   protected abstract isEmptyLiteral(node: Ast.Node): boolean;
-  /** An object type, or a union or intersection with one: what may hold schema data under a structural type. */
+  /** An object type, or a union or intersection with one: what may hold schema data under a structural type (in `PackageForms`). */
   protected abstract isObjectish(type: Sync.Type): boolean;
   /** Reading a property of a value that is not typed as schema data: a member of an object literal, a field of schema data typed structurally (`{ text: string }`, a rest element, a copy), or a deeper part of a plain props parameter (in `Resolution`). */
   protected abstract memberOf(base: Value, name: string, access: Ast.Node, receiver: Ast.Node | undefined): Value;
