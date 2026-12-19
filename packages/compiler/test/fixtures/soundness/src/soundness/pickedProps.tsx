@@ -22,12 +22,12 @@ export function Param() {
   const todo = startQuery().todos({ limit: 2 })[0]!;
   return <p>{label(todo)}</p>;
 }
-function useLabel(todo: Picked) {
+function useBlurb(todo: Picked) {
   return useMemo(() => todo.text + (todo.author?.name ?? ''), [todo]);
 }
 export function Hook() {
   const todo = startQuery().todos({ limit: 3 })[0]!;
-  return <p>{useLabel(todo)}</p>;
+  return <p>{useBlurb(todo)}</p>;
 }
 const MemoRow = memo(({ todo }: { todo: Picked }) => <li>{todo.text} {todo.author?.name}</li>);
 export function Memoized() {
