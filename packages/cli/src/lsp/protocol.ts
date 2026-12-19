@@ -125,6 +125,11 @@ export interface ReferenceParams {
   context: { includeDeclaration: boolean };
 }
 
+export interface DefinitionParams {
+  textDocument: { uri: string };
+  position: Position;
+}
+
 export interface CodeLensParams {
   textDocument: { uri: string };
 }

@@ -23,6 +23,7 @@ import {
   type ReferenceParams,
   type CodeLens,
   type CodeLensParams,
+  type DefinitionParams,
   type DidChangeParams,
   type FileEvent,
   type InitializeParams,
@@ -147,6 +148,8 @@ class Server {
           return this.answer(id, (signal) => this.codeLenses(params as CodeLensParams, signal));
         case 'codeLens/resolve':
           return this.answer(id, (signal) => this.resolveCodeLens(params as CodeLens, signal));
+        case 'textDocument/definition':
+          return this.answer(id, (signal) => this.definition(params as DefinitionParams, signal));
         case 'workspace/executeCommand':
           return this.connection.reply(id, this.executeCommand(params as { command: string; arguments?: unknown[] }));
         case 'tactiql/status':
@@ -185,6 +188,7 @@ class Server {
         hoverProvider: true,
         referencesProvider: true,
         codeLensProvider: { resolveProvider: true },
+        definitionProvider: true,
         executeCommandProvider: { commands: [FIX_COMMAND] },
       },
       serverInfo: { name: 'tactiql', version: this.version },
@@ -393,6 +397,13 @@ class Server {
   private async references(params: ReferenceParams, signal: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
     const document = this.module(params.textDocument.uri);
     const found = document && (await document.project.ask(document, 'references', { position: params.position, declaration: params.context?.includeDeclaration === true }, signal));
+    return found === CANCELLED ? found : found ? found.map((place) => ({ uri: document.project.uriOf(place.file), range: place.range })) : null;
+  }
+
+  /** Where the schema file defines the field at a position (`schemaAt`), from a read or from the field's member in the generated module; null elsewhere, and for a schema read from an introspection result. */
+  private async definition(params: DefinitionParams, signal: AbortSignal): Promise<Location[] | null | typeof CANCELLED> {
+    const document = this.module(params.textDocument.uri);
+    const found = document && (await document.project.ask(document, 'definition', { position: params.position }, signal));
     return found === CANCELLED ? found : found ? found.map((place) => ({ uri: document.project.uriOf(place.file), range: place.range })) : null;
   }
 

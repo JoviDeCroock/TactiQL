@@ -343,14 +343,19 @@ makes the server ask once more, in the new text. When you have typed since the l
 find references costs that check first, the one a save runs, whose diagnostics it shows too: on
 the same test app, about 17 seconds, and about 2 seconds once the check is held.
 
-The server answers one question at a time (a hover, find references, the code lenses of a file),
-between its checks: one asked while a check runs waits for it (on the same test app, about 5
-seconds during the first whole check after the server starts, about a second at most during a
-later one). What you type is checked before a question that waits, a question about a version you
-have since changed is answered with nothing without being asked, a newer question of the same kind
-about the same file replaces one that waits, and one the editor cancels before it is asked is never
-asked. A question the server has started runs to its end, and the checks of what you type meanwhile
-wait for it.
+The server answers one question at a time (a hover, find references, go to definition, the code
+lenses of a file), between its checks: one asked while a check runs waits for it (on the same test
+app, about 5 seconds during the first whole check after the server starts, about a second at most
+during a later one). What you type is checked before a question that waits, a question about a
+version you have since changed is answered with nothing without being asked, a newer question of
+the same kind about the same file replaces one that waits, and one the editor cancels before it is
+asked is never asked. A question the server has started runs to its end, and the checks of what you
+type meanwhile wait for it.
+
+Go to definition on a read, or on a field's member in the generated module, opens the schema file
+at the field (the file of the `extend type` that adds it, for one added that way); your editor's
+TypeScript still offers the member itself. A schema read from an introspection result has no line
+of the field: there the server adds nothing, and the definition is the member.
 
 Above each request a module starts and each fragment its reads make, a code lens says what it is:
 the operation, how many fields it selects and how many objects each list fetches at most

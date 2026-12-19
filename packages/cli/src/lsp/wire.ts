@@ -107,6 +107,8 @@ export interface Questions {
   lenses: { ask: object; answer: WireLens[] };
   /** `resolveLens`: one lens's second stage. */
   lens: { ask: { name: string }; answer: WireLens };
+  /** `schemaAt`: the line of the schema file that defines the field there; none for a schema read from an introspection result. */
+  definition: { ask: { position: Position }; answer: Place[] };
 }
 
 export type QuestionKind = keyof Questions;

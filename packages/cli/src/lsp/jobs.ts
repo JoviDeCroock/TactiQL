@@ -3,7 +3,7 @@
  * the stage's check, its diagnostics with ranges in the text checked and the kind of each (see
  * stages.ts). Runs in the project's worker thread.
  */
-import { CheckCancelled, generatedMember, hasByteOrderMark, hoverAt, lensesIn, readsAt, resolveLens, sourceText, type CheckOptions, type Compiler, type Diagnostic, type Lens } from '@tactiql/compiler';
+import { CheckCancelled, generatedMember, hasByteOrderMark, hoverAt, lensesIn, readsAt, resolveLens, schemaAt, sourceText, type CheckOptions, type Compiler, type Diagnostic, type Lens } from '@tactiql/compiler';
 import { checkedProject } from './checked.ts';
 import { keyOf, kindOf } from './stages.ts';
 import { LineIndex, type Position } from './text.ts';
@@ -168,6 +168,14 @@ export function runQuestion(c: Compiler, ask: QuestionAsk): QuestionAnswer {
     case 'lens': {
       const found = resolveLens(c, ask.file, ask.name);
       return answer(found && lens(found));
+    }
+    case 'definition': {
+      // The field's line in the schema file. A schema read from an introspection result has none: nothing, as the
+      // editor's TypeScript already goes to the field's member in the generated module.
+      const lines = (schemaAt(c, ask.file, offset(ask.position)) ?? []).flatMap((definition) =>
+        definition.start !== undefined && definition.end !== undefined ? [{ file: definition.file, start: definition.start, end: definition.end }] : []);
+      const at = places();
+      return answer(lines.length ? lines.map((place) => ({ file: place.file, range: at.range(place.file, place.start, place.end) })) : undefined);
     }
   }
 }

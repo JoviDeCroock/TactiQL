@@ -401,8 +401,8 @@ export class Project {
    * this version only. It waits until the worker is free and has that text (a change not sent yet
    * goes with the module stage, which may run now); a newer version, or the worker holding other
    * text, answers null, never what another text has there. No check is made for it, but for
-   * references. Of the generated module, only what starts at a field's member (references).
-   * `signal`: cancelled before the worker is asked, it answers CANCELLED (as does one
+   * references. Of the generated module, only what starts at a field's member (references,
+   * definition). `signal`: cancelled before the worker is asked, it answers CANCELLED (as does one
    * a newer question of its kind and document replaces).
    *
    * References also wait for every other document's text and the files changed on disk, and for the
@@ -412,7 +412,7 @@ export class Project {
    * in the new texts; then null.
    */
   ask<K extends QuestionKind>(document: Document, kind: K, question: Questions[K]['ask'], signal?: AbortSignal): Promise<Questions[K]['answer'] | null | typeof CANCELLED> {
-    if (this.closed || (this.generated.has(document.path) && kind !== 'references')) return Promise.resolve(null);
+    if (this.closed || (this.generated.has(document.path) && kind !== 'references' && kind !== 'definition')) return Promise.resolve(null);
     if (signal?.aborted) return Promise.resolve(CANCELLED);
     const everyText = kind === 'references';
     // Lenses resolved are of one lens each: only a newer ask of the same lens replaces one.
