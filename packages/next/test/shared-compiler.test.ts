@@ -207,6 +207,22 @@ describe('where the socket goes', { timeout: compileLimit(4) }, () => {
     expect(calls().at(-1)!.pid).toBe(process.pid);
   });
 
+  it("withTactiql's directory in a temporary directory of 62 bytes (macOS's, 48, and a test runner's own in it): the socket fits, and one compiler process serves", async () => {
+    const base = privateDir();
+    expect(base.length, 'a temporary directory shorter than the one this test stands for').toBeLessThan(61);
+    const temporary = join(base, 't'.repeat(62 - base.length - 1));
+    mkdirSync(temporary, { mode: 0o700 });
+    vi.stubEnv('TMPDIR', temporary);
+    const { buildDir } = await import('../src/shared-compiler.ts');
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_DIR', buildDir());
+    const owner = newOwner();
+    vi.stubEnv('TACTIQL_NEXT_COMPILER_OWNER', String(owner.pid));
+    const result = await (await worker())(join(root, 'src', 'plain.ts'));
+    expect(result.warnings).toEqual([]);
+    expect(calls().at(-1)!.pid).not.toBe(process.pid);
+    owner.kill('SIGKILL');
+  });
+
   it('a socket path longer than a socket takes: the workers compile on their own, and the build says why once', async () => {
     const dir = join(privateDir(), 'd'.repeat(120));
     mkdirSync(dir, { mode: 0o700 });

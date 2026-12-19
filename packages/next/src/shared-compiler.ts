@@ -17,7 +17,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +67,11 @@ export function privateProblem(dir: string): string | undefined {
   if (uid !== undefined && stat.uid !== uid) return `belongs to another user (uid ${stat.uid})`;
   if (stat.mode & 0o077) return `is open to other users (mode ${(stat.mode & 0o777).toString(8)})`;
   return undefined;
+}
+
+/** `withTactiql`'s private directory of a build's sockets: made for this user only, in the temporary directory. */
+export function buildDir(): string {
+  return mkdtempSync(join(tmpdir(), 'tactiql-next-'));
 }
 
 /** The private directory of the sockets: `withTactiql`'s (`env`), else this user's (`user`); or why there is none. */

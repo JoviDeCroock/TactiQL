@@ -12,15 +12,14 @@
  *   `shared-compiler.ts`), a compiler that sees the whole project.
  */
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildSession, findConfigFile, nextOptionsOf, type BuildOptions } from '@tactiql/compiler';
 import tactiqlWebpack from '@tactiql/unplugin/webpack';
 import { optionsVariable, type LoaderOptions } from './loader.ts';
 import { projectFiles } from './project.ts';
-import { DIR_VARIABLE, SHARED_VARIABLE } from './shared-compiler.ts';
+import { buildDir, DIR_VARIABLE, SHARED_VARIABLE } from './shared-compiler.ts';
 
 export interface TactiqlNextOptions extends BuildOptions {
   /** Where the config is looked up, and what paths resolve against: the directory `next` runs in by default. */
@@ -157,7 +156,7 @@ export function withTactiql<C extends NextConfigLike>(nextConfig: C = {} as C, o
   // where the config is evaluated first, and nothing started; Turbopack's workers and the
   // processes Next.js starts inherit it. Removed when this process ends.
   if (process.env[SHARED_VARIABLE] !== '0' && !process.env[DIR_VARIABLE]) {
-    const dir = mkdtempSync(join(tmpdir(), 'tactiql-next-'));
+    const dir = buildDir();
     process.env[DIR_VARIABLE] = dir;
     process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
   }
